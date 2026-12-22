@@ -470,6 +470,22 @@ async fn the_mode_is_the_one_agy_reports() {
     assert!(node.content.error.unwrap().contains("yolo"));
 }
 
+/// The pill goes on saying "auto", so the chat says it.
+#[tokio::test]
+async fn a_stricter_mode_that_agy_picks_itself_is_told() {
+    let plan = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "plan" });
+    let mut script = start();
+    script.extend([prompt(ONE, 3), update(ONE, plan), text(ONE, "a plan")]);
+    script.push(ends(3, "end_turn"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    let node = chat.reply(first).await;
+    assert_eq!(node.status, NodeStatus::Done);
+    let row = &node.content.tools[0];
+    assert!(row.name.contains("mode plan, not auto"), "{}", row.name);
+    assert!(row.result.as_ref().unwrap().contains("only plans"));
+}
+
 #[tokio::test]
 async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
     let mut script = start();

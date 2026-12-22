@@ -15,7 +15,7 @@ use super::session::Session as Conversation;
 use super::shared::NAME;
 use super::translate::{self, AskKind, Event, FailureKind, InputQuestion};
 use super::wire::{
-    Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
+    ASK_MODE, Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
 };
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
@@ -25,7 +25,7 @@ use crate::drivers::rpc::event::usage;
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
 use crate::features::attachments::text_block;
-use clerse_protocol::{AttachmentKind, EndReason, PermissionMode};
+use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -113,6 +113,8 @@ pub(crate) struct AcpSession {
     deaf: bool,
     /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
+    /// How many rows about its mode it has made: each has an id of its own.
+    mode_rows: usize,
     /// The last message of the turn so far.
     said: String,
     /// Where a later message can go on.
@@ -168,6 +170,7 @@ impl AcpSession {
             stopping: false,
             deaf: false,
             asks: HashMap::new(),
+            mode_rows: 0,
             said: String::new(),
             resume_at: None,
             ready: VecDeque::new(),
@@ -270,6 +273,11 @@ impl AcpSession {
                 self.settings = settings;
                 self.started();
                 if self.phase == Phase::Running {
+                    // One that asks is said by the account (`Account::auto_asks`).
+                    let mode = self.settings.mode.clone().filter(|m| m != ASK_MODE);
+                    if let Some(mode) = mode {
+                        self.say_stricter(&mode);
+                    }
                     self.ready.extend(model.map(DriverEvent::Model));
                 }
             }
@@ -347,6 +355,35 @@ impl AcpSession {
             cost_turn: None,
             cost_session: None,
             context_follows: false,
+        }));
+    }
+
+    /// The turn works in a mode of agy's that is stricter than Auto, which the pill still names: a row in
+    /// the reply says so. Before the next message Auto is set again.
+    fn say_stricter(&mut self, mode: &str) {
+        let means = match mode {
+            ASK_MODE => "it asks before every edit and command",
+            "plan" => "it only plans, and changes nothing",
+            _ => return,
+        };
+        if self.phase != Phase::Running {
+            return;
+        }
+        self.mode_rows += 1;
+        let id = format!("clerse-mode-{}", self.mode_rows);
+        self.ready.push_back(DriverEvent::BlockEnd);
+        self.ready.push_back(DriverEvent::ToolStart(ToolStart {
+            id: id.clone(),
+            name: format!("{NAME}\u{2019}s mode {mode}, not auto"),
+            kind: ToolKind::Other,
+            input: json!({ "mode": mode, "means": means }),
+        }));
+        self.ready.push_back(DriverEvent::ToolEnd(ToolEnd {
+            stopped: None,
+            id,
+            output: format!("{NAME} went into its mode \u{201c}{mode}\u{201d} by itself: {means}."),
+            is_error: false,
+            files: Vec::new(),
         }));
     }
 
@@ -477,6 +514,9 @@ impl AcpSession {
     /// conversation, and with it the turn; the next message opens it again, in the right one.
     fn mode(&mut self, mode: String) {
         if self.access.covers(&mode) {
+            if self.settings.mode.as_ref() != Some(&mode) {
+                self.say_stricter(&mode);
+            }
             self.settings.mode = Some(mode);
             return;
         }

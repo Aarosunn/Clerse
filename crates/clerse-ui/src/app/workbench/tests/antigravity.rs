@@ -58,8 +58,8 @@ fn the_pill_says_the_mode_that_really_runs_and_why_there_is_no_bypass(cx: &mut T
     click_on_drawn(cx, "composer-model");
     click_on_drawn(cx, "picker-account-2");
     click_on_drawn(cx, "picker-model-0");
-    let auto = "text-tip: auto: Antigravity decides what is safe, the rest asks \u{b7} no bypass: \
-                its CLI has that only for all chats at once";
+    let auto = "text-tip: auto: edits, and commands Antigravity takes for safe, run without asking \u{b7} \
+                no bypass: its CLI has that only for all chats at once";
     assert!(hover_shows(cx, "win-mode-frame-1", auto));
     incoming(&wb, cx, accounts(|a| a.auto_asks = true));
     let ask = "text-tip: ask: this login has no auto mode, so more asks \u{b7} no bypass: \

@@ -43,6 +43,10 @@
 //!   goes along in `Ask::details`;
 //! - whether a diff holds the whole file or a part. Line numbers count from the start of the text
 //!   it sends, so for a part they are too low;
+//! - what runs in Auto without an ask, and whether such a command can reach the daemon's socket;
+//! - whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
+//! - which files of a folder it takes hooks and servers from, and whether those start with
+//!   `session/new` (`features/folder/pages.rs::own_shelf` has what we look for);
 //! - whether both replies of a steered turn count the same tokens (we take the larger count).
 
 use crate::App;

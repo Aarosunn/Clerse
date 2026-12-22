@@ -58,7 +58,7 @@ pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
         (PermissionMode::Auto, Driver::Antigravity) => (
             "auto",
             PillTone::Quiet,
-            "Antigravity decides what is safe, the rest asks",
+            "edits, and commands Antigravity takes for safe, run without asking",
         ),
         (PermissionMode::Auto, Driver::Codex) => (
             "auto",
@@ -142,6 +142,10 @@ mod tests {
         agy.capabilities.modes = vec![Auto];
         let auto = pill(Auto, Modes::of(&[agy.clone()], 3));
         assert_eq!(auto.label.as_ref(), "auto");
+        assert!(
+            auto.tip
+                .contains("Antigravity takes for safe, run without asking")
+        );
         assert!(
             auto.tip.contains("no bypass: its CLI has"),
             "says why: {}",
