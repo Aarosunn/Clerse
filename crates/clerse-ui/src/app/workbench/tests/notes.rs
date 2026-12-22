@@ -28,14 +28,12 @@ fn focused_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
         t.camera.pan.x = 400. - r.x * t.camera.zoom;
         t.camera.pan.y = 200. - r.y * t.camera.zoom;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // Focus listeners (the editor's blur) only run in an active window.
     cx.update(|w, _| w.activate_window());
     click_on(cx, "note-editor");
     // The frame after the focus change is the one that has the editor's input handler.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     (wb, cx)
 }
@@ -78,8 +76,7 @@ fn leaving_a_note_saves_it_at_once(cx: &mut TestAppContext) {
     cx.simulate_input("hi");
     assert_eq!(sent(&wb, cx), vec![]);
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(
         saved_text(&sent(&wb, cx)),
         vec![(Some("hi".into()), "hi".into())]
@@ -99,8 +96,7 @@ fn a_new_empty_note_from_a_menu_takes_the_keyboard(cx: &mut TestAppContext) {
         panic!("{calls:?}")
     };
     view_answer(&wb, cx, a_view(3, item.clone()));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
@@ -113,8 +109,7 @@ fn rail_click_blurs_focused_note_and_saves_it(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), vec![]);
 
     click_on(cx, "rail-Keys");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 
     assert!(
         !cx.update(|w, app| wb.read(app).note_focused(w, app)),
@@ -136,8 +131,7 @@ fn rail_click_blurs_focused_note_and_saves_it(cx: &mut TestAppContext) {
 fn shift_click_in_note_does_not_pan_canvas(cx: &mut TestAppContext) {
     let (wb, cx) = focused_note(cx);
     cx.simulate_input("hello world");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 
     let bounds = cx.debug_bounds("note-editor").expect("note-editor bounds");
     let pan_before = wb.read_with(cx, |t, _| t.camera.pan);
@@ -153,8 +147,7 @@ fn shift_click_in_note_does_not_pan_canvas(cx: &mut TestAppContext) {
         gpui::MouseButton::Left,
         gpui::Modifiers::shift(),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 
     let pan_after = wb.read_with(cx, |t, _| t.camera.pan);
     assert_eq!(

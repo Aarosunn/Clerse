@@ -19,8 +19,7 @@ fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 
 /// Where node `n` is drawn: (window, item).
 fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         *l.node_of_item.iter().find(|(_, v)| **v == n).unwrap().0
@@ -31,10 +30,6 @@ fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, 
 /// drawn once keeps its entry after it is gone.)
 fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.msg_edit.is_some())
-}
-
-fn sel(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
 }
 
 /// Move the pointer onto user message `n`.
@@ -50,8 +45,7 @@ fn hover(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinI
 
 /// The pill on window 1's first message: `n/N`, or None without one.
 fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
@@ -88,8 +82,7 @@ fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: 
             Incoming::msg(ServerMsg::event(Event::NodeUpdated { node: n })),
         );
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
@@ -384,8 +377,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
         w.focus(&input.read(cx).focus);
     });
     // (gpui tells of the lost focus when the next frame draws.)
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let focused = cx.update(|w, cx| wb.read(cx).msg_edit_focused(w, cx));
     assert!(!focused, "the editor lost the focus");
     assert!(editing(&wb, cx));
@@ -461,8 +453,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         cx,
         Incoming::msg(ServerMsg::event(Event::NodeCreated { node: reply })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // M72: after `/clear`, only the new epoch's messages show; node 3 is item 0.
     incoming(
         &wb,
@@ -472,8 +463,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
             session_epoch: 1,
         })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let i = wb.read_with(cx, |t, _| {
         let of_item = &t.live_ref().unwrap().node_of_item;
         assert_eq!(of_item.get(&(1, 0)), Some(&3));
@@ -485,8 +475,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(b.center(), None, Modifiers::default());
     cx.run_until_parked();
     click_on(cx, sel(format!("edit-1-{i}")));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         cx.debug_bounds("edit-form").is_some(),
         "the bubble is an editor"
@@ -521,8 +510,7 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.activate_window());
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
@@ -560,8 +548,7 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
         calls
     };
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // The window is asked for by its new tip.
     assert_eq!(
         window_calls(&wb, cx),
@@ -620,8 +607,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
             l.dirty = true;
         })
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (title, rows, crumb) = wb.read_with(cx, |t, _| {
         let title = t
             .scene

@@ -2,16 +2,11 @@
 //! hover and tooltip delay: the pointer rests on a button and its text is drawn.
 use super::*;
 
-fn redraw(cx: &mut VisualTestContext) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-}
-
 /// A live canvas at 1600x1000, drawn.
 fn open_canvas(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    redraw(cx);
+    draw(cx);
     (wb, cx)
 }
 
@@ -30,13 +25,13 @@ pub(super) fn hover_shows(
     assert!(cx.debug_bounds(tip).is_none(), "{tip}: not drawn yet");
     cx.simulate_mouse_move(point(px(1590.), px(995.)), None, Modifiers::none());
     // A shown tooltip finds itself unhovered in a frame's prepaint and hides in the next.
-    redraw(cx);
-    redraw(cx);
+    draw(cx);
+    draw(cx);
     cx.simulate_mouse_move(b.center(), None, Modifiers::none());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
-    redraw(cx);
+    draw(cx);
     cx.debug_bounds(tip).is_some()
 }
 
@@ -60,7 +55,7 @@ fn the_rail_buttons_show_the_pages_titles(cx: &mut TestAppContext) {
 fn the_bottom_bar_and_the_map_show_the_pages_titles(cx: &mut TestAppContext) {
     let (_, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    redraw(cx);
+    draw(cx);
     for (sel, tip) in [
         ("bar-Focus", "text-tip: Focus: only this chat"),
         ("bar-ZoomOut", "text-tip: Zoom out"),
@@ -97,7 +92,7 @@ fn the_model_button_shows_the_chosen_effort(cx: &mut TestAppContext) {
     click_on(cx, "composer-model");
     click_on(cx, "picker-effort-0");
     click_on(cx, "picker-level-3");
-    redraw(cx);
+    draw(cx);
     wb.read_with(cx, |t, cx| {
         let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();
         assert_eq!(shown.effort.as_deref(), Some("Extra high"));

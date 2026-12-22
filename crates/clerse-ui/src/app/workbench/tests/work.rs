@@ -143,16 +143,14 @@ fn drag(cx: &mut TestAppContext) {
         }
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera_auto = false;
         t.camera.zoom = 0.35;
         t.camera.pan = point(0., 0.);
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let tab = cx
         .debug_bounds("section-title")
         .expect("a chat's tab")

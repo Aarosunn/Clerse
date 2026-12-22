@@ -1,7 +1,7 @@
 use super::*;
 use crate::fixtures::menu as menu_fixtures;
 use crate::state::NoDaemon;
-use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
+use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent, ProjectPatch};
 
 mod added;
 mod drag;
@@ -149,4 +149,45 @@ fn set(key: &str, value: Value) -> Action {
         key: key.into(),
         value,
     })
+}
+
+/// The collection "Work" of [`five`].
+const WORK: CollectionId = 2;
+
+/// Five canvases, newest first: a, b, c, d, e (ids 1 to 5). c and e are in Work, the rest in
+/// the Inbox. The sidebar lists Inbox (0) and Work (1).
+fn five() -> Live {
+    let mut l = live(
+        ["a", "b", "c", "d", "e"]
+            .into_iter()
+            .zip(1..)
+            .map(|(name, i)| {
+                (
+                    project(i, name, 0),
+                    turn(2 * i - 1, None, name, NOW - i * MIN),
+                )
+            })
+            .collect(),
+    );
+    l.collections.push(Collection {
+        id: WORK,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[2].collection_id = WORK;
+    l.projects[4].collection_id = WORK;
+    l
+}
+
+fn to(project_id: ProjectId, collection_id: CollectionId) -> ProjectPatch {
+    ProjectPatch {
+        project_id,
+        collection_id: Some(collection_id),
+        state: None,
+    }
+}
+
+/// The status bar's extras: "Range · 4 marked · 2 cut".
+fn extra(l: &Live, st: &MenuState) -> String {
+    screen_of(l, st).shell.status.extra
 }

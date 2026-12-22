@@ -2,8 +2,7 @@ use super::*;
 
 /// Redraw, so `debug_bounds` reflects what the last click changed.
 fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> bool {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     cx.debug_bounds(sel).is_some()
 }
 

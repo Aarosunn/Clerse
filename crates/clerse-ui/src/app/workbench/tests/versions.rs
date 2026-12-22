@@ -4,12 +4,6 @@
 use super::*;
 use clerse_protocol::{CanvasLayout, ViewKind, ViewState};
 
-fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_protocol::Node {
-    let mut n = node(id, parent, role);
-    n.content.text = text.into();
-    n
-}
-
 /// The head of a branch made at message 3.
 fn branch_5(docked: bool) -> clerse_protocol::Node {
     let mut n = heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool"));
@@ -44,25 +38,12 @@ fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     });
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    wb.update(cx, |t, _| {
-        t.glide = None;
-        t.camera_auto = false;
-        t.camera.zoom = 1.;
-        t.camera.pan = point(-300., 0.);
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    sent(&wb, cx);
+    seen_from_300(&wb, cx);
     (wb, cx)
 }
 
-fn sel(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
 fn thread_wins(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         (t.scene.windows.iter())
             .filter(|w| w.kind == crate::canvas::scene::WinKind::Thread)
@@ -73,8 +54,7 @@ fn thread_wins(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId>
 
 /// The counter beside window 1's `item`th item: `n/N`.
 fn pill_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, item: usize) -> Option<String> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
@@ -293,8 +273,7 @@ fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
     running.status = clerse_protocol::NodeStatus::Streaming;
     let ev = ServerMsg::event(Event::NodeUpdated { node: running });
     incoming(&wb, cx, Incoming::msg(ev));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let ask = item_of(&wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
     assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
@@ -312,8 +291,7 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     let ask = docked_in_place(&wb, cx);
     let count = sel(format!("att-1-{ask}-count"));
     let at = {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         cx.debug_bounds(count).expect("the counter").center()
     };
     let to = under_chat(&wb, cx);
@@ -498,8 +476,7 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
 fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let reply = item_of(&wb, cx, 4);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let row = cx
         .debug_bounds(sel(format!("reply-1-{reply}")))
         .unwrap()
