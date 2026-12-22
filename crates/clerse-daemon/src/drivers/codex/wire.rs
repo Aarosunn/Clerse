@@ -8,65 +8,16 @@
 //! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
-use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::drivers::rpc::message::{self, Line, lenient, text_at};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 
-/// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
-}
-
-/// A field of an ask that the user must see before they allow it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Shown<T> {
-    #[default]
-    Absent,
-    Is(T),
-    /// It is there, in a shape we do not know.
-    Unreadable,
-}
-
-impl<T> Shown<T> {
-    fn readable(&self) -> bool {
-        !matches!(self, Self::Unreadable)
-    }
-
-    pub fn get(self) -> Option<T> {
-        match self {
-            Self::Is(value) => Some(value),
-            Self::Absent | Self::Unreadable => None,
-        }
-    }
-}
-
-impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(match Value::deserialize(d)? {
-            Value::Null => Self::Absent,
-            value => serde_json::from_value(value).map_or(Self::Unreadable, Self::Is),
-        })
-    }
-}
-
-/// Codex's requests and ours count separately; the two kinds of id are never mixed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequestId {
-    Number(i64),
-    Text(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-pub struct RpcError {
-    #[serde(default, deserialize_with = "lenient")]
-    pub code: i64,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: String,
-}
+pub use crate::drivers::rpc::event::{
+    Answer, ChangeKind, InputOption, InputQuestion, PlanStep, Status, Tokens,
+};
+pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 /// One line from Codex.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,45 +44,32 @@ pub enum Incoming {
     Ignored,
 }
 
-#[derive(Deserialize)]
-struct Envelope {
-    #[serde(default, deserialize_with = "lenient")]
-    id: Option<RequestId>,
-    #[serde(default, deserialize_with = "lenient")]
-    method: Option<String>,
-    #[serde(default)]
-    params: Value,
-    #[serde(default)]
-    result: Value,
-    #[serde(default, deserialize_with = "lenient")]
-    error: Option<RpcError>,
-}
-
 pub fn parse_line(line: &[u8]) -> Incoming {
-    let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return parse_unread(line);
-    };
-    match (m.id, m.method) {
-        (Some(id), Some(method)) => Incoming::Request {
+    match message::read(line) {
+        Line::Request { id, method, params } => Incoming::Request {
             id,
-            request: ServerRequest::parse(method, m.params),
+            request: ServerRequest::parse(method, params),
         },
-        (Some(id), None) => Incoming::Reply {
-            id,
-            result: m.error.map_or(Ok(m.result), Err),
-        },
-        (None, Some(method)) => notification(&method, m.params).unwrap_or(Incoming::Ignored),
-        (None, None) => Incoming::Ignored,
+        Line::Reply { id, result } => Incoming::Reply { id, result },
+        Line::Notification { method, params } => {
+            notification(&method, params).unwrap_or(Incoming::Ignored)
+        }
+        Line::UnreadRequest(id) => Incoming::Unreadable(id),
+        Line::UnreadReply(_) | Line::Broken => unread_end(line),
     }
 }
 
-/// What a line was that cannot be read as a whole: cut off, or nested too deep. A request still
-/// needs its answer. The end of a turn must reach the chat, or it would go on "working": it comes
-/// as an empty [`Turn`], which ends whatever turn runs.
-pub(super) fn parse_unread(line: &[u8]) -> Incoming {
-    if let Some(id) = unread_request(line) {
-        return Incoming::Unreadable(id);
+/// What a line was of which only the `start` and the `end` were kept.
+pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
+    match message::unread(start, end) {
+        Line::UnreadRequest(id) => Incoming::Unreadable(id),
+        _ => unread_end(start),
     }
+}
+
+/// The end of a turn must reach the chat, or it would go on "working". One that cannot be read (cut
+/// off, or nested too deep) comes as an empty [`Turn`], which ends whatever turn runs.
+fn unread_end(line: &[u8]) -> Incoming {
     if text_at(line, &["method"]).as_deref() == Some("turn/completed")
         && let Some(thread_id) = text_at(line, &["params", "threadId"])
     {
@@ -139,87 +77,6 @@ pub(super) fn parse_unread(line: &[u8]) -> Incoming {
         return Incoming::Event { thread_id, event };
     }
     Incoming::Ignored
-}
-
-/// The text at `path`, if it stands before the part of `line` that cannot be read. Skips any depth.
-fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
-    struct Find<'a> {
-        path: &'a [&'a str],
-        found: &'a mut Option<String>,
-    }
-    impl<'de> DeserializeSeed<'de> for Find<'_> {
-        type Value = ();
-
-        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
-            d.deserialize_map(self)
-        }
-    }
-    impl<'de> Visitor<'de> for Find<'_> {
-        type Value = ();
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
-            while let Some(name) = fields.next_key::<String>()? {
-                match self.path {
-                    [last] if name == *last => *self.found = Some(fields.next_value()?),
-                    [first, rest @ ..] if name == *first => {
-                        let found = &mut *self.found;
-                        fields.next_value_seed(Find { path: rest, found })?;
-                    }
-                    _ => {
-                        fields.next_value::<IgnoredAny>()?;
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-    let mut found = None;
-    let find = Find {
-        path,
-        found: &mut found,
-    };
-    // An error only says where the readable part ends; what came before it counts.
-    let _ = find.deserialize(&mut serde_json::Deserializer::from_slice(line));
-    found
-}
-
-/// The id of a request in a line that cannot be read as a whole.
-/// Codex writes the id before the long part (recorded: `method`, `id`, `params`).
-pub(super) fn unread_request(line: &[u8]) -> Option<RequestId> {
-    #[derive(Default)]
-    struct Head {
-        method: bool,
-        id: Option<RequestId>,
-    }
-    impl<'de> Visitor<'de> for &mut Head {
-        type Value = ();
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a message")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
-            while let Some(name) = fields.next_key::<String>()? {
-                match name.as_str() {
-                    "id" => self.id = fields.next_value()?,
-                    name => {
-                        self.method |= name == "method";
-                        // Skips any depth.
-                        fields.next_value::<IgnoredAny>()?;
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-    let mut head = Head::default();
-    // An error only says where the readable part ends; what came before it counts.
-    let _ = serde_json::Deserializer::from_slice(line).deserialize_map(&mut head);
-    head.id.filter(|_| head.method)
 }
 
 /// What happened in a thread.
@@ -368,20 +225,6 @@ fn notification(method: &str, params: Value) -> Option<Incoming> {
         thread_id,
         event: event(p)?,
     })
-}
-
-/// The state of a turn, a tool call or a plan step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Status {
-    Pending,
-    InProgress,
-    Completed,
-    Failed,
-    Declined,
-    Interrupted,
-    #[default]
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -572,21 +415,6 @@ pub struct FileChange {
     pub diff: Shown<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum ChangeKind {
-    Add,
-    Delete,
-    Update {
-        /// Not lenient: with a target we cannot read, the change is [`ChangeKind::Unknown`].
-        #[serde(default)]
-        move_path: Option<String>,
-    },
-    #[default]
-    #[serde(other)]
-    Unknown,
-}
-
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct McpResult {
     #[serde(default, deserialize_with = "lenient")]
@@ -597,14 +425,6 @@ pub struct McpResult {
 pub struct McpError {
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PlanStep {
-    #[serde(rename = "step", default, deserialize_with = "lenient")]
-    pub text: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub status: Status,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -618,39 +438,6 @@ pub struct TokenUsage {
     pub last: Tokens,
     #[serde(default, deserialize_with = "lenient")]
     pub model_context_window: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tokens {
-    #[serde(rename = "totalTokens", default, deserialize_with = "lenient")]
-    pub total: u64,
-    /// Includes the cached ones.
-    #[serde(rename = "inputTokens", default, deserialize_with = "lenient")]
-    pub input: u64,
-    #[serde(rename = "cachedInputTokens", default, deserialize_with = "lenient")]
-    pub cached_input: u64,
-    /// Includes the thinking ones.
-    #[serde(rename = "outputTokens", default, deserialize_with = "lenient")]
-    pub output: u64,
-    #[serde(
-        rename = "reasoningOutputTokens",
-        default,
-        deserialize_with = "lenient"
-    )]
-    pub thinking: u64,
-}
-
-impl Tokens {
-    pub fn since(self, base: Tokens) -> Tokens {
-        Tokens {
-            total: self.total.saturating_sub(base.total),
-            input: self.input.saturating_sub(base.input),
-            cached_input: self.cached_input.saturating_sub(base.cached_input),
-            output: self.output.saturating_sub(base.output),
-            thinking: self.thinking.saturating_sub(base.thinking),
-        }
-    }
 }
 
 /// The usage windows of one limit. An update may leave out what did not change.
@@ -766,30 +553,6 @@ pub struct UserInputAsk {
     pub questions: Vec<InputQuestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InputQuestion {
-    pub id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub header: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub question: String,
-    /// The user may also type an answer.
-    #[serde(default, deserialize_with = "lenient")]
-    pub is_other: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub is_secret: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub options: Vec<InputOption>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct InputOption {
-    pub label: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub description: String,
-}
-
 /// An MCP server asks the user something through Codex.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -842,16 +605,6 @@ impl ElicitationAsk {
             _ => false,
         })
     }
-}
-
-/// What the user decided. Always for this one request: "always allow" is our own memory
-/// (`docs/spec/DRIVERS.md` §4.3), so `acceptForSession` and the like are never sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answer {
-    Allow,
-    Deny,
-    /// Question id → chosen labels or typed text.
-    Choices(BTreeMap<String, Vec<String>>),
 }
 
 impl ServerRequest {

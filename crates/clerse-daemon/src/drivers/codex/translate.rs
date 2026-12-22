@@ -11,235 +11,21 @@
 //!   comes wrapped in [`Event::Child`].
 
 use super::connection::{AskNumber, Message, Routed};
-use super::diff::{AskedPatch, asked_patches, file_patches};
+use super::diff::{asked_patches, file_patches};
 use super::wire::{
-    AgentActivity, AsyncQuestion, CommandAction, CommandAskKind, FileChange, InputQuestion, Item,
-    PlanStep, RateLimits, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens, Turn,
-    TurnError, same_turn,
+    AgentActivity, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item, RateLimits,
+    ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
 };
 use crate::drivers::claude::truncate;
-use clerse_protocol::{EndReason, FilePatch, ToolKind};
+use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Tool output kept per call (the same limit as the Claude driver's).
-const MAX_OUTPUT_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    TurnStart {
-        turn_id: String,
-    },
-    /// Codex started a turn although nobody sent anything. In place of its `TurnStart`; the rest of
-    /// it comes as usual.
-    SelfTurn,
-    /// A new message begins; the text before it is complete.
-    TextStart,
-    Text(String),
-    Thinking(String),
-    ToolStart(ToolStart),
-    ToolOutput {
-        id: String,
-        text: String,
-    },
-    ToolEnd(ToolEnd),
-    /// Commands of a stopped turn that could not be ended: they were reported as stopped, and may
-    /// run on.
-    StillRunning {
-        ids: Vec<String>,
-    },
-    Ask(Ask),
-    /// The ask needs no answer any more. Also follows our own answer.
-    AskGone(AskNumber),
-    /// Always the whole list.
-    Plan(Vec<PlanStep>),
-    Context {
-        used: u64,
-        max: Option<u64>,
-    },
-    /// The conversation was compacted.
-    Compacted,
-    /// Codex answers with another model than the one asked for.
-    Model(String),
-    Warning(String),
-    /// The turn goes on: Codex tries the request again by itself.
-    Retrying(Failure),
-    /// What a subagent does. `child_id` is the id of its `agent` call; after a chat was reopened
-    /// there may be no such call.
-    Child {
-        child_id: String,
-        event: Box<Event>,
-    },
-    /// The conversation can be forked after this turn.
-    ResumeAt(String),
-    TurnEnd {
-        end: TurnEnd,
-        /// Of this turn alone; `None` if Codex sent no count.
-        tokens: Option<Tokens>,
-        duration_ms: Option<i64>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolStart {
-    pub id: String,
-    pub kind: ToolKind,
-    pub name: String,
-    pub input: Value,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolEnd {
-    pub id: String,
-    pub outcome: ToolOutcome,
-    pub output: String,
-    pub exit_code: Option<i64>,
-    /// What an edit has changed. Empty if it was not made.
-    pub files: Vec<FilePatch>,
-}
-
-impl ToolEnd {
-    /// The text a chat shows as the call's result, and whether that is an error.
-    pub fn result(&self) -> (String, bool) {
-        let code = self.exit_code.filter(|code| *code != 0);
-        let (says, is_error) = match self.outcome {
-            ToolOutcome::Done => (None, false),
-            ToolOutcome::Failed if code.is_none() && self.output.is_empty() => {
-                (Some("failed"), true)
-            }
-            ToolOutcome::Failed => (None, true),
-            ToolOutcome::Declined => (Some("declined"), true),
-            ToolOutcome::Stopped => (Some("stopped"), true),
-            ToolOutcome::Background => (Some("still running in the background"), false),
-        };
-        let parts = [
-            says.map(str::to_owned),
-            code.map(|code| format!("exit code {code}")),
-            Some(self.output.clone()).filter(|output| !output.is_empty()),
-        ];
-        let parts: Vec<_> = parts.into_iter().flatten().collect();
-        (parts.join("\n"), is_error)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolOutcome {
-    Done,
-    Failed,
-    /// The user said no.
-    Declined,
-    /// The turn ended first.
-    Stopped,
-    /// The turn is over and the command still runs.
-    Background,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Ask {
-    /// For `Session::answer`.
-    pub id: AskNumber,
-    /// The tool call it is about, if any. One call can ask more than once.
-    pub tool_id: Option<String>,
-    /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
-    /// show all that would be allowed.
-    pub can_allow: bool,
-    pub what: AskKind,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum AskKind {
-    /// Run a command, mostly outside the sandbox.
-    Command {
-        /// Not a new command: input for one that is running.
-        input: bool,
-        command: Option<String>,
-        cwd: Option<String>,
-        reason: Option<String>,
-        /// `protocol://host` when it is about reaching a host.
-        network: Option<String>,
-        /// More rights the command wants, as Codex wrote them (`null`: none).
-        permissions: Value,
-    },
-    Edit {
-        /// Empty: Codex did not say what it wants to change.
-        files: Vec<AskedPatch>,
-        reason: Option<String>,
-        /// Allowing also opens this folder for writing until the session ends.
-        grant_root: Option<String>,
-    },
-    /// More rights for the rest of the turn.
-    Permissions {
-        permissions: Value,
-        cwd: Option<String>,
-        reason: Option<String>,
-    },
-    /// An MCP server asks.
-    Server {
-        server: String,
-        message: String,
-        url: Option<String>,
-        /// Details as the server or Codex wrote them, e.g. a tool's arguments (`null`: none).
-        meta: Value,
-    },
-    Question(Vec<InputQuestion>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnEnd {
-    Completed,
-    Interrupted,
-    Failed(Failure),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: FailureKind,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
-    /// A plan or spending limit is used up.
-    UsageLimit,
-    /// Too many requests, or the servers are busy: trying again later helps.
-    Overloaded,
-    ContextFull,
-    SignedOut,
-    ModelNotFound,
-    /// The network or a stream broke.
-    Connection,
-    /// A safety policy stopped it.
-    Policy,
-    Sandbox,
-    Other,
-}
-
-impl FailureKind {
-    /// Codex gives no HTTP status, only these names.
-    pub fn end_reason(self) -> EndReason {
-        match self {
-            Self::UsageLimit => EndReason::RateLimited,
-            Self::Overloaded => EndReason::Overloaded,
-            Self::SignedOut => EndReason::Auth,
-            Self::Connection => EndReason::ApiError,
-            Self::ContextFull
-            | Self::ModelNotFound
-            | Self::Policy
-            | Self::Sandbox
-            | Self::Other => EndReason::CliError,
-        }
-    }
-}
-
-/// Token counts as `NodeContent.usage` has them, in Claude's words. Codex counts the cached input
-/// as input too, Claude does not.
-pub fn usage(tokens: Tokens) -> Value {
-    json!({
-        "input_tokens": tokens.input.saturating_sub(tokens.cached_input),
-        "cache_read_input_tokens": tokens.cached_input,
-        "output_tokens": tokens.output,
-    })
-}
+pub use crate::drivers::rpc::event::{
+    Ask, AskKind, AskedPatch, Event, Failure, FailureKind, InputOption, InputQuestion, Status,
+    Tokens, ToolEnd, ToolOutcome, ToolStart, TurnEnd, usage,
+};
+pub use clerse_protocol::{FilePatch, ToolKind};
 
 /// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
@@ -740,6 +526,7 @@ impl Thread {
             tool_id,
             can_allow,
             what,
+            details: Value::Null,
         }));
     }
 }

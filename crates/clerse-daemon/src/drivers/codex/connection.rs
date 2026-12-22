@@ -1,13 +1,8 @@
 //! One `codex app-server` process and its threads.
 //!
-//! Three tasks own the pipes: the writer (stdin), the reader (stdout: matches replies to requests
-//! and hands each thread its messages) and the supervisor (the process itself). A
-//! [`Connection`] is the handle; dropping it ends the process.
-//!
-//! Limits: every request has a time limit. Every queue is bounded, except the one for refusals
-//! (one short line for each request of Codex). A thread whose owner reads too slowly holds the
-//! reader back for [`Limits::stall`] in all, then loses its place ([`ThreadEnd::TooSlow`]), so one
-//! stuck chat cannot freeze the others.
+//! `drivers/rpc/link.rs` owns the process and the pipes. The reader brings each line here
+//! ([`Shared::receive`]), which hands each thread its messages. A [`Connection`] is the handle;
+//! dropping it ends the process.
 //!
 //! No request of Codex is ever approved here. What a chat must decide goes to its
 //! [`ThreadEvents`] under a number of our own ([`AskNumber`]); what nobody can decide (no chat has
@@ -21,123 +16,26 @@
 use super::command::Launch;
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, RpcError,
-    ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
-    same_turn,
+    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, ServerRequest,
+    Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread, same_turn,
 };
-use crate::drivers::claude::{KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
+use crate::drivers::rpc::link::{Link, Peer, Running, start};
+use crate::drivers::rpc::message::REFUSED;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin};
-use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::watch;
 
-/// A longer line is skipped, not kept in memory. Command output comes whole at a command's end.
-const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
-/// Lines waiting for Codex to read them.
-const OUTGOING_QUEUE: usize = 256;
+pub use crate::drivers::rpc::AskNumber;
+pub use crate::drivers::rpc::inbox::End as ThreadEnd;
+pub use crate::drivers::rpc::link::{Error, Exit, Limits};
+
+/// For the log and for errors.
+const NAME: &str = "codex";
 /// A model list longer than this many pages is cut.
 const MAX_PAGES: usize = 20;
-/// JSON-RPC's "method not found" and "invalid request".
-const NOT_SERVED: i64 = -32601;
-const REFUSED: i64 = -32600;
-
-#[derive(Debug, Clone)]
-pub struct Limits {
-    /// For a request, from being queued to its reply.
-    pub request: Duration,
-    /// For opening a thread, which can load a long conversation and start MCP servers.
-    pub open: Duration,
-    /// For stopping a turn or the process, before harder means.
-    pub stop: Duration,
-    /// How long a thread's full queue may hold back the others, in all, until its owner has caught
-    /// up by half a queue. All threads together: see [`Patience`]. Well below `stop`: a reply to
-    /// an interrupt waits behind it.
-    pub stall: Duration,
-    /// Messages a thread may have waiting.
-    pub queue: usize,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            request: Duration::from_secs(30),
-            open: Duration::from_secs(60),
-            stop: Duration::from_secs(5),
-            stall: Duration::from_secs(1),
-            queue: 1024,
-        }
-    }
-}
-
-/// How the process ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Exit {
-    /// E.g. `exit status: 1`.
-    pub status: String,
-    pub stderr_tail: String,
-    /// We closed the connection.
-    pub asked: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Error {
-    /// The process could not be started.
-    Spawn(String),
-    /// Codex refused the request.
-    Refused {
-        method: &'static str,
-        error: RpcError,
-    },
-    TimedOut {
-        method: &'static str,
-    },
-    /// The process is gone.
-    Closed(Exit),
-    /// The reply lacks what we need.
-    BadReply {
-        method: &'static str,
-    },
-    /// The ask was answered before, or needs no answer any more.
-    AskGone,
-    /// This ask cannot take that answer; it is still open.
-    WrongAnswer,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Spawn(e) => write!(f, "cannot start codex: {e}"),
-            Self::Refused { method, error } => {
-                write!(
-                    f,
-                    "codex refused {method}: {} ({})",
-                    error.message, error.code
-                )
-            }
-            Self::TimedOut { method } => write!(f, "codex did not answer {method} in time"),
-            Self::Closed(exit) => {
-                write!(f, "codex ended ({})", exit.status)?;
-                match exit.stderr_tail.trim() {
-                    "" => Ok(()),
-                    tail => write!(f, ": {tail}"),
-                }
-            }
-            Self::BadReply { method } => write!(f, "codex answered {method} with nothing usable"),
-            Self::AskGone => write!(f, "this request needs no answer any more"),
-            Self::WrongAnswer => write!(f, "this request cannot take that answer"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// A message of one thread, or of a subagent it started (then `thread_id` is the subagent's).
 #[derive(Debug, Clone, PartialEq)]
@@ -155,46 +53,6 @@ pub enum Message {
     AskGone(AskNumber),
     /// The turn was stopped, but these commands of it (item ids) could not be ended.
     StillRunning(Vec<String>),
-}
-
-/// Our own number of an ask, never used twice while the daemon runs. Codex's ids start at 0 in
-/// every process, so an old card could otherwise answer another chat's ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AskNumber(u64);
-
-impl AskNumber {
-    pub(super) fn next() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-/// Why no more messages come.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ThreadEnd {
-    /// The process is gone; a running turn was cut off.
-    Closed(Exit),
-    /// The queue stayed full. The thread may still be working: interrupt its turn.
-    TooSlow,
-    /// The same thread was opened again, and the newer owner gets its messages.
-    Replaced,
-}
-
-struct Pending {
-    reply: oneshot::Sender<Result<Value, RpcError>>,
-    /// The request opens a thread: its messages follow the reply at once, so the reader itself
-    /// must put the thread in place.
-    opens: Option<ThreadSlot>,
-}
-
-#[derive(Clone)]
-struct ThreadSlot {
-    /// Tells two owners of the same thread apart.
-    owner: u64,
-    queue: mpsc::Sender<Routed>,
-    end: Arc<OnceLock<ThreadEnd>>,
-    /// Microseconds it has held the reader back. Only the reader uses it.
-    stalled: Arc<AtomicU64>,
 }
 
 /// A request of Codex that a chat was asked about.
@@ -227,8 +85,7 @@ struct RunningCommand {
 
 #[derive(Default)]
 struct State {
-    pending: HashMap<i64, Pending>,
-    threads: HashMap<String, ThreadSlot>,
+    threads: HashMap<String, Slot<Routed>>,
     /// Subagent thread → the thread a chat opens to get its messages. Kept when the chat closes:
     /// the subagent works on, and the chat may come back.
     children: HashMap<String, String>,
@@ -238,7 +95,6 @@ struct State {
     /// Commands (thread, item) of stopped turns that did not report their end yet.
     stopping: HashSet<(String, String)>,
     limits: BTreeMap<String, RateLimits>,
-    exit: Option<Exit>,
 }
 
 impl State {
@@ -334,111 +190,41 @@ impl State {
     }
 }
 
-/// How long full queues may still hold the reader back, over all threads: several stuck chats, one
-/// after the other, must not freeze the others either. At most two [`Limits::stall`] at once; a
-/// quarter of the time that passes is won back. So of any `t` it takes at most `2 * stall + t / 4`,
-/// which leaves room for a reply within [`Limits::stop`].
-struct Patience {
-    left: Duration,
-    at: Instant,
-}
-
-impl Patience {
-    fn new(stall: Duration) -> Self {
-        Self {
-            left: stall * 2,
-            at: Instant::now(),
-        }
-    }
-
-    fn left(&mut self, stall: Duration, now: Instant) -> Duration {
-        let passed = now.saturating_duration_since(self.at);
-        self.left = (self.left + passed / 4).min(stall * 2);
-        self.at = now;
-        self.left
-    }
-
-    /// The reader was held back for `waited`, until `now`.
-    fn spend(&mut self, waited: Duration, now: Instant) {
-        self.left = self.left.saturating_sub(waited);
-        self.at = now;
-    }
-}
-
 struct Shared {
-    limits: Limits,
-    /// Only the reader uses it.
-    patience: Mutex<Patience>,
-    outgoing: mpsc::Sender<String>,
-    /// Beside `outgoing`, because the reader must never wait to refuse, and no refusal may be lost.
-    refusals: mpsc::UnboundedSender<String>,
-    next: AtomicI64,
-    owners: AtomicU64,
+    link: Link,
     state: Mutex<State>,
     windows: watch::Sender<Vec<LimitWindow>>,
-    kill: tokio::sync::Notify,
 }
 
 pub struct Connection {
     shared: Arc<Shared>,
-    /// Dropped: the supervisor ends the process.
-    stop: oneshot::Sender<()>,
-    supervisor: JoinHandle<()>,
+    process: Running,
 }
 
 impl Connection {
     /// Starts the process and shakes hands.
     pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
-        let mut child = (launch.app_server().spawn())
-            .map_err(|e| Error::Spawn(format!("{}: {e}", launch.bin.display())))?;
-        let group = KillGroup(child.id());
-        let (stdin, stdout, stderr) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
-            return Err(Error::Spawn("no pipes".into()));
-        };
-        let (outgoing, lines) = mpsc::channel(OUTGOING_QUEUE);
-        let (refusals, refused) = mpsc::unbounded_channel();
-        let shared = Arc::new(Shared::new(limits, outgoing, refusals));
-        let (stop, stopped) = oneshot::channel();
-        let supervisor = tokio::spawn(supervise(
-            Process {
-                child,
-                group,
-                writer: tokio::spawn(write_lines(stdin, lines, refused)),
-                reader: tokio::spawn(read_lines(stdout, MAX_LINE_BYTES, shared.clone())),
-                stderr: tokio::spawn(read_tail(stderr)),
-            },
-            shared.clone(),
-            stopped,
-        ));
-        let connection = Self {
-            shared,
-            stop,
-            supervisor,
-        };
+        let (shared, process) = start(launch.app_server(), NAME, false, limits, Shared::new)?;
+        let connection = Self { shared, process };
         // `experimentalApi`: background terminals and `excludeTurns` are only there with it.
         let client = json!({
             "clientInfo": { "name": "clerse", "title": "Clerse", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": { "experimentalApi": true },
         });
         connection.request("initialize", client).await?;
-        connection
-            .shared
-            .send(json!({ "method": "initialized" }))
-            .await?;
+        let link = &connection.shared.link;
+        link.send(json!({ "method": "initialized" })).await?;
         Ok(connection)
     }
 
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
     pub async fn close(self) {
-        drop(self.stop);
-        let _ = self.supervisor.await;
+        self.process.close().await;
     }
 
     /// Kills the process at once. Every thread of it ends, so only when it ignores a stop.
     pub fn kill(&self) {
-        self.shared.kill.notify_one();
+        self.shared.link.kill();
     }
 
     /// Opens a thread. Its messages, and those of its subagents, go to the returned
@@ -449,22 +235,22 @@ impl Connection {
         options: &ThreadOptions,
     ) -> Result<(Opened, ThreadEvents), Error> {
         let (method, params) = open.request(options);
-        let (queue, messages) = mpsc::channel(self.shared.limits.queue.max(1));
-        let slot = ThreadSlot {
-            owner: self.shared.owners.fetch_add(1, Ordering::Relaxed),
-            queue,
-            end: Arc::default(),
-            stalled: Arc::default(),
-        };
+        let limits = &self.shared.link.limits;
+        let (slot, messages) = inbox(limits.queue);
         let mut events = ThreadEvents {
             thread_id: String::new(),
-            owner: slot.owner,
             messages,
-            end: slot.end.clone(),
             shared: self.shared.clone(),
         };
-        let reply = (self.shared)
-            .call(method, params, Some(slot), self.shared.limits.open)
+        // Its messages follow the reply at once, so the reader itself must put it in place.
+        let shared = self.shared.clone();
+        let opens = move |result: &Value| {
+            if let Some(thread_id) = result["thread"]["id"].as_str() {
+                shared.give_thread(thread_id, slot);
+            }
+        };
+        let reply = (self.shared.link)
+            .call(method, params, Some(Box::new(opens)), limits.open)
             .await?;
         let opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
@@ -498,11 +284,9 @@ impl Connection {
             turn.stopped |= same_turn(&turn.id, turn_id);
         }
         let params = json!({ "threadId": thread, "turnId": turn_id });
-        let limit = self.shared.limits.stop;
-        (self
-            .shared
-            .call("turn/interrupt", params, None, limit)
-            .await)
+        let link = &self.shared.link;
+        (link.call("turn/interrupt", params, None, link.limits.stop))
+            .await
             .map(drop)
     }
 
@@ -524,18 +308,19 @@ impl Connection {
     ) -> Result<(), Error> {
         // The place in the queue first: from here on nothing can fail between taking the ask and
         // sending its answer.
-        let place = self.shared.place().await?;
-        let mut state = self.shared.state();
-        if let Some(exit) = &state.exit {
-            return Err(Error::Closed(exit.clone()));
+        let link = &self.shared.link;
+        let place = link.place(link.limits.request).await?;
+        {
+            let mut state = self.shared.state();
+            let open = (state.asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
+            if let Some(open) = open {
+                let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
+                open.answered = true;
+                place.send(json!({ "id": open.id, "result": result }));
+                return Ok(());
+            }
         }
-        let open = (state.asks.get_mut(&ask))
-            .filter(|open| open.root == thread && !open.answered)
-            .ok_or(Error::AskGone)?;
-        let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
-        open.answered = true;
-        place.send(line(&json!({ "id": open.id, "result": result })));
-        Ok(())
+        Err(link.exit().map_or(Error::AskGone, Error::Closed))
     }
 
     /// The models the account can use, without the hidden ones.
@@ -568,7 +353,7 @@ impl Connection {
     }
 
     async fn request(&self, method: &'static str, params: Value) -> Result<Value, Error> {
-        self.shared.request(method, params).await
+        self.shared.link.request(method, params).await
     }
 }
 
@@ -576,9 +361,7 @@ impl Connection {
 /// refused, and later messages are thrown away.
 pub struct ThreadEvents {
     thread_id: String,
-    owner: u64,
-    messages: mpsc::Receiver<Routed>,
-    end: Arc<OnceLock<ThreadEnd>>,
+    messages: Inbox<Routed>,
     shared: Arc<Shared>,
 }
 
@@ -589,90 +372,65 @@ impl ThreadEvents {
 
     /// The next message; after the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Routed, ThreadEnd> {
-        match self.messages.recv().await {
-            Some(message) => Ok(message),
-            // Set before the queue is let go of, always.
-            None => Err(self.end.get().cloned().unwrap_or(ThreadEnd::Replaced)),
-        }
+        self.messages.next().await
     }
 }
 
 impl Drop for ThreadEvents {
     fn drop(&mut self) {
-        self.shared.forget_thread(self.owner);
+        let mine = |slot: &Slot<Routed>| slot.belongs_to(&self.messages);
+        self.shared.forget_thread(mine);
     }
 }
 
-/// Forgets a request whose caller is gone (time limit, or dropped).
-struct Waiting<'a>(&'a Shared, i64);
+impl Peer for Shared {
+    fn link(&self) -> &Link {
+        &self.link
+    }
 
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.state().pending.remove(&self.1);
+    async fn receive(self: &Arc<Self>, line: &[u8]) {
+        self.take_in(parse_line(line)).await;
+    }
+
+    async fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) {
+        match parse_unread(start, end) {
+            Incoming::Ignored => self.link.skipped(),
+            incoming => self.take_in(incoming).await,
+        }
+    }
+
+    fn ended(&self, exit: &Exit) {
+        let mut state = self.state();
+        for slot in state.threads.values() {
+            slot.end(ThreadEnd::Closed(exit.clone()));
+        }
+        let limits = std::mem::take(&mut state.limits);
+        // Dropping the slots wakes the chats.
+        *state = State {
+            limits,
+            ..State::default()
+        };
     }
 }
 
 impl Shared {
-    fn new(
-        limits: Limits,
-        outgoing: mpsc::Sender<String>,
-        refusals: mpsc::UnboundedSender<String>,
-    ) -> Self {
+    fn new(link: Link) -> Self {
         Self {
-            patience: Mutex::new(Patience::new(limits.stall)),
-            limits,
-            outgoing,
-            refusals,
-            next: AtomicI64::new(1),
-            owners: AtomicU64::new(1),
+            link,
             state: Mutex::default(),
             windows: watch::Sender::new(Vec::new()),
-            kill: tokio::sync::Notify::new(),
         }
-    }
-
-    fn patience(&self) -> MutexGuard<'_, Patience> {
-        self.patience.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn closed(&self) -> Error {
-        let exit = self.state().exit.clone();
-        Error::Closed(exit.unwrap_or_else(|| Exit {
-            status: "its input closed".into(),
-            stderr_tail: String::new(),
-            asked: false,
-        }))
-    }
-
-    /// Waits for a place in the queue to Codex.
-    async fn place(&self) -> Result<mpsc::Permit<'_, String>, Error> {
-        match timeout(self.limits.request, self.outgoing.reserve()).await {
-            Ok(Ok(place)) => Ok(place),
-            Ok(Err(_)) => Err(self.closed()),
-            Err(_) => Err(Error::TimedOut {
-                method: "a message",
-            }),
-        }
-    }
-
-    async fn send(&self, message: Value) -> Result<(), Error> {
-        self.place().await?.send(line(&message));
-        Ok(())
-    }
-
-    async fn request(&self, method: &'static str, params: Value) -> Result<Value, Error> {
-        self.call(method, params, None, self.limits.request).await
-    }
-
     /// All entries of a list that comes in pages.
     async fn list(&self, method: &'static str, mut params: Value) -> Result<Vec<Value>, Error> {
         let mut all = Vec::new();
         for _ in 0..MAX_PAGES {
-            let mut page = self.request(method, params.clone()).await?;
+            let mut page = self.link.request(method, params.clone()).await?;
             if let Value::Array(entries) = take(&mut page, "data") {
                 all.extend(entries);
             }
@@ -711,7 +469,7 @@ impl Shared {
             };
             // Not the reader: this may wait, and holds nobody back. A chat that does not read for
             // so long loses its place anyway.
-            let _ = slot.queue.send_timeout(routed, self.limits.request).await;
+            slot.queue(routed, self.link.limits.request).await;
         }
     }
 
@@ -726,7 +484,7 @@ impl Shared {
                 None => unnamed.push(item_id),
             }
         }
-        let failed = |e: Error| eprintln!("clerse-daemon: warn: codex: ending a command: {e}");
+        let failed = |e: Error| warn("ending a command", &e);
         if !unnamed.is_empty() {
             let method = "thread/backgroundTerminals/list";
             match self.list(method, json!({ "threadId": thread })).await {
@@ -734,18 +492,19 @@ impl Shared {
                     let item = unnamed.iter().find(|id| t["itemId"] == ***id)?;
                     Some((item.to_string(), t["processId"].as_str()?.to_owned()))
                 })),
-                Err(e) if not_served(&e) => return self.end_all_commands(thread, commands).await,
+                Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
                 Err(e) => failed(e),
             }
         }
         let mut ended = Vec::new();
         for (item, terminal) in named {
             let params = json!({ "threadId": thread, "processId": terminal });
-            match (self.request("thread/backgroundTerminals/terminate", params)).await {
+            let method = "thread/backgroundTerminals/terminate";
+            match self.link.request(method, params).await {
                 // `false`: it was not there. If it has ended by itself, it says so.
                 Ok(reply) if reply["terminated"] == true => ended.push(item),
                 Ok(_) => {}
-                Err(e) if not_served(&e) => return self.end_all_commands(thread, commands).await,
+                Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
                 Err(e) => failed(e),
             }
         }
@@ -756,95 +515,43 @@ impl Shared {
     /// even if the thread's older commands end with it.
     async fn end_all_commands(&self, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
         let params = json!({ "threadId": thread });
-        match self
-            .request("thread/backgroundTerminals/clean", params)
-            .await
-        {
+        let method = "thread/backgroundTerminals/clean";
+        match self.link.request(method, params).await {
             Ok(_) => commands.iter().map(|c| c.item_id.clone()).collect(),
             Err(e) => {
-                eprintln!("clerse-daemon: warn: codex: ending all commands: {e}");
+                warn("ending all commands", &e);
                 Vec::new()
             }
         }
     }
 
-    async fn call(
-        &self,
-        method: &'static str,
-        params: Value,
-        opens: Option<ThreadSlot>,
-        limit: Duration,
-    ) -> Result<Value, Error> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (reply, replied) = oneshot::channel();
-        {
-            let mut state = self.state();
-            if let Some(exit) = &state.exit {
-                return Err(Error::Closed(exit.clone()));
-            }
-            state.pending.insert(id, Pending { reply, opens });
-        }
-        let _waiting = Waiting(self, id);
-        let mut message = json!({ "id": id, "method": method });
-        if !params.is_null() {
-            message["params"] = params;
-        }
-        let answered = async {
-            let sent = self.outgoing.send(line(&message)).await;
-            // A writer that is gone means the process is going: the exit drops `reply`.
-            drop(sent);
-            replied.await
-        };
-        match timeout(limit, answered).await {
-            Ok(Ok(Ok(result))) => Ok(result),
-            Ok(Ok(Err(error))) => Err(Error::Refused { method, error }),
-            Ok(Err(_)) => Err(self.closed()),
-            Err(_) => Err(Error::TimedOut { method }),
-        }
-    }
-
-    /// Everything the reader does with one line.
-    async fn receive(self: &Arc<Self>, bytes: &[u8]) {
-        self.take_in(parse_line(bytes)).await;
-    }
-
     async fn take_in(self: &Arc<Self>, incoming: Incoming) {
         match incoming {
-            Incoming::Reply { id, result } => self.replied(&id, result),
-            Incoming::Request { id, request } => match request.thread_id().map(str::to_owned) {
-                Some(thread_id) => self.asked(id, thread_id, request).await,
-                None => {
-                    if let ServerRequest::Unsupported { method } = &request {
-                        eprintln!("clerse-daemon: warn: codex: refused its request {method}");
-                    }
-                    self.refuse(id, NOT_SERVED, "not supported by this client");
+            Incoming::Reply { id, result } => self.link.replied(&id, result),
+            Incoming::Request { id, request } => match (request.thread_id(), &request) {
+                (Some(thread_id), _) => self.asked(id, thread_id.to_owned(), request).await,
+                (None, ServerRequest::Unsupported { method }) => {
+                    self.link.refuse_unserved(id, method);
                 }
+                (None, _) => self.link.refuse_unread(id),
             },
             Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
             Incoming::RateLimits(limits) => self.merge_limits(limits),
-            Incoming::Unreadable(id) => self.refuse_unread(id),
+            Incoming::Unreadable(id) => self.link.refuse_unread(id),
             Incoming::Ignored => {}
         }
     }
 
-    fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) {
-        let RequestId::Number(id) = id else { return };
-        let mut state = self.state();
-        // Unknown: its caller gave up.
-        let Some(pending) = state.pending.remove(id) else {
-            return;
-        };
+    /// Gives a thread to a chat; an earlier owner loses it.
+    fn give_thread(&self, thread_id: &str, slot: Slot<Routed>) {
         let mut gone = Vec::new();
-        if let (Some(slot), Ok(result)) = (pending.opens, &result)
-            && let Some(thread_id) = result["thread"]["id"].as_str()
-            && let Some(old) = state.threads.insert(thread_id.to_owned(), slot)
-        {
-            let _ = old.end.set(ThreadEnd::Replaced);
+        let mut state = self.state();
+        if let Some(old) = state.threads.insert(thread_id.to_owned(), slot) {
+            old.end(ThreadEnd::Replaced);
             gone = state.take_asks(|ask| ask.root == thread_id);
         }
         drop(state);
         self.refuse_unowned(gone);
-        let _ = pending.reply.send(result);
     }
 
     async fn asked(&self, id: RequestId, from: String, request: ServerRequest) {
@@ -908,7 +615,7 @@ impl Shared {
             (state.threads.get(&root).cloned(), message)
         };
         for id in asks {
-            self.refuse(id, REFUSED, "the turn is over");
+            self.link.refuse(id, REFUSED, "the turn is over");
         }
         if let (Some(slot), Some(message)) = (slot, message) {
             self.deliver(slot, thread_id, message).await;
@@ -916,40 +623,20 @@ impl Shared {
     }
 
     /// Puts a message in the queue of its thread's owner.
-    async fn deliver(&self, slot: ThreadSlot, thread_id: String, message: Message) {
-        if slot.queue.capacity() * 2 >= slot.queue.max_capacity() {
-            slot.stalled.store(0, Ordering::Relaxed); // it has caught up
-        }
-        let stalled = Duration::from_micros(slot.stalled.load(Ordering::Relaxed));
-        let since = Instant::now();
-        let in_all = self.patience().left(self.limits.stall, since);
-        let left = self.limits.stall.saturating_sub(stalled).min(in_all);
+    async fn deliver(&self, slot: Slot<Routed>, thread_id: String, message: Message) {
         let routed = Routed { thread_id, message };
-        let sent = slot.queue.send_timeout(routed, left).await;
-        let waited = since.elapsed();
-        self.patience().spend(waited, since + waited);
-        match sent {
-            Ok(()) => {
-                let stalled = (stalled + waited).as_micros();
-                let stalled = u64::try_from(stalled).unwrap_or(u64::MAX);
-                slot.stalled.store(stalled, Ordering::Relaxed);
-            }
-            // Its owner is gone, and gave the thread up (`ThreadEvents::drop`), asks included;
+        if !slot.deliver(routed, &self.link).await {
+            // An owner that is gone gave the thread up (`ThreadEvents::drop`), asks included;
             // unless this ask came in between.
-            Err(mpsc::error::SendTimeoutError::Closed(_)) => self.forget_thread(slot.owner),
-            Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
-                eprintln!("clerse-daemon: warn: codex: a chat reads its thread too slowly");
-                let _ = slot.end.set(ThreadEnd::TooSlow);
-                self.forget_thread(slot.owner);
-            }
+            self.forget_thread(|s| s.same(&slot));
         }
     }
 
     /// Takes a thread from its owner and refuses what still waits for them.
-    fn forget_thread(&self, owner: u64) {
+    fn forget_thread(&self, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())
-            .find(|(_, slot)| slot.owner == owner)
+            .find(|(_, slot)| owned(slot))
             .map(|(id, _)| id.clone())
         else {
             return;
@@ -962,20 +649,8 @@ impl Shared {
 
     fn refuse_unowned(&self, asks: Vec<RequestId>) {
         for id in asks {
-            self.refuse(id, REFUSED, "no chat has this thread open");
+            (self.link).refuse(id, REFUSED, "no chat has this thread open");
         }
-    }
-
-    fn refuse_unread(&self, id: RequestId) {
-        eprintln!("clerse-daemon: warn: codex: refused a request that cannot be read");
-        self.refuse(id, REFUSED, "too long or too deep to read");
-    }
-
-    /// Answers with an error: Codex goes on without what it asked for. Never waits.
-    fn refuse(&self, id: RequestId, code: i64, why: &str) {
-        let error = json!({ "id": id, "error": { "code": code, "message": why } });
-        // Fails only when the process is ending.
-        let _ = self.refusals.send(line(&error));
     }
 
     fn merge_limits(&self, new: RateLimits) {
@@ -997,35 +672,6 @@ impl Shared {
             changed
         });
     }
-
-    /// Tells everyone who waits that the process is gone.
-    fn finish(&self, exit: Exit) {
-        let mut state = self.state();
-        for slot in state.threads.values() {
-            let _ = slot.end.set(ThreadEnd::Closed(exit.clone()));
-        }
-        let limits = std::mem::take(&mut state.limits);
-        // Dropping the rest wakes the waiting: `exit` must be there first, so under one lock.
-        *state = State {
-            limits,
-            exit: Some(exit),
-            ..State::default()
-        };
-    }
-}
-
-/// Does this Codex not know the method? Any other refusal is about this one call. Codex reads the
-/// whole request into a list of the methods it knows, so a new one is an "invalid request" to it.
-fn not_served(error: &Error) -> bool {
-    let Error::Refused { method, error } = error else {
-        return false;
-    };
-    let unknown = || {
-        error
-            .message
-            .contains(&format!("unknown variant `{method}`"))
-    };
-    error.code == NOT_SERVED || (error.code == REFUSED && unknown())
 }
 
 /// Takes a field out of a reply of any shape (`null`: it has none).
@@ -1033,154 +679,8 @@ fn take(reply: &mut Value, field: &str) -> Value {
     reply.get_mut(field).map(Value::take).unwrap_or_default()
 }
 
-fn line(message: &Value) -> String {
-    let mut line = message.to_string();
-    line.push('\n');
-    line
-}
-
-struct Process {
-    child: Child,
-    group: KillGroup,
-    writer: JoinHandle<()>,
-    reader: JoinHandle<()>,
-    stderr: JoinHandle<String>,
-}
-
-/// Waits for the process to end, or makes it; then tells the threads.
-async fn supervise(process: Process, shared: Arc<Shared>, mut stop: oneshot::Receiver<()>) {
-    let Process {
-        mut child,
-        mut group,
-        writer,
-        mut reader,
-        stderr,
-    } = process;
-    let limit = shared.limits.stop;
-    let mut asked = false;
-    let mut read_all = false;
-    tokio::select! {
-        _ = child.wait() => {}
-        // Its output closed: it is ending, or useless.
-        _ = &mut reader => read_all = true,
-        _ = shared.kill.notified() => {
-            asked = true;
-            group.kill();
-        }
-        _ = &mut stop => asked = true,
-    }
-    // Closes its stdin, which is how it is asked to end.
-    writer.abort();
-    tokio::select! {
-        _ = timeout(limit, child.wait()) => {}
-        _ = shared.kill.notified() => {}
-    }
-    // Its helpers too, and itself if it is still there. After this the id may be reused.
-    group.kill();
-    group.0 = None;
-    let status = match child.wait().await {
-        Ok(status) => status.to_string(),
-        Err(e) => e.to_string(),
-    };
-    // What it wrote before it ended still counts. A process that left the group could hold the
-    // pipes open, hence the limits.
-    if !read_all && timeout(limit, &mut reader).await.is_err() {
-        reader.abort();
-    }
-    let abort = stderr.abort_handle();
-    let stderr_tail = match timeout(limit, stderr).await {
-        Ok(tail) => tail.unwrap_or_default(),
-        Err(_) => {
-            abort.abort();
-            String::new()
-        }
-    };
-    shared.finish(Exit {
-        status,
-        stderr_tail,
-        asked,
-    });
-}
-
-async fn write_lines(
-    mut stdin: ChildStdin,
-    mut lines: mpsc::Receiver<String>,
-    mut refusals: mpsc::UnboundedReceiver<String>,
-) {
-    loop {
-        let line = tokio::select! {
-            line = lines.recv() => line,
-            line = refusals.recv() => line,
-        };
-        let Some(line) = line else { return };
-        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-            return; // it is ending; the supervisor sees that
-        }
-    }
-}
-
-async fn read_lines(stdout: impl AsyncRead + Unpin, max: usize, shared: Arc<Shared>) {
-    let mut stdout = BufReader::with_capacity(64 * 1024, stdout);
-    let mut line = Vec::new();
-    loop {
-        match read_line(&mut stdout, &mut line, max).await {
-            Ok(Line::Whole) => shared.receive(&line).await,
-            Ok(Line::TooLong) => match parse_unread(&line) {
-                Incoming::Ignored => eprintln!("clerse-daemon: warn: codex: skipped a huge line"),
-                incoming => shared.take_in(incoming).await,
-            },
-            Ok(Line::End) | Err(_) => return,
-        }
-        // One long line must not keep its memory for good.
-        if line.capacity() > 1024 * 1024 {
-            line = Vec::new();
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Line {
-    Whole,
-    TooLong,
-    End,
-}
-
-/// Reads one line into `line`, without its end. Of a line over `max` bytes only the start is kept.
-async fn read_line(
-    from: &mut (impl AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
-    max: usize,
-) -> std::io::Result<Line> {
-    line.clear();
-    let mut too_long = false;
-    loop {
-        let bytes = from.fill_buf().await?;
-        let end = bytes.iter().position(|b| *b == b'\n');
-        let part = &bytes[..end.unwrap_or(bytes.len())];
-        let (used, last) = (part.len() + usize::from(end.is_some()), bytes.is_empty());
-        too_long |= line.len() + part.len() > max;
-        if !too_long {
-            line.extend_from_slice(part);
-        }
-        from.consume(used);
-        if last && line.is_empty() && !too_long {
-            return Ok(Line::End);
-        }
-        if last || end.is_some() {
-            return Ok(if too_long { Line::TooLong } else { Line::Whole });
-        }
-    }
-}
-
-async fn read_tail(mut stderr: ChildStderr) -> String {
-    let mut tail = Vec::new();
-    let mut part = [0; 4096];
-    while let Ok(n @ 1..) = stderr.read(&mut part).await {
-        tail.extend_from_slice(&part[..n]);
-        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
-        tail.drain(..excess);
-    }
-    String::from_utf8_lossy(&tail).into_owned()
+fn warn(what: &str, error: &Error) {
+    eprintln!("clerse-daemon: warn: codex: {what}: {}", error.text(NAME));
 }
 
 #[cfg(test)]
@@ -1188,34 +688,13 @@ mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
     use super::*;
-
-    #[tokio::test]
-    async fn lines_are_split_and_a_huge_one_is_skipped() {
-        let mut from = BufReader::with_capacity(3, &b"abcd\n\n0123456789\nef"[..]);
-        let mut line = Vec::new();
-        let mut seen = Vec::new();
-        loop {
-            let read = read_line(&mut from, &mut line, 5).await.unwrap();
-            let text = String::from_utf8(line.clone()).unwrap();
-            match read {
-                Line::Whole => seen.push(text),
-                Line::TooLong => seen.push("skipped".into()),
-                Line::End => break,
-            }
-        }
-        assert_eq!(seen, ["abcd", "", "skipped", "ef"]);
-    }
-
-    #[tokio::test]
-    async fn the_start_of_a_huge_line_is_kept_to_find_its_id() {
-        let text = br#"{"method":"m","id":3,"params":{"command":"0123456789"}}"#;
-        let mut from = BufReader::with_capacity(8, &text[..]);
-        let mut line = Vec::new();
-        let read = read_line(&mut from, &mut line, 40).await.unwrap();
-        assert_eq!(read, Line::TooLong);
-        let id = RequestId::Number(3);
-        assert_eq!(parse_unread(&line), Incoming::Unreadable(id));
-    }
+    use crate::drivers::rpc::inbox::Patience;
+    use crate::drivers::rpc::link;
+    use crate::drivers::rpc::message::NOT_SERVED;
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
 
     /// What Codex waits for, and the end of a turn, count also when their line is too long.
     #[tokio::test]
@@ -1234,7 +713,7 @@ mod tests {
         let lines = [ask, text, end].join("\n");
         // In small parts, as a pipe brings it.
         let (mut stdin, stdout) = tokio::io::duplex(64);
-        let read = read_lines(stdout, 200, codex.connection.shared.clone());
+        let read = link::read_lines(stdout, 200, codex.connection.shared.clone());
         let write = async move { stdin.write_all(lines.as_bytes()).await.unwrap() };
         tokio::join!(read, write);
         assert_eq!(codex.refusals(), [json!(3)]);
@@ -1259,18 +738,15 @@ mod tests {
     const SOON: Duration = Duration::from_secs(10);
 
     fn play(limits: Limits, places: usize) -> Played {
-        let (outgoing, lines) = mpsc::channel(places);
-        let (refusals, refused) = mpsc::unbounded_channel();
-        let shared = Arc::new(Shared::new(limits, outgoing, refusals));
+        let (link, written) = Link::new(NAME, false, limits, places);
         let connection = Connection {
-            shared,
-            stop: oneshot::channel().0,
-            supervisor: tokio::spawn(async {}),
+            shared: Arc::new(Shared::new(link)),
+            process: Running::nothing(),
         };
         Played {
             connection,
-            lines,
-            refused,
+            lines: written.lines,
+            refused: written.refusals,
         }
     }
 
@@ -1748,7 +1224,7 @@ mod tests {
         let ask = ask_of(&mut events).await;
         // Codex does not read: the answer fails, and the ask stays open.
         let shared = codex.connection.shared.clone();
-        shared.send(json!({ "id": "full" })).await.unwrap();
+        shared.link.send(json!({ "id": "full" })).await.unwrap();
         let answered = codex.connection.answer("t", ask, &Answer::Allow).await;
         assert!(
             matches!(answered, Err(Error::TimedOut { .. })),

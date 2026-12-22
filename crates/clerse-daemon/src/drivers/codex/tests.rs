@@ -6,6 +6,7 @@ use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
 };
 use super::wire::*;
+use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -23,6 +24,13 @@ fn received(name: &str) -> Vec<Value> {
         .filter(|l| l["dir"] == "recv")
         .map(|mut l| l["msg"].take())
         .collect()
+}
+
+fn unread_request(line: &[u8]) -> Option<RequestId> {
+    match message::unread(line, line) {
+        message::Line::UnreadRequest(id) => Some(id),
+        _ => None,
+    }
 }
 
 fn parse(message: &Value) -> Incoming {
@@ -994,9 +1002,12 @@ fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
     };
     let whole = line("turn/completed");
     assert_eq!(parse_line(whole.as_bytes()), end);
-    assert_eq!(parse_unread(&whole.as_bytes()[..80]), end);
+    assert_eq!(parse_unread(&whole.as_bytes()[..80], b""), end);
     // Cut before it says whose turn it is; or not a turn's end.
-    assert_eq!(parse_unread(&whole.as_bytes()[..50]), Incoming::Ignored);
+    assert_eq!(
+        parse_unread(&whole.as_bytes()[..50], b""),
+        Incoming::Ignored
+    );
     let other = line("item/completed");
     assert_eq!(parse_line(other.as_bytes()), Incoming::Ignored);
 }

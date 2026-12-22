@@ -1,20 +1,8 @@
 //! Codex's per-file diffs as our [`PatchHunk`]s.
 
 use super::wire::{ChangeKind, FileChange, Shown};
+use crate::drivers::rpc::event::{AskedPatch, MAX_PATCH_BYTES};
 use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
-
-/// Above this, one tool call's hunks are not kept (the same limit as the Claude driver's).
-const MAX_PATCH_BYTES: usize = 64 * 1024;
-
-/// What an ask wants to do to one file. Not the protocol's [`FilePatch`]: that one cannot tell "no
-/// change" from a change we cannot show.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AskedPatch {
-    pub path: String,
-    pub kind: ChangeKind,
-    /// `None`: the diff could not be read, so it must not be shown as "no change".
-    pub hunks: Option<Vec<PatchHunk>>,
-}
 
 /// The files an edit has changed. Without hunks where we have none to show.
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
