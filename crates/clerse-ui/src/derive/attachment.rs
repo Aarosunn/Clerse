@@ -168,7 +168,8 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
 
 /// The lines of a Read's result and the number the first one has. Claude numbers them itself
 /// (`cat -n`: a right-aligned number, then a tab or an arrow); that prefix is taken off so the
-/// card draws its own gutter.
+/// card draws its own gutter. A line without one stays as it is: the mark where the daemon cut a long
+/// result, a note of the CLI at the end.
 fn read_lines(result: &str) -> (u32, Vec<String>) {
     let split = |l: &str| -> Option<(u32, String)> {
         let rest = l.trim_start();
@@ -177,22 +178,12 @@ fn read_lines(result: &str) -> (u32, Vec<String>) {
         let body = rest[digits..].strip_prefix(['\t', '\u{2192}'])?;
         Some((n, body.to_string()))
     };
-    let lines: Vec<&str> = result.lines().collect();
-    let numbered: Option<Vec<(u32, String)>> = lines
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| split(l))
-        .collect();
-    match numbered {
-        Some(n) if !n.is_empty() => (
-            n[0].0,
-            lines
-                .iter()
-                .map(|l| split(l).map_or_else(String::new, |(_, b)| b))
-                .collect(),
-        ),
-        _ => (1, lines.iter().map(|l| l.to_string()).collect()),
-    }
+    let first = result.lines().find(|l| !l.trim().is_empty());
+    let Some((first, _)) = first.and_then(split) else {
+        return (1, result.lines().map(str::to_string).collect());
+    };
+    let body = |l: &str| split(l).map_or_else(|| l.to_string(), |(_, b)| b);
+    (first, result.lines().map(body).collect())
 }
 
 pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
@@ -345,5 +336,25 @@ mod tests {
             ]
         );
         assert_eq!(hunks, 2);
+    }
+
+    #[test]
+    fn a_long_read_cut_by_the_daemon_keeps_its_line_numbers() {
+        let cut = format!(
+            "     7\tfn a() {{\n     8\t\n     9\t}}\n{}",
+            clerse_protocol::CUT_MARK.trim()
+        );
+        let (first, lines) = read_lines(&cut);
+        assert_eq!(first, 7);
+        assert_eq!(
+            lines,
+            ["fn a() {", "", "}", clerse_protocol::CUT_MARK.trim()]
+        );
+        // No numbers at its start: the text as it is.
+        let plain = "File is empty\n1\tx";
+        assert_eq!(
+            read_lines(plain),
+            (1, vec!["File is empty".into(), "1\tx".into()])
+        );
     }
 }
