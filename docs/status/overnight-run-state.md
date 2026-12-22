@@ -189,6 +189,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 04:12: D1 part G done (`cb040e09`), in the gate as L7, behind L11. Then real turns 10 and 12 of REAL.md BEFORE any other btw on Codex (are the user's servers really off?), then 3, 5 to 9, 11, 13. Security review must cover `turn_servers_off`, `servers_on`, `deaf`.
 - For the owner: the wording of the Hard rules in `CLAUDE.md` for Codex (which binary, which variables are removed, what Bypass means) is ready in `.runs/tmp/D1/CLAUDE.md.patch` and NOT applied: hard rules change only by the owner. Its layout and env lines go with row C.
 
+- 04:16: L6 (P4b 5, 6) and L11 (D1 F) on main. Real Codex turns 10 to 12 done with part G's daemon (9 of 40 turns, 17 of 60 processes): with the owner's own config a normal thread has 124 server and app tools, a side question 0; asked for a file it writes nothing. Left to it: Codex's own web search and image tool (for the security review: is that right for a side question?). A server given with `-c` on Codex's command line makes a btw fail ("invalid transport"): Clerse never does that. Open of REAL.md: 3, 5, 6 to 9, 13.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
