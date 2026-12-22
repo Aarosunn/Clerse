@@ -117,7 +117,13 @@ impl KillTree {
     /// tree since the last time is forgotten, unless it left because the child is dead.
     pub(crate) fn note(&mut self) {
         let mut known = self.known();
-        known.extend(descendants(&known, &rows()));
+        let mut below = descendants(&known, &rows());
+        if self.known() != known {
+            // The child died while we looked: what it had started is no longer below it.
+            known = self.known();
+            below = descendants(&known, &rows());
+        }
+        known.extend(below);
         known.retain(|p| Some(*p) != self.root && p.lives());
         self.seen = known;
     }
@@ -157,7 +163,13 @@ impl KillTree {
         if tree.iter().any(Proc::lives) {
             tree.iter().for_each(|p| p.signal(libc::SIGSTOP));
             for _ in 0..LOOKS {
-                let new = descendants(&tree, &rows());
+                let mut new = descendants(&tree, &rows());
+                // More than before if the child has died since: see `note`.
+                let known = self.known().into_iter();
+                let more: Vec<_> = known
+                    .filter(|p| !tree.contains(p) && !new.contains(p))
+                    .collect();
+                new.extend(more);
                 if new.is_empty() {
                     break;
                 }
