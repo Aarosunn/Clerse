@@ -1,58 +1,8 @@
-//! A workspace's saved canvas: window placements and the camera, as the daemon
-//! stores them (`canvas.get` / `canvas.set`, `CanvasLayout`). Pure: no gpui.
-//!
-//! Derive draws a chat, its branches and its Views as its section lays them out
-//! (`canvas::section`, `CanvasLayout::sections`); a [`WindowPlacement`] is a branch that stands
-//! free while its chat is parked. [`apply`] moves those. A size of 0 keeps the derived one. A
-//! `chat` placement is a canvas saved before there were sections: the chat's section starts there
-//! (`derive`). A loose View stores its own place (`View::place`); `view` placements older
-//! canvases saved are skipped. Pinned files are not saved.
+//! A workspace's saved camera, as the daemon stores it (`canvas.get` / `canvas.set`,
+//! `CanvasLayout::camera`). Pure: no gpui. The windows' places are their sections'
+//! (`canvas::section`, `CanvasLayout::sections`) and a loose View's own (`View::place`).
 
-use clerse_protocol::{CanvasLayout, WindowKind, WindowPlacement};
-
-use crate::canvas::scene::{Rect, Win, WinId};
-
-/// Move the free windows (in no section) that have a stored placement; other ids are skipped.
-pub fn apply(layout: &CanvasLayout, windows: &mut [Win]) {
-    for p in &layout.windows {
-        // A loose View's place is the View's own (`View::place`); older canvases saved Views
-        // here, and those are skipped.
-        if matches!(p.kind, WindowKind::Unknown | WindowKind::View) {
-            continue;
-        }
-        let id = p.id as WinId;
-        let Some(w) = (windows.iter_mut()).find(|w| w.id == id && w.section.is_none()) else {
-            continue;
-        };
-        (w.rect.x, w.rect.y) = (p.x as f32, p.y as f32);
-        if p.w > 0. && p.h > 0. {
-            (w.rect.w, w.rect.h) = (p.w as f32, p.h as f32);
-        }
-    }
-}
-
-/// The stored placement of window `id` (a branch of a parked chat), if any.
-pub fn find(layout: &CanvasLayout, id: WinId) -> Option<&WindowPlacement> {
-    (layout.windows.iter())
-        .find(|p| !matches!(p.kind, WindowKind::View | WindowKind::Unknown) && p.id == id as i64)
-}
-
-/// `layout` with window `id` (a branch of a parked chat) standing free at `rect` (a size of 0
-/// keeps the derived one), or with no place of its own (`None`).
-pub fn place_free(layout: &CanvasLayout, id: WinId, rect: Option<Rect>) -> CanvasLayout {
-    let (kind, id) = (WindowKind::Branch, id as i64);
-    let mut out = layout.clone();
-    (out.windows).retain(|p| p.kind != kind || p.id != id);
-    out.windows.extend(rect.map(|r| WindowPlacement {
-        kind,
-        id,
-        x: f64::from(r.x),
-        y: f64::from(r.y),
-        w: f64::from(r.w),
-        h: f64::from(r.h),
-    }));
-    out
-}
+use crate::canvas::scene::Rect;
 
 /// The stored camera as (pan, zoom) in window px, from the canvas point at the top-left.
 pub fn camera_in(c: &clerse_protocol::Camera) -> ((f32, f32), f32) {
@@ -103,78 +53,6 @@ pub fn camera_moved(saved: Option<&clerse_protocol::Camera>, pan: (f32, f32), zo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::{Body, TabStatus, WinKind};
-
-    fn win(id: WinId, kind: WinKind) -> Win {
-        Win {
-            id,
-            section: None,
-            kind,
-            title: String::new(),
-            meta: None,
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.,
-            branch: None,
-            pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-            rect: Rect {
-                x: 1.,
-                y: 2.,
-                w: 300.,
-                h: 220.,
-            },
-            body: Body::Empty,
-        }
-    }
-
-    #[test]
-    fn place_free_then_apply_round_trips_and_zero_size_keeps_the_derived_one() {
-        let view = crate::viewer::view_win(3);
-        let mut tiled = win(7, WinKind::Thread);
-        tiled.section = Some(crate::canvas::layout::MAIN);
-        let wins = vec![win(5, WinKind::Thread), win(view, WinKind::Diff), tiled];
-        let r = |x, y, w, h| Rect { x, y, w, h };
-        let l = place_free(&CanvasLayout::default(), 5, Some(r(30., 40., 0., 0.)));
-        let l = place_free(&l, 7, Some(r(9., 9., 9., 9.)));
-        let kinds: Vec<_> = l.windows.iter().map(|p| (p.kind, p.id)).collect();
-        assert_eq!(kinds, [(WindowKind::Branch, 5), (WindowKind::Branch, 7)]);
-        // A View placement an older canvas saved: a View's place is its own now.
-        let mut old = l.clone();
-        old.windows.push(WindowPlacement {
-            kind: WindowKind::View,
-            id: 3,
-            x: 50.,
-            y: 60.,
-            w: 400.,
-            h: 100.,
-        });
-        let mut out = wins.clone();
-        apply(&old, &mut out);
-        assert_eq!(out[0].rect, r(30., 40., 300., 220.), "size 0: derived");
-        assert_eq!(out[1].rect, wins[1].rect, "a View placement moves nothing");
-        assert_eq!(
-            out[2].rect, wins[2].rect,
-            "a tile is its section's, not moved"
-        );
-        assert_eq!(find(&old, 3), None, "nor is it found");
-        // Placing a window again replaces its placement; `None` drops it.
-        let l = place_free(&l, 5, Some(r(1., 1., 0., 0.)));
-        assert_eq!(l.windows.len(), 2);
-        assert_eq!(find(&l, 5).map(|p| (p.x, p.y)), Some((1., 1.)));
-        let l = place_free(&l, 5, None);
-        assert_eq!(find(&l, 5), None);
-    }
 
     /// Probe 2026-12-11 (c) raised a saved 50% camera because low zoom drew grey sketch lines;
     /// text is now text at every zoom (owner 2026-12-20), so a saved camera in the user's range

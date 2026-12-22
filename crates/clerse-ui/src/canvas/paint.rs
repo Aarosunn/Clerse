@@ -795,15 +795,16 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
-    // A folded window is its tab on a base: lines meet it at the base (the routing's "tab height"
-    // and "middle of the rect" then land mid-base). Only the routed rect shrinks, not the obstacle.
+    // A folded window is its head on a strip: lines meet it at the strip (the routing's "tab
+    // height" and "middle of the rect" then land mid-strip). Only the routed rect shrinks, not the
+    // obstacle.
     let routed = |id: WinId| -> Option<Rect> {
         let r = *rect_of.get(&id)?;
         let folded = scene.windows.iter().any(|w| w.id == id && w.folded);
         Some(if folded {
             Rect {
-                y: r.y + FOLD_TAB,
-                h: (r.h - FOLD_TAB).max(1.),
+                y: r.y + (r.h - FOLD_STRIP).max(0.),
+                h: r.h.min(FOLD_STRIP),
                 ..r
             }
         } else {
