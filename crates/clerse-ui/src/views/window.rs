@@ -3,6 +3,8 @@
 //! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
 //! one undo step each) or made as Views (`view.create`). Impls on the workbench.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
@@ -15,7 +17,8 @@ use gpui::{
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::drag;
-use crate::canvas::landing::Held;
+use crate::canvas::landing::{Held, TabAt};
+use crate::canvas::paint::Camera;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
@@ -37,7 +40,16 @@ pub struct Parts {
     /// The rename field of a chat's section tab, and the room it has (design px).
     pub section_field: Option<(NodeId, ui::NameField, f32)>,
     pub menu: Option<(WinKey, AnyElement)>,
+    /// The tab in the hand.
+    pub held_tab: Option<WinKey>,
+    /// Where the tabs of the stacks stand, and the camera they are drawn with.
+    pub tab_places: (TabPlaces, Camera),
 }
+
+/// Where the tabs of the stacks stood when they were drawn last (canvas px): for the drag over a
+/// row, whose widths only the layout knows. Emptied before each drawing, so a row that is gone is
+/// not in it.
+pub type TabPlaces = Rc<RefCell<HashMap<WinKey, TabAt>>>;
 
 /// The + menu's rows (UX `.vp-menu`): the View types a Views window takes.
 pub const MENU: [(&str, &str); 3] = [
@@ -72,6 +84,20 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
     .tabs(stack_tabs(v))
     .field(field)
     .menu(menu);
+    let el = if v.tabs.is_empty() {
+        el
+    } else {
+        let ((places, camera), chat) = (parts.tab_places.clone(), v.chat);
+        let held = parts.held_tab.filter(|k| k.0 == chat);
+        el.held_tab(held.map(|k| k.1))
+            .on_tab_laid(move |id, tab, room| {
+                let at = TabAt {
+                    rect: camera.world_rect(tab),
+                    room: f32::from(room) / camera.zoom,
+                };
+                places.borrow_mut().insert((chat, id), at);
+            })
+    };
     div()
         .absolute()
         .left(u(tab.x - section.x))
@@ -302,6 +328,8 @@ impl Workbench {
             field,
             section_field,
             menu,
+            held_tab: self.held_tab(),
+            tab_places: (self.tab_places.clone(), self.drawn_camera()),
         }
     }
 
@@ -333,14 +361,7 @@ impl Workbench {
             }
             ViewsWinHit::HoldTab(id, at, tab) => {
                 self.views_menu = None;
-                let camera = self.drawn_camera();
-                let (x, y) = camera.world(tab.origin);
-                let tab = Rect {
-                    x,
-                    y,
-                    w: f32::from(tab.size.width) / camera.zoom,
-                    h: f32::from(tab.size.height) / camera.zoom,
-                };
+                let tab = self.drawn_camera().world_rect(tab);
                 self.start_tab_carry(id, key.0, tab, at, cx);
             }
             // The release of a drag that ended on its own tab is no click.
