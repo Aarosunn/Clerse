@@ -57,6 +57,7 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         state,
         item,
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     }
@@ -99,6 +100,35 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
         });
         assert_eq!(open_tool(&m, 2, 0), vec![state_call(5, ViewState::Open)]);
     }
+}
+
+/// The edits a reply made to one file in a row are one diff, whichever of them it was opened by.
+#[test]
+fn a_file_edited_twice_has_one_view_with_both_edits() {
+    let mut m = model();
+    let edit = |id: &str, old: &str, new: &str| ToolCall {
+        id: id.into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": old, "new_string": new}),
+        result: Some("ok".into()),
+        ..Default::default()
+    };
+    m.nodes[1].content.tools = vec![edit("a", "1", "2"), edit("b", "3", "4\n5")];
+    let item = item_for_tool(&m.nodes[1], 1).unwrap();
+    let Body::Unified { rows, .. } = item_window(&m, &item).2 else {
+        panic!("a diff")
+    };
+    let text: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(text, ["1", "2", "3", "4", "5"]);
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, item),
+    });
+    assert_eq!(
+        (find_tool(&m, 2, 0), find_tool(&m, 2, 1)),
+        (Some(5), Some(5))
+    );
+    assert!(open_tool(&m, 2, 0).is_empty(), "it is open");
 }
 
 fn view_of(id: ViewId, item: ViewItem) -> View {
@@ -592,6 +622,7 @@ fn note_saves_next_wait_and_applied_edits() {
             state: ViewState::Open,
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         });
@@ -1057,4 +1088,27 @@ fn linked_views_count_about_a_token_per_four_characters() {
     add(7, "abcd", Some(9));
     add(8, "abcd", None);
     assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
+}
+
+/// The reply that made a card is in a deleted branch, so not loaded: the daemon sends its tool call
+/// with the View, and the card shows the same as before.
+#[test]
+fn a_card_keeps_its_content_when_its_branch_is_deleted() {
+    let mut m = model();
+    m.nodes[1].content.tools = vec![ToolCall {
+        id: "a".into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": "1", "new_string": "2"}),
+        result: Some("a result".into()),
+        ..Default::default()
+    }];
+    let mut v = view_of(5, item_for_tool(&m.nodes[1], 0).unwrap());
+    let cache = ImageCache::default();
+    let (before, tokens) = (view_window(&m, &v, &cache), view_tokens(&m, &v));
+    v.call = Some(m.nodes[1].content.tools[0].clone());
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert!(tool_of(&m, &v.item).is_none());
+    assert_eq!(view_window(&m, &v, &cache), before);
+    assert_eq!(view_tokens(&m, &v), tokens);
 }

@@ -869,10 +869,12 @@ dependencies = [
 name = "clerse-daemon"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clerse-protocol",
  "directories",
  "ignore",
  "libc",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",

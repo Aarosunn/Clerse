@@ -1,6 +1,17 @@
 //! Text formatting: token counts, durations, relative times, crumbs, model names.
 
 use super::*;
+use clerse_protocol::Driver;
+use clerse_theme::components::AgentLook;
+
+/// How the CLI an account runs is drawn: the one place that knows.
+pub fn agent_look(driver: Driver) -> AgentLook {
+    match driver {
+        Driver::Claude => AgentLook::Claude,
+        Driver::Codex => AgentLook::Codex,
+        Driver::Unknown => AgentLook::Other,
+    }
+}
 
 /// The name the composer shows for a model, as the page spells it ("Sonnet 5.5"), from whatever the
 /// daemon or the settings hold: a picker alias ("sonnet"), or a claude id ("claude-sonnet-5-5",

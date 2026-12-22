@@ -4,7 +4,8 @@ use super::*;
 use crate::derive::TitleKey;
 use crate::undo::Local;
 
-/// The longest name kept (the page's `maxLength`; the daemon refuses longer chat titles).
+/// The longest name (the page's `maxLength`; the daemon refuses longer chat titles). The field
+/// takes no more; [`clean`] cuts a name that was longer before it was edited.
 const NAME_MAX: usize = 80;
 
 impl RenameField {
@@ -25,6 +26,7 @@ impl Workbench {
         self.finish_rename(None, window, cx);
         // The press that began this double click armed a drag; its release was stopped.
         self.win_drag = None;
+        self.carry_home(cx);
         self.cancel_hold();
         // Only windows derive marked renamable (branches, Viewers, pinned files) have a key.
         let Some(key) = self.live_ref().and_then(|l| l.title_key.get(&id).cloned()) else {
@@ -87,6 +89,8 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| TextInput::new("", window, cx));
         input.update(cx, |i, _| {
+            // A list's or progress card's new item is no name.
+            i.limit = (!matches!(key, TitleKey::Step(_))).then_some(NAME_MAX);
             i.set_text(title);
             i.select_all();
         });
@@ -114,12 +118,13 @@ impl Workbench {
         &self,
         input: &Entity<TextInput>,
         at: Point<Pixels>,
+        window: &Window,
         cx: &App,
     ) -> bool {
         let crumb = (self.renaming.as_ref()).is_some_and(|f| f.at == FieldAt::Crumb);
         let zoom = if crumb { 1. } else { self.drawn_camera().zoom };
         let pad = px(8. * zoom);
-        input.read(cx).bounds.dilate(pad).contains(&at)
+        input.read(cx).on_screen(window).dilate(pad).contains(&at)
     }
 
     /// Close the open field with what is typed in it (a click away, a lost focus).
@@ -131,13 +136,47 @@ impl Workbench {
         self.finish_rename(typed, window, cx);
     }
 
-    /// Close the open field: `typed` is the text to save, `None` cancels (Esc).
+    /// The window, or the chat whose section, the open field is drawn in: it stays drawn off
+    /// screen too, as the field would lose its focus (which saves the name) with it.
+    pub(crate) fn renamed_in(&self) -> Option<WinId> {
+        let f = self.renaming.as_ref()?;
+        Some(match f.key {
+            TitleKey::ViewsWindow(chat, _) => chat as WinId,
+            _ => f.r.win,
+        })
+    }
+
+    /// Close the open field: `typed` is the text to save, `None` cancels (Esc). A name the daemon
+    /// holds cannot be saved while it is away: the field stays, with what was typed.
     pub(crate) fn finish_rename(
         &mut self,
         typed: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(f) = &self.renaming else {
+            return;
+        };
+        let own = matches!(f.key, TitleKey::File(_));
+        let new = f.r.clone().finish(typed.as_deref()).is_some();
+        if new
+            && !own
+            && let Some(l) = self.live_ref()
+            && !l.model.connected
+            && l.title_key.values().any(|k| *k == f.key)
+        {
+            // Enter took the text out of the input.
+            let (input, text) = (f.input.clone(), typed.unwrap_or_default());
+            input.update(cx, |i, cx| {
+                i.set_text(text);
+                cx.notify();
+            });
+            if let Some(l) = self.live_mut() {
+                l.model.status = "not connected".into();
+                l.dirty = true;
+            }
+            return self.sync(cx);
+        }
         let Some(f) = self.renaming.take() else {
             return;
         };
@@ -161,7 +200,8 @@ impl Workbench {
                     l.send_all(calls);
                 }
                 TitleKey::Chat(root) => name_chat(l, root, f.at, clean(&t)),
-                TitleKey::Branch(_) | TitleKey::File(_) => name_window(l, key, clean(&t)),
+                TitleKey::Branch(head) => name_branch(l, head, clean(&t)),
+                TitleKey::File(_) => name_file(l, key, clean(&t)),
             }
             l.dirty = true;
         }
@@ -193,34 +233,45 @@ fn clean(name: &str) -> String {
 /// is the daemon's and comes back as `node_updated`). Named in its Chat tab (`at`), the tab
 /// stops saying "Chat" and follows. One undo step for both.
 fn name_chat(l: &mut Live, root: NodeId, at: FieldAt, name: String) {
-    let from = l.ui.named_tabs.get(&root).copied();
-    let (what, to) = match at {
-        FieldAt::Window => ("chat", Some(l.epoch(root as WinId))),
-        FieldAt::Section(_) | FieldAt::Crumb => ("section", from),
+    let (what, tab) = match at {
+        FieldAt::Window => ("chat", Some(true)),
+        FieldAt::Section(_) | FieldAt::Crumb => ("section", None),
     };
-    let tab = Local::ChatTab { root, from, to };
     let label = format!("rename {what} to {name}");
     let said = format!("renamed to {name}: the section and its chat share the name (u undoes)");
-    let calls = (l.model).name_chat(&label, root, name, tab.clone());
+    send_name(l, root, label, said, name, tab);
+}
+
+/// Branch `head` is `name` from now on, and its tab says so.
+fn name_branch(l: &mut Live, head: NodeId, name: String) {
+    let label = format!("rename branch to {name}");
+    let said = format!("branch renamed to {name} (u undoes)");
+    send_name(l, head, label, said, name, Some(true));
+}
+
+fn send_name(
+    l: &mut Live,
+    head: NodeId,
+    label: String,
+    said: String,
+    name: String,
+    tab: Option<bool>,
+) {
+    let calls = l.model.name_thread(&label, head, name, tab);
     if !calls.is_empty() {
-        l.ui.apply_name(tab);
         l.model.status = said;
         l.send_all(calls);
     }
 }
 
-/// A branch or a pinned file is `name` from now on: the UI's own, in one undo step.
-fn name_window(l: &mut Live, key: TitleKey, name: String) {
-    let what = match key {
-        TitleKey::Branch(_) => "branch",
-        _ => "file",
-    };
+/// A pinned file is `name` from now on: the UI's own, in one undo step.
+fn name_file(l: &mut Live, key: TitleKey, name: String) {
     let step = Local::Title {
         from: l.ui.titles.get(&key).cloned(),
         to: Some(name.clone()),
         key,
     };
-    (l.model).act_local(&format!("rename {what} to {name}"), step.clone());
+    (l.model).act_local(&format!("rename file to {name}"), step.clone());
     l.ui.apply_name(step);
-    l.model.status = format!("{what} renamed to {name} (u undoes)");
+    l.model.status = format!("file renamed to {name} (u undoes)");
 }

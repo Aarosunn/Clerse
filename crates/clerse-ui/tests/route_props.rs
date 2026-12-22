@@ -4,10 +4,10 @@ use clerse_ui::app::route::{LinkSpec, Point, TAB_MID, route};
 use clerse_ui::canvas::scene::{LinkKind, Rect};
 
 /// xorshift64: tiny deterministic PRNG, no dependency.
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
     fn next(&mut self) -> u64 {
@@ -18,11 +18,11 @@ impl Rng {
         self.0 = x;
         x
     }
-    fn f(&mut self, lo: f32, hi: f32) -> f32 {
+    pub(crate) fn f(&mut self, lo: f32, hi: f32) -> f32 {
         lo + (hi - lo) * (self.next() >> 40) as f32 / (1u64 << 24) as f32
     }
     /// Inclusive.
-    fn n(&mut self, lo: usize, hi: usize) -> usize {
+    pub(crate) fn n(&mut self, lo: usize, hi: usize) -> usize {
         lo + (self.next() % (hi - lo + 1) as u64) as usize
     }
     fn coin(&mut self) -> bool {

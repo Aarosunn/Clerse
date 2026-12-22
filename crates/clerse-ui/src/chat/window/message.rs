@@ -57,6 +57,13 @@ impl ThreadWindow {
         )
     }
 
+    /// Every row is in its place from the next draw on, as in a window just opened: a row that
+    /// arrives plays on the wall clock, so a test that presses one lands it first.
+    #[cfg(test)]
+    pub(crate) fn land_rows(&mut self) {
+        self.settled = None;
+    }
+
     /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
     /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
     /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
@@ -158,41 +165,46 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User { blocks, attempts } => {
+            Item::User {
+                blocks,
+                attempts,
+                unsent,
+            } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
-                let pill = self.attempts_beside(i, *attempts);
+                let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let md = ui::markdown_arc(blocks.as_arc(), bsize)
-                        .color(TEXT)
+                        .color(if *unsent { UNSENT_TEXT } else { TEXT })
                         .line(BUBBLE_LINE)
                         .id(("md", i));
-                    match (&pill, column) {
+                    let fit = match (&pill, column) {
                         // Beside its switcher the bubble keeps 118 px of the column clear (UX
                         // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
                         (Some(_), Some(c)) => {
                             ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
-                                .into_any_element()
                         }
-                        _ => ui::bubble_marked(md, bsize, self.mark(i)).into_any_element(),
+                        _ => ui::bubble_fit(md, bsize, self.mark(i)),
+                    }
+                    .child(self.drawn_probe(i));
+                    let bubble = match unsent {
+                        true => ui::bubble_unsent(fit).into_any_element(),
+                        false => fit.into_any_element(),
+                    };
+                    match (&pill, column) {
+                        (Some(_), Some(_)) => bubble,
+                        _ => (div().w_full().flex().justify_end())
+                            .child(bubble)
+                            .into_any_element(),
                     }
                 });
                 if let Some(pill) = pill {
-                    // The switcher sits 6 px left of the bubble, centred on its first 44 px
-                    // (UX page `attPos`: top + (min(height, 44) - 26) / 2).
+                    // 6 px left of the bubble (UX page `forkPlace`).
                     div()
                         .w_full()
                         .flex()
                         .justify_end()
                         .gap(u(ATTEMPTS_BESIDE_GAP))
-                        .child(
-                            div()
-                                .flex_none()
-                                .max_h(u(ATTEMPTS_ALIGN_H))
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .child(pill),
-                        )
+                        .child(pill)
                         .child(bubble)
                         .into_any_element()
                 } else {
@@ -209,9 +221,12 @@ impl ThreadWindow {
                 if meta.hidden {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
+                    // As wide as the text column, like every other row: in full screen the line's
+                    // own "as wide as the list" comes out as nothing.
                     return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
+                    .when_some(column, |d, c| d.w(u(c)))
                     .into_any_element();
                 }
                 if let Some(ed) = self.msg_editor(i, size) {
@@ -251,6 +266,27 @@ impl ThreadWindow {
                 CODE_TEXT,
             ))
             .into_any_element(),
+            Item::Question { question, options } => {
+                let rows = (options.iter().enumerate())
+                    .map(|(k, label)| {
+                        let n = k + 1;
+                        // The keys go to 9; what is past them is clicked.
+                        let key = if n < 10 { n.to_string() } else { String::new() };
+                        let click = self.emit_click(WinEvent::Answer(id, i, k));
+                        div()
+                            .debug_selector(move || format!("answer-{id}-{i}-{n}"))
+                            .child(ui::question_option(
+                                ("answer", k),
+                                key,
+                                label.clone(),
+                                k == 0,
+                                click,
+                            ))
+                            .into_any_element()
+                    })
+                    .collect();
+                ui::question_card(question, "", false, rows).into_any_element()
+            }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
                 let rows = p
@@ -289,6 +325,7 @@ impl ThreadWindow {
                 .into_any_element()
             }
             Item::Permission(p) => {
+                let command = if p.whole { "" } else { &p.command };
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
                 // through the same grace period and "card on screen" rule as the keyboard.
                 let buttons = p
@@ -309,6 +346,7 @@ impl ThreadWindow {
                         };
                         div()
                             .debug_selector(move || format!("decide-{id}-{i}-{key}"))
+                            .max_w_full()
                             .child(ui::perm_key_button(
                                 ("decide", k),
                                 o.key.clone(),
@@ -326,7 +364,7 @@ impl ThreadWindow {
                     let on_send = self.on_event.clone();
                     ui::permission_card_reply(
                         &p.title,
-                        &p.command,
+                        command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         perm_preview(p),
@@ -338,7 +376,7 @@ impl ThreadWindow {
                 } else {
                     ui::permission_card_with_soon(
                         &p.title,
-                        &p.command,
+                        command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
@@ -374,8 +412,8 @@ impl ThreadWindow {
             };
             main = main.child(turn_time(t, big, hover));
         }
-        if let Item::User { attempts, .. } = it {
-            main = main.children(self.under_message(i, *attempts));
+        if matches!(it, Item::User { .. }) {
+            main = main.children(self.under_message(i));
         }
         if matches!(
             it,
@@ -384,7 +422,7 @@ impl ThreadWindow {
                 ..
             }
         ) {
-            main = main.children(self.under_reply(i));
+            main = (main.relative().child(self.drawn_probe(i))).children(self.under_reply(i));
         }
         // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
         // yours carries its mark on the bubble).
@@ -433,6 +471,7 @@ impl ThreadWindow {
             .when(self.turn_times.iter().any(|t| t.item == i), |d| {
                 d.pb(u(turn_time_room(big).0))
             })
+            .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))
             .when(self.flash == Some(i), |d| {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
             })

@@ -67,8 +67,102 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
     );
 }
 
+/// Row M70: a message is sent, its reply asks for something, and the next message is typed on
+/// without looking. All of it is text: `y` in it once allowed the request.
+#[gpui::test]
+fn what_is_typed_after_a_send_is_text_and_answers_no_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { node_id: 2, .. }]),
+        "{calls:?}"
+    );
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    let mut reply = node(4, Some(3), Role::Assistant);
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    let started = json!(clerse_protocol::TurnStarted {
+        user_node: node(3, Some(2), Role::User),
+        assistant_node: reply,
+    });
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&calls[0], Ok(started));
+        });
+    });
+    cx.run_until_parked();
+    // The selection goes to the reply although the text box has the keys.
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(4));
+    incoming(&wb, cx, request("r1", 1));
+    set_guard_clock(&wb, cx, 10);
+    cx.simulate_input("yes and any day");
+    assert_eq!(
+        input.read_with(cx, |i, _| i.text().to_string()),
+        "yes and any day"
+    );
+    assert!(responses(&sent(&wb, cx)).is_empty(), "text, not an answer");
+}
+
+/// A key the pause drops starts it again: a text typed on over the canvas never gets to the card.
+#[gpui::test]
+fn a_text_typed_over_a_new_card_never_answers_it(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    let start = std::time::Instant::now();
+    // Three seconds of typing, a key every 90 ms, on a clock of its own.
+    for i in 0..34 {
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().started = start - Duration::from_millis(i * 90);
+        });
+        cx.simulate_keystrokes(["o", "y", "a", "n", "d"][i as usize % 5]);
+    }
+    assert!(responses(&sent(&wb, cx)).is_empty(), "still typing");
+    // Hands off for longer than the pause: now it is an answer.
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().started = start - Duration::from_secs(5);
+    });
+    cx.simulate_keystrokes("y");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+}
+
+/// Enter goes to the text box right after a card appeared too: what follows is text.
+#[gpui::test]
+fn enter_reaches_the_text_box_during_the_grace_period(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("enter");
+    set_guard_clock(&wb, cx, 10);
+    cx.simulate_input("okay why");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "okay why");
+    assert!(responses(&sent(&wb, cx)).is_empty());
+}
+
 /// Click decision `key` on the canvas card that shows request `id`.
 fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+    let sel = decision_of(wb, cx, id, key);
+    click_on(cx, sel);
+}
+
+/// The name of request `id`'s button for `key`, once it is drawn.
+fn decision_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    key: &str,
+) -> &'static str {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let (win, item) = wb.read_with(cx, |t, _| {
@@ -76,8 +170,41 @@ fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &st
         let at = l.request_of_item.iter().find(|(_, r)| r.as_str() == id);
         *at.expect("the request has a card on the canvas").0
     });
-    let sel: &'static str = Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str());
-    click_on(cx, sel);
+    Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str())
+}
+
+/// The button says what a rule would allow from then on, so none of it is cut.
+#[gpui::test]
+fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let long = format!("network access to https://{}.example", "a".repeat(120));
+    let mut rows = vec![];
+    for tool in ["Bash", &long] {
+        let mut ask = permission(tool, 1);
+        ask.tool_name = tool.into();
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        let sel = decision_of(&wb, cx, tool, "a");
+        rows.push(cx.debug_bounds(sel).expect("the button"));
+        let resolved = Event::PermissionResolved {
+            request_id: tool.into(),
+            allowed: false,
+            reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            message: None,
+            tool_use_id: None,
+        };
+        if tool == long {
+            let card = cx.debug_bounds("perm-card").expect("the card");
+            assert!(rows[1].right() <= card.right(), "{rows:?} in {card:?}");
+        }
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(resolved)));
+    }
+    assert!(rows[1].size.height > rows[0].size.height, "{rows:?}");
 }
 
 /// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
@@ -293,4 +420,45 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
             assert_eq!(t.drafts.get(&3).map(String::as_str), Some("half a thought"));
         });
     }
+}
+
+/// The card of a question a reply left: a click sends the answer, a held number does not.
+#[gpui::test]
+fn a_click_on_an_answer_sends_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut reply = node(2, Some(1), Role::Assistant);
+    reply.content.tools = vec![clerse_protocol::ToolCall {
+        id: "q".into(),
+        name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [{"question": "Which DB?", "options":
+            [{"label": "SQLite"}, {"label": "Postgres"}]}]}),
+        result: Some(String::new()),
+        ..Default::default()
+    }];
+    let event = Event::NodeUpdated { node: reply };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    sent(&wb, cx);
+    let turns = |calls: Vec<Call>| -> Vec<String> {
+        (calls.into_iter())
+            .filter_map(|c| match c {
+                Call::TurnSend { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect()
+    };
+    wb.update_in(cx, |t, w, cx| t.model_key("1", true, w, cx));
+    assert!(turns(sent(&wb, cx)).is_empty(), "held");
+    let item = wb.read_with(cx, |t, _| {
+        let Body::Thread { items, .. } = &t.scene.windows[0].body else {
+            panic!("a thread")
+        };
+        items
+            .iter()
+            .position(|i| matches!(i, Item::Question { .. }))
+            .expect("the card")
+    });
+    let sel: &'static str = Box::leak(format!("answer-1-{item}-2").into_boxed_str());
+    click_on(cx, sel);
+    assert_eq!(turns(sent(&wb, cx)), ["Postgres"]);
 }

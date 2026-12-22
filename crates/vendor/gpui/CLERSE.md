@@ -2,7 +2,9 @@
 
 Copy of the crates.io release `gpui 0.2.2` (Apache-2.0, see LICENSE-APACHE) used through
 `[patch.crates-io]` in the workspace `Cargo.toml`. The `examples/` directory and the
-`[[example]]` entries of `Cargo.toml` were left out; nothing else differs except:
+`[[example]]` entries of `Cargo.toml` were left out; nothing else differs except what is listed here.
+
+Input and text:
 
 - `src/interactive.rs`: `PinchEvent` (position, `delta` = scale change since the last event,
   modifiers, phase) and `PlatformInput::Pinch`, after upstream gpui's API of the same name.
@@ -18,6 +20,51 @@ Copy of the crates.io release `gpui 0.2.2` (Apache-2.0, see LICENSE-APACHE) used
   width. In 0.2.2 it kept the layout of the first, unconstrained measure, so in a flex row it was
   clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
   asked for). Drop with a release that ellipsizes in flex rows.
+- `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
+  build once `on_marks` has set a listener, which gets each drawn frame's names and boxes (0.2.2 keeps
+  them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
+  listener no name is made. A layer keeps its marks and
+  passes them on from where it stands.
+
+Drawing (why and how: the head of `src/layer.rs`; measured by `dev/scripts/tools/perf.sh`, guarded
+by `dev/scripts/tools/perf-gate.sh`):
+
+- `src/layer.rs` (new): `AnyView::cached` keeps what the view painted as a layer that later frames
+  only place again, at another position too. In 0.2.2 a cached view was drawn anew whenever it
+  moved. `Window::cached_view_offset` (new, public) says how far one has moved since.
+- `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
+  `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
+  run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
+  (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
+- `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
+  that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
+- `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
+- `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
+  could have used them did not; hit tests, mouse listeners and cursor styles go through
+  the layers; `reuse_prepaint`, `reuse_paint` and their index types are gone. `src/element.rs`:
+  `GlobalElementId` is a shared slice, cheap to clone.
+- `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
+- `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
+  last render (`LineLayouts`), so other frames need not carry them along.
+- `src/platform.rs`, `src/interactive.rs`: an input handler and a mouse event can be moved by an
+  offset. `src/app/entity_map.rs`, `src/app.rs`: a view that is not rendered still counts as having
+  read its entities.
+- `src/window.rs`, `src/elements/{div,text}.rs`: a focus change, a press, a release and a tooltip
+  draw the view they are in again; in 0.2.2 each drew every view of the window again (`refresh`).
+  So a cached view may only show the focus of its own elements.
+- `src/window.rs`: `use_asset` draws every view again that asked for the asset while it loaded, not
+  only the first; the others were drawn by chance in 0.2.2, whenever they moved.
+- `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
+  the canvas's grid is one quad (macOS and Windows not compiled here).
+- `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
+  elements laid out, lines shaped and primitives painted since the window opened.
+- `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
+  `next_frame`.
+
+These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
+cached view on its position). gpui is not a member of the workspace, so its own tests do not run
+with ours: copy this directory elsewhere, add an empty `[workspace]` table to its `Cargo.toml` and
+run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
 
 Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui

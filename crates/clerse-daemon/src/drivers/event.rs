@@ -1,0 +1,243 @@
+//! What a driver tells the daemon while a CLI works, in the same words for every CLI.
+//!
+//! "In a turn" starts when a message is sent, not when the CLI says that a turn began. What a CLI
+//! does outside a turn is only [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
+
+use clerse_protocol::{EndReason, FilePatch, ToolKind, UsageWindow};
+use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// No catch-all where these are read: a new one must be decided about everywhere.
+#[derive(Debug, PartialEq)]
+pub(crate) enum DriverEvent {
+    /// The CLI's id of the conversation. Can come again in every turn.
+    Opened {
+        session_id: String,
+    },
+    /// The model that answers; the driver has decided which of the CLI's lines counts.
+    Model(String),
+    /// A new piece of text begins.
+    TextStart,
+    Text(String),
+    Thinking(String),
+    /// A piece of text or thinking is whole (a moment to save). Also ends an open thought.
+    BlockEnd,
+    ToolStart(ToolStart),
+    /// A piece of a running call's output. [`Self::ToolEnd`] has what is kept of it.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
+    ToolEnd(ToolEnd),
+    /// The CLI waits for the user's decision.
+    Ask(Ask),
+    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
+    AskGone(AskId),
+    /// Something about an agent the reply started.
+    Agent(AgentLine),
+    Commands(CommandsLine),
+    /// The account's usage windows that this report names.
+    Limits(Vec<UsageWindow>),
+    /// How full the context window is. `None`: the CLI has answered, but not with that.
+    Context(Option<ContextNow>),
+    /// The conversation can be forked here. The last one before a completed end counts.
+    ResumeAt(String),
+    /// Exactly one for each message sent, unless the process ends first.
+    TurnEnd(TurnEnd),
+    /// The CLI does something nobody sent for, e.g. because a background task ended.
+    SelfTurn,
+    /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
+    Warning(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ToolStart {
+    pub id: String,
+    pub name: String,
+    pub kind: ToolKind,
+    /// Has what the kind promises (PROTOCOL.md, "ToolKind").
+    pub input: Value,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ToolEnd {
+    pub id: String,
+    pub output: String,
+    pub is_error: bool,
+    /// What an edit has changed. Empty if it was not made.
+    pub files: Vec<FilePatch>,
+}
+
+/// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
+/// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AskId(u64);
+
+impl AskId {
+    pub(crate) fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+impl std::fmt::Display for AskId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Ask {
+    pub id: AskId,
+    /// The tool call it is about, if any.
+    pub tool_id: Option<String>,
+    /// The CLI's id of the agent that asks; `None`: the reply itself.
+    pub agent: Option<String>,
+    pub tool: String,
+    pub kind: ToolKind,
+    pub input: Value,
+    /// What an edit would change, when `input` does not say it.
+    pub files: Vec<FilePatch>,
+    /// What else an allow covers, one line each: the user sees every one of them.
+    pub details: Vec<String>,
+    pub description: Option<String>,
+    pub reason: Option<String>,
+    /// What the CLI takes for an answer.
+    pub allow: clerse_protocol::Allow,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ContextNow {
+    pub used: u64,
+    pub max: u64,
+    /// The whole answer, for the details it may hold.
+    pub raw: Value,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct TurnEnd {
+    pub end: End,
+    /// The CLI's final text (of a failed turn: its error).
+    pub text: String,
+    pub session_id: Option<String>,
+    /// Token counts, in Claude's words.
+    pub usage: Value,
+    /// Tool calls the CLI itself refused.
+    pub denied: usize,
+    /// What this turn cost, by the CLI's own count.
+    pub cost_turn: Option<f64>,
+    /// What the session has cost so far.
+    pub cost_session: Option<f64>,
+    /// A [`DriverEvent::Context`] for this turn is still to come.
+    pub context_follows: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum End {
+    Completed,
+    /// By `Session::interrupt`: what was said and done until then has been told.
+    Interrupted,
+    Failed {
+        reason: EndReason,
+        api_status: Option<u16>,
+        message: String,
+    },
+    /// The conversation to go on with is gone, and nothing was said or done yet: the same message
+    /// can be sent to a new one.
+    SessionGone,
+}
+
+/// The slash commands a CLI has.
+#[derive(Debug, PartialEq)]
+pub(crate) enum CommandsLine {
+    /// All names, without a word about them.
+    Names {
+        commands: Vec<String>,
+        /// Those that are skills.
+        skills: Vec<String>,
+        /// Those that work in a terminal only.
+        terminal: Vec<String>,
+    },
+    /// What some of them do.
+    About(Vec<CommandMeta>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommandMeta {
+    pub name: String,
+    pub description: Option<String>,
+    pub argument_hint: Option<String>,
+}
+
+/// What a CLI says about the agents a reply started. The one place with Claude's shape: its lines,
+/// as plain data.
+#[derive(Debug, PartialEq)]
+pub(crate) enum AgentLine {
+    Started(TaskStartedLine),
+    Progress(TaskProgressLine),
+    Updated {
+        task_id: String,
+        status: Option<String>,
+    },
+    Notification(TaskNotificationLine),
+    ToolUse(Box<SubagentToolUseLine>),
+    ToolResult(SubagentToolResultLine),
+    Result(SubagentResultLine),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SubagentToolUseLine {
+    pub parent_tool_use_id: String,
+    pub tool_use_id: String,
+    pub name: String,
+    pub input: Value,
+    pub model: Option<String>,
+    pub agent_id: Option<String>,
+    pub subagent_type: Option<String>,
+    pub task_description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentToolResultLine {
+    pub parent_tool_use_id: String,
+    pub tool_use_id: String,
+    pub content: String,
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskStartedLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub description: Option<String>,
+    pub subagent_type: Option<String>,
+    pub task_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskProgressLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub description: Option<String>,
+    pub subagent_type: Option<String>,
+    pub tool_uses: Option<u32>,
+    pub last_tool_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskNotificationLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub status: Option<String>,
+    pub tool_uses: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentResultLine {
+    pub tool_use_id: String,
+    pub agent_id: Option<String>,
+    pub agent_type: Option<String>,
+    pub status: Option<String>,
+    pub resolved_model: Option<String>,
+    pub total_tool_use_count: Option<u32>,
+}

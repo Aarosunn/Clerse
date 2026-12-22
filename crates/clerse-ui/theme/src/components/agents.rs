@@ -3,12 +3,13 @@
 //! and the picked agent's detail. Read only: the caller wires the clicks.
 
 use gpui::{
-    AnyElement, Bounds, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div,
-    point, prelude::FluentBuilder, px,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
 
-use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w};
+use super::{
+    ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w, turned_square,
+};
 use crate::icons::{Icon, icon};
 use crate::motion::{self, Motion};
 use crate::tokens::*;
@@ -65,33 +66,10 @@ fn eye_pose(t: f32) -> (f32, f32) {
     (a.1 + (b.1 - a.1) * e, a.2 + (b.2 - a.2) * e)
 }
 
-/// The cream rounded square of the eye, turned and scaled about its middle.
+/// The cream rounded square of the eye at phase `t`, turned and scaled about its middle.
 fn turned_eye(t: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |b: Bounds<Pixels>, _, window, _| {
-            let (deg, scale) = eye_pose(t);
-            let (sin, cos) = deg.to_radians().sin_cos();
-            let k = f32::from(window.rem_size()) / 16.;
-            let (half, r) = (AGENT_EYE / 2. * scale * k, EYE_RADIUS * scale * k);
-            let mid = b.center();
-            let at = |x: f32, y: f32| mid + point(px(x * cos - y * sin), px(x * sin + y * cos));
-            let mut path = PathBuilder::fill();
-            path.move_to(at(-half + r, -half));
-            path.line_to(at(half - r, -half));
-            path.curve_to(at(half, -half + r), at(half, -half));
-            path.line_to(at(half, half - r));
-            path.curve_to(at(half - r, half), at(half, half));
-            path.line_to(at(-half + r, half));
-            path.curve_to(at(-half, half - r), at(-half, half));
-            path.line_to(at(-half, -half + r));
-            path.curve_to(at(-half + r, -half), at(-half, -half));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color(CREAM));
-            }
-        },
-    )
-    .size_full()
+    let (deg, scale) = eye_pose(t);
+    turned_square(AGENT_EYE * scale, EYE_RADIUS * scale, deg, CREAM)
 }
 
 /// The bar's tooltip (UX `.ag-bar` title).

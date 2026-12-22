@@ -41,8 +41,8 @@ pub struct WaitUi {
 }
 
 /// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): lines are broken by it.
-// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) is clipped at the
-// box's edge. Upgrade: measure with `window.text_system().shape_text` at the box's width.
+// ponytail: an estimate, not the laid-out text. What is not ASCII counts as two characters, as a
+// CJK glyph is drawn, or a row would end past the box's edge, unseen. Upgrade: measure with `window.text_system().shape_text` at the box's width.
 const CODE_CHAR_W: f32 = 7.5;
 /// A numbered line's column: the number's 26 px and its 12 px gap.
 const CODE_NUMBER_W: f32 = 38.;
@@ -72,9 +72,23 @@ pub fn break_line(line: &[Tok], per: usize) -> Vec<Vec<Tok>> {
                 rows.push(vec![]);
                 room = per.max(1);
             }
-            let end = rest.char_indices().nth(room).map_or(rest.len(), |(i, _)| i);
+            let mut end = 0;
+            for c in rest.chars() {
+                let columns = if c.is_ascii() { 1 } else { 2 };
+                if columns > room {
+                    // One that no row has room for still goes on.
+                    if end > 0 || room < per {
+                        room = 0;
+                        break;
+                    }
+                }
+                end += c.len_utf8();
+                room = room.saturating_sub(columns);
+            }
             let (head, tail) = rest.split_at(end);
-            room -= head.chars().count();
+            if head.is_empty() {
+                continue;
+            }
             rows.last_mut().expect("one row at least").push(Tok {
                 text: head.into(),
                 tone: t.tone,
@@ -102,10 +116,23 @@ pub fn long(c: &Code, w: f32) -> bool {
     code_rows(c, w) > CAP_ROWS
 }
 
+/// What else an allow covers, broken into rows as wide as the open body.
+fn detail_rows(o: &WaitOpen, sheet_w: f32) -> Vec<Vec<Tok>> {
+    let per = ((sheet_w - 2. - 40.) / CODE_CHAR_W).floor().max(1.) as usize;
+    let line = |d: &String| {
+        let tok = Tok {
+            text: d.clone(),
+            tone: Tone::Dim,
+        };
+        break_line(&[tok], per)
+    };
+    o.details.iter().flat_map(line).collect()
+}
+
 /// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
 /// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
-/// 20 bottom) and gaps of 16 between why, the code box and the buttons (28), the reply box when
-/// it is open. Used by the geometry test.
+/// 20 bottom) and gaps of 16 between why, the code box, what else is covered and the buttons (28),
+/// the reply box when it is open. Used by the geometry test.
 pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
     let w = code_w(sheet_w);
     let rows = if o.code.expanded || !long(&o.code, w) {
@@ -120,7 +147,11 @@ pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
     let bar = if o.bar.is_some() { 2. } else { 0. };
     let reason = o.reason.as_ref().map_or(0., |_| 20. + 16.);
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
-    divider + WAIT_ROW_H + bar + 16. + reason + code + 16. + 28. + reply + 20.
+    let details = match detail_rows(o, sheet_w).len() {
+        0 => 0.,
+        n => 16. + n as f32 * WAIT_CODE_LINE,
+    };
+    divider + WAIT_ROW_H + bar + 16. + reason + code + details + 16. + 28. + reply + 20.
 }
 
 /// Hover groups of the open row: the code box, its Copy button, its "Show all" line.
@@ -432,7 +463,7 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
         .map(|r| text(13.5, WAIT_REASON).line_height(u(20.)).child(sh(r)));
     let reply = o.reply.as_ref().map(|t| {
         let shown = if t.is_empty() {
-            text(TYPE_LABEL, TEXT_HINT).child("Tell Claude why")
+            text(TYPE_LABEL, TEXT_HINT).child(SharedString::from(format!("Tell {} why", o.agent)))
         } else {
             text(TYPE_LABEL, TEXT).child(sh(t))
         };
@@ -464,6 +495,14 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
             .gap(u(16.))
             .children(reason)
             .child(code_box(&o.code, sheet_w, ui_.copied, tx))
+            .children((!o.details.is_empty()).then(|| {
+                mono(TYPE_MONO_CODE, TEXT_HINT)
+                    .debug_selector(|| "wait-details".into())
+                    .line_height(u(WAIT_CODE_LINE))
+                    .flex()
+                    .flex_col()
+                    .children(detail_rows(o, sheet_w).iter().map(|r| code_line(r)))
+            }))
             .child(
                 // A spacer, not `ml_auto`, puts "open thread" at the end: taffy drops a row's
                 // gaps when a child has an auto margin (they went to the free space instead).
@@ -778,6 +817,14 @@ mod tests {
             ]
         );
         assert_eq!(break_line(&line, 12).len(), 1);
+        // A wide glyph takes two places; one that no row has room for gets a row.
+        let wide = |per| {
+            let rows = break_line(&[tok("a\u{4e00}\u{4e00}b", Tone::Plain)], per);
+            let text = |r: Vec<Tok>| r.iter().map(|t| t.text.as_str()).collect::<String>();
+            rows.into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(wide(4), ["a\u{4e00}", "\u{4e00}b"]);
+        assert_eq!(wide(1), ["a", "\u{4e00}", "\u{4e00}", "b"]);
         assert_eq!(break_line(&[], 8), vec![Vec::<Tok>::new()]);
     }
 }

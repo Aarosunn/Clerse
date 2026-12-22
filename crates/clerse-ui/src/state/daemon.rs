@@ -15,6 +15,7 @@ impl Model {
                 scope: "global".into(),
                 key: "model".into(),
             },
+            Call::AccountList {},
         ];
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
@@ -60,7 +61,7 @@ impl Model {
         self.modes_asked.clear();
         // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
-        // And their subagents (the daemon may have restarted: its lists start empty).
+        // And their agents.
         self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -82,7 +83,11 @@ impl Model {
     /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         // Turns on their way until answered or failed (`turn_answered`).
-        self.turns_out.extend(calls.iter().filter_map(turn_from));
+        for c in calls {
+            let Some(from) = turn_from(c) else { continue };
+            let stood = matches!(c, Call::TurnResend { .. }).then(|| self.standing(from));
+            self.turns_out.push(TurnOut { from, stood });
+        }
         let (tokens, left) = self.undo.tokens_for(calls);
         for t in left {
             self.undo.skipped(t);
@@ -91,17 +96,10 @@ impl Model {
     }
 
     /// A turn call is answered, refused, or will never be: it is no longer on its way.
-    fn turn_answered(&mut self, call: &Call) {
-        if let Some(n) = turn_from(call)
-            && let Some(i) = self.turns_out.iter().position(|&o| o == n)
-        {
-            self.turns_out.remove(i);
-        }
-    }
-
-    /// A `turn.send` / `turn.resend` written and not answered yet goes from a node `hit` takes.
-    pub(crate) fn turn_out_from(&self, hit: impl Fn(NodeId) -> bool) -> bool {
-        self.turns_out.iter().any(|&n| hit(n))
+    fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
+        let from = turn_from(call)?;
+        let i = self.turns_out.iter().position(|o| o.from == from)?;
+        Some(self.turns_out.remove(i))
     }
 
     /// The connection wrote a call as request `req`: the undo entry its `token` carries is
@@ -141,6 +139,9 @@ impl Model {
     /// the call in flight), or the daemon refused it: give a prompt back.
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
+            Call::TurnSend {
+                node_id, prompt, ..
+            } if self.unanswer(*node_id, prompt) => {}
             Call::TurnSend {
                 prompt,
                 attachments,
@@ -195,8 +196,6 @@ impl Model {
             // The menu keeps the project we leave as a snapshot.
             if let Some(old) = self.project {
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
-                self.menu_forks
-                    .insert(old, std::mem::take(&mut self.fork_heads));
                 if let Some(s) = self.selected {
                     self.left_selection.insert(old, s);
                 }
@@ -204,6 +203,7 @@ impl Model {
             self.nodes.clear();
             self.asides.clear();
             self.views.clear();
+            self.views_made.clear();
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
@@ -217,7 +217,6 @@ impl Model {
             self.depth.clear();
             self.selected = None;
             self.followed = None;
-            self.fork_heads.clear();
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
@@ -236,31 +235,20 @@ impl Model {
             Call::EventsSubscribe { project_id: id },
             Call::NodeList { project_id: id },
             Call::AsideList { project_id: id },
-            Call::SettingsGet {
-                scope: format!("project:{id}"),
-                key: FORK_HEADS_KEY.into(),
-            },
             Call::ViewList { project_id: id },
             Call::CanvasGet { project_id: id },
         ]
     }
 
-    /// Load every project but `cur` for the menu (its nodes and fork heads); forget snapshots of
-    /// projects that are gone.
+    /// Load the nodes of every project but `cur` for the menu; forget snapshots of projects that
+    /// are gone.
     pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
+        self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| id != cur)
-            .flat_map(|id| {
-                [
-                    Call::NodeList { project_id: id },
-                    Call::SettingsGet {
-                        scope: format!("project:{id}"),
-                        key: FORK_HEADS_KEY.into(),
-                    },
-                ]
-            })
+            .map(|id| Call::NodeList { project_id: id })
             .collect()
     }
 
@@ -299,11 +287,15 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
-        self.turn_answered(call);
+        let turn = self.turn_answered(call);
         // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
-        let step = carried.is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        if result.is_ok() {
+            self.local_steps
+                .extend(carried.as_ref().and_then(|k| k.local.clone()));
+        }
         let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
@@ -477,6 +469,7 @@ impl Model {
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
                 self.reorder();
+                self.read_agents(*project_id);
                 let mut calls = vec![];
                 if let Some(n) = self.select_after_load.take() {
                     calls = self.open_node(n);
@@ -557,6 +550,7 @@ impl Model {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if matches!(call, Call::ViewCreate { .. }) {
                         self.reply_note_made(&v);
+                        self.views_made.push(v.id);
                     }
                     self.upsert_view(v);
                 }
@@ -600,28 +594,23 @@ impl Model {
                 }
                 vec![]
             }
-            Call::BranchCreate { project_id, .. } => {
+            Call::BranchCreate { message_id, .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
+                if node.is_branch() {
+                    self.branch_made(&node);
+                }
                 if Some(node.project_id) != self.project {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
-                // A root (no parent) is a chat, not a branch (Verify A 05).
-                let is_branch = node.parent_id.is_some();
+                let is_branch = node.is_branch();
+                let beside = message_id.and_then(|m| self.index_of(m));
+                let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
-                // A fork starts its own window; remember that across restarts (ADR 0004 D6).
-                if is_branch && Some(*project_id) == self.project {
-                    self.fork_heads.insert(id);
-                    calls.push(Call::SettingsSet {
-                        scope: format!("project:{project_id}"),
-                        key: FORK_HEADS_KEY.into(),
-                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
-                    });
-                }
                 if let Some(prompt) = self.queued_prompt.take() {
                     calls.push(Call::TurnSend {
                         node_id: id,
@@ -629,6 +618,11 @@ impl Model {
                         options: self.turn_options.clone(),
                         attachments: std::mem::take(&mut self.queued_attachments),
                     });
+                } else if let Some(text) = text {
+                    self.first_texts.push((id, text));
+                    self.focus_composer_over_card();
+                    self.status = "a new branch: change the message and send it (u undoes)".into();
+                    self.scope_status(id);
                 } else {
                     self.focus_composer_over_card();
                     let what = if is_branch { "branch" } else { "chat" };
@@ -637,33 +631,47 @@ impl Model {
                 }
                 calls
             }
-            Call::BranchDock { .. } | Call::TurnRestore { .. } => {
+            Call::BranchDock { docked, .. } => {
                 if let Some(node) = parse::<Node>(value) {
+                    let id = node.id;
                     self.upsert(node);
+                    // Its window is back: the user is in it.
+                    if !docked && Some(id) != self.selected {
+                        self.select(self.own_line(id).map(|l| l.tip));
+                    }
+                }
+                vec![]
+            }
+            Call::TurnRestore { .. } => {
+                if let Some(node) = parse::<Node>(value)
+                    && Some(node.project_id) == self.project
+                {
+                    let id = node.id;
+                    self.upsert(node);
+                    self.set_standing(id);
+                    // The daemon takes no send from the attempt that left: go on at the end of
+                    // the line that is back.
+                    let line = self.own_line(id);
+                    let at = self.live_selected().and_then(|s| self.own_line(s));
+                    if at.map(|l| l.head) == line.map(|l| l.head) {
+                        self.select(line.map(|l| l.tip));
+                    }
                 }
                 vec![]
             }
             Call::TurnSend { .. } | Call::TurnResend { .. } => {
-                if let Some(t) = parse::<TurnStarted>(value)
-                    && Some(t.user_node.project_id) == self.project
-                {
+                let Some(t) = parse::<TurnStarted>(value) else {
+                    return vec![];
+                };
+                if let Call::TurnResend { node_id, prompt } = call {
+                    let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
+                    self.replaced_turn(&t.user_node, old, prompt.is_some());
+                }
+                if Some(t.user_node.project_id) == self.project {
                     let id = t.assistant_node.id;
-                    // Where the turn continues from: a resend's is the re-asked message's parent,
-                    // or that message itself when it is a chat's first (a root has no parent).
-                    let u = &t.user_node;
-                    let from = u.parent_id.or(u.content.resend_of).unwrap_or(u.id);
                     self.upsert(t.user_node);
                     self.upsert(t.assistant_node);
-                    // Follow the reply only from the window it was sent from: a held message the
-                    // queue sent for another chat must not move the user (review-p4 high 2).
-                    let here = self
-                        .live_selected()
-                        .is_none_or(|s| self.on_one_chain(s, from));
-                    if here {
-                        self.follow_turn(id);
-                        self.status = "streaming…".into();
-                        self.scope_status(id);
-                    }
+                    self.turn_started(id);
                 }
                 vec![]
             }
@@ -695,10 +703,10 @@ impl Model {
                 }
                 vec![]
             }
-            // Only for a chat of the open project, as `Event::SubagentUpdated`: an answer that
+            // Only for a chat of the open project, as `Event::AgentUpdated`: an answer that
             // arrives after a project switch would keep a running agent (and the clock) alive.
-            Call::SubagentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
-                if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
+            Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
                 vec![]
@@ -713,29 +721,11 @@ impl Model {
                 self.model_name = value.as_str().map(str::to_string);
                 vec![]
             }
-            Call::SettingsGet { scope, key }
-                if key == FORK_HEADS_KEY
-                    && self.project.map(|p| format!("project:{p}")).as_ref() == Some(scope) =>
-            {
-                // Keep forks made while the answer was in flight.
-                let stored: Vec<NodeId> = parse(value).unwrap_or_default();
-                self.fork_heads.extend(stored);
-                vec![]
-            }
             // Another project's snapshot, for the menu.
             Call::NodeList { project_id } => {
                 self.menu_nodes
                     .insert(*project_id, parse(value).unwrap_or_default());
-                vec![]
-            }
-            Call::SettingsGet { scope, key } if key == FORK_HEADS_KEY => {
-                if let Some(id) = scope
-                    .strip_prefix("project:")
-                    .and_then(|i| i.parse::<ProjectId>().ok())
-                {
-                    let stored: Vec<NodeId> = parse(value).unwrap_or_default();
-                    self.menu_forks.insert(id, stored.into_iter().collect());
-                }
+                self.read_agents(*project_id);
                 vec![]
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
@@ -746,9 +736,21 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::AccountList {} => {
+                // An answer that does not read keeps the accounts it had.
+                if let Some(accounts) = parse(value) {
+                    self.set_accounts(accounts);
+                }
+                // Which chats may have a plan is the accounts' to say, and the nodes may have
+                // come before them.
+                let mut calls = self.plan_calls();
+                calls.retain(
+                    |c| matches!(c, Call::PlanGet { node_id } if !self.plans.contains_key(node_id)),
+                );
+                calls
+            }
             Call::UsageLimits {} => {
-                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
-                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
+                self.usage = parse(value).unwrap_or_default();
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -791,18 +793,21 @@ impl Model {
                         && node.status == NodeStatus::Streaming
                         && self.index_of(id).is_none()
                         && self.mode == Mode::Normal;
+                    let cut_from = node.content.detached_from;
                     self.upsert(node);
-                    // Or nothing selected (an empty project filled from elsewhere): land on it.
-                    if starts {
-                        self.follow_turn(id);
-                    } else if self.selected.is_none() {
-                        self.select(Some(id));
+                    // `/clear` closed the branch the selection was in (it stood in place at a
+                    // counter): the cleared window has it, as nothing in a closed chat can.
+                    if let Some(tip) = cut_from.and_then(|w| self.own_line(w)).map(|l| l.tip)
+                        && self.selected.and_then(|s| self.root_of(s)) == Some(id)
+                        && self.is_off_canvas(id)
+                    {
+                        self.select(Some(tip));
                     }
-                    // Started elsewhere (the socket, another client): say so as a local send
-                    // does, not the last turn's "turn done".
                     if starts {
-                        self.status = "streaming…".into();
-                        self.scope_status(id);
+                        self.turn_started(id);
+                    } else if self.selected.is_none() {
+                        // An empty project filled from elsewhere: land on it.
+                        self.select(Some(id));
                     }
                 }
             }
@@ -990,10 +995,13 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
-                self.claude_usage = Some(usage)
+            Event::UsageUpdated { usage } => {
+                match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
+                    Some(u) => *u = usage,
+                    None => self.usage.push(usage),
+                }
             }
-            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
+            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
             Event::ProjectActivity {
                 project_id,
                 running_since,
@@ -1009,13 +1017,13 @@ impl Model {
             }
             // Only for a chat of the open project: a late event of the one left behind would
             // keep a running agent (and the clock) alive.
-            Event::SubagentUpdated {
-                chat_root, agent, ..
-            } => {
-                if self.nodes.iter().any(|n| n.id == chat_root) {
-                    self.agents.update(chat_root, agent);
+            Event::AgentUpdated { agent } => {
+                if self.nodes.iter().any(|n| n.id == agent.chat_id) {
+                    self.agents.update(agent);
                 }
             }
+            // Nothing shows background shells yet.
+            Event::ShellUpdated { .. } => {}
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

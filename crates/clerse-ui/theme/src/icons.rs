@@ -9,9 +9,29 @@ use std::borrow::Cow;
 /// The vertical "clerse" label of the rail: Geist SemiBold outlines (so no text rotation is needed),
 /// 1000 x 3021 viewBox, reading top to bottom. Tint with `text_color`.
 pub const WORDMARK_PATH: &str = "brand/clerse-vertical.svg";
-const WORDMARK: &[u8] = include_bytes!("../assets/brand/clerse-vertical.svg");
 
-/// Embedded asset source for the theme's icons. Paths are `icons/<name>.svg`.
+/// Codex's and Antigravity's marks in their own colours, for `img()` (an `svg()` has one colour).
+/// Their files are 15 px, the size they are drawn at.
+pub const CODEX_COLOUR_PATH: &str = "brand/agent-codex.svg";
+pub const ANTIGRAVITY_COLOUR_PATH: &str = "brand/agent-antigravity.svg";
+
+/// The embedded files that are not an [`Icon`].
+const BRAND: [(&str, &[u8]); 3] = [
+    (
+        WORDMARK_PATH,
+        include_bytes!("../assets/brand/clerse-vertical.svg"),
+    ),
+    (
+        CODEX_COLOUR_PATH,
+        include_bytes!("../assets/brand/agent-codex.svg"),
+    ),
+    (
+        ANTIGRAVITY_COLOUR_PATH,
+        include_bytes!("../assets/brand/agent-antigravity.svg"),
+    ),
+];
+
+/// Embedded asset source for the theme's icons (`icons/<name>.svg`) and brand marks.
 pub struct Assets;
 
 macro_rules! icons {
@@ -109,6 +129,7 @@ icons! {
     // Agent marks: filled, not stroked (licences in assets/icons/LICENSE). Tint with the text colour.
     AgentClaude => "agent-claude",
     AgentCodex => "agent-codex",
+    AgentAntigravity => "agent-antigravity",
     // Chat row icon: squarish bubble with a curled tail (the preview's own drawing).
     ChatBubble => "chat-bubble",
     // The hover radials (the preview's drawings on Lucide paths): btw history, the
@@ -155,22 +176,10 @@ icons! {
     ViewsWindow => "views-window",
 }
 
-impl Icon {
-    /// The mark of an agent by its display name ("Claude Code", "Codex CLI"); unknown names get
-    /// the Claude mark (the daemon only drives `claude`).
-    pub fn agent(name: &str) -> Icon {
-        if name.starts_with("Codex") {
-            Icon::AgentCodex
-        } else {
-            Icon::AgentClaude
-        }
-    }
-}
-
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == WORDMARK_PATH {
-            return Ok(Some(Cow::Borrowed(WORDMARK)));
+        if let Some((_, bytes)) = BRAND.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
         Ok(Icon::ALL
             .iter()
@@ -213,7 +222,10 @@ mod tests {
 
     #[test]
     fn brand_assets_load() {
-        assert!(Assets.load(WORDMARK_PATH).unwrap().is_some());
+        for (path, _) in BRAND {
+            let bytes = Assets.load(path).unwrap().expect(path);
+            assert!(bytes.starts_with(b"<svg"), "{path}");
+        }
     }
 
     #[test]

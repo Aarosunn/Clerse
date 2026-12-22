@@ -13,6 +13,8 @@ fn ws(
 ) -> WsRow {
     WsRow {
         name: s(name),
+        agent: Default::default(),
+        others: vec![],
         collection: s(collection),
         threads,
         last_active: s(last),

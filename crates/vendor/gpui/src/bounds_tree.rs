@@ -33,9 +33,20 @@ where
     }
 
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
+        self.insert_span(new_bounds, 1)
+    }
+
+    /// The highest order in the tree, 0 when it is empty.
+    pub fn max_order(&self) -> u32 {
+        self.root.map_or(0, |root| self.nodes[root].max_ordering())
+    }
+
+    /// Inserts something that takes `span` orders in a row, and returns the first of them.
+    pub fn insert_span(&mut self, new_bounds: Bounds<U>, span: u32) -> u32 {
+        debug_assert!(span > 0);
         // If the tree is empty, make the root the new leaf.
         if self.root.is_none() {
-            let new_node = self.push_leaf(new_bounds, 1);
+            let new_node = self.push_leaf(new_bounds, span);
             self.root = Some(new_node);
             return 1;
         }
@@ -91,7 +102,8 @@ where
             max_intersecting_ordering = cmp::max(max_intersecting_ordering, *sibling_ordering);
         }
 
-        let ordering = max_intersecting_ordering + 1;
+        let first = max_intersecting_ordering + 1;
+        let ordering = max_intersecting_ordering + span;
         let new_node = self.push_leaf(new_bounds, ordering);
         let new_parent = self.push_internal(sibling, new_node);
 
@@ -125,7 +137,7 @@ where
             *max_ordering = ordering;
         }
 
-        ordering
+        first
     }
 
     fn find_max_ordering(&self, index: usize, bounds: &Bounds<U>, mut max_ordering: u32) -> u32 {
@@ -297,6 +309,25 @@ mod tests {
         assert_eq!(tree.insert(bounds4), 1); // bounds4 does not overlap with bounds1, bounds2, or bounds3
         assert_eq!(tree.insert(bounds5), 1); // bounds5 does not overlap with any other bounds
         assert_eq!(tree.insert(bounds6), 2); // bounds6 overlaps with bounds4, so it should have a different order
+    }
+
+    #[test]
+    fn a_span_takes_orders_in_a_row() {
+        let square = |x: f32| Bounds {
+            origin: Point { x, y: 0.0 },
+            size: Size {
+                width: 10.0,
+                height: 10.0,
+            },
+        };
+        let mut tree = BoundsTree::<f32>::default();
+        assert_eq!(tree.max_order(), 0);
+        assert_eq!(tree.insert_span(square(0.0), 4), 1);
+        assert_eq!(tree.max_order(), 4);
+        assert_eq!(tree.insert(square(5.0)), 5);
+        assert_eq!(tree.insert_span(square(30.0), 9), 1);
+        assert_eq!(tree.insert(square(32.0)), 10);
+        assert_eq!(tree.insert(square(12.0)), 6);
     }
 
     #[test]

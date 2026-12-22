@@ -1,7 +1,8 @@
-//! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
+//! Building the `claude -p` command: argv, the `--tools` allowlist, the account's folder.
 
-use super::turn::setting_str;
 use crate::App;
+use crate::drivers::process::scrub_inherited_env;
+use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use clerse_protocol::PermissionMode;
 use std::ffi::OsStr;
@@ -28,24 +29,34 @@ pub(crate) fn claude_bin(app: &App) -> PathBuf {
     if app.claude_bin != Path::new(CLAUDE) {
         return app.claude_bin.clone();
     }
+    installed(CLAUDE, &[])
+}
+
+/// The installed CLI called `name`: on `PATH`, else in the usual folders, else in `more`.
+pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
     let folders = (home.iter())
         .flat_map(|h| HOME_FOLDERS.map(|f| h.join(f)))
-        .chain(SYSTEM_FOLDERS.map(PathBuf::from));
-    find_claude(std::env::var_os("PATH").as_deref(), folders)
+        .chain(SYSTEM_FOLDERS.map(PathBuf::from))
+        .chain(more.iter().map(PathBuf::from));
+    find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
-/// The first `claude` file on `path`, else in `folders` (a launch from the app menu often has a
+/// The first file called `name` on `path`, else in `folders` (a launch from the app menu often has a
 /// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
-fn find_claude(path: Option<&OsStr>, folders: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+fn find_cli(
+    name: &str,
+    path: Option<&OsStr>,
+    folders: impl IntoIterator<Item = PathBuf>,
+) -> PathBuf {
     path.into_iter()
         .flat_map(std::env::split_paths)
         // A relative entry would be read against another folder when spawned.
         .filter(|dir| dir.is_absolute())
         .chain(folders)
-        .map(|dir| dir.join(CLAUDE))
+        .map(|dir| dir.join(name))
         .find(|file| file.is_file())
-        .unwrap_or_else(|| CLAUDE.into())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Why `bin` did not start, for the chat.
@@ -55,15 +66,6 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     }
     format!("failed to start {}: {e}", bin.display())
 }
-
-/// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
-const SCRUBBED_ENV: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-];
-/// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
-const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
 /// The label `claude` reports to Anthropic as its entrypoint. Without it
 /// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
@@ -79,8 +81,14 @@ const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 /// (recorded 2026-12-21, CLI 2.1.354).
 const THINKING_DISPLAY: &str = "summarized";
 
-/// The CLI's settings folder, set for an account that has its own (`accounts::Cli::config_dir`).
-const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+/// The CLI's settings folder, which is its login (`accounts::Cli::config_dir`).
+pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+
+/// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
+/// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
+/// chat's plan survives respawns and a btw's TaskUpdate reaches it. Not scrubbed.
+/// The daemon never reads `~/.claude/tasks`: the plan is built from the stream.
+pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
 /// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -92,8 +100,8 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
 /// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
-/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`,
-/// `control/permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) it is refused.
+/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`); in a btw
+/// (`--permission-prompts none`) it is refused.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
@@ -117,12 +125,16 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-/// An account's CLI: its binary, and its settings folder when it has its own.
+/// An account's CLI: its binary and its settings folder. Without a folder of its own the variable
+/// is removed, so the login never depends on the shell that started the daemon. (Not set to
+/// `~/.claude`: with the variable set the CLI may look for `.claude.json` in that folder instead of
+/// the home folder.)
 fn start(cli: &Cli) -> Command {
     let mut cmd = Command::new(&cli.bin);
-    if let Some(dir) = &cli.config_dir {
-        cmd.env(CONFIG_DIR_ENV, dir);
-    }
+    match &cli.config_dir {
+        Some(dir) => cmd.env(CONFIG_DIR_ENV, dir),
+        None => cmd.env_remove(CONFIG_DIR_ENV),
+    };
     cmd
 }
 
@@ -296,48 +308,10 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
 }
 
-/// Removes from `cmd` what `claude` must never inherit from this process: [`SCRUBBED_ENV`] and
-/// every variable starting with one of [`SCRUBBED_ENV_PREFIXES`].
-pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
-    scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
-}
-
-fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsString>) {
-    for k in SCRUBBED_ENV {
-        cmd.env_remove(k);
-    }
-    for k in inherited {
-        let name = k.to_string_lossy();
-        if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            cmd.env_remove(&k);
-        }
-    }
-}
-
-/// SIGKILLs the child's whole process group when dropped (turn end, cancel, panic, shutdown), so
-/// grandchildren (tool subprocesses) never outlive their turn. The child is its own group leader
-/// (`process_group(0)`), so pgid == pid.
-// ponytail: after the child is reaped its pid could in theory be reused by an unrelated group
-// before this drop; the window is microseconds. Upgrade path: pidfd, or kill before reaping.
-pub(crate) struct KillGroup(pub(crate) Option<u32>);
-impl KillGroup {
-    pub(crate) fn kill(&self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            // SAFETY: plain syscall; a stale/missing group just returns ESRCH.
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-        }
-    }
-}
-impl Drop for KillGroup {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::process::SCRUBBED_ENV;
 
     /// Launched from the app menu, `PATH` may lack the folder `claude` is in.
     #[tokio::test]
@@ -346,7 +320,7 @@ mod tests {
         let (on_path, usual) = (dir.path().join("bin"), dir.path().join(".local/bin"));
         std::fs::create_dir_all(&on_path).unwrap();
         std::fs::create_dir_all(&usual).unwrap();
-        let find = || find_claude(Some(on_path.as_os_str()), [usual.clone()]);
+        let find = || find_cli(CLAUDE, Some(on_path.as_os_str()), [usual.clone()]);
 
         // None anywhere: spawning the bare name fails, and the chat says how to install it.
         let bin = find();
@@ -365,10 +339,33 @@ mod tests {
         assert_eq!(find(), on_path.join("claude"), "PATH wins");
     }
 
+    #[test]
+    fn a_cli_is_looked_for_by_its_own_name_and_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let [on_path, usual, last] = ["path", "usual", "last"].map(|f| dir.path().join(f));
+        let find = || {
+            find_cli(
+                "codex",
+                Some(on_path.as_os_str()),
+                [usual.clone(), last.clone()],
+            )
+        };
+        for folder in [&on_path, &usual, &last] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("claude"), "").unwrap();
+        }
+        assert_eq!(find(), Path::new("codex"), "another CLI is not taken");
+        for folder in [&last, &usual, &on_path] {
+            std::fs::write(folder.join("codex"), "").unwrap();
+            assert_eq!(find(), folder.join("codex"));
+        }
+    }
+
     /// The first account's CLI.
     fn claude() -> Cli {
         Cli {
             account: 1,
+            driver: Default::default(),
             bin: "claude".into(),
             config_dir: None,
         }
@@ -381,16 +378,45 @@ mod tests {
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
+    /// The finished command of a turn, a btw and a description.
+    fn every_command(cli: &Cli) -> [Command; 3] {
+        let p = Path::new("/");
+        [
+            command(cli, p, None, None, PermissionMode::Auto, None, None),
+            aside_command(cli, p, None, None, None, None),
+            describe_command(cli, p, None, None, None),
+        ]
+    }
+
+    /// Account 1 is the CLI's default folder, also when the daemon was started from a shell with
+    /// another one: the variable is removed, not left to be inherited.
+    #[test]
+    fn an_account_without_a_folder_gets_none() {
+        for cmd in every_command(&claude()) {
+            let removed = |(k, v): (&OsStr, Option<&OsStr>)| k == CONFIG_DIR_ENV && v.is_none();
+            assert!(cmd.as_std().get_envs().any(removed), "{cmd:?}");
+        }
+    }
+
+    /// Checked on the finished command: the scrub must not take the account's folder away again.
+    #[test]
+    fn an_account_with_a_folder_gets_it() {
+        let second = Cli {
+            config_dir: Some("/x/.claude-2".into()),
+            ..claude()
+        };
+        for cmd in every_command(&second) {
+            assert_eq!(
+                env_of(&cmd, CONFIG_DIR_ENV).as_deref(),
+                Some("/x/.claude-2")
+            );
+        }
+    }
+
     /// Every claude process (turn, btw, describe) is labelled `clerse`.
     #[test]
     fn every_claude_process_is_labelled_clerse() {
-        let p = Path::new("/");
-        let cmds = [
-            command(&claude(), p, None, None, PermissionMode::Auto, None, None),
-            aside_command(&claude(), p, None, None, None, None),
-            describe_command(&claude(), p, None, None, None),
-        ];
-        for cmd in &cmds {
+        for cmd in &every_command(&claude()) {
             assert_eq!(
                 env_of(cmd, "CLAUDE_CODE_ENTRYPOINT").as_deref(),
                 Some("clerse")
@@ -475,27 +501,6 @@ mod tests {
         for k in SCRUBBED_ENV {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
-
-        // Prefix rules, checked on synthetic names (mutating our own env would race other tests).
-        let mut cmd = Command::new("claude");
-        let names = [
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLERSE_SOCKET",
-            "CLERSE_DATA_DIR",
-            "CLERSE_TRANSCRIPTS_DIR",
-            "PATH",
-        ];
-        scrub_env(&mut cmd, names.iter().map(Into::into));
-        let removed: Vec<_> = cmd
-            .as_std()
-            .get_envs()
-            .filter(|(_, v)| v.is_none())
-            .map(|(k, _)| k.to_string_lossy().into_owned())
-            .collect();
-        for k in &names[..4] {
-            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
-        }
-        assert!(!removed.contains(&"PATH".to_string()));
     }
 
     #[test]

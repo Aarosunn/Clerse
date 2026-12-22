@@ -26,6 +26,18 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     }
 }
 
+/// The keyboard's focus on New: its ring ends 4 px outside the button (`.cm-new.kfoc`).
+#[gpui::test]
+fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
+    let mut scene = menu_fixtures::load("hub-sidebar").unwrap();
+    scene.screen.as_mut().unwrap().shell.sidebar.focus = Some(SideItem::New);
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let button = cx.debug_bounds("menu-new").unwrap();
+    assert_eq!(cx.debug_bounds("focus-ring"), Some(button.dilate(px(4.))));
+}
+
 /// Rewritten (H2b): the header's "+" went (menu.js has none); "New" asks for a new workspace,
 /// "New collection" for the name field, each sidebar row for its own `Click`.
 #[gpui::test]
@@ -1147,57 +1159,69 @@ fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("settings-rule-3").is_none());
 }
 
-/// H7c (menu.css 416-437): Usage header is 32 high, window rows 44, bars 160x6; clicking the
-/// header sends `Click::UsageFold`; folded hides the card and shows the summary; empty shows the
-/// empty notice.
+/// P10 (menu.css 241-246): the other agents' pill is on the cursor row alone, right of the name:
+/// one 13 px mark padded 8 and 3.
+#[gpui::test]
+fn only_the_cursor_row_shows_the_other_agents(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-list-agents").unwrap();
+    let rows: Vec<_> = scene.screen.as_ref().unwrap().main.table.rows().collect();
+    assert!(rows[0].cursor && !rows[1].cursor);
+    assert!(!rows[0].others.is_empty() && !rows[1].others.is_empty());
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // Bounds are kept by name and row 1 is drawn after row 0: a pill of its own would be found.
+    let pill = cx.debug_bounds("agents-pill").expect("pill");
+    let row = cx.debug_bounds("ws-row-0").expect("row");
+    assert_eq!(pill.size, size(px(29.), px(19.)));
+    assert!(row.contains(&pill.origin) && row.contains(&pill.bottom_right()));
+}
+
+/// H7c, P10 (menu.css 416-437): an account's header is 32 high, its window rows 44, its bars
+/// 160x6; clicking a header sends its account's `Click::UsageFold`; folded hides that card and
+/// shows its summary; an account without a report shows the empty notice.
 #[gpui::test]
 fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
-    let scene = menu_fixtures::load("hub-settings-usage").unwrap();
+    let scene = menu_fixtures::load("hub-settings-usage-accounts").unwrap();
     let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    assert_eq!(
-        cx.debug_bounds("settings-usage-header")
-            .expect("header")
-            .size
-            .height,
-        px(32.)
-    );
-    for sel in ["settings-usage-row-0", "settings-usage-row-1"] {
-        assert_eq!(
-            cx.debug_bounds(sel).expect(sel).size.height,
-            px(44.),
-            "{sel}"
-        );
+    for id in [1, 2] {
+        let mut at = |what: &str| {
+            let sel: &'static str = format!("settings-usage-{what}").leak();
+            cx.debug_bounds(sel).expect(sel).size
+        };
+        assert_eq!(at(&format!("header-{id}")).height, px(32.));
+        assert!(at(&format!("updated-{id}")).width > px(0.));
+        for i in [0, 1] {
+            assert_eq!(at(&format!("row-{id}-{i}")).height, px(44.));
+            assert_eq!(at(&format!("bar-{id}-{i}")), size(px(160.), px(6.)));
+        }
     }
-    for sel in ["settings-usage-bar-0", "settings-usage-bar-1"] {
-        let b = cx.debug_bounds(sel).expect(sel);
-        assert_eq!((b.size.width, b.size.height), (px(160.), px(6.)), "{sel}");
-    }
-    assert!(cx.debug_bounds("settings-usage-updated").is_some());
-    assert!(cx.debug_bounds("settings-usage-summary").is_none());
+    assert!(cx.debug_bounds("settings-usage-empty-3").is_some());
+    assert!(cx.debug_bounds("settings-usage-updated-3").is_none());
     let got = clicks_of(&view, cx);
     let at = cx
-        .debug_bounds("settings-usage-header")
+        .debug_bounds("settings-usage-header-2")
         .expect("header")
         .center();
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(*got.borrow(), [Click::UsageFold]);
+    assert_eq!(*got.borrow(), [Click::UsageFold(2)]);
 
     let folded = menu_fixtures::load("hub-settings-usage-folded").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(folded));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("settings-usage-card").is_none());
-    assert!(cx.debug_bounds("settings-usage-summary").is_some());
+    assert!(cx.debug_bounds("settings-usage-card-1").is_none());
+    assert!(cx.debug_bounds("settings-usage-summary-1").is_some());
 
     let empty = menu_fixtures::load("hub-settings-usage-empty").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(empty));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("settings-usage-empty").is_some());
-    assert!(cx.debug_bounds("settings-usage-updated").is_none());
+    assert!(cx.debug_bounds("settings-usage-empty-1").is_some());
+    assert!(cx.debug_bounds("settings-usage-updated-1").is_none());
 }
 
 /// H7d (menu.css 438-501): Cost plot is 236 high, table rows 56 high; clicking a segmented pill
@@ -1265,11 +1289,15 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         request_id: id.into(),
         project_id: 1,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
         kind: crate::fixtures::kind_of("Bash"),
         input: json!({ "command": command }),
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: Some(now - 30_000),
         deadline_ms: now + left,
         tool_use_id: None,
@@ -1310,6 +1338,7 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
 
 #[gpui::test]
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
+    let opened = std::time::Instant::now();
     let (_, cx) = open_waiting(cx);
     // The sheet grows to its width as it pops in.
     settle(cx, clerse_theme::motion::WAIT_IN.ms);
@@ -1318,10 +1347,15 @@ fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
     let track = cx.debug_bounds("wait-bar").expect("track");
     assert_eq!(track.size.width, sheet.size.width - px(2.));
-    // Half the span left: half the track, less at most the second it drains (1/60 of it).
+    // Half the span left: half the track, less what drained since (1/60 of it a second, by the real
+    // clock: a busy machine needs seconds to get here).
     let fill = f32::from(cx.debug_bounds("wait-bar-fill").expect("fill").size.width);
     let share = fill / f32::from(track.size.width);
-    assert!((0.47..=0.505).contains(&share), "{share}");
+    let least = 0.5 - opened.elapsed().as_secs_f32() / 60. - 0.013;
+    assert!(
+        (least..=0.505).contains(&share),
+        "{share}, at least {least}"
+    );
 }
 
 /// menu.css `.ch`: the buttons 28 tall, 8 apart; "open thread" at the row's right end.
@@ -1545,4 +1579,24 @@ fn capital_n_button_opens_reply_box_and_sends_deny_message(cx: &mut TestAppConte
         })
     );
     assert_eq!(open_row(&wb, cx).0.reply, None);
+}
+
+/// What else an allow covers is drawn whole, and the row's height counts it.
+#[gpui::test]
+fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+        ask.unwrap().details = vec!["short".into(), "opens /srv/data for writing ".repeat(12)];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (o, w) = open_row(&wb, cx);
+    assert_eq!(o.details.len(), 2);
+    let drawn = cx.debug_bounds("wait-details").expect("details drawn");
+    let line = clerse_theme::tokens::WAIT_CODE_LINE;
+    assert!(f32::from(drawn.size.height) >= 4. * line, "{drawn:?}");
+    let h = f32::from(cx.debug_bounds("wait-open").expect("open row").size.height);
+    assert!((h - waiting::open_h(&o, w, true)).abs() < 1., "{h}");
 }

@@ -12,14 +12,16 @@
 //! interrupt, steer).
 //!
 //! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Two methods are
-//! answered without a step because no recording has them: `thread/unsubscribe`, and
+//! process with an error, and a request without a step gets an error reply. Four methods are
+//! answered without a step because no recording has them: `thread/unsubscribe`;
+//! `mcpServerStatus/list`, which names no server;
 //! `thread/backgroundTerminals/terminate`, which says `terminated: true` only for a terminal that
-//! was named so far and has not ended.
+//! was named so far and has not ended; and `thread/settings/update`, which gives a thread started
+//! here the sandbox that is asked for and reports all of its rights, in the real one's words.
 
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::process::exit;
 use std::time::Duration;
@@ -61,6 +63,7 @@ fn main() {
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
 
     let terminals = RefCell::new(HashSet::new());
+    let mut started: HashMap<String, Value> = HashMap::new();
     let mut out = std::io::stdout().lock();
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
@@ -100,10 +103,17 @@ fn main() {
         let Some(at) = find(&steps, &message) else {
             match method {
                 "thread/unsubscribe" => write(&json!({ "id": id, "result": {} })),
+                "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
+                    "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
                     let name = message["params"]["processId"].as_str().unwrap_or_default();
                     let terminated = terminals.borrow_mut().remove(name);
                     write(&json!({ "id": id, "result": { "terminated": terminated } }));
+                }
+                "thread/settings/update" => {
+                    write(&json!({ "id": id, "result": {} }));
+                    let thread = message["params"]["threadId"].as_str().unwrap_or_default();
+                    write(&settings(&started[thread], &message["params"]));
                 }
                 _ if id.is_null() => {}
                 _ => write(&json!({ "id": id, "error": {
@@ -114,6 +124,11 @@ fn main() {
         let step = steps.remove(at);
         let recorded = &step.sent["id"];
         for received in &step.received {
+            if let ("thread/start", Some(thread)) =
+                (method, received["result"]["thread"]["id"].as_str())
+            {
+                started.insert(thread.to_owned(), message["params"].clone());
+            }
             let is_reply = received.get("method").is_none();
             if is_reply && received["id"] == *recorded {
                 let mut reply = received.clone();
@@ -125,6 +140,25 @@ fn main() {
         }
     }
     log("exit"); // stdin closed: the daemon is done with this process
+}
+
+/// `thread/settings/updated` for a thread that was started with `start` and got `update`.
+fn settings(start: &Value, update: &Value) -> Value {
+    let cwd = &start["cwd"];
+    json!({ "method": "thread/settings/updated", "params": {
+        "threadId": update["threadId"],
+        "threadSettings": {
+            "cwd": cwd,
+            "environments": [
+                { "environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": [cwd] }
+            ],
+            "approvalPolicy": start["approvalPolicy"],
+            "approvalsReviewer": start["approvalsReviewer"],
+            "sandboxPolicy": update["sandboxPolicy"],
+            "activePermissionProfile": null,
+            "model": start["model"],
+        },
+    } })
 }
 
 /// Keeps the names of the terminals that run, from what the client is told.

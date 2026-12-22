@@ -271,26 +271,13 @@ pub fn rim(o: &Outline) -> Outline {
     }
 }
 
-/// Which way a side popout grows out of a window edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-}
-
-/// A panel growing out of a vertical window edge: `panel` is its rectangle, touching the edge on
-/// the `side` it grows away from (Left: its right edge is the window's left edge). Outer corners
-/// convex (`radius`), concave `fillet` joins above and below along the edge, like the rail
-/// drawer. Closed; the last segment runs along the edge.
-pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels, side: Side) -> Outline {
-    match side {
-        Side::Right => rail_drawer(panel, radius, fillet),
-        Side::Left => {
-            let edge = panel.origin.x + panel.size.width;
-            let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
-            mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
-        }
-    }
+/// A panel growing out of a window's left edge: `panel` is its rectangle, its right edge on that
+/// edge. Outer corners convex (`radius`), concave `fillet` joins above and below along the edge,
+/// like the rail drawer. Closed; the last segment runs along the edge.
+pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
+    let edge = panel.origin.x + panel.size.width;
+    let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
+    mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
 }
 
 /// Fill `o` with `fill`, then stroke its [`rim`] with `line` (`width`, 1 px floor).

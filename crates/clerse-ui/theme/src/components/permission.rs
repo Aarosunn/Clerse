@@ -87,6 +87,7 @@ pub fn perm_key_button(
         .id(id)
         .group("perm-key")
         .flex_none()
+        .max_w_full()
         .flex()
         .items_center()
         .gap(u(6.))
@@ -99,8 +100,10 @@ pub fn perm_key_button(
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary))
         .child(
+            // It says what the answer covers: a long one wraps.
             text(TYPE_PERM_KEY, PERM_MUTED)
-                .whitespace_nowrap()
+                .min_w_0()
+                .whitespace_normal()
                 .group_hover("perm-key", |s| s.text_color(color(CREAM)))
                 .child(label.into()),
         )
@@ -133,6 +136,7 @@ pub fn question_option(
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
                 .min_w_0()
+                .whitespace_normal()
                 .group_hover("question-option", |s| s.text_color(color(CREAM)))
                 .child(label.into()),
         )
@@ -194,6 +198,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
 /// stops, padded 11 13 with 9 px between its parts.
 fn perm_box() -> Div {
     div()
+        .debug_selector(|| "perm-card".into())
         .w_full()
         .px(u(13.))
         .py(u(11.))
@@ -241,12 +246,98 @@ pub fn permission_card_with_soon(
     )
 }
 
+/// All that a request is about, over as many rows as it takes: nothing of it is cut, because the
+/// user decides by it.
+fn perm_whole(what: SharedString) -> Div {
+    mono(TYPE_PERM_CODE, CREAM)
+        .debug_selector(|| "perm-whole".into())
+        .w_full()
+        .px(u(8.))
+        .py(u(5.))
+        .rounded(u(4.))
+        .bg(color_a(PERM_CODE_BG))
+        .line_height(relative(PERM_LINE))
+        .whitespace_normal()
+        .child(what)
+}
+
+/// Under a request's head: what it is about, if the head does not say it; what else the answer
+/// covers, a quiet line each (a long one wraps, none is cut); then the files of an edit.
+pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files: Vec<Div>) -> Div {
+    let line = |(i, d): (usize, SharedString)| {
+        text(TYPE_PERM_KEY, PERM_MUTED)
+            .debug_selector(move || format!("perm-detail-{i}"))
+            .line_height(relative(PERM_LINE))
+            .whitespace_normal()
+            .child(d)
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(u(4.))
+        .children(whole.map(perm_whole))
+        .children(details.into_iter().enumerate().map(line))
+        .children(
+            (files.into_iter().enumerate())
+                .map(|(i, f)| f.debug_selector(move || format!("perm-file-{i}"))),
+        )
+}
+
+/// One file of an edit request: its whole path, "new" or "deleted", how many lines it gains and
+/// loses, and its change under it.
+pub fn perm_file(
+    path: impl Into<SharedString>,
+    change: Option<&'static str>,
+    counts: Option<(usize, usize)>,
+    diff: Option<Div>,
+) -> Div {
+    let count = |sign: &str, n: usize, ink| {
+        mono(TYPE_PERM_DIFF, ink)
+            .flex_none()
+            .child(SharedString::from(format!("{sign}{n}")))
+    };
+    let head = div()
+        .flex()
+        .items_baseline()
+        .gap(u(6.))
+        .child(
+            mono(TYPE_PERM_CODE, CREAM)
+                .min_w_0()
+                .line_height(relative(PERM_LINE))
+                .whitespace_normal()
+                .child(path.into()),
+        )
+        .children(change.map(|c| text(TYPE_PERM_KEY, PERM_MUTED).flex_none().child(c)))
+        .children(counts.map(|(added, _)| count("+", added, PERM_DIFF_ADD)))
+        .children(counts.map(|(_, removed)| count("\u{2212}", removed, PERM_DIFF_DEL)));
+    div().w_full().flex().flex_col().child(head).children(diff)
+}
+
 /// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
-/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays.
+/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays; one
+/// nobody waits for has none (`time_left` empty). A long question or answer wraps.
 pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyElement>) -> Div {
     perm_place(
         perm_box()
-            .child(perm_header(question, "", time_left, soon))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(u(10.))
+                    .child(
+                        text(TYPE_PERM, PERM_CARD_TEXT)
+                            .debug_selector(|| "question-text".into())
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(relative(PERM_LINE))
+                            .whitespace_normal()
+                            .child(SharedString::from(question.to_string())),
+                    )
+                    .when(!time_left.is_empty(), |d| {
+                        d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
+                    }),
+            )
             .child(div().flex().flex_col().gap(u(3.)).children(rows)),
     )
 }

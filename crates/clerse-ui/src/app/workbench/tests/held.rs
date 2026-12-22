@@ -141,9 +141,10 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
             project_id: 1,
             parent_id: Some(2),
             message_id: None,
+            options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());
@@ -178,6 +179,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         state: clerse_protocol::ViewState::Open,
         item: item.clone(),
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     };

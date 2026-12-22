@@ -194,10 +194,11 @@ impl Workbench {
     }
 
     /// The composer moved to `to` (or left): stash the input's text under the window it was
-    /// typed in and bring back `to`'s own draft (or nothing). The scene is re-derived lazily (at
+    /// typed in and bring back `to`'s own draft (or nothing). A window that is gone (a branch taken
+    /// back with undo) keeps its text for when it returns. The scene is re-derived lazily (at
     /// render), so keys can land in the input before the move is seen: text typed while there was
-    /// no composer window, or in a window that no longer exists (the "New chat" stand-in became
-    /// the real thread), stays in the input instead of being dropped.
+    /// no composer window, or in the "New chat" stand-in that became the real thread, stays in the
+    /// input instead of being dropped.
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
@@ -207,13 +208,7 @@ impl Workbench {
             h.reset();
         }
         let text = self.input.read(cx).text().to_string();
-        // Live: the model's threads (the canvas scene is re-derived once a
-        // frame, so it can lag a window that was just created).
-        let exists = |w: &WinId| match &self.source {
-            Source::Live(l) => l.win_of_node.values().any(|x| x == w),
-            Source::Fixture { .. } => self.scene.windows.iter().any(|x| x.id == *w),
-        };
-        let from = self.composer_win.filter(exists);
+        let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let Some(from) = from else {
             if text.is_empty()
@@ -491,28 +486,32 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
-            WinEvent::Branch(id, i) => self.start_branch_edit(id, i, window, cx),
+            WinEvent::Branch(id, i) => self.branch_from(id, i, window, cx),
             WinEvent::ReplyCopy(id, i) => self.copy_message(id, i, cx),
             WinEvent::ReplyHide(id, i) => self.hide_reply(id, i, cx),
             WinEvent::ReplyUnhide(id, i) => self.unhide_reply(id, i, cx),
             WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
-            WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
+            WinEvent::Attempt(id, i, k, hit) => self.step_version(id, i, k, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
-            WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
-            WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
+            WinEvent::VersionGrab(id, i, k, at) => self.grab_count(id, i, k, at, cx),
+            WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
-                self.grab_card(id, at, n)
+                match crate::viewer::view_of_win(id) {
+                    Some(v) => self.grab_card(v, at, n == 2, cx),
+                    None => self.win_drag = Some((id, at)),
+                }
             }
-            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
+            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),
             WinEvent::TabHold(id, at) => {
-                self.start_hold(id, clerse_theme::components::HitZone::Head, at)
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx)
             }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
@@ -645,9 +644,10 @@ impl Workbench {
                 .iter()
                 .find(|n| n.id == node)
                 .and_then(|n| n.parent_id);
-            let calls = prompt.map(|p| l.model.retry(p)).unwrap_or_default();
-            l.send_all(calls);
-            return cx.notify();
+            if let Some(prompt) = prompt {
+                self.retry_node(win, prompt, cx);
+            }
+            return;
         }
         // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
         // still running shows its rows in place and has nothing to open.
@@ -714,19 +714,49 @@ impl Workbench {
         self.model_key(key, false, window, cx);
     }
 
+    /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes
+    /// out with the model and effort that window has picked, as one typed there would.
+    fn click_answer(
+        &mut self,
+        win: WinId,
+        item: usize,
+        k: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .live_ref()
+            .and_then(|l| l.node_of_item.get(&(win, item)));
+        let Some(node) = at.copied() else {
+            return;
+        };
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let options = self.controls.options(line);
+        self.with_live(window, cx, |l| {
+            l.model.turn_options = options;
+            let calls = l.model.answer_question(node, k);
+            l.send_all(calls);
+            l.dirty = true;
+        });
+    }
+
     /// Open the inline deny-reason box inside the front Bash permission card (M36).
     pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, request_id)) = self.live_ref().and_then(|l| {
+        let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let win = l.win_of_node.get(&req.node_id).copied()?;
-            Some((win, req.request_id.clone()))
+            Some((
+                win,
+                req.request_id.clone(),
+                crate::derive::agent_name(req.driver),
+            ))
         }) else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new("Tell Claude why", window, cx));
+        let input = cx.new(|cx| TextInput::new(&format!("Tell {who} why"), window, cx));
         let focus = input.read(cx).focus.clone();
         let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.submit_perm_reply(e.0.clone(), w, cx);

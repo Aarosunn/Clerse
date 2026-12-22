@@ -1,7 +1,8 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
-use super::{DbResult, Store};
-use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
+use super::accounts::driver;
+use super::{DbResult, Store, chat_of};
+use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -82,13 +83,24 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
-    /// The account whose CLI made it.
-    pub account_id: AccountId,
+    /// Whose session it is.
+    pub driver: Driver,
+    /// The settings folder its account had then; `None`: the CLI's default one.
+    pub config_dir: Option<String>,
     pub session_id: String,
     pub cwd: String,
     /// Unix milliseconds, UTC, when the session was replaced.
     pub replaced_at: i64,
 }
+
+/// Schedules session `?1` of account `?4` for deletion, with the folder the account has now: it can
+/// get another one before the time is up, and the transcript stays where it is.
+const REPLACE_SESSION: &str =
+    "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
+     VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
+     ON CONFLICT(account_id, session_id) DO UPDATE SET
+         cwd = excluded.cwd,
+         replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
 
 /// [`Store::window_children`]'s query: every child of `?1` by its first attempt, deleted ones
 /// included, by id. Each window walk runs it once per node, so it must use the
@@ -266,39 +278,54 @@ impl Store {
             params![head, new_epoch as i64, cleared_at],
         )?;
         for (account, sid) in sessions {
-            tx.execute(
-                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(account_id, session_id) DO UPDATE SET
-                     cwd = excluded.cwd,
-                     replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-                params![sid, cwd, cleared_at, account],
-            )?;
+            tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
         }
         tx.commit()?;
         Ok(())
     }
 
     /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message), setting `content.detached_from_clear = true` and
-    /// `content.docked = false` on the head (P15). Returns the nodes that changed, none if `id` is
-    /// missing or deleted.
-    pub fn detach_branch_to_root(&self, id: NodeId) -> DbResult<Vec<Node>> {
+    /// every attempt at its first message), with `content.detached_from = cleared`, the head of the
+    /// window that was cleared. A docked one had no window and gets none: it becomes a closed chat
+    /// (`off_canvas`). Returns the nodes that changed, none if `id` is missing or deleted.
+    pub fn detach_branch_to_root(&self, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
         if self.get_node(id)?.is_none() || self.is_hidden(id)? {
             return Ok(vec![]);
         }
         let attempts = self.attempts(id)?;
         let mut db = self.db();
         let tx = db.transaction()?;
+        let left = chat_of(&tx, id)?;
         for &a in &attempts {
             tx.execute("UPDATE nodes SET parent_id = NULL WHERE id = ?1", [a])?;
         }
         tx.execute(
             "UPDATE nodes SET content_json =
-                 json_set(json_remove(content_json, '$.docked'), '$.detached_from_clear', json('true'))
+                 json_set(json_remove(content_json, '$.docked'),
+                     '$.detached_from', ?2,
+                     '$.off_canvas',
+                     json(iif(json_extract(content_json, '$.docked'), 'true', 'false')))
              WHERE id = ?1",
-            [id],
+            [id, cleared],
         )?;
+        // What its replies started goes with it, those of the branches made in it too: `chat_id`
+        // names the chat they are in now.
+        for table in ["agents", "shells"] {
+            let replies: Vec<NodeId> = tx
+                .prepare(&format!(
+                    "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
+                ))?
+                .query_map([left], |r| r.get(0))?
+                .collect::<DbResult<_>>()?;
+            for reply in replies {
+                if chat_of(&tx, reply)? == id {
+                    tx.execute(
+                        &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
+                        [id, reply],
+                    )?;
+                }
+            }
+        }
         tx.commit()?;
         drop(db);
         (attempts.into_iter())
@@ -317,11 +344,7 @@ impl Store {
     ) -> DbResult<i64> {
         let db = self.db();
         db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(account_id, session_id) DO UPDATE SET
-                 cwd = excluded.cwd,
-                 replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
+            REPLACE_SESSION,
             params![session_id, cwd, replaced_at, account],
         )?;
         db.query_row(
@@ -335,9 +358,9 @@ impl Store {
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, session_id, cwd, replaced_at, account_id
-             FROM replaced_sessions
-             ORDER BY replaced_at ASC, id ASC",
+            "SELECT s.id, s.session_id, s.cwd, s.replaced_at, s.config_dir, a.driver
+             FROM replaced_sessions s JOIN accounts a ON a.id = s.account_id
+             ORDER BY s.replaced_at ASC, s.id ASC",
         )?;
         stmt.query_map([], |r| {
             Ok(ReplacedSession {
@@ -345,7 +368,8 @@ impl Store {
                 session_id: r.get(1)?,
                 cwd: r.get(2)?,
                 replaced_at: r.get(3)?,
-                account_id: r.get(4)?,
+                config_dir: r.get(4)?,
+                driver: driver(r, 5)?,
             })
         })?
         .collect()

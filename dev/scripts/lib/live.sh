@@ -15,7 +15,7 @@
 # re-runs the script under it. CLERSE_CLAUDE_BIN is then the guard's capped wrapper (<out>/claude/claude: $0.50
 # per process, at most LIVE_REAL_MAX processes, default 80), so the session's spend is the sum of
 # <out>/claude/claude-*.ndjson; the default model is CLERSE_REAL_MODEL (haiku). Every daemon start checks that
-# no global/claude_bin setting bypasses the wrapper.
+# no global/claude_bin setting bypasses the wrapper, and gives account 1 this shell's login (CLAUDE_CONFIG_DIR).
 # Binaries: ${CARGO_TARGET_DIR:-<repo>/.target}/${LIVE_PROFILE:-debug} (build first; this never builds). LIVE_PROFILE=release
 # runs an optimised build (cargo build --release -p clerse-ui -p clerse-daemon), to tell debug-build cost from product cost.
 # Under cap-run (which passes only CARGO_*/CLERSE_*/... through) set it after `env`: cap-run <n> <s> env LIVE_PROFILE=release ...
@@ -28,7 +28,7 @@ live_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 source "$live_root/dev/scripts/lib/sway.sh"
 source "$live_root/dev/scripts/lib/drive.sh"
 
-live_out= live_work= live_real= live_bin= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
+live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
 
 # live_real_guard <test> <max-processes> <out-dir> <command...>: with --real, once, before live_init: runs
@@ -59,9 +59,16 @@ live_init() {
   export CLERSE_DATA_DIR=$live_work/data
   export CLERSE_TRANSCRIPTS_DIR=$live_work/transcripts
   export CLERSE_TASKS_DIR=$live_work/tasks
+  # No Codex: the daemon would give the one on this computer an account.
+  export CLERSE_CODEX_BIN=none
+  export CLERSE_UI_MAP=$live_work/ui-map.json # what the app draws, by name (names.sh)
   if [ -n "$live_real" ]; then
-    [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] && [ "${CLERSE_REAL_RUN_DIR:-}" = "$live_out/claude" ] ||
-      { echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude" >&2; return 1; }
+    # The guard's run dir is this session's, or stands beside it when one run holds several sessions (test/e2e.sh).
+    local run_dir=${CLERSE_REAL_RUN_DIR:-}
+    if [ -z "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { [ "$run_dir" != "$live_out/claude" ] && [ "$run_dir" != "${live_out%/*}/claude" ]; }; then
+      echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude or beside <out>" >&2
+      return 1
+    fi
     export CLERSE_CLAUDE_BIN=$CLERSE_REAL_CLAUDE_BIN
   else
     export CLERSE_CLAUDE_BIN=$live_bin/clerse-fake-claude
@@ -87,6 +94,11 @@ live_start_daemon() {
   # A global/claude_bin setting would run claude without the wrapper's cap.
   [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
     { echo "live: global/claude_bin is set: it would run claude without the run's cap" >&2; live_stop_daemon term; return 1; }
+  # The daemon ignores an inherited CLAUDE_CONFIG_DIR: hand it over, or the run spends on another login.
+  local login
+  login=$(python3 "$live_root/dev/scripts/lib/realrun.py" login) &&
+    { [ -z "$login" ] || q account.update "$login" | jq -e '.id == 1' >/dev/null; } ||
+    { echo "live: account 1 did not take CLAUDE_CONFIG_DIR: the run would spend on another login" >&2; live_stop_daemon term; return 1; }
   q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
@@ -102,17 +114,29 @@ live_stop_daemon() {
   live_daemon_pid=
 }
 
-# live_start: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
+# live_start [seed...]: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
+# The command <seed...> runs once the daemon answers, before the app starts (chats made over the socket).
 live_start() {
   sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live || return
   live_sway_pid=$sway_pid
   live_start_daemon || return
+  [ $# = 0 ] || "$@" || { echo "live: the seed failed: $*" >&2; return 1; }
   live_launch_ui || return
   live_started_at=$(date +%s)
   pointer_start || return
+  live_frames & live_frames_pid=$!
   python3 "$live_root/dev/scripts/lib/live-sampler.py" run "$live_out" "$live_work" "$CLERSE_SOCKET" 10 \
     >"$live_work/sampler.log" 2>&1 &
   live_sampler_pid=$!
+}
+
+# live_frames: a display that is looked at. A headless output with nothing new to show may keep the app's next frame
+# waiting until some input comes, so what the app does by itself (a glide, the answer to an event) is drawn late or not at
+# all. Reading one pixel of the screen makes sway finish a frame: twenty times a second, 7 ms of CPU each.
+live_frames() {
+  local display
+  display=$(<"$live_work/wayland-display") || return
+  while sleep 0.05; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
 # live_resident_keyboard: a keyboard that stays, to run before every launch of the app: a bare Shift makes it the
@@ -134,7 +158,8 @@ live_launch_ui() {
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
-export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none
+export CLERSE_UI_MAP="$CLERSE_UI_MAP"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
@@ -168,11 +193,15 @@ live_stop_ui() {
 live_stop() {
   [ -n "$live_work" ] || return 0
   [ -z "$live_sampler_pid" ] || : >"$live_work/sampler.stop"
+  [ -z "$live_frames_pid" ] || kill "$live_frames_pid" 2>/dev/null || true
   live_stop_ui
   live_stop_daemon term
-  sleep 2
-  python3 "$live_root/dev/scripts/lib/live-sampler.py" claude-pids "$CLERSE_SOCKET" >"$live_out/leftover.txt" 2>/dev/null || true
-  local pid
+  local pid i
+  for i in $(seq 10); do # the daemon's claude processes get 2 s to end
+    python3 "$live_root/dev/scripts/lib/live-sampler.py" claude-pids "$CLERSE_SOCKET" >"$live_out/leftover.txt" 2>/dev/null || true
+    [ -s "$live_out/leftover.txt" ] || break
+    sleep 0.2
+  done
   while read -r pid _; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
   [ -z "$live_sway_pid" ] || { kill "$live_sway_pid" 2>/dev/null || true; wait "$live_sway_pid" 2>/dev/null || true; }
   [ -z "$live_sampler_pid" ] || wait "$live_sampler_pid" 2>/dev/null || true
@@ -212,11 +241,11 @@ views_n_gt() { [ "$(q view.list '{"project_id":1}' | jq length)" -gt "$1" ]; }
 users_gt() { [ "$(user_count)" -gt "$1" ]; }
 streaming_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length'; }
 
-# until_ok <seconds> <command...>: retry a check (twice a second) until it passes or time runs out.
+# until_ok <seconds> <command...>: retry a check until it passes or time runs out (the last try is not silenced).
 until_ok() {
-  local t=$1 i
+  local end=$((SECONDS + $1))
   shift
-  for i in $(seq $((t * 2))); do "$@" 2>/dev/null && return 0; sleep 0.5; done
+  while [ "$SECONDS" -le "$end" ]; do "$@" 2>/dev/null && return 0; sleep 0.1; done
   "$@"
 }
 

@@ -3,16 +3,22 @@
 //! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
 //! one undo step each) or made as Views (`view.create`). Impls on the workbench.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout, ViewId, ViewState, ViewsWindowId};
-use clerse_theme::components::{self as ui, ViewsTone, ViewsWinHit};
+use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
+use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
 
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::drag;
+use crate::canvas::landing::{Held, TabAt};
+use crate::canvas::paint::Camera;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
@@ -34,7 +40,16 @@ pub struct Parts {
     /// The rename field of a chat's section tab, and the room it has (design px).
     pub section_field: Option<(NodeId, ui::NameField, f32)>,
     pub menu: Option<(WinKey, AnyElement)>,
+    /// The tab in the hand.
+    pub held_tab: Option<WinKey>,
+    /// Where the tabs of the stacks stand, and the camera they are drawn with.
+    pub tab_places: (TabPlaces, Camera),
 }
+
+/// Where the tabs of the stacks stood when they were drawn last (canvas px): for the drag over a
+/// row, whose widths only the layout knows. Emptied before each drawing, so a row that is gone is
+/// not in it.
+pub type TabPlaces = Rc<RefCell<HashMap<WinKey, TabAt>>>;
 
 /// The + menu's rows (UX `.vp-menu`): the View types a Views window takes.
 pub const MENU: [(&str, &str); 3] = [
@@ -55,9 +70,9 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
     let on = parts.on.clone();
     let (w, h) = (v.frame.w, v.frame.h + tab.h);
     let tone = match (v.sel, accent) {
-        (true, _) => ViewsTone::Selected,
-        (false, true) => ViewsTone::Rest,
-        (false, false) => ViewsTone::Dim,
+        (true, _) => TabTone::Selected,
+        (false, true) => TabTone::Rest,
+        (false, false) => TabTone::Dim,
     };
     let el = ui::views_window(
         views_window::window_id(v.chat, v.place()),
@@ -66,14 +81,22 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         tone,
         move |hit, w, cx| on(key, hit, w, cx),
     )
-    .drop(v.drop)
     .tabs(stack_tabs(v))
     .field(field)
     .menu(menu);
-    let opacity = if v.held {
-        clerse_theme::tokens::VIEWS_WIN_HELD_OPACITY
+    let el = if v.tabs.is_empty() {
+        el
     } else {
-        1.
+        let ((places, camera), chat) = (parts.tab_places.clone(), v.chat);
+        let held = parts.held_tab.filter(|k| k.0 == chat);
+        el.held_tab(held.map(|k| k.1))
+            .on_tab_laid(move |id, tab, room| {
+                let at = TabAt {
+                    rect: camera.world_rect(tab),
+                    room: f32::from(room) / camera.zoom,
+                };
+                places.borrow_mut().insert((chat, id), at);
+            })
     };
     div()
         .absolute()
@@ -81,17 +104,20 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
-        .child(div().size_full().opacity(opacity).child(el))
+        .debug_selector(|| format!("views-win-{}-{}", key.0, key.1))
+        .child(el)
         .into_any_element()
 }
 
-fn stack_tabs(v: &ViewsWin) -> Vec<ui::ViewsTab> {
+fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
     (v.tabs.iter())
-        .map(|t| ui::ViewsTab {
+        .map(|t| ui::RowTab {
             id: t.id,
             label: t.label.clone().into(),
             shown: t.id == v.id,
             own: t.own,
+            mark: None,
+            tip: None,
         })
         .collect()
 }
@@ -100,7 +126,7 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::ViewsTab> {
 /// answers.
 pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     let id = views_window::window_id(v.chat, v.place());
-    ui::views_window(id, v.label(), size, ViewsTone::Rest, |_, _, _| {})
+    ui::views_window(id, v.label(), size, TabTone::Rest, |_, _, _| {})
         .tabs(stack_tabs(v))
         .into_any_element()
 }
@@ -302,6 +328,8 @@ impl Workbench {
             field,
             section_field,
             menu,
+            held_tab: self.held_tab(),
+            tab_places: (self.tab_places.clone(), self.drawn_camera()),
         }
     }
 
@@ -328,8 +356,16 @@ impl Workbench {
             ViewsWinHit::Hold(at) => {
                 self.views_menu = None;
                 self.select_views(key, cx);
-                self.start_views_hold(key.0, key.1, at);
+                let held = Held::Tile(SectionTile::Views(key.1));
+                self.start_carry(held, key.0, at, None, cx);
             }
+            ViewsWinHit::HoldTab(id, at, tab) => {
+                self.views_menu = None;
+                let tab = self.drawn_camera().world_rect(tab);
+                self.start_tab_carry(id, key.0, tab, at, cx);
+            }
+            // The release of a drag that ended on its own tab is no click.
+            ViewsWinHit::Show(_) if std::mem::take(&mut self.suppress_head_click) => {}
             ViewsWinHit::Show(id) => self.show_views((key.0, id), cx),
             ViewsWinHit::CloseTab(id) => self.close_views((key.0, id), cx),
             ViewsWinHit::RenameTab(id) => self.start_views_rename((key.0, id), window, cx),
@@ -353,7 +389,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let here = (l.model.live_selected()).and_then(|n| l.model.root_of(n));
+        let here = l.selected_section();
         if here != Some(chat)
             && let Some(n) = l.model.chat_newest(chat)
         {
@@ -463,7 +499,7 @@ impl Workbench {
         new.push(now);
         let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
         let label = format!("close {name}");
-        let calls = (l.model).arrange_views(&drawn, &new, &label, undo, redo);
+        let calls = (l.model).arrange_with(&drawn, &new, &label, undo, redo);
         if !calls.is_empty() {
             let with = match cards.len() {
                 0 => String::new(),
@@ -515,12 +551,13 @@ impl Workbench {
     }
 
     /// Add > View (UX `C.addView("view")`): the selected chat's section gets one more Views
-    /// window, empty: a tab in the one used last, if one is open. It takes the colour.
+    /// window, empty: a tab in the one used last, if one is open. It takes the colour. A chat in
+    /// full screen goes back first: the window stands beside it.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(chat) = (l.model.live_selected()).and_then(|n| l.model.root_of(n)) else {
+        let Some(chat) = l.selected_section() else {
             l.model.status = "View: select a chat first".into();
             l.dirty = true;
             return cx.notify();
@@ -529,6 +566,10 @@ impl Workbench {
             .find(|s| s.layout.root == chat)
             .map(|s| s.open.clone())
         else {
+            return;
+        };
+        self.put_back(cx);
+        let Some(l) = self.live_mut() else {
             return;
         };
         let mut made = None;

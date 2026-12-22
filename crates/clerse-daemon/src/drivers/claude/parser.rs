@@ -1,6 +1,10 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
-use clerse_protocol::{FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
+use crate::drivers::event::{
+    CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
+};
+use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -9,7 +13,7 @@ const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, PartialEq)]
-pub enum CliEvent {
+pub(crate) enum CliEvent {
     Init {
         session_id: String,
         model: Option<String>,
@@ -92,6 +96,8 @@ pub enum CliEvent {
     Result {
         text: String,
         is_error: bool,
+        /// Our `interrupt` ended it (`terminal_reason` `aborted_streaming` or `aborted_tools`).
+        aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
@@ -108,72 +114,8 @@ pub enum CliEvent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandMeta {
-    pub name: String,
-    pub description: Option<String>,
-    pub argument_hint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubagentToolUseLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub name: String,
-    pub input: Value,
-    pub model: Option<String>,
-    pub agent_id: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentToolResultLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskStartedLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskProgressLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub tool_uses: Option<u32>,
-    pub last_tool_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskNotificationLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub status: Option<String>,
-    pub tool_uses: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentResultLine {
-    pub tool_use_id: String,
-    pub agent_id: Option<String>,
-    pub agent_type: Option<String>,
-    pub status: Option<String>,
-    pub resolved_model: Option<String>,
-    pub total_tool_use_count: Option<u32>,
-}
-
 #[derive(Debug, PartialEq)]
-pub struct AskLine {
+pub(crate) struct AskLine {
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
@@ -182,12 +124,27 @@ pub struct AskLine {
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     pub requires_user_interaction: bool,
+    /// The CLI's id of the agent that asks; `None` for the reply itself.
+    pub agent_id: Option<String>,
 }
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
-/// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
+/// or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
+}
+
+/// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
+/// that arrives some other way is `CliError` and its text is still shown.
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+    match (is_error, api_status) {
+        (false, _) => EndReason::Completed,
+        (true, Some(529)) => EndReason::Overloaded,
+        (true, Some(429)) => EndReason::RateLimited,
+        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(_)) => EndReason::ApiError,
+        (true, None) => EndReason::CliError,
+    }
 }
 
 /// The line the CLI prints for every few tokens, read as just the fields used: no JSON tree per
@@ -235,7 +192,7 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
 }
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
-pub fn parse_line(line: &str) -> Vec<CliEvent> {
+pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
 }
 
@@ -466,6 +423,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),
+                    agent_id: s(&r["agent_id"]).filter(|a| !a.is_empty()),
                 }));
             } else {
                 out.push(CliEvent::OtherControl { request_id });
@@ -496,6 +454,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .join("; ")
             }),
             is_error: v["is_error"].as_bool().unwrap_or(false),
+            aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
             turn_cost_usd: turn_cost(&v),
@@ -923,7 +882,7 @@ mod tests {
         assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
-        let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
+        let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
         for s in ["a".repeat(max + 1), "é".repeat(max)] {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));
@@ -1069,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn can_use_tool_carries_requires_user_interaction() {
+    fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
         let l = |flag: &str| {
             format!(
                 r#"{{"type":"control_request","request_id":"r","request":{{"subtype":"can_use_tool","tool_name":"X","input":{{}}{flag}}}}}"#
@@ -1081,6 +1040,12 @@ mod tests {
         };
         assert!(flag(l(r#","requires_user_interaction":true"#)));
         assert!(!flag(l("")));
+        let agent = |l: String| match parse_line(&l).pop() {
+            Some(CliEvent::CanUseTool(a)) => a.agent_id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(agent(l(r#","agent_id":"a9c""#)).as_deref(), Some("a9c"));
+        assert_eq!(agent(l("")), None);
     }
 
     #[test]

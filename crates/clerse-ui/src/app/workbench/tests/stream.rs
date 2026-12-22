@@ -12,7 +12,7 @@ fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext
 }
 
 /// Sends "plan" from window 1; the turn starts with user node 3 and streaming reply 4.
-fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("plan");
     cx.simulate_keystrokes("enter");
@@ -115,6 +115,19 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Mid-stream: the turn runs in the last of nine branch windows, below the viewport.
     play_tape_to(&wb, cx, "long-stream.ndjson", 200);
+    // The tape's turn starts in a new window beside the selected one, which does not take the
+    // selection: the user goes there.
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let m = &mut l.model;
+            let live =
+                |n: &&clerse_protocol::Node| n.status == clerse_protocol::NodeStatus::Streaming;
+            let reply = m.nodes.iter().find(live).expect("a reply streams").id;
+            assert_ne!(m.selected, Some(reply));
+            m.select(Some(reply));
+            l.dirty = true;
+        })
+    });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
@@ -278,4 +291,25 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
         assert_eq!(off, -max, "reopened at its tail (selection on {sel})");
         assert!(follow, "and follows it (selection on {sel})");
     }
+}
+
+/// The mark works in every frame of a turn that has said nothing yet, and only the mark is drawn
+/// for it: the chat is not rendered again.
+#[gpui::test]
+fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    // What came with the turn fades in first, on the clock.
+    std::thread::sleep(clerse_theme::motion::dur(600));
+    cx.next_frame();
+    let before = cx.update(|w, _| w.draw_counters());
+    let scene = cx.scene();
+    for _ in 0..5 {
+        std::thread::sleep(clerse_theme::motion::dur(20));
+        cx.next_frame();
+    }
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws - before.draws, 5);
+    assert_eq!(after.views, before.views);
+    assert_ne!(cx.scene(), scene, "the mark moved");
 }

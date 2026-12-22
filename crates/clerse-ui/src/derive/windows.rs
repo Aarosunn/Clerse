@@ -1,6 +1,7 @@
 //! Window builders: View windows, threads and their windows, tab status.
 
 use super::*;
+use clerse_theme::components::Attempts;
 
 /// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
@@ -10,7 +11,7 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     use clerse_protocol::ViewKind;
-    let (kind, _, mut body) = viewer::item_window_cached(model, v.id, &v.item, &ui.image_cache);
+    let (kind, _, mut body) = viewer::view_window(model, v, &ui.image_cache);
     let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
     if checklist {
         body = viewer::progress_body(model, v);
@@ -52,9 +53,10 @@ pub(super) struct Ctx<'a> {
     pub(super) index: &'a HashMap<NodeId, usize>,
     /// The attempts of each message (ADR 0024).
     pub(super) groups: &'a AttemptGroups,
-    /// The branches docked on messages, and what each window shows of the one picked (M20).
+    /// The branches docked on messages, and what each window shows (M20).
     pub(super) docks: &'a [Dock],
-    pub(super) swaps: &'a HashMap<NodeId, Swap>,
+    pub(super) lines: &'a HashMap<NodeId, Vec<Stretch>>,
+    pub(super) threads: &'a [Thread],
     pub(super) ui: &'a UiState,
     pub(super) now_ms: i64,
     pub(super) selected_win: Option<WinId>,
@@ -72,6 +74,9 @@ pub(crate) struct Thread {
     pub(crate) head: NodeId,
     /// Indices into `Model::nodes`, head first (the shown attempt of the head's message).
     pub(crate) nodes: Vec<usize>,
+    /// The drawn node a branch hangs off: the reply above its head, or, made at a chat's first
+    /// message, that message. `None`: nothing drawn is above it (a chat).
+    pub(crate) from: Option<NodeId>,
 }
 
 /// The threads to draw, and how nodes that are not drawn are reached.
@@ -85,21 +90,22 @@ pub(crate) struct Threads {
 }
 
 /// Threads in tree order (see `thread_map`).
-pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
-    thread_map(nodes, fork_heads).list
+pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
+    thread_map(nodes).list
 }
 
 /// Threads in tree order, each message at the attempt that stands (ADR 0024). `nodes` is in
-/// preorder (a parent before its children).
-pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threads {
+/// preorder (a parent before its children). A branch starts a thread of its own
+/// ([`Node::is_branch`]).
+pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
-    // A fork head, or a later attempt of one: it starts a thread of its own.
-    let is_fork = |n: &Node| fork_heads.contains(&groups.origin(n.id));
+    let first_of = |n: &Node| &nodes[index[&groups.origin(n.id)]];
+    // The head of a branch, or a later attempt of one: it starts a thread of its own.
+    let is_fork = |n: &Node| first_of(n).is_branch();
     // The continuation of each node: the shown attempt of its lowest-id message that is not a
-    // fork. An unsent draft ranks after every sent message (probe 2026-12-11): a draft whose
-    // fork-head mark was lost must not take the chat's next slot from what was sent after it.
+    // fork. An unsent draft ranks after every sent message.
     let mut first: HashMap<NodeId, (bool, NodeId)> = HashMap::new();
     for n in nodes {
         let Some(p) = parent_of(n).filter(|_| !is_fork(n)) else {
@@ -128,8 +134,9 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
             stand_in.insert(n.id, s);
         }
     }
-    // Heads that hang off each drawn node (roots under None), oldest message first. A fork inside
-    // a hidden attempt hangs off that attempt's stand-in.
+    // Heads that hang off each drawn node (chats under None), oldest message first. A fork inside
+    // a hidden attempt hangs off that attempt's stand-in, one made at a chat's first message off
+    // that message.
     let mut forks: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         if stand_in.contains_key(&n.id) {
@@ -137,7 +144,8 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
         }
         let p = parent_of(n);
         if p.is_none_or(|p| next.get(&p) != Some(&i)) {
-            let at = p.map(|p| stand_in.get(&p).copied().unwrap_or(p));
+            let beside = || first_of(n).toward_chat().filter(|m| index.contains_key(m));
+            let at = (p.or_else(beside)).map(|p| stand_in.get(&p).copied().unwrap_or(p));
             forks.entry(at).or_default().push(i);
         }
     }
@@ -147,24 +155,23 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
     // Thread-level preorder: a thread, then the threads forked from its chain, top to bottom.
     // (Node preorder would list a fork off an early message after the whole rest of the chain.)
     let mut list = vec![];
-    let mut todo: Vec<usize> = forks
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .copied()
-        .collect();
-    while let Some(h) = todo.pop() {
+    let hang = |at: Option<NodeId>| {
+        let heads = forks.get(&at).into_iter().flatten().rev();
+        heads.map(move |&i| (i, at))
+    };
+    let mut todo: Vec<(usize, Option<NodeId>)> = hang(None).collect();
+    while let Some((h, from)) = todo.pop() {
         let mut chain = vec![h];
         while let Some(&c) = next.get(&nodes[*chain.last().unwrap()].id) {
             chain.push(c);
         }
         for &i in chain.iter().rev() {
-            todo.extend(forks.get(&Some(nodes[i].id)).into_iter().flatten().rev());
+            todo.extend(hang(Some(nodes[i].id)));
         }
         list.push(Thread {
             head: groups.origin(nodes[h].id),
             nodes: chain,
+            from,
         });
     }
     Threads {
@@ -190,136 +197,197 @@ pub(super) fn thread_model_label(
         .map_or_else(|| "Model".into(), |m| model_display(&m))
 }
 
+/// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
+/// are not shown.
+fn epoch_of(model: &Model, index: &HashMap<NodeId, usize>, head: NodeId) -> u32 {
+    (index.get(&head))
+        .and_then(|&i| model.nodes[i].content.window_session_epoch)
+        .unwrap_or(0)
+}
+
+/// The daemon head of thread `t` ([`known_or_guessed_head`]).
+fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
+    let nodes: Vec<&Node> = t.iter().map(|&i| &model.nodes[i]).collect();
+    let tip = nodes.last()?;
+    Some(known_or_guessed_head(model, &nodes, tip))
+}
+
+/// The nodes of thread `t` that are shown. M72: `/clear` starts a fresh session in the same
+/// window, and only what came after it is shown, so a freshly cleared chat displays the empty-chat
+/// welcome screen instead of the history behind a divider.
+pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
+    let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
+    let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
+    t.nodes.iter().copied().filter(seen).collect()
+}
+
+/// The first message among `visible`, cut to a title.
+fn first_message(visible: &[&Node]) -> Option<String> {
+    (visible.iter())
+        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .map(|n| title_of(&n.content.text))
+}
+
+/// What stands for the first message of branch `head` before it is sent: what its box holds, else
+/// the message it was made at.
+fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
+    let made_at = head.content.branch_of.and_then(|m| ctx.index.get(&m));
+    let text = (ctx.ui.unsent.get(&head.id).map(String::as_str))
+        .or(made_at.map(|&m| ctx.model.nodes[m].content.text.as_str()));
+    crate::markdown::parse(text.unwrap_or_default(), false).into()
+}
+
+/// The word of docked branch `t`, which has no window: what its window's `Win::branch` would say.
+pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+    let visible = seen_of(ctx.model, ctx.index, t);
+    let visible: Vec<&Node> = visible.iter().map(|&i| &ctx.model.nodes[i]).collect();
+    slug(first_message(&visible).as_deref().unwrap_or(""))
+}
+
 /// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
-pub(super) fn thread_win(
-    ctx: &Ctx,
-    d: &mut Derived,
-    head: Option<NodeId>,
-    chain: &[usize],
-    rect: Rect,
-) -> Win {
+pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect: Rect) -> Win {
     let model = ctx.model;
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
-    let nodes: Vec<&Node> = chain.iter().map(|&i| &model.nodes[i]).collect();
+    let line = (head.and_then(|h| ctx.lines.get(&h))).map_or(&[][..], Vec::as_slice);
     let mut items = vec![];
     // The head node carries the window's metadata: a message's first attempt, so a retried first
     // message keeps the chat's title, description and epoch.
     let head_node = head
         .and_then(|h| ctx.index.get(&h))
         .map(|&i| &model.nodes[i]);
-    // A chat (a thread that starts at a root node) carries its metadata on that root.
-    let chat_root = head_node.filter(|n| n.parent_id.is_none());
+    // A chat carries its metadata on its root.
+    let chat_root = head_node.filter(|n| n.is_chat());
     // The empty project's placeholder (no head) is a chat too.
-    let kind = if head.is_some() && chat_root.is_none() {
-        pane::WindowKind::Branch
-    } else {
-        pane::WindowKind::Chat
+    let kind = match (head, chat_root) {
+        (Some(_), None) => pane::WindowKind::Branch,
+        (_, Some(n)) if section_of(model, ctx.index, n.id) != n.id => pane::WindowKind::Detached,
+        _ => pane::WindowKind::Chat,
     };
     let is_branch = kind == pane::WindowKind::Branch;
-    // The daemon's window the chain on screen continues: its mode and `/clear` epoch.
-    let daemon = head.and(nodes.last()).map(|tip| DaemonWindow {
-        tip: tip.id,
-        head: known_or_guessed_head(model, &nodes, tip),
+    // The daemon's window the line on screen continues: its mode and `/clear` epoch.
+    let chain = |s: &Stretch| {
+        let t = ctx.threads.iter().find(|t| t.head == s.head);
+        t.map_or(&[][..], |t| &t.nodes)
+    };
+    let daemon = line.first().zip(line.last()).and_then(|(own, last)| {
+        Some(DaemonWindow {
+            tip: model.nodes[*chain(last).last()?].id,
+            head: daemon_head(model, chain(last))?,
+            line: last.head as WinId,
+            own_head: daemon_head(model, chain(own))?,
+        })
     });
     if let Some(w) = daemon {
         d.daemon_window.insert(id, w);
     }
     let session_head = daemon.map(|w| w.head);
-    let session_node = session_head
-        .and_then(|h| ctx.index.get(&h))
-        .map(|&i| &model.nodes[i]);
-    // M72: `/clear` starts a fresh session in the same window; only nodes from the current
-    // `session_epoch` are shown so a freshly cleared chat displays the empty-chat welcome screen
-    // instead of pre-clear history behind a divider.
-    let current_epoch = session_node
-        .and_then(|h| h.content.window_session_epoch)
-        .unwrap_or(0);
-    let visible: Vec<(usize, &Node)> = chain
-        .iter()
-        .zip(nodes.iter())
-        .filter(|(_, n)| n.content.session_epoch >= current_epoch)
-        .map(|(&idx, &n)| (idx, n))
+    let on_line = daemon.map_or(id, |w| w.line);
+    let visible_nodes: Vec<&Node> = (line.iter())
+        .flat_map(|s| s.nodes.iter().map(|&i| &model.nodes[i]))
         .collect();
-    let visible_nodes: Vec<&Node> = visible.iter().map(|(_, n)| *n).collect();
     // The plan card stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = visible_nodes
         .iter()
         .rev()
         .find(|n| n.content.tools.iter().any(|t| is_task_tool(&t.name)))
-        .map(|n| n.id);
+        .map(|n| n.id)
+        .or_else(|| silent_plan(model, &visible_nodes));
     let plan = plan_anchor
         .and(visible_nodes.last())
         .and_then(|tip| model.plan_at(tip.id))
         .map(plan_steps)
         .filter(|s| !s.is_empty());
-    // A docked branch picked on a message of this window (M20): the chain up to the node the
-    // branch forks stays, the branch's own messages follow as copies, read only. What follows
-    // the fork in the window's own chain waits, and sending still goes to its tip.
-    let swap = head.and_then(|h| ctx.swaps.get(&h));
-    let shown: Vec<(usize, &Node, bool)> = match swap {
-        None => visible.iter().map(|&(ix, n)| (ix, n, false)).collect(),
-        Some(s) => {
-            let kept = &chain[..s.cut.min(chain.len())];
-            (visible.iter().filter(|(ix, _)| kept.contains(ix)))
-                .map(|&(ix, n)| (ix, n, false))
-                .chain(s.copies.iter().map(|&ix| (ix, &model.nodes[ix], true)))
-                .collect()
-        }
+    // The counters message `on` and the ones it stands in the place of carry.
+    let counters = |on: &[NodeId]| -> (Vec<Attempts>, Vec<NodeId>) {
+        (on.iter())
+            .filter_map(|&on| {
+                let docks = docked::docks_on(ctx.docks, on);
+                let pick = docked::picked(ctx.docks, &ctx.ui.dock_pick, on);
+                let mut a = docked::pill(&docks, pick)?;
+                let name = |d: &&Dock| branch_name(&model.nodes[ctx.index[&d.head]]);
+                a.names = docks.iter().map(name).map(Into::into).collect();
+                Some((a, on))
+            })
+            .unzip()
     };
-    let shown_nodes: Vec<&Node> = shown.iter().map(|&(_, n, _)| n).collect();
-    let mut copied_ask = false;
-    for (i, &(chain_idx, n, copy)) in shown.iter().enumerate() {
+    // The messages the next one drawn stands in the place of (branches shown in place, one at the
+    // first message of another): their counters are its own, outer first.
+    let mut instead: Vec<NodeId> = vec![];
+    let mut starts: Vec<(usize, NodeId)> = vec![];
+    let mut at = 0;
+    for s in line {
+        starts.extend(s.instead_of.map(|on| (at, on)));
+        at += s.nodes.len();
+    }
+    // Where the last stretch begins: what is above it waits for nothing.
+    let live_from = at - line.last().map_or(0, |s| s.nodes.len());
+    for (i, &n) in visible_nodes.iter().enumerate() {
+        while let Some(&(_, on)) = starts.first().filter(|s| s.0 == i) {
+            starts.remove(0);
+            instead.push(on);
+        }
         let mut push = |items: &mut Vec<Item>, it: Item| {
-            if !copy {
-                d.node_of_item.insert((id, items.len()), n.id);
-            }
+            d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
         match n.role {
             Role::User => {
-                if !n.content.text.is_empty() {
-                    let blocks = asked(n);
-                    // The shown version of a message with several carries its `‹ n/N ›` pill;
-                    // "ran tools" when the reply under it (next in the chain) used a tool.
-                    let ran_tools = shown_nodes.get(i + 1).is_some_and(|r| {
-                        r.role == Role::Assistant
-                            && r.parent_id == Some(n.id)
-                            && !r.content.tools.is_empty()
-                    });
-                    // A branch shown in place that replaces the message: its first message
-                    // stands where the message was and carries the pill (UX `attEnter`).
-                    let stands_for = swap.filter(|s| s.replaces && copy && !copied_ask);
-                    copied_ask |= copy;
-                    let attempts = if copy && stands_for.is_none() {
-                        None
-                    } else {
-                        let msg = stands_for.map_or(chain_idx, |s| s.msg);
-                        let on = ctx.groups.origin(model.nodes[msg].id);
-                        let pick = swap
-                            .filter(|s| s.msg == msg)
-                            .and_then(|_| ctx.ui.dock_pick.get(&on))
-                            .map(|p| p.head);
-                        if stands_for.is_some() {
-                            d.attempt_node
-                                .insert((id, items.len()), model.nodes[msg].id);
-                        }
-                        let docks = docked::docks_on(ctx.docks, on);
-                        docked::pill(ran_tools, &docks, pick)
+                let unsent = n.content.text.is_empty() && !instead.is_empty();
+                if !n.content.text.is_empty() || unsent {
+                    let blocks = match unsent {
+                        true => unsent_text(ctx, n),
+                        false => asked(n),
                     };
-                    push(&mut items, Item::User { blocks, attempts });
+                    instead.push(ctx.groups.origin(n.id));
+                    let (attempts, on) = counters(&std::mem::take(&mut instead));
+                    if !on.is_empty() {
+                        d.counters_of.insert((id, items.len()), on);
+                    }
+                    let it = Item::User {
+                        blocks,
+                        attempts,
+                        unsent,
+                    };
+                    push(&mut items, it);
                 }
             }
             Role::Assistant => {
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
-                for it in reply_rows(ctx, n, plan) {
+                let next = (visible_nodes.get(i + 1)).filter(|m| m.status != NodeStatus::Draft);
+                let left = match model.left(n, next.copied()) {
+                    // Another branch stands in place of what follows: nothing here is answered.
+                    Left::Open(_) if i < live_from => Left::Words,
+                    left => left,
+                };
+                for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
                 }
+                if let Left::Open(q) = left {
+                    // The label goes out as the user's own words: nothing in it stays unseen.
+                    let options = q.options.iter().map(|(label, _)| plain_line(label));
+                    let (question, options) = (plain_line(&q.question), options.collect());
+                    push(&mut items, Item::Question { question, options });
+                }
             }
+            Role::Unknown => {}
         }
         if let Some(it) = ended_row(n) {
             push(&mut items, it);
         }
+    }
+    // A branch in place that shows nothing (it was cleared) still needs its counter.
+    instead.extend(starts.into_iter().map(|(_, on)| on));
+    let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
+    if let Some(head) = last.filter(|_| !instead.is_empty()) {
+        let (attempts, on) = counters(&instead);
+        d.counters_of.insert((id, items.len()), on);
+        d.node_of_item.insert((id, items.len()), head.id);
+        items.push(Item::User {
+            blocks: unsent_text(ctx, head),
+            attempts,
+            unsent: true,
+        });
     }
     // Pending requests for this thread's visible nodes (current project only).
     let mut waiting = false;
@@ -337,33 +405,27 @@ pub(super) fn thread_win(
         items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
     }
 
-    // A branch (a thread forked from another) can be renamed; a root chat cannot.
-    let key = TitleKey::Branch(id);
-    if chain
-        .first()
-        .is_some_and(|&i| model.nodes[i].parent_id.is_some())
-    {
-        d.title_key.insert(id, key.clone());
+    if let Some(h) = head.filter(|_| is_branch) {
+        d.title_key.insert(id, TitleKey::Branch(h));
     }
     if let Some(root) = chat_root {
         d.title_key.insert(id, TitleKey::Chat(root.id));
     }
-    let stored = ctx
-        .ui
-        .titles
-        .get(&key)
-        .cloned()
-        .or_else(|| chat_root.and_then(|n| n.content.title.clone()));
+    let named = head_node.and_then(tab_name);
+    let stored = match chat_root {
+        Some(n) => n.content.title.clone(),
+        None => named.cloned(),
+    };
     // An empty branch is named like its slug ("branch"); only a chat starts as "New chat".
     let unnamed = if is_branch {
         slug("")
     } else {
         "New chat".to_string()
     };
-    let first_msg = visible_nodes
-        .iter()
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-        .map(|n| title_of(&n.content.text));
+    // Named after its own messages, not after a branch's that stands in place.
+    let own = line.first().into_iter().flat_map(|s| &s.nodes);
+    let own: Vec<&Node> = own.map(|&i| &model.nodes[i]).collect();
+    let first_msg = first_message(&own);
     let title = stored.unwrap_or_else(|| {
         if is_branch {
             "Branch".to_string()
@@ -373,14 +435,11 @@ pub(super) fn thread_win(
     });
     // Every chat's own chain is its "main" (rows = chats); a branch is named after its renamed
     // title (when set) or its first message.
-    let branch = if !is_branch {
+    let branch = if kind == pane::WindowKind::Chat {
         "main".to_string()
     } else {
         slug(
-            ctx.ui
-                .titles
-                .get(&key)
-                .map(String::as_str)
+            (named.map(String::as_str))
                 .or(first_msg.as_deref())
                 .unwrap_or(&title),
         )
@@ -388,6 +447,7 @@ pub(super) fn thread_win(
     let composer = composer(
         ctx,
         id,
+        on_line,
         chat_root,
         &visible_nodes,
         &branch,
@@ -398,9 +458,12 @@ pub(super) fn thread_win(
         section: Some(layout::MAIN),
         kind: WinKind::Thread,
         title,
-        meta: chat_root
-            .is_some_and(|n| n.content.detached_from_clear)
-            .then(|| "forked from a cleared chat".into()),
+        meta: (chat_root.and_then(|n| n.content.detached_from)).map(|from| {
+            let of_branch =
+                (ctx.index.get(&from)).is_some_and(|&i| model.nodes[i].content.branch_head);
+            let what = if of_branch { "branch" } else { "chat" };
+            format!("forked from a cleared {what}")
+        }),
         status: tab_status(&visible_nodes, waiting, ctx.now_ms),
         // The daemon creates the reply node when the turn starts, so its age is the turn's.
         turn_time: visible_nodes
@@ -423,13 +486,15 @@ pub(super) fn thread_win(
         pane: Some(kind),
         rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
-        agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
+        // Only the section's own chat has room for a strip above its head.
+        agents: (chat_root.filter(|_| kind == pane::WindowKind::Chat))
+            .and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
-fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
+fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
     // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
@@ -473,8 +538,20 @@ fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
         pinned,
         &mine,
         &model.question_answers,
+        left,
         ctx.now_ms,
     )
+}
+
+/// The reply a plan stands at when no tool line says so (a CLI other than Claude's sends its plan
+/// whole, without calls): the newest whose turn changed the plan. Claude's always has its lines:
+/// a plan without them is one from before a `/clear` or a fork, and stays away.
+fn silent_plan(model: &Model, nodes: &[&Node]) -> Option<NodeId> {
+    let at = (nodes.iter()).rposition(|n| {
+        model.plans.contains_key(&n.id) && model.driver_of(n.id) != Driver::Claude
+    })?;
+    let mut upto = nodes[..=at].iter().rev();
+    upto.find(|n| n.role == Role::Assistant).map(|n| n.id)
 }
 
 /// The row that says how a turn ended when it did not end well.
@@ -513,6 +590,7 @@ fn asked(n: &Node) -> Blocks {
 fn composer(
     ctx: &Ctx,
     id: WinId,
+    line: WinId,
     chat_root: Option<&Node>,
     nodes: &[&Node],
     branch: &str,
@@ -524,7 +602,7 @@ fn composer(
     let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
     let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
         (!nodes.is_empty())
-            .then(|| ctx.ui.context_tokens.get(&(id as NodeId)).copied())
+            .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
             .flatten()
     });
     let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
@@ -577,6 +655,7 @@ fn about(
     if let Some(root) = chat_root.filter(|_| !empty) {
         Some(About {
             text: root.content.description.clone().unwrap_or_default(),
+            agent: model.agent_of(root.id).into(),
             by_agent: root.content.described_by == Some(Author::Agent),
             rewriting: model.rewriting(root.id),
         })
@@ -587,6 +666,7 @@ fn about(
             .collect();
         working_on(&said).map(|text| About {
             text,
+            agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
             by_agent: false,
             rewriting: false,
         })

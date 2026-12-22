@@ -59,6 +59,8 @@ mkdir -p "$work/project" "$work/data" "$work/transcripts"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 # `/clear` and the transcript sweep act under this root, never the owner's Claude projects.
 export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
+# No Codex: the daemon would give the one on this computer an account.
+export CLERSE_CODEX_BIN=none
 real=${E2E_REAL:-}
 if [ -n "$real" ]; then
   [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { echo "e2e.sh: E2E_REAL=1 spends quota; run dev/scripts/real/e2e.sh (it holds the ledger and the cap)" >&2; exit 1; }
@@ -105,6 +107,11 @@ start_daemon() {
   # A global/claude_bin setting would run claude without the wrapper's cap.
   [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
     { echo "e2e.sh: global/claude_bin is set: it would run claude without the run's cap" >&2; exit 1; }
+  # The daemon ignores an inherited CLAUDE_CONFIG_DIR: hand it over, or the run spends on another login.
+  local login
+  login=$(python3 "$root/dev/scripts/lib/realrun.py" login) &&
+    { [ -z "$login" ] || q account.update "$login" | jq -e '.id == 1' >/dev/null; } ||
+    { echo "e2e.sh: account 1 did not take CLAUDE_CONFIG_DIR: the run would spend on another login" >&2; exit 1; }
   q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
@@ -330,8 +337,8 @@ shot offline                                      # rail shows the daemon offlin
 start_daemon
 until_ok 5 node_count_is "$before" ||
   fail "tree not recovered after restart"
-q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 1' >/dev/null ||
-  fail "fork head not persisted"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.branch_head)] | length == 1' >/dev/null ||
+  fail "the branch is not marked as one after the restart"
 [ "$(section_now)" = "$section_saved" ] || fail "restart: the arranged section did not come back; was $section_saved, now $(section_now)"
 sleep 4
 shot recovered                                    # reconnected: the tree reloads from SQLite
@@ -851,15 +858,14 @@ if [ -n "$real" ]; then
 else
 # The subagent strip (C24b): restart the daemon on the real subagent capture (an `Agent` spawn whose
 # own lines carry `parent_tool_use_id`), send a message in chat 2, and the daemon's list for chat 2
-# has one finished agent (`subagent.list`, daemon memory, so a restart empties it first). The strip
-# stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
+# has one finished agent (`agent.list`). The strip stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
 export FAKE_CLAUDE_FIXTURE=$root/dev/fixtures/claude/subagent.ndjson
 export FAKE_CLAUDE_RESUMED_FIXTURE=$root/dev/fixtures/claude/subagent.ndjson
 kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
 start_daemon
-agents_of() { q subagent.list "{\"node_id\":$chat2_id}"; }
+agents_of() { q agent.list "{\"node_id\":$chat2_id}"; }
 none_listed() { [ "$(agents_of | jq length)" = 0 ]; }
-until_ok 10 none_listed || fail "agents: the restarted daemon already lists subagents: $(agents_of)"
+until_ok 10 none_listed || fail "agents: chat 2 already lists agents: $(agents_of)"
 sleep 3
 keys -k Return -s 400 agents -k Return
 agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }

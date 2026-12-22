@@ -2,21 +2,21 @@
 //! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
-use crate::drivers::claude::{
-    MAX_TEXT_BYTES, bad_request, check_image_data, internal, not_found, truncate,
-};
+use crate::drivers::claude::truncate;
+use crate::errors::{bad_request, internal, not_found};
+use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_TITLE: usize = 200;
 
 /// A node of `project` that is not in a deleted branch.
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
     match app.store.get_node(id).map_err(internal)? {
-        Some(n) if n.project_id == project => crate::drivers::claude::not_hidden(app, id),
+        Some(n) if n.project_id == project => crate::execution::start::not_hidden(app, id),
         _ => Err(not_found(format!("no node {id} in project {project}"))),
     }
 }
@@ -229,6 +229,22 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     Ok(v)
 }
 
+/// The replies `nodes` were just hidden or brought back (`node.delete`, `node.restore`): tell
+/// clients what the cards made from their tool calls hold now ([`View::call`]).
+pub(crate) fn announce_calls(
+    app: &App,
+    project_id: ProjectId,
+    nodes: &HashSet<NodeId>,
+) -> Result<(), RpcError> {
+    for view in app.store.list_views(project_id).map_err(internal)? {
+        let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
+        if made_there && view.item.tool_use_id.is_some() {
+            app.emit(project_id, Event::ViewUpdated { view });
+        }
+    }
+    Ok(())
+}
+
 /// What linked Views add to a message: every View linked to one of
 /// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
 /// `chain` last sent for it, read back from the chain's own attachments. So a fork from before a
@@ -400,23 +416,26 @@ fn progress_text(app: &App, v: &View) -> Option<String> {
     }
 }
 
-/// A Claude-made item's content from its tool call in the DAG: a diff's input (the edit), else
-/// the result (or the written `content`). Returns `None` when the node is missing or soft-deleted.
+/// A Claude-made item's content from its tool call in the DAG: the inputs of the edits its diff
+/// shows ([`clerse_protocol::NodeContent::diff_of`]), else the result (or the written `content`).
+/// Returns `None` when the node is missing or soft-deleted.
 fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
     let node_id = t.node_id?;
     if app.store.is_hidden(node_id).ok().unwrap_or(true) {
         return None;
     }
     let node = app.store.get_node(node_id).ok()??;
-    let tool = node
-        .content
-        .tools
-        .into_iter()
-        .find(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
+    let tools = &node.content.tools;
+    let at = (tools.iter()).position(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
+    let tool = &tools[at];
     match t.kind {
-        ViewKind::Diff => serde_json::to_string_pretty(&tool.input).ok(),
+        ViewKind::Diff => (node.content.diff_of(at).into_iter())
+            .map(|i| serde_json::to_string_pretty(&tools[i].input).ok())
+            .collect::<Option<Vec<_>>>()
+            .map(|edits| edits.join("\n")),
         _ => tool
             .result
+            .clone()
             .or_else(|| tool.input["content"].as_str().map(str::to_owned)),
     }
 }
@@ -1126,6 +1145,7 @@ mod tests {
                 state: ViewState::Open,
                 item,
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             }
@@ -1156,6 +1176,36 @@ mod tests {
             media_type: None,
             data: None,
         }
+    }
+
+    /// A diff View shows its file's edits of one run, so a chat it is linked to gets them all:
+    /// those that applied.
+    #[test]
+    fn a_linked_diff_sends_every_edit_it_shows() {
+        let f = Fixture::new();
+        let edit = |id: &str, new: &str, is_error| ToolCall {
+            id: id.into(),
+            name: "Edit".into(),
+            kind: clerse_protocol::ToolKind::Edit,
+            input: json!({"file_path": "/p/a.rs", "old_string": "x", "new_string": new}),
+            result: Some("ok".into()),
+            is_error,
+            ..Default::default()
+        };
+        let root = f.node(None, Role::User, NodeContent::default());
+        let tools = vec![
+            edit("t1", "one", false),
+            edit("t2", "two", true),
+            edit("t3", "three", false),
+        ];
+        let content = NodeContent {
+            tools,
+            ..Default::default()
+        };
+        let a1 = f.node(Some(root.id), Role::Assistant, content);
+        let text = tool_text(&f.app, &file_edit("/p/a.rs", "t3", a1.id)).unwrap();
+        let has = ["one", "two", "three"].map(|s| text.contains(&format!("\"{s}\"")));
+        assert_eq!(has, [true, false, true], "{text}");
     }
 
     #[test]

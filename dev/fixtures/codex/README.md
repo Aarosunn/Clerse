@@ -2,7 +2,7 @@
 
 Real `codex app-server` sessions (0.179.0-alpha.5.1, 2026-12-21, model gpt-6-luna), sanitized. Never
 hand-edited: re-record instead. `clerse-fake-codex` replays them; the driver's tests read them
-(`crates/clerse-daemon/src/drivers/codex/tests.rs`, `crates/clerse-daemon/tests/daemon/codex.rs`).
+(`crates/clerse-daemon/src/drivers/codex/tests.rs`, `process_tests.rs` beside it, `crates/clerse-daemon/tests/daemon/codex_chats.rs`).
 
 One JSON object per line: `dir` (`send` = the client's line, `recv` = Codex's) and `msg`, the message
 itself. Codex leaves out `"jsonrpc"`.
@@ -18,7 +18,8 @@ itself. Codex leaves out `"jsonrpc"`.
 
 Not recorded: thinking, live command output, a plan list, `requestUserInput`, asks for files,
 permissions, MCP servers and subagents, `backgroundTerminals/terminate`. The driver follows the schema
-there.
+there. `thread/settings/update` was seen with the real one on 2026-12-22 (signed out, no turn), but is in
+no file here; the fake answers it in the same words.
 
 ## Sanitizer
 
@@ -36,7 +37,5 @@ replaced ids by numbered ones (the same id is the same number in every file), an
 ## `schema/`
 
 The JSON Schema of the messages the driver uses, as exported by that version. After a Codex update,
-export again and compare; then widen `TESTED` in `drivers/codex/command.rs`:
-
-    codex app-server generate-json-schema --out DIR --experimental
-    for f in dev/fixtures/codex/schema/*.json; do diff -q "$f" "$(find DIR -name "$(basename "$f")")"; done
+`dev/scripts/tools/codex-schema.sh <path of codex>` exports them again and names those that differ;
+read them, then widen `TESTED` in `drivers/codex/command.rs`.

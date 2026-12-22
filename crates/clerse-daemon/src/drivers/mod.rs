@@ -1,5 +1,251 @@
-//! DRIVERS: how the daemon talks to a coding agent. The app uses the `claude` CLI; `codex` is not
-//! connected to it yet.
+//! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that.
+//!
+//! # Who does what
+//!
+//! A driver turns what its CLI prints into [`DriverEvent`]s, and [`Prompt`], [`Verdict`] and the rest
+//! into what its CLI reads. The turn runner (`execution/turn.rs`) reads the events and writes the
+//! node; between two turns the pool (`execution/pool.rs`) has the session and reads on. The
+//! permission bridge (`control/permissions.rs`) alone decides about an ask. A driver stores nothing,
+//! sends no protocol event, and does not know what a node is.
+//!
+//! # Adding a CLI
+//!
+//! 1. `Driver` in the protocol gets its name, `features/accounts.rs` how its binary is found.
+//! 2. A folder here with its `impl Session`. Keep the part that reads lines pure (as
+//!    `claude/translate.rs`): recordings of the real CLI are then its tests.
+//! 3. A variant in [`AnySession`], an arm in `open` and in [`fits`], in [`capabilities`] and in
+//!    [`models`]. A new kind of event is a new variant of [`DriverEvent`]: the matches on it have no
+//!    `_` arm, so the compiler lists every place that has to decide about it.
+//!
+//! What the compiler does not check:
+//! - The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own
+//!   `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
+//! - The mode comes from [`Purpose::Chat`] and from nowhere else. A side question has none: what it
+//!   asks for is refused, and its session gets no flag that allows a tool.
+//! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
+//!   for that one call: never tell a CLI "always".
+//! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
+//! - What the CLI does outside a turn is [`DriverEvent::SelfTurn`], never text of the last turn.
+//! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+
+use crate::App;
+use crate::control::permissions::Verdict;
+use crate::features::accounts::Cli;
+use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
+use event::{AskId, DriverEvent};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub mod claude;
 pub mod codex;
+pub(crate) mod event;
+pub(crate) mod process;
+mod rpc;
+#[cfg(test)]
+pub(crate) mod script;
+
+/// What Clerse gets out of a CLI (`account.list`). Nothing from one this build does not know.
+pub(crate) fn capabilities(driver: Driver) -> Capabilities {
+    match driver {
+        Driver::Claude => claude::capabilities(),
+        Driver::Codex => codex::capabilities(),
+        Driver::Unknown => Capabilities::default(),
+    }
+}
+
+/// The models a picker offers for it; empty: we know none by name (Codex says which ones each
+/// account has, `codex::shared`).
+pub(crate) fn models(driver: Driver) -> Vec<Model> {
+    match driver {
+        Driver::Claude => claude::models(),
+        Driver::Codex | Driver::Unknown => vec![],
+    }
+}
+
+/// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
+/// owner: the turn that runs in it, else the pool.
+pub(crate) trait Session {
+    /// The next thing the CLI said. Cancel safe. `Gone`: the conversation is over and its process,
+    /// if it was its own, reaped; every later call says so again.
+    async fn next(&mut self) -> Result<DriverEvent, Gone>;
+    /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
+    /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
+    /// cannot take it any more, open another one. A new session always takes its first message.
+    fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
+    /// Tells the CLI what the permission bridge decided. The only way to say yes, and no driver can
+    /// make a [`Verdict`]. Nothing is sent for an ask that is not open (any more) in this turn.
+    fn answer(&mut self, verdict: Verdict);
+    /// Answers an ask with no, without asking the user: `why` goes to the CLI.
+    fn refuse(&mut self, ask: AskId, why: &str);
+    /// Asks the CLI to end the running turn and to keep the conversation.
+    fn interrupt(&mut self) -> Stop;
+    /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
+    fn kill(&mut self);
+    /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
+    /// its CLI fixes when it starts.
+    fn fits(was: &Setup, wanted: &Setup) -> bool;
+    /// Sessions in one process have the same.
+    fn pid(&self) -> Option<u32>;
+}
+
+/// What came of [`Session::interrupt`].
+pub(crate) enum Stop {
+    /// The CLI knows: read on until the turn's end, which is [`event::End::Interrupted`] unless it had
+    /// ended anyway. A CLI that takes longer than this is killed.
+    Asked(Duration),
+    /// It cannot be asked now.
+    MustKill,
+}
+
+/// What a turn runs with.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Setup {
+    /// The account too: a process is signed in as one.
+    pub cli: Cli,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub purpose: Purpose,
+    /// Names what a CLI keeps for a whole chat (Claude's task list).
+    pub chat_key: String,
+}
+
+/// What a session is for, which says who decides about its tools.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Purpose {
+    /// A window's replies, in the mode the user picked for the window. The only purpose with a mode.
+    Chat { mode: PermissionMode },
+    /// A side question (ADR 0007): nothing it asks for is ever allowed.
+    Aside,
+    /// A chat's description (ADR 0014): as [`Self::Aside`], without tools, and nothing is kept.
+    Describe,
+}
+
+/// Where a session's conversation starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Origin {
+    New,
+    /// A copy of a session, up to `at` if that is known. Never the session itself: two branches
+    /// would write into one transcript (ADR 0001 #2).
+    Fork {
+        session_id: String,
+        at: Option<String>,
+    },
+}
+
+impl Origin {
+    /// From `session_id` cut at `at`, or without one.
+    pub(crate) fn from(session_id: Option<String>, at: Option<String>) -> Self {
+        match session_id {
+            Some(session_id) => Origin::Fork { session_id, at },
+            None => Origin::New,
+        }
+    }
+}
+
+/// A message to the CLI. Each driver makes its own blocks of it.
+pub(crate) struct Prompt {
+    pub text: String,
+    pub attachments: Vec<AttachmentInput>,
+}
+
+/// Why there is no session any more, or never was one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Gone {
+    pub reason: EndReason,
+    pub message: String,
+}
+
+/// [`Session::fits`] of the CLI that `was` names.
+pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
+    match was.cli.driver {
+        Driver::Claude => claude::ClaudeSession::fits(was, wanted),
+        Driver::Codex => codex::CodexSession::fits(was, wanted),
+        Driver::Unknown => false,
+    }
+}
+
+/// The message did not go out ([`Session::send`]).
+#[derive(Debug)]
+pub(crate) struct NotSent;
+
+/// A session of any CLI.
+pub(crate) enum AnySession {
+    Claude(Box<claude::ClaudeSession>),
+    Codex(Box<codex::CodexSession>),
+    #[cfg(test)]
+    Script(script::ScriptSession),
+}
+
+/// The same call on whichever session it is.
+macro_rules! each {
+    ($any:expr, $s:ident => $call:expr) => {
+        match $any {
+            AnySession::Claude($s) => $call,
+            AnySession::Codex($s) => $call,
+            #[cfg(test)]
+            AnySession::Script($s) => $call,
+        }
+    };
+}
+
+impl AnySession {
+    /// May wait for the CLI; dropping it ends whatever it had started.
+    pub(crate) async fn open(
+        app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+    ) -> Result<AnySession, Gone> {
+        match setup.cli.driver {
+            Driver::Claude => {
+                claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
+            }
+            Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Codex(Box::new(s))),
+            // `accounts::cli` gives no `Cli` for it.
+            Driver::Unknown => Err(Gone {
+                reason: EndReason::SpawnFailed,
+                message: "this account's CLI cannot run a turn yet".into(),
+            }),
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        each!(self, s => s.next().await)
+    }
+
+    pub(crate) fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
+        each!(self, s => s.send(prompt, setup))
+    }
+
+    pub(crate) fn answer(&mut self, verdict: Verdict) {
+        each!(self, s => s.answer(verdict));
+    }
+
+    pub(crate) fn refuse(&mut self, ask: AskId, why: &str) {
+        each!(self, s => s.refuse(ask, why));
+    }
+
+    pub(crate) fn interrupt(&mut self) -> Stop {
+        each!(self, s => s.interrupt())
+    }
+
+    pub(crate) fn kill(&mut self) {
+        each!(self, s => s.kill());
+    }
+
+    /// Reads until there is no session any more.
+    pub(crate) async fn ended(&mut self) -> Gone {
+        loop {
+            if let Err(gone) = self.next().await {
+                return gone;
+            }
+        }
+    }
+
+    pub(crate) fn pid(&self) -> Option<u32> {
+        each!(self, s => s.pid())
+    }
+}

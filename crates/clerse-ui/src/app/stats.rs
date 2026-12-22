@@ -7,12 +7,14 @@
 //! session with no turn (pan, zoom, scroll, typing) is measured too: `gap_ms` is the time between
 //! frames that follow each other closely (< 250 ms, i.e. while something moves) and
 //! `cpu_ms_per_frame` the process CPU (all threads: layout, paint, GPU submit) per frame from the
-//! first frame to the last. Unset: nothing is recorded.
+//! first frame to the last. `counts` is what the frames cost in work ([`Counts`]): the same on
+//! every machine and under any load, which time is not. Unset: nothing is recorded.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use gpui::DrawCounters;
 use serde_json::json;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
@@ -27,8 +29,41 @@ fn process_start() -> Instant {
     *PROCESS_START.get_or_init(Instant::now)
 }
 
+/// Running totals of the work of drawing, read once per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    draw: DrawCounters,
+    /// Heap allocations of the process (0 in a build that does not count them).
+    allocs: u64,
+}
+
+impl Counts {
+    pub fn read(window: &gpui::Window) -> Self {
+        Counts {
+            draw: window.draw_counters(),
+            allocs: super::allocs::count().unwrap_or(0),
+        }
+    }
+
+    /// Each total by name.
+    pub fn named(&self) -> [(&'static str, u64); 7] {
+        let d = &self.draw;
+        [
+            ("draws", d.draws),
+            ("views", d.views),
+            ("reused_views", d.reused_views),
+            ("layouts", d.layouts),
+            ("shapes", d.shapes),
+            ("primitives", d.primitives),
+            ("allocs", self.allocs),
+        ]
+    }
+}
+
 struct Frame {
     at: Instant,
+    /// The totals when the frame started.
+    counts: Counts,
     /// Process CPU ns when the frame started.
     cpu: u64,
     render_ms: f64,
@@ -91,7 +126,7 @@ impl FrameStats {
         self.handle_ms += start.elapsed().as_secs_f64() * 1e3;
     }
 
-    pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>) {
+    pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>, counts: Counts) {
         let first = self.startup_ms.is_none();
         let render_ms = start.elapsed().as_secs_f64() * 1e3;
         if first {
@@ -99,6 +134,7 @@ impl FrameStats {
         }
         self.frames.push(Frame {
             at: start,
+            counts,
             cpu: cpu_ns(),
             render_ms,
             derive_ms,
@@ -138,6 +174,24 @@ impl FrameStats {
         {
             eprintln!("clerse: frame stats to {}: {e}", self.path.display());
         }
+    }
+
+    /// Per count: the total over the session and the spread over its frames. The first frame is
+    /// left out, as it lays out everything once.
+    fn counts(&self) -> serde_json::Value {
+        let frames = self.frames.get(1..).unwrap_or_default();
+        let (Some(a), Some(b)) = (frames.first(), frames.last()) else {
+            return serde_json::Value::Null;
+        };
+        let names = a.counts.named().into_iter().zip(b.counts.named());
+        let rows = names.enumerate().map(|(i, ((name, from), (_, to)))| {
+            let per_frame = (frames.windows(2))
+                .map(|w| (w[1].counts.named()[i].1 - w[0].counts.named()[i].1) as f64)
+                .collect();
+            let row = json!({ "total": to - from, "per_frame": spread(per_frame) });
+            (name.to_string(), row)
+        });
+        serde_json::Value::Object(rows.collect())
     }
 
     fn summary(&self) -> serde_json::Value {
@@ -192,6 +246,7 @@ impl FrameStats {
             "derive_ms": spread(derive),
             "gap_ms": spread(gaps),
             "cpu_ms_per_frame": cpu_per_frame,
+            "counts": self.counts(),
             "stream": stream,
         })
     }
@@ -272,6 +327,10 @@ mod tests {
         ] {
             st.frames.push(Frame {
                 at: t0 + Duration::from_millis(ms),
+                counts: Counts {
+                    allocs: ms * 2,
+                    ..Counts::default()
+                },
                 cpu,
                 render_ms: 1.,
                 derive_ms: None,
@@ -282,6 +341,10 @@ mod tests {
         assert_eq!(s["gap_ms"]["max"], 32.);
         assert_eq!(s["gap_ms"]["median"], 16.);
         assert_eq!(s["cpu_ms_per_frame"], 10.);
+        // The first frame is left out: 32, 64, 2064, 2128.
+        assert_eq!(s["counts"]["allocs"]["total"], 2096);
+        assert_eq!(s["counts"]["allocs"]["per_frame"]["median"], 64.);
+        assert_eq!(s["counts"]["layouts"]["total"], 0);
     }
 
     #[test]
@@ -304,7 +367,7 @@ mod tests {
             startup_ms: None,
             written: false,
         };
-        st.frame(Instant::now(), None);
+        st.frame(Instant::now(), None, Counts::default());
         let raw = std::fs::read_to_string(&path).expect("snapshot written on first frame");
         let v: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(v["frames"], 1);

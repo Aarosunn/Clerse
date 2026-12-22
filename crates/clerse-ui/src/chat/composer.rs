@@ -157,14 +157,18 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev)`.
-    fn slash_rows_key(&self) -> (Option<u64>, u64) {
-        let rev = self.live_ref().map_or(0, |l| l.model.commands_rev());
-        (self.composer_win, rev)
+    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev, its CLI)`.
+    fn slash_rows_key(&self) -> (Option<u64>, u64, clerse_protocol::Driver) {
+        let win = self.composer_win;
+        let (rev, driver) = self.live_ref().map_or_else(Default::default, |l| {
+            let driver = win.map(|w| l.model.driver_of(w as NodeId));
+            (l.model.commands_rev(), driver)
+        });
+        (win, rev, driver.unwrap_or(clerse_protocol::Driver::Claude))
     }
 
     /// The `/` list's rows for the chat whose composer is showing (cached per
-    /// `(composer_win, commands_rev)` so keystrokes and frames don't rebuild all rows).
+    /// [`Self::slash_rows_key`] so keystrokes and frames don't rebuild all rows).
     fn ensure_slash_rows(&mut self) -> (u64, std::sync::Arc<[slash::Row]>) {
         let key = self.slash_rows_key();
         if let Some(cached) = &self.slash_rows_cache
@@ -172,11 +176,14 @@ impl Workbench {
         {
             return (cached.rev, cached.rows.clone());
         }
-        let commands = match (self.composer_win, self.live_ref()) {
-            (Some(win), Some(l)) => l.model.slash_commands(win as NodeId),
-            _ => &[],
+        let (commands, who) = match (self.composer_win, self.live_ref()) {
+            (Some(win), Some(l)) => (
+                l.model.slash_commands(win as NodeId),
+                l.model.agent_of(win as NodeId),
+            ),
+            _ => (&[][..], "Claude"),
         };
-        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands).into();
+        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands, key.2, who).into();
         let rev = self
             .slash_rows_cache
             .as_ref()
@@ -366,18 +373,42 @@ impl Workbench {
         }
     }
 
+    /// What hung from a window that was just cleared closes: its open left list, its side question,
+    /// its subagents' tabs. Another window's stay, and so do all Views.
+    pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {
+        let cleared = self.live_mut().map(|l| l.model.take_cleared());
+        for head in cleared.unwrap_or_default() {
+            let win = head as WinId;
+            let popup = self.left_popup_owner() == Some(win);
+            let Some(l) = self.live_mut() else { return };
+            l.dirty = true;
+            if popup {
+                l.model.close_left_popup();
+            }
+            // The tabs of a chat's strip are its branches' too: only the chat's own clear counts.
+            let chat = l.model.root_of(head) == Some(head);
+            // In full screen the tabs drop over the chat and moved no camera.
+            if chat && l.model.agents_close(head).is_some() && self.expanded.is_none() {
+                self.agents_hide(win);
+            }
+            cx.notify();
+        }
+    }
+
     /// A Clerse shortcut typed or picked in the `/` list (the artifact's `SLASH_NATIVE`).
     fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
         match n {
             // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
             // refusal (a turn is running) when its answer does (`say_clear_refused`).
-            // It clears the daemon window of the chain on screen, named by its tip: the daemon
-            // resolves the window (a shown retry or an old branch inside it is its own).
+            // It clears the window's own chain, also while a branch stands in place at one of its
+            // counters. The chain is named by its tip: the daemon resolves the window (a shown
+            // retry or an old branch inside it is its own).
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        if let Some(dw) = l.daemon_window.get(&win) {
-                            l.send_all(vec![Call::ChatClear { node_id: dw.tip }]);
+                        let win = l.win_of_line(win) as clerse_protocol::NodeId;
+                        if let Some(own) = l.model.own_line(win) {
+                            l.send_all(vec![Call::ChatClear { node_id: own.tip }]);
                         }
                     });
                 }
@@ -426,10 +457,11 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let win = l.win_of_line(win);
         let last = (l.model.nodes.iter())
             .filter(|n| n.status == clerse_protocol::NodeStatus::Done)
             .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
+            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
             .map(|n| n.id)
             .max();
         if let Some(node_id) = last
@@ -439,8 +471,9 @@ impl Workbench {
         }
     }
 
-    /// Whether thread window `win` has no messages yet (empty chat).
+    /// Whether the window of line `win` has no messages yet (empty chat).
     fn window_is_empty(&self, win: WinId) -> bool {
+        let win = self.live_ref().map_or(win, |l| l.win_of_line(win));
         match self.scene.windows.iter().find(|w| w.id == win) {
             Some(w) => match &w.body {
                 Body::Thread { items, .. } => items.is_empty(),
@@ -450,10 +483,11 @@ impl Workbench {
         }
     }
 
-    /// The full composer on screen: its window and the scene's model label.
+    /// The full composer on screen: its line and the scene's model label.
     pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
         let win = self.composer_win?;
-        let composer = match &self.scene.windows.iter().find(|w| w.id == win)?.body {
+        let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
+        let composer = match &self.scene.windows.iter().find(|w| w.id == at)?.body {
             Body::Thread { composer, .. } => composer.clone(),
             _ => return None,
         };

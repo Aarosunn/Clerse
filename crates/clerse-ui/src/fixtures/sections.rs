@@ -89,6 +89,7 @@ pub(super) fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
                 data: None,
             },
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         },
@@ -182,6 +183,7 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
                     data: None,
                 },
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -215,21 +217,114 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
+/// An edit of three files as a CLI asks it whose input names none, covering more than the files.
+pub(super) fn several_files_ask(
+    node_id: clerse_protocol::NodeId,
+    now: i64,
+) -> clerse_protocol::PermissionRequest {
+    use clerse_protocol::{FileChange, FilePatch, PatchHunk};
+    let file = |path: &str, change, at, lines: &[&str]| FilePatch {
+        path: path.into(),
+        change,
+        hunks: (!lines.is_empty())
+            .then(|| PatchHunk {
+                old_start: at,
+                new_start: at,
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+            })
+            .into_iter()
+            .collect(),
+    };
+    clerse_protocol::PermissionRequest {
+        driver: clerse_protocol::Driver::Codex,
+        request_id: "r1".into(),
+        project_id: 1,
+        node_id,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Once,
+        tool_name: "any edit outside the sandbox".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: serde_json::json!({}),
+        files: vec![
+            file(
+                "src/settings.rs",
+                FileChange::Edited,
+                12,
+                &[
+                    " pub struct PermissionSettings {",
+                    "-    pub timeout: u64,",
+                    "+    /// Seconds before denying.",
+                    "+    pub timeout_secs: u64,",
+                    " }",
+                ],
+            ),
+            file(
+                "/srv/shared/clerse/permission_defaults.toml",
+                FileChange::Added,
+                1,
+                &[
+                    "+[timeout]",
+                    "+bash = 30",
+                    "+edit = 120",
+                    "+default = 60",
+                    "+max = 120",
+                ],
+            ),
+            file("src/old_timeout.rs", FileChange::Deleted, 1, &[]),
+        ],
+        details: vec![
+            "moves src/timer.rs to src/deadline.rs".into(),
+            "also opens /srv/shared for writing until this chat's Codex session ends".into(),
+            "Codex says: The timeouts are shared with the other tools.".into(),
+        ],
+        tool_use_id: None,
+        description: None,
+        decision_reason: None,
+        requested_at: Some(now - 19_000),
+        deadline_ms: now + 41_000,
+        mode: Default::default(),
+    }
+}
+
+/// A command that has to leave the sandbox, longer than a card is wide.
+fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {
+    let command = "/usr/bin/zsh -lc 'cargo build --release -p clerse-daemon && install -Dm755 \
+                   target/release/clerse-daemon /srv/shared/clerse/bin/clerse-daemon && systemctl \
+                   --user restart clerse-daemon.service'";
+    clerse_protocol::PermissionRequest {
+        allow: clerse_protocol::Allow::Always,
+        tool_name: "any command outside the sandbox".into(),
+        kind: clerse_protocol::ToolKind::Command,
+        input: serde_json::json!({ "command": command, "cwd": "/srv/shared/clerse" }),
+        files: vec![],
+        details: vec![
+            "in the folder /srv/shared/clerse".into(),
+            "Codex says: Do you want to allow installing the new daemon?".into(),
+        ],
+        ..several_files_ask(node_id, now)
+    }
+}
+
 /// The states `canvas_tiles` shows its section in.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tiles {
     Plain,
     Waiting,
+    Ask,
+    Command,
     Column,
     Drag,
     Views,
 }
 
+/// Something in the hand in a shot: what, the pointer, and the box where it would land.
+pub type Posed = (crate::canvas::landing::Held, (f32, f32), Rect);
+
 /// C21-C25: a derived chat with two branches from its first reply and two note Views made at its
 /// last reply: one section, the chat a whole column, then the branches and the Views window in a
 /// row. Its saved section stands at (-360, 100), so the whole of it shows in a 2600 x 1200 shot at
 /// zoom 1.
-pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
+pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     use clerse_protocol::{
         Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind,
         ViewState,
@@ -305,13 +400,15 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
         &Call::NodeList { project_id: 1 },
         Ok(serde_json::json!(nodes)),
     );
-    let size = (440., 520.);
+    // The several files of an ask take more room than a chat's usual height.
+    let size = (440., if variant == Tiles::Ask { 760. } else { 520. });
     let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
     // The part a shot is about on screen: the right end (the Views window) or the left (the
     // waiting section's tab and dot, the chat's column).
     first.x += match variant {
         Tiles::Views => -400.,
         Tiles::Waiting | Tiles::Column => 120.,
+        Tiles::Ask => 560.,
         _ => 0.,
     };
     let saved = clerse_protocol::CanvasLayout {
@@ -345,6 +442,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
                     data: None,
                 },
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -356,56 +454,183 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
             request_id: "r1".into(),
             project_id: 1,
             node_id: 8,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "cargo test"}),
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
             deadline_ms: 0,
             tool_use_id: None,
             mode: Default::default(),
         }));
     }
+    if variant == Tiles::Ask {
+        m.apply(Event::ControlRequest(several_files_ask(4, NOW)));
+    }
+    if variant == Tiles::Command {
+        m.apply(Event::ControlRequest(command_ask(4, NOW)));
+    }
     let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),
         zoom_percent: 100,
         ..Default::default()
     };
-    // Held mid-drag, the pointer where the release would land it (as `canvas::drag` holds it).
+    // Held mid-drag: the pointer, and the box where the release would land it.
     let d = crate::derive::derive(&m, &ui, NOW);
     let s = &d.sections[0];
     let solved = crate::canvas::section::solve(&s.layout, &s.open);
     use crate::canvas::landing::{self, Target};
-    use crate::canvas::section::{Held, SectionDrop};
     use clerse_protocol::{SectionTile, TileSide};
     let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
-    let drop = |t| {
-        landing::drop_at(s, landing::Held::Tile(t), at)
-            .expect("a move")
-            .1
-    };
-    ui.section_drop = match variant {
-        Tiles::Drag => {
-            let t = SectionTile::Branch(7);
-            let own = solved.tile(t).expect("branch 7 is a tile");
-            Some(SectionDrop {
-                root: 1,
-                held: Held::Tile(7, (at.0 - own.x - 120., at.1 - own.y - 20.)),
-                mark: drop(t),
-            })
-        }
-        Tiles::Views => Some(SectionDrop {
-            root: 1,
-            held: Held::Views(1),
-            mark: drop(SectionTile::Views(1)),
-        }),
+    let posed = match variant {
+        Tiles::Drag => Some(SectionTile::Branch(7)),
+        Tiles::Views => Some(SectionTile::Views(1)),
         _ => None,
     };
+    let posed = posed.map(|t| {
+        let held = landing::Held::Tile(t);
+        let (_, mark) = landing::drop_at(s, held, at).expect("a move");
+        (held, at, mark.expect("a box"))
+    });
     if variant == Tiles::Column {
         let under = Target::Beside(SectionTile::Chat, TileSide::Bottom);
         let held = landing::Held::Tile(SectionTile::Branch(5));
-        ui.section_hold = landing::preview(s, held, under).map(|(s, _)| s);
+        ui.section_hold = landing::preview(s, held, under, &[]).map(|(s, _)| s);
     }
+    (crate::derive::derive(&m, &ui, NOW).scene, posed)
+}
+
+/// D2: a chat of a Codex account as the app draws it, ending with a question of its last message.
+pub(super) fn canvas_codex() -> Scene {
+    use clerse_protocol::{
+        Call, CanvasLayout, Driver, Event, FilePatch, Node, NodeContent, NodeStatus, PatchHunk,
+        PlanTask, Project, Role, TaskStatus, ToolCall, ToolKind,
+    };
+    use serde_json::json;
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, content| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content,
+        account_id: 2,
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let text = "The timeout is a setting now, and the tests pass.\n\nOne thing is yours to decide.";
+    let call = |id: &str, kind, name: &str, input, at: usize| ToolCall {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        input,
+        result: Some(String::new()),
+        started_at: Some(NOW - 5_000),
+        finished_at: Some(NOW - 3_000),
+        text_offset: Some(at as u32),
+        ..Default::default()
+    };
+    let patch = |path: &str, lines: &[&str]| FilePatch {
+        path: path.into(),
+        hunks: vec![PatchHunk {
+            old_start: 12,
+            new_start: 12,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        }],
+        ..Default::default()
+    };
+    let edit = ToolCall {
+        files: vec![
+            patch(
+                "src/settings.rs",
+                &["-timeout: u64,", "+timeout_secs: u64,"],
+            ),
+            patch("src/bridge.rs", &["+let limit = settings.timeout_secs;"]),
+        ],
+        ..call("e", ToolKind::Edit, "edit", json!({}), 0)
+    };
+    let options = [
+        "Deny the request",
+        "Ask again after a minute",
+        "Keep it waiting until I am back, and show it in the Hub",
+    ];
+    let question = json!({ "questions": [{
+        "question": "What should happen when nobody answers in time?",
+        "header": "",
+        "options": options.map(|o| json!({ "label": o })),
+    }]});
+    let reply = NodeContent {
+        text: text.into(),
+        tools: vec![
+            edit,
+            call(
+                "c",
+                ToolKind::Command,
+                "shell",
+                json!({"command": "cargo test"}),
+                0,
+            ),
+            call("q", ToolKind::Question, "question", question, text.len()),
+        ],
+        ..Default::default()
+    };
+    let prompt = NodeContent {
+        text: "Make the permission timeout a setting.".into(),
+        ..Default::default()
+    };
+    let nodes = [
+        node(1, None, Role::User, prompt),
+        node(2, Some(1), Role::Assistant, reply),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let mut codex = account(2, "Codex");
+    codex.driver = Driver::Codex;
+    codex.capabilities.plan = true;
+    let accounts = [account(1, "Claude Code"), codex];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([project])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let task = |id: &str, subject: &str, status| PlanTask {
+        id: id.into(),
+        subject: subject.into(),
+        description: String::new(),
+        active_form: None,
+        status,
+    };
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![
+            task("1", "Add the setting", TaskStatus::Completed),
+            task("2", "Read it in the bridge", TaskStatus::Completed),
+            task("3", "Decide what a timeout does", TaskStatus::InProgress),
+        ],
+    });
+    let size = (440., 780.);
+    let saved = CanvasLayout {
+        sections: vec![crate::canvas::section::Home::new(size, true).layout(1, (200., 100.))],
+        ..Default::default()
+    };
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(saved)));
+    m.select(Some(2));
+    let ui = crate::derive::UiState {
+        new_chat_size: Some(size),
+        zoom_percent: 100,
+        ..Default::default()
+    };
     crate::derive::derive(&m, &ui, NOW).scene
 }

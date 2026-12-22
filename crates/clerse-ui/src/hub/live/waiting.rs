@@ -55,11 +55,19 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
 /// What "always allow" covers, as the button and the toast say it: the exact tool, as the
 /// rule `allow_always` adds is the whole tool in that canvas. (menu.js `wtWhat` says "edits"
 /// for a file edit; Rust names the tool, so the words match the rule: `Edit` allows no `Write`.)
-fn what(r: &PermissionRequest) -> &str {
-    &r.tool_name
+fn what(r: &PermissionRequest) -> String {
+    plain_line(&r.tool_name)
+}
+
+/// The command as it is shown (`c` copies it as asked).
+fn command(r: &PermissionRequest) -> String {
+    plain_text(&str_of(&r.input, "command"))
 }
 
 fn path_of(r: &PermissionRequest) -> String {
+    if let [one] = &r.files[..] {
+        return plain_line(&one.path);
+    }
     let p = str_of(&r.input, "file_path");
     if p.is_empty() {
         str_of(&r.input, "notebook_path")
@@ -72,9 +80,15 @@ fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
+/// Every path an edit whose input names no file would change.
+fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
+    let path = |f: &FilePatch| crate::state::tildify(&plain_line(&f.path), home);
+    r.files.iter().map(path).collect()
+}
+
 /// The request in one line (menu.js `wtRowText`, 380-385: keep the end that matters).
 pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
-    let cmd = str_of(&r.input, "command");
+    let cmd = command(r);
     let text = match kind(r) {
         Kind::Cmd => cmd,
         // The first real step: not a blank line, a comment or a `set -` line.
@@ -86,6 +100,10 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
             })
             .unwrap_or(&cmd)
             .to_string(),
+        Kind::Path if r.files.len() > 1 => {
+            let names = paths(r, home).join(", ");
+            format!("{}: {names}", file_count(r.files.len()))
+        }
         Kind::Path => {
             let p = crate::state::tildify(&path_of(r), home);
             let parts: Vec<&str> = p.split('/').collect();
@@ -114,9 +132,10 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
             }
         }
         Kind::Search => str_of(&r.input, "query"),
-        Kind::Question => questions(r)
-            .first()
-            .map_or_else(|| s("Claude has a question"), |q| q.question.clone()),
+        Kind::Question => questions(r).first().map_or_else(
+            || format!("{} has a question", agent_name(r.driver)),
+            |q| q.question.clone(),
+        ),
         Kind::Other => {
             let t = target(&r.input);
             if t.is_empty() {
@@ -127,9 +146,9 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
         }
     };
     if text.trim().is_empty() {
-        r.tool_name.clone()
+        what(r)
     } else {
-        text
+        plain_line(&text)
     }
 }
 
@@ -139,10 +158,10 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
 /// A request with nothing to show but its tool is named once ("Bash", not "Bash Bash").
 pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
     let text = summary(r, home);
-    if text == r.tool_name {
+    if text == what(r) {
         text
     } else {
-        format!("{} {}", r.tool_name, text)
+        format!("{} {text}", what(r))
     }
 }
 
@@ -153,6 +172,7 @@ pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
     let text = match kind(r) {
         Kind::Cmd | Kind::Script => str_of(&r.input, "command"),
+        Kind::Path if !r.files.is_empty() => paths(r, None).join("\n"),
         Kind::Path => path_of(r),
         Kind::Url => str_of(&r.input, "url"),
         Kind::Search => str_of(&r.input, "query"),
@@ -185,20 +205,36 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
     let (lines, numbered) = match kind(r) {
-        Kind::Cmd => (steps(&str_of(&r.input, "command")), false),
+        Kind::Cmd => (steps(&command(r)), false),
         Kind::Script => (
-            str_of(&r.input, "command")
+            command(r)
                 .split('\n')
                 .map(|l| shell::line(l, true))
                 .collect(),
             true,
         ),
+        Kind::Path if !r.files.is_empty() => {
+            let line = |f: &AskFile| {
+                let p = crate::state::tildify(&f.path, home);
+                let cut = p.rfind('/').map_or(0, |i| i + 1);
+                let mut end = f.change.map_or(String::new(), |c| format!(" {c}"));
+                if f.added + f.removed > 0 {
+                    end += &format!(" +{} \u{2212}{}", f.added, f.removed);
+                }
+                vec![
+                    tok(&p[..cut], Tone::Dim),
+                    tok(&p[cut..], Tone::Lit),
+                    tok(end, Tone::Dim),
+                ]
+            };
+            (ask_files(&r.files).iter().map(line).collect(), false)
+        }
         Kind::Path => {
             let p = crate::state::tildify(&path_of(r), home);
             let cut = p.rfind('/').map_or(0, |i| i + 1);
             (
                 vec![vec![
-                    tok(format!("{} ", r.tool_name), Tone::Dim),
+                    tok(format!("{} ", what(r)), Tone::Dim),
                     tok(&p[..cut], Tone::Dim),
                     tok(&p[cut..], Tone::Lit),
                 ]],
@@ -206,7 +242,12 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             )
         }
         Kind::Url => {
-            let url = str_of(&r.input, "url");
+            let url = plain_line(&str_of(&r.input, "url"));
+            // Another CLI asks for the whole host, not for one page.
+            let verb = match r.driver {
+                Driver::Claude => "Fetch",
+                Driver::Codex | Driver::Unknown => "Reach",
+            };
             let scheme = ["https://", "http://"]
                 .into_iter()
                 .find(|s| url.starts_with(s))
@@ -215,7 +256,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             let host = rest.find('/').unwrap_or(rest.len());
             (
                 vec![vec![
-                    tok(format!("Fetch {scheme}"), Tone::Dim),
+                    tok(format!("{verb} {scheme}"), Tone::Dim),
                     tok(&rest[..host], Tone::Lit),
                     tok(&rest[host..], Tone::Dim),
                 ]],
@@ -242,6 +283,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
                 .collect(),
             false,
         ),
+        Kind::Other if r.driver != Driver::Claude => (plain(&other_ask(r)), false),
         Kind::Other => (plain(&pretty(&r.input)), false),
     };
     let lines = if lines.is_empty() && limited(r) {
@@ -321,11 +363,14 @@ fn project_name(cx: &Ctx, r: &PermissionRequest) -> String {
     )
 }
 
-/// The open row's buttons (menu.js 431-436): a question or a plan has no allow.
+/// The open row's buttons (menu.js 431-436): a question or a plan has no allow, any other request
+/// no more than it takes.
 fn buttons(r: &PermissionRequest) -> Vec<Btn> {
     let mut v = vec![];
-    if !limited(r) {
+    if !limited(r) && r.allow.takes(Decision::Allow) {
         v.push(btn("y", "allow once", BtnStyle::Raised));
+    }
+    if !limited(r) && r.allow.takes(Decision::AllowAlways) {
         v.push(btn(
             "a",
             &format!("always allow {} here", what(r)),
@@ -375,6 +420,8 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
             let left = secs_left(r, live.now_ms);
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
                 bar: countdown(r, live.now_ms),
+                agent: agent_name(r.driver),
+                details: r.details.iter().map(|d| plain_line(d)).collect(),
                 reason: r.description.clone().filter(|d| !d.trim().is_empty()),
                 code: code(r, home, st.expanded.contains(&r.request_id)),
                 copied: st
@@ -522,12 +569,12 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     };
     let home = live.home.as_deref();
     let (decision, word, said) = match key {
-        "y" if !limited(r) => (
+        "y" if !limited(r) && r.allow.takes(Decision::Allow) => (
             Decision::Allow,
             "Allowed once",
             format!("Allowed once: {}", name(r, home)),
         ),
-        "a" if !limited(r) => (
+        "a" if !limited(r) && r.allow.takes(Decision::AllowAlways) => (
             Decision::AllowAlways,
             "Allowed always",
             format!(
@@ -569,7 +616,7 @@ pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
     let said = if msg.is_empty() {
         format!("Denied: {}", name(r, live.home.as_deref()))
     } else {
-        format!("Denied, told Claude \"{msg}\"")
+        format!("Denied, told {} \"{msg}\"", agent_name(r.driver))
     };
     let row = cx
         .pending()

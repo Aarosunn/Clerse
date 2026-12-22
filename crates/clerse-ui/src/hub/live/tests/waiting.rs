@@ -619,3 +619,69 @@ fn a_request_with_only_its_tool_is_named_once() {
     key(&mut st, &l, "n");
     assert_eq!(st.toast_text(), Some("Denied: Bash · u undoes"));
 }
+
+#[test]
+fn another_clis_request_says_what_it_is_and_hides_nothing() {
+    let shown = |tool: &str, kind, input| {
+        let mut l = asks();
+        let mut r = req("f", 1, 2, tool, input);
+        r.deadline_ms = NOW + 1_000;
+        r.driver = clerse_protocol::Driver::Codex;
+        r.kind = kind;
+        l.pending = vec![r];
+        let (_, o) = open_row(&waiting_of(&l, &opened(&l)));
+        let lines = o.code.lines.iter();
+        let lines: Vec<String> = lines
+            .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+            .collect();
+        (lines, o.buttons[1].label.clone())
+    };
+    let any = "any command outside the sandbox";
+    let hides = json!({ "command": "ls \u{202e}x" });
+    let (lines, always) = shown(any, ToolKind::Command, hides);
+    assert_eq!(lines, ["ls \u{fffd}x"]);
+    assert_eq!(always, format!("always allow {any} here"));
+    let host = json!({ "url": "https://a.example" });
+    let (lines, _) = shown("network access", ToolKind::Web, host);
+    assert_eq!(lines, ["Reach https://a.example"]);
+    let (lines, always) = shown(
+        "ma\u{200b}il",
+        ToolKind::Other,
+        json!({ "message": "Send?" }),
+    );
+    assert_eq!(
+        lines,
+        ["ma\u{fffd}il", "{", "  \"message\": \"Send?\"", "}"]
+    );
+    assert_eq!(always, "always allow ma\u{fffd}il here");
+}
+
+#[test]
+fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
+    let mut l = asks();
+    let mut r = req("f", 1, 2, "Edit", json!({}));
+    r.deadline_ms = NOW + 1_000;
+    r.driver = clerse_protocol::Driver::Codex;
+    r.files = ["/w/a.rs", "/w/b.rs"]
+        .map(|path| FilePatch {
+            path: path.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    r.details = vec!["opens /srv for writing".into()];
+    r.allow = clerse_protocol::Allow::Once;
+    l.pending = vec![r];
+    let st = opened(&l);
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[0].text, "2 files: /w/a.rs, /w/b.rs");
+    let (_, o) = open_row(&w);
+    let lines: Vec<String> = (o.code.lines.iter())
+        .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+        .collect();
+    assert_eq!(lines, ["/w/a.rs", "/w/b.rs"]);
+    assert_eq!(o.details, ["opens /srv for writing"]);
+    assert_eq!(o.agent, "Codex");
+    // No "always" where the request takes none.
+    let keys: String = o.buttons.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, "ynN↵");
+}

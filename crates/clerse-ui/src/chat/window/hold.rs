@@ -105,7 +105,14 @@ impl ThreadWindow {
             }
             return false;
         }
-        if *self.win == *new {
+        // Where it stands is the canvas's business, except in a stack: its tabs are laid out by
+        // the rects of its members.
+        let same = if new.stack.is_some() {
+            *self.win == *new
+        } else {
+            self.win.looks_like(new)
+        };
+        if same {
             return false;
         }
         if !motion::disabled()

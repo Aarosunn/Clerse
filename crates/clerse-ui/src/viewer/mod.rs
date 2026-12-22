@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewItem, ViewKind, ViewState};
+use clerse_protocol::{Call, Node, NodeId, ToolCall, View, ViewId, ViewItem, ViewKind, ViewState};
 
 pub mod highlight;
 mod note;
@@ -15,6 +15,7 @@ pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
 
+use crate::btw::root_of;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
@@ -54,7 +55,10 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
         return if item.data.is_some() { 400 } else { 0 };
     }
     let text = (item.text.clone())
-        .or_else(|| tool_of(model, item).and_then(|(n, t)| n.content.tools[t].result.clone()))
+        .or_else(|| match tool_of(model, item) {
+            Some((n, t)) => n.content.tools[t].result.clone(),
+            None => v.call.as_ref()?.result.clone(),
+        })
         .unwrap_or_default();
     if item.kind == ViewKind::Note && text.trim().is_empty() {
         return 0;
@@ -82,23 +86,21 @@ pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize
 
 /// What a card shows: the window kind, a meta word ("+3 −1") and the body.
 pub fn item_window(model: &Model, item: &ViewItem) -> (WinKind, Option<String>, Body) {
-    item_window_with(model, item, image_bytes)
+    item_window_with(model, item, None, image_bytes)
 }
 
-/// Like [`item_window`], but caches decoded image bytes by View and content fingerprint so
-/// `derive()` does not base64-decode on every tick or streaming chunk.
-pub fn item_window_cached(
-    model: &Model,
-    view: ViewId,
-    item: &ViewItem,
-    cache: &ImageCache,
-) -> (WinKind, Option<String>, Body) {
-    item_window_with(model, item, |t| cache.decode(view, t, model.views_rev))
+/// [`item_window`] of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
+/// image bytes by View and content fingerprint so `derive()` does not base64-decode on every tick
+/// or streaming chunk.
+pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> (WinKind, Option<String>, Body) {
+    let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
+    item_window_with(model, &v.item, v.call.as_ref(), decode)
 }
 
 fn item_window_with(
     model: &Model,
     tab: &ViewItem,
+    call: Option<&ToolCall>,
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
 ) -> (WinKind, Option<String>, Body) {
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
@@ -114,9 +116,16 @@ fn item_window_with(
     };
     match tab.kind {
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
-            match tool_of(model, tab) {
+            let uses: Option<Vec<_>> = match tool_of(model, tab) {
                 Some((n, t)) => {
-                    let w = attachment_window(0, &n.content.tools[t], ZERO);
+                    let uses = n.content.diff_of(t);
+                    Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
+                }
+                None => call.map(|c| vec![c]),
+            };
+            match uses {
+                Some(uses) => {
+                    let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
                 }
                 None => (
@@ -429,24 +438,22 @@ fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// The chat (root node) of node `id`.
-pub fn root(model: &Model, mut id: NodeId) -> NodeId {
-    while let Some(p) = model.index_of(id).and_then(|i| model.nodes[i].parent_id) {
-        id = p;
-    }
-    id
-}
-
-/// The View holding tool `t` of node `node`, if one does (the newest).
+/// The View showing tool `t` of node `node`, if one does: made from it, or from another edit of
+/// the same diff.
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
     let n = &model.nodes[model.index_of(node)?];
-    let id = &n.content.tools.get(t)?.id;
-    model
-        .views
-        .iter()
-        .rev()
-        .find(|v| v.item.node_id == Some(node) && v.item.tool_use_id.as_ref() == Some(id))
-        .map(|v| v.id)
+    n.content.tools.get(t)?;
+    holder(model, n, &n.content.diff_of(t)).map(|v| v.id)
+}
+
+/// The View made from one of tool uses `uses` of node `n` (the newest).
+pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View> {
+    let made_from = |v: &View| {
+        let id = v.item.tool_use_id.as_ref();
+        let mut ids = uses.iter().filter_map(|&t| n.content.tools.get(t));
+        v.item.node_id == Some(n.id) && ids.any(|t| Some(&t.id) == id)
+    };
+    model.views.iter().rev().find(|v| made_from(v))
 }
 
 /// A click on a tool line: its content opens as a card. The View that holds it
@@ -543,7 +550,7 @@ impl CollectionRow {
 
 /// The Views list of window `owner` (artifact `vwList`), oldest first, in whatever state (open,
 /// minimised, hidden, closed). A branch's has the Views made at one of its turns; its chat's has
-/// all of the section, the branches' too, and those whose branch was deleted. A list follows
+/// all of the section, the branches' too (those `/clear` cut loose as well), and those whose branch was deleted. A list follows
 /// where a View was MADE (`node_id`), not what it is linked to now: a View made from a tool click
 /// is unlinked from the start, and closing unlinks the rest. One made with no message
 /// (`node_id: None`) is no window's.
@@ -560,8 +567,10 @@ pub fn collection(
         };
         match win_of_node.get(&node) {
             Some(win) => {
-                let chat = model.root_of(node).and_then(|r| win_of_node.get(&r));
-                *win == owner || chat == Some(&owner)
+                let root = model.root_of(node);
+                let chat = root.and_then(|r| win_of_node.get(&r));
+                let here = |s: &Drawn| root.is_some_and(|r| s.open.branches.contains(&r));
+                *win == owner || chat == Some(&owner) || section.is_some_and(here)
             }
             None => section.is_some_and(|s| {
                 model.index_of(node).is_none() && views_window::of_card(&s.layout, v.id).is_some()
@@ -669,7 +678,7 @@ pub fn progress_body(model: &Model, v: &View) -> Body {
     let tip = v
         .node_id
         .filter(|_| v.item.kind == ViewKind::Progress)
-        .and_then(|n| model.chat_newest(root(model, n)));
+        .and_then(|n| model.chat_newest(root_of(&model.nodes, n)));
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
@@ -700,20 +709,21 @@ pub fn progress_title(model: &Model, v: &View) -> String {
 /// Whether an open or minimised progress card belongs to `node`'s chat: while one does, the
 /// chat's plan card steps aside (artifact `planPinned`).
 pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
-    let chat = root(model, node);
+    let chat = root_of(&model.nodes, node);
     model.views.iter().any(|v| {
         matches!(v.state, ViewState::Open | ViewState::Minimised)
             && v.item.kind == ViewKind::Progress
-            && v.node_id.is_some_and(|n| root(model, n) == chat)
+            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
     })
 }
 
 /// The chat's ONE progress card: shown again when a View holds it, else a new View made at
 /// `node`. The View is known at once only when it exists.
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
-    let chat = root(model, node);
+    let chat = root_of(&model.nodes, node);
     let has = model.views.iter().find(|v| {
-        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root(model, n) == chat)
+        v.item.kind == ViewKind::Progress
+            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
     });
     if let Some(v) = has {
         let calls = match v.state {
@@ -897,21 +907,24 @@ fn empty_note(
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
 
-/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
-/// titled with the text's first line. The reply itself is the caller's to hide.
-pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
-    let title: String = text
-        .lines()
+/// The name of a note made from `text`: its first line.
+pub fn note_title(text: &str) -> String {
+    text.lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("note")
         .trim()
         .chars()
         .take(40)
-        .collect();
+        .collect()
+}
+
+/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
+/// titled with the text's first line. The reply itself is the caller's to hide.
+pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
     let item = ViewItem {
         kind: ViewKind::Note,
-        title,
+        title: note_title(text),
         node_id: None,
         tool_use_id: None,
         path: None,

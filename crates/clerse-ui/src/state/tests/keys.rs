@@ -39,6 +39,11 @@ fn gg_needs_two_gs_and_capital_g_jumps_to_last() {
 fn b_branches_from_the_selected_node_and_enters_insert() {
     let mut m = model();
     press(&mut m, &["k"]); // select 3
+    let picked = clerse_protocol::TurnOptions {
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    m.turn_options = picked.clone();
     let calls = press(&mut m, &["b"]);
     assert_eq!(
         calls,
@@ -46,6 +51,7 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
             project_id: 1,
             parent_id: Some(3),
             message_id: None,
+            options: picked,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -70,38 +76,46 @@ fn enter_inserts_esc_returns_to_normal() {
 }
 
 #[test]
-fn insert_enter_sends_prompt_to_selected_node() {
+fn insert_enter_sends_prompt_to_the_selected_windows_end() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]); // 2: an assistant node
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("hi");
     assert_eq!(
         calls,
         vec![Call::TurnSend {
-            node_id: 2,
+            node_id: 5,
             prompt: "hi".into(),
             options: Default::default(),
             attachments: vec![],
         }]
     );
-    assert_eq!(m.mode, Mode::Normal);
+    // The text box keeps the keys: on the canvas the next message's letters would be keys.
+    assert_eq!(m.mode, Mode::Insert);
     assert!(m.prompt.text.is_empty());
 }
 
 #[test]
-fn answered_user_node_sends_from_its_reply_or_refuses() {
+fn an_answered_message_sends_from_its_reply_or_refuses() {
     let mut m = model();
-    press(&mut m, &["g", "g", "enter"]); // 1: user node whose reply is 2
+    m.upsert(node(5, Some(3), Role::Assistant));
+    m.select(Some(3)); // a message whose reply is 5
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
     assert_eq!(
         calls,
         vec![Call::TurnSend {
-            node_id: 2,
+            node_id: 5,
             prompt: "x".into(),
             options: Default::default(),
             attachments: vec![],
         }]
     );
-    press(&mut m, &["G", "enter"]); // 4: user node without a reply
+    // Escape: the text box kept the keys. 4: a message without a reply.
+    press(&mut m, &["escape"]);
+    m.select(Some(4));
+    press(&mut m, &["enter"]);
     let calls = m.submit("y");
     assert!(calls.is_empty());
     assert_eq!(m.mode, Mode::Insert);
@@ -122,6 +136,7 @@ fn capital_e_edits_the_chats_description_in_the_composer() {
         vec![Call::ChatUpdate {
             node_id: root,
             title: None,
+            tab_named: None,
             description: Some("new words".into()),
             by: clerse_protocol::Author::Owner,
             collection: None,
@@ -175,7 +190,9 @@ fn whitespace_prompt_is_rejected_with_a_message() {
 #[test]
 fn busy_turn_send_gives_the_prompt_back() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]);
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
     m.on_response(
         &calls[0],
@@ -199,6 +216,7 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
             project_id: 1,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
@@ -216,14 +234,16 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
 #[test]
 fn turn_started_selects_the_assistant_node() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]);
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
-    let mut a = node(6, Some(5), Role::Assistant);
+    let mut a = node(7, Some(6), Role::Assistant);
     a.status = NodeStatus::Streaming;
-    let started = json!({"user_node": node(5, Some(2), Role::User), "assistant_node": a});
+    let started = json!({"user_node": node(6, Some(5), Role::User), "assistant_node": a});
     m.on_response(&calls[0], Ok(started));
-    assert_eq!(m.selected, Some(6));
-    assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(m.selected, Some(7));
+    assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6, 7]);
 }
 
 /// review-p4 high 2: a held message the queue sends for chat A must not pull the user out of
@@ -287,6 +307,22 @@ fn permission_keys_map_to_decisions() {
         });
         assert_eq!(m.mode, Mode::Normal);
         assert!(m.permissions.is_empty());
+    }
+}
+
+/// A request that takes no "always", or no allow at all, is not answered by those keys.
+#[test]
+fn keys_answer_no_more_than_the_request_takes() {
+    use clerse_protocol::Allow;
+    for (allow, dead) in [(Allow::Once, "a"), (Allow::No, "ya")] {
+        let mut m = model();
+        let mut ask = permission("r1", "Write", json!({"file_path": "x"}));
+        ask.allow = allow;
+        m.apply(Event::ControlRequest(ask));
+        for key in dead.chars() {
+            assert!(m.key(&key.to_string()).is_empty(), "{allow:?} {key}");
+        }
+        assert_eq!(m.key("n").len(), 1, "{allow:?}: a deny always works");
     }
 }
 

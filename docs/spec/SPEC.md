@@ -41,7 +41,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A `can_use_tool` request becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
-**Turns.** One turn per chat (a root chain), at most `global/max_concurrent_turns` (default 2) across chats; over either, `busy`, never queued (ADR 0008). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
+**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
 
 ## 7. How the app works today
 

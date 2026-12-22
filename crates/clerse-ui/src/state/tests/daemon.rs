@@ -103,7 +103,10 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     });
     assert_eq!(m.prompt.text, "x");
     // Its reply lands like any turn's.
-    let started = json!({"user_node": node(5, Some(2), Role::User),
+    m.select(Some(3));
+    let mut again = node(5, Some(2), Role::User);
+    again.content.resend_of = Some(3);
+    let started = json!({"user_node": again,
         "assistant_node": node(6, Some(5), Role::Assistant)});
     m.on_response(
         &Call::TurnResend {
@@ -176,6 +179,30 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
     assert!(m.status_is_error());
 }
 
+/// The accounts are asked for on every connect, on the canvas and on the Hub, and replaced whole
+/// by `accounts_updated`; an answer that does not read, and a lost connection, keep them.
+#[test]
+fn the_accounts_are_read_on_connect_and_replaced_by_the_event() {
+    let account = crate::fixtures::account;
+    let mut m = Model::new("/");
+    assert!(m.accounts.is_empty());
+    for view in [View::Canvas, View::Menu] {
+        m.view = view;
+        assert!(m.on_connected().contains(&Call::AccountList {}), "{view:?}");
+    }
+    let one = vec![account(1, "Claude Code")];
+    m.on_response(&Call::AccountList {}, Ok(json!(one)));
+    assert_eq!(m.accounts, one);
+    let two = vec![account(1, "Claude Code"), account(2, "Work")];
+    m.apply(Event::AccountsUpdated {
+        accounts: two.clone(),
+    });
+    assert_eq!(m.accounts, two);
+    m.on_response(&Call::AccountList {}, Ok(Value::Null));
+    m.on_disconnected("gone");
+    assert_eq!(m.accounts, two);
+}
+
 /// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
 /// socket: a daemon that has connected but not answered yet is still being waited for.
 #[test]
@@ -204,6 +231,7 @@ fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     m.on_disconnected("gone");
     assert_eq!(m.prompt.text, "hi");
     m.on_connected();
+    m.key("escape"); // out of the text box, which kept the keys
     let calls = m.key("b");
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
     assert!(next.is_empty(), "stale prompt must not send: {next:?}");
@@ -332,6 +360,7 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
             project_id: 1,
             parent_id: parent,
             message_id: None,
+            options: Default::default(),
         };
         let mut draft = node(9, parent, Role::User);
         draft.status = NodeStatus::Draft;
@@ -371,43 +400,27 @@ fn a_request_selects_its_thread_unless_typing() {
 }
 
 #[test]
-fn fork_heads_are_recorded_persisted_and_loaded() {
+fn a_new_branch_and_a_new_chat_say_what_they_are() {
     let mut m = model();
     let calls = press(&mut m, &["b"]);
-    let mut draft = node(9, Some(4), Role::User);
+    let mut draft = heads_branch(node(9, Some(4), Role::User));
     draft.status = NodeStatus::Draft;
-    let next = m.on_response(&calls[0], Ok(json!(draft)));
-    assert!(m.fork_heads.contains(&9));
-    assert_eq!(
-        next,
-        vec![Call::SettingsSet {
-            scope: "project:1".into(),
-            key: FORK_HEADS_KEY.into(),
-            value: json!([9])
-        }]
-    );
-    // A root made for an empty project is not a fork.
-    let root = Call::BranchCreate {
+    // Nothing about it is stored by this client: the node says that it heads a branch.
+    assert_eq!(m.on_response(&calls[0], Ok(json!(draft))), []);
+    assert!(m.status.starts_with("new branch #9"), "{}", m.status);
+    let made = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
         message_id: None,
+        options: Default::default(),
     };
-    assert!(
-        m.on_response(&root, Ok(json!(node(20, None, Role::User))))
-            .is_empty()
-    );
-    assert!(!m.fork_heads.contains(&20));
+    m.on_response(&made, Ok(json!(node(20, None, Role::User))));
     assert!(m.status.starts_with("new chat #20"), "{}", m.status);
-    // Loading merges the stored set; another project's answer is ignored.
-    let get = |p: u32| Call::SettingsGet {
-        scope: format!("project:{p}"),
-        key: FORK_HEADS_KEY.into(),
-    };
-    m.on_response(&get(1), Ok(json!([3, 5])));
-    m.on_response(&get(2), Ok(json!([77])));
-    assert_eq!(m.fork_heads, BTreeSet::from([3, 5, 9]));
-    m.on_response(&get(1), Ok(json!(null)));
-    assert_eq!(m.fork_heads.len(), 3);
+    // Made at the chat's first message, a branch has nothing above it either.
+    let mut beside = heads_branch(node(21, None, Role::User));
+    beside.content.branch_of = Some(1);
+    m.on_response(&made, Ok(json!(beside)));
+    assert!(m.status.starts_with("new branch #21"), "{}", m.status);
 }
 
 #[test]
@@ -658,37 +671,53 @@ fn esc_in_request_mode_brings_the_card_on_screen() {
 #[test]
 fn only_a_turn_start_marks_its_reply_followed() {
     let mut m = model();
-    m.select(Some(2));
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
     let send = Call::TurnSend {
-        node_id: 2,
+        node_id: 5,
         prompt: "p".into(),
         options: Default::default(),
         attachments: vec![],
     };
-    let mut reply = node(6, Some(5), Role::Assistant);
+    let mut reply = node(7, Some(6), Role::Assistant);
     reply.status = NodeStatus::Streaming;
     let started = TurnStarted {
-        user_node: node(5, Some(2), Role::User),
+        user_node: node(6, Some(5), Role::User),
         assistant_node: reply,
     };
     m.on_response(&send, Ok(json!(started)));
-    assert_eq!((m.selected, m.followed), (Some(6), Some(6)));
-    m.select(Some(5));
-    assert_eq!(m.followed, None, "moved off it");
+    assert_eq!((m.selected, m.followed), (Some(7), Some(7)));
     m.select(Some(6));
+    assert_eq!(m.followed, None, "moved off it");
+    m.select(Some(7));
     assert_eq!(
         (m.selected, m.followed),
-        (Some(6), None),
+        (Some(7), None),
         "moved back: selected only"
     );
     // A turn started elsewhere (another client, the socket) is followed too.
-    let mut other = node(8, Some(7), Role::Assistant);
+    let mut other = node(9, Some(8), Role::Assistant);
     other.status = NodeStatus::Streaming;
     m.apply(Event::NodeCreated {
-        node: node(7, Some(6), Role::User),
+        node: node(8, Some(7), Role::User),
     });
     m.apply(Event::NodeCreated { node: other });
-    assert_eq!((m.selected, m.followed), (Some(8), Some(8)));
+    assert_eq!((m.selected, m.followed), (Some(9), Some(9)));
+}
+
+/// A chat and its branches run turns side by side: one that starts in another window than the
+/// selected one streams there, and the user stays where they are.
+#[test]
+fn a_reply_in_another_window_does_not_take_the_selection() {
+    let mut m = model();
+    m.select(Some(3));
+    m.status = "here".into();
+    m.upsert(heads_branch(node(5, Some(2), Role::User)));
+    let mut reply = node(6, Some(5), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    m.apply(Event::NodeCreated { node: reply });
+    assert_eq!((m.selected, m.followed), (Some(3), None));
+    assert_eq!(m.status, "here");
 }
 
 /// H1 review: migration 0017 turned old trashed projects into archived ones, and `project.list`

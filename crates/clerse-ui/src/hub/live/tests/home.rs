@@ -310,7 +310,7 @@ fn an_empty_list_says_why() {
 }
 
 #[test]
-fn thread_counts_are_heads_and_fork_heads_count() {
+fn a_branch_is_a_thread_but_no_chat() {
     // u1 → a2 → u3 → a4, and a draft u5 forked from the leaf a4 with `f`.
     let mut ns = turn(1, None, "root", NOW);
     ns.extend(turn(3, Some(2), "next", NOW));
@@ -324,15 +324,23 @@ fn thread_counts_are_heads_and_fork_heads_count() {
         let row = home_of(l, &MenuState::default()).table.groups[0].rows[0].threads;
         (workspaces(l)[0].threads.len(), row)
     };
-    // Without the fork-head record the draft reads as a continuation.
+    // A draft that heads no branch reads as a continuation.
     assert_eq!(counts(&l), (1, 1));
-    l.fork_heads.insert(1, BTreeSet::from([5]));
+    let draft = l.nodes.get_mut(&1).unwrap().last_mut().unwrap();
+    draft.content.branch_head = true;
     assert_eq!(counts(&l), (2, 1));
     // A second child of a reply is its own thread either way.
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
     l.nodes.get_mut(&1).unwrap().push(side);
     assert_eq!(counts(&l), (3, 1));
+    // So is a branch at the chat's first message, which has no parent.
+    let mut beside = user(7, None, "beside", NOW);
+    beside.project_id = 1;
+    beside.content.branch_head = true;
+    beside.content.branch_of = Some(1);
+    l.nodes.get_mut(&1).unwrap().push(beside);
+    assert_eq!(counts(&l), (4, 1));
 }
 
 /// A long Unicode chat title is cut by char where the Hub shows it (Waiting's place line), and
@@ -398,4 +406,64 @@ fn a_chat_whose_first_message_was_retried_keeps_its_title() {
     let titles: Vec<&str> = ws.threads.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["Named"]);
     assert_eq!(ws.chat_count(), 1);
+}
+
+/// P10: a row's mark is the agent of the workspace's newest reply; the others follow, newest
+/// first and each once, two accounts of one agent being one. Questions do not count, nor does a
+/// reply of an account that is not in the list.
+#[test]
+fn a_rows_main_agent_is_its_newest_replys_and_the_others_follow_once() {
+    let mut accounts = vec![
+        crate::fixtures::account(1, "Claude Code"),
+        crate::fixtures::account(2, "Work"),
+        crate::fixtures::account(3, "Another CLI"),
+    ];
+    accounts[2].driver = Driver::Unknown;
+    // One reply per account, oldest first, and a newer question on account 1.
+    let nodes = |by: &[AccountId]| -> Vec<Node> {
+        let mut ns: Vec<Node> = (by.iter().enumerate())
+            .map(|(i, &account_id)| Node {
+                account_id,
+                ..reply(i as i64 + 2, 1, "r", NOW + i as i64)
+            })
+            .collect();
+        ns.push(user(100, None, "q", NOW + 1000));
+        ns
+    };
+    let cases: [(&[AccountId], &[Driver]); 5] = [
+        (&[], &[]),
+        (&[1, 2], &[Driver::Claude]),
+        (&[1, 3], &[Driver::Unknown, Driver::Claude]),
+        (&[3, 1, 3, 2], &[Driver::Claude, Driver::Unknown]),
+        (&[1, 9], &[Driver::Claude]),
+    ];
+    for (by, want) in cases {
+        assert_eq!(agents_of(&nodes(by), &accounts), want, "{by:?}");
+    }
+
+    let mut l = three();
+    l.accounts = accounts;
+    l.agents = [
+        (1, vec![Driver::Unknown, Driver::Claude]),
+        (2, vec![Driver::Claude]),
+    ]
+    .into();
+    let marks = |l: &Live| -> Vec<(String, Driver, Vec<Driver>)> {
+        home_of(l, &MenuState::default())
+            .table
+            .rows()
+            .map(|r| (r.name.clone(), r.agent, r.others.clone()))
+            .collect()
+    };
+    assert_eq!(
+        marks(&l),
+        [
+            ("gamma".into(), Driver::Claude, vec![]),
+            ("beta".into(), Driver::Claude, vec![]),
+            ("alpha".into(), Driver::Unknown, vec![Driver::Claude]),
+        ]
+    );
+    // No reply yet: the first account's agent.
+    l.accounts[0].driver = Driver::Unknown;
+    assert_eq!(marks(&l)[0].1, Driver::Unknown);
 }

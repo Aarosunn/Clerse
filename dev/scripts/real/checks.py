@@ -619,7 +619,7 @@ def scenario_16_chat_clear(h: DaemonHarness) -> str:
     nodes_after_clear = c.call("node.list", {"project_id": pid})
     b_node = next(n for n in nodes_after_clear if n["id"] == b_head)
     assert b_node["parent_id"] is None, f"branch did not detach: {b_node}"
-    assert b_node["content"].get("detached_from_clear") is True, f"detached_from_clear not set: {b_node}"
+    assert b_node["content"].get("detached_from") == root, f"detached_from is not the cleared chat: {b_node}"
 
     s2 = c.call(
         "turn.send",
@@ -689,9 +689,9 @@ def scenario_18_subagents(h: DaemonHarness) -> str:
 
     node, events = c.wait_turn(asst_id, timeout=150.0, on_control_request=on_req)
     assert node["status"] == "done", f"expected done, got {node}"
-    sub_evs = [e for e in events if e.get("event") == "subagent_updated"]
-    subs = c.call("subagent.list", {"node_id": root})
-    assert len(subs) >= 1, f"expected >=1 subagent in subagent.list, got {subs}; sub_evs={len(sub_evs)}"
+    sub_evs = [e for e in events if e.get("event") == "agent_updated"]
+    subs = c.call("agent.list", {"node_id": root})
+    assert len(subs) >= 1, f"expected >=1 subagent in agent.list, got {subs}; sub_evs={len(sub_evs)}"
     return f"asst={asst_id} subagents={len(subs)} sub_evs={len(sub_evs)} first_status={subs[0].get('status')} desc={subs[0].get('description','')[:40]!r}"
 
 
@@ -815,13 +815,12 @@ def scenario_21_canvas_layout_roundtrip(h: DaemonHarness) -> str:
                 "w": 900.0,
                 "h": 600.0,
                 "chat_w": 420.0,
-                "tree": {"leaf": "views"},
-                "away": [],
-                "flipped": True,
-                "folded": False,
-                "views_open": True,
-                "views_folded": False,
-                "views_name": "Notes & Files",
+                "col": {"leaf": "chat"},
+                "tree": {"leaf": {"views": 1}},
+                "widths": [{"tile": {"views": 1}, "w": 480.0}],
+                "windows": [
+                    {"id": 1, "number": 1, "name": "Notes & Files", "empty": True, "minimised": False, "used": 1}
+                ],
             }
         ],
     }
@@ -833,8 +832,7 @@ def scenario_21_canvas_layout_roundtrip(h: DaemonHarness) -> str:
     assert got.get("camera") == layout["camera"], f"camera mismatch: {got}"
     secs = got.get("sections", [])
     assert len(secs) == 1 and secs[0]["root"] == root, f"sections mismatch: {got}"
-    assert secs[0]["views_name"] == "Notes & Files" and secs[0]["flipped"] is True
-    assert secs[0]["tree"] == {"leaf": "views"}
+    assert secs[0] == layout["sections"][0], f"section mismatch: {secs[0]}"
     return f"project={pid} root={root} sections=1 camera={got['camera']} persisted_across_restart=True"
 
 

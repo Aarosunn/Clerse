@@ -304,13 +304,13 @@ impl DirectXRenderer {
                 } => self.draw_polychrome_sprites(texture_id, sprites),
                 PrimitiveBatch::Surfaces(surfaces) => self.draw_surfaces(surfaces),
             }.context(format!("scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
-                    scene.paths.len(),
-                    scene.shadows.len(),
-                    scene.quads.len(),
-                    scene.underlines.len(),
-                    scene.monochrome_sprites.len(),
-                    scene.polychrome_sprites.len(),
-                    scene.surfaces.len(),))?;
+                    scene.drawn.paths.len(),
+                    scene.drawn.shadows.len(),
+                    scene.drawn.quads.len(),
+                    scene.drawn.underlines.len(),
+                    scene.drawn.monochrome_sprites.len(),
+                    scene.drawn.polychrome_sprites.len(),
+                    scene.drawn.surfaces.len(),))?;
         }
         self.present()
     }

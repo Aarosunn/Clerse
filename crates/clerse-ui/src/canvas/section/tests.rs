@@ -120,7 +120,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                     open: o.clone(),
                     views: vec![],
                 };
-                landing::preview(&d, held, target).map_or(s.clone(), |(s, _)| s)
+                landing::preview(&d, held, target, &[]).map_or(s.clone(), |(s, _)| s)
             };
             match step["op"].as_str().unwrap() {
                 "toggle" => match tile("tile") {
@@ -256,6 +256,68 @@ fn a_tile_without_its_neighbour_joins_the_row() {
     let o = open(&[3, 4], &[]);
     let s = settle(&s, &home(), &o);
     assert_eq!(s.tree.map(|t| t.leaves().len()), Some(2));
+}
+
+/// All tiles beside the chat leave at once (a branch deleted with its child) and come back: one
+/// above the other as they were, not side by side.
+#[test]
+fn tiles_that_leave_the_chat_alone_come_back_as_they_stood() {
+    let o = open(&[2, 3], &[]);
+    let d = with(&o);
+    let (s, _) = landing::preview(
+        &d,
+        Dragged::Tile(B3),
+        Target::Beside(B2, TileSide::Bottom),
+        &[],
+    )
+    .expect("under branch 2");
+    let was = rects(&s, &o);
+    let gone = settle(&s, &home(), &open(&[], &[]));
+    assert_eq!(gone.tree, None);
+    let back = settle(&gone, &home(), &o);
+    assert_eq!(rects(&back, &o), was);
+}
+
+/// Branch 2 comes back left of branch 3 although the Views window that stood there too was dragged
+/// under the chat meanwhile.
+#[test]
+fn a_tile_comes_back_beside_what_still_stands_there() {
+    let o = open(&[2, 3], &[7]);
+    let d = with(&o);
+    let order = |s: &SectionLayout| -> Vec<SectionTile> {
+        (s.tree.iter()).flat_map(|t| t.leaves()).copied().collect()
+    };
+    // Branch 2 left of the two others: that is where it stood.
+    let (s, _) = landing::preview(
+        &d,
+        Dragged::Tile(B2),
+        Target::Beside(CHAT, TileSide::Right),
+        &[],
+    )
+    .expect("first beside the chat");
+    assert_eq!(order(&s), [B2, B3, W1]);
+    let d = drawn(&s, &open(&[3], &[7]));
+    let (s, _) = landing::preview(
+        &d,
+        Dragged::Tile(W1),
+        Target::Beside(CHAT, TileSide::Bottom),
+        &[],
+    )
+    .expect("under the chat");
+    assert_eq!(order(&settle(&s, &home(), &o)), [B2, B3]);
+}
+
+/// A saved layout that remembers a place for a tile it shows: the memory goes.
+#[test]
+fn a_tile_that_shows_has_no_place_to_come_back_to() {
+    let o = open(&[2, 3], &[]);
+    let gone = settle(&settled(&o), &home(), &open(&[2], &[]));
+    let mut s = settled(&o);
+    s.away = gone.away;
+    assert_eq!(s.away.len(), 1);
+    let s = settle(&s, &home(), &o);
+    assert!(s.away.is_empty());
+    assert_eq!(leaves(&s), [CHAT, B2, B3]);
 }
 
 /// The default layout puts every tile back in the row at its first size.

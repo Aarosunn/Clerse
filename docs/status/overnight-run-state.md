@@ -6,49 +6,49 @@ Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
-Phase 1, foundations.
+Phase 2, features and drivers. Phase 1 closed on `9c5680b3` at 03:35: 2065 tests, doc tests, clippy, clippy with replay, fmt all green; only the complete `e2e.sh` run is still open (row E2E).
 
 ## Rows
 Status: todo, build (lane), review, merged (commit), blocked. A row is merged only with its proof (a named test or a shot).
 
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
-| F1 protocol and schema | built, waits for F1a | L1, session xhigh | all parts; the four `shell.*` calls are P6's (shapes in ADR 0026). Then: merge main, gate, xhigh review on claude2. Review hotspots: `insert_node_as`, `purge_deleted` (`data/store.rs`), `detach_branch_to_root` (`data/store/clear.rs`), `get_for_head` (`features/mode.rs`), `respond` (`control/permissions.rs`) |
-| F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
+| F1 protocol and schema | merged 02:53 | L1, session xhigh | RF1's 8 findings fixed. Open: `cost.rs` `by_chat` counts a first-message branch as its own chat; the 9 tapes are not re-recorded (`.runs/tmp/F1/tapes.py`, never run). Dev databases older than `e4788b4e` must be deleted |
+| F2 driver trait | steps 2 to 4 merged 02:58; steps 5 to 9 merged 03:19; steps 10 to 12 merged 03:25: row done, xhigh review by claude2 after 06:12 | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
-| P1 + P2 drags, box, stacking | gate | L4, session | `canvas.set` refuses more (contract). Not seen live, for V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in, cards' row gutter, Views back by its chip |
+| P1 + P2 drags, box, stacking; P5a tab row | merged 02:32 | L7 (contained L4) | RP1's 6 findings in work in L4. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in. P3b (tab ordering) and P5b are free to start: `on_hold_tab` gives the tab's box; the row does not report all boxes yet |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
-| E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
+| E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone. 03:40: complete e2e on `9c5680b3` 6 of 7 parts green in 1:03; `attempts` red for a real bug (hidden reply's line 0 px wide in full screen), fix in gate L5; rows and break passes running |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
 | P7a picker, thumbnails, right radial | merged | L7, session | the app never had the cut-off picker. Merging the two galleries into one (1,860 lines to move) goes to C; thumbnails in sent messages to P7b |
-| F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
+| F1a F1's six finished commits, early | merged 01:32 | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that Holds RF1 finding 1 until F1 lands. |
 | Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
 | RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
-| RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | running | claude2, no compiling | started 01:22 |
+| RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
 | PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
-| FX fixes from the reviews RP3 and RP78 | todo | L7 after P5a | 17 findings, 2 medium; two tests that depend on the machine's load. Prompt ready |
-| D1 Codex above the trait (parts A-G of `V-D1.md`) | todo | A, B, C before F2, once F1a is on main; E-G after F2 | B not beside D3a's move to `drivers/rpc`. Part D dropped: a read-only start, then widening, never marks the folder as trusted (`.runs/tmp/CDX/FINDINGS.md`, no turn spent). P11c builds the folder question for Claude only |
+| FX fixes from RP3 and RP78, with P1's fixes from RP1 | merged 03:13 with F5 | L13, session | interface lanes go through the gate one at a time from here on |
+| D1 Codex above the trait (parts A-G of `V-D1.md`) | A, B, C merged 02:18; E-G build since 03:36 | L7 (`v020-L7b`), session | nothing ran against a real Codex yet. For E: `app.codex.get(&Launch::new(bin, neutral_folder), limits)`, only sessions keep the `Arc`; `accounts::cli` still refuses Codex; fill the account's `models`; `TurnStart.access` stays `None`. Review hotspots: `Access::differs`, `Rights` (wire.rs), `happened`, `forget_thread`, `unfollowed`, `leave` (connection.rs), `shared.rs` `get` holds its lock while a process starts. To prove by a real run: the folder stays unmarked, edits work after widening, a subagent's turn can be interrupted |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
-| DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
-| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | todo | D4-1, D5-1 in DB; rest after F2; D6-4 needs P4a | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
-| BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
-| FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
-| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
-| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
+| DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | DA, DB 1, 2 and D2-B merged (03:00); D2-F merged 03:18: row done | part F in L7 (`v020-L7b`, folder target-L7), session | D2 part C must show a long command whole in the chat's card and fill `files` and `details` (noted in `V-D2.md`) |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 merged 01:58; D2 parts B and F in work | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
+| BENCH scripts for the first benchmark | written, dry runs only | L8, `.runs/tmp/BENCH/README.md` | no real frame time yet. **22 Dec about 21:00: trial build, then `prepare.sh <main>`** (two full release builds, up to 90 min each; must end before 01:50). Night command in the README (sets the performance profile and puts the old one back). Two patches to look at: `tools-120hz.patch`, `wheel.patch` |
+| FEEL tools and checklist for phase V | ready | `.runs/tmp/FEEL/` | `compare.py` (names a late, slow, linear or wrong move), `record-app.sh <action>` (81 of 160 actions have a line, 71 to write), `CHECKLIST.md` (156 behaviours in 5 packages split by file). Seen: the chat's tab is 28 px too wide. Needs from the UI map: `opacity`, unclipped `bounds`, `cam`. Timings only with a release build in the quiet window |
+| P4a branches, daemon half | merged 02:18 | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
+| P4b branches, UI half (4-9) | commit 4 (`758e84c4`, one branch rule; P9 may start) on main 04:01; 5 and 6 (`ae526ddc`) on main; 7-9 (`aa2cee83`) in the gate as L1, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P10 usage per account, marks; E2E part 1 (UI map) | merged 02:46 | L12 | the usage page matches in layout. Cost page marks need three new protocol fields. Watch `a_long_canvas_list_scrolls_and_follows_the_cursor` (30 s). For V: the Hub's greys are still v0's (end of `.runs/tmp/FEEL/CHECKLIST.md`) |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
-| P11b newer data, backup, old daemon | todo | needs F1a (version call: all of F1) | prompt ready; idle budget after F2, folder question after D1's shape is known |
+| P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
-| F5 render base and counters | build | L5, session xhigh | |
+| F5 render base and counters | merged 03:13 with FX and P1's review fixes | L5, session xhigh | part e (0.8-2.9 ms per frame) not reached: 31.8 to 13.2 ms (long-chat), 29.0 to 9.9 (tiles-20) on a loaded, capped machine. For S: the root view (rail, bars, minimap) renders every frame; `motion::pulse` dots render their chat. **Every lane that changes how often a scenario draws runs `perf-gate.sh --update` and says why.** 22 Dec evening: `.runs/tmp/F5/quiet-window.sh prepare` (full release build), measuring takes 9 min |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
@@ -140,6 +140,68 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 01:28, owner: "most of the subagents are always waiting on something". Cause: the four compile slots are the limit and the CPU is full. A benchmark
   trial build held a slot (stopped; not again before the measurements), and two bare cargo calls built outside the queue (`nextest list`,
   `nextest show-config`: these compile too). FX (L13) and P11b (L14, claude2) write first without a build folder.
+
+- Hourly speed review (owner's request, 01:30; aim 3x): cron job of the session, table in `docs/status/speed-log.md`. After a restart of the session
+  create it again. It does nothing in the measuring windows.
+- RF1 (review of F1): 8 findings, 1 medium (a side question's branch takes the mode of the wrong window): F1's builder fixes them before gate L1. F1a may
+  merge first. RP1: 6 findings, fixed by P1's builder after the merge. L7 (`b7350407`) contains L4: one gate for both, once the counter test is fixed.
+
+- 01:35: claude2's 5-hour window is full until 06:10 (week 83%, renews 03:00). P11b (L14), P7b (L15) and the review RP5a resume by themselves at 06:12.
+  The session's own window stood at 41% (renews 05:20) and rose about 0.7% a minute: **the windows are the second limit beside the compile slots**. Until
+  05:20 start nothing that no other row waits for; first F1, F5, L4 + L7, P4a, DA, DB. After 06:12 big writing jobs go to claude2, xhigh reviews one at a time.
+
+- 01:40: DA's nine review fixes (`20d90fbd`) go to main with DB's parts 1 and 2 (merge both into L11, one gate). DA merges D3a's `59d4ce37` (`drivers/rpc`)
+  into L10 and ports the fixes; D3a (L2, claude2) merges main afterwards (`.runs/tmp/D3a/NEWS.md`: tell it so when it is resumed).
+
+- Open for S: the plan's goal is 10 streams at once, the daemon allows 8 turns; the benchmark builds raise it to 16. F2 touches this code: decide there.
+
+- **02:08, the machine runs at 0.9 of 5.4 GHz**: `intel-rapl-mmio:0` caps the package at 15 W (25 W short), on mains, 52 C, no thermal throttling. No power profile
+  changes it (tried balanced and performance, 30 s each; power-saver restored). Lifting it needs root: only the owner can. Told them by a notification. The first
+  benchmark must note this cap: numbers at 15 W cannot be compared with v0.1.0's older ones; measure both versions in the same night (the scripts do).
+
+- 02:50, `.runs/run3/gate` is a train: a gate started while another runs merges that lane in, waits for it and merges without a second round. "LANE AHEAD FAILED":
+  repair the lane ahead first, then start this one again. Old one: `.runs/tmp/gate.before-0250`.
+
+- From F5: code that keeps absolute bounds while drawing adds `window.cached_view_offset(view)`. A lane that changes how often something is drawn runs
+  `dev/scripts/tools/perf-gate.sh --update` and says why. `CLAUDE.md` and the `justfile` do not name `perf-gate.sh` yet (phase C).
+  `.runs/tmp/F5/quiet-window.sh` measures `c6f22322`, not main: build it for main before the quiet window. After the merge gpui's own tests run once.
+
+- From F2: a new CLI is an `impl Session`, a variant of `AnySession` and an arm in `open`, `fits`, `capabilities`, `models` (`drivers/mod.rs` explains it).
+  Old imports from `drivers::claude`: the new places are in the message of `f16b5490`. P6 replaces `pool::self_turn` and must park a stopped session
+  (else a Stop still ends its shells, and the next message sends the whole chat again as text; ADR 0009 "Open"). `CLAUDE.md`'s layout line is old (phase C).
+
+- M70 (found by E2E, 22 Dec 03:20): after a send the keyboard went to the canvas, so text typed on could answer a permission card (`y` allowed an edit; v0.1.0 has it too).
+  Fixed on main 03:32: the text box keeps the keys after a send, a dropped key restarts the 0.6 s pause, Enter during the pause goes to the text box. Tell the owner in the final report.
+
+- `perf-gate.sh --update` rewrites every scenario. Keep only the numbers the change explains and put the others back, else the 2% slack adds up.
+  Not explained yet, for S: long-chat layouts are 41,602 against 40,876 (since P1's probe per message), "working" draws 50 more primitives.
+
+- `dev/fixtures/tapes/fork.ndjson` is older than `branch_head`: its branch replays as part of the chat. Re-record it with the other tapes.
+- 03:46: this account is at 91% of its 5-hour window (renews 05:20). Nothing new starts before that; D1 (L7) and P4b (L1) go on and commit what is green.
+
+- 04:01: hidden reply's line in full screen fixed and on main; E2E reruns `attempts`. D1 part E (`ddc2c08c`) in the gate as L9; when it is on main the orchestrator runs turns 1 and 2 of `.runs/tmp/D1/REAL.md` through `real-codex`; part F in work on L7.
+- Codex security review (claude2, xhigh) must cover D1 part E too: hotspots `access()`, `send`, `open_thread`, `trusted_folders`, `withdraw`.
+
+- 04:10: D1 part E on main. Real Codex, turns 1, 2 and 4 of REAL.md (3 turns, 6 processes used of 40 / 60): an edit in the folder runs with no card; a command outside it is stopped by the sandbox; when Codex asks to leave the sandbox a card without Allow appears, Deny arrives, nothing is written; no folder was newly trusted; 9 models known. Open: 3 (image), 5 (mode change), 6 to 9 (after part F). Script: `.runs/tmp/D1/real.py <daemon>`, `ASK=1` for the ask.
+- A command the sandbox stops shows no card by itself: the model decides whether to ask.
+- In the gate: L6 (P4b 5 and 6), L11 behind it (D1 part F, `4e1d8cda`). In work: P4b 7 to 9 (L1), D1 part G (L7), E2E rows (L3). This account was at 96% at 04:10: if the session stops, go on from here at 05:20.
+
+- 04:12: D1 part G done (`cb040e09`), in the gate as L7, behind L11. Then real turns 10 and 12 of REAL.md BEFORE any other btw on Codex (are the user's servers really off?), then 3, 5 to 9, 11, 13. Security review must cover `turn_servers_off`, `servers_on`, `deaf`.
+- For the owner: the wording of the Hard rules in `CLAUDE.md` for Codex (which binary, which variables are removed, what Bypass means) is ready in `.runs/tmp/D1/CLAUDE.md.patch` and NOT applied: hard rules change only by the owner. Its layout and env lines go with row C.
+
+- 04:16: L6 (P4b 5, 6) and L11 (D1 F) on main. Real Codex turns 10 to 12 done with part G's daemon (9 of 40 turns, 17 of 60 processes): with the owner's own config a normal thread has 124 server and app tools, a side question 0; asked for a file it writes nothing. Left to it: Codex's own web search and image tool (for the security review: is that right for a side question?). A server given with `-c` on Codex's command line makes a btw fail ("invalid transport"): Clerse never does that. Open of REAL.md: 3, 5, 6 to 9, 13.
+
+- D1 complete on main (E, F, G). P4b complete, last part in the gate as L1; what it changes for the scripts: `.runs/tmp/E2E/P4B-NEWS.md`. For the final report: a deleted branch's card that joined several edits of one file shows only one of them; unsent text in a branch is dimmed, not italic.
+
+- 05:23: this account's window renewed (week 34%). Started: D2 parts C to E (xhigh, L7, `V-D2.l7.prompt.md`), P9 (L1, `V-P9.l1`), P5b (L5, `V-P5b.l5`), P3b (L11, `V-P3b.l11`). E2E still runs its rows (L3). Next free builder: P6 daemon half once P11b is through (both in `pool.rs`), P6 UI after P5b's engine. claude2 from 06:12: its four jobs, then reviews one at a time: Codex security, F2, P4.
+
+- 05:25: all 13 real Codex checks of REAL.md done (19 of 40 turns, 22 of 60 processes), all as expected: image, restart (goes on by fork), mode change (new thread), btw, describe, branch of a btw, Stop in 0.3 s with the other chat running on and no command left, killed process (turn ends `crashed`, no command left, next message works), unknown fork refused. Script `.runs/tmp/D1/real2.py`.
+
+- 05:52: on main: P9 part 1, P3b parts 1 and 2, D2 part C (Codex asks can be allowed). In the gate: P9 parts 2 and 3 (L4). In work: D2 a re-check of a changed diff, then D and E; P9 part 4; P5b; P3b part 3 to 5.
+- Real Codex asks (28 of 40 turns, 24 of 60 processes): allow once, Stop with an open card, always and its removal, an edit outside the folder, the network, all as expected. NOT proven: an ask of a subagent (the model ran the command itself). Script `.runs/tmp/D2/asks.py <daemon> <parts>`.
+- For the owner: "Always allow" for Codex covers any command (or any edit) outside the sandbox in that project, and its button says so. The test log `.runs/tmp/D2/lines.log` held replies with the owner's Codex settings for about a minute; those lines were removed unread.
+
+- 06:06: P9 parts 2 and 3 on main; P5b's engine in the gate (L6); P5c (an agent's whole conversation: daemon, Claude, Codex) started in L4, prompt `V-P5c.l4`; P5b goes on with camera, removal of the old strip, fixtures.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear

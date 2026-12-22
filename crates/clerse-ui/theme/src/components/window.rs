@@ -142,13 +142,12 @@ pub(super) const fn fold_expand_tips(view: bool) -> (&'static str, &'static str)
     }
 }
 
-/// The close control's tooltip, by its glyph: x closes a chat (`.ccls`) or a View (`.tv-x`), the
-/// bin deletes a branch (`.bw-del`).
-pub(super) const fn close_tip(glyph: Icon, view: bool) -> &'static str {
-    match (glyph, view) {
-        (Icon::Trash2, _) => "Delete this branch (u undoes)",
-        (_, true) => "Close this View (u undoes)",
-        _ => "Close this chat (u undoes)",
+/// The close control's tooltip: x closes a chat (`.ccls`) or a View (`.tv-x`).
+pub(super) const fn close_tip(view: bool) -> &'static str {
+    if view {
+        "Close this View (u undoes)"
+    } else {
+        "Close this chat (u undoes)"
     }
 }
 
@@ -282,10 +281,14 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     /// A branch's chip in its tab: the message it forks (tooltip text, click).
     on_from: Option<(SharedString, ClickHandler)>,
+    /// What stands there once that message is gone (label, tooltip text).
+    cut_from: Option<(SharedString, SharedString)>,
     title_field: Option<NameField>,
+    /// A row of tabs in place of the folder tab.
+    tab_row: Option<TabRow>,
     scroll: Option<(f32, f32)>,
-    floating_scroll_v: Option<FloatingScrollbar>,
-    floating_scroll_h: Option<FloatingScrollbar>,
+    floating_scroll_v: Option<AnyElement>,
+    floating_scroll_h: Option<AnyElement>,
     viewer: bool,
     picked: bool,
     tile: bool,
@@ -330,7 +333,9 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_tab_down: None,
         on_title_dbl: None,
         on_from: None,
+        cut_from: None,
         title_field: None,
+        tab_row: None,
         scroll: None,
         floating_scroll_v: None,
         floating_scroll_h: None,
@@ -498,10 +503,28 @@ impl WindowFrame {
         self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
+    /// In the place of [`WindowFrame::branch_point`] when the message is gone: `label` says what
+    /// the branch was forked from, `tip` why there is nothing to go to. Needs `id`.
+    pub fn cut_from(
+        mut self,
+        label: impl Into<SharedString>,
+        tip: impl Into<SharedString>,
+    ) -> Self {
+        self.cut_from = Some((label.into(), tip.into()));
+        self
+    }
     /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
     /// starts. It ends before the tab's slope (the tab's own right padding).
     pub fn title_field(mut self, field: NameField) -> Self {
         self.title_field = Some(field);
+        self
+    }
+    /// The head is `row` instead of the folder tab and its title: a tab for each thing the window
+    /// can show. The row takes every press on the head's free part itself
+    /// ([`TabRowHit::Hold`]), so [`WindowFrame::on_head_down`] is not used. For a tile, whose
+    /// head is as high as the row.
+    pub fn tab_row(mut self, row: TabRow) -> Self {
+        self.tab_row = Some(row);
         self
     }
     /// A left press on the head (a window drag starts here): the row along the window's top,
@@ -531,9 +554,11 @@ impl WindowFrame {
         self.scroll = Some((top, height));
         self
     }
-    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge (C38).
-    pub fn floating_scroll_v(mut self, bar: FloatingScrollbar) -> Self {
-        self.floating_scroll_v = Some(bar);
+    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge
+    /// (C38): a [`FloatingScrollbar`], or an element over the whole window that puts the pills of
+    /// both edges there. It is drawn after the content.
+    pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
+        self.floating_scroll_v = Some(bar.into_any_element());
         self
     }
     /// Light the window at `strength` (0..1) after a jump to it: a View card's soft patch with
@@ -544,8 +569,8 @@ impl WindowFrame {
     }
 
     /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
-    pub fn floating_scroll_h(mut self, bar: FloatingScrollbar) -> Self {
-        self.floating_scroll_h = Some(bar);
+    pub fn floating_scroll_h(mut self, bar: impl IntoElement) -> Self {
+        self.floating_scroll_h = Some(bar.into_any_element());
         self
     }
 }
@@ -638,23 +663,15 @@ pub(super) fn window_body(selected: bool, fill: u32, k: f32) -> Div {
         .overflow_hidden()
 }
 
-impl RenderOnce for WindowFrame {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let k = f32::from(window.rem_size()) / 16.;
+impl WindowFrame {
+    /// The folder tab a window's head is: its title with what stands around it.
+    fn folder_head(&mut self, look: HeadLook, waiting: bool) -> impl IntoElement + use<> {
         let full_tab = self.tile || self.expanded;
         let card = self.viewer;
-        let look = if card {
-            HeadLook::card()
-        } else {
-            HeadLook::thread(full_tab).clay(self.clay)
-        };
-        let th = look.tab;
         // A tile's (or expanded chat's) label is the same size selected or not; a chat's or
         // branch's full tab is the big one selected or not (UX page `.play .ctab`).
         let big = !full_tab && (self.selected || !self.viewer);
-        // A chat that waits for the user lights its whole frame, not just the pill.
-        let waiting = self.waiting || self.pill == Some(Pill::Waiting);
-        let tab = folder_tab(th, self.selected)
+        let tab = folder_tab(look.tab, self.selected)
             .waiting(waiting)
             .viewer(self.viewer)
             .picked(self.picked)
@@ -696,7 +713,11 @@ impl RenderOnce for WindowFrame {
             label = label.text_color(color(CREAM));
         }
         let editing = self.title_field.is_some();
-        let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
+        let title = match (
+            self.title_field.take(),
+            self.id.is_some(),
+            &self.on_title_dbl,
+        ) {
             (Some(f), _, _) => div()
                 .ml(u(-NAME_FIELD_PAD))
                 .min_w_0()
@@ -729,7 +750,7 @@ impl RenderOnce for WindowFrame {
         } else {
             self.meta.as_ref()
         };
-        let tab = if card {
+        if card {
             // The curve takes the right end of the tab: the name stops before it.
             // Whose card it is gives way first.
             tab.pad_right(30.)
@@ -812,7 +833,48 @@ impl RenderOnce for WindowFrame {
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
                     }),
             )
+            .children(
+                self.cut_from
+                    .clone()
+                    .filter(|_| self.id.is_some())
+                    .map(|(label, tip)| {
+                        let sel = format!("win-cut-{}", self.id.clone().unwrap_or("frame".into()));
+                        mono(TYPE_TAB_META, CREAM)
+                            .font_weight(WEIGHT_SEMIBOLD)
+                            .id("win-cut")
+                            .debug_selector(move || sel.clone())
+                            .min_w_0()
+                            .h(u(18.))
+                            .line_height(u(18.))
+                            .px(u(6.))
+                            // 4 px after the title, whichever gap the tab has.
+                            .ml(u(if big { -7. } else { -3. }))
+                            .rounded(u(6.))
+                            .bg(color_a(BRANCH_CHIP_FILL_A))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .tooltip(text_tip(tip))
+                            .child(label)
+                    }),
+            )
+        }
+    }
+}
+
+impl RenderOnce for WindowFrame {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let k = f32::from(window.rem_size()) / 16.;
+        let full_tab = self.tile || self.expanded;
+        let card = self.viewer;
+        let look = if card {
+            HeadLook::card()
+        } else {
+            HeadLook::thread(full_tab).clay(self.clay)
         };
+        let th = look.tab;
+        // A chat that waits for the user lights its whole frame, not just the pill.
+        let waiting = self.waiting || self.pill == Some(Pill::Waiting);
         // No fades over the whole body: a chat's message list fades under its own top band
         // ([`list_fade`]), and View cards have none (UX page `.cwin-msgs` mask only).
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
@@ -821,17 +883,11 @@ impl RenderOnce for WindowFrame {
             .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
-            .when(self.lit > 0. && !card, |d| {
-                let mut shadows = vec![gpui::BoxShadow {
-                    color: color_a(FLASH_BODY_RING).opacity(self.lit),
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(5. * k),
-                }];
-                shadows.extend(body_shadow(k));
-                d.shadow(shadows)
-            })
-            .child(div().size_full().children(self.children));
+            .child(
+                div()
+                    .size_full()
+                    .children(std::mem::take(&mut self.children)),
+            );
         let body = if waiting {
             waiting_frame(body, "wait-body")
         } else {
@@ -884,6 +940,8 @@ impl RenderOnce for WindowFrame {
         } else {
             lead
         };
+        let fold = !self.expanded && !self.fixed && !self.loose;
+        let arrows = !self.loose && !self.tiled_view;
         let ctl = self.show_controls.then(|| {
             controls(
                 lead,
@@ -893,8 +951,8 @@ impl RenderOnce for WindowFrame {
                 &self.on_min,
                 &self.on_max,
                 HeadButtons {
-                    fold: !self.expanded && !self.fixed && !self.loose,
-                    arrows: !self.loose && !self.tiled_view,
+                    fold,
+                    arrows,
                     tips: fold_expand_tips(self.loose || self.tiled_view),
                 },
             )
@@ -922,7 +980,7 @@ impl RenderOnce for WindowFrame {
                             .debug_selector(move || sel.clone())
                             .group("win-close")
                             .cursor_pointer()
-                            .tooltip(text_tip(close_tip(*i, self.loose || self.tiled_view)))
+                            .tooltip(text_tip(close_tip(self.loose || self.tiled_view)))
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
@@ -933,18 +991,6 @@ impl RenderOnce for WindowFrame {
                 )
             }
             (c, _) => c,
-        };
-        let drags = self.id.is_some() && self.on_head_down.is_some();
-        // A press on the tab itself, when it has its own handler, does not reach the head.
-        let tab = match self.on_tab_down.clone().filter(|_| drags) {
-            Some(down) => div()
-                .debug_selector({
-                    let sel = format!("win-tab-{}", self.id.clone().unwrap_or("frame".into()));
-                    move || sel.clone()
-                })
-                .child(tab)
-                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
-            None => div().child(tab),
         };
         let has_link = self.chain.is_some() && self.id.is_some();
         let controls_keep = if !self.show_controls {
@@ -957,23 +1003,44 @@ impl RenderOnce for WindowFrame {
                 + if close.is_some() { WIN_CLOSE_SLOT } else { 0. }
                 + if has_link { WIN_CLOSE_SLOT } else { 0. }
         };
-        let head = tab_slot(
-            clickable_tab(tab, &self.id, &self.on_tab, drags),
-            controls_keep,
-            full_tab || card,
-        );
-        // The slot spans from the left edge to the controls: the whole free head is the drag zone.
-        let head = match self.on_head_down.clone().filter(|_| drags) {
-            Some(down) => head
-                .id("win-head")
-                .debug_selector({
-                    let sel = format!("win-head-{}", self.id.clone().unwrap_or("frame".into()));
-                    move || sel.clone()
-                })
-                .cursor(HitZone::Head.cursor())
-                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
-                .into_any_element(),
-            None => head.into_any_element(),
+        let head = if let Some(row) = self.tab_row.take() {
+            // A folder tab's slope may run under the buttons; a row stops where they start.
+            let shown = [fold, arrows, close.is_some(), has_link];
+            let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
+            let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
+            tab_slot(row.into_any_element(), keep.max(0.) + pill_w, true).into_any_element()
+        } else {
+            let drags = self.id.is_some() && self.on_head_down.is_some();
+            // A press on the tab itself, when it has its own handler, does not reach the head.
+            let tab = self.folder_head(look, waiting);
+            let tab = match self.on_tab_down.clone().filter(|_| drags) {
+                Some(down) => div()
+                    .debug_selector({
+                        let sel = format!("win-tab-{}", self.id.clone().unwrap_or("frame".into()));
+                        move || sel.clone()
+                    })
+                    .child(tab)
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
+                None => div().child(tab),
+            };
+            let head = tab_slot(
+                clickable_tab(tab, &self.id, &self.on_tab, drags),
+                controls_keep,
+                full_tab || card,
+            );
+            // The slot spans from the left edge to the controls: the whole free head is the drag zone.
+            match self.on_head_down.clone().filter(|_| drags) {
+                Some(down) => head
+                    .id("win-head")
+                    .debug_selector({
+                        let sel = format!("win-head-{}", self.id.clone().unwrap_or("frame".into()));
+                        move || sel.clone()
+                    })
+                    .cursor(HitZone::Head.cursor())
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
+                    .into_any_element(),
+                None => head.into_any_element(),
+            }
         };
         let scroll_v = self.floating_scroll_v.or_else(|| {
             self.scroll.map(|(t, h)| {
@@ -981,7 +1048,9 @@ impl RenderOnce for WindowFrame {
                     format!("cwsb-v-{}", self.id.clone().unwrap_or("win".into())).into(),
                 );
                 let opacity = scroll_pill_opacity(&id, (t, h), window, cx);
-                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h).opacity(opacity)
+                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h)
+                    .opacity(opacity)
+                    .into_any_element()
             })
         });
         let content = div()
@@ -989,7 +1058,7 @@ impl RenderOnce for WindowFrame {
             .size_full()
             .flex()
             .flex_col()
-            .children(flash_layers(self.lit, card))
+            .children(flash_layers(self.lit, card, th))
             // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
             // the body's top border runs along the tab's foot, and its shadow darkens the tab's
             // lower part (painted by the tab itself, `shapes::paint_tab_shade`: gpui orders a
@@ -1011,9 +1080,13 @@ impl RenderOnce for WindowFrame {
     }
 }
 
+/// How wide the ring around a lit branch's body is.
+const BODY_RING: f32 = 5.;
+
 /// What lies behind a lit window, at `strength`: a card's patch padded 9 px all round (the fill
-/// and its ring are one colour); a branch's fill over its box and a 6 px ring outside it.
-fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
+/// and its ring are one colour); a branch's fill over its box, a 6 px ring outside it and a 5 px
+/// one around its body, which begins `tab` below its top.
+fn flash_layers(strength: f32, card: bool, tab: f32) -> Vec<Div> {
     if strength <= 0. {
         return vec![];
     }
@@ -1032,18 +1105,15 @@ fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
                 .bg(color_a(FLASH_CARD).opacity(strength)),
         ];
     }
-    let mut ring = around(6.).rounded(u(6. + 6.));
-    ring.style().border_widths = gpui::EdgesRefinement {
-        top: Some(u(6.).into()),
-        right: Some(u(6.).into()),
-        bottom: Some(u(6.).into()),
-        left: Some(u(6.).into()),
-    };
     vec![
-        ring.border_color(color_a(FLASH_RING).opacity(strength)),
+        ring(0., 6., 6.).border_color(color_a(FLASH_RING).opacity(strength)),
         around(0.)
             .rounded(u(6.))
             .bg(color_a(FLASH_FILL).opacity(strength)),
+        ring(0., BODY_RING, WINDOW_RADIUS)
+            .top(u(tab - BODY_RING))
+            .rounded_tl(u(0.))
+            .border_color(color_a(FLASH_BODY_RING).opacity(strength)),
     ]
 }
 
@@ -1055,12 +1125,28 @@ mod tests {
     fn head_buttons_carry_the_pages_titles() {
         assert_eq!(fold_expand_tips(false), ("Fold", "Expand"));
         assert_eq!(fold_expand_tips(true).0, "Minimise to its tab");
-        assert_eq!(close_tip(Icon::X, false), "Close this chat (u undoes)");
-        assert_eq!(close_tip(Icon::X, true), "Close this View (u undoes)");
+        assert_eq!(close_tip(false), "Close this chat (u undoes)");
+        assert_eq!(close_tip(true), "Close this View (u undoes)");
+    }
+
+    /// Artifact `bFlashW`: the body's ring stands 5 px outside it on every side, square at the
+    /// corner under the tab. (As a shadow without blur it was never drawn.)
+    #[test]
+    fn a_lit_branch_has_a_ring_around_its_body() {
+        use gpui::{AbsoluteLength, Styled};
+        let mut layers = flash_layers(1., false, 42.);
+        assert_eq!(layers.len(), 3);
+        let s = layers[2].style().clone();
         assert_eq!(
-            close_tip(Icon::Trash2, false),
-            "Delete this branch (u undoes)"
+            (s.inset.top, s.inset.left),
+            (Some(u(37.).into()), Some(u(-5.).into()))
         );
+        assert_eq!(s.border_widths.bottom, Some(AbsoluteLength::Rems(u(5.))));
+        assert_eq!(s.corner_radii.top_left, Some(u(0.).into()));
+        assert_eq!(s.corner_radii.top_right, Some(u(17.).into()));
+        assert_eq!(s.border_color, Some(color_a(FLASH_BODY_RING)));
+        assert_eq!(flash_layers(1., true, 42.).len(), 1, "a card's one patch");
+        assert!(flash_layers(0., false, 42.).is_empty());
     }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,

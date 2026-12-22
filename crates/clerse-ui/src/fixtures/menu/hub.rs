@@ -54,11 +54,13 @@
 //!
 //! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
 //! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
+//! - `hub-waiting-files`: the first one Codex's, an edit of three files that covers more.
 //! - `hub-waiting-keys`: `?`, the keys sheet over it.
 //! - `hub-waiting-empty`: nothing waiting.
 //!
 //! Settings (H7a-H7d):
 //!
+//! - `hub-list-agents`: the list with the marks of more than one agent (P10).
 //! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
 //!   SHOT_W=900 it is the narrow sheet.
 //! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
@@ -69,15 +71,17 @@
 //! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
 //! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
 //! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
+//! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
+//!   focused, and one of a CLI this app does not know, without a report.
 //! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
 //! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use clerse_protocol::{
-    AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat, CostDay,
-    CostModel, CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus,
-    PermissionRequest, Project, Role, UsageWindow,
+    Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
+    CostDay, CostModel, CostReport, CostTokens, Driver, INBOX, ItemState, Node, NodeContent,
+    NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -93,7 +97,23 @@ pub fn load(name: &str) -> Option<MenuScene> {
         l.allow_rules.clear();
     }
     if name == "hub-settings-usage-empty" {
-        l.claude_usage = None;
+        l.usage.clear();
+    }
+    if name == "hub-settings-usage-accounts" {
+        l.accounts.push(crate::fixtures::account(2, "Claude 2"));
+        l.accounts.push(Account {
+            driver: Driver::Unknown,
+            ..crate::fixtures::account(3, "Another CLI")
+        });
+        // menu.js `USAGE`'s second row.
+        l.usage.push(AccountUsage {
+            account_id: 2,
+            windows: vec![
+                usage_window("five_hour", "Current session", 0.72, 2 * HOUR + 20 * MIN),
+                usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
+            ],
+            received_at: NOW - 6 * MIN,
+        });
     }
     if name == "hub-settings-cost-empty" {
         l.cost_report = None;
@@ -141,6 +161,10 @@ pub fn load(name: &str) -> Option<MenuScene> {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "l", "enter"]);
         }
+        "hub-settings-usage-accounts" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "l", "j"]);
+        }
         "hub-settings-cost" | "hub-settings-cost-empty" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "j"]);
@@ -162,6 +186,16 @@ fn list(name: &str) -> Option<MenuScene> {
     };
     match name {
         "hub-list" | "hub-list-empty" | "hub-list-refused" => {}
+        // P10: the cursor row's workspace and the next one used a second agent; the third's main
+        // agent is not Claude.
+        "hub-list-agents" => {
+            l.agents = [
+                (1, vec![Driver::Claude, Driver::Unknown]),
+                (2, vec![Driver::Claude, Driver::Unknown]),
+                (3, vec![Driver::Unknown]),
+            ]
+            .into();
+        }
         "hub-list-collection" => {
             live::click(&mut st, &l, Click::Collection(1));
             live::click(&mut st, &l, Click::List);
@@ -398,11 +432,15 @@ fn list_data() -> Live {
             request_id: format!("r{i}"),
             project_id: 1,
             node_id: 1,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
             deadline_ms: LIST_NOW + 30_000 + i * 15_000,
             tool_use_id: None,
@@ -543,11 +581,15 @@ fn data() -> Live {
             request_id: format!("r{i}"),
             project_id: i,
             node_id: i,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: Some(NOW),
             deadline_ms: NOW + 60_000,
             tool_use_id: None,
@@ -576,30 +618,29 @@ fn data() -> Live {
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
     // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
-    let windows = vec![
-        UsageWindow {
-            id: "five_hour".into(),
-            label: "Current session".into(),
-            group: None,
-            used: 0.34,
-            resets_at: Some(NOW + 3 * HOUR + 12 * MIN),
-        },
-        UsageWindow {
-            id: "seven_day".into(),
-            label: "This week".into(),
-            group: None,
-            used: 0.21,
-            // 2025-12-08 09:00:00 UTC (Mon 9:00).
-            resets_at: Some(1_765_184_400_000),
-        },
-    ];
-    l.claude_usage = Some(AccountUsage {
+    l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    l.usage = vec![AccountUsage {
         account_id: 1,
-        windows,
+        windows: vec![
+            usage_window("five_hour", "Current session", 0.34, 3 * HOUR + 12 * MIN),
+            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
+        ],
         received_at: NOW - 2 * MIN,
-    });
+    }];
     l.cost_report = Some(cost_fixture(&l));
     l
+}
+
+/// A plan limit used to `used`, resetting `left` ms after [`NOW`].
+fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
+    UsageWindow {
+        id: id.into(),
+        label: label.into(),
+        group: None,
+        used,
+        resets_at: Some(NOW + left),
+    }
 }
 
 /// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series
@@ -852,11 +893,15 @@ fn waiting_data() -> Live {
             request_id: format!("w{i}"),
             project_id,
             node_id,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: tool.into(),
             kind: crate::fixtures::kind_of(tool),
             input,
             description: (!why.is_empty()).then(|| why.into()),
             decision_reason: None,
+            files: vec![],
+            details: vec![],
             requested_at: Some(NOW - (of - left) * 1000),
             deadline_ms: NOW + left * 1000,
             tool_use_id: None,
@@ -871,10 +916,17 @@ fn waiting(name: &str) -> Option<MenuScene> {
     if name == "hub-waiting-empty" {
         l.pending.clear();
     }
+    if name == "hub-waiting-files" {
+        let first = &mut l.pending[0];
+        *first = PermissionRequest {
+            project_id: first.project_id,
+            ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
+        };
+    }
     let mut st = MenuState::default();
     live::click(&mut st, &l, Click::Waiting);
     let keys: &[&str] = match name {
-        "hub-waiting" | "hub-waiting-empty" => &[],
+        "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
         "hub-waiting-keys" => &["?"],
         _ => return None,

@@ -56,8 +56,6 @@ pub const BRANCH_MIN_H: f64 = 440.;
 /// A Views window's least size (`T_COL_MIN`, `T_TILE_MIN`).
 pub const VIEWS_MIN_W: f64 = 340.;
 pub const VIEWS_MIN_H: f64 = 200.;
-/// A held tile starts moving after the pointer travelled this far (screen px).
-pub const TILE_DRAG_SLOP: f32 = 6.;
 /// A section alone with its chat is at least this tall inside (`tMin`).
 const INNER_MIN_H: f64 = 250.;
 /// Default width for a Views window beside a chat, and the chat's part when the section is first
@@ -338,9 +336,18 @@ fn come_back(s: &mut SectionLayout, t: SectionTile, had: &mut bool) -> bool {
         s.w = was.w;
         *had = true;
     }
+    if s.tree.is_none() && m.beside.is_empty() {
+        // It stood alone beside the chat's column.
+        s.tree = Some(TileTree::Leaf(t));
+        return true;
+    }
     let in_col = (m.beside.first()).is_some_and(|k| s.col.leaves().contains(&k));
-    // A Views window that stood there may be away.
-    let here = leaves(s);
+    // A Views window that stood there may be away, or on the other side.
+    let here: Vec<SectionTile> = if in_col {
+        s.col.leaves().into_iter().copied().collect()
+    } else {
+        (s.tree.iter()).flat_map(|n| n.leaves()).copied().collect()
+    };
     m.beside.retain(|k| !is_views(k) || here.contains(k));
     if in_col {
         recall(&mut s.col, &m)
@@ -387,6 +394,9 @@ fn sound(s: &mut SectionLayout) {
         s.col = TileTree::Leaf(SectionTile::Chat);
         s.tree = None;
     }
+    // What shows has no place to come back to.
+    let here = leaves(s);
+    s.away.retain(|a| !here.contains(&a.tile));
 }
 
 /// Fit layout `s` to what is open now.
@@ -761,24 +771,6 @@ pub fn drag_edges(start: &SectionLayout, open: &Open, (dx, dy): (f64, f64)) -> S
     s
 }
 
-/// What a held tile shows while it is dragged (`UiState::section_drop`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct SectionDrop {
-    /// The section's chat.
-    pub root: NodeId,
-    pub held: Held,
-    /// The see-through box where it would land; `None`: a drop here changes nothing.
-    pub mark: Option<Rect>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Held {
-    /// A branch tile, by its window, drawn this far (canvas px) from its place.
-    Tile(WinId, (f32, f32)),
-    /// A Views window by its tab: it dims where it is, and a blob follows the pointer.
-    Views(ViewsWindowId),
-}
-
 // ---------------------------------------------------------------- the canvas's sections
 
 /// A chat's section as drawn: what gestures start from.
@@ -816,12 +808,13 @@ impl Drawn {
     }
 }
 
-/// The box of section `now` when its tiles are not the ones it had in `was` (a tile came or
-/// went: UX page `refit`), so the camera can fit it; `None` when they are the same, or its chat
-/// was not drawn before.
+/// The box of section `now` when a tile came or went in it and that changed its width (UX page
+/// `refit`, `camSoon`), so the camera can fit it; `None` when it is as wide as it was in `was`, or
+/// its chat was not drawn before.
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
-    (!before.same_tiles(now)).then(|| now.frame())
+    let wider = before.layout.w != now.layout.w;
+    (wider && !before.same_tiles(now)).then(|| now.frame())
 }
 
 /// The box of the selected chat's section `now` when the chats on the canvas changed (one was

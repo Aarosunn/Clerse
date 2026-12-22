@@ -65,6 +65,10 @@ impl Model {
         if self.system_tz {
             self.tz = crate::hub::live::when::Tz::system();
         }
+        // Turns ran on the canvas since; the other projects' nodes come with their answers.
+        if let Some(p) = self.project {
+            self.read_agents(p);
+        }
         vec![
             Call::ProjectList {},
             Call::CollectionList {},
@@ -86,22 +90,41 @@ impl Model {
         ]
     }
 
+    /// Read which agents `project`'s replies came from, for its row in the menu.
+    pub(super) fn read_agents(&mut self, project: ProjectId) {
+        let nodes = if self.project == Some(project) {
+            &self.nodes[..]
+        } else {
+            self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice)
+        };
+        let agents = menu_live::agents_of(nodes, &self.accounts);
+        self.menu_agents.insert(project, agents);
+    }
+
+    /// The accounts are `accounts` now: every project's agents are read again.
+    pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
+        self.accounts = accounts;
+        let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
+            .chain(self.project)
+            .collect();
+        for p in known {
+            self.read_agents(p);
+        }
+    }
+
     /// What the menu shows, as `hub::live` takes it.
     // ponytail: copies every loaded node per call (one per menu key, one per menu frame while it
     // shows): O(all nodes) each time, fine for thousands of nodes. Ceiling: workspaces with tens
     // of thousands of nodes. Upgrade: make `hub::live::Live` borrow (`Live<'a>` over slices).
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
         let mut nodes = self.menu_nodes.clone();
-        let mut fork_heads = self.menu_forks.clone();
         if let Some(p) = self.project {
             nodes.insert(p, self.nodes.clone());
-            fork_heads.insert(p, self.window_heads());
         }
         menu_live::Live {
             projects: self.projects.clone(),
             collections: self.collections.clone(),
             nodes,
-            fork_heads,
             pending: self.permissions.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
@@ -116,7 +139,9 @@ impl Model {
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
             on_timeout: self.on_timeout.clone(),
-            claude_usage: self.claude_usage.clone(),
+            accounts: self.accounts.clone(),
+            usage: self.usage.clone(),
+            agents: self.menu_agents.clone(),
             cost_report: self.cost_report.clone(),
         }
     }
@@ -344,7 +369,14 @@ impl Model {
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
             "?" => self.help = true,
-            _ => {}
+            // The selected reply left a question: the number of an answer.
+            _ => {
+                if let Some(node) = self.selected
+                    && let Ok(n @ 1..=9) = key.parse::<usize>()
+                {
+                    return self.answer_question(node, n - 1);
+                }
+            }
         }
         vec![]
     }
@@ -360,6 +392,7 @@ impl Model {
             self.status = "no chat selected".into();
             return vec![];
         };
+        let node_id = self.line_of(node_id).map_or(node_id, |l| l.tip);
         self.status = "cancelling turn…".into();
         vec![Call::TurnCancel {
             node_id: Some(node_id),
@@ -447,6 +480,9 @@ impl Model {
             "d" => Decision::Defer,
             _ => return vec![],
         };
+        if !req.allow.takes(decision) {
+            return vec![];
+        }
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
         self.status = format!("{} → {:?}…", req.tool_name, decision);
@@ -531,7 +567,7 @@ impl Model {
         }]
     }
 
-    /// Deny a permission request with a written message to Claude (M36, P18).
+    /// Deny a permission request with a written message to the agent (M36, P18).
     pub fn deny_with_reply(&mut self, request_id: &str, text: &str) -> Vec<Call> {
         let trimmed = text.trim();
         if trimmed.is_empty() {

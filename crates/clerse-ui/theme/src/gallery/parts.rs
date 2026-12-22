@@ -51,17 +51,63 @@ fn section_demo(r: R) -> Div {
 /// Three Views windows that share a place: the second shows, the third holds cards of the
 /// selected window.
 fn views_stack_demo() -> impl IntoElement {
-    let tab = |id, label: &'static str, shown, own| ViewsTab {
+    let tab = |id, label: &'static str, shown, own| RowTab {
         id,
         label: label.into(),
         shown,
         own,
+        mark: None,
+        tip: None,
     };
-    views_window(2, "", (400., 110.), ViewsTone::Rest, |_, _, _| {}).tabs(vec![
+    views_window(2, "", (400., 110.), TabTone::Rest, |_, _, _| {}).tabs(vec![
         tab(1, "Views \u{b7} 2", false, false),
         tab(2, "Refs \u{b7} 3", true, false),
         tab(3, "Views 3 \u{b7} 1", false, true),
     ])
+}
+
+/// An agents window: a row of tabs as the head of a window, one for each state an agent can be in.
+/// `few`: one agent, whose tab stands alone in the row.
+fn tab_row_demo(few: bool) -> impl IntoElement {
+    let tab = |id, label: &'static str, mark, shown| RowTab {
+        id,
+        label: label.into(),
+        shown,
+        own: false,
+        mark: Some(mark),
+        tip: Some(format!("{label}: its state").into()),
+    };
+    let tabs = if few {
+        vec![tab(1, "Reviewer", SideMark::Running, true)]
+    } else {
+        vec![
+            tab(1, "Reviewer", SideMark::Running, false),
+            tab(2, "Tester", SideMark::Stuck, false),
+            tab(3, "Explorer", SideMark::Done, true),
+            tab(4, "Planner", SideMark::Asks, false),
+            tab(5, "Writer", SideMark::Stopped, false),
+        ]
+    };
+    let tone = if few {
+        TabTone::Selected
+    } else {
+        TabTone::Rest
+    };
+    window_frame(few, "")
+        .id(if few {
+            "gallery-agent"
+        } else {
+            "gallery-agents"
+        })
+        .tile(true)
+        .tab_row(tab_row(
+            "agent-tab",
+            tone,
+            tabs,
+            "Close this tab",
+            |_, _, _| {},
+        ))
+        .child(div())
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).
@@ -318,39 +364,27 @@ fn suggest_message_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
 }
 
-/// Attempts pills: first of two (prev disabled), the middle of three that ran tools, the last.
+/// Counters: the chat's own line of two (prev disabled), the middle of three, the last, whose
+/// number drags. And the message of a branch that is not sent yet.
 fn attempts_demo() -> Div {
-    let pill = |id: &str, index, count, ran_tools| {
-        div().flex().justify_end().child(attempts_pill(
-            s(id),
-            Attempts {
-                index,
-                count,
-                ran_tools,
-                branch: false,
-            },
-            std::rc::Rc::new(|_, _, _| {}),
-            None,
-        ))
+    let pill = |id: &str, index, count, grab: Option<CountGrab>| {
+        let a = Attempts {
+            index,
+            count,
+            names: ["Table", "Env"].map(Into::into).to_vec(),
+        };
+        let on = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
+        (div().flex().justify_end()).child(attempts_pill(s(id), &a, on, grab))
     };
+    let unsent = bubble_fit(text(14., UNSENT_TEXT).child("Another way"), 14., None);
     div()
         .flex()
         .flex_col()
         .gap(u(10.))
-        .child(pill("att-a", 0, 2, false))
-        .child(pill("att-b", 1, 3, true))
-        .child(pill("att-c", 2, 3, false))
-        .child(div().flex().justify_end().child(attempts_pill(
-            s("att-d"),
-            Attempts {
-                index: 2,
-                count: 3,
-                ran_tools: false,
-                branch: true,
-            },
-            std::rc::Rc::new(|_, _, _| {}),
-            Some(std::rc::Rc::new(|_, _, _| {})),
-        )))
+        .child(pill("att-a", 0, 2, None))
+        .child(pill("att-b", 1, 3, None))
+        .child(pill("att-c", 2, 3, Some(std::rc::Rc::new(|_, _, _| {}))))
+        .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
@@ -511,12 +545,6 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
-        .child(at((960., 640., 400., 16.)).child(caption(
-            "pulled out: a version, a reply for a note, and dimmed over its own window",
-        )))
-        .child(at((960., 666., 190., 124.)).child(drag_ghost("Try a table keyed by tool instead", false, false)))
-        .child(at((1160., 666., 190., 124.)).child(drag_ghost("Bash 30 s, Edit 120 s, the rest the default.", true, false)))
-        .child(at((1360., 666., 190., 124.)).child(drag_ghost("Try a table keyed by tool instead", false, true)))
         .child(at((40., 290., 340., 16.)).child(caption(
             "under your message: retry / edit / copy, and the edit form",
         )))
@@ -590,12 +618,15 @@ pub(super) fn parts_page() -> impl IntoElement {
             1,
             "Views \u{b7} 2",
             (160., 130.),
-            ViewsTone::Selected,
+            TabTone::Selected,
             |_, _, _| {},
         )))
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
+        .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
+        .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))

@@ -3,6 +3,7 @@
 Drives `clerse-daemon` over its Unix socket (docs/spec/PROTOCOL.md). The harness starts the daemon on a
 private socket and data dir with CLERSE_CLAUDE_BIN = the run's capped wrapper (lib/realrun.py), refuses to
 go on if a `global/claude_bin` setting would run claude without that wrapper, and never lets a script set it.
+Account 1 gets the login the script was started with (realrun.own_login).
 Import with the lib dir on sys.path.
 """
 
@@ -17,6 +18,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+from realrun import own_login
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TURN_TIMEOUT_SECS = 120.0
@@ -273,6 +276,7 @@ class DaemonHarness:
             self.sock_path.unlink()
         env = os.environ.copy()
         env["CLERSE_CLAUDE_BIN"] = str(self.claude_bin)
+        env["CLERSE_CODEX_BIN"] = "none"  # or the daemon gives the one on this computer an account
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
         env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
@@ -297,6 +301,8 @@ class DaemonHarness:
                     if bin_set is not None:
                         raise RuntimeError(
                             f"global/claude_bin is {bin_set!r}: it would run claude without the run's cap")
+                    if login := own_login():
+                        self.client.call("account.update", login)
                     self.client.call("settings.set", {"scope": "global", "key": "model", "value": self.model})
                     return self.client
                 except OSError:

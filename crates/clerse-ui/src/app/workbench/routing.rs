@@ -24,6 +24,7 @@ impl Workbench {
             return true;
         };
         l.sync_guard();
+        let shown = l.model.selected;
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in
         // Waiting would answer one request after another, a held `d` archive row after row:
@@ -32,7 +33,20 @@ impl Workbench {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
             // Stop answers no card: the guard against a stray decision key does not hold it back.
-            l.model.mode == Mode::Modal && key != "ctrl-c" && (held || l.guard.blocks(l.now_ms()))
+            // A held number would answer all the questions a reply left with the same one.
+            let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
+            // Enter answers a question, but on any other card it goes to the text box: dropped,
+            // the text typed after it would land on the card.
+            let to_text = key == "enter"
+                && !held
+                && l.model
+                    .front()
+                    .is_some_and(|r| !crate::state::is_question(r));
+            held && digit
+                || l.model.mode == Mode::Modal
+                    && key != "ctrl-c"
+                    && !to_text
+                    && (held || l.guard.blocks(l.now_ms()))
         };
         if blocked {
             return false;
@@ -56,6 +70,13 @@ impl Workbench {
             return true;
         }
         self.model_step(key, window, cx);
+        // The key only brought the card on screen: the pause starts when it is seen.
+        if let Some(l) = self.live_mut()
+            && l.model.mode == Mode::Modal
+            && l.model.selected != shown
+        {
+            l.restart_guard();
+        }
         true
     }
 
@@ -67,10 +88,19 @@ impl Workbench {
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
         }
+        let options = (self.live_ref())
+            .filter(|_| key == "b" || key.parse::<u8>().is_ok())
+            .and_then(|l| Some(l.line_in(*l.win_of_node.get(&l.model.selected?)?)))
+            .map(|w| self.controls.options(w));
         let Some(l) = self.live_mut() else {
             return;
         };
         let menu = l.model.view == View::Menu;
+        // A number may answer the question the selected reply left, and `b` makes a branch: both
+        // go out with the model and effort picked in the window.
+        if let Some(o) = options {
+            l.model.turn_options = o;
+        }
         let calls = l.model.key(key);
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
@@ -394,7 +424,11 @@ impl Workbench {
         if self.g3_key(&key, window, cx) {
             return cx.stop_propagation();
         }
-        self.model_key(&key, e.is_held, window, cx);
+        if !self.model_key(&key, e.is_held, window, cx)
+            && let Some(l) = self.live_mut()
+        {
+            l.restart_guard();
+        }
     }
 
     /// The selected window is playing out a held change (`ThreadWindow::in_hold`).
