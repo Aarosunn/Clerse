@@ -91,7 +91,7 @@ M28	Running tool rows show a spinner and ticking seconds.
 M29	Reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file.
 M30	A command has its own $ row; a failed one opens nothing by itself.
 M31	Minimise tools (global, remembered): finished tools become a wrench after the previous sentence with summed time and a check or cross; 220/240 ms.
-M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; edit groups open their diffs instead.
+M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; a group of edits lists its files, and a file's row opens its diff.
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
 M34	Card counts down "times out in Ns", red at 10 s or less.
 M35	Card shows the first 9 lines of the diff, then "... N more lines".
@@ -138,7 +138,7 @@ V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the
 V4	Views window + menu: Note, Image, File.
 V5	Minimise the Views window (undoable, persisted).
 V6	Views window and card names rename by double-click.
-V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens an empty Views window, or flashes the existing one; Chat makes a new section.
+V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens a new, empty Views window each time; Chat makes a new section.
 V8	Dragging a card by its header (5 px+) inside the window shows a landing box and reorders the tree.
 V9	Dropping a card outside the section makes it loose (unlinked, min 420x300); undo "pull View out".
 V10	A loose card dropped on the Views window tiles again (undo "tile View"); elsewhere it just moves.

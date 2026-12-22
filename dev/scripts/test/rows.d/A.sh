@@ -95,7 +95,7 @@ a_session() {
   local g=$1 main_out=$live_out kv id
   pointer_live=
   unset POINTER POINTER_PID
-  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid=
+  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid= live_frames_pid=
   live_init "$main_out/sess-$g" || exit 1
   A_RESULTS_DIR=$main_out/a-results
   mkdir -p "$A_RESULTS_DIR"
@@ -354,9 +354,30 @@ a_V23() { # the command row opens its output card: the $ command line and the ou
   a_ocr_want 15 560x700+929+100 'hi from the live' || return 1
   a_ocr_has 560x700+929+100 'cat hello' || { fail "the card does not show its command line: $OCR_TEXT"; return 1; }
 }
-a_V21() { # the Edited row opens the diffs: path header, hunk count, new-file badge
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 ||
-    { fail "the Edited row made: $(view_kinds)"; return 1; }
+# a_open_diffs: the "Edited 3 files" row lists its files in the panel, one row each (hello.txt's two edits are one), and
+# opens nothing by itself; a click on each file's row opens that file's diff. Esc closes the panel.
+a_open_diffs() {
+  local row i file before
+  before=$(view_kinds)
+  row=$(ui_names '/tools-[0-9]+-[0-9]+$' | sed -n 2p)
+  reads "$row" 'Edited 3 files' || { fail "the second group of the reply is not \"Edited 3 files\": $ui_read"; return 1; }
+  click_on "$row" && wait_for tools-panel || { fail "the Edited row opened no list of its files"; return 1; }
+  wait_rest tools-panel/tools-row-2 && ! ui_box tools-panel/tools-row-3 >/dev/null ||
+    { fail "the panel does not list three files: $(ui_names tools-row)"; return 1; }
+  views_are "$before" || { fail "the Edited row opened a View by itself: $(view_kinds)"; return 1; }
+  for file in README hello notes; do # in any order: each row's own name says which diff it must open
+    row=
+    for i in 0 1 2; do reads "tools-panel/tools-row-$i" "$file" 2>/dev/null && row=tools-panel/tools-row-$i; done
+    [ -n "$row" ] || { fail "no row for $file in the panel"; return 1; }
+    click_on "$row" && until_ok 8 a_has_diff "$file" || { fail "the row of $file made: $(view_kinds)"; return 1; }
+  done
+  keys -k Escape -s 300
+  wait_gone tools-panel || { fail "Esc did not close the panel"; return 1; }
+  views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' || { fail "the file rows made: $(view_kinds)"; return 1; }
+}
+a_has_diff() { jq -e --arg f "diff:$1" 'any(.[]; startswith($f))' >/dev/null <<<"$(view_kinds)"; }
+a_V21() { # the Edited row's files open their diffs: path header, hunk count, new-file badge
+  a_open_diffs || return 1
   a_ocr_want 15 560x700+929+100 'hunk 1 of 1' || return 1
   a_ocr_has 560x700+929+100 'new file' || { fail "no new-file badge on notes.md's diff: $OCR_TEXT"; return 1; }
 }
@@ -591,7 +612,7 @@ a_define views2 "V17 V6 V27 V28 V4 V24" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_views2() {
   a_boot_tools || return 1
   gesture_until views_are '["output:cat hello.txt"]' -- a_pcs 303 365 1.5 || return 1
-  gesture_until views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' -- a_pcs 303 332 1.5 || return 1
+  a_open_diffs || return 1
   a_settle 20
 }
 views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
