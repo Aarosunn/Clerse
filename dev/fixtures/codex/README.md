@@ -1,0 +1,42 @@
+# dev/fixtures/codex
+
+Real `codex app-server` sessions (0.179.0-alpha.5.1, 2026-12-21, model gpt-6-luna), sanitized. Never
+hand-edited: re-record instead. `clerse-fake-codex` replays them; the driver's tests read them
+(`crates/clerse-daemon/src/drivers/codex/tests.rs`, `crates/clerse-daemon/tests/daemon/codex.rs`).
+
+One JSON object per line: `dir` (`send` = the client's line, `recv` = Codex's) and `msg`, the message
+itself. Codex leaves out `"jsonrpc"`.
+
+| File | Shows |
+|---|---|
+| `models-limits.jsonl` | `model/list` (9 models), `account/rateLimits/read` |
+| `approvals-edit.jsonl` | six turns on one thread: text; a command inside the sandbox; an ask allowed; an ask declined; a file edit (no ask); a refused plan request |
+| `subagent-question.jsonl` | a subagent, whose thread's messages arrive unasked; a question as an `agentMessage` with `questions`; plan mode (plain text); a resume; a fork refused for lack of `excludeTurns` |
+| `fork.jsonl` | an ephemeral read-only fork at an older turn |
+| `interrupt-steer.jsonl` | an interrupt during `sleep 41`, whose terminal lives on until `backgroundTerminals/clean`; its `item/completed` comes after the next `turn/start`; then a steer |
+| `resume-badmodel.jsonl` | a resume in a new process; a model that does not exist |
+
+Not recorded: thinking, live command output, a plan list, `requestUserInput`, asks for files,
+permissions, MCP servers and subagents, `backgroundTerminals/terminate`. The driver follows the schema
+there.
+
+## Sanitizer
+
+`dev/scripts/tools/codex-fixtures.py <raw-dir>` writes the files; `--check` checks what is committed
+(both fail on an email, a home folder, a real id, a token, this machine's or user's name). The recorder
+replaced ids by numbered ones (the same id is the same number in every file), and the home folder by
+`/home/user`. The script then drops:
+- messages the driver never reads and that tell about the account or its config: `account/updated`,
+  `config/read`, `mcpServer/startupStatus/updated`, `remoteControl/status/changed`, `skills/changed`,
+  `thread/readState/changed`, `turn/moderationMetadata`;
+- the account's fields in kept messages (plan, credits, resets, experiments, access programmes), git and
+  content hashes, and Codex's own plan-mode prompt. The usage
+  windows stay: they were at 0 %.
+
+## `schema/`
+
+The JSON Schema of the messages the driver uses, as exported by that version. After a Codex update,
+export again and compare; then widen `TESTED` in `drivers/codex/command.rs`:
+
+    codex app-server generate-json-schema --out DIR --experimental
+    for f in dev/fixtures/codex/schema/*.json; do diff -q "$f" "$(find DIR -name "$(basename "$f")")"; done
