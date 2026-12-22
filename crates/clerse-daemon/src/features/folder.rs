@@ -6,7 +6,8 @@
 
 mod files;
 
-use std::collections::BTreeMap;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,10 +23,16 @@ use crate::data::store::now_ms;
 use crate::errors::{internal, not_found};
 use crate::features::accounts;
 pub(crate) use files::Known;
-use files::Prints;
+use files::{Look, Prints};
 
 const SETTING_KEY: &str = "folder_claude";
 const SCOPE: &str = "project:";
+/// A file that changed twice in this time (ms), and was asked about each time, is one that is written
+/// all the time.
+const OFTEN: i64 = 24 * 60 * 60 * 1000;
+/// Why a card is shown again, behind a file's name. What such a yes counts for has to stand there.
+const AGAIN: &str = "changed again. A yes counts for its later changes too";
+const LATE: &str = "changed while this card was up. A yes counts for its later changes too";
 
 /// The user's answer, as it is stored.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -38,6 +45,34 @@ struct Answer {
     /// Unix ms.
     #[serde(default)]
     at: i64,
+    /// Files that the settings name, which this yes was asked about because they had changed.
+    #[serde(default)]
+    changed: BTreeSet<String>,
+    /// Such files that may change without a question: a card said so.
+    #[serde(default)]
+    free: BTreeSet<String>,
+}
+
+/// What [`FolderSettings::seen`] says of a card. A client only gives it back.
+#[derive(Serialize, Deserialize, Default)]
+struct Card {
+    /// [`Look::shown`].
+    shown: String,
+    /// [`Look::named_prints`].
+    named: Prints,
+    /// Files that a yes to it lets change ([`Answer::free`]).
+    free: BTreeSet<String>,
+}
+
+impl Card {
+    /// The files it names that are not as they were, without its saying so.
+    fn late(&self, now: &Look) -> BTreeSet<String> {
+        let now = now.named_prints();
+        let all = self.named.keys().chain(now.keys());
+        all.filter(|n| self.named.get(*n) != now.get(*n) && !self.free.contains(*n))
+            .cloned()
+            .collect()
+    }
 }
 
 /// Whether a start may use the folder's own settings.
@@ -46,9 +81,13 @@ enum Stands {
     /// They count, or there are none.
     Use,
     LeaveOut,
-    /// The user has not said it of the files as they are now. What is different since a yes, a line
-    /// for each file.
-    Ask(Vec<String>),
+    /// The user has not said it of the files as they are now. What is different since a yes, by file.
+    Ask(BTreeMap<String, &'static str>),
+}
+
+fn lines(changed: &BTreeMap<String, &'static str>) -> Vec<String> {
+    let line = |(name, how): (&String, &&str)| format!("{name} {how}");
+    changed.iter().map(line).collect()
 }
 
 /// True when `settings.set` must refuse `key`: an answer goes through `folder.answer`.
@@ -58,23 +97,53 @@ pub(crate) fn is_protected_setting(key: &str) -> bool {
 
 /// `folder.get`.
 pub fn get(app: &App, id: ProjectId) -> Result<FolderSettings, RpcError> {
+    card(app, id, None)
+}
+
+/// `before`: the card that has just got a yes which came too late for a file it names.
+fn card(app: &App, id: ProjectId, before: Option<Card>) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
     let look = files::look(Path::new(&project.path));
     let answer = stored(app, id)?;
-    let (claude, changed) = match stands(answer.as_ref(), || look.prints.clone()) {
+    let (claude, mut changed) = match stands(answer.as_ref(), || &look) {
         Stands::Ask(changed) => (None, changed),
-        Stands::Use | Stands::LeaveOut => (answer.map(|a| a.claude), vec![]),
+        _ => (answer.as_ref().map(|a| a.claude), BTreeMap::new()),
+    };
+    let mut free = BTreeSet::new();
+    if let Some(answer) = &answer {
+        free.extend(answer.free.iter().filter(|n| look.names(n)).cloned());
+        let is_again = |n: &&String| changed.contains_key(*n) && look.names(n);
+        if now_ms() - answer.at < OFTEN {
+            let again: Vec<_> = answer.changed.iter().filter(is_again).cloned().collect();
+            free.extend(again.iter().cloned());
+            changed.extend(again.into_iter().map(|name| (name, AGAIN)));
+        }
+    }
+    if let Some(before) = before.filter(|_| claude.is_none()) {
+        for name in before.late(&look).into_iter().chain(before.free) {
+            if free.insert(name.clone()) {
+                changed.insert(name, LATE);
+            }
+        }
+    }
+    let seen = Card {
+        shown: look.shown(),
+        named: look.named_prints(),
+        free,
     };
     Ok(FolderSettings {
         project_id: id,
         claude,
-        changed,
+        changed: lines(&changed),
+        seen: json!(seen).to_string(),
         ..shown(look)
     })
 }
 
 /// `folder.answer`. `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files
-/// that are not those any more is no answer: the record says what to ask now.
+/// that are not those any more is no answer: the record says what to ask now. A file of which the card
+/// shows the name alone asks once more, then it may change: one that is written all the time must not make
+/// every yes too late.
 pub fn answer(
     app: &App,
     id: ProjectId,
@@ -82,21 +151,41 @@ pub fn answer(
     seen: Option<&str>,
 ) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
+    let is_shown = seen.is_some();
+    let seen = seen.map(|s| serde_json::from_str::<Card>(s).unwrap_or_default());
     {
         // Stored and told in one order, so no client keeps the older of two answers.
         let _order = app.workspace_changes();
-        let now = |seen| (seen, files::now(&app.folder_files, project.path.as_ref()));
-        let seen = match seen.map(now) {
-            Some((seen, now)) if now.seen() == seen => Some(now.prints),
-            Some(_) if claude == FolderChoice::Yes => {
+        let now = seen.map(|seen| (files::now(&app.folder_files, project.path.as_ref()), seen));
+        let same = now.filter(|(now, seen)| now.shown() == seen.shown);
+        let old = stored(app, id)?;
+        let mut new = Answer::new(claude, None);
+        new.at = now_ms();
+        match (same, claude) {
+            (Some((now, seen)), FolderChoice::Yes) if !seen.late(&now).is_empty() => {
+                drop(_order);
+                return card(app, id, Some(seen));
+            }
+            (None, FolderChoice::Yes) if is_shown => {
                 drop(_order);
                 return get(app, id);
             }
+            (Some((now, seen)), FolderChoice::Yes) => {
+                if let Stands::Ask(changed) = stands(old.as_ref(), || &now) {
+                    new.changed = changed.into_keys().filter(|n| now.names(n)).collect();
+                }
+                (new.free, new.seen) = (seen.free, Some(now.prints));
+            }
+            // What changed while the card was up nobody has seen: a yes in Settings asks about it.
+            (Some((mut now, seen)), FolderChoice::No) => {
+                let late = seen.late(&now);
+                now.prints.retain(|name, _| !late.contains(name));
+                new.seen = Some(now.prints);
+            }
             // Turned round in Settings, where no file shows: it counts for what was seen last.
-            _ => stored(app, id)?.and_then(|a| a.seen),
-        };
-        let at = now_ms();
-        let value = json!(Answer { claude, seen, at });
+            (None, _) => new.seen = old.and_then(|a| a.seen),
+        }
+        let value = json!(new);
         app.store
             .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &value)
             .map_err(internal)?;
@@ -146,7 +235,7 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
         Stands::Use => return Ok(true),
         Stands::LeaveOut => return Ok(false),
         Stands::Ask(changed) if changed.is_empty() => String::new(),
-        Stands::Ask(changed) => format!(" ({})", changed.join(", ")),
+        Stands::Ask(changed) => format!(" ({})", lines(&changed).join(", ")),
     };
     Err(RpcError::new(
         ErrorCode::FolderQuestion,
@@ -213,7 +302,7 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
             "this folder has its own Claude settings: you are asked about them before the agent runs"
                 .into(),
         ],
-        Ok(Stands::Ask(changed)) => (changed.iter())
+        Ok(Stands::Ask(changed)) => (lines(&changed).iter())
             .map(|c| format!("{c} since you allowed this folder's Claude settings: you are asked again before the agent runs"))
             .collect(),
         Ok(_) | Err(_) => vec![],
@@ -227,44 +316,53 @@ fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcEr
     let answer = stored(app, project.id)?;
     let folder = Path::new(&project.path);
     Ok(stands(answer.as_ref(), || {
-        files::prints(&app.folder_files, folder)
+        files::now(&app.folder_files, folder)
     }))
 }
 
 /// The files are looked for at each start, so one that appears or changes later is asked about then.
-fn stands(answer: Option<&Answer>, now: impl FnOnce() -> Prints) -> Stands {
-    let seen = match answer {
-        Some(a) if a.claude == FolderChoice::No => return Stands::LeaveOut,
-        Some(a) => a.seen.as_ref(),
-        None => None,
-    };
-    let now = now();
-    if now.is_empty() || seen == Some(&now) {
+fn stands<L: Borrow<Look>>(answer: Option<&Answer>, now: impl FnOnce() -> L) -> Stands {
+    if answer.is_some_and(|a| a.claude == FolderChoice::No) {
+        return Stands::LeaveOut;
+    }
+    let look = now();
+    let (look, now) = (look.borrow(), &look.borrow().prints);
+    if now.is_empty() {
         return Stands::Use;
     }
-    let Some(seen) = seen else {
-        return Stands::Ask(vec![]);
+    let Some((answer, seen)) = answer.and_then(|a| Some((a, a.seen.as_ref()?))) else {
+        return Stands::Ask(BTreeMap::new());
     };
-    // In the order of their names, each file once.
-    let all: BTreeMap<_, _> = seen.iter().chain(&now).collect();
-    let differ = |name: &String| match (seen.get(name), now.get(name)) {
-        (Some(was), Some(is)) => (was != is).then(|| format!("{name} changed")),
-        (None, _) => Some(format!("{name} is new")),
-        (_, None) => Some(format!("{name} is gone")),
+    // Not if it holds settings itself now: then the card shows it.
+    let is_free = |n: &String| answer.free.contains(n) && (look.names(n) || !now.contains_key(n));
+    let how = |name: &String| match (seen.get(name), now.get(name)) {
+        (Some(was), Some(is)) => (was != is).then_some("changed"),
+        (None, _) => Some("is new"),
+        (_, None) => Some("is gone"),
     };
-    Stands::Ask(all.into_keys().filter_map(differ).collect())
+    let all = seen.keys().chain(now.keys()).filter(|n| !is_free(n));
+    let changed: BTreeMap<_, _> = all.filter_map(|n| Some((n.clone(), how(n)?))).collect();
+    match changed.is_empty() {
+        true => Stands::Use,
+        false => Stands::Ask(changed),
+    }
 }
 
 impl Answer {
+    fn new(claude: FolderChoice, seen: Option<Prints>) -> Self {
+        Self {
+            claude,
+            seen,
+            at: 0,
+            changed: BTreeSet::new(),
+            free: BTreeSet::new(),
+        }
+    }
+
     /// Before 2026-12-22 the choice alone was stored.
     fn parse(value: Value) -> Option<Self> {
-        let old = |value| {
-            let claude = serde_json::from_value(value).ok()?;
-            let (seen, at) = (None, 0);
-            Some(Answer { claude, seen, at })
-        };
         match value {
-            Value::String(_) => old(value),
+            Value::String(_) => Some(Self::new(serde_json::from_value(value).ok()?, None)),
             _ => serde_json::from_value(value).ok(),
         }
     }
@@ -289,7 +387,7 @@ fn shown(look: files::Look) -> FolderSettings {
         project_id: 0,
         claude: None,
         changed: vec![],
-        seen: look.seen(),
+        seen: String::new(),
         files: vec![],
         named: look.named,
         found: vec![],
@@ -712,36 +810,155 @@ mod tests {
         assert!(!format!("{r:?}").contains("s3cret"));
     }
 
-    /// The card shows no content of a script, and one that is written all the time must not make every
-    /// yes too late.
+    /// A folder whose hook runs the file `now`, and what a client can do there.
+    struct Desk {
+        dir: tempfile::TempDir,
+        app: Arc<App>,
+        project: Project,
+    }
+
+    const HOOK: &str = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
+
+    impl Desk {
+        fn new() -> Self {
+            let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
+            let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+            let project = (store.add_project(dir.path().to_str().unwrap(), "p")).unwrap();
+            let app = App::for_test(store);
+            Self { dir, app, project }
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.dir.path().join(name), text).unwrap();
+        }
+
+        fn card(&self) -> FolderSettings {
+            get(&self.app, self.project.id).unwrap()
+        }
+
+        fn say(&self, claude: FolderChoice, card: &FolderSettings) -> FolderSettings {
+            answer(&self.app, self.project.id, claude, Some(&card.seen)).unwrap()
+        }
+
+        /// Of the files as they are now.
+        fn yes(&self) {
+            let said = self.say(FolderChoice::Yes, &self.card());
+            assert_eq!(said.claude, Some(FolderChoice::Yes), "{:?}", said.changed);
+        }
+
+        /// Why a message is refused now. Empty: it is not.
+        fn why(&self) -> String {
+            let turn = for_turn(&self.app, &self.project, Driver::Claude);
+            turn.map_or_else(|e| e.message, |_| String::new())
+        }
+    }
+
+    /// The card shows only the name of a script. So the user has to learn that it is not the one he may
+    /// have read, and one that is written all the time must not make every yes too late.
     #[test]
-    fn a_yes_is_for_the_settings_files_as_shown_and_the_scripts_as_they_are() {
-        let hook = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
-        let dir = folder(&[(FILES[0], hook), ("now", "1")]);
-        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
-        let path = dir.path().to_str().unwrap();
-        let project = store.add_project(path, "p").unwrap();
-        let app = App::for_test(store);
-        let yes = |seen: &str| answer(&app, project.id, FolderChoice::Yes, Some(seen)).unwrap();
-        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
-        let used = || for_turn(&app, &project, Driver::Claude);
+    fn a_script_that_changed_while_the_card_was_up_shows_it_once_more_and_only_once() {
+        let yes = FolderChoice::Yes;
+        let d = Desk::new();
+        let card = d.card();
+        assert_eq!((&card.named, &card.changed), (&vec!["now".into()], &vec![]));
+        d.write("now", "2");
+        let again = d.say(yes, &card);
+        assert_eq!(again.claude, None);
+        let line = "now changed while this card was up. A yes counts for its later changes too";
+        assert_eq!(again.changed, [line]);
+        assert_eq!(
+            d.say(yes, &card).claude,
+            None,
+            "the first card is still old"
+        );
+        d.write("now", "3");
+        assert_eq!(d.say(yes, &again).claude, Some(yes), "once only");
+        for text in ["4", "5"] {
+            d.write("now", text);
+            assert_eq!(d.why(), "");
+        }
 
-        let card = get(&app, project.id).unwrap();
-        assert_eq!(card.named, ["now"]);
-        write("now", "2");
-        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
-        assert_eq!(used(), Ok(true), "as it was at the click");
-        write("now", "3");
-        assert!(used().unwrap_err().message.contains("now changed"));
-
-        write(FILES[0], &hook.replace("cat now", "rm now"));
-        let late = yes(&card.seen);
+        d.write(FILES[0], &HOOK.replace("cat now", "rm now"));
+        assert!(
+            d.why().contains("(.claude/settings.json changed)"),
+            "{}",
+            d.why()
+        );
+        let late = d.say(yes, &again);
         assert_eq!(late.claude, None, "that is not what the card showed");
-        assert_ne!(late.seen, card.seen);
-        write(FILES[0], hook);
-        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
-        std::fs::remove_file(dir.path().join("now")).unwrap();
-        assert_eq!(yes(&card.seen).claude, None, "the card named it");
+        d.write("now", "6");
+        assert_eq!(d.say(yes, &late).claude, Some(yes), "he was told before");
+        d.write("now", "7");
+        assert_eq!(d.why(), "");
+
+        let card = d.card();
+        d.say(FolderChoice::No, &card);
+        d.yes();
+        d.write("now", "8");
+        assert!(d.why().contains("(now changed)"), "a no forgets it");
+        let card = d.card();
+        std::fs::remove_file(d.dir.path().join("now")).unwrap();
+        assert_eq!(d.say(yes, &card).claude, None, "the card named it");
+    }
+
+    /// A hook that writes a file it names, with each reply.
+    #[test]
+    fn a_script_that_changes_after_each_yes_asks_twice_and_then_no_more() {
+        let d = Desk::new();
+        d.yes();
+        d.write("now", "2");
+        assert_eq!(d.card().changed, ["now changed"]);
+        d.yes();
+        assert_eq!(d.why(), "");
+        d.write("now", "3");
+        assert!(d.why().contains("(now changed)"));
+        let line = "now changed again. A yes counts for its later changes too";
+        assert_eq!(d.card().changed, [line]);
+        d.yes();
+        d.write("now", "4");
+        assert_eq!(d.why(), "");
+
+        // Long after: one more change like the first.
+        let stored = |change: &dyn Fn(&mut Answer)| {
+            let scope = format!("{SCOPE}{}", d.project.id);
+            let mut answer = stored(&d.app, d.project.id).unwrap().unwrap();
+            change(&mut answer);
+            let value = json!(answer);
+            d.app
+                .store
+                .set_setting(&scope, SETTING_KEY, &value)
+                .unwrap();
+        };
+        stored(&|a| {
+            a.free.clear();
+            a.changed.insert("now".into());
+            a.at -= OFTEN;
+        });
+        assert_eq!(d.card().changed, ["now changed"]);
+    }
+
+    /// What may change is a file whose content the card does not show, not one that it does.
+    #[test]
+    fn a_file_that_may_change_asks_when_it_becomes_a_command_with_rights() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Desk::new();
+        let command = ".claude/commands/t.md";
+        std::fs::create_dir(d.dir.path().join(".claude/commands")).unwrap();
+        d.write(command, "Words.");
+        let runs = PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(d.dir.path().join(command), runs).unwrap();
+        d.write(FILES[0], &HOOK.replace("cat now", command));
+        let card = d.card();
+        d.write(command, "Other words.");
+        let again = d.say(FolderChoice::Yes, &card);
+        assert_eq!(
+            d.say(FolderChoice::Yes, &again).claude,
+            Some(FolderChoice::Yes)
+        );
+        d.write(command, "More words.");
+        assert_eq!(d.why(), "");
+        d.write(command, "!`x`");
+        assert!(d.why().contains("t.md changed"), "{}", d.why());
     }
 
     /// Between the look that let the message through and the one right before the start.
@@ -784,14 +1001,12 @@ mod tests {
             let owned = |(name, print): &(&str, &str)| (name.to_string(), print.to_string());
             all.iter().map(owned).collect()
         };
-        let answer = |claude, seen| Answer {
-            claude,
-            seen,
-            at: 0,
-        };
+        let answer = Answer::new;
         let (yes, no) = (FolderChoice::Yes, FolderChoice::No);
         let one = files(&[("a", "1"), ("b", "1")]);
-        let ask = |lines: &[&str]| Stands::Ask(lines.iter().map(|l| l.to_string()).collect());
+        let ask = |all: &[(&str, &'static str)]| {
+            Stands::Ask(all.iter().map(|(n, how)| (n.to_string(), *how)).collect())
+        };
         let kept = answer(yes, Some(one.clone()));
         for (answer, now, want) in [
             (None, files(&[]), Stands::Use),
@@ -801,7 +1016,7 @@ mod tests {
             (
                 Some(kept),
                 files(&[("a", "2"), ("c", "1")]),
-                ask(&["a changed", "b is gone", "c is new"]),
+                ask(&[("a", "changed"), ("b", "is gone"), ("c", "is new")]),
             ),
             (
                 Some(answer(no, Some(one.clone()))),
@@ -817,7 +1032,11 @@ mod tests {
             (Answer::parse(json!("yes")), one.clone(), ask(&[])),
             (Answer::parse(json!("no")), one, Stands::LeaveOut),
         ] {
-            assert_eq!(stands(answer.as_ref(), || now.clone()), want, "{answer:?}");
+            let now = Look {
+                prints: now,
+                ..Default::default()
+            };
+            assert_eq!(stands(answer.as_ref(), || &now), want, "{answer:?}");
         }
         assert_eq!(Answer::parse(json!({"claude": "maybe"})), None);
     }

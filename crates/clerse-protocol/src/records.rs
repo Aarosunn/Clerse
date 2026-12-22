@@ -1227,14 +1227,16 @@ pub struct FolderSettings {
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<FolderChoice>,
-    /// What is different since the last yes, a line each (`".mcp.json is new"`): why it is asked again.
+    /// What is different since the last yes, or since the record that a yes was just given to, a line each
+    /// (`".mcp.json is new"`): why it is asked again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
-    /// Stands for all of this as it is now. `folder.answer` gives it back: a yes counts for no other.
+    /// Stands for all of this as it is now; what it holds is the daemon's affair. `folder.answer` gives it
+    /// back: a yes counts for no other.
     #[serde(default)]
     pub seen: String,
-    /// Those of the settings files that exist, and the skills, commands and agents with rights of their
-    /// own; relative to the folder, whole paths of those elsewhere.
+    /// Those of the settings files that exist, and the skills, commands, agents and workflows with rights of
+    /// their own; relative to the folder, whole paths of those elsewhere.
     /// Empty: nothing to ask.
     pub files: Vec<String>,
     /// The files that those name, in the same way: a change of one asks again too. What they hold is

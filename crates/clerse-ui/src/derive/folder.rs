@@ -21,7 +21,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     // First: why it asks again.
     let mut parts: Vec<FolderPart> = (f.changed.iter())
         .map(|what| FolderPart {
-            label: plain_line(&format!("Since your yes: {what}")).into(),
+            label: plain_line(&format!("Why it asks again: {what}")).into(),
             text: None,
         })
         .collect();
@@ -229,8 +229,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                "Since your yes: ci/x\u{fffd}.sh changed",
-                "Since your yes: /r/.mcp.json is new",
+                "Why it asks again: ci/x\u{fffd}.sh changed",
+                "Why it asks again: /r/.mcp.json is new",
                 "Names these files. What they hold is not shown here",
             ]
         );

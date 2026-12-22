@@ -122,15 +122,20 @@ impl Stamp {
 }
 
 impl Look {
-    /// Stands for what a card shows of it: the content of the settings files, and the names of the files
-    /// they name.
-    pub fn seen(&self) -> String {
-        let shown = |(name, print): (&String, &String)| {
-            let is_named = self.named.binary_search(name).is_ok();
-            (name.clone(), (!is_named).then(|| print.clone()))
-        };
-        let shown: BTreeMap<_, _> = self.prints.iter().map(shown).collect();
-        sha256(&serde_json::json!(shown).to_string())
+    /// Stands for what a card shows whole.
+    pub fn shown(&self) -> String {
+        let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
+        sha256(&serde_json::json!(shown.collect::<BTreeMap<_, _>>()).to_string())
+    }
+
+    /// The prints of the files of which it shows the name alone.
+    pub fn named_prints(&self) -> Prints {
+        let named = self.prints.iter().filter(|(name, _)| self.names(name));
+        named.map(|(n, print)| (n.clone(), print.clone())).collect()
+    }
+
+    pub fn names(&self, name: &String) -> bool {
+        self.named.binary_search(name).is_ok()
     }
 }
 
@@ -138,11 +143,6 @@ impl Look {
 /// look.
 pub(super) fn now(known: &Known, folder: &Path) -> Look {
     look_with(folder, |path, kind| known.read(path, kind))
-}
-
-/// The prints of that.
-pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
-    now(known, folder).prints
 }
 
 /// Of those, the files alone that the CLI reads by itself: not what they name.
@@ -634,6 +634,10 @@ fn paths(word: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prints(known: &Known, folder: &Path) -> Prints {
+        now(known, folder).prints
+    }
 
     fn write(at: &Path, name: &str, content: &str) {
         let path = at.join(name);
