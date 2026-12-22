@@ -367,6 +367,27 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
 }
 
 #[test]
+fn a_labelled_layout_save_offline_changes_nothing() {
+    let mut m = model();
+    let at = CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at)));
+    m.on_disconnected("test");
+    let moved = CanvasLayout {
+        windows: vec![clerse_protocol::WindowPlacement {
+            kind: clerse_protocol::WindowKind::Chat,
+            id: 1,
+            x: 50.,
+            y: 0.,
+            w: 100.,
+            h: 100.,
+        }],
+        ..at.clone()
+    };
+    assert_eq!(m.set_layout(moved, Some("move chat")), vec![]);
+    assert_eq!((m.layout, m.status.as_str()), (Some(at), "not connected"));
+}
+
+#[test]
 fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     let mut m = model();
     assert!(m.menu_refresh().contains(&Call::InboxList { since: 0 }));

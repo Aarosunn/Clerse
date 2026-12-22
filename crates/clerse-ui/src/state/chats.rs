@@ -387,11 +387,15 @@ impl Model {
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
     /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
     /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
-    /// would hold only the caller's windows and wipe every stored placement and the camera.
+    /// would hold only the caller's windows and wipe every stored placement and the camera. A
+    /// labelled change offline changes nothing: it could be neither stored nor undone.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
+        if label.is_some() && self.offline() {
+            return vec![];
+        }
         let Some(before) = self.layout.replace(layout.clone()) else {
             self.layout = None;
             return vec![];
@@ -416,8 +420,19 @@ impl Model {
         let Some((before, after)) = self.arranged(drawn, new) else {
             return vec![];
         };
+        if label.is_some() && self.offline() {
+            return vec![];
+        }
         self.layout = Some(before);
         self.set_layout(after, label)
+    }
+
+    /// The daemon is away: the status says so.
+    fn offline(&mut self) -> bool {
+        if !self.connected {
+            self.status = "not connected".into();
+        }
+        !self.connected
     }
 
     /// The saved layout with `drawn`'s places of the sections that change, and with sections
@@ -453,8 +468,7 @@ impl Model {
         else {
             return self.act(label, undo, redo);
         };
-        if !self.connected {
-            self.status = "not connected".into();
+        if self.offline() {
             return vec![];
         }
         let moved = Placements::between(project_id, &before, &after);
@@ -552,10 +566,6 @@ impl Model {
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
     fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
         if let Some(s) = self.surface() {
             self.undo.push_doing(s, Entry::placements(label, p), &set);
         }
