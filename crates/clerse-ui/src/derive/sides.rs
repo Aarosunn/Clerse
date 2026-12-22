@@ -309,7 +309,13 @@ fn agent_body(
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());
         let front = model.front_request() == Some(r.request_id.as_str());
-        items.push(Item::Permission(card(model, r, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            r,
+            front,
+            ctx.ui.asks_open.contains(&r.request_id),
+            ctx.now_ms,
+        )));
     }
     let label = a.model.as_deref().map(model_display);
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);

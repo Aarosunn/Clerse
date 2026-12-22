@@ -403,7 +403,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.request_of_item
             .insert((id, items.len()), req.request_id.clone());
         let front = model.front_request() == Some(req.request_id.as_str());
-        items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            req,
+            front,
+            ctx.ui.asks_open.contains(&req.request_id),
+            ctx.now_ms,
+        )));
     }
 
     if let Some(h) = head.filter(|_| is_branch) {

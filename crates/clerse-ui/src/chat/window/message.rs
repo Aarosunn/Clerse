@@ -326,6 +326,8 @@ impl ThreadWindow {
             }
             Item::Permission(p) => {
                 let command = if p.whole { "" } else { &p.command };
+                let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, i)));
+                let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
                 // through the same grace period and "card on screen" rule as the keyboard.
                 let buttons = p
@@ -367,7 +369,7 @@ impl ThreadWindow {
                         command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
-                        perm_preview(p),
+                        facts,
                         input.clone().into_any_element(),
                         move |w, cx| on_back(WinEvent::PermReplyBack(id), w, cx),
                         move |w, cx| on_send(WinEvent::PermReplySend(id), w, cx),
@@ -380,7 +382,7 @@ impl ThreadWindow {
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
-                        perm_preview(p),
+                        facts,
                     )
                     .into_any_element()
                 }

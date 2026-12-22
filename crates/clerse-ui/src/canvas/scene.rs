@@ -505,7 +505,7 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 }
 
 /// One diff line.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub number: u32,
     /// A context line's number in the new file, where it differs from `number` (the old one).
@@ -818,34 +818,28 @@ pub struct Attachment {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
-    /// `command` is shown on rows of its own, all of it. Not for Claude: its commands stay in one
-    /// line beside the title, cut if they are longer.
+    /// `command` is shown on rows of its own. Claude's stands beside the title, and under it once it
+    /// is too long for that.
     pub whole: bool,
     pub seconds_left: u32,
     pub options: Vec<PermOption>,
-    /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.
-    pub preview: Vec<DiffLine>,
-    /// Rows left out of `preview`.
-    pub preview_more: usize,
-    /// The files of an edit whose input does not name them, every one; empty for Claude, whose
-    /// one file is `command` and `preview`.
-    pub files: Vec<AskFile>,
+    /// The files an edit would change, every one with all of its change; empty for other tools.
+    pub files: std::sync::Arc<[AskFile]>,
+    /// All rows of `files` show, not only the first few.
+    pub open: bool,
     /// What else an allow covers, one line each.
     pub details: Vec<String>,
 }
 
-/// One file an edit request would change.
-#[derive(Debug, Clone, PartialEq)]
+/// One file an edit request would change. (`Eq`, so the same `Arc` of them is equal at once.)
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskFile {
     pub path: String,
     /// "new" or "deleted".
     pub change: Option<&'static str>,
     pub added: usize,
     pub removed: usize,
-    /// Its first rows, as long as the card has room for them.
     pub rows: Vec<DiffLine>,
-    /// Rows left out of `rows`.
-    pub more: usize,
 }
 
 impl PermissionCard {

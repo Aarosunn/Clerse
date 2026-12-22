@@ -53,6 +53,7 @@
 //! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
 //! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
 //! - `hub-waiting-files`: the first one Codex's, an edit of three files that covers more.
+//! - `hub-waiting-change`: the same after `e`, the change of each file under its path.
 //! - `hub-waiting-keys`: `?`, the keys sheet over it.
 //! - `hub-waiting-empty`: nothing waiting.
 //!
@@ -901,7 +902,7 @@ fn waiting(name: &str) -> Option<MenuScene> {
     if name == "hub-waiting-empty" {
         l.pending.clear();
     }
-    if name == "hub-waiting-files" {
+    if matches!(name, "hub-waiting-files" | "hub-waiting-change") {
         let first = &mut l.pending[0];
         *first = PermissionRequest {
             project_id: first.project_id,
@@ -914,6 +915,7 @@ fn waiting(name: &str) -> Option<MenuScene> {
         "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
         "hub-waiting-keys" => &["?"],
+        "hub-waiting-change" => &["e"],
         _ => return None,
     };
     for k in keys {

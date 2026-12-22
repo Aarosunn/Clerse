@@ -349,6 +349,9 @@ pub enum Tone {
     Dim,
     /// What an edit or fetch line is about: the file name, the host (`.hi`).
     Lit,
+    /// The sign before a line an edit adds or removes: it tints the whole line.
+    Added,
+    Removed,
 }
 
 /// One coloured run of a code line.
@@ -368,6 +371,8 @@ pub struct Code {
     /// `e` opened all of a long request: the box is not capped to its first lines. The view
     /// decides whether it is long (menu.js `capAll`: taller than 162 px as laid out).
     pub expanded: bool,
+    /// An edit whose lines stand under its paths once `expanded`, and are left out before.
+    pub change: bool,
 }
 
 /// The selected request, open in place under its row (menu.js `.wr-x`).

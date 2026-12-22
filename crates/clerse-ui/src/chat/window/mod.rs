@@ -152,6 +152,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// Show all of the change on the request card at (window, item).
+    AskMore(WinId, usize),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.

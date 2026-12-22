@@ -50,6 +50,8 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
+    /// Edit requests whose card shows all of the change, by request id.
+    pub asks_open: BTreeSet<String>,
     /// Free windows dragged now (pinned files, a parked chat's branches): top-left in canvas px, by
     /// window id. In memory only (a branch's spot is saved, a pinned file stays here); a zoom reset
     /// clears it.
@@ -1124,6 +1126,7 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     }
 }
 
+mod ask;
 mod attachment;
 mod attempts;
 mod context;
@@ -1134,6 +1137,7 @@ mod parse_cache;
 mod sides;
 mod tool_rows;
 mod windows;
+pub(crate) use ask::*;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;

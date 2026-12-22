@@ -380,6 +380,29 @@ fn e_shows_all_of_a_long_request_and_less_again() {
     assert!(!expanded(&st));
 }
 
+/// The Hub must not offer to allow an edit without a way to see it.
+#[test]
+fn e_shows_what_an_edit_changes() {
+    let mut l = asks();
+    let write = json!({"file_path": "/x/y.rs", "content": "fn a() {}\nlet \u{202e}b = 1;"});
+    l.pending = vec![req("a", 2, 4, "Write", write)];
+    let mut st = opened(&l);
+    let shown = |st: &MenuState| {
+        let code = open_row(&waiting_of(&l, st)).1.code;
+        let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
+        (code.change, code.lines.iter().map(text).collect::<Vec<_>>())
+    };
+    let path = "Write /x/y.rs +2 \u{2212}0".to_string();
+    assert_eq!(shown(&st), (true, vec![path.clone()]));
+    key(&mut st, &l, "e");
+    let rows = ["+ fn a() {}".into(), "+ let \u{fffd}b = 1;".into()];
+    assert_eq!(shown(&st).1, [&[path][..], &rows].concat());
+    // An edit that says nothing of its change has nothing to open.
+    l.pending = vec![req("b", 2, 4, "Edit", json!({"file_path": "/x/y.rs"}))];
+    let code = open_row(&waiting_of(&l, &opened(&l))).1.code;
+    assert!(!code.change);
+}
+
 #[test]
 fn the_keys_sheet_is_modal() {
     let l = asks();

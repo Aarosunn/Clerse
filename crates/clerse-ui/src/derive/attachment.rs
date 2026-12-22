@@ -235,10 +235,14 @@ pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
 }
 
 /// What an edit's input says it changes, by the keys it has: a whole file's `content` (all new),
-/// a list of `edits` (joined), or one `old_string` and `new_string`.
+/// a list of `edits` (joined), a notebook cell's `new_source` (all new: what it replaces is not
+/// said), or one `old_string` and `new_string`.
 pub(crate) fn edit_pair(input: &Value) -> (String, String) {
     if input.get("content").is_some() {
         return (String::new(), str_of(input, "content"));
+    }
+    if input.get("new_source").is_some() {
+        return (String::new(), str_of(input, "new_source"));
     }
     if let Some(edits) = input.get("edits").and_then(Value::as_array) {
         let join = |k: &str| {

@@ -43,7 +43,7 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::{AskFile, Dot};
+use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
     agent_name, ask_files, file_count, other_ask, plain_line, plain_text, str_of, target, threads,
     title_of,
