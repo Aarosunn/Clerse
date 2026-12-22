@@ -218,6 +218,9 @@ pub fn tool_view(
             });
             ui::failed_row(size, why).children(retry).into_any_element()
         }
+        Item::Woken(text) => {
+            ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
+        }
         Item::ShellRights { shell, text } => {
             let shell = *shell;
             let stop = on.map(|on| {

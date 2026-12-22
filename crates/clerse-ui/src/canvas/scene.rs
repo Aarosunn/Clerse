@@ -646,6 +646,8 @@ pub enum Item {
         question: String,
         options: Vec<String>,
     },
+    /// Claude went on by itself: a quiet line where the user's message would stand, with what woke it.
+    Woken(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {
@@ -938,6 +940,8 @@ pub enum Composer {
         /// totals only when the daemon has no breakdown.
         context: Box<clerse_theme::components::ContextData>,
         model: String,
+        /// Agents that a Stop in this window ends too.
+        agents: usize,
     },
     /// Every other window: just a reply box.
     Compact { placeholder: String },

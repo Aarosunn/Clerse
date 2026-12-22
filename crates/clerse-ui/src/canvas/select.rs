@@ -56,6 +56,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal".into(),
         context_tokens: String::new(),
+        agents: 0,
         context_fill: 0.,
         context: Default::default(),
         model: String::new(),
