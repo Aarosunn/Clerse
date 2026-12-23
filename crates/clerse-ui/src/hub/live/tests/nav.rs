@@ -44,12 +44,11 @@ fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
 }
 
-/// Rewritten (H3): `/` opens the filter in the top bar; it keeps the canvases whose
-/// name holds the text, any case. A chat's title no longer counts (the test that pinned that,
-/// `a_search_that_matches_a_chat_lists_its_workspace_and_counts_it`, went with it). (How the
-/// box shows it, typing or not: `the_search_box_names_the_location_until_the_filter_opens`.)
+/// `/` opens the filter in the top bar; it keeps the canvases whose name, or the title of one of
+/// their chats, holds the text, any case. (How the box shows it, typing or not:
+/// `the_search_box_names_the_location_until_the_filter_opens`.)
 #[test]
-fn the_filter_keeps_canvases_whose_name_holds_its_text() {
+fn the_filter_keeps_canvases_whose_name_or_chat_holds_its_text() {
     let l = live(vec![
         (project(1, "alpha", 0), turn(1, None, "beta notes", NOW)),
         (project(2, "Beta", 0), vec![]),
@@ -60,10 +59,12 @@ fn the_filter_keeps_canvases_whose_name_holds_its_text() {
     assert_eq!(st.filter.as_deref(), Some("ET"));
     let sc = screen_of(&l, &st);
     let h = &sc.main;
-    assert_eq!(names(h), ["Beta"]);
+    assert_eq!(names(h), ["alpha", "Beta"], "alpha by its chat");
     // The head and the status bar count what is shown.
-    assert_eq!(h.table_head.count, Some(1));
-    assert_eq!(sc.shell.status.position, "1 of 1");
+    assert_eq!(h.table_head.count, Some(2));
+    assert_eq!(sc.shell.status.position, "1 of 2");
+    keys(&mut st, &l, &["a", " ", "N"]);
+    assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
 }
 
 /// Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc

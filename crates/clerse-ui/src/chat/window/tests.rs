@@ -975,7 +975,7 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
                 .flex_col()
                 .child(ui::account_line(1., line))
                 .child(ui::composer_cue(cue.join(" \u{b7} ")))
-                .child(ui::failed_row(13., line))
+                .child(ui::failed_row(13., line, None))
                 .into_any_element()
         });
         ["account-line-words", "composer-cache-cue", "failed-why"]

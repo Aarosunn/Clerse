@@ -665,7 +665,10 @@ fn ended_row(model: &Model, n: &Node) -> Option<Item> {
         if was_cancelled(n) {
             Item::Stopped(turn_ms(n).map(format_duration))
         } else {
-            Item::Failed(failure_text(n, model.driver_of(n.id)))
+            Item::Failed {
+                why: failure_text(n, model.driver_of(n.id)),
+                more: n.content.error.as_deref().and_then(last_words),
+            }
         }
     })
 }

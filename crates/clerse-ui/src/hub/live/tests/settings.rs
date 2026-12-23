@@ -1055,7 +1055,7 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
         name: "Spare".into(),
         folder: "/home/me/.claude-3".into(),
         on: Some(AccountField::Folder),
-        refused: Some("already used".into()),
+        refused: Some("Already used".into()),
         is_new: false,
     };
     assert_eq!(form, shown);
@@ -1298,6 +1298,74 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
             .all(|cell| cell.value == "\u{2014}" && cell.sub.is_empty())
     );
     assert!(c.rows.iter().all(|r| r.tokens == "\u{2014}"));
+}
+
+/// Codex tells tokens and no price: the page shows them and makes no money up; beside Claude's
+/// money it says how many replies that leaves out, and Claude's tile counts Claude's tokens.
+#[test]
+fn the_cost_page_shows_tokens_without_a_price() {
+    use clerse_protocol::{CostCanvas, CostDay, CostModel, CostReport, CostTokens};
+    let model = |model: &str, usd, tokens| CostModel {
+        model: model.into(),
+        usd,
+        tokens: Some(tokens),
+    };
+    let mut l = live(vec![]);
+    let mut st = opened(Section::Cost);
+    l.cost_report = Some(CostReport {
+        turns_without_cost: 2,
+        days: vec![CostDay {
+            day: "2026-12-08".into(),
+            usd: 0.,
+        }],
+        tokens: Some(CostTokens {
+            input_uncached: 1_000_000,
+            input_cached: 3_000_000,
+            output: 200_000,
+            cache_saved_usd: None,
+        }),
+        by_canvas: vec![CostCanvas {
+            project_id: 1,
+            name: "logq".into(),
+            chats: 1,
+            branches: 0,
+            usd: 0.,
+            tokens: Some(4_200_000),
+        }],
+        by_model: vec![model("gpt-6.2", 0., 4_200_000)],
+        ..Default::default()
+    });
+    assert_eq!(scene(&l, &st).validate(), Ok(()));
+    let (_, c) = cost_page(&l, &st);
+    assert_eq!((c.empty, c.priced), (false, false));
+    assert_eq!(c.total, "4.2M tokens");
+    assert_eq!(c.note.as_deref(), Some("no price reported"));
+    let row = |c: &Cost, i: usize| {
+        let r = &c.rows[i];
+        [&r.name, &r.detail, &r.cost, &r.share, &r.tokens].map(String::clone)
+    };
+    let dash = "\u{2014}";
+    assert_eq!(row(&c, 0), ["logq", "1 chat", dash, dash, "4.2M"]);
+
+    let rep = l.cost_report.as_mut().unwrap();
+    rep.total_usd = 5.;
+    rep.days[0].usd = 5.;
+    rep.by_model = vec![
+        model("claude-opus-5-5", 5., 1_200_000),
+        model("gpt-6.2", 0., 3_000_000),
+    ];
+    click(&mut st, &l, Click::CostBy(CostBy::Model));
+    let (_, c) = cost_page(&l, &st);
+    assert!(c.priced);
+    assert_eq!(
+        c.note.as_deref(),
+        Some("without 2 replies, whose price is unknown")
+    );
+    assert_eq!(c.provider_sub, "100% \u{00b7} 1.2M tokens");
+    assert_eq!(c.rows[0].share, "100.0%");
+    let (name, says) = ("gpt-6.2", "No price reported");
+    assert_eq!(row(&c, 1), [name, says, dash, dash, "3.0M"]);
+    assert!(c.rows[0].show_icon && !c.rows[1].show_icon);
 }
 
 /// A row per folder the user was asked about; a click on its answer gives the other one.

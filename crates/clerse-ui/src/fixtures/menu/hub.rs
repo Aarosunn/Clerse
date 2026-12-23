@@ -86,6 +86,7 @@
 //! - `hub-settings-rename-account`: the second account's name being edited.
 //! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
 //! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
+//! - `hub-settings-cost-tokens`: Cost when the agent told its tokens and no price.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
@@ -133,6 +134,15 @@ pub fn load(name: &str) -> Option<MenuScene> {
     }
     if name == "hub-settings-cost-empty" {
         l.cost_report = None;
+    }
+    if name == "hub-settings-cost-tokens"
+        && let Some(r) = &mut l.cost_report
+    {
+        (r.total_usd, r.turns_without_cost) = (0., 41);
+        r.days.iter_mut().for_each(|d| d.usd = 0.);
+        r.by_canvas.iter_mut().for_each(|c| c.usd = 0.);
+        r.by_chat.iter_mut().for_each(|c| c.usd = 0.);
+        r.by_model.iter_mut().for_each(|m| m.usd = 0.);
     }
     let l = l;
     let mut st = MenuState::default();
@@ -206,7 +216,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
             live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
             live::click(&mut st, &l, Click::AccountName(2));
         }
-        "hub-settings-cost" | "hub-settings-cost-empty" => {
+        "hub-settings-cost" | "hub-settings-cost-empty" | "hub-settings-cost-tokens" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "j"]);
         }

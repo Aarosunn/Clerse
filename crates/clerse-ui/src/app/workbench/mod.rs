@@ -35,7 +35,7 @@ use crate::canvas::select::{drawn_rects, message_order, select_window, window_vi
 use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, unix_ms};
-use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteImage, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
@@ -463,7 +463,7 @@ impl Workbench {
             t.recall(e.0, cx)
         })
         .detach();
-        cx.subscribe_in(&input, window, |t, _, _: &PasteImage, w, cx| {
+        cx.subscribe_in(&input, window, |t, _, _: &PasteFiles, w, cx| {
             t.paste_attach(w, cx)
         })
         .detach();

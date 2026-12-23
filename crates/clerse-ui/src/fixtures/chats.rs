@@ -189,7 +189,10 @@ pub(super) fn canvas_look() -> Scene {
         tool("$", "cargo test -p clerse-daemon", None, 1, T::Running),
         tool("$", "cargo clippy", Some("exit 101"), 2, T::Failed),
         Item::Stopped(Some("1s".into())),
-        Item::Failed("API overloaded (529)".into()),
+        Item::Failed {
+            why: "API overloaded (529)".into(),
+            more: None,
+        },
         Item::Permission(request(
             "Which store should the branch test use?",
             "",
@@ -310,7 +313,10 @@ pub(super) fn canvas_turns() -> Scene {
         say("Starting with the loop, then the tests"),
         Item::Stopped(Some("12s".into())),
         user("Try again"),
-        Item::Failed("claude exited with status 1".into()),
+        Item::Failed {
+            why: "claude exited with status 1".into(),
+            more: None,
+        },
         user("Now the settings"),
         say("Editing the settings and the loop"),
         edit_group(false, false),

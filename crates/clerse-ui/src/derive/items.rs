@@ -54,6 +54,23 @@ pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
     format!("{label} \u{b7} {detail}")
 }
 
+/// How much of a CLI's last words a tip shows: lines, and characters of each.
+const TIP_LINES: usize = 12;
+const TIP_LINE_CHARS: usize = 300;
+
+/// The last lines of what a CLI said, when it is more than the one line that shows: the real cause
+/// often stands last.
+pub(super) fn last_words(said: &str) -> Option<String> {
+    let lines: Vec<&str> = (said.lines().map(str::trim_end))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let from = lines.len().saturating_sub(TIP_LINES);
+    let last: Vec<String> = (lines[from..].iter())
+        .map(|l| l.chars().take(TIP_LINE_CHARS).collect())
+        .collect();
+    (lines.len() > 1).then(|| plain_text(&last.join("\n")))
+}
+
 /// What the user calls the agent of a chat.
 pub(crate) fn agent_name(driver: Driver) -> &'static str {
     match driver {
