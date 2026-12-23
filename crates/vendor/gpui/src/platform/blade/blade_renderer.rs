@@ -696,10 +696,10 @@ impl BladeRenderer {
                     clip: path.drawn_area(),
                 })
                 .collect();
-            let count = all().map(|path| path.vertices.len()).sum();
+            let count = all().map(|path| path.vertex_count()).sum();
             let mut vertices = Vec::with_capacity(count);
             for (ix, path) in all().enumerate() {
-                vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
+                vertices.extend(path.placed_vertices().map(|v| PathRasterizationVertex {
                     xy_position: v.xy_position,
                     st_position: v.st_position,
                     path: ix as u32,

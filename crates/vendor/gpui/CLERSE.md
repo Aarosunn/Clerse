@@ -50,7 +50,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
-  run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
+  run by run: copied as a block, then moved, cut and faded where they are. Renderers read `scene.drawn` where they read `scene` before
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
 - `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
   that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
@@ -147,7 +147,7 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
-  (the theme's `shapes::kept`).
+  (the theme's `shapes::kept`), and all of them share its triangles (`Arc`, with a scale and a shift applied when they go to the GPU).
 - `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as

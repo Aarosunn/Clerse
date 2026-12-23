@@ -418,7 +418,7 @@ impl DirectXRenderer {
         let mut vertices = Vec::new();
 
         for path in paths {
-            vertices.extend(path.vertices.iter().map(|v| PathRasterizationSprite {
+            vertices.extend(path.placed_vertices().map(|v| PathRasterizationSprite {
                 xy_position: v.xy_position,
                 st_position: v.st_position,
                 color: path.color,
