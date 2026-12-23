@@ -216,12 +216,13 @@ impl Workbench {
             files: m.attachments.clone(),
         };
         let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
-        let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
-            (Some(node), ..) => Some((node, EDITED)),
-            (_, Some(chat), _) => Some((chat, ABOUT_IN_BOX)),
-            (.., Some(line)) => Some((line as NodeId, ASKED)),
-            _ => None,
-        };
+        let elsewhere: Option<(NodeId, fn(String) -> What)> =
+            match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
+                (Some(node), ..) => Some((node, edited)),
+                (_, Some(chat), _) => Some((chat, about_in_box)),
+                (.., Some(line)) => Some((line as NodeId, asked)),
+                _ => None,
+            };
         if let Some((node, what)) = elsewhere
             && !typed.text.trim().is_empty()
         {
@@ -308,11 +309,23 @@ impl Workbench {
         {
             let text = edit.editor.read(cx).text();
             if text.trim() != edit.was.trim() {
-                at(*root, ABOUT(text.to_string()), &mut all);
+                at(
+                    *root,
+                    What::About {
+                        text: text.to_string(),
+                    },
+                    &mut all,
+                );
             }
         }
         for (root, text) in m.abouts_unsaved() {
-            at(root, ABOUT(text.to_string()), &mut all);
+            at(
+                root,
+                What::About {
+                    text: text.to_string(),
+                },
+                &mut all,
+            );
         }
         let on_card = |project: Option<ProjectId>, what: What, all: &mut Vec<Unsent>| {
             let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
@@ -363,7 +376,7 @@ impl Workbench {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
         }
         for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, ASKED(text.clone()), &mut all);
+            at(win as NodeId, asked(text.clone()), &mut all);
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
@@ -391,7 +404,7 @@ impl Workbench {
                     node_id,
                     prompt: Some(text),
                     ..
-                } => at(node_id, EDITED(text), &mut all),
+                } => at(node_id, edited(text), &mut all),
                 _ => {}
             }
         }
@@ -827,7 +840,14 @@ impl Workbench {
     }
 }
 
-const EDITED: fn(String) -> What = |text| What::Edit { reply: false, text };
-const ABOUT: fn(String) -> What = |text| What::About { text };
-const ABOUT_IN_BOX: fn(String) -> What = |text| What::AboutInBox { text };
-const ASKED: fn(String) -> What = |text| What::Question { text, open: false };
+fn edited(text: String) -> What {
+    What::Edit { reply: false, text }
+}
+
+fn about_in_box(text: String) -> What {
+    What::AboutInBox { text }
+}
+
+fn asked(text: String) -> What {
+    What::Question { text, open: false }
+}

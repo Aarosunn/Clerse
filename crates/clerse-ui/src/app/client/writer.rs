@@ -9,10 +9,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const MOST: usize = 128 * 1024 * 1024;
-const PATIENCE: Duration = Duration::from_secs(5);
-const LOOKS: u32 = 5;
-const PIECE: usize = 64 * 1024;
+const MOST_WAITING_BYTES: usize = 128 * 1024 * 1024;
+const STANDS_STILL_AFTER: Duration = Duration::from_secs(5);
+const LOOKS_PER_WAIT: u32 = 5;
+const LOOK_EVERY_BYTES: usize = 64 * 1024;
 
 pub(super) struct Limits {
     pub most: usize,
@@ -22,8 +22,8 @@ pub(super) struct Limits {
 impl Default for Limits {
     fn default() -> Limits {
         Limits {
-            most: MOST,
-            patience: PATIENCE,
+            most: MOST_WAITING_BYTES,
+            patience: STANDS_STILL_AFTER,
         }
     }
 }
@@ -96,7 +96,7 @@ impl Writer {
         limits: Limits,
         stuck: impl Fn(bool) + Send + 'static,
     ) -> io::Result<(Writer, Thread)> {
-        stream.set_write_timeout(Some(limits.patience / LOOKS))?;
+        stream.set_write_timeout(Some(limits.patience / LOOKS_PER_WAIT))?;
         let shared = Arc::new(Shared::default());
         let writer = Writer {
             shared: shared.clone(),
@@ -114,7 +114,7 @@ impl Writer {
         };
         let thread = std::thread::spawn(move || {
             loop {
-                let look = (to.unread > 0).then_some(limits.patience / LOOKS);
+                let look = (to.unread > 0).then_some(limits.patience / LOOKS_PER_WAIT);
                 match mine.next(look) {
                     Next::End => return,
                     Next::Nothing => to.look(0),
@@ -197,7 +197,7 @@ impl<F: Fn(bool)> Watched<F> {
             if self.unread == 0 {
                 self.since = Instant::now();
             }
-            let n = match self.stream.write(&rest[..rest.len().min(PIECE)]) {
+            let n = match self.stream.write(&rest[..rest.len().min(LOOK_EVERY_BYTES)]) {
                 Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(n) => n,
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => 0,

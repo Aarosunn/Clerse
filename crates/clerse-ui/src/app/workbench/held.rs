@@ -121,7 +121,7 @@ impl Workbench {
         let (many, them) = many(&held);
         let input = self.input.read(cx);
         let in_box = input.focus.is_focused(window);
-        self.cleared_over = in_box.then(|| input.text().to_string());
+        self.typed_when_cleared = in_box.then(|| input.text().to_string());
         let key = if in_box { "ctrl-z" } else { "u" };
         if let Some(l) = self.live_mut() {
             let cleared = Cleared { win, held };
@@ -139,7 +139,7 @@ impl Workbench {
     pub(crate) fn undo_queue_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let input = self.input.read(cx);
         let same = input.focus.is_focused(window)
-            && (self.cleared_over.as_deref()).is_some_and(|text| text == input.text());
+            && (self.typed_when_cleared.as_deref()).is_some_and(|text| text == input.text());
         let next = self.live_ref().and_then(|l| {
             let step = l.model.undo.next(l.model.surface()?, true)?;
             step.local.as_ref()
@@ -155,7 +155,7 @@ impl Workbench {
     }
 
     pub(crate) fn apply_queue(&mut self, was: &Cleared, back: bool, cx: &mut Context<Self>) {
-        self.cleared_over = None;
+        self.typed_when_cleared = None;
         let (win, held) = (was.win, Held::clone(&was.held));
         let (many, _) = many(&held);
         let status = if back {

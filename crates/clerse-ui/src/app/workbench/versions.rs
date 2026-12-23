@@ -258,7 +258,7 @@ impl Workbench {
     }
 }
 
-fn reply_text(
+pub(super) fn reply_text(
     n: &clerse_protocol::Node,
     show_orig: &std::collections::BTreeSet<clerse_protocol::NodeId>,
 ) -> String {
