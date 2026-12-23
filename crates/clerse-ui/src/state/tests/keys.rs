@@ -299,6 +299,8 @@ fn permission_keys_map_to_decisions() {
         );
         m.apply(Event::PermissionResolved {
             request_id: "r1".into(),
+            node_id: None,
+            agent_id: None,
             allowed: decision == Decision::Allow,
             reason: String::new(),
             outcome: None,
@@ -339,6 +341,8 @@ fn modal_returns_to_insert_and_keeps_the_draft() {
     assert_eq!(m.permissions.len(), 1);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: false,
         reason: "timed out".into(),
         outcome: None,
@@ -935,6 +939,8 @@ fn own_words_are_offered_where_the_cli_takes_them() {
 fn gone(id: &str, outcome: PermissionOutcome) -> Event {
     Event::PermissionResolved {
         request_id: id.into(),
+        node_id: None,
+        agent_id: None,
         allowed: outcome == PermissionOutcome::Allowed,
         reason: "gone".into(),
         outcome: Some(outcome),

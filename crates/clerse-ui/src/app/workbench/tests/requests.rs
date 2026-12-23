@@ -720,6 +720,8 @@ fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) 
     let gone = |outcome| {
         Incoming::msg(ServerMsg::event(Event::PermissionResolved {
             request_id: "q1".into(),
+            node_id: None,
+            agent_id: None,
             allowed: outcome == Allowed,
             reason: "gone".into(),
             outcome: Some(outcome),

@@ -172,7 +172,7 @@ impl Connection {
         self.request("turn/steer", params).await.map(drop)
     }
 
-    /// Stops a turn. It ends with its own `TurnCompleted`; the commands it started and that still
+    /// Stops a turn, and goes on asking while it runs. It ends with its own `TurnCompleted`; the commands it started and that still
     /// run are ended after that, whether or not anybody reads the thread.
     pub async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
         if let Some(turn) = self.shared.state().turns.get_mut(thread) {

@@ -868,6 +868,14 @@ async fn a_yes_that_codex_was_not_told_is_stored_as_a_no() {
     let other = json!({ "request_id": asked.request_id, "decision": "allow",
         "updated_input": { "command": "pwd" } });
     chat.c.call("permission.respond", other).await;
+    // Said twice; each time with the reply, because call ids are not unique.
+    for yes in [true, false] {
+        let said = |e: &Event| {
+            matches!(e, Event::PermissionResolved { allowed, node_id, .. }
+            if *allowed == yes && *node_id == Some(reply))
+        };
+        chat.c.wait_event(said).await;
+    }
     chat.c.finished(reply).await;
     assert_eq!(chat.decisions(), ["decline"]);
     let tool = &chat.node(reply).await.content.tools[0];
@@ -1219,6 +1227,42 @@ async fn an_unanswered_stop_ends_the_process_and_says_so_in_the_other_chat() {
     assert_eq!(other.error.as_deref(), Some(why));
     let permission = other.tools[0].permission.as_ref().unwrap();
     assert_eq!(permission.outcome, PermissionOutcome::Cancelled);
+}
+
+/// The turn may go on, so its reply does not say "stopped"; the other chat works on.
+#[tokio::test]
+async fn a_turn_that_codex_does_not_stop_is_not_called_stopped() {
+    let (mut chat, first, second, asked) = two_running("FAKE_CODEX_REFUSE=turn/interrupt").await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    let content = chat.node(first).await.content;
+    assert_eq!(content.end, Some(EndReason::CliError));
+    let why = content.error.unwrap();
+    assert!(why.starts_with("Codex did not confirm the Stop"), "{why}");
+    assert!(chat.sent("turn/interrupt").len() > 1);
+    chat.deny(asked).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.node(second).await.content.text, "Refused.");
+    assert_eq!(chat.processes(), 1);
+}
+
+#[tokio::test]
+async fn a_codex_that_does_not_stop_ends_with_its_only_chat() {
+    let recording = recorded("interrupt-steer", 0..=22);
+    let mut chat = chat_with(&recording, "FAKE_CODEX_REFUSE=turn/interrupt").await;
+    let first = chat.start().await;
+    chat.works(first).await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    let end = chat.node(first).await.content.end;
+    assert_eq!(end, Some(EndReason::Cancelled));
+    let second = chat.start_another().await;
+    chat.works(second).await;
+    assert_eq!(chat.processes(), 2);
 }
 
 #[tokio::test]
