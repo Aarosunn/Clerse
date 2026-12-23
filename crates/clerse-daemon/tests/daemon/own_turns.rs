@@ -326,6 +326,39 @@ async fn a_stop_ends_the_clis_own_turn_and_the_agents_but_no_shell() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
+/// The message waits behind an agent's report, whose words its reply begins with. Stopped there, Claude
+/// has never read it: the next one must bring it along.
+#[tokio::test]
+async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
+    let mut report = asking();
+    report.insert(1, says("The report."));
+    let env = env_with(&report, &short("Yours."), "FAKE_CLAUDE_OWN_DELAY_MS=500").await;
+    let (mut c, pid, first) = begin(&env).await;
+    end(&env, "a1");
+    c.wait_event(
+        |e| matches!(e, Event::AgentUpdated { agent } if agent.status == AgentStatus::Done),
+    )
+    .await;
+    let two = c.start(first, "the second one").await.unwrap();
+    let two = two["assistant_node"]["id"].as_i64().unwrap();
+    let card = c.control_request().await;
+    assert_eq!(card.node_id, two);
+    c.call("turn.cancel", json!({"node_id": two})).await;
+    c.finished(two).await;
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == two).unwrap();
+    assert_eq!(reply.content.end, Some(EndReason::Cancelled));
+    assert_eq!(reply.content.text, "The report.");
+    let heard = |text: &str| {
+        let log = env.log();
+        let lines = log.lines().filter(|l| l.contains(r#""type":"user""#));
+        lines.filter(|l| l.contains(text)).count()
+    };
+    assert_eq!(heard("the second one"), 0);
+    c.turn(two, "the third one").await;
+    assert_eq!((heard("the second one"), heard("the third one")), (1, 1));
+}
+
 /// The chat went on in another process: the old one's own reply has a window of its own.
 #[tokio::test]
 async fn the_reply_is_a_branch_when_its_chat_went_on_without_that_process() {

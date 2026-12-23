@@ -227,6 +227,7 @@ fn unsent(end: End) -> DriverEvent {
         cost_turn: None,
         cost_session: None,
         context_follows: false,
+        unsent: true,
     })
 }
 

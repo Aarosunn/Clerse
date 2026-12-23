@@ -29,6 +29,7 @@
 //! `FAKE_CLAUDE_OWN_FIXTURE` (ndjson replayed as such a turn of the CLI's own, from its `init` on).
 //! `FAKE_CLAUDE_HANDBACK` (set: an agent that ends hands its report over: that turn's origin is a `peer`,
 //! and an empty one follows; recorded 2026-12-22, CLI 2.1.356).
+//! `FAKE_CLAUDE_OWN_DELAY_MS` (pause before each turn of the CLI's own).
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //! Protocol: read the prompt line (requests before it are answered, as the real CLI does), replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
@@ -236,10 +237,7 @@ fn main() {
         Some(p) => std::fs::read_to_string(&p).expect("read FAKE_CLAUDE_FIXTURE"),
         None => DEFAULT_FIXTURE.to_owned(),
     };
-    let delay = std::env::var("FAKE_CLAUDE_DELAY_MS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map_or(Duration::ZERO, Duration::from_millis);
+    let delay = millis("FAKE_CLAUDE_DELAY_MS");
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -284,6 +282,13 @@ fn main() {
             return;
         }
     }
+}
+
+/// What the variable `var` says; none if it is not set.
+fn millis(var: &str) -> Duration {
+    (std::env::var(var).ok())
+        .and_then(|s| s.parse().ok())
+        .map_or(Duration::ZERO, Duration::from_millis)
 }
 
 fn say(out: &mut impl Write, v: &Value) {
@@ -378,6 +383,7 @@ fn next_message(
     loop {
         input.shells.look(out);
         if let Some(due) = input.shells.owed.pop_front() {
+            std::thread::sleep(millis("FAKE_CLAUDE_OWN_DELAY_MS"));
             own_turn(input, out, session_id, due);
             continue;
         }
