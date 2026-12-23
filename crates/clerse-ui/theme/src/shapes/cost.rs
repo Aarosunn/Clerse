@@ -33,7 +33,9 @@ impl CostBarGeom {
             .map(|(i, &v)| {
                 let left = i as f32 * (col_w + gap);
                 let h = if v > 0.0 && max_usd > 0.0 {
-                    ((v / max_usd) as f32 * cols_h).round().clamp(min_h.min(cols_h), cols_h)
+                    ((v / max_usd) as f32 * cols_h)
+                        .round()
+                        .clamp(min_h.min(cols_h), cols_h)
                 } else {
                     0.0
                 };

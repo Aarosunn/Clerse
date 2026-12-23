@@ -12,10 +12,13 @@ pub(super) fn newest<T: Default + 'static>(
     window: &mut Window,
 ) -> std::rc::Rc<std::cell::RefCell<T>> {
     let cell = window.with_global_id(key, |key, window| {
-        window.with_element_state(key, |cell: Option<std::rc::Rc<std::cell::RefCell<T>>>, _| {
-            let cell = cell.unwrap_or_default();
-            (cell.clone(), cell)
-        })
+        window.with_element_state(
+            key,
+            |cell: Option<std::rc::Rc<std::cell::RefCell<T>>>, _| {
+                let cell = cell.unwrap_or_default();
+                (cell.clone(), cell)
+            },
+        )
     });
     *cell.borrow_mut() = now;
     cell

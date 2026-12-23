@@ -1,5 +1,5 @@
-use clerse_ui::args::{self, Asked};
 use clerse_ui::app::Workbench;
+use clerse_ui::args::{self, Asked};
 use gpui::{
     App, AppContext, Application, Bounds, Context, TitlebarOptions, Window, WindowBounds,
     WindowOptions, px, size,
@@ -25,7 +25,9 @@ type Open = fn(&mut Workbench, &mut Window, &mut Context<Workbench>);
 
 const OPENS: &[(&str, Open)] = &[
     ("splash", |wb, _, cx| {
-        let at = std::env::var("CLERSE_SPLASH_AT").ok().and_then(|v| v.parse().ok());
+        let at = std::env::var("CLERSE_SPLASH_AT")
+            .ok()
+            .and_then(|v| v.parse().ok());
         wb.show_splash_at(at, cx);
     }),
     ("canvas-add-menu", |wb, _, _| wb.show_add_menu()),
@@ -44,11 +46,15 @@ const OPENS: &[(&str, Open)] = &[
     }),
     ("canvas-slash", |wb, window, cx| wb.show_slash(window, cx)),
     ("canvas-plus", |wb, window, cx| wb.show_plus(window, cx)),
-    ("picker-accounts", |wb, window, cx| wb.show_picker(window, cx)),
+    ("picker-accounts", |wb, window, cx| {
+        wb.show_picker(window, cx)
+    }),
     ("canvas-draft", |wb, window, cx| wb.show_draft(window, cx)),
     ("canvas-chips", |wb, _, cx| wb.show_chips(cx)),
     ("sent-files", |wb, _, cx| wb.show_sent_files(cx)),
-    ("canvas-l3b", |wb, window, cx| wb.show_l3b_states(window, cx)),
+    ("canvas-l3b", |wb, window, cx| {
+        wb.show_l3b_states(window, cx)
+    }),
     ("canvas-description", |wb, window, cx| {
         wb.show_about_edit(window, cx)
     }),

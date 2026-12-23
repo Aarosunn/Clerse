@@ -849,7 +849,11 @@ impl RenderOnce for Composer {
             quiet: st.quiet,
             off,
             on: on.clone().map(|on| -> HitHandler {
-                let on = newest(gpui::ElementId::from("composer-controls-on"), Some(on), window);
+                let on = newest(
+                    gpui::ElementId::from("composer-controls-on"),
+                    Some(on),
+                    window,
+                );
                 Rc::new(move |hit, w, cx| {
                     let on = on.borrow().clone();
                     if let Some(on) = on {

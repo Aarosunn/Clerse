@@ -224,7 +224,10 @@ mod tests {
             c.get_or_parse(id, 0, "short", false, 3, 1024);
         }
         assert_eq!(c.entries.len(), 3);
-        assert!(!c.entries.contains_key(&(Said::Node(1), 0)) && !c.entries.contains_key(&(Said::Node(2), 0)));
+        assert!(
+            !c.entries.contains_key(&(Said::Node(1), 0))
+                && !c.entries.contains_key(&(Said::Node(2), 0))
+        );
         assert!(c.entries.contains_key(&(Said::Node(5), 0)));
 
         let mut by_bytes = ParseCache::default();

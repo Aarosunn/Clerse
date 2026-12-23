@@ -1,8 +1,8 @@
 use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
 use clerse_theme::components::{AgentLook, SideMark};
 
-use super::*;
 use super::parse_cache::Said;
+use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
 use crate::chat::side::{
@@ -339,7 +339,11 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
 
 fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
     let model = ctx.model;
-    let mut items = vec![Item::user(written_by_you(Said::Agent(a.id), asked_of(model, a), false))];
+    let mut items = vec![Item::user(written_by_you(
+        Said::Agent(a.id),
+        asked_of(model, a),
+        false,
+    ))];
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
         items.push(Item::Tool(ToolRow {
@@ -364,7 +368,11 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
                 why: first_line(&shown(answer)),
                 more: last_words(answer),
             },
-            _ => Item::reply(parsed(Said::Agent(a.id), 0, answer, false, false), vec![], false),
+            _ => Item::reply(
+                parsed(Said::Agent(a.id), 0, answer, false, false),
+                vec![],
+                false,
+            ),
         });
     }
     if mark == SideMark::Stopped {

@@ -247,8 +247,8 @@ pub(crate) fn target(input: &Value) -> String {
         .iter()
         .chain(&["command", "path", "pattern", "url"])
         .map(|k| str_of(input, k))
-    .find(|s| !s.is_empty())
-    .unwrap_or_default()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
 }
 
 fn line_counts(t: &ToolCall) -> (usize, usize) {

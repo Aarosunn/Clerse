@@ -198,7 +198,11 @@ impl RenderOnce for SectionFrame {
             return shows.draw(field, window, cx);
         };
         if let Some(on) = shows.on_down.take() {
-            let on = newest(ElementId::from((id.clone(), "section-down")), Some(on), window);
+            let on = newest(
+                ElementId::from((id.clone(), "section-down")),
+                Some(on),
+                window,
+            );
             shows.on_down = Some(Rc::new(move |hit, e, w, cx| {
                 let on = on.borrow().clone();
                 if let Some(on) = on {

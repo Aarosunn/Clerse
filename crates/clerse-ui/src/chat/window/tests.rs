@@ -87,7 +87,17 @@ fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
 #[gpui::test]
 fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
     let mut row = |lead: &'static str, target: &'static str, note: &'static str| {
-        let (_, cx) = cx.add_window_view(|_, _| Line(ui::ToolText { lead, rest: target, counts: "", note }, 460.));
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Line(
+                ui::ToolText {
+                    lead,
+                    rest: target,
+                    counts: "",
+                    note,
+                },
+                460.,
+            )
+        });
         cx.run_until_parked();
         let mut of = |name| cx.debug_bounds(name).unwrap();
         (of("tool-target"), of("tool-target-box"), of("tool-note"))
@@ -107,7 +117,17 @@ fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     let mut bounds = |target: &'static str| {
-        let (_, cx) = cx.add_window_view(|_, _| Line(ui::ToolText { lead: "$", rest: target, counts: "", note: "3.2s" }, 460.));
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Line(
+                ui::ToolText {
+                    lead: "$",
+                    rest: target,
+                    counts: "",
+                    note: "3.2s",
+                },
+                460.,
+            )
+        });
         cx.run_until_parked();
         (
             cx.debug_bounds("tool-target").unwrap(),
@@ -129,7 +149,9 @@ impl gpui::Render for Section {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let (hits, n) = (self.0.clone(), self.1);
         let frame = ui::section_frame("Work", ui::SectionState::Idle, (300., 200.));
-        let frame = frame.id("section").on_down(move |_, _, _, _| hits.borrow_mut().push(n));
+        let frame = frame
+            .id("section")
+            .on_down(move |_, _, _, _| hits.borrow_mut().push(n));
         div().pt(px(40.)).pl(px(20.)).child(frame)
     }
 }
@@ -194,7 +216,17 @@ fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
         ("$", command, "2 failed, 10 passed \u{b7}  12.3s", 460.),
     ] {
         let mut width = |w: f32| {
-            let (_, cx) = cx.add_window_view(|_, _| Line(ui::ToolText { lead, rest: target, counts: "", note }, w));
+            let (_, cx) = cx.add_window_view(|_, _| {
+                Line(
+                    ui::ToolText {
+                        lead,
+                        rest: target,
+                        counts: "",
+                        note,
+                    },
+                    w,
+                )
+            });
             cx.run_until_parked();
             cx.debug_bounds("tool-note").unwrap().size.width
         };

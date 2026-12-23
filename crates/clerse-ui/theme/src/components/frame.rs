@@ -117,7 +117,11 @@ impl RenderOnce for Frame {
                     bounds.origin + point(px(x * k), px(y * k)),
                     size(px(w * k), px(h * k)),
                 );
-                if let Some(FrameGrid { origin: (ox, oy), zoom }) = grid {
+                if let Some(FrameGrid {
+                    origin: (ox, oy),
+                    zoom,
+                }) = grid
+                {
                     shapes::paint_dot_grid(
                         window,
                         bounds,
