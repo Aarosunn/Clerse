@@ -3,6 +3,7 @@ pub mod agent_tools;
 pub mod agents;
 pub mod attachments;
 pub mod btw;
+pub mod changed;
 pub mod chat;
 pub mod clear;
 pub mod collections;

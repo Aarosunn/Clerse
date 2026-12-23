@@ -383,6 +383,15 @@ pub struct NodeContent {
     /// window stays where it was ([`section_chat`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<ChangedFiles>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangedFiles {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {

@@ -856,6 +856,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
         Item::Tool(_)
         | Item::ToolGroup(_)
+        | Item::Changed(_)
         | Item::ToolsFolded(_)
         | Item::Plan(_)
         | Item::PlanNote { .. }

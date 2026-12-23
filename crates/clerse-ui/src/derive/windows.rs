@@ -417,6 +417,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
                 }
+                let folder = model.current_project().map_or("", |p| &p.path);
+                if let Some(c) = changed_row(n, folder) {
+                    push(&mut items, Item::Changed(c));
+                }
                 if let Left::Open(q) = left {
                     let options = q.options.iter().map(|(label, _)| plain_line(label));
                     let (question, options) = (plain_line(&q.question), options.collect());

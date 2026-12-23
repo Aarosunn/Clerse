@@ -483,6 +483,7 @@ pub enum Item {
     },
     Tool(ToolRow),
     ToolGroup(ToolGroup),
+    Changed(ChangedRow),
     ToolsFolded(Vec<Item>),
     Plan(Vec<PlanStep>),
     PlanNote {
@@ -650,6 +651,12 @@ impl ToolRow {
         };
         said.unwrap_or_default().to_string()
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangedRow {
+    pub row: ToolRow,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
