@@ -1,12 +1,12 @@
 //! What the user wrote and the daemon does not have (yet), as it is kept over the end of the app
-//! (`app::unsent` puts it on disk, `workbench::unsent` collects it and puts it back).
+//! (ADR 0036). `app::unsent` puts it on disk, `workbench::unsent` collects it and puts it back.
 
 use super::*;
 use serde::{Deserialize, Serialize};
 
 pub use super::lost::Of;
 
-/// A workspace or a message, by its id and when it was made: ids are used again after a purge.
+/// By id and when it was made: ids are used again after a purge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
     pub id: i64,
@@ -40,7 +40,6 @@ impl From<&Project> for Made {
     }
 }
 
-/// One text and where it was.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Unsent {
     /// None: no workspace was open yet.
@@ -54,7 +53,6 @@ pub struct Unsent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum What {
-    /// In the text box of a line, with what was picked there.
     Draft {
         message: Message,
         options: TurnOptions,
@@ -62,44 +60,54 @@ pub enum What {
         #[serde(default)]
         newest: Option<NodeId>,
     },
-    /// Picked for the next message of a line, or of a workspace's "New chat".
     Pick {
         options: TurnOptions,
         /// The newest message there was then ([`Model::spoken_since`]).
         newest: Option<NodeId>,
     },
-    /// In the queue of a line, until `reply` ends.
     Held {
         reply: Made,
         messages: Vec<Message>,
         after_stop: bool,
         options: TurnOptions,
     },
-    /// In the editor of a message, or of what a reply shows.
-    Edit { reply: bool, text: String },
-    /// A side question in the btw panel of a line. `open`: the panel was.
-    Question { text: String, open: bool },
-    /// In the description field of a chat, or saved there and not confirmed.
-    About { text: String },
-    /// The same in the text box (`E`), where only Enter saves it.
-    AboutInBox { text: String },
-    /// On a card, and not confirmed (`state::notes`).
+    Edit {
+        reply: bool,
+        text: String,
+    },
+    /// `open`: the panel was.
+    Question {
+        text: String,
+        open: bool,
+    },
+    /// Being typed, or saved and not confirmed.
+    About {
+        text: String,
+    },
+    /// In the text box (`E`), where only Enter saves it.
+    AboutInBox {
+        text: String,
+    },
     Note {
         view: Made,
         text: String,
         known: Vec<u64>,
     },
-    /// In the "Add a step" line of a card.
-    Step { view: Made, text: String },
-    /// In a rename field.
-    Name { of: Named, text: String },
-    /// A name that was saved, and not confirmed (`state::lost`).
+    Step {
+        view: Made,
+        text: String,
+    },
+    Name {
+        of: Named,
+        text: String,
+    },
+    /// Saved, and not confirmed (`state::lost`).
     Again {
         of: Of,
         value: Value,
         known: Vec<Value>,
     },
-    /// Sent, and nobody knows whether it arrived ([`Model::sent_before`]).
+    /// Nobody knows whether it arrived ([`Model::sent_before`]).
     Sent {
         call: Call,
         request: u64,
@@ -108,7 +116,6 @@ pub enum What {
     },
 }
 
-/// Whose name, or new step, a rename field holds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Named {
@@ -129,7 +136,6 @@ pub enum Named {
 }
 
 impl Unsent {
-    /// It belongs to a card, not to a message.
     pub(crate) fn on_card(&self) -> bool {
         use Named::{Card, Step};
         matches!(
@@ -143,7 +149,6 @@ impl Unsent {
         )
     }
 
-    /// The attachments in it.
     pub fn files_mut(&mut self) -> Vec<&mut Vec<AttachmentInput>> {
         match &mut self.what {
             What::Draft { message, .. } => vec![&mut message.files],
@@ -157,7 +162,6 @@ impl Unsent {
     }
 }
 
-/// The node a call with words of the user goes from.
 fn says_from(call: &Call) -> Option<NodeId> {
     match call {
         Call::AsideAsk { node_id, .. }
@@ -172,20 +176,19 @@ fn says_from(call: &Call) -> Option<NodeId> {
 }
 
 impl Model {
-    /// Message `id` and its workspace, if they are loaded.
     pub(crate) fn made(&self, id: NodeId) -> Option<(Made, Made)> {
         let node = self.any_node(id)?;
         let project = self.projects.iter().find(|p| p.id == node.project_id)?;
         Some((project.into(), node.into()))
     }
 
-    /// `m` is loaded, and no other message that got its id.
+    /// Not another message that got its id.
     pub(crate) fn has(&self, m: Made) -> bool {
         (self.index_of(m.id)).is_some_and(|i| self.nodes[i].created_at == m.at)
     }
 
-    /// The words that went out and may have arrived, each with the node they went from. `wire`: the
-    /// connection's calls without an answer, by request id.
+    /// May have arrived; each with the node it went from. `wire`: the connection's calls without an
+    /// answer, by request id.
     pub(crate) fn sent_unanswered<'a>(
         &self,
         wire: impl Iterator<Item = (u64, &'a Call)>,
@@ -213,7 +216,6 @@ impl Model {
             .collect()
     }
 
-    /// The newest message that is known, before the text in the box of `line` is sent.
     pub(crate) fn newest_before(&self, line: NodeId) -> Option<NodeId> {
         // A branch that has no message yet: its first one takes that node.
         if (self.any_node(line)).is_some_and(|n| n.status == NodeStatus::Draft) {
@@ -223,7 +225,6 @@ impl Model {
         all.map(|n| n.id).max()
     }
 
-    /// The user said something in `line` after message `newest`.
     pub(crate) fn spoken_since(&self, line: NodeId, newest: Option<NodeId>) -> bool {
         self.nodes.iter().any(|n| {
             n.role == Role::User
@@ -233,9 +234,8 @@ impl Model {
         })
     }
 
-    /// The box of `line` held `text` when an app ended. It was sent after all: by `request`, if that
-    /// is known, else a message came to the line since (after `newest`) that says this and what was
-    /// typed in the last second.
+    /// Whether the `text` an app that ended had in the box of `line` was sent after all: by
+    /// `request`, if that is known, else by the messages after `newest`.
     pub(crate) fn sent_since(
         &self,
         line: NodeId,
@@ -259,7 +259,7 @@ impl Model {
     }
 
     /// The app that sent `call` ended before the answer came: the daemon's lists tell whether it
-    /// arrived, as after a lost connection. The open workspace's messages are loaded.
+    /// arrived.
     pub(crate) fn sent_before(
         &mut self,
         call: Call,
@@ -285,8 +285,8 @@ impl Model {
         }
     }
 
-    /// Messages that wait inside the model: for their chat's mode, for the answer about the folder's
-    /// files, or for their workspace to be open.
+    /// They wait for their chat's mode, for the answer about the folder, or for their workspace to
+    /// be open.
     pub(crate) fn never_sent(&self) -> Vec<Call> {
         let kept = self.turns_kept().chain(self.folder_kept()).cloned();
         let returned = self.returned.iter().map(|(node_id, m)| Call::TurnSend {
@@ -298,7 +298,6 @@ impl Model {
         kept.chain(returned).collect()
     }
 
-    /// First messages of workspaces whose chat is not made yet.
     pub(crate) fn first_unsent(&self) -> Vec<(ProjectId, Message, TurnOptions)> {
         (self.first_message.iter().chain(&self.first_returned))
             .map(|m| {
@@ -311,7 +310,6 @@ impl Model {
             .collect()
     }
 
-    /// Edits of what a reply shows that the daemon has not confirmed.
     pub(crate) fn shown_edits_unsaved(&self) -> impl Iterator<Item = &(NodeId, String)> {
         self.shown_edits_out.iter().chain(&self.shown_edits_back)
     }

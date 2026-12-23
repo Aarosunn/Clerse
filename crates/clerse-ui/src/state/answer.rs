@@ -1,23 +1,18 @@
 //! Questions a reply leaves with its end (PROTOCOL.md, "Questions"): no CLI waits for them, so the
-//! chat's next message is the answer. The card asks them one by one and sends that message.
+//! chat's next message is the answer.
 
 use super::*;
 
-/// What became of the questions a reply left.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Left {
-    /// It left none a card could ask.
     Nothing,
-    /// This one is next on the card.
     Open(Question),
-    /// The options that were picked.
     Chose(String),
-    /// The next message says something else.
     Words,
 }
 
 /// `t` asks, and nobody waits for the answer. A CLI that waits asks through the permission bridge,
-/// which leaves its mark on the call; on rows older than that mark the call has the answer.
+/// which leaves its mark on the call.
 pub fn leaves_question(t: &ToolCall) -> bool {
     t.kind == ToolKind::Question
         && t.permission.is_none()
@@ -25,7 +20,6 @@ pub fn leaves_question(t: &ToolCall) -> bool {
         && t.input.get("answers").is_none()
 }
 
-/// The questions reply `n` left, when each has options to pick from.
 fn left_questions(n: &Node) -> Vec<Question> {
     if n.role != Role::Assistant || n.status != NodeStatus::Done {
         return vec![];
@@ -38,12 +32,11 @@ fn left_questions(n: &Node) -> Vec<Question> {
     all
 }
 
-/// The question on one line, as the message that answers several names it.
 fn named(q: &Question) -> String {
     q.question.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The message that answers `qs` with `picks`: the option alone, or a "question: option" line each.
+/// The option alone, or a "question: option" line each.
 fn answer_text(qs: &[Question], picks: &[usize]) -> String {
     let label = |(q, &i): (&Question, &usize)| q.options[i].0.clone();
     match qs {
@@ -55,7 +48,6 @@ fn answer_text(qs: &[Question], picks: &[usize]) -> String {
     }
 }
 
-/// The options message `text` picks, when it is one [`answer_text`] makes.
 fn chosen_in(qs: &[Question], text: &str) -> Option<String> {
     let mut lines = text.trim().lines();
     let mut out = vec![];
@@ -72,7 +64,6 @@ fn chosen_in(qs: &[Question], text: &str) -> Option<String> {
 }
 
 impl Model {
-    /// What became of the questions reply `n` left, `next` being the message after it.
     pub fn left(&self, n: &Node, next: Option<&Node>) -> Left {
         let qs = left_questions(n);
         if qs.is_empty() {
@@ -84,7 +75,6 @@ impl Model {
         let picks = self.picked(n.id);
         match qs.get(picks.len()) {
             Some(q) => Left::Open(q.clone()),
-            // On its way.
             None => Left::Chose(chosen_in(&qs, &answer_text(&qs, picks)).unwrap_or_default()),
         }
     }
@@ -96,7 +86,6 @@ impl Model {
         }
     }
 
-    /// The question reply `node` waits with, unless the chat went on after it.
     pub fn open_question(&self, node: NodeId) -> Option<Question> {
         let n = &self.nodes[self.index_of(node)?];
         let next = self.nodes.iter().find(|c| {
@@ -108,7 +97,7 @@ impl Model {
         }
     }
 
-    /// Option `i` of the question reply `node` waits with. The last one sends the message.
+    /// Option `i`; the last question's answer sends the message.
     pub fn answer_question(&mut self, node: NodeId, i: usize) -> Vec<Call> {
         if (self.open_question(node)).is_none_or(|q| i >= q.options.len()) {
             return vec![];
@@ -126,8 +115,8 @@ impl Model {
         text.map_or_else(Vec::new, |t| self.submit_to(node, t.as_str()))
     }
 
-    /// `prompt` was not taken by the daemon: if it was the card's answer, the card asks again
-    /// (`true`), and nothing goes into the text box.
+    /// `true`: `prompt` was the card's answer, so the card asks again and nothing goes into the
+    /// text box.
     pub(super) fn unanswer(&mut self, node: NodeId, prompt: &str) -> bool {
         let Some(at) = self.index_of(node) else {
             return false;

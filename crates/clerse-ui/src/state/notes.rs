@@ -1,15 +1,11 @@
-//! What the user wrote on a card (a note's text, the steps of a list) until the daemon has it.
-//!
-//! The newest text wins, in this app and at the daemon: it is laid over every copy of the card
-//! that comes meanwhile, and sent again after a lost connection. Text of another window that it
-//! writes over goes into a card of its own; two lists become one.
+//! What the user wrote on a card (a note's text, the steps of a list) until the daemon has it (ADR
+//! 0036, "Texts on cards" and "Two windows with one card").
 
 use super::unsent::{Made, What};
 use super::*;
 use clerse_protocol::{View, ViewId, ViewItem, ViewKind, ViewState};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// The text of a card that the daemon has not confirmed.
 #[derive(Debug, Clone)]
 pub(crate) struct Unsaved {
     project: ProjectId,
@@ -19,11 +15,10 @@ pub(crate) struct Unsaved {
     /// What the text was made from, and what was sent of it since ([`mark`]s): a copy of the card
     /// with one of these is only older. Any other is by another window.
     known: Vec<u64>,
-    /// Nothing is on its way with it: it goes out when the daemon tells of the card next.
+    /// Goes out when the daemon tells of the card next.
     waits: bool,
 }
 
-/// A text by its hash.
 fn mark(text: &str) -> u64 {
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
@@ -56,7 +51,7 @@ impl Model {
         }
     }
 
-    /// [`Self::wrote`], and it goes to the daemon now, if the card is here to be sent.
+    /// [`Self::wrote`], and it goes to the daemon now, if the card is here.
     pub(crate) fn saving(&mut self, id: ViewId, text: &str) {
         self.wrote(id, text);
         let here = self.views.iter().any(|v| v.id == id);
@@ -68,7 +63,6 @@ impl Model {
         }
     }
 
-    /// A `view.update` with `text` did not get to the daemon, or was refused.
     pub(super) fn not_saved(&mut self, id: ViewId, text: &str) {
         if let Some(u) = self.unsaved.get_mut(&id)
             && u.known.contains(&mark(text))
@@ -77,8 +71,8 @@ impl Model {
         }
     }
 
-    /// `v`, a card as the daemon has it, with the text the user wrote on it since. What has to be
-    /// sent for that is in `view_calls`.
+    /// `v` with the text the user wrote on it since. What has to be sent for that is in
+    /// `view_calls`.
     pub(super) fn with_ours(&mut self, mut v: View) -> View {
         let theirs = v.item.text.clone().unwrap_or_default();
         let Some(u) = (self.unsaved.get_mut(&v.id)).filter(|u| u.at == v.created_at) else {
@@ -103,7 +97,6 @@ impl Model {
         v
     }
 
-    /// `v` reads what the user wrote on it, which goes out if it waits for that.
     fn lay_over(&mut self, v: &mut View) {
         let Some(u) = self.unsaved.get_mut(&v.id) else {
             return;
@@ -148,11 +141,9 @@ impl Model {
         self.notice(TWO_WINDOWS.into());
     }
 
-    /// The cards of the open workspace, as the daemon lists them.
     pub(super) fn list_views(&mut self, views: Vec<View>) {
         self.views = views.into_iter().map(|v| self.with_ours(v)).collect();
         self.views_rev += 1;
-        // A note of its own that was not made: unless it was, and only the answer was lost.
         let (views, open) = (&self.views, self.project);
         let calls = &mut self.view_calls;
         self.other_texts.retain_mut(|(call, out)| {
@@ -174,7 +165,7 @@ impl Model {
         });
     }
 
-    /// `call`, a `view.create`, was answered: `made`, or it has to be sent again.
+    /// `made`, or it has to be sent again.
     pub(super) fn other_text_answered(&mut self, call: &Call, made: bool) {
         let Some(i) = self.other_texts.iter().position(|(c, _)| c == call) else {
             return;
@@ -185,18 +176,16 @@ impl Model {
         }
     }
 
-    /// The daemon has listed the cards of the open workspace.
     pub(crate) fn views_read(&self) -> bool {
         (self.project)
             .is_some_and(|project_id| self.listed.contains(&Call::ViewList { project_id }))
     }
 
-    /// Card `m`, if it is here and no other that got its id.
+    /// Not another card that got its id.
     pub(crate) fn card(&self, m: Made) -> Option<&View> {
         (self.views.iter()).find(|v| v.id == m.id && v.created_at == m.at)
     }
 
-    /// The texts the daemon has not confirmed, with their workspaces.
     pub(crate) fn notes_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
         self.unsaved.iter().map(|(&id, u)| {
             let what = What::Note {
@@ -211,7 +200,7 @@ impl Model {
     /// An app that ended left `text` for card `view`. The cards are read ([`Self::views_read`]).
     pub(crate) fn note_again(&mut self, view: Made, text: String, known: Vec<u64>) -> Vec<Call> {
         let Some(mut v) = self.card(view).cloned() else {
-            return vec![]; // it was deleted
+            return vec![];
         };
         if v.item.text.as_ref() == Some(&text) {
             return vec![];

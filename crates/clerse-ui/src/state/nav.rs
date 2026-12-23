@@ -1,19 +1,14 @@
-//! Selection, stepping, modes, the permission queue and node upsert / reorder.
-
 use super::*;
 use lost::Of;
 
-/// What a window shows, from its first message to its last ([`Model::line_of`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Line {
     /// The window's id: its first message's first attempt.
     pub head: NodeId,
-    /// The last message or reply: where the next message goes on from.
     pub tip: NodeId,
 }
 
 impl Model {
-    /// `j` / `k`: the next / previous node drawn on the canvas (closed chats are skipped).
     pub(super) fn step(&mut self, delta: i64) {
         let shown = self.shown();
         if shown.is_empty() {
@@ -28,8 +23,6 @@ impl Model {
         self.select_named(self.nodes[shown[next]].id);
     }
 
-    /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder. Not the
-    /// messages nobody wrote: they are no bubbles, so no cursor stands on one.
     pub(super) fn shown(&self) -> Vec<usize> {
         let mut off = false;
         self.nodes
@@ -46,16 +39,14 @@ impl Model {
             .collect()
     }
 
-    /// Where a prompt, `b` or a btw goes: the selection, only while it is a loaded node in a
-    /// chat on the canvas. A selection left in a closed chat or on a deleted node is `None`
-    /// (the canvas shows the "New chat" window then), so nothing is sent where it cannot be seen.
+    /// Where a prompt, `b` or a btw goes. A selection in a closed chat or on a deleted node is
+    /// `None`, so nothing is sent where it cannot be seen.
     pub fn live_selected(&self) -> Option<NodeId> {
         self.selected
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    /// Opening `id` (Hub, inbox): select it and, if its chat was closed, put the
-    /// chat back on the canvas.
+    /// Puts a closed chat back on the canvas.
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         self.select_named(id);
         match self.root_of(id) {
@@ -64,10 +55,8 @@ impl Model {
         }
     }
 
-    /// Move the selection (keys, clicks on a window, a request's owning thread).
     pub fn select(&mut self, id: Option<NodeId>) {
         if let Some(id) = id {
-            // An armed edit belongs to its thread: another branch's click must not receive it.
             if let Some(edited) = self.resend
                 && !self.same_window(edited, id)
             {
@@ -83,35 +72,28 @@ impl Model {
         }
     }
 
-    /// [`Self::select`] for what names message `id`: its window scrolls to it.
+    /// [`Self::select`], and the window scrolls to `id`.
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
         self.named = Some(id);
     }
 
-    /// The selection follows a turn that just started onto its streaming reply `id`; the view
-    /// follows the stream from there (`followed`).
     pub(super) fn follow_turn(&mut self, id: NodeId) {
         self.select(Some(id));
         self.followed = Some(id);
     }
 
-    /// The turn whose reply is `id` started: follow it in the window the user is in. Any other
-    /// window (a held message sent there, a turn another client started, a branch that runs beside
-    /// this one) streams on its own and does not take the selection.
+    /// Follows reply `id` in the window the user is in; any other window streams on its own and
+    /// does not take the selection.
     pub(super) fn turn_started(&mut self, id: NodeId) {
         if self.live_selected().is_none_or(|s| self.same_window(s, id)) {
             self.follow_turn(id);
-            // What was said before the turn is over; that it runs, the chat shows.
             self.status.clear();
         }
     }
 
-    /// The line a message typed at `id` goes on: its window's, which is a docked branch's where one
-    /// stands in place; of an attempt that was replaced, the line that shows its message. `None`:
-    /// not loaded.
-    // ponytail: looks at every message of the project, O(nodes), to see whether the threads still
-    // stand. Asked when something is sent, starts or is taken back, and while a request waits.
+    /// The line a message typed at `id` goes on: a docked branch's where one stands in place; of a
+    /// replaced attempt, the line that shows its message.
     pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
         self.line(id, true)
     }
@@ -141,8 +123,7 @@ impl Model {
         to.is_some() && to == self.own_line(b).map(|l| l.head)
     }
 
-    /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared
-    /// from the box too, so Esc does not leave it behind as a draft prompt (review-6 #3).
+    /// Leaving the composer: drop what it was armed for.
     pub(super) fn disarm(&mut self) {
         self.coming.leave();
         self.resend = None;
@@ -157,14 +138,13 @@ impl Model {
             self.disarm();
         }
         self.mode = mode;
-        // Out of a new chat's composer (`focus_composer_over_card`): a waiting card takes the keys back.
         if mode == Mode::Normal {
             self.sync_modal();
         }
     }
 
-    /// Out of the text box by a click: as `set_mode(Normal)`, but the selection stays where it is, also
-    /// when it is another chat that waits.
+    /// Out of the text box by a click: the selection stays where it is, also when another chat
+    /// waits.
     fn box_left(&mut self) {
         self.disarm();
         self.mode = Mode::Normal;
@@ -174,27 +154,21 @@ impl Model {
         }
     }
 
-    /// The user made a new chat or branch, or pressed Enter: the composer takes the keys, even
-    /// over a waiting request, so what they type is text, never y / a / n for a card (F verify4
-    /// t2: a stray `a` became "always allow"). The card keeps its buttons and takes the keys back once the
-    /// composer is left (`set_mode` / `enter_mode` to Normal).
+    /// The composer takes the keys, even over a waiting request (ADR 0012, "a letter typed as
+    /// text").
     pub(super) fn focus_composer_over_card(&mut self) {
         self.leave_modal();
         self.enter_mode(Mode::Insert);
         self.keys_to_box = true;
     }
 
-    /// The text box got the keys (`typing`) or the canvas did, by a click: the mode follows, so the
-    /// next model step does not hand them back (`Workbench::after_model` puts the focus where the
-    /// mode says). An armed edit keeps its box: only Esc or sending ends it.
+    /// By a click: the mode follows the keys (`typing`: to the text box). An armed edit keeps its
+    /// box: only Esc or sending ends it.
     pub fn keys_moved(&mut self, typing: bool) {
         let armed = self.resend.is_some() || self.btw_armed || self.desc_armed.is_some();
         match (self.mode, typing) {
             (Mode::Normal, true) => self.mode = Mode::Insert,
             (Mode::Insert, false) if !armed => self.box_left(),
-            // Over a waiting card: where the keys go once it is answered. The card stays in
-            // request mode (its buttons still answer a click); Esc then only leaves the text box
-            // (`key_modal`).
             (Mode::Modal, true) => self.prev_mode = Mode::Insert,
             (Mode::Modal, false) if !armed && self.prev_mode == Mode::Insert => {
                 self.prev_mode = Mode::Normal;
@@ -203,8 +177,7 @@ impl Model {
         }
     }
 
-    /// A click took the keys from the text box: what Esc typed there does, and nothing where none
-    /// was typed in. A card that waits gets the keys, not an answer.
+    /// A click took the keys from the text box. A card that waits gets the keys, not an answer.
     pub fn leave_box(&mut self) {
         match self.mode {
             Mode::Insert | Mode::AddProject => self.box_left(),
@@ -231,7 +204,6 @@ impl Model {
         }
     }
 
-    /// Remove a request from the queue (resolved event or our own reply).
     pub(super) fn drop_permission(&mut self, request_id: &str) -> Option<PermissionRequest> {
         let i = self
             .permissions
@@ -262,13 +234,8 @@ impl Model {
         let reads_another = self.front().is_some();
         self.permissions.push(req);
         if self.oldest_request().is_none() {
-            // No card can be drawn (another project, a closed chat, a node not loaded): inbox
-            // badge only, keys stay where they are.
             return;
         }
-        // Put the card on screen: select the thread that owns it, unless the user is typing
-        // (the composer must not jump to another thread under their cursor) or has a card before
-        // them, whose keys must not become another's.
         let mode = match self.mode {
             Mode::Modal => self.prev_mode,
             mode => mode,
@@ -281,8 +248,8 @@ impl Model {
         self.enter_modal();
     }
 
-    /// In request mode, select the message a card stands at: the one the keys answer, or, where the
-    /// selected chat waits for nothing, the one that waits longest.
+    /// Selects the message of the card the keys answer or, where the selected chat waits for
+    /// nothing, of the one that waits longest.
     pub(super) fn show_front(&mut self) {
         let owner = (self.front().or(self.oldest_request())).map(|p| p.node_id);
         let typing = self.coming.typing().is_some();
@@ -294,8 +261,7 @@ impl Model {
         }
     }
 
-    /// The card of request `id` was clicked: it is the one before the user, so it has the keys, and
-    /// its chat is the selected one. False when it does not wait here any more.
+    /// False when the request does not wait any more.
     pub fn pick_card(&mut self, id: &str) -> bool {
         let owner = self.drawn_requests().find(|p| p.request_id == id);
         let Some(owner) = owner.map(|p| p.node_id) else {
@@ -309,8 +275,7 @@ impl Model {
         self.front_request() == Some(id)
     }
 
-    /// The card takes the keys. Not from the path field: that one keeps them, and gives them to the
-    /// card when it closes (`set_mode`).
+    /// Not from the path field: that one keeps them, and gives them to the card when it closes.
     pub(super) fn enter_modal(&mut self) {
         if !matches!(self.mode, Mode::Modal | Mode::AddProject) {
             self.prev_mode = self.mode;
@@ -352,15 +317,14 @@ impl Model {
         }
     }
 
-    /// Node `id`, also of the own chat of an agent whose window is open.
     pub(super) fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         (self.nodes.iter_mut())
             .chain(self.agent_chats.nodes_mut())
             .find(|n| n.id == id)
     }
 
-    /// Insert or replace a node, then restore preorder. A new version of a message under the same
-    /// parent stays where it is: a reply sends many, and an order costs a look at every message.
+    /// A new version of a message under the same parent stays where it is: a reply sends many, and
+    /// an order costs a look at every message.
     pub(super) fn upsert(&mut self, node: Node) {
         let id = node.id;
         match self.index_of(id) {
@@ -384,15 +348,12 @@ impl Model {
             .map(Some)
             .collect();
         self.depth = order.iter().map(|&(_, d)| d).collect();
-        // Room for the next few: a list that doubles keeps up to a kilobyte per message for nothing.
         self.nodes = Vec::with_capacity(old.len() + 16);
         (self.nodes).extend(order.iter().filter_map(|&(i, _)| old[i].take()));
         self.sync_modal();
     }
 
-    /// The node set changed (a chat closed or reopened, nodes loaded or deleted): request mode
-    /// follows whether a card is drawn. A reopened chat's card takes the keys and comes on
-    /// screen; when the drawn card's chat closes, the keys go back to the canvas.
+    /// The node set changed: request mode follows whether a card is drawn.
     pub(super) fn sync_modal(&mut self) {
         self.front_moved();
         match (self.oldest_request().is_some(), self.mode) {

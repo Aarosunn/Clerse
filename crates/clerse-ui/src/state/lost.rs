@@ -1,15 +1,6 @@
-//! What the user did while the connection broke, or without a daemon.
-//!
-//! - Text goes its own ways: `state::notes`, `state::about`, `Model::lost_sends`, `state::unsent`.
-//! - A value that was set ([`sets`]: a name, a setting, archive on or off, ...) shows at once, is
-//!   laid over what the daemon lists, and goes out again once the daemon has said that it still has
-//!   the old one. If another window has set another one meanwhile, that one stays and the status
-//!   says so.
-//! - Anything else ([`Model::once`]) is never sent again: the user meant that moment. The daemon's
-//!   next list tells whether it was done; if not, or if no list can tell, the status says so.
-//!
-//! What a CLI may do (an answer to a request, a mode, an allowed tool, what a timeout does) is
-//! always of the last kind.
+//! What the user did while the connection broke, or without a daemon (ADR 0036). A value that was
+//! set ([`sets`]) shows at once and goes out again. Anything else ([`Model::once`]) is never sent
+//! again: the daemon's next list tells whether it was done.
 
 use super::*;
 use clerse_protocol::{Author, CollectionId, ItemState};
@@ -18,20 +9,16 @@ use serde_json::json;
 
 const WAITS: &str = "not connected — it goes out when the daemon is back";
 
-/// The settings that go out again. None that lets a CLI do more may stand here.
+/// None that lets a CLI do more may stand here.
 const SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
 
-/// What a value is of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Of {
     Chat(NodeId, ChatField),
     Canvas(ProjectId, CanvasField),
-    /// A global setting, by its key.
     Setting(String),
-    /// The name of an account.
     Account(AccountId),
-    /// That there is a collection with this name.
     Collection(String),
 }
 
@@ -54,7 +41,6 @@ pub enum CanvasField {
     State,
 }
 
-/// A value the daemon has not confirmed.
 #[derive(Debug, Clone)]
 pub(super) struct Again {
     of: Of,
@@ -64,13 +50,11 @@ pub(super) struct Again {
     /// What the user changed, and what was sent of it since: with one of these the daemon is only
     /// behind. Any other is by another window.
     known: Vec<Value>,
-    /// Nothing is on its way with it: it goes out when the daemon tells what it has.
+    /// Goes out when the daemon tells what it has.
     waits: bool,
-    /// The undo step it is.
     entry: Option<u64>,
 }
 
-/// A call that is not sent again.
 #[derive(Debug, Clone)]
 pub(super) struct LostClick {
     call: Call,
@@ -88,7 +72,7 @@ fn name(text: &str, by: Author) -> Value {
     }
 }
 
-/// The values `call` sets, if that is all it does and setting them twice is the same as once.
+/// Empty if `call` does anything else, or if setting it twice is not the same as once.
 fn sets(call: &Call) -> Vec<(Of, Value)> {
     let canvas = |id, to: &Option<CollectionId>, state: &Option<ItemState>| {
         let to = to.map(|c| (Of::Canvas(id, CanvasField::Collection), json!(c)));
@@ -151,7 +135,6 @@ fn sets(call: &Call) -> Vec<(Of, Value)> {
     }
 }
 
-/// The calls that set `of` to `value`.
 fn calls(of: &Of, value: &Value) -> Vec<Call> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     match of {
@@ -207,7 +190,6 @@ fn calls(of: &Of, value: &Value) -> Vec<Call> {
 }
 
 impl Of {
-    /// What the status line calls it.
     fn word(&self) -> &'static str {
         match self {
             Of::Chat(_, ChatField::Name) => "the name of a chat",
@@ -219,7 +201,6 @@ impl Of {
         }
     }
 
-    /// The user typed `value`.
     fn typed<'a>(&'a self, value: &'a Value) -> Option<&'a str> {
         match self {
             Of::Chat(_, ChatField::Name) if value[1] == json!(Author::Owner) => value[0].as_str(),
@@ -231,13 +212,11 @@ impl Of {
 }
 
 impl Again {
-    /// The daemon has `theirs`, and no other window did that.
+    /// `theirs` is not by another window.
     fn knew(&self, theirs: &Value) -> bool {
         self.known.contains(theirs)
             || match self.of {
-                // The owner's name comes before one an agent gave meanwhile.
                 Of::Chat(_, ChatField::Name) => theirs[1] == json!(Author::Agent),
-                // It had not been read yet.
                 Of::Setting(_) => self.known.contains(&Value::Null),
                 _ => false,
             }
@@ -245,9 +224,7 @@ impl Again {
 }
 
 impl Model {
-    // ---------- values ----------
-
-    /// The value of `of` as this app has it; `None`: what it is of is not loaded, or gone.
+    /// `None`: what it is of is not loaded, or gone.
     fn now(&self, of: &Of) -> Option<Value> {
         Some(match of {
             Of::Chat(id, field) => {
@@ -278,7 +255,6 @@ impl Model {
         })
     }
 
-    /// `of` is `value` on screen.
     fn put(&mut self, of: &Of, value: &Value) {
         let yes = value == &json!(true);
         match of {
@@ -318,38 +294,33 @@ impl Model {
                     a.name = value.as_str().unwrap_or_default().into();
                 }
             }
-            // It has no id to be listed with before the daemon has made it.
             Of::Collection(_) => {}
         }
     }
 
-    /// `call` only sets values of things that are here.
     fn sets_known(&self, call: &Call) -> bool {
         let sets = sets(call);
         !sets.is_empty() && sets.iter().all(|(of, _)| self.now(of).is_some())
     }
 
-    /// `call` is sent again when it gets lost: not as a part of undo step `entry` that does more than
-    /// set values, or half of that step would be done.
+    /// Not as a part of undo step `entry` that does more than set values, or half of that step
+    /// would be done.
     pub(super) fn goes_again(&self, call: &Call, entry: Option<u64>) -> bool {
         self.sets_known(call)
             && (entry.and_then(|id| self.undo.entry(id)))
                 .is_none_or(|e| e.only_calls(|c| !sets(c).is_empty()))
     }
 
-    /// Without a daemon `call` is taken all the same. Not what moves the windows of the canvas: its
-    /// layout cannot be saved then.
+    /// Without a daemon. Not what moves the windows of the canvas: its layout cannot be saved then.
     pub(super) fn waits_for_daemon(&self, call: &Call) -> bool {
         use ChatField::{Docked, OffCanvas};
         let moves = |(of, _): &(Of, Value)| matches!(of, Of::Chat(_, OffCanvas | Docked));
         self.sets_known(call) && !sets(call).iter().any(moves)
     }
 
-    /// `call` ([`Self::goes_again`]) did not get to the daemon, or nobody knows. `entry`: its undo
-    /// step.
     pub(super) fn set_again(&mut self, call: &Call, entry: Option<u64>) {
         if let Call::ProjectUpdateMany { .. } = call {
-            menu_live::update_answered(&mut self.menu, call); // it is no refusal
+            menu_live::update_answered(&mut self.menu, call);
         }
         for (of, value) in sets(call) {
             let Some(now) = self.now(&of) else { continue };
@@ -371,7 +342,6 @@ impl Model {
         }
     }
 
-    /// `calls` go out: a value they set is the newest one.
     pub(super) fn sending(&mut self, calls: &[Call]) {
         if self.again.is_empty() {
             return;
@@ -385,8 +355,8 @@ impl Model {
         }
     }
 
-    /// The daemon has said what the things are that `which` names. Values it does not have yet are
-    /// laid over that; what has to be sent for them is in `view_calls`.
+    /// Values the daemon does not have yet are laid over what it said; what has to be sent for them
+    /// is in `view_calls`.
     pub(super) fn heard_of(&mut self, which: impl Fn(&Of) -> bool) {
         if self.again.is_empty() {
             return;
@@ -398,7 +368,7 @@ impl Model {
                 continue;
             };
             if theirs == a.value {
-                continue; // only the answer was lost
+                continue;
             }
             if !a.knew(&theirs) {
                 if let Some(id) = a.entry {
@@ -421,7 +391,6 @@ impl Model {
         }
     }
 
-    /// The daemon did `call`.
     pub(super) fn set_answered(&mut self, call: &Call) {
         if !self.again.is_empty() {
             let done = sets(call);
@@ -429,7 +398,6 @@ impl Model {
         }
     }
 
-    /// The daemon refused `call`: what it has shows again.
     pub(super) fn set_refused(&mut self, call: &Call) {
         if self.again.is_empty() {
             return;
@@ -446,9 +414,8 @@ impl Model {
         }
     }
 
-    /// The names the user typed that the daemon has not confirmed, for the next start of the app:
-    /// what each is of, the value, and what the daemon may have. `wire`: the connection's calls
-    /// without an answer, by request id.
+    /// For the next start of the app. `wire`: the connection's calls without an answer, by request
+    /// id.
     pub(crate) fn names_unsaved<'a>(
         &self,
         wire: impl Iterator<Item = (u64, &'a Call)>,
@@ -458,7 +425,7 @@ impl Model {
         let mut out: Vec<(Of, Value, Vec<Value>)> = vec![];
         for (of, value) in wire.into_iter().flat_map(|(_, call)| sets(call)) {
             if self.again.iter().any(|a| a.of == of) {
-                continue; // `sending` has it there
+                continue;
             }
             if let Some((_, last, known)) = out.iter_mut().find(|o| o.0 == of) {
                 known.push(std::mem::replace(last, value));
@@ -484,7 +451,7 @@ impl Model {
     /// An app that ended left these ([`Self::names_unsaved`]). Returns the calls to send.
     pub(crate) fn name_again(&mut self, of: Of, value: Value, known: Vec<Value>) -> Vec<Call> {
         if self.again.iter().any(|a| a.of == of) {
-            return vec![]; // named again since
+            return vec![];
         }
         self.again.push(Again {
             theirs: self.now(&of).unwrap_or_default(),
@@ -497,7 +464,6 @@ impl Model {
         match of {
             Of::Account(_) => vec![Call::AccountList {}],
             Of::Collection(_) => vec![Call::CollectionList {}],
-            // Its messages are read.
             _ => {
                 self.heard_of(|o| *o == of);
                 std::mem::take(&mut self.view_calls)
@@ -505,14 +471,11 @@ impl Model {
         }
     }
 
-    // ---------- clicks ----------
-
-    /// How the status line calls `call`, if nothing sends it again and nothing else tells what became
-    /// of it. Every call is named here: a new one has to be sorted.
+    /// How the status line calls `call`, if nothing sends it again and nothing else tells what
+    /// became of it. Every call is named here: a new one has to be sorted.
     fn once(&self, call: &Call) -> Option<&'static str> {
         let own = |id| self.unsaved.contains_key(id);
         Some(match call {
-            // They change nothing.
             Call::ProjectList {}
             | Call::CollectionList {}
             | Call::NodeList { .. }
@@ -543,7 +506,6 @@ impl Model {
             | Call::ShellOutput { .. }
             | Call::ChatGetMode { .. }
             | Call::ProjectFiles { .. } => return None,
-            // The words are kept (`lost_sends`, `abouts`, the form), or it is no click of the app.
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }
@@ -569,9 +531,7 @@ impl Model {
             Call::ViewCreate { .. } if self.other_texts.iter().any(|(c, _)| c == call) => {
                 return None;
             }
-            // It goes on top of what `canvas.get` brings (`layout_refused`).
             Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project => return None,
-            // Values: only those that cannot go again (`goes_again`) are named.
             Call::ChatUpdate { .. } => "rename a chat",
             Call::ChatCanvas { .. } => "close or open a chat",
             Call::BranchDock { .. } => "minimise or open a branch",
@@ -579,13 +539,11 @@ impl Model {
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",
             Call::SettingsSet { .. } => "change a setting",
-            // What a CLI may do.
             Call::PermissionRespond { .. } => "your answer",
             Call::ChatSetMode { .. } => "the permission mode",
             Call::AllowRuleDelete { .. } => "remove an allowed tool",
             Call::AllowRuleRestore { .. } => "allow a tool again",
             Call::FolderAnswer { .. } => "your answer about the folder",
-            // Meant for that moment, or it makes or takes away something.
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
@@ -604,7 +562,6 @@ impl Model {
             Call::ViewDelete { .. } => "delete a View",
             Call::ViewRestore { .. } => "bring back a View",
             Call::ProjectAdd { .. } => "add a canvas",
-            // Its place in a list that others change too.
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",
             Call::CollectionRestore { .. } => "bring back a collection",
@@ -613,7 +570,6 @@ impl Model {
         })
     }
 
-    /// The answer that tells whether `call` was done ([`Self::was_done`]), if there is one.
     fn told_by(&self, call: &Call) -> Option<Call> {
         let nodes_of = |id: &NodeId| {
             let project_id = self.any_node(*id).map(|n| n.project_id).or(self.project)?;
@@ -655,7 +611,7 @@ impl Model {
         }
     }
 
-    /// `call` was done, as the answer to [`Self::told_by`] has it, which has just come.
+    /// Asked when the answer to [`Self::told_by`] has just come.
     fn was_done(&self, call: &Call) -> bool {
         let view = |id: &clerse_protocol::ViewId| self.views.iter().find(|v| v.id == *id);
         let aside = |id: &AsideId| self.asides.iter().find(|a| a.id == *id);
@@ -735,8 +691,7 @@ impl Model {
         }
     }
 
-    /// `call` got no answer. If it is a click, the daemon's lists tell what became of it. `arrived`:
-    /// it may have got there.
+    /// `arrived`: it may have got there.
     pub fn lost_click(&mut self, call: &Call, arrived: bool) {
         if let Some(what) = self.once(call) {
             self.lost_clicks.push(LostClick {
@@ -748,7 +703,6 @@ impl Model {
         }
     }
 
-    /// `call` was answered: of the lost clicks it tells about, those that were not done are said.
     pub(super) fn tell_lost_clicks(&mut self, call: &Call) {
         if self.lost_clicks.is_empty() {
             return;
@@ -758,7 +712,6 @@ impl Model {
                 Some(by) if by == call && !c.arrived => self.not_done(c.what, true),
                 None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, !c.arrived),
                 Some(by) if by == call => {
-                    // A request that waits no more was answered, or it ended with the daemon.
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
                     let done = self.was_done(&c.call);
                     if !done || unsure {
@@ -770,8 +723,7 @@ impl Model {
         }
     }
 
-    /// Says that `what` was not done, with what else was not since the connection broke. Not `sure`:
-    /// nothing tells.
+    /// Not `sure`: nothing tells.
     pub(super) fn not_done(&mut self, what: &'static str, sure: bool) {
         if !self.lost_said.contains(&(what, sure)) {
             self.lost_said.push((what, sure));
@@ -786,7 +738,7 @@ impl Model {
         self.notice(format!("connection lost — {}", parts.join("; ")));
     }
 
-    /// `call` could not go out: there is no daemon. `again`: it does when there is.
+    /// `again`: it goes out once there is a daemon.
     pub fn not_connected(&mut self, call: &Call, again: bool) {
         match self.once(call) {
             _ if again => self.notice(WAITS.into()),
@@ -795,7 +747,6 @@ impl Model {
         }
     }
 
-    /// The lists that are not read on every connection and tell about what got lost.
     pub(super) fn lists_of_lost(&self) -> Vec<Call> {
         let nodes_of = |id: &NodeId| {
             let project_id = self.any_node(*id)?.project_id;
@@ -808,14 +759,13 @@ impl Model {
                 key: key.clone(),
             }),
             Of::Collection(_) => Some(Call::CollectionList {}),
-            Of::Canvas(..) | Of::Account(_) => None, // always read
+            Of::Canvas(..) | Of::Account(_) => None,
         });
         let clicks = self.lost_clicks.iter().filter_map(|c| c.told_by.clone());
         let mut out = vec![];
         for call in values.chain(clicks) {
             let read = match &call {
                 Call::NodeList { project_id } => Some(*project_id) == self.project,
-                // With the open workspace, and only then.
                 Call::ViewList { .. } | Call::AsideList { .. } | Call::EventsSubscribe { .. } => {
                     true
                 }
@@ -829,7 +779,7 @@ impl Model {
         out
     }
 
-    /// The typed path of a folder that did not get to the daemon is in its field again.
+    /// It is in its field again.
     pub(super) fn path_back(&mut self, call: &Call) {
         if let Call::ProjectAdd { path, .. } = call
             && self.view != View::Menu
@@ -843,7 +793,6 @@ impl Model {
 }
 
 impl Again {
-    /// The user set `value` after this one.
     fn newer(&mut self, value: Value) {
         if self.value != value {
             self.known.push(std::mem::replace(&mut self.value, value));

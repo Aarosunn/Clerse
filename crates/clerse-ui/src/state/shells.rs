@@ -1,26 +1,22 @@
-//! The background shells of the open project's chats in the model (`chat::shells::Book`), those of
-//! every project for the Hub's Daemon page, and the question asked before a branch with running
-//! shells is deleted.
+//! The background shells in the model (`chat::shells::Book`), and the question asked before a
+//! branch with running shells is deleted.
 
 use super::*;
 use crate::chat::shells::Output;
 use clerse_protocol::{Shell, ShellId, ShellStatus};
 
-/// A step that deletes a branch waits: shells still run there, and nothing stops them by itself.
+/// Shells still run in the branch it deletes, and nothing stops them by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellAsk {
-    /// Those that run in the branch.
     pub shells: Vec<ShellId>,
-    /// The step is an undo, not a redo.
+    /// An undo, not a redo.
     pub back: bool,
 }
 
-/// The user's answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellAnswer {
     Stop,
     Leave,
-    /// The branch stays.
     Cancel,
 }
 
@@ -29,7 +25,6 @@ impl Model {
         self.shells.of(root)
     }
 
-    /// The shells of the open project by the reply that started them, oldest first.
     pub fn shells_by_reply(&self) -> HashMap<NodeId, Vec<&Shell>> {
         let mut by: HashMap<NodeId, Vec<&Shell>> = HashMap::new();
         for s in self.shells.all() {
@@ -42,7 +37,6 @@ impl Model {
         self.shells.find(id)
     }
 
-    /// The shell that tool call `call` of reply `node` left running.
     pub fn shell_of_call(&self, node: NodeId, call: &str) -> Option<&Shell> {
         (self.shells.all()).find(|s| s.parent_node_id == node && s.tool_call_id == call)
     }
@@ -56,24 +50,23 @@ impl Model {
         s.status == ShellStatus::Failed && !self.shells.seen(s.id)
     }
 
-    /// The user had shell `s` told: a node says so, or will once its turn begins.
+    /// A node says so, or will once its turn begins.
     pub fn shell_told_by_user(&self, s: &Shell) -> bool {
         let node = |n: &Node| n.content.shell_id == Some(s.id);
         s.told && (self.shells.told_here(s.id) || self.nodes.iter().any(node))
     }
 
-    /// The CLI of `node`'s chat can leave commands running. True until the accounts are known.
+    /// True until the accounts are known.
     pub fn has_shells(&self, node: NodeId) -> bool {
         self.account_of(node).is_none_or(|a| a.capabilities.shells)
     }
 
-    /// The read of the shells of the chat window `win` belongs to, as [`Self::agents_request`].
     pub fn shells_request(&mut self, win: NodeId) -> Option<Call> {
         let root = self.root_of(win)?;
         self.shells.request(root, self.listens())
     }
 
-    /// The tabs of shells `open` are open, and those of `shown` show: their output is read on.
+    /// `open`: shells with a tab; the output of those of `shown` is read on.
     pub fn shells_shown(&mut self, open: &[ShellId], shown: &[ShellId]) -> Vec<Call> {
         self.shells.keep_output(open);
         for &id in shown {
@@ -85,7 +78,6 @@ impl Model {
         self.shells_read(&first)
     }
 
-    /// The next reads of the output of `shown`.
     pub fn shells_read(&mut self, shown: &[ShellId]) -> Vec<Call> {
         let connected = self.connected;
         (shown.iter())
@@ -114,7 +106,7 @@ impl Model {
         vec![Call::ShellTell { shell_id: id }]
     }
 
-    /// The Hub's page that lists every running shell shows: no event tells it of other projects'.
+    /// No event tells of other projects' shells, so the Hub's page asks.
     pub fn wants_running_shells(&self) -> bool {
         use crate::hub::live::Layer;
         use crate::hub::model::Section;
@@ -124,7 +116,6 @@ impl Model {
             && self.menu.sheet.section == Section::Daemon
     }
 
-    /// The shells that run in what `calls` delete.
     fn shells_deleted_by(&self, calls: &[Call]) -> Vec<ShellId> {
         let gone: Vec<NodeId> = (calls.iter())
             .filter_map(|c| match c {
@@ -150,8 +141,7 @@ impl Model {
             .collect()
     }
 
-    /// Whether the step to do next (`calls`) deletes running shells' branch: then it waits for
-    /// [`Self::answer_shells`].
+    /// Then the step waits for [`Self::answer_shells`].
     pub(super) fn asks_about_shells(&mut self, calls: &[Call], back: bool) -> bool {
         let shells = self.shells_deleted_by(calls);
         let asks = !shells.is_empty();

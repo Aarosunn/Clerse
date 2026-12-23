@@ -3,18 +3,15 @@
 
 use super::*;
 
-/// The last event of each running reply of the open project (unix ms), those in the own chats of the
-/// agents whose windows are open included.
+/// Unix ms. Replies in the own chats of agents whose windows are open are included.
 #[derive(Default)]
 pub(super) struct Heard(HashMap<NodeId, i64>);
 
 impl Heard {
-    /// Another project, or a lost socket: what comes meanwhile is not heard.
     pub(super) fn clear(&mut self) {
         self.0.clear();
     }
 
-    /// The replies `ids` are not loaded any more: nobody can tell what comes of them.
     pub(super) fn forget(&mut self, ids: impl Iterator<Item = NodeId>) {
         for id in ids {
             self.0.remove(&id);
@@ -29,12 +26,12 @@ impl Heard {
 }
 
 impl Model {
-    /// When something last came of the running reply `id`; `None`: not running, or not connected.
+    /// `None`: not running, or not connected.
     pub fn heard_at(&self, id: NodeId) -> Option<i64> {
         self.heard.0.get(&id).copied()
     }
 
-    /// Event `ev` came at `now_ms`. Before it is applied: that forgets the request it answers.
+    /// Before `ev` is applied: that forgets the request it answers.
     pub fn hear(&mut self, ev: &Event, now_ms: i64) {
         let id = match ev {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -85,28 +82,25 @@ impl Model {
     }
 
     /// A message of an agent's own chat does not say which agent's: each reply that waits for one
-    /// counts as heard, so that none is called silent wrongly.
+    /// counts as heard.
     fn waiting_for_agents(&self) -> Vec<NodeId> {
         let waits = |id: &NodeId| self.agents.any_running_of(*id);
         self.heard.0.keys().copied().filter(waits).collect()
     }
 
-    /// The chats whose windows event `ev` can change, each by one of its messages (`None`: any may
-    /// change). Asked before the event is applied: that forgets the request it answers. Every kind
-    /// of event is named, so that a new one is decided on.
+    /// The chats whose windows `ev` can change, each by one of its messages; `None`: any. Asked
+    /// before `ev` is applied: that forgets the request it answers.
     pub fn touches(&self, ev: &Event) -> Option<Vec<NodeId>> {
-        // What comes of a message of an agent's own chat is heard in the chats that wait.
         let of = |id: NodeId| match self.index_of(id) {
             Some(_) => vec![id],
             None => self.waiting_for_agents(),
         };
-        // What an agent does is heard in each reply above it. They are named beside its chat: when
-        // that one's first message is gone, they stand in a chat of another name.
+        // Beside its chat: when that one's first message is gone, the replies stand in a chat of
+        // another name.
         let agent = |a: &clerse_protocol::Agent| -> Vec<NodeId> {
             let chat = std::iter::once(a.chat_id);
             chat.chain(self.replies_above(a)).collect()
         };
-        // An agent's request stops the replies above it too.
         let asked = |req: &PermissionRequest| {
             let mut of = match req.agent_id {
                 None => vec![],
@@ -115,7 +109,6 @@ impl Model {
             of.push(req.node_id);
             Some(of)
         };
-        // What a View shows of a call (`None`: any) of message `id` counts in the chat it is linked to.
         let shown = |id: NodeId, call: Option<&str>| -> Vec<NodeId> {
             let of_it = self.views.iter().filter(|v| {
                 let shows = v.item.tool_use_id.as_deref();
@@ -165,8 +158,6 @@ impl Model {
                 of.push(shell.chat_id);
                 Some(of)
             }
-            // Not in a chat's window: side questions, lists, sheets. The rest of the scene is made
-            // each time.
             Event::AsideDelta { .. }
             | Event::AsideUpdated { .. }
             | Event::AsideDeleted { .. }
@@ -174,7 +165,6 @@ impl Model {
             | Event::UsageUpdated { .. }
             | Event::ProjectActivity { .. }
             | Event::ChatCommandsUpdated { .. } => Some(vec![]),
-            // Rare, or of several chats.
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }
             | Event::ViewUpdated { .. }
@@ -187,8 +177,7 @@ impl Model {
         }
     }
 
-    /// `agent` did something: its own reply is heard, and each reply up to the chat's that waits
-    /// for it.
+    /// Heard are its own reply and each one that waits for it.
     fn hear_agent(&mut self, agent: clerse_protocol::Agent, now_ms: i64) {
         let own = self.agent_chat(agent.id).iter().map(|n| n.id);
         let ids: Vec<NodeId> = own.chain(self.replies_above(&agent)).collect();
@@ -204,7 +193,6 @@ impl Model {
         }
     }
 
-    /// The running replies that an answer brought count from `now_ms`.
     pub fn hear_running(&mut self, now_ms: i64) {
         if !self.connected {
             return;
@@ -216,7 +204,7 @@ impl Model {
         }
     }
 
-    /// Request `req` stops the running reply `n`: its own, or that of an agent it waits for.
+    /// Its own request, or that of an agent it waits for.
     pub fn stops(&self, req: &PermissionRequest, n: &Node) -> bool {
         let agent = req.agent_id.and_then(|id| self.agents.find(id));
         let Some(agent) = agent else {
@@ -226,7 +214,6 @@ impl Model {
         (self.up_from(agent)).any(|a| own(a) || a.parent_node_id == n.id)
     }
 
-    /// The replies that wait for `agent`: the one that started it, up to the chat's.
     fn replies_above<'a>(
         &'a self,
         agent: &'a clerse_protocol::Agent,
@@ -234,13 +221,12 @@ impl Model {
         self.up_from(agent).map(|a| a.parent_node_id)
     }
 
-    /// `agent`, then each of the agents it hangs under, the outermost last.
+    /// The outermost last.
     fn up_from<'a>(
         &'a self,
         agent: &'a clerse_protocol::Agent,
     ) -> impl Iterator<Item = &'a clerse_protocol::Agent> {
         let outer = |a: &&'a clerse_protocol::Agent| self.agents.find(a.parent_agent_id?);
-        // As many steps as there can be levels, should the ids go round.
         std::iter::successors(Some(agent), outer).take(17)
     }
 }
