@@ -1,7 +1,7 @@
 //! Binary entry point for `clerse-daemon`: resolves socket, database, CLI, and transcript
 //! paths from the environment (or OS defaults) and runs the daemon server.
 
-use clerse_daemon::{Config, RELAY_ARG, eprintln, run};
+use clerse_daemon::{Config, GUARD_ARG, RELAY_ARG, eprintln, run};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -15,6 +15,8 @@ fn main() -> ExitCode {
         return clerse_daemon::relay_agent_tools();
     }
     match std::env::args_os().nth(1) {
+        // The daemon starts it, to end the CLIs if it cannot do so itself.
+        Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
         None => {
             clerse_daemon::memory::keep_little();
             daemon()
@@ -55,6 +57,10 @@ fn answer(arg: &str) -> ExitCode {
 // is inside a slow store call.
 #[tokio::main(worker_threads = 2)]
 async fn daemon() -> ExitCode {
+    let program = std::env::current_exe().ok();
+    if let Some(program) = &program {
+        clerse_daemon::guard_with(program.clone());
+    }
     let config = Config {
         socket: clerse_protocol::socket_path(),
         db_path: clerse_protocol::data_dir().join(DB_FILE),
@@ -65,7 +71,7 @@ async fn daemon() -> ExitCode {
         codex_bin: clerse_daemon::find_codex(),
         agy_bin: clerse_daemon::find_agy(),
         transcripts_dir: clerse_daemon::transcripts_dir(),
-        agent_tools: std::env::current_exe().ok(),
+        agent_tools: program,
     };
     if let Err(e) = run(config).await {
         eprintln!("clerse-daemon: {e}");

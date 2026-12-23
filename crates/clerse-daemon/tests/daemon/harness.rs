@@ -1,7 +1,7 @@
 //! Shared by the test files: `Env` (a daemon on a temp dir with a fake `claude`), `Client` (a
 //! socket connection), fixture line builders, and helpers more than one file uses.
 
-use clerse_daemon::{Config, Handle, start};
+use clerse_daemon::{Config, Handle, guard_with, start};
 use clerse_protocol::{
     ErrorCode, Event, Node, NodeStatus, Outcome, Request, Response, ServerMsg, ToolPermission,
     encode,
@@ -108,6 +108,7 @@ impl Env {
     }
 
     pub async fn start(&mut self) {
+        guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
         let d = self.dir.path();
         // After a restart the lock can look held for a few ms: another test's fork() briefly
         // duplicates the lock fd into its child until exec. Real daemons don't restart in-process.
