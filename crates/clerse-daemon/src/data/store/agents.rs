@@ -143,7 +143,19 @@ impl Store {
             "SELECT {COLUMNS} FROM agents
              WHERE status = 'running' AND json_extract(info_json, '$.asks_folder') ORDER BY id"
         ))?;
-        stmt.query_map([], from_row)?.collect()
+        let late = self.late();
+        let mut waits: Vec<Agent> = stmt
+            .query_map([], from_row)?
+            .map(|a| {
+                a.map(|a| {
+                    late.agents
+                        .get(&a.id)
+                        .map_or(a.clone(), |now| filed(now, &a))
+                })
+            })
+            .collect::<DbResult<_>>()?;
+        waits.retain(|a| a.status == AgentStatus::Running && a.asks_folder);
+        Ok(waits)
     }
 
     pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
@@ -360,6 +372,29 @@ mod tests {
 
     fn root(s: &Store, reply: NodeId) -> NodeId {
         s.path(reply).unwrap()[0].id
+    }
+
+    #[test]
+    fn an_agent_whose_answer_could_not_be_written_waits_no_longer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/waits", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let a = s
+            .save_agent(&agent(root(&s, parent), parent, "t1"), None)
+            .unwrap();
+        assert_eq!(s.agents_that_wait().unwrap(), std::slice::from_ref(&a));
+        let full = "CREATE TRIGGER full BEFORE UPDATE ON agents
+                    BEGIN SELECT RAISE(ABORT, 'no room'); END;
+                    CREATE TRIGGER full_too BEFORE INSERT ON agents
+                    BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        s.db().execute_batch(full).unwrap();
+        let answered = Agent {
+            asks_folder: false,
+            ..a
+        };
+        s.save_agent(&answered, None).unwrap();
+        assert!(s.agents_that_wait().unwrap().is_empty());
     }
 
     #[test]
