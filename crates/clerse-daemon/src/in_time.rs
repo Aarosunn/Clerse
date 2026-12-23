@@ -26,7 +26,6 @@ pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
-/// A lock is never taken while one later in this list is held. Debug builds check it at each lock.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum LockOrder {
     Accounts,
