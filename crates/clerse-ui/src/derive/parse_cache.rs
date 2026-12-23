@@ -1,12 +1,7 @@
-//! Parsed Markdown, remembered per message and piece between derives.
-
 use super::*;
 use crate::markdown::Cut;
 
-/// More pieces than the chats on screen have: each derive asks for every piece in turn, so with one
-/// too many the oldest entry is always the next one asked for, and all are parsed again each time.
 const PARSED_MAX_ENTRIES: usize = 16 * 1024;
-/// Of source text; least recently used go first.
 const PARSED_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type ParseKey = (NodeId, usize);
@@ -15,16 +10,12 @@ const WRITTEN: usize = usize::MAX;
 
 struct ParseEntry {
     streaming: bool,
-    /// Of the source, in two parts, before and after `cut`.
     hash: (u64, u64),
     len: usize,
-    /// Where the source was in memory when it was last read ([`ParseCache::untouched`]).
     at: usize,
-    /// While it streams, what is before this is parsed for good.
     cut: Cut,
     blocks: Blocks,
     seq: u64,
-    /// The derive that asked for it last ([`ParseCache::derives`]).
     seen: u64,
 }
 
@@ -33,7 +24,6 @@ struct ParseCache {
     entries: IdMap<ParseKey, ParseEntry>,
     total_bytes: usize,
     seq: u64,
-    /// How many derives there were: each ends with a sweep.
     derives: u64,
 }
 
@@ -45,8 +35,6 @@ fn hash_of(text: &str) -> u64 {
 }
 
 impl ParseCache {
-    /// For a message that nothing touched since the last derive (`Model::touches`), without reading
-    /// the text again; the text has to be where it was, and as long.
     fn untouched(&mut self, key: ParseKey, text: &str, streaming: bool) -> Option<Blocks> {
         let e = self.entries.get_mut(&key)?;
         let same = (e.streaming, e.at, e.len) == (streaming, text.as_ptr() as usize, text.len());
@@ -161,8 +149,6 @@ pub(super) fn written_by_you(id: NodeId, text: &str, untouched: bool) -> Blocks 
     parsed(id, WRITTEN, text, false, untouched)
 }
 
-/// A streaming reply parses only the end of its last piece on each delta ([`Cut`]). `untouched`:
-/// nothing changed the message since the last derive ([`Ctx::untouched`]).
 pub(super) fn parsed(
     id: NodeId,
     piece: usize,
@@ -206,7 +192,6 @@ mod tests {
             a, b,
             "streaming=true auto-closes **, streaming=false keeps literal"
         );
-        // Same key & text returns the exact same allocation.
         let b2 = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
         assert!(b.same(&b2));
 

@@ -5,8 +5,6 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 
-/// On the clock of `tz`: "23:41", or "Dec 26, 3:23" on another day than it was said. `None`: it
-/// names no time this can read.
 pub(super) fn until(text: &str, said_ms: i64, tz: &TimeZone) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let said = Timestamp::from_millisecond(said_ms).ok()?;
@@ -51,7 +49,6 @@ fn moment(rest: &str, said: Timestamp, tz: &TimeZone) -> Option<Timestamp> {
             _ => return None,
         }
     };
-    // A zone it names, as "(Europe/Berlin)"; else it means the clock of this machine.
     let zone = words.next().and_then(|w| w.strip_prefix('('));
     let zone = zone.and_then(|w| TimeZone::get(w.split(')').next()?).ok());
     let zone = zone.as_ref().unwrap_or(tz);
@@ -77,7 +74,6 @@ const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
-/// "3pm", "11:41pm", "23:41". A number alone is none: it is a day.
 fn clock(word: &str) -> Option<Time> {
     let word = word.trim_end_matches(['.', ';', ')']);
     let (digits, late) = match (word.strip_suffix("am"), word.strip_suffix("pm")) {
@@ -99,7 +95,6 @@ fn clock(word: &str) -> Option<Time> {
     Time::new(hour, minute, 0, 0).ok()
 }
 
-/// "80h23m11s", "3 days 4 hours 5 minutes"
 fn duration(text: &str) -> Option<SignedDuration> {
     let (mut secs, mut rest) = (0_i64, text);
     loop {

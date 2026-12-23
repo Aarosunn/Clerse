@@ -25,8 +25,6 @@ pub(crate) fn ask_files(req: &PermissionRequest) -> Arc<[AskFile]> {
     kept(req).0
 }
 
-/// What the daemon says and, for Claude, whose input comes as it is, what that says beside the
-/// command, the question or the rows of an edit. The card of any other tool has its whole input.
 pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     let mut lines = match (req.driver, req.kind) {
         (_, ToolKind::Edit) => kept(req).1.to_vec(),
@@ -48,7 +46,6 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     said.chain(lines).collect()
 }
 
-/// Whose rule wants `req` asked, and that an "always" for its tool does not change that.
 fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
     let tool = plain_line(&req.tool_name);
     let rule = match whose {
@@ -70,7 +67,6 @@ fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
     format!("asks because: {rule} wants this asked every time, even if {tool} is always allowed")
 }
 
-/// Its command, address or paths, and the lines the daemon adds.
 fn named(req: &PermissionRequest) -> Vec<String> {
     let mut texts = match req.kind {
         ToolKind::Command => vec![str_of(&req.input, "command")],
@@ -82,8 +78,6 @@ fn named(req: &PermissionRequest) -> Vec<String> {
     texts
 }
 
-/// The first word of `text` that mixes Latin letters with ones of a script that has look-alikes
-/// (Greek, Cyrillic, Armenian, Cherokee, and the wide and mathematical forms).
 fn look_alike(text: &str) -> Option<&str> {
     let latin = |c: char| c.is_ascii_alphabetic() || matches!(c, '\u{c0}'..='\u{24f}');
     let other = |c: char| {
@@ -95,7 +89,6 @@ fn look_alike(text: &str) -> Option<&str> {
         .find(|word| word.contains(latin) && word.contains(other))
 }
 
-/// First what changes how the command runs.
 fn beside_command(input: &Value) -> Vec<String> {
     let text = |key: &str| input.get(key).is_some_and(Value::is_string);
     if !text("command") {
@@ -162,7 +155,6 @@ fn beside_question(input: &Value) -> Vec<String> {
     lines.iter().map(|line| plain_line(line)).collect()
 }
 
-/// A line for each part of `input` whose name is not among `shown`.
 pub(crate) fn input_beside(input: &Value, shown: &[&str]) -> Vec<String> {
     (input.as_object().into_iter().flatten())
         .filter(|(key, value)| !shown.contains(&key.as_str()) && !value.is_null())
@@ -201,8 +193,6 @@ fn kept(req: &PermissionRequest) -> (Arc<[AskFile]>, Arc<[String]>) {
     })
 }
 
-/// All of each file once the card is `open`, before that the first [`PREVIEW_ROWS`] of them all
-/// together.
 pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = usize> {
     let mut room = if open { usize::MAX } else { PREVIEW_ROWS };
     files.iter().map(move |f| {
@@ -212,7 +202,6 @@ pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = 
     })
 }
 
-/// The files of an edit, and a line for each whose rows look the same before and after.
 fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
     let mut lines = vec![];
     if !req.files.is_empty() {
@@ -285,14 +274,11 @@ fn same<'a>(
         && places.all(|p| of(p, DiffKind::Removed) == of(p, DiffKind::Added))
 }
 
-/// What does not show: the white space at its end, and which one a tab is.
 fn without_space(line: &str) -> String {
     line.trim_end_matches([' ', '\t', '\r'])
         .replace('\t', "    ")
 }
 
-/// By the characters themselves, not by how they are drawn: one that hides can change what the text
-/// does.
 fn unseen<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<&'static str> {
     if same(places.clone(), |line| {
         line.trim_end_matches('\r').to_owned()
@@ -337,16 +323,15 @@ fn only(what: &str, file: &AskFile) -> String {
     format!("changes only {what}, in {n} line{s}")
 }
 
-/// `empty`: the edit has no rows. A part we do not know, or one in a shape we do not, comes as it
-/// is: nothing is left out unsaid.
 fn beside(input: &Value, empty: bool) -> Vec<String> {
     let text = |key: &str| input.get(key).and_then(Value::as_str);
     let mut lines = vec![];
     let mut shown = edit_pairs(input).1.to_vec();
-    shown.extend(["file_path", "notebook_path"].into_iter().find(|key| {
-        // As `target` picks the path.
-        text(key).is_some_and(|path| !path.is_empty())
-    }));
+    shown.extend(
+        ["file_path", "notebook_path"]
+            .into_iter()
+            .find(|key| text(key).is_some_and(|path| !path.is_empty())),
+    );
     let mut gone = false;
     if input.get("notebook_path").is_some() {
         let mode = text("edit_mode").unwrap_or("replace");

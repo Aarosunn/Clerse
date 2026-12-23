@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// Each line is numbered from 1 in its own text: relative to the edit, not the file.
 pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     let rows = |s: &str, kind| {
         s.lines()
@@ -20,8 +19,6 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     v
 }
 
-/// The CLI's patch: each hunk's lines under their numbers in the file. `next`: the first line of
-/// the file not yet shown or counted (`None`: not known), before this edit and then after it.
 pub(super) fn patch_rows(
     patch: &[clerse_protocol::PatchHunk],
     next: &mut Option<u32>,
@@ -47,7 +44,6 @@ pub(super) fn patch_rows(
                 Some(' ') => (old, Some(new), DiffKind::Context),
                 Some('-') => (old, None, DiffKind::Removed),
                 Some('+') => (new, None, DiffKind::Added),
-                // `\ No newline at end of file`.
                 _ => continue,
             };
             old += u32::from(kind != DiffKind::Added);
@@ -59,13 +55,11 @@ pub(super) fn patch_rows(
                 kind,
             });
         }
-        // The next hunk counts in the same old file; the next edit in the file this one made.
         *next = Some(if i + 1 < patch.len() { old } else { new });
     }
     rows
 }
 
-/// In the order they were made. One that did not apply comes alone, under a banner that says why.
 fn diff_body(edits: &[&ToolCall]) -> Body {
     let first = edits[0];
     let mut next = Some(1);
@@ -113,8 +107,6 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
     }
 }
 
-/// One tool use, or the edits of one file that show as one diff (`NodeContent::diff_of`). Never
-/// empty.
 pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Win {
     let t = uses[0];
     let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
@@ -196,23 +188,19 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// 0 when the CLI gave no patch.
 pub(super) fn patched(t: &ToolCall) -> usize {
     t.files.iter().map(|f| f.hunks.len()).sum()
 }
 
-/// (old, new), see [`edit_pair`].
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
     edit_pair(&t.input)
 }
 
-/// (old, new): its [`edit_pairs`], joined.
 pub(crate) fn edit_pair(input: &Value) -> (String, String) {
     let (old, new): (Vec<_>, Vec<_>) = edit_pairs(input).0.into_iter().unzip();
     (old.join("\n"), new.join("\n"))
 }
 
-/// The (old, new) texts of an edit's input, in order, and the keys it says them by.
 pub(crate) fn edit_pairs(input: &Value) -> (Vec<(&str, &str)>, &'static [&'static str]) {
     fn pair(edit: &Value) -> (&str, &str) {
         let text = |key| edit.get(key).and_then(Value::as_str).unwrap_or("");
