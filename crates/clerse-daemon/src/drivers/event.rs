@@ -224,6 +224,8 @@ pub(crate) struct TurnEnd {
     pub cost_session: Option<f64>,
     /// A [`DriverEvent::Context`] for this turn is still to come.
     pub context_follows: bool,
+    /// The CLI never got the message. What was told before this is of turns of its own.
+    pub unsent: bool,
 }
 
 #[derive(Debug, PartialEq)]

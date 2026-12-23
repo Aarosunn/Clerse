@@ -11,6 +11,9 @@ use tokio::time::Instant;
 impl Turn {
     pub(super) fn turn_end(&mut self, turn: TurnEnd) -> Then {
         let id = self.node.id;
+        if turn.unsent {
+            self.not_heard();
+        }
         let (reason, api_status, error) = match turn.end {
             // Not this turn's end: `run` asks once more, in a new session.
             End::SessionGone if self.retry.is_some() => {
@@ -121,6 +124,12 @@ impl Turn {
         } else {
             Then::Leave
         }
+    }
+
+    /// The CLI never got the message, though the reply can have the words of a turn of the CLI's own:
+    /// without a session, the next message brings the chat along.
+    pub(super) fn not_heard(&mut self) {
+        self.node.claude_session_id = None;
     }
 
     /// A turn that ends before the CLI reported a session never told Claude anything: the plan

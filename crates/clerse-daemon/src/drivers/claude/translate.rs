@@ -767,6 +767,7 @@ impl Translator {
                     cost_turn: turn_cost_usd,
                     cost_session: cost_usd,
                     context_follows,
+                    unsent: false,
                 }));
             }
         }
