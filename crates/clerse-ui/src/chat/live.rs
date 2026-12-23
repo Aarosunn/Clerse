@@ -321,6 +321,8 @@ impl Live {
                         self.send_all(waited);
                     } else {
                         self.model.apply(ev);
+                        let calls = std::mem::take(&mut self.model.view_calls);
+                        self.ask(calls);
                     }
                     if let Some(node_id) = fetch {
                         self.ask(vec![Call::ContextUsage { node_id }]);

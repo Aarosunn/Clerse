@@ -363,6 +363,17 @@ impl Model {
                 name: Some(name),
                 ..
             } => menu_live::rename_refused(&mut self.menu, &self.accounts, *account_id, name),
+            Call::ViewUpdate {
+                view_id,
+                item: Some(item),
+                ..
+            } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
+            Call::ViewCreate { .. } => self.other_text_answered(call, false),
+            Call::ChatUpdate {
+                node_id,
+                description: Some(text),
+                ..
+            } => self.about_not_saved(*node_id, text),
             _ => {}
         }
     }
@@ -616,6 +627,7 @@ impl Model {
             self.select(left.or(shown.iter().copied().max()));
         }
         calls.extend(self.plan_calls());
+        calls.extend(self.abouts_again());
         calls
     }
 
@@ -895,6 +907,14 @@ impl Model {
             }
             // The updated chat root: shown at once (current project) or in the menu's snapshot.
             Call::ChatUpdate { .. } => {
+                if let Call::ChatUpdate {
+                    node_id,
+                    description: Some(text),
+                    ..
+                } = call
+                {
+                    self.about_saved(*node_id, text);
+                }
                 if let Some(node) = parse::<Node>(value) {
                     if Some(node.project_id) == self.project {
                         self.upsert(node);
@@ -990,11 +1010,11 @@ impl Model {
                 vec![]
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
-                self.views = parse(value).unwrap_or_default();
-                self.views_rev += 1;
-                vec![]
+                self.list_views(parse(value).unwrap_or_default());
+                std::mem::take(&mut self.view_calls)
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
+                self.other_text_answered(call, true);
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
@@ -1003,7 +1023,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                vec![]
+                std::mem::take(&mut self.view_calls)
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);

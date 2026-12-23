@@ -12,6 +12,7 @@ use clerse_protocol::{Call, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
 
+use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::Keeper;
 use crate::chat::queue::{Held, Message};
@@ -32,6 +33,8 @@ pub(crate) struct Kept {
     waiting: Vec<Unsent>,
     /// Editors that open again once their message is drawn and no other one is open.
     edits: Vec<Unsent>,
+    /// Texts for the "Add a step" lines of cards that are not drawn yet.
+    steps: Vec<Unsent>,
     /// The btw panel of this window was open.
     btw: Option<WinId>,
     /// The scene changed: one of these two may be possible now.
@@ -205,6 +208,39 @@ impl Workbench {
                 at(*root, ABOUT(text.to_string()), &mut all);
             }
         }
+        for (root, text) in m.abouts_unsaved() {
+            at(root, ABOUT(text.to_string()), &mut all);
+        }
+        // The cards.
+        let on_card = |project: Option<ProjectId>, what: What, all: &mut Vec<Unsent>| {
+            let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
+            if let Some(project) = project {
+                all.push(Unsent {
+                    project: Some(project.into()),
+                    node: None,
+                    what,
+                });
+            }
+        };
+        for (project, what) in m.notes_unsaved() {
+            on_card(Some(project), what, &mut all);
+        }
+        for (&win, w) in &self.windows {
+            let view = crate::viewer::view_of_win(win);
+            if let Some(text) = w.read(cx).step_typed(cx)
+                && let Some(v) = m.views.iter().find(|v| Some(v.id) == view)
+            {
+                let view = v.into();
+                on_card(m.project, What::Step { view, text }, &mut all);
+            }
+        }
+        if let Some((node, of, text)) = self.renaming.as_ref().and_then(|f| f.typed(m, cx)) {
+            let what = What::Name { of, text };
+            match node {
+                Some(node) => at(node, what, &mut all),
+                None => on_card(m.project, what, &mut all),
+            }
+        }
         // Side questions.
         if let Some((win, text)) = self.btw.typed(cx) {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
@@ -236,7 +272,8 @@ impl Workbench {
             }
         }
         // What has not been put back yet.
-        all.extend(self.kept.waiting.iter().chain(&self.kept.edits).cloned());
+        let kept = &self.kept;
+        all.extend((kept.waiting.iter().chain(&kept.edits).chain(&kept.steps)).cloned());
         // The maps have no order: the same texts are the same file.
         all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
         self.kept.places = places;
@@ -277,9 +314,11 @@ impl Workbench {
         let read = open.is_some_and(|p| {
             m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
         });
+        let cards = m.views_read();
         // Typed before any workspace was open: that is for the first.
-        let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter())
-            .partition(|u| read && (u.project.is_none() || u.project == open));
+        let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
+            read && (u.project.is_none() || u.project == open) && (cards || !u.on_card())
+        });
         self.kept.waiting = away;
         let here: Vec<Unsent> = here;
         for u in here {
@@ -291,6 +330,18 @@ impl Workbench {
         let Unsent { node, what, .. } = u.clone();
         let Some(l) = self.live_mut() else { return };
         let m = &mut l.model;
+        if u.on_card() {
+            match what {
+                What::Note { view, text, known } => {
+                    let calls = m.note_again(view, text, known);
+                    l.send_all(calls);
+                }
+                What::Step { .. } => self.kept.steps.push(u),
+                What::Name { of, text } => save_typed(l, None, of, &text),
+                _ => {}
+            }
+            return;
+        }
         let Some(node) = node else {
             let (What::Draft { message, options }, Some(project)) = (what, m.project) else {
                 return;
@@ -329,6 +380,8 @@ impl Workbench {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
             }
+            What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
+            What::Note { .. } | What::Step { .. } => {} // on a card
             What::Sent {
                 call,
                 request,
@@ -386,6 +439,7 @@ impl Workbench {
         if self.msg_edit.is_none() {
             self.edit_again(window, cx);
         }
+        self.steps_again(window, cx);
         if let Some(win) = self.kept.btw
             && self.scene.windows.iter().any(|w| w.id == win)
             && self
@@ -397,6 +451,24 @@ impl Workbench {
             self.open_panel(win, BtwMode::Ask, window, cx);
             if let Some(keys) = keys {
                 window.focus(&keys);
+            }
+        }
+    }
+
+    fn steps_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for u in std::mem::take(&mut self.kept.steps) {
+            let What::Step { view, text } = &u.what else {
+                continue;
+            };
+            // Not of the open workspace, or not read again yet.
+            let there = self
+                .live_ref()
+                .is_some_and(|l| l.model.card(*view).is_some());
+            let drawn = self.windows.get(&crate::viewer::view_win(view.id));
+            let back = (drawn.filter(|_| there))
+                .is_some_and(|w| w.update(cx, |w, cx| w.step_again(text, window, cx)));
+            if !back {
+                self.kept.steps.push(u);
             }
         }
     }

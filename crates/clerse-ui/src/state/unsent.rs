@@ -20,6 +20,15 @@ impl From<&Node> for Made {
     }
 }
 
+impl From<&clerse_protocol::View> for Made {
+    fn from(v: &clerse_protocol::View) -> Self {
+        Made {
+            id: v.id,
+            at: v.created_at,
+        }
+    }
+}
+
 impl From<&Project> for Made {
     fn from(p: &Project) -> Self {
         Made {
@@ -59,8 +68,18 @@ pub enum What {
     Edit { reply: bool, text: String },
     /// A side question in the btw panel of a line. `open`: the panel was.
     Question { text: String, open: bool },
-    /// In the description field of a chat.
+    /// In the description field of a chat, or saved there and not confirmed.
     About { text: String },
+    /// On a card, and not confirmed (`state::notes`).
+    Note {
+        view: Made,
+        text: String,
+        known: Vec<u64>,
+    },
+    /// In the "Add a step" line of a card.
+    Step { view: Made, text: String },
+    /// In a rename field.
+    Name { of: Named, text: String },
     /// Sent, and nobody knows whether it arrived ([`Model::sent_before`]).
     Sent {
         call: Call,
@@ -70,7 +89,41 @@ pub enum What {
     },
 }
 
+/// Whose name, or new step, a rename field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Named {
+    /// `tab`: in its own tab, not its section's.
+    Chat {
+        tab: bool,
+    },
+    Branch,
+    Views {
+        window: clerse_protocol::ViewsWindowId,
+    },
+    Card {
+        view: Made,
+    },
+    Step {
+        view: Made,
+    },
+}
+
 impl Unsent {
+    /// It belongs to a card, not to a message.
+    pub(crate) fn on_card(&self) -> bool {
+        use Named::{Card, Step};
+        matches!(
+            self.what,
+            What::Note { .. }
+                | What::Step { .. }
+                | What::Name {
+                    of: Card { .. } | Step { .. },
+                    ..
+                }
+        )
+    }
+
     /// The attachments in it.
     pub fn files_mut(&mut self) -> Vec<&mut Vec<AttachmentInput>> {
         match &mut self.what {

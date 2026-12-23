@@ -530,7 +530,7 @@ pub fn state_call(view_id: ViewId, state: ViewState) -> Call {
     }
 }
 
-fn item_call(view_id: ViewId, item: ViewItem) -> Call {
+pub(crate) fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     Call::ViewUpdate {
         view_id,
         state: None,
@@ -678,8 +678,26 @@ fn items_text(items: &[(String, bool)]) -> String {
         .collect()
 }
 
-/// The progress or list card `id` with its own steps changed by `f`, as one `view.update`.
-fn edit_items(model: &Model, id: ViewId, f: impl FnOnce(&mut Vec<(String, bool)>)) -> Vec<Call> {
+/// The steps of `ours` and those that only `theirs` has; one is done if it is in either.
+pub(crate) fn steps_of_both(ours: &str, theirs: &str) -> String {
+    let mut all = own_items(ours);
+    let mut open: Vec<usize> = (0..all.len()).collect();
+    for (step, done) in own_items(theirs) {
+        match open.iter().position(|&i| all[i].0 == step) {
+            Some(at) => all[open.remove(at)].1 |= done,
+            None => all.push((step, done)),
+        }
+    }
+    items_text(&all)
+}
+
+/// The progress or list card `id` with its own steps changed by `f`, as one `view.update`. The
+/// card shows it at once.
+fn edit_items(
+    model: &mut Model,
+    id: ViewId,
+    f: impl FnOnce(&mut Vec<(String, bool)>),
+) -> Vec<Call> {
     let Some(v) = model.views.iter().find(|v| v.id == id) else {
         return vec![];
     };
@@ -689,12 +707,17 @@ fn edit_items(model: &Model, id: ViewId, f: impl FnOnce(&mut Vec<(String, bool)>
     let mut item = v.item.clone();
     let mut items = own_items(item.text.as_deref().unwrap_or(""));
     f(&mut items);
-    item.text = Some(items_text(&items));
+    let text = items_text(&items);
+    model.saving(id, &text);
+    item.text = Some(text);
+    if let Some(v) = model.views.iter_mut().find(|v| v.id == id) {
+        v.item = item.clone();
+    }
     vec![item_call(id, item)]
 }
 
 /// Tick or untick own item `i` of View `id`.
-pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
+pub fn toggle_item(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
     edit_items(model, id, |v| {
         if let Some(x) = v.get_mut(i) {
             x.1 = !x.1;
@@ -704,7 +727,7 @@ pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
 
 /// Add an own item to View `id`: control characters are dropped, ends are
 /// trimmed, and a blank line does nothing.
-pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
+pub fn add_item(model: &mut Model, id: ViewId, text: &str) -> Vec<Call> {
     let t: String = text.chars().filter(|c| !c.is_control()).collect();
     let t = t.trim();
     if t.is_empty() {

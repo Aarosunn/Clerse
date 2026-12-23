@@ -100,7 +100,7 @@ pub(crate) struct RenameField {
     pub(crate) at: FieldAt,
     pub(crate) key: crate::derive::TitleKey,
     pub(crate) input: Entity<TextInput>,
-    _subs: [gpui::Subscription; 2],
+    _subs: [gpui::Subscription; 3],
 }
 
 /// The text field open inside a request's card: why a Bash command is denied (M36), or the answer

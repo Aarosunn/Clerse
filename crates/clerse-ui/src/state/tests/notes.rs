@@ -1,0 +1,245 @@
+//! What the user writes on a card stays until the daemon has it, whatever else happens to the card.
+
+use super::*;
+use crate::viewer;
+use clerse_protocol::{View, ViewItem, ViewKind, ViewState};
+
+fn card(id: i64, kind: ViewKind, title: &str, text: &str) -> View {
+    View {
+        id,
+        project_id: 1,
+        node_id: Some(2),
+        linked_id: Some(1),
+        state: ViewState::Open,
+        item: ViewItem {
+            kind,
+            title: title.into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some(text.into()),
+            media_type: None,
+            data: None,
+        },
+        place: None,
+        call: None,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+/// A workspace with note 5 "A".
+fn with_note() -> Model {
+    let mut m = model();
+    lists(&mut m, vec![card(5, ViewKind::Note, "note", "A")]);
+    m
+}
+
+const LIST: Call = Call::ViewList { project_id: 1 };
+
+/// The daemon has these Views.
+fn lists(m: &mut Model, views: Vec<View>) -> Vec<Call> {
+    m.on_response(&LIST, Ok(json!(views)))
+}
+
+fn write(m: &mut Model, text: &str) -> Vec<Call> {
+    viewer::apply_note_edits(m, vec![(5, text.into())])
+}
+
+/// (title, text) of each View update in `calls`.
+fn stored(calls: &[Call]) -> Vec<(String, String)> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::ViewUpdate { item: Some(i), .. } => {
+                Some((i.title.clone(), i.text.clone().unwrap_or_default()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The daemon does what `calls` ask for and answers.
+fn done(m: &mut Model, calls: &[Call]) {
+    for c in calls {
+        let Call::ViewUpdate {
+            view_id,
+            item: Some(item),
+            ..
+        } = c
+        else {
+            panic!("{c:?}")
+        };
+        let v = View {
+            item: item.clone(),
+            ..m.views.iter().find(|v| v.id == *view_id).unwrap().clone()
+        };
+        m.on_response(c, Ok(json!(v)));
+    }
+}
+
+fn shown(m: &Model) -> &str {
+    m.views[0].item.text.as_deref().unwrap()
+}
+
+fn pair(title: &str, text: &str) -> Vec<(String, String)> {
+    vec![(title.into(), text.into())]
+}
+
+#[test]
+fn undo_and_redo_of_a_rename_keep_what_was_written_since() {
+    let mut m = with_note();
+    let calls = viewer::place::rename(&mut m, 5, "Ideas");
+    assert_eq!(stored(&calls), pair("Ideas", "A"));
+    done(&mut m, &calls);
+    let calls = write(&mut m, "A\nB");
+    done(&mut m, &calls);
+
+    let calls = m.undo();
+    assert_eq!(stored(&calls), pair("note", "A\nB"));
+    done(&mut m, &calls);
+    let calls = write(&mut m, "A\nB\nC");
+    done(&mut m, &calls);
+    let calls = m.redo();
+    assert_eq!(stored(&calls), pair("Ideas", "A\nB\nC"));
+}
+
+#[test]
+fn a_note_written_while_the_daemon_is_away_is_shown_and_sent_when_it_is_back() {
+    let mut m = with_note();
+    m.on_closed("it ended");
+    let calls = write(&mut m, "A and more");
+    m.on_unwritten(&calls[0], None);
+    m.on_connected();
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "note", "A")]);
+    assert_eq!(shown(&m), "A and more");
+    assert_eq!(stored(&calls), pair("A and more", "A and more"));
+    done(&mut m, &calls);
+    assert!(lists(&mut m, vec![card(5, ViewKind::Note, "t", "later")]).is_empty());
+    assert_eq!(shown(&m), "later", "it is the daemon's again");
+}
+
+#[test]
+fn a_step_added_while_the_daemon_is_away_is_sent_when_it_is_back() {
+    let mut m = model();
+    let before = card(5, ViewKind::List, "steps", "- [ ] one\n");
+    lists(&mut m, vec![before.clone()]);
+    m.on_closed("it ended");
+    let calls = viewer::add_item(&mut m, 5, "two");
+    m.on_unwritten(&calls[0], None);
+    m.on_connected();
+    let calls = lists(&mut m, vec![before]);
+    assert_eq!(shown(&m), "- [ ] one\n- [ ] two\n");
+    assert_eq!(stored(&calls), pair("steps", "- [ ] one\n- [ ] two\n"));
+}
+
+#[test]
+fn a_refused_text_stays_and_is_not_sent_over_and_over() {
+    let mut m = with_note();
+    let calls = write(&mut m, "too much");
+    let no = RpcError::new(ErrorCode::Internal, "the disk is full");
+    assert!(m.on_response(&calls[0], Err(no)).is_empty());
+    assert_eq!(shown(&m), "too much");
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "note", "A")]);
+    assert_eq!(stored(&calls), pair("too much", "too much"));
+}
+
+/// The workspace was left while the text was on its way.
+#[test]
+fn a_text_that_is_lost_while_another_workspace_is_open_waits_for_its_own() {
+    let mut m = with_note();
+    let calls = write(&mut m, "A and more");
+    m.open_project(2);
+    m.on_unwritten(&calls[0], None);
+    m.open_project(1);
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "note", "A")]);
+    assert_eq!(stored(&calls), pair("A and more", "A and more"));
+}
+
+/// An older text of our own comes back while a newer one is written: nobody else's.
+#[test]
+fn our_own_older_text_is_not_taken_for_another_windows() {
+    let mut m = with_note();
+    write(&mut m, "AB");
+    m.wrote(5, "ABC");
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::Note, "AB", "AB"),
+    });
+    assert_eq!(shown(&m), "ABC");
+    assert!(m.view_calls.is_empty());
+}
+
+#[test]
+fn two_windows_that_write_one_note_keep_both_texts() {
+    let mut m = with_note();
+    let ours = write(&mut m, "ours");
+    let theirs = Event::ViewUpdated {
+        view: card(5, ViewKind::Note, "theirs", "theirs"),
+    };
+    m.apply(theirs.clone());
+    m.apply(theirs);
+    assert_eq!(shown(&m), "ours");
+    let calls = std::mem::take(&mut m.view_calls);
+    let [call @ Call::ViewCreate { item, .. }] = &calls[..] else {
+        panic!("one note for the other text: {calls:?}")
+    };
+    assert_eq!(item.text.as_deref(), Some("theirs"));
+    done(&mut m, &ours);
+
+    // It was not made: it is asked for again, once, until it is there.
+    m.on_unwritten(call, None);
+    let ours = card(5, ViewKind::Note, "ours", "ours");
+    assert_eq!(lists(&mut m, vec![ours.clone()]), calls);
+    m.on_unwritten(call, None);
+    let made = card(6, ViewKind::Note, "theirs", "theirs");
+    assert!(lists(&mut m, vec![ours, made]).is_empty());
+}
+
+#[test]
+fn two_windows_that_change_one_list_make_one_list() {
+    let mut m = model();
+    lists(&mut m, vec![card(5, ViewKind::List, "l", "- [ ] one\n")]);
+    viewer::add_item(&mut m, 5, "ours");
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::List, "l", "- [x] one\n- [ ] theirs\n"),
+    });
+    let both = "- [x] one\n- [ ] ours\n- [ ] theirs\n";
+    assert_eq!(shown(&m), both);
+    assert_eq!(
+        stored(&std::mem::take(&mut m.view_calls)),
+        pair("l", both),
+        "and the daemon gets it"
+    );
+    // The other window made one list too, in its order: that is enough.
+    let theirs = "- [x] one\n- [ ] theirs\n- [ ] ours\n";
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::List, "l", theirs),
+    });
+    assert_eq!(shown(&m), theirs);
+    assert!(m.view_calls.is_empty());
+}
+
+#[test]
+fn two_ticks_before_the_first_answer_both_count() {
+    let mut m = model();
+    let list = card(5, ViewKind::List, "l", "- [ ] one\n- [ ] two\n");
+    lists(&mut m, vec![list]);
+    viewer::toggle_item(&mut m, 5, 0);
+    let calls = viewer::toggle_item(&mut m, 5, 1);
+    assert_eq!(stored(&calls), pair("l", "- [x] one\n- [x] two\n"));
+}
+
+#[test]
+fn a_description_that_got_lost_goes_again() {
+    let mut m = model();
+    let calls = m.save_description(1, "about this");
+    m.on_unwritten(&calls[0], None);
+    let list = Call::NodeList { project_id: 1 };
+    let nodes = m.nodes.clone();
+    assert!(m.on_response(&list, Ok(json!(nodes))).contains(&calls[0]));
+    assert_eq!(m.abouts_unsaved().count(), 1);
+    let mut named = m.nodes[0].clone();
+    named.content.description = Some("about this".into());
+    m.on_response(&calls[0], Ok(json!(named)));
+    assert_eq!(m.abouts_unsaved().count(), 0);
+}

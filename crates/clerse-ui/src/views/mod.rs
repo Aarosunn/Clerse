@@ -128,7 +128,7 @@ impl Workbench {
         if let Some(l) = self.live_mut()
             && let Some(v) = viewer::view_of_win(id)
         {
-            let calls = viewer::toggle_item(&l.model, v, i);
+            let calls = viewer::toggle_item(&mut l.model, v, i);
             l.send_all(calls);
             cx.notify();
         }
@@ -145,6 +145,10 @@ impl Workbench {
             return;
         };
         let now = self.now_ms() as u64;
+        self.kept.changed = true;
+        if let Some(l) = self.live_mut() {
+            l.model.wrote(view, &text);
+        }
         self.note_saves.edit(view, text, now);
         self.arm_note_timer(viewer::SAVE_AFTER_MS, window, cx);
     }

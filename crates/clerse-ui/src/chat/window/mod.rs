@@ -619,6 +619,28 @@ impl ThreadWindow {
             _sub,
         });
     }
+
+    /// What stands in this window's "Add a step" line.
+    pub fn step_typed(&self, cx: &gpui::App) -> Option<String> {
+        let text = self.step_input.as_ref()?.input.read(cx).content.to_string();
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// `text` stands there again. False: this window has no such line.
+    pub fn step_again(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.ensure_step_input(window, cx);
+        let typed = self.step_typed(cx);
+        let Some(s) = &self.step_input else {
+            return false;
+        };
+        let text = typed.map_or(text.to_string(), |typed| format!("{text} {typed}"));
+        s.input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
+        });
+        true
+    }
+
     /// Take the step just submitted in this window's progress tab input.
     pub fn take_progress_step(&mut self) -> Option<String> {
         self.step_input.as_mut()?.pending.take()

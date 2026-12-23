@@ -632,7 +632,7 @@ impl Workbench {
                     && let Some(l) = self.live_mut()
                     && let Some(v) = crate::viewer::view_of_win(id)
                 {
-                    let calls = crate::viewer::add_item(&l.model, v, &text);
+                    let calls = crate::viewer::add_item(&mut l.model, v, &text);
                     l.send_all(calls);
                     cx.notify();
                 }

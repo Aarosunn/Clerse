@@ -376,6 +376,15 @@ pub struct Model {
     /// Daemon Views of the open project, oldest first (`view.list`, then `view_updated` /
     /// `view_deleted` and the answers to this client's own `view.*` calls).
     pub views: Vec<clerse_protocol::View>,
+    /// Texts of cards that the daemon has not confirmed (`state::notes`).
+    unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    /// The `view.create`s of texts by another window that ours went over, until each is made;
+    /// whether it is on its way.
+    other_texts: Vec<(Call, bool)>,
+    /// What has to go out for those two.
+    pub(crate) view_calls: Vec<Call>,
+    /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
+    abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
     /// image string there arrived that way, so while it is unchanged each is still the string
     /// the image cache decoded (`viewer::ImageCache`).
@@ -612,6 +621,10 @@ impl Model {
             agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
+            unsaved: Default::default(),
+            other_texts: vec![],
+            view_calls: vec![],
+            abouts: Default::default(),
             views_rev: 0,
             closed_with: HashMap::new(),
             plans: HashMap::new(),
@@ -1068,6 +1081,7 @@ mod keys;
 pub mod looks;
 mod nav;
 pub mod no_daemon;
+mod notes;
 mod picked_mode;
 mod send;
 pub mod shells;
