@@ -1,13 +1,8 @@
-//! Command line and app bootstrap: the live app, a fixture scene (`--fixture <name>`) or, in a
-//! build with `--features replay`, a recorded daemon session (`--replay <tape>`).
-
 use clerse_ui::args::{self, Asked};
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 
-/// Serves the tape on a private socket and points this process at it, so the UI still talks to a
-/// socket.
 #[cfg(feature = "replay")]
 fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     let tape = clerse_tape::Tape::load(std::path::Path::new(tape))?;
@@ -171,7 +166,6 @@ fn main() {
                         cx.new(|cx| {
                             let mut wb = clerse_ui::app::Workbench::new(scene, window, cx);
                             if splash {
-                                // Seconds into the launch: holds that moment.
                                 let at = std::env::var("CLERSE_SPLASH_AT")
                                     .ok()
                                     .and_then(|v| v.parse().ok());
