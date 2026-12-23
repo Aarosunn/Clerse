@@ -376,12 +376,14 @@ pub(super) fn reply_pieces<'a>(
 }
 
 /// A reply as thread items, in the order it happened: `said` (its text, from [`reply_pieces`],
-/// each with the index of the tool call it stands before) among its tool uses. Reads and searches that follow each other
+/// each with the index of the tool call it stands before) among its tool uses, their files as seen
+/// from `folder`, the workspace's. Reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_items(
     n: &Node,
+    folder: &str,
     said: Vec<(usize, Item)>,
     ui: &UiState,
     plan: Option<&[PlanStep]>,
@@ -477,6 +479,7 @@ pub(super) fn reply_items(
             }
         }
         let mut row = tool_row(n, i, t, pending, clock);
+        row.target = in_folder(t, row.target, folder);
         row.opens |= started(t);
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
@@ -1149,6 +1152,7 @@ mod tests {
         answers.insert("q1".to_string(), "Update the test".to_string());
         let items = reply_items(
             &n,
+            "",
             vec![],
             &UiState::default(),
             None,

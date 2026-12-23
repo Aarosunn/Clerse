@@ -28,6 +28,7 @@ mod message_actions;
 mod mode_pill;
 mod model_picker;
 mod name_field;
+mod path_text;
 mod permission;
 mod plan;
 mod popover;

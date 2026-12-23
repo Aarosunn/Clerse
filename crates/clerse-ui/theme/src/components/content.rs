@@ -698,6 +698,20 @@ pub fn warn_mark(size: f32) -> Div {
         ))
 }
 
+/// The fewest characters of a longer note that show.
+const NOTE_LEAST: f32 = 16.;
+
+/// Whether the target `rest` of a row that begins with `lead` is a path: the end of one says most,
+/// the start of anything else does (a command, a pattern, an address).
+fn is_path(lead: &str, rest: &str) -> bool {
+    let first = rest.split_whitespace().next().unwrap_or("");
+    match lead {
+        "Read" | "Edit" | "Write" | "Reading" | "Editing" => true,
+        "$" | "Search" | "Searching" | ASKED => false,
+        _ => first.contains('/') && !first.contains("://"),
+    }
+}
+
 /// What the row of a question that got no answer begins with. Its text goes on below.
 pub const ASKED: &str = "Asked:";
 
@@ -771,12 +785,9 @@ pub fn tool_row_warned(
                 .child(s(lead)),
         )
         .child(
-            // A long target (a path) is cut at its start, so the file name stays (Verify B v1:
-            // "Write /tm"). The inner box shrinks to the room left and puts its text at its end:
-            // a target that fits sits left, one that does not overflows (clipped) on the left.
-            // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
-            // A command says at its start what it is: cut at its end, with an ellipsis (UX page
-            // `.ta`).
+            // A long path is cut at its start, so the file name stays (Verify B v1: "Write /tm").
+            // Anything else says at its start what it is: cut at its end (UX page `.ta`). Both
+            // with an ellipsis, never in the middle of a letter.
             // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
             // gives way first and the path keeps its room (W verify4 12: "Write txt").
             div()
@@ -788,21 +799,24 @@ pub fn tool_row_warned(
                 .children((!rest.is_empty()).then(|| {
                     let target = mono(size, rest_c)
                         .debug_selector(|| "tool-target".to_string())
-                        .child(s(rest));
+                        .min_w_0();
                     let room = div()
                         .debug_selector(|| "tool-target-box".to_string())
                         .min_w_0()
                         .overflow_hidden()
                         .flex();
-                    if lead == "$" {
-                        room.child(target.min_w_0().truncate())
-                    } else if lead == ASKED {
+                    room.child(if lead == ASKED {
                         // All of it: nothing else shows what was asked.
-                        room.child(target.min_w_0().whitespace_normal())
+                        target.whitespace_normal().child(s(rest))
+                    } else if is_path(lead, rest) {
+                        target.flex().child(super::path_text::PathText {
+                            text: s(rest),
+                            size,
+                            ink: color(rest_c),
+                        })
                     } else {
-                        room.justify_end()
-                            .child(target.flex_none().whitespace_nowrap())
-                    }
+                        target.truncate().child(s(rest))
+                    })
                 }))
                 .children(counts)
                 .children(warn),
@@ -811,7 +825,7 @@ pub fn tool_row_warned(
         .children(dash)
         .child(
             // Counts and times keep their room (UX page `.tm`: `flex: none`). A long status
-            // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.
+            // ("did not apply · User denied in Clerse") is cut at its end before the path is.
             div()
                 .debug_selector(|| "tool-note".to_string())
                 .flex()
@@ -820,10 +834,13 @@ pub fn tool_row_warned(
                 .map(|mut d| {
                     let long = note.chars().count() > SHORT_NOTE;
                     d.style().flex_shrink = Some(if long { 1000. } else { 0. });
-                    d
-                })
-                .gap(u(size * 0.6))
-                .children(words(note, 12. * k)),
+                    if long {
+                        let note = mono(12. * k, TEXT_HINT).min_w_0().truncate().child(s(note));
+                        d.min_w(u(NOTE_LEAST * 12. * k * MONO_ADVANCE)).child(note)
+                    } else {
+                        d.gap(u(size * 0.6)).children(words(note, 12. * k))
+                    }
+                }),
         )
         .child(
             div()
