@@ -37,7 +37,7 @@ pub(crate) fn per_turn_cost(
 }
 
 /// Takes a Stop that was asked for and not seen yet, without waiting.
-pub(in crate::execution) fn stop_pending(cancel: &Notify) -> bool {
+pub(crate) fn stop_pending(cancel: &Notify) -> bool {
     let stop = std::pin::pin!(cancel.notified());
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     stop.poll(&mut cx).is_ready()
@@ -380,7 +380,7 @@ impl Turn {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
-                    let stops = decided.stop && self.stops_at_deadline(&session);
+                    let stops = decided.stop == Some(self.node.id) && self.stops_at_deadline(&session);
                     if let Some(verdict) = decided.verdict.filter(|_| !stops) {
                         session.answer(verdict);
                     }
@@ -550,10 +550,8 @@ impl Turn {
 
     /// A `node.restore` can part the reply from the window the turn began in.
     fn window_head(&self) -> Option<NodeId> {
-        match &self.slot {
-            Some(slot) => slot.window(),
-            None => self.app.store.window_head(self.node.id).ok().flatten(),
-        }
+        let known = self.slot.as_ref().and_then(TurnSlot::window);
+        known.or_else(|| self.app.store.window_head(self.node.id).ok().flatten())
     }
 
     /// A yes that the CLI did not hear is still told as such.
@@ -584,7 +582,9 @@ impl Turn {
             woken,
             ..self.live(session)
         };
-        pool::park(&self.app, whose, live)
+        // A Stop that came as the reply ended: nobody has taken it.
+        let stopped = stop_pending(&self.cancel);
+        pool::park_until(&self.app, whose, live, None, stopped)
     }
 
     fn live(&mut self, session: AnySession) -> Live {

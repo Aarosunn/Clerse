@@ -62,6 +62,23 @@ pub fn cam_fit_keep(r: Rect, c: Rect, current_zoom: f32) -> ((f32, f32), f32) {
     cam_fit_with(r, c, Some(current_zoom))
 }
 
+/// `pan` for a camera on `group`, so that of a group that is larger than the canvas the `chosen`
+/// window in it is seen, a larger one from its top left.
+pub fn show_chosen(
+    chosen: Rect,
+    group: Rect,
+    (pan, zoom): ((f32, f32), f32),
+    c: Rect,
+    minimap: bool,
+) -> (f32, f32) {
+    let (dx, dy) = reveal(chosen, pan, zoom, c, minimap);
+    let move_by = |over: bool, by: f32| if over { by } else { 0. };
+    (
+        pan.0 + move_by(group.w * zoom > c.w, dx),
+        pan.1 + move_by(group.h * zoom > c.h, dy),
+    )
+}
+
 fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
     const TOP: f32 = 50.;
     const BOTTOM: f32 = 74.;
@@ -430,6 +447,34 @@ mod tests {
         assert_eq!(pan, (800. - 600. * 0.8, 50. + 438. - 350. * 0.8));
         assert_eq!(cam_fit_keep(r, c, 0.5), cam_fit(r, c));
         assert_eq!(cam_fit_keep(r, c, 0.7).1, 0.7);
+    }
+
+    #[test]
+    fn a_group_wider_than_the_canvas_shows_the_chosen_window() {
+        let group = Rect {
+            x: 0.,
+            y: 0.,
+            w: 2400.,
+            h: 600.,
+        };
+        let window = |x: f32, w: f32| Rect {
+            x,
+            y: 40.,
+            w,
+            h: 500.,
+        };
+        let fit = cam_fit_keep(group, C, 1.);
+        let shown = |r: Rect| {
+            let pan = show_chosen(r, group, fit, C, false);
+            assert_eq!(pan.1, fit.0.1, "its height fits");
+            (pan.0 + r.x - C.x, pan.0 + r.x + r.w - C.x)
+        };
+        assert_eq!(shown(window(0., 800.)).0, MARGIN);
+        assert_eq!(shown(window(1600., 800.)).1, C.w - MARGIN);
+        assert_eq!(shown(window(100., C.w + 200.)).0, MARGIN);
+        let small = Rect { w: 900., ..group };
+        let fit = cam_fit_keep(small, C, 1.);
+        assert_eq!(show_chosen(window(0., 300.), small, fit, C, false), fit.0);
     }
 
     #[test]

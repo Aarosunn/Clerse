@@ -201,6 +201,7 @@ impl Store {
         agent.child_node_id = Some(task.id);
         let agent = save_agent_on(&tx, &agent, None)?;
         tx.commit()?;
+        self.to_disk.notify_one();
         Ok((agent, task, reply))
     }
 

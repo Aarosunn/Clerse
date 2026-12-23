@@ -229,6 +229,18 @@ fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_the_user_said_stands_at_the_right_in_a_small_window_too(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let (win, said) = wb.update(cx, |t, cx| {
+        let small = |w: &&Win| w.title == "Survive a daemon restart";
+        let win = t.scene.windows.iter().find(small).unwrap();
+        (win.rect, t.message_rect(win.id, 0, cx).unwrap())
+    });
+    let (left, right) = (said.x - win.x, win.x + win.w - said.x - said.w);
+    assert!(right < left / 4., "{said:?} in {win:?}");
+}
+
+#[gpui::test]
 fn zoom_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let label = |cx: &mut VisualTestContext| {

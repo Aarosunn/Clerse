@@ -9,7 +9,7 @@
     "primitives": 12839,
     "batches": 1764,
     "path_batches": 692,
-    "allocs": 75512,
+    "allocs": 74741,
     "most_views": 1
   },
   "idle": {
@@ -30,12 +30,12 @@
     "views": 120,
     "reused_views": 1212,
     "layouts": 22848,
-    "shapes": 356,
+    "shapes": 348,
     "glyphs": 0,
     "primitives": 6071,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 393081,
+    "allocs": 339636,
     "most_views": 1
   },
   "large-views": {
@@ -48,7 +48,7 @@
     "primitives": 8355,
     "batches": 1242,
     "path_batches": 360,
-    "allocs": 252168,
+    "allocs": 233592,
     "most_views": 1
   },
   "long-chat": {
@@ -61,20 +61,20 @@
     "primitives": 5522,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 281781,
+    "allocs": 213576,
     "most_views": 1
   },
   "stream": {
     "draws": 120,
     "views": 120,
     "reused_views": 2360,
-    "layouts": 9803,
-    "shapes": 26,
+    "layouts": 9708,
+    "shapes": 25,
     "glyphs": 11,
     "primitives": 5727,
     "batches": 1290,
     "path_batches": 525,
-    "allocs": 151349,
+    "allocs": 132753,
     "most_views": 1
   },
   "tiles-20": {
@@ -87,7 +87,7 @@
     "primitives": 15919,
     "batches": 1920,
     "path_batches": 600,
-    "allocs": 48423,
+    "allocs": 46886,
     "most_views": 2
   },
   "waiting": {
@@ -108,19 +108,6 @@
     "glyphs": 0,
     "most_views": 0
   },
-  "zoom": {
-    "draws": 120,
-    "views": 19,
-    "reused_views": 581,
-    "layouts": 5975,
-    "shapes": 124,
-    "glyphs": 55,
-    "primitives": 4317,
-    "batches": 972,
-    "path_batches": 367,
-    "allocs": 93803,
-    "most_views": 1
-  },
   "zoom-tiles": {
     "draws": 120,
     "views": 232,
@@ -131,7 +118,20 @@
     "primitives": 29859,
     "batches": 2342,
     "path_batches": 773,
-    "allocs": 540119,
+    "allocs": 424536,
     "most_views": 18
+  },
+  "zoom": {
+    "draws": 120,
+    "views": 19,
+    "reused_views": 581,
+    "layouts": 5975,
+    "shapes": 124,
+    "glyphs": 55,
+    "primitives": 4317,
+    "batches": 972,
+    "path_batches": 367,
+    "allocs": 83138,
+    "most_views": 1
   }
 }

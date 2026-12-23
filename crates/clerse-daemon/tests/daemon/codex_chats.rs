@@ -496,7 +496,7 @@ async fn a_question_that_codex_waits_for_stays_in_the_reply_with_its_answer() {
     let mut input = asked.input.clone();
     input["answers"] = json!({ "Which colour?": "Blue" });
     let answer = json!({ "request_id": asked.request_id, "decision": "allow",
-        "updated_input": input });
+        "updated_input": &input });
     chat.c.call("permission.respond", answer).await;
     chat.c.finished(reply).await;
 
@@ -507,7 +507,7 @@ async fn a_question_that_codex_waits_for_stays_in_the_reply_with_its_answer() {
     assert_eq!(shell.kind, ToolKind::Command);
     assert_eq!(
         (question.kind, &question.input),
-        (ToolKind::Question, &asked.input)
+        (ToolKind::Question, &input)
     );
     assert_eq!(asked.tool_use_id.as_ref(), Some(&question.id));
     assert_eq!(

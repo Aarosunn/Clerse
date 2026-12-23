@@ -165,6 +165,7 @@ pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
 
 fn perm_time(time_left: &str, soon: bool) -> Div {
     mono(TYPE_META, if soon { WAIT_COUNTDOWN } else { PERM_MUTED })
+        .debug_selector(|| "perm-time".into())
         .flex_none()
         .whitespace_nowrap()
         .child(SharedString::from(time_left.to_string()))
@@ -173,13 +174,15 @@ fn perm_time(time_left: &str, soon: bool) -> Div {
 fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
     div()
         .flex()
+        .flex_wrap()
         .items_start()
-        .justify_between()
-        .gap(u(10.))
+        .gap_x(u(10.))
+        .gap_y(u(6.))
         .child(
             div()
+                .debug_selector(|| "perm-title".into())
                 .flex_1()
-                .min_w_0()
+                .min_w(u(PERM_TITLE_MIN))
                 .flex()
                 .items_center()
                 .flex_wrap()
@@ -187,8 +190,9 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 .gap_y(u(3.))
                 .child(
                     text(TYPE_PERM, PERM_CARD_TEXT)
+                        .min_w_0()
                         .line_height(relative(PERM_LINE))
-                        .whitespace_nowrap()
+                        .whitespace_normal()
                         .child(SharedString::from(title.to_string())),
                 )
                 .when(!command.is_empty(), |d| {
@@ -206,7 +210,8 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 }),
         )
         .when(!time_left.is_empty(), |d| {
-            d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
+            let time = perm_time(time_left, soon).pt(u(PERM_TIME_DROP));
+            d.child(time.flex_initial().min_w_0().whitespace_normal())
         })
 }
 

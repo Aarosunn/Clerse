@@ -83,6 +83,7 @@ pub(crate) struct RenameField {
 pub(crate) struct PermReply {
     pub win: WinId,
     pub request_id: String,
+    pub requested_at: Option<i64>,
     pub node: clerse_protocol::NodeId,
     pub question: Option<usize>,
     pub input: Entity<TextInput>,
@@ -347,8 +348,8 @@ impl Workbench {
             t.on_submit(e.0.clone(), w, cx)
         })
         .detach();
-        cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, _, cx| {
-            t.recall(e.0, cx)
+        cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, w, cx| {
+            t.recall(e.0, w, cx)
         })
         .detach();
         cx.subscribe_in(&input, window, |t, _, _: &PasteFiles, w, cx| {

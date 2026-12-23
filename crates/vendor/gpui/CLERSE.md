@@ -63,6 +63,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   When only such elements ask for the next frame, that frame is the last one with only them painted
   again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
   that works or waits has moving marks all the time, and each step of one rendered the root view.
+  One that lies whole under an opaque quad drawn later (`Scene::covers`) asks for no frame: the Hub over the canvas
+  kept the mark of a new chat moving, 7-9 % of a core (`src/layer.rs`, `rest_covered_painters`).
 - `src/elements/kept.rs` (new): `kept(id, within, shows, draw)`, an element as large as its content
   that is laid out once and then only placed again, in a cached view that is rendered again too
   (`AnyView::cached` needs a size known beforehand). Its layer's key (`LayerKey`, `Fit`): what it
@@ -114,6 +116,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
+- `src/text_system/line_layout.rs` (`FrameCache::wrapped_lines`): a wrapped line is found by its text, whatever width it was
+  wrapped to, and only wrapped again for another. 0.2.2 shapes it again for each new width: all text of a window, in each
+  frame in which it is resized.
 - `Cargo.toml`, `src/platform/linux/text_system.rs`: cosmic-text's `shape-run-cache` is on, and
   trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
   line made its own shaping plan each time the line changed: a paragraph being written cost more
@@ -158,6 +163,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`), and all of them share its triangles (`Arc`, with a scale and a shift applied when they go to the GPU).
   `Path::corners`: where they stand, for the theme's tests.
+- `src/path_builder.rs` (`Triangles`), `src/scene.rs` (`Path::of_triangles`): the triangles of an outline by the numbers of its
+  points, which fill it again after the points have moved, until one turns over. The theme's moving mark was cut by lyon in
+  every frame, a third of the CPU of an app at rest; now about once a second.
 - `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
@@ -176,7 +184,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened; in builds for tests also
   the batches they are drawn in.
-- `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
+- `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
+  `pressables` (all that shows a pointing hand, for tests that press every control) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`

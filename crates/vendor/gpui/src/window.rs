@@ -2026,6 +2026,7 @@ impl Window {
         self.text_system().finish_frame();
         self.drop_released_element_states();
         self.next_frame.finish_scene(self.live_asks.get());
+        self.rest_covered_painters();
         self.counters.count_frame(&self.next_frame.scene);
 
         self.invalidator.set_phase(DrawPhase::Focus);

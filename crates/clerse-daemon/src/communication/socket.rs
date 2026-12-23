@@ -2,6 +2,7 @@
 
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
@@ -982,20 +983,20 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
     // First: a turn that tells a shell is there by then, or never comes.
     shells::untell(app, node_id, None)?;
-    if stopped {
-        return Ok(());
-    }
     let Some(id) = node_id else {
+        let replies = app.replies();
         app.cancel_turns(None);
-        return Ok(());
+        let agents = replies.iter().map(|&reply| Pool::stop_agents(app, reply));
+        return agents.fold(Ok(()), Result::and);
     };
+    if stopped {
+        return Pool::stop_agents(app, id);
+    }
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
     let found = app.find_windows();
-    if app.cancel_turns(Some(head)) {
-        return Ok(());
-    }
-    execution::pool::Pool::stop_agents(app, head).and(found)
+    let stopped = app.cancel_turns(Some(head));
+    Pool::stop_agents(app, id).and(if stopped { Ok(()) } else { found })
 }
 
 /// Not whatever runs there by now: that can be a later turn, of another client.
@@ -1011,6 +1012,7 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
     let _order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
+    let mut agents = Ok(());
     for one in started {
         let reply = match one {
             Started::Reply(reply) => Some(*reply),
@@ -1018,11 +1020,12 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         };
         if let Some(reply) = reply
             && (head.is_none() || head == Some(window(reply)?))
+            && app.cancel_turn_of(reply)
         {
-            app.cancel_turn_of(reply);
+            agents = agents.and(Pool::stop_agents(app, reply));
         }
     }
-    Ok(())
+    agents
 }
 
 fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {

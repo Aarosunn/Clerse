@@ -1,4 +1,3 @@
-use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 use clerse_theme::tokens::ACCENT_TEXT;
 
@@ -376,10 +375,8 @@ impl Workbench {
             .map(|t| crate::derive::str_of(&t.input, "file_path"))
             .filter(|p| !p.is_empty())
             .collect();
-        let windows = &l.win_of_node;
-        let here = |v: &clerse_protocol::View| {
-            (v.node_id).is_some_and(|n| windows.get(&n) == windows.get(&node))
-        };
+        let line = |n: &NodeId| l.folded.get(n).or(l.win_of_node.get(n));
+        let here = |v: &clerse_protocol::View| (v.node_id).is_some_and(|n| line(&n) == line(&node));
         let (calls, back) = crate::viewer::pin_files(&mut l.model, node, &paths, here);
         l.send_all(calls);
         if let Some(view) = back {
@@ -734,14 +731,8 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
-            let call = (l.model.message(node)).and_then(|n| n.content.tools.get(t));
-            let shell = call.and_then(|c| l.model.shell_of_call(node, &c.id));
-            if let Some(id) = shell.map(|s| s.id) {
-                let (kind, owner) = (SideKind::Shells, win as NodeId);
-                return self.open_side(SideKey { kind, owner }, id, cx);
-            }
-            if let Some((key, agent)) = self.agent_of_tool(node, t) {
-                return self.open_side(key, agent, cx);
+            if let Some((key, id)) = self.side_of_tool(node, t) {
+                return self.open_side(key, id, cx);
             }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
@@ -933,25 +924,28 @@ impl Workbench {
         let lit = (self.scene.windows.iter())
             .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
             .map(|w| w.id);
-        let Some((win, request_id, node, question, who)) = self.live_ref().and_then(|l| {
-            let req = l.model.front()?;
-            let question = crate::state::is_question(req).then(|| l.model.question_index());
-            if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
-                return None;
-            }
-            let has = |win: &WinId| {
-                (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
-            };
-            let win =
-                (on.or(lit.filter(has))).or_else(|| l.win_of_node.get(&req.node_id).copied())?;
-            Some((
-                win,
-                req.request_id.clone(),
-                req.node_id,
-                question,
-                crate::derive::agent_name(req.driver),
-            ))
-        }) else {
+        let Some((win, request_id, requested_at, node, question, who)) =
+            self.live_ref().and_then(|l| {
+                let req = l.model.front()?;
+                let question = crate::state::is_question(req).then(|| l.model.question_index());
+                if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
+                    return None;
+                }
+                let has = |win: &WinId| {
+                    (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
+                };
+                let win = (on.or(lit.filter(has)))
+                    .or_else(|| l.win_of_node.get(&req.node_id).copied())?;
+                Some((
+                    win,
+                    req.request_id.clone(),
+                    req.requested_at,
+                    req.node_id,
+                    question,
+                    crate::derive::agent_name(req.driver),
+                ))
+            })
+        else {
             return;
         };
         self.leave_coming(cx);
@@ -975,6 +969,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id,
+            requested_at,
             node,
             question,
             input,
@@ -1003,6 +998,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id: String::new(),
+            requested_at: None,
             node: 0,
             question: None,
             input,
@@ -1093,7 +1089,10 @@ impl Workbench {
             return;
         }
         let m = &l.model;
-        let waits = m.permissions.iter().any(|p| p.request_id == r.request_id);
+        let its = |p: &clerse_protocol::PermissionRequest| {
+            p.request_id == r.request_id && p.requested_at == r.requested_at
+        };
+        let waits = m.permissions.iter().any(its);
         let front = m.front_request() == Some(&r.request_id);
         let there = front && (r.question).is_none_or(|at| m.question_index() == at);
         if waits && there {

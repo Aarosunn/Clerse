@@ -85,6 +85,16 @@ impl Model {
             .collect()
     }
 
+    /// `node`, or for a message of an agent's own chat the reply of a chat or branch it all began with.
+    pub fn in_chat(&self, node: NodeId) -> NodeId {
+        let by = self.message(node).and_then(|n| n.content.agent_id);
+        let mut agent = by.and_then(|id| self.agent(id));
+        while let Some(up) = agent.and_then(|a| self.agent(a.parent_agent_id?)) {
+            agent = Some(up);
+        }
+        agent.map_or(node, |a| a.parent_node_id)
+    }
+
     pub fn agent_of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
         self.agents.of_call(node, call)
     }

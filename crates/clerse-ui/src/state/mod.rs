@@ -405,6 +405,10 @@ pub struct Model {
     sent_words: HashMap<String, Words>,
     /// Answers that did not arrive as far as anybody knows, by the request's id.
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
+    /// Those to requests of another database.
+    pub(crate) set_aside: Vec<unsent::Unsent>,
+    /// Another request has come under the id of one that was shown.
+    pub(crate) card_replaced: bool,
     pub clear_busy: bool,
     cleared: Vec<NodeId>,
     files_answer: Option<(String, Vec<String>)>,
@@ -579,6 +583,8 @@ impl Model {
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
             lost_answers: HashMap::new(),
+            set_aside: vec![],
+            card_replaced: false,
             clear_busy: false,
             cleared: vec![],
             again: vec![],

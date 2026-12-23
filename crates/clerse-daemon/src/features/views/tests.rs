@@ -880,6 +880,53 @@ fn a_view_that_cannot_be_read_is_an_error_and_not_left_out() {
     }
 }
 
+/// `node.list` leaves out an agent's messages.
+#[test]
+fn a_view_of_an_agents_call_brings_the_call() {
+    let f = Fixture::new();
+    let starts = f.node(None, Role::Assistant, NodeContent::default());
+    let agent = serde_json::from_value(json!({
+        "id": 0, "project_id": f.pid, "chat_id": starts.id, "parent_node_id": starts.id,
+        "tool_call_id": "a", "description": "Reader", "status": "running", "started_at": 1,
+    }));
+    let agent = f.app.store.save_agent(&agent.unwrap(), None).unwrap();
+    let call = |agent_id| NodeContent {
+        agent_id,
+        tools: serde_json::from_value(json!([{"id": "t", "name": "Bash", "input": {}}])).unwrap(),
+        ..Default::default()
+    };
+    let view = |node: &Node| {
+        let item = ViewItem {
+            kind: ViewKind::Output,
+            node_id: Some(node.id),
+            tool_use_id: Some("t".into()),
+            ..serde_json::from_value(json!({"kind": "note", "title": "card"})).unwrap()
+        };
+        let (at, open) = (Some(starts.id), ViewState::Open);
+        super::create(&f.app, f.pid, at, None, open, item).unwrap()
+    };
+    let chats = f.node(Some(starts.id), Role::Assistant, call(None));
+    assert_eq!(view(&chats).call, None, "it is in `node.list`");
+    let mut said = f.node(None, Role::Assistant, call(Some(agent.id)));
+    let made = view(&said);
+    let stored = || f.app.store.get_view(made.id).unwrap().unwrap();
+    assert_eq!(made.call.as_ref().map(|c| c.id.as_str()), Some("t"));
+    assert_eq!(stored(), made);
+
+    said.status = NodeStatus::Streaming;
+    said.content.tools[0].result = Some("two files".into());
+    f.app.store.save_node(&said).unwrap();
+    let mut events = f.app.events.subscribe();
+    crate::features::agents::settle(&f.app, starts.id, clerse_protocol::AgentStatus::Done);
+    let mut told = vec![];
+    while let Ok((_, e)) = events.try_recv() {
+        if let Event::ViewUpdated { view } = &*e {
+            told.push(view.call.as_ref().unwrap().result.clone());
+        }
+    }
+    assert_eq!(told, [Some("two files".to_owned())]);
+}
+
 /// The delete of a branch told of its Views as they were when it began: one that another client had
 /// deleted meanwhile came back on the screen.
 #[test]

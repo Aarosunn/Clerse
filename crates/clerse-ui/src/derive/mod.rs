@@ -23,6 +23,7 @@ use crate::canvas::{layout, views_window};
 use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
+use crate::state::side_windows::SideKind;
 use crate::state::{
     Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions, questions_in,
 };
@@ -796,7 +797,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             }
         }
         if let Some((n, tool)) = viewer::tool_of(model, &v.item)
-            && let Some(&chat) = d.win_of_node.get(&n.id)
+            && let Some(chat) = (d.win_of_node.get(&n.id).copied())
+                .or_else(|| Some(side_win(SideKind::Agents, n.content.agent_id?)))
             && let Some(from_item) = icons_item(&d, chat, n.id)
         {
             let slot = |tool: usize| {

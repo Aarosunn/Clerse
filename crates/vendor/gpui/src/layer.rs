@@ -190,6 +190,8 @@ pub(crate) struct LivePaint {
     clip: ContentMask<Pixels>,
     opacity: f32,
     order: DrawOrder,
+    /// It asked for another frame when it was last run.
+    asks: bool,
 }
 
 /// Where a painted layer comes among the listeners and cursor styles of its frame.
@@ -636,6 +638,7 @@ impl Window {
             clip,
             opacity: self.element_opacity(),
             order: self.next_frame.scene.reserve(visible),
+            asks: false,
         };
         self.place_live(painter, Placement::default(), 0, 1.);
     }
@@ -668,11 +671,12 @@ impl Window {
         if self.next_frame.live.is_empty() {
             return;
         }
-        let painters = mem::take(&mut self.next_frame.live);
+        let mut painters = mem::take(&mut self.next_frame.live);
         let frame = &mut self.next_frame;
         mem::swap(&mut frame.scene, &mut frame.live_scene);
         self.painting_live = true;
-        for painter in &painters {
+        let mut asks = false;
+        for painter in &mut painters {
             let LivePaint { place, clip, .. } = painter;
             // At another scale it paints as it did in its view, and that is placed as the view is.
             let scaled = place.scale != 1.;
@@ -685,7 +689,10 @@ impl Window {
             self.next_frame.scene.push_reserved(painter.order);
             self.content_mask_stack.push(mask);
             let around = mem::replace(&mut self.element_opacity, painter.opacity);
+            self.live_asks.set(false);
             (painter.paint)(bounds, self, cx);
+            painter.asks = self.live_asks.get();
+            asks |= painter.asks;
             self.element_opacity = around;
             self.content_mask_stack.pop();
             self.next_frame.scene.pop_reserved();
@@ -697,9 +704,27 @@ impl Window {
             }
         }
         self.painting_live = false;
+        self.live_asks.set(asks);
         let frame = &mut self.next_frame;
         mem::swap(&mut frame.scene, &mut frame.live_scene);
         frame.live = painters;
+    }
+
+    /// Forgets the live painters of the finished frame that something opaque lies over: as those out
+    /// of sight they rest, until a frame is rendered in which they show.
+    pub(crate) fn rest_covered_painters(&mut self) {
+        if !self.live_asks.get() {
+            return;
+        }
+        let scale_factor = self.scale_factor();
+        let frame = &mut self.next_frame;
+        let (painters, scene) = (&mut frame.live, &frame.scene);
+        painters.retain(|painter| {
+            let bounds = painter.place.bounds(painter.bounds);
+            let visible = painter.clip.bounds.intersect(&bounds).scale(scale_factor);
+            !scene.covers(visible, painter.order)
+        });
+        self.live_asks.set(painters.iter().any(|painter| painter.asks));
     }
 
     /// Draws the last frame again with only its live painters run anew, if one of them asked for
@@ -1116,6 +1141,28 @@ impl Frame {
             end = painted.cursor_styles;
         }
         own(0..end, hovered)
+    }
+
+    /// What shows a pointing hand, with its debug selector if it has one, and where it can be pressed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pressables(&self) -> Vec<(String, Bounds<Pixels>)> {
+        let own = (self.cursor_styles.iter())
+            .filter(|request| request.style == CursorStyle::PointingHand)
+            .filter_map(|request| {
+                let hitbox = (self.hitboxes.iter()).find(|h| Some(h.id) == request.hitbox_id)?;
+                let mut named = self.debug_bounds.iter();
+                let name = named.find(|(_, bounds)| **bounds == hitbox.bounds);
+                let name = name.map(|(name, _)| name.clone()).unwrap_or_default();
+                Some((name, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
+            });
+        let within = self.layers.iter().flat_map(|placed| {
+            let frame = placed.layer.frame.borrow();
+            (frame.pressables().into_iter())
+                .map(|(name, at)| (name, placed.place.bounds(at).intersect(&placed.clip)))
+                .collect::<Vec<_>>()
+        });
+        let shows = |at: &Bounds<Pixels>| !at.is_empty();
+        own.chain(within).filter(|(_, at)| shows(at)).collect()
     }
 
     /// Where the element with this debug selector was painted.

@@ -245,6 +245,12 @@ fn a_question_is_told_with_its_answer() {
         line(&t),
         "[tool] asked the user: Red or blue? -> \"red\", \"a, b\"; Big?"
     );
+    t.result = Some(r#""Red or blue?"="not "Big?"="no"""#.into());
+    t.input["answers"] = json!({"Red or blue?": r#"not "Big?"="no""#});
+    assert_eq!(
+        line(&t),
+        r#"[tool] asked the user: Red or blue? -> not "Big?"="no"; Big?"#
+    );
     t.input = json!({"questions": [{"question": "Go on?"}]});
     t.result = None;
     assert_eq!(line(&t), "[tool] asked the user: Go on?");

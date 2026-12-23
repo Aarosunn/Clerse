@@ -30,6 +30,9 @@ mod folder_settings_tests;
 #[path = "../tests/layers.rs"]
 mod layers_tests;
 #[cfg(test)]
+#[path = "../tests/layout_work.rs"]
+mod layout_work_tests;
+#[cfg(test)]
 #[path = "../tests/picture_formats.rs"]
 mod picture_formats_tests;
 #[cfg(test)]

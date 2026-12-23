@@ -173,6 +173,9 @@ impl Chat {
         }
         if changed {
             store(app, reply);
+            if reply.status != NodeStatus::Streaming {
+                app.store.to_disk().notify_one();
+            }
         }
     }
 }
@@ -180,6 +183,7 @@ impl Chat {
 fn store(app: &App, node: &Node) {
     reply::save(app, node);
     app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    crate::features::views::agent_over(app, node);
 }
 
 fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {

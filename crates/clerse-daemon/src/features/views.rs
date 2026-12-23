@@ -240,6 +240,14 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
     }
 }
 
+/// The end of an agent's reply, for the Views that show its calls: a client has the agent's messages
+/// only while its window is open.
+pub(crate) fn agent_over(app: &App, node: &Node) {
+    if node.content.agent_id.is_some() && node.status != NodeStatus::Streaming {
+        announce_calls(app, node.project_id, &HashSet::from([node.id]));
+    }
+}
+
 pub type Linked = Vec<(ViewId, AttachmentInput)>;
 
 /// Every View linked to one of `windows` whose rendering differs from what `chain` last sent for it.

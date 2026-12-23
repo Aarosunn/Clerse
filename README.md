@@ -5,7 +5,7 @@
 
 Clerse is a local desktop app for coding agents: Claude Code, Codex and, basics only, Antigravity (Gemini). It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude`, `codex` and `agy` CLIs** under your own login.
 
-*Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.1.0*
+*Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.2.0*
 
 ## What it does
 
@@ -147,6 +147,7 @@ paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `dev/clerse-tape` | Record and replay of the daemon socket, for development. The app links it only with `--features replay` (`just replay <tape>`). |
 | `crates/vendor/gpui` | gpui 0.2.2 with a few patches (listed in `crates/vendor/gpui/CLERSE.md`). |
+| `crates/vendor/taffy` | taffy 0.9.0, gpui's layout engine, with a few patches (listed in `crates/vendor/taffy/CLERSE.md`). |
 | `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
 | `dev/fixtures/` | `claude/` and `codex/`: sanitised recordings of the real CLIs, used by tests. `agy/`: the same for Antigravity: a start, a turn, an end without quota, the limits. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
 | `dev/scripts/` | `test/` (`e2e.sh`: end-to-end run against the replay CLI; `rows.sh`, `break.sh`: click-through passes of the real window; `update.sh`, `two.sh`, `cut.sh`, `crowd.sh`, `full.sh`: an update, two windows, a lost connection, twelve turns, a full disk), `tools/` (`shot.sh` and `measure.sh`: headless screenshots and pixel checks; `perf.sh`, `observe.sh`), `real/` (the real CLI, spends quota: `e2e.sh`, `checks.py`, `cost.py`). Each script's header says how to run it. |

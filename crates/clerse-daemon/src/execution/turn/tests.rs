@@ -253,6 +253,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         outcome: PermissionOutcome::Allowed,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     });
     assert_eq!(asked(&app)[0], Some(PermissionOutcome::Allowed));
 
@@ -494,6 +495,96 @@ async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
     let (session, _script) = script::session(1);
     assert!(turn.stops_at_deadline(&AnySession::Script(session)));
     assert!(stop_pending(&turn.cancel));
+}
+
+/// A deadline can be decided once the reply that asked is over and the next one has the session.
+#[tokio::test]
+async fn a_late_deny_and_stop_stops_no_later_reply() {
+    let (_dir, app, mut turn) = new_turn();
+    deny_and_stop(&app);
+    let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
+    slot.writes(turn.node.id);
+    turn.cancel = slot.cancel.clone();
+    turn.slot = Some(slot);
+    let (mut session, mut script) = script::session(1);
+    session.deaf_while_it_asks = false;
+    script.says.send(bash_ask()).unwrap();
+    let mut idle = parked(&turn, session);
+    let Ok(DriverEvent::Ask(ask)) = idle.session.next().await else {
+        panic!("it asks");
+    };
+    let ask = permissions::Ask::new(ask, Driver::Claude, Default::default(), None);
+    let before = turn.chat_root;
+    idle.asks.ask(turn.project_id, before, ask);
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        permissions::on_timeout_expired(&app, &open_request(&app).await, i64::MAX);
+        let heard = script.stdin.recv().await;
+        assert_eq!(heard.as_deref(), Some("Deny(TimedOut)"));
+        script.says.send(completed(false)).unwrap();
+    };
+    let prompt = prompt();
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.status, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn a_question_keeps_the_answers_that_its_cli_heard() {
+    let (_dir, app, mut turn) = new_turn();
+    let asked = serde_json::json!({"questions": [{"question": "Example?"}, {"question": "Mode?"}]});
+    turn.handle(DriverEvent::ToolStart(ToolStart {
+        id: "t1".into(),
+        name: "question".into(),
+        kind: ToolKind::Question,
+        input: asked.clone(),
+    }));
+    let DriverEvent::Ask(ask) = bash_ask() else {
+        unreachable!()
+    };
+    let id = ask.id;
+    turn.handle(DriverEvent::Ask(Ask {
+        kind: ToolKind::Question,
+        allow: Allow::Once,
+        input: asked.clone(),
+        ..ask
+    }));
+    let mut said = asked.clone();
+    said["answers"] =
+        serde_json::json!({"Example?": r#"use "Mode?"="fast""#, "Mode?": ["slow", "a, b"]});
+    let request = open_request(&app).await;
+    permissions::respond(&app, &request, Decision::Allow, Some(said.clone()), None).unwrap();
+    let update = turn.asks.decided().await.update;
+    turn.apply_permission(update.unwrap());
+    let stored = || {
+        let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+        node.content.tools[0].input.clone()
+    };
+    assert_eq!(stored(), said);
+    let (told_no, why) = (true, "why".into());
+    turn.handle(DriverEvent::YesNotSaid {
+        ask: id,
+        told_no,
+        why,
+    });
+    let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(node.content.tools[0].input, asked);
+}
+
+#[tokio::test]
+async fn an_agents_task_and_the_end_of_its_reply_ask_for_the_disk() {
+    let (_dir, app, turn) = new_turn();
+    let asked = || stop_pending(app.store.to_disk());
+    let mut agents = TurnAgents::new(turn.project_id, turn.node.id);
+    let input = serde_json::json!({"description": "look"});
+    let agent = agents.on_spawn("a", &input, 1).unwrap();
+    agents.publish(&app, Some(agent.clone()));
+    assert!(asked(), "its task");
+    agents.settle(&app, AgentStatus::Done);
+    assert!(asked(), "its end");
+    assert!(!asked());
+    let text = NodeContent::default;
+    (app.store).insert_agent(&agent, text(), text()).unwrap();
+    assert!(asked(), "the task of one that the daemon runs");
 }
 
 #[tokio::test]
@@ -806,6 +897,30 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert!(told);
 }
 
+#[tokio::test]
+async fn the_model_of_a_reply_is_told_while_it_runs() {
+    let (_dir, app, mut turn) = new_turn();
+    let mut events = app.events.subscribe();
+    let (session, script) = script::session(1);
+    let (running, id) = (app.clone(), turn.node.id);
+    stopped(&mut turn, session, script, async |cli| {
+        for _ in 0..2 {
+            cli.says.send(DriverEvent::Model("m".into())).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let stored = running.store.get_node(id).unwrap().unwrap();
+        assert_eq!(stored.status, NodeStatus::Streaming);
+        assert_eq!(stored.content.model.as_deref(), Some("m"));
+        cli.says.send(ended(End::Interrupted)).unwrap();
+    })
+    .await;
+    let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
+        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+            && node.content.model.as_deref() == Some("m") && node.content.text == "half")
+    });
+    assert_eq!(told.count(), 1);
+}
+
 fn ended(end: End) -> DriverEvent {
     let DriverEvent::TurnEnd(t) = completed(false) else {
         unreachable!()
@@ -993,6 +1108,25 @@ async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cance
 }
 
 #[tokio::test]
+async fn a_stop_that_lands_after_the_result_still_ends_the_agents() {
+    let (_dir, _app, mut turn) = new_turn();
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let (idle, cancel, prompt) = (parked(&turn, session), turn.cancel.clone(), prompt());
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        script.says.send(completed(true)).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        cancel.notify_one();
+        script.says.send(DriverEvent::Context(None)).unwrap();
+    };
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    let heard = tokio::time::timeout(Duration::from_secs(5), script.stdin.recv()).await;
+    assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
+}
+
+#[tokio::test]
 async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
     let (_dir, app, mut turn) = new_turn();
     turn.handle(bash_call());
@@ -1011,6 +1145,7 @@ async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_c
         outcome: PermissionOutcome::Denied,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     };
     add_own_turn(&app, id, Some(0.5));
     reply::answer_late(&app, id, &no);
@@ -1166,6 +1301,32 @@ async fn a_shell_that_ends_in_its_own_turn_was_waited_for_and_can_be_told_there(
     assert_eq!(app.shells.count(), 0);
 }
 
+/// A client has no messages of an agent whose window is shut.
+#[tokio::test]
+async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
+    use clerse_protocol::{ViewItem, ViewState};
+    use serde_json::json;
+    for agent in [None, Some(7)] {
+        let (_dir, app, mut turn) = new_turn();
+        turn.node.content.agent_id = agent;
+        let item: ViewItem = serde_json::from_value(json!({
+            "kind": "output", "title": "ls", "node_id": turn.node.id, "tool_use_id": "t1",
+        }))
+        .unwrap();
+        let project = turn.project_id;
+        (app.store
+            .insert_view(project, None, None, ViewState::Open, item))
+        .unwrap();
+        let mut events = app.events.subscribe();
+        turn.handle(ended(End::Completed));
+        let mut told = 0;
+        while let Ok((_, e)) = events.try_recv() {
+            told += usize::from(matches!(&*e, Event::ViewUpdated { .. }));
+        }
+        assert_eq!(told, usize::from(agent.is_some()));
+    }
+}
+
 #[tokio::test]
 async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     let (_dir, app, mut turn) = new_turn();
@@ -1195,6 +1356,44 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     let (_dir, app, mut turn) = new_turn();
     turn.fail(EndReason::Crashed, "gone".into());
     assert!(stop_pending(app.store.to_disk()), "a reply that failed");
+}
+
+#[tokio::test]
+async fn a_call_that_is_still_written_is_shown_and_never_kept() {
+    let (dir, app, mut turn) = new_turn();
+    let tool = |input| ToolStart {
+        id: "w".into(),
+        name: "Write".into(),
+        kind: ToolKind::Edit,
+        input,
+    };
+    let path = serde_json::json!({"file_path": "/p/a.md"});
+    let id = turn.node.id;
+    let read = || app.store.get_node(id).unwrap().unwrap().content;
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    let since = read().coming.unwrap().started_at;
+    turn.handle(DriverEvent::ToolComing(Some(tool(path.clone()))));
+    turn.save();
+    let coming = read().coming.unwrap();
+    assert_eq!((&coming.input, coming.started_at), (&path, since));
+    assert!(read().tools.is_empty());
+    let raw = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let row = "SELECT content_json FROM nodes WHERE id = ?1";
+    let row: String = raw.query_row(row, [id], |r| r.get(0)).unwrap();
+    assert!(!row.contains("coming"), "a crash leaves none: {row}");
+
+    turn.handle(DriverEvent::ToolStart(tool(path.clone())));
+    let now = read();
+    assert_eq!((now.coming, now.tools.len()), (None, 1));
+
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    turn.handle(DriverEvent::ToolComing(None));
+    assert_eq!(read().coming, None);
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    turn.fail(EndReason::Cancelled, "cancelled".into());
+    let over = read();
+    assert_eq!((over.coming, turn.node.content.coming.take()), (None, None));
+    assert_eq!(over.tools.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

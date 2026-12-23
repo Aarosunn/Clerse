@@ -711,6 +711,48 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
     assert!(narrow < wide, "{narrow} {wide}");
 }
 
+/// Beside the title where both have room, else on a line of its own.
+#[gpui::test]
+fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext) {
+    use crate::canvas::scene::PermissionCard;
+    for (width, command, beside) in [
+        (860., "ls", true),
+        (330., "ls", false),
+        (330., "", false),
+        (860., &"cargo test ".repeat(30)[..], true),
+        (330., &"cargo test ".repeat(30)[..], false),
+    ] {
+        let mut win = one_turn(WindowKind::Chat);
+        win.rect.w = width;
+        let Body::Thread { items, .. } = &mut win.body else {
+            panic!("a chat");
+        };
+        items.push(Item::Permission(PermissionCard {
+            request_id: "r".into(),
+            question: 0,
+            title: "Claude wants to run".into(),
+            command: command.into(),
+            active: false,
+            whole: false,
+            seconds_left: Some(41),
+            options: vec![],
+            files: Default::default(),
+            open: false,
+            details: vec![],
+        }));
+        let (_, _, cx) = draw_alone(win, cx);
+        let of = |cx: &mut _, name: &str| found(cx, name.to_string()).expect("on the card");
+        let (title, time) = (of(cx, "perm-title"), of(cx, "perm-time"));
+        let card = of(cx, "perm-card");
+        assert_eq!(time.left() >= title.right(), beside, "{width} {command}");
+        assert_eq!(time.top() >= title.bottom(), !beside, "{width} {command}");
+        assert!(
+            time.right() <= card.right() && title.right() <= card.right(),
+            "{width} {command}: {title:?} {time:?} {card:?}"
+        );
+    }
+}
+
 #[gpui::test]
 fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
     let height = |cx: &mut gpui::TestAppContext, command: String| {

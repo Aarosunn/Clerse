@@ -132,7 +132,7 @@ impl Workbench {
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
                 match h == ComposerHit::QueueEdit {
-                    true => self.queue_edit(win, cx),
+                    true => self.queue_edit(win, window, cx),
                     false => self.queue_clear(win, window, cx),
                 }
             }

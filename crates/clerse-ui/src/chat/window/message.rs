@@ -264,11 +264,16 @@ impl ThreadWindow {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
+                let retries =
+                    (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
+                let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
+                // A command's output has one size in every window.
+                let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
                 tool_view(
                     it,
-                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
                     &format!("{id}-{i}"),
-                    Some(handler),
+                    handler,
                     true,
                     self.lit_line == Some(i),
                 )
@@ -323,8 +328,8 @@ impl ThreadWindow {
                         ],
                         "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and \
                          leaves out the folder's hooks, MCP servers, allow rules, skills and commands, \
-                         CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one \
-                         of these files is new or changed. The answer can be changed in Settings.",
+                         CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked \
+                         again only when one of these files is new or changed. The answer can be changed in Settings.",
                     ),
                 };
                 let driver = f.driver;
@@ -473,7 +478,7 @@ impl ThreadWindow {
             main = main.child(self.card_probe(i));
         }
         main = match column {
-            Some(c) => main.w(u(c)).flex_none(),
+            Some(c) => main.w(u(c)).flex_none().min_w_0(),
             None => main.flex_1().min_w_0(),
         };
         if self.anchored.contains(&i) {

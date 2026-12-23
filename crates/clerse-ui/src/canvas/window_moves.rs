@@ -8,6 +8,7 @@ impl Workbench {
         self.pick_view(id, cx);
         if let Some(l) = self.live_mut() {
             if let Some(v) = crate::viewer::view_of_win(id) {
+                let line = crate::views::window::last_card_line(l, v);
                 let calls = crate::viewer::set_state(
                     &mut l.model,
                     v,
@@ -15,6 +16,9 @@ impl Workbench {
                     "minimise view",
                 );
                 l.send_all(calls);
+                if let Some(line) = line {
+                    l.model.status = line;
+                }
             }
             l.dirty = true;
             cx.notify();

@@ -199,6 +199,29 @@ impl Model {
         self.folder_asks.values().flat_map(|ask| &ask.kept)
     }
 
+    /// The words that wait for the answer in this workspace, sent from a node in `shows`.
+    pub fn folder_waits(&self, shows: impl Fn(NodeId) -> bool) -> Vec<String> {
+        let Some(project_id) = self.project else {
+            return vec![];
+        };
+        let asks = ASKED.map(|driver| self.folder_asks.get(&(project_id, driver)));
+        (asks.into_iter().flatten().flat_map(|ask| &ask.kept))
+            .filter_map(|call| match call {
+                Call::TurnSend {
+                    node_id, prompt, ..
+                }
+                | Call::TurnResend {
+                    node_id,
+                    prompt: Some(prompt),
+                    ..
+                } => Some((*node_id, prompt)),
+                _ => None,
+            })
+            .filter(|(node, prompt)| shows(*node) && !prompt.is_empty())
+            .map(|(_, prompt)| prompt.clone())
+            .collect()
+    }
+
     /// For the sends of this workspace from a node in `shows`. False when none waits there.
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
         let Some(project_id) = self.project else {

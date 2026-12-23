@@ -277,6 +277,10 @@ pub struct NodeContent {
     /// Assistant node: what filled the context window after its last call to the model so far.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
+    /// Assistant node that runs: the call whose input the model still writes. It is in no row of
+    /// the store, and not in `tools` until the input is whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coming: Option<Box<ToolCall>>,
     /// Of THIS turn, not of the session (ADR 0009). `None`: not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,

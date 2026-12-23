@@ -158,11 +158,15 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn agent_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
+    /// The shell or agent that call `t` of `node` started, if a list has it.
+    pub(crate) fn side_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
         let l = self.live_ref()?;
         let call = l.model.message(node)?.content.tools.get(t)?;
-        let id = l.model.agent_of_call(node, &call.id)?.id;
-        let mut lists = l.sides.iter().filter(|(k, _)| k.kind == SideKind::Agents);
+        let (kind, id) = match l.model.shell_of_call(node, &call.id) {
+            Some(shell) => (SideKind::Shells, shell.id),
+            None => (SideKind::Agents, l.model.agent_of_call(node, &call.id)?.id),
+        };
+        let mut lists = l.sides.iter().filter(|(k, _)| k.kind == kind);
         let (key, _) = lists.find(|(_, list)| list.iter().any(|e| e.id == id))?;
         Some((*key, id))
     }

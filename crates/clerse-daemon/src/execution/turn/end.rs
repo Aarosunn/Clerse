@@ -203,10 +203,12 @@ impl Turn {
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
         });
+        crate::features::views::agent_over(&app, &self.node);
     }
 
     fn stamp_finished(&mut self) {
         reply::thought_over(&mut self.node);
+        reply::none_comes(&self.app, &mut self.node);
         self.settle_permissions(match self.node.content.end {
             Some(EndReason::Cancelled) => "turn cancelled",
             _ => "turn ended",

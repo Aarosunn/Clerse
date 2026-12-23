@@ -12,7 +12,13 @@ impl Turn {
         match ev {
             DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
             DriverEvent::Model(m) => {
-                self.node.content.model = Some(m);
+                if self.node.content.model.as_ref() != Some(&m) {
+                    self.node.content.model = Some(m);
+                    self.save();
+                    self.emit(Event::NodeUpdated {
+                        node: self.node.clone(),
+                    });
+                }
                 self.follow();
             }
             DriverEvent::TextStart => reply::start_text(&self.app, &mut self.node),
@@ -29,6 +35,7 @@ impl Turn {
                     });
                 }
             }
+            DriverEvent::ToolComing(tool) => reply::coming(&self.app, &mut self.node, tool),
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {
                 node_id: self.node.id,
