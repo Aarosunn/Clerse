@@ -1,16 +1,29 @@
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, DrawPhase, Drawable,
-    Element, Empty, EventEmitter, ForegroundExecutor, Global, InputEvent, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Platform, Point, Render, Result, Size, Task, TestDispatcher, TestPlatform,
+    Element, Empty, EventEmitter, FontId, ForegroundExecutor, Global, GlyphId, InputEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Platform, Point, Render, Result, SUBPIXEL_VARIANTS_X, Size, Task, TestDispatcher, TestPlatform,
     TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window, WindowBounds,
-    WindowHandle, WindowOptions,
+    WindowHandle, WindowOptions, point,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
 use rand::{SeedableRng, rngs::StdRng};
 use std::{cell::RefCell, future::Future, ops::Deref, rc::Rc, sync::Arc, time::Duration};
+
+/// A glyph on screen, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnGlyph {
+    /// Its font and its number there.
+    pub glyph: (FontId, GlyphId),
+    /// Where the line of text has it: on the baseline.
+    pub at: Point<f32>,
+    /// Its font size.
+    pub size: f32,
+    /// Nothing cuts it.
+    pub whole: bool,
+}
 
 /// A TestAppContext is provided to tests created with `#[gpui::test]`, it provides
 /// an implementation of `Context` with additional methods that are useful in tests.
@@ -284,6 +297,13 @@ impl TestAppContext {
     /// returns the TextSystem
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
+    }
+
+    /// Text is shaped and pictured by `text_system` in the windows opened from here on. A test has
+    /// one without pictures, in which all letters are as wide.
+    pub fn use_text_system(&mut self, text_system: Arc<TextSystem>) {
+        self.app.borrow_mut().text_system = text_system.clone();
+        self.text_system = text_system;
     }
 
     /// Simulates writing to the platform clipboard
@@ -845,6 +865,30 @@ impl VisualTestContext {
     /// give the same list.
     pub fn scene(&mut self) -> Vec<String> {
         self.update(|window, _| window.rendered_frame.scene.describe())
+    }
+
+    /// Every glyph on screen, in no order.
+    pub fn glyphs(&mut self) -> Vec<DrawnGlyph> {
+        let atlas = self.test_window(self.window).0.lock().sprite_atlas.clone();
+        let pictures = atlas.glyphs();
+        self.update(|window, _| {
+            let sprites = &window.rendered_frame.scene.drawn.monochrome_sprites;
+            let glyph = |sprite: &MonochromeSprite| {
+                let (made_for, tile) = pictures.get(&sprite.tile.tile_id.0)?;
+                let picture = window.text_system().raster_bounds(made_for).ok()?;
+                let scale = sprite.bounds.size.height.0 / tile.bounds.size.height.0 as f32;
+                let past = made_for.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32;
+                let corner = picture.origin.map(|v| v.0 as f32) - point(past, 0.);
+                let at = sprite.bounds.origin.map(|v| v.0);
+                Some(DrawnGlyph {
+                    glyph: (made_for.font_id, made_for.glyph_id),
+                    at: at - corner.map(|v| v * scale),
+                    size: made_for.font_size.0 * made_for.scale_factor * scale,
+                    whole: (sprite.bounds).is_contained_within(&sprite.content_mask.bounds),
+                })
+            };
+            sprites.iter().filter_map(glyph).collect()
+        })
     }
 
     /// Draw an element to the window. Useful for simulating events or actions
