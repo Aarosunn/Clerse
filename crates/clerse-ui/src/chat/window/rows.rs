@@ -310,7 +310,7 @@ mod tests {
         let times = [TurnTime {
             item: 1,
             node: 2,
-            text: "4s".into(),
+            ms: 4_000,
             ended_ms: 0,
         }];
         let b = Beside { times: &times, ..b };
