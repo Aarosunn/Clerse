@@ -27,14 +27,17 @@ struct ParseEntry {
     cut: Cut,
     blocks: Blocks,
     seq: u64,
+    /// The derive that asked for it last ([`ParseCache::derives`]).
+    seen: u64,
 }
 
 #[derive(Default)]
 struct ParseCache {
     entries: IdMap<ParseKey, ParseEntry>,
-    visited: IdSet<ParseKey>,
     total_bytes: usize,
     seq: u64,
+    /// How many derives there were: each ends with a sweep.
+    derives: u64,
 }
 
 /// Asked of every message on the canvas at each derive, so the fast one: it is only compared with the
@@ -57,9 +60,8 @@ impl ParseCache {
         if !same {
             return None;
         }
-        self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
-        e.seq = self.seq;
+        (e.seq, e.seen) = (self.seq, self.derives);
         Some(e.blocks.clone())
     }
 
@@ -75,9 +77,8 @@ impl ParseCache {
         let key = (id, piece);
         #[cfg(test)]
         worked(|w| w.read += text.len());
-        self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
-        let seq = self.seq;
+        let (seq, seen) = (self.seq, self.derives);
         // What was parsed for good of a shorter version of this text.
         let known = (self.entries.get(&key)).filter(|e| {
             let same = |start| hash_of(start) == e.hash.0;
@@ -93,7 +94,7 @@ impl ParseCache {
             && (e.hash, e.len) == (hash, text.len())
             && (!e.blocks.is_empty() || text.is_empty())
         {
-            (e.seq, e.at) = (seq, text.as_ptr() as usize);
+            (e.seq, e.seen, e.at) = (seq, seen, text.as_ptr() as usize);
             return e.blocks.clone();
         }
         #[cfg(test)]
@@ -115,6 +116,7 @@ impl ParseCache {
             cut,
             blocks: blocks.clone(),
             seq,
+            seen,
         };
         let old = self.entries.insert(key, entry).map_or(0, |e| e.len);
         self.total_bytes = self.total_bytes.saturating_sub(old) + text.len();
@@ -141,13 +143,14 @@ impl ParseCache {
         }
     }
 
-    /// Drop every entry not visited since the last sweep (cleared epochs, closed chats, deleted
+    /// Drop every entry not asked for since the last sweep (cleared epochs, closed chats, deleted
     /// nodes, switched projects).
     fn sweep(&mut self) {
-        let visited = std::mem::take(&mut self.visited);
+        let now = self.derives;
+        self.derives += 1;
         let mut bytes = 0usize;
-        self.entries.retain(|k, e| {
-            let keep = visited.contains(k);
+        self.entries.retain(|_, e| {
+            let keep = e.seen == now;
             if keep {
                 bytes += e.len;
             }
