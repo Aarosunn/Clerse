@@ -217,6 +217,27 @@ fn a_ring_still_opens_while_a_request_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_left_fan_comes_while_typing_and_its_buttons_leave_the_text(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    redraw(cx);
+    cx.simulate_input("half a thought");
+    for button in ["radial-views", "radial-history"] {
+        open_left(&wb, cx);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Modifiers::none());
+        settle_popup(cx);
+        let typed = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+        assert_eq!(typed, "half a thought", "{button}");
+        assert_eq!(wb.read_with(cx, |t, _| t.left_popup_owner()), Some(1));
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.close_left_popup())
+        });
+        settle_popup(cx);
+    }
+}
+
+#[gpui::test]
 fn the_left_fans_history_button_opens_the_btw_history_and_the_fan_goes(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     open_left(&wb, cx);

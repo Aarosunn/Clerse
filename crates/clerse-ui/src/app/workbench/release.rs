@@ -11,6 +11,7 @@ impl Workbench {
             || self.win_hold.is_some()
             || self.map_drag.is_some()
             || self.may_carry()
+            || self.link.is_pressed()
     }
 
     pub(super) fn pointer_moved(
@@ -20,6 +21,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.stream_move(e.position, w, cx);
+        self.link.press_moves(e.position);
         if self.may_carry() {
             if e.pressed_button == Some(MouseButton::Left) && self.on_canvas() {
                 return self.carry_moved(e.position, cx);
@@ -83,6 +85,12 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            let pressed = this.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    pressed.update(cx, |t, _| t.link.press_begins(e)).ok();
+                }
+            });
             let exited = this.clone();
             window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Bubble {
@@ -101,7 +109,14 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                 }
             });
             window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                if phase != gpui::DispatchPhase::Capture || bounds.contains(&e.position) {
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                if e.button == MouseButton::Left {
+                    this.update(cx, |t, cx| t.link_released(e.position, cx))
+                        .ok();
+                }
+                if bounds.contains(&e.position) {
                     return;
                 }
                 this.update(cx, |t, cx| match e.button {
