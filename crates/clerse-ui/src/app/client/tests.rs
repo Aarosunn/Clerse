@@ -92,6 +92,7 @@ fn fake_daemon_with(
                         let v = DaemonVersion {
                             version: env!("CARGO_PKG_VERSION").into(),
                             protocol,
+                            started_at: 1,
                             work: work(turns),
                             put_aside: aside.take(),
                             replaced,
@@ -364,6 +365,67 @@ fn a_newer_daemon_means_an_old_window_or_an_old_installation() {
     assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: false }));
     assert_eq!(find(&ours), Ok(()));
     assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: true }));
+}
+
+/// A daemon that says it started at `started_at` and goes on until what is returned is dropped.
+fn runs(socket: &Path, started_at: i64, put_aside: Option<String>) -> mpsc::Sender<()> {
+    let listener = UnixListener::bind(socket).unwrap();
+    let (runs, over) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap().0;
+        let mut line = String::new();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        reader.read_line(&mut line).unwrap();
+        let version = DaemonVersion {
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol: PROTOCOL,
+            started_at,
+            work: work(0),
+            put_aside,
+            replaced: false,
+        };
+        let answer = encode(&Response {
+            id: serde_json::from_str::<Request>(&line).unwrap().id,
+            outcome: Outcome::Result(serde_json::to_value(version).unwrap()),
+        });
+        stream.write_all(answer.as_bytes()).unwrap();
+        over.recv().unwrap_err();
+    });
+    runs
+}
+
+#[test]
+fn the_wait_ends_with_the_daemon_that_let_the_app_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = |name| dir.path().join(name);
+    let mut finder = Finder {
+        daemon: 1,
+        ..Default::default()
+    };
+    let mut waited = |socket: &Path, wait| {
+        let since = Instant::now();
+        finder.wait(socket, wait);
+        (since.elapsed(), finder.put_aside.clone())
+    };
+    let (some, long) = (Duration::from_millis(200), Duration::from_secs(60));
+
+    let _same = runs(&socket("same"), 1, None);
+    assert!(waited(&socket("same"), some).0 >= some);
+
+    let ends = runs(&socket("ends"), 1, None);
+    std::thread::spawn(move || {
+        std::thread::sleep(some);
+        drop(ends);
+    });
+    assert!(waited(&socket("ends"), long).0 < long / 2);
+
+    assert!(waited(&socket("nobody"), long).0 < long / 2);
+
+    let _new = runs(&socket("new"), 2, Some("/data/clerse.db.old".into()));
+    let (time, put_aside) = waited(&socket("new"), long);
+    assert!(time < long / 2);
+    let kept = Some("/data/clerse.db.old");
+    assert_eq!(put_aside.as_deref(), kept, "it says so once");
 }
 
 #[test]
