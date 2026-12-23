@@ -1922,3 +1922,24 @@ fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
     assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
     assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
 }
+
+/// A word for the end that Codex has not said so far must not look like success.
+#[test]
+fn a_call_that_ended_in_an_unknown_way_is_not_done() {
+    let ends = |code: Value| {
+        let item = json!({ "type": "commandExecution", "id": "c", "command": "x",
+            "status": "exploded", "exitCode": code });
+        let over = [("item/completed", json!({ "turnId": "x", "item": item }))];
+        let events = feed(&mut Translator::new("t"), &over);
+        let end = events.into_iter().find_map(|e| match e {
+            Event::ToolEnd(end) => Some(end),
+            _ => None,
+        });
+        end.unwrap()
+    };
+    let end = ends(Value::Null);
+    assert_eq!(end.outcome, ToolOutcome::Unknown);
+    assert_eq!(end.result().0, "ended; not known whether it worked");
+    assert_eq!(ends(json!(0)).outcome, ToolOutcome::Done);
+    assert_eq!(ends(json!(2)).outcome, ToolOutcome::Failed);
+}

@@ -96,6 +96,7 @@ impl Turn {
             DriverEvent::Warning(text) => {
                 eprintln!("clerse-daemon: warn: node {}: {text}", self.node.id);
             }
+            DriverEvent::Notice(text) => reply::notice(&self.app, self.project_id, text),
         }
         Then::Read
     }

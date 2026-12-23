@@ -157,7 +157,7 @@ impl Store {
     /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
     /// turn runs), and [`Store::clear_window`] moves it. `native_id`: what its CLI calls
     /// it. A change that cannot be written is kept in memory for the next save that works, like a
-    /// node's.
+    /// node's: only a new one can fail.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
@@ -171,7 +171,8 @@ impl Store {
                 eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
                 self.late().agents.insert(a.id, a.clone());
                 let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
-                Ok(filed(a, &db.query_row(&row, [a.id], from_row)?))
+                let row = db.query_row(&row, [a.id], from_row);
+                Ok(row.map_or_else(|_| a.clone(), |row| filed(a, &row)))
             }
             Err(e) => Err(e),
         }
@@ -264,7 +265,7 @@ impl Store {
 
     /// Ends the agents that still run in the CLI of the reply `node` (those they started too; one with
     /// a turn of its own ends with that) or, at start-up (their processes died with the last daemon),
-    /// all of them; returns them.
+    /// all of them; returns them. An end that cannot be written is kept in memory like any change.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,
@@ -286,12 +287,39 @@ impl Store {
             None => (String::new(), "?1 IS NULL".to_owned()),
         };
         let db = self.db();
+        let mut late = self.late();
+        // The row of one that is newer in memory can say anything.
+        let running = match late.agents.is_empty() {
+            true => "AND status = 'running'",
+            false => "",
+        };
         let mut stmt = db.prepare(&format!(
-            "{started} UPDATE agents SET status = ?2, ended_at = MAX(?3, started_at)
-             WHERE {whose} AND status = 'running' RETURNING {COLUMNS}"
+            "{started} SELECT {COLUMNS} FROM agents WHERE {whose} {running}"
         ))?;
-        stmt.query_map(params![node, enum_str(&status), now], from_row)?
-            .collect()
+        let rows = stmt.query_map([node], from_row)?;
+        let mut ended = vec![];
+        for row in rows.collect::<DbResult<Vec<_>>>()? {
+            let mut agent = match late.agents.get(&row.id) {
+                Some(newer) => filed(newer, &row),
+                None => row,
+            };
+            if agent.status != AgentStatus::Running {
+                continue;
+            }
+            agent.status = status;
+            agent.ended_at = Some(now.max(agent.started_at));
+            match write_late(&db, &agent) {
+                Ok(()) => {
+                    late.agents.remove(&agent.id);
+                }
+                Err(e) => {
+                    eprintln!("clerse-daemon: could not save agent {}: {e}", agent.id);
+                    late.agents.insert(agent.id, agent.clone());
+                }
+            }
+            ended.push(agent);
+        }
+        Ok(ended)
     }
 }
 
