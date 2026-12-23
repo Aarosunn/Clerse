@@ -786,6 +786,32 @@ fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     })
 }
 
+/// `outline`, which goes round once, bulges out everywhere (or is as good as straight).
+fn bulges(outline: &[Pt]) -> bool {
+    let n = outline.len();
+    let turns = (0..n).map(|i| {
+        let [a, b, c] = [0, 1, 2].map(|on| outline[(i + on) % n]);
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+    });
+    let (least, most) = turns.fold((0f32, 0f32), |(l, m), t| (l.min(t), m.max(t)));
+    least > -1e-6 || most < 1e-6
+}
+
+/// A pane, `k` px per unit about `c`. The triangles of one that bulges all start at one corner: no need
+/// to look for them.
+fn pane(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+    if !bulges(outline) {
+        return filled(&[outline], k, c);
+    }
+    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
+    let (first, rest) = outline.split_first()?;
+    let mut path = Path::new(at(first));
+    for p in rest {
+        path.line_to(at(p));
+    }
+    Some(path)
+}
+
 /// `outlines` as one filled path, `k` px per unit about `c`.
 fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
@@ -822,11 +848,6 @@ impl Mark {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
-        let fill = |outline: &[Pt], col: Hsla, window: &mut Window| {
-            if let Some(path) = filled(&[outline], k, c) {
-                window.paint_path(path, col);
-            }
-        };
         // The eye's halo: its outline stroked wide and faint, then narrower (a blur of
         // `GLOW_BLUR` of the mark's size, in two soft steps), under the eye itself.
         let halo = |outline: &[Pt], glow: f32, window: &mut Window| {
@@ -852,13 +873,19 @@ impl Mark {
             Some(p) => {
                 let mut body = self.body;
                 body.a *= p.body_alpha;
-                fill(&p.body, body, window);
-                for pane in std::iter::once(&p.pane).chain(&p.panes) {
-                    halo(pane, p.glow, window);
+                // Gone for most of a turn: only the eye works.
+                if body.a > 0.
+                    && let Some(path) = filled(&[&p.body], k, c)
+                {
+                    window.paint_path(path, body);
                 }
-                fill(&p.pane, self.pane, window);
-                for pane in &p.panes {
-                    fill(pane, self.pane, window);
+                for outline in std::iter::once(&p.pane).chain(&p.panes) {
+                    halo(outline, p.glow, window);
+                }
+                for outline in std::iter::once(&p.pane).chain(&p.panes) {
+                    if let Some(path) = pane(outline, k, c) {
+                        window.paint_path(path, self.pane);
+                    }
                 }
             }
             None => {
@@ -908,6 +935,30 @@ mod tests {
             }
         }
         assert_eq!(RESTING.with_borrow(Kept::len), 3);
+    }
+
+    #[test]
+    fn a_working_eye_is_filled_from_one_corner_and_a_wavy_one_is_not() {
+        let end = work_end(9.3);
+        for t in (0..2000).map(|i| i as f32 * 0.01) {
+            for p in [work_pose(t), back_pose(t.min(0.49), &end)] {
+                assert!(
+                    std::iter::once(&p.pane).chain(&p.panes).all(|o| bulges(o)),
+                    "at {t}"
+                );
+            }
+        }
+        let square = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
+        let back: Vec<Pt> = square.iter().rev().copied().collect();
+        assert!(bulges(&square) && bulges(&back));
+        assert!(!bulges(&[
+            [-1., -1.],
+            [0., 0.],
+            [1., -1.],
+            [1., 1.],
+            [-1., 1.]
+        ]));
+        assert!(!bulges(&PANE) && !bulges(&BODY));
     }
 
     #[test]
