@@ -475,7 +475,6 @@ impl Thread {
                 AgentActivity::Interrupted => self.agent_end(&child_id, ToolOutcome::Stopped, out),
                 AgentActivity::Other => {}
             },
-            Item::ContextCompaction {} => out.push_back(Event::Compacted),
             item => self.tool_completed(item, out),
         }
     }
@@ -720,10 +719,11 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
             "generate_image",
             json!({ "prompt": revised_prompt }),
         ),
+        // Not a tool of the model, but a step of its turn that takes time: it gets a line like one.
+        Item::ContextCompaction { id } => (id, ToolKind::Other, "Compact history", json!({})),
         Item::AgentMessage { .. }
         | Item::Reasoning { .. }
         | Item::SubAgentActivity { .. }
-        | Item::ContextCompaction {}
         | Item::Unknown => return None,
     };
     let start = ToolStart {

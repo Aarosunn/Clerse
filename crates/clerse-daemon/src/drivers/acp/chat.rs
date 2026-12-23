@@ -513,7 +513,6 @@ impl AcpSession {
             Event::Plan(_)
             | Event::Commands(_)
             | Event::Context { max: None, .. }
-            | Event::Compacted
             | Event::OtherRights(_)
             | Event::StillRunning { .. }
             | Event::LeftRunning { .. }
