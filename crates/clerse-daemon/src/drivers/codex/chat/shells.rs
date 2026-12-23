@@ -1,4 +1,4 @@
-//! The commands that run on after their turn: told as background shells, looked for and ended.
+//! The commands that run on after their turn, as background shells (ADR 0029).
 
 use super::super::connection::Error;
 use super::super::images;
@@ -13,7 +13,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio::time::Instant;
 
 impl CodexSession {
-    /// The command of the call `id` runs on without its turn: from now on it is a background shell.
     pub(super) fn left_running(
         &mut self,
         id: String,
@@ -66,9 +65,9 @@ impl CodexSession {
         }
     }
 
-    /// Codex says how it ended. One that it ended itself has the exit code -1 (after `terminate`) or
-    /// that of a signal (after `clean`): after a Stop of the user's that is `stopped`. A code of its
-    /// own means that it was over before the Stop reached it.
+    /// One that Codex ended itself has the exit code -1 (after `terminate`) or that of a signal
+    /// (after `clean`; both recorded). A code of its own means that it was over before the Stop
+    /// reached it.
     pub(super) fn left_ended(
         &mut self,
         id: &str,
@@ -111,16 +110,15 @@ impl CodexSession {
 
     pub(super) fn end_asked(&mut self, id: String, reply: Result<(), Error>) {
         let Some(left) = self.left.get_mut(&id) else {
-            return; // it is over
+            return;
         };
         match reply {
             Ok(()) if self.can_look => {
                 left.stop = Ending::Asked;
                 self.look_at = Instant::now() + LOOK_AFTER_STOP;
             }
-            // There is nothing to look at: Codex's word must do.
             Ok(()) => self.over_with(&id, ShellStatus::Stopped, None),
-            Err(Error::Closed(_)) => {} // it ends with its process, which the thread says next
+            Err(Error::Closed(_)) => {}
             Err(e) => {
                 let why = match e.not_served() {
                     true => "this version of Codex cannot end a single command; it still runs. \
@@ -140,7 +138,6 @@ impl CodexSession {
         }
     }
 
-    /// Asks Codex what still runs, in each thread that left something.
     pub(super) fn look(&mut self) {
         self.looking = true;
         self.look_at = Instant::now() + LOOK_EVERY;
@@ -162,8 +159,8 @@ impl CodexSession {
         }
     }
 
-    /// Codex lists what runs. A command that it lists no more is over, though it may be about to say
-    /// how: so that counts the second time, or at once after a Stop.
+    /// A command that Codex lists no more may be about to say how it ended: so that counts the
+    /// second time, or at once after a Stop.
     pub(super) fn looked(
         &mut self,
         thread: &str,
@@ -173,7 +170,7 @@ impl CodexSession {
         self.looking = false;
         let runs: HashSet<String> = match runs {
             Ok(runs) => runs.into_keys().collect(),
-            Err(Error::Closed(_)) => return, // the thread says next that all is over
+            Err(Error::Closed(_)) => return,
             Err(e) => {
                 self.can_look &= !e.not_served();
                 self.warn(format!("Codex did not say which commands still run: {e}"));
@@ -206,7 +203,6 @@ impl CodexSession {
         }
     }
 
-    /// What the subagent `agent` does goes into its own chat.
     pub(super) fn tell_of(&mut self, agent: &str, event: Event) {
         let call = agent.to_owned();
         let said = match event {

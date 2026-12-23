@@ -1,29 +1,6 @@
-//! One `codex app-server` process and its threads.
-//!
-//! `drivers/rpc/link.rs` owns the process and the pipes. The reader brings each line here
-//! ([`Shared::receive`]), which hands each thread its messages. A [`Connection`] is the handle;
-//! dropping it ends the process.
-//!
-//! No request of Codex is ever approved here. What a chat must decide goes to its
-//! [`ThreadEvents`] under a number of our own ([`AskNumber`]); what nobody can decide (no chat has
-//! the thread, the turn is over, we cannot read it or do not serve the method) is answered with an
-//! error, which we expect Codex to take as a refusal.
-//!
-//! A turn that nobody follows is stopped here: its chat closed, or the turn of its parent is over.
-//! Then Codex may unload the thread. A thread that opens with other rights than asked for, or marks
-//! a folder as trusted in the user's Codex config, is given up before anything is sent to it. A Codex
-//! that does not serve `config/read` cannot be asked for the latter: its threads open without that
-//! check, and the log says so once per process.
-//!
-//! The sandbox holds Codex's commands, not the tools of MCP servers. So a side question gets a thread
-//! with every such server turned off, and none at all if Codex still names a tool of one.
-//!
-//! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
-//! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
-//! chat is told which ones may run on ([`Message::StillRunning`]).
-//!
-//! What a turn leaves running when it ends by itself goes on while its chat has the thread, and is
-//! ended with that: a command never runs on without a chat that shows it.
+//! One `codex app-server` process and its threads (ADR 0029). No request of Codex is ever approved
+//! here: what nobody can decide is answered with an error. A turn that nobody follows is stopped.
+//! Codex stops a turn, not its commands: those are ended here, whether or not anybody reads events.
 
 use super::command::Launch;
 use super::translate::LimitWindow;
@@ -51,18 +28,15 @@ mod state;
 mod stop;
 use state::{RunningCommand, State};
 
-/// For the log and for errors.
 const NAME: &str = "codex";
 
-/// A model list longer than this many pages is cut.
 const MAX_PAGES: usize = 20;
 
-/// What the status of an MCP server says when it is off. No recording has one that is, so these are
-/// words that can mean nothing else. Not `notStarted`: Codex can start a server at its first use.
-/// Any other refuses the side question and names itself in the error.
+/// No recording has an MCP server that is off. Not `notStarted`: Codex can start a server at its
+/// first use.
 const STOPPED: [&str; 2] = ["disabled", "stopped"];
 
-/// A message of one thread, or of a subagent it started (then `thread_id` is the subagent's).
+/// `thread_id`: the opened thread, or a subagent it started.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Routed {
     pub thread_id: String,
@@ -77,7 +51,7 @@ pub enum Message {
     /// The ask needs no answer any more, or goes on under another number ([`State::ask_again`]).
     /// Also follows our own answer.
     AskGone(AskNumber),
-    /// The turn was stopped, but these commands of it (item ids) could not be ended.
+    /// Item ids of commands of a stopped turn that could not be ended.
     StillRunning(Vec<String>),
 }
 
@@ -87,9 +61,7 @@ struct Shared {
     /// Commands that had to end were ended, or could not be.
     commands_ended: Notify,
     windows: watch::Sender<Vec<LimitWindow>>,
-    /// Somebody has [`Connection::limits`].
     limits_given: AtomicBool,
-    /// Done when the log says that Codex does not tell which folders it trusts.
     unchecked: Once,
     /// A chat can be dropped where there is none.
     runtime: Handle,
@@ -102,7 +74,6 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Starts the process and shakes hands.
     pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.app_server(), NAME, false, limits, Shared::new)?;
         let connection = Self {
@@ -121,28 +92,25 @@ impl Connection {
         Ok(connection)
     }
 
-    /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
-    #[allow(dead_code)] // The tests end a process in order with it.
+    #[allow(dead_code)]
     pub async fn close(self) {
         self.process.close().await;
     }
 
-    /// Kills the process at once. Every thread of it ends, so only when it ignores a stop.
+    /// Every thread of it ends, so only when it ignores a stop.
     pub fn kill(&self) {
         self.shared.link.kill();
     }
 
-    /// The id of the process, for a look at what it uses.
     pub fn pid(&self) -> Option<u32> {
         self.process.pid()
     }
 
-    /// How the process ended; `None`: it runs.
     pub fn ended(&self) -> Option<Exit> {
         self.shared.link.exit()
     }
 
-    /// Sends a user message; returns the turn's id.
+    /// Returns the turn's id.
     pub async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
         let method = "turn/start";
         let reply = self.begin(method, &turn.thread_id, turn.params()).await?;
@@ -150,7 +118,7 @@ impl Connection {
         id.map(str::to_owned).ok_or(Error::BadReply { method })
     }
 
-    /// Sends a request that starts a turn. Without a clear no, the turn can still start later.
+    /// Without a clear no, the turn can still start later.
     async fn begin(
         &self,
         method: &'static str,
@@ -166,14 +134,14 @@ impl Connection {
         reply
     }
 
-    /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
+    /// Refused if `turn_id` is not running any more.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
     }
 
-    /// Stops a turn, and goes on asking while it runs. It ends with its own `TurnCompleted`; the commands it started and that still
-    /// run are ended after that, whether or not anybody reads the thread.
+    /// Goes on asking while the turn runs. Its commands are ended after that, whether or not
+    /// anybody reads the thread.
     pub async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
         if let Some(turn) = self.shared.state().turns.get_mut(thread) {
             turn.stopped |= same_turn(&turn.id, turn_id);
@@ -181,8 +149,8 @@ impl Connection {
         self.shared.interrupt(thread, turn_id).await
     }
 
-    /// Asks Codex to end one command that `thread` left running, and no other. `Ok`: it was asked,
-    /// or knows no such command; that it is over, its own end says, or [`Self::left_running`].
+    /// `Ok`: it was asked, or knows no such command; that it is over, its own end says, or
+    /// [`Self::left_running`].
     pub async fn end_command(&self, thread: &str, item: &str) -> Result<(), Error> {
         let known = {
             let state = self.shared.state();
@@ -200,18 +168,16 @@ impl Connection {
         self.shared.terminate(thread, &terminal).await.map(drop)
     }
 
-    /// The commands that run in `thread` without its turn waiting for them, as Codex lists them: its
-    /// name for the terminal, by item.
+    /// Those that run without their turn: Codex's name for the terminal, by item.
     pub async fn left_running(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
         self.shared.terminals(thread).await
     }
 
-    /// Are commands of the opened thread `thread` being ended?
     pub fn is_stopping(&self, thread: &str) -> bool {
         self.shared.state().is_stopping(thread)
     }
 
-    /// Waits for that. Its chat was told of those that could not be ended.
+    /// Its chat was told of those that could not be ended.
     pub async fn commands_ended(&self, thread: &str) {
         loop {
             let ended = self.shared.commands_ended.notified();
@@ -224,8 +190,7 @@ impl Connection {
         }
     }
 
-    /// Keeps the process until the commands of `thread`, whose chat was closed just now, are ended:
-    /// this can be the last chat that holds it.
+    /// This can be the last chat that holds the process.
     pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
         if self.is_stopping(thread) {
             let (connection, thread) = (self.clone(), thread.to_owned());
@@ -233,21 +198,17 @@ impl Connection {
         }
     }
 
-    /// Compacts the conversation, as a turn of its own.
+    /// As a turn of its own.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
         self.begin(method, thread, params).await.map(drop)
     }
 
-    /// Answers an ask that came to the opened thread `thread`. After an error other than
-    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open.
-    ///
-    /// A no never waits. A yes waits for its place in the queue, and there for Codex to read what is
-    /// before it. Only when it is written is it looked at whether it still counts: not after a Stop,
-    /// and not if the ask is another one by then ([`State::ask_again`]). `Ok`: it was.
-    ///
-    /// It cannot tell whether a card could show all that `Allow` allows: call `Session::answer`.
+    /// After an error other than [`Error::AskGone`] and [`Error::Closed`] the ask is still open. A
+    /// yes is looked at again when it is written: not after a Stop, and not if the ask is another
+    /// one by then ([`State::ask_again`]). It cannot tell whether a card could show all that
+    /// `Allow` allows: call `Session::answer`.
     pub(in crate::drivers::codex) async fn answer(
         &self,
         thread: &str,
@@ -266,14 +227,13 @@ impl Connection {
         let said = link.allow(move || {
             let yes = peer.state().take_answer(&thread, ask, &answer);
             if yes.is_ok() {
-                peer.link.command_changes(); // it may be one that is allowed
+                peer.link.command_changes();
             }
             yes
         });
         said.await.map_err(|e| link.why(e))
     }
 
-    /// The models the account can use, without the hidden ones.
     pub async fn models(&self) -> Result<Vec<Model>, Error> {
         let entries = self.shared.list("model/list", json!({})).await?;
         let models = entries
@@ -282,7 +242,7 @@ impl Connection {
         Ok(models.filter(|m| !m.hidden).collect())
     }
 
-    /// Asks for the account's usage; the answer also arrives at [`Self::limits`].
+    /// The answer also arrives at [`Self::limits`].
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];
@@ -297,9 +257,8 @@ impl Connection {
         Ok(self.shared.windows.borrow().clone())
     }
 
-    /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
-    /// Only for the first who asks, because all chats of the process have the same. Does not keep the
-    /// process: there are no changes any more once that has ended.
+    /// Empty: not known yet. Only for the first who asks, because all chats of the process have the
+    /// same. Does not keep the process.
     pub fn limits(&self) -> Option<watch::Receiver<Vec<LimitWindow>>> {
         let given = self.shared.limits_given.swap(true, Ordering::Relaxed);
         (!given).then(|| self.shared.windows.subscribe())
@@ -310,9 +269,8 @@ impl Connection {
     }
 }
 
-/// The messages of one opened thread. Dropping it gives the thread up: asks still open are
-/// refused, its turn and those of its subagents are stopped, what they left running is ended, and
-/// later messages are thrown away.
+/// Dropping it gives the thread up: asks still open are refused, its turn and those of its
+/// subagents are stopped, and what they left running is ended.
 pub struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
@@ -324,7 +282,7 @@ impl ThreadEvents {
         &self.thread_id
     }
 
-    /// The next message; after the last one, why there are no more. Cancel safe.
+    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Routed, ThreadEnd> {
         self.messages.next().await
     }
@@ -354,7 +312,6 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// All entries of a list that comes in pages.
     async fn list(&self, method: &'static str, mut params: Value) -> Result<Vec<Value>, Error> {
         let mut all = Vec::new();
         for _ in 0..MAX_PAGES {
@@ -370,7 +327,7 @@ impl Shared {
         Ok(all)
     }
 
-    /// Changes the settings of a thread; returns all of them as Codex then reports them.
+    /// Returns all of them as Codex then reports them.
     async fn change(&self, thread: &str, params: Value) -> Result<Value, Error> {
         let method = "thread/settings/update";
         let (tell, told) = oneshot::channel();
@@ -385,7 +342,7 @@ impl Shared {
     }
 }
 
-/// Takes a field out of a reply of any shape (`null`: it has none).
+/// `null`: it has none.
 fn take(reply: &mut Value, field: &str) -> Value {
     reply.get_mut(field).map(Value::take).unwrap_or_default()
 }

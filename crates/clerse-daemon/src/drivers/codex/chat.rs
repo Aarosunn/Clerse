@@ -1,14 +1,6 @@
-//! A conversation with Codex, as the turn runner and the pool use one: a thread in the process that
-//! all chats of its account share.
-//!
-//! Stop asks Codex to end the turn. If it does not, this chat gives its thread up, and Codex is asked
-//! on; the reply says that the turn may still run. Only a Codex that did not even answer the request,
-//! or that no other chat uses, is killed, with every chat in it.
-//!
-//! Nothing here waits for Codex but [`Session::next`]: a request runs in `work`, and its reply is
-//! read there like any other word of Codex.
-//!
-//! What a thread may do comes from [`access`] and nowhere else.
+//! A conversation with Codex: a thread in the process that all chats of its account share (ADR
+//! 0029). Nothing here waits for Codex but [`Session::next`]: a request runs in `work`, and its
+//! reply is read there like any other word of Codex.
 
 use super::asks::{self, OurCall};
 use super::connection::{AskNumber, Connection, Error, ThreadEnd};
@@ -40,22 +32,17 @@ mod open;
 mod shells;
 use events::agent_started;
 
-/// How long a turn may take to end after a Stop: a little more than the request itself may take
-/// ([`Limits::stop`]).
+/// A little more than the request itself may take ([`Limits::stop`]).
 const STOP_LIMIT: Duration = Duration::from_secs(6);
 
-/// How often Codex is asked what still runs in the background. It tells each end by itself: this is
-/// for one that got lost, so that nothing is shown as running for ever.
+/// Codex tells each end by itself: this is for one that got lost (ADR 0029).
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 
-/// How long after a Stop: a command mostly ends at once, and says so.
 const LOOK_AFTER_STOP: Duration = Duration::from_secs(3);
 
-/// How long the end of a conversation waits for the end of what it left running.
 const END_LIMIT: Duration = Duration::from_secs(10);
 
-/// The one place that says what Codex may do without asking. Only the mode the user picked for the
-/// chat gives more than reading.
+/// Only the mode the user picked for the chat gives more than reading.
 fn access(purpose: &Purpose) -> Access {
     match purpose {
         Purpose::Chat {
@@ -68,21 +55,18 @@ fn access(purpose: &Purpose) -> Access {
     }
 }
 
-/// What a reply says whose turn was stopped and did not end. A client shows the first line.
+/// A client shows the first line.
 const MAY_RUN: &str = "Codex did not confirm the Stop: this turn may still run and change files. \
     Clerse goes on asking it to stop";
 
-/// Why a yes was not said.
 const GONE: &str = "Codex no longer asked this";
 
-/// The message that is a command: Codex compacts the conversation, in a turn of its own.
+/// Codex compacts the conversation, in a turn of its own.
 const COMPACT: &str = "/compact";
 
 #[derive(Debug, PartialEq)]
 enum Phase {
-    /// Takes a message.
     Idle,
-    /// A message is on its way.
     Starting,
     Running {
         turn_id: String,
@@ -91,16 +75,14 @@ enum Phase {
     Lost,
 }
 
-/// What came of a request.
 enum Done {
-    /// Of message number `n`: the turn's id. A compaction's comes only with its start.
+    /// The id of a compaction's turn comes only with its start.
     Started {
         n: u64,
         reply: Result<Option<String>, Error>,
     },
     /// With what did not go as it should.
     Answered(Option<String>),
-    /// A yes that did not get there: [`DriverEvent::YesNotSaid`].
     NotSaid {
         ask: AskId,
         told_no: bool,
@@ -111,13 +93,11 @@ enum Done {
         n: u64,
         reply: Result<(), Error>,
     },
-    /// Codex was asked to end the command of this call.
     EndAsked {
         id: String,
         reply: Result<(), Error>,
     },
-    /// What still runs in the background of `thread`. `asked`: those that Codex had been asked to end
-    /// before the look.
+    /// `asked`: those that Codex had been asked to end before the look.
     Looked {
         thread: String,
         asked: Vec<String>,
@@ -128,7 +108,7 @@ enum Done {
 
 struct Asked {
     number: AskNumber,
-    /// What a question asked; `None`: it is no question.
+    /// `None`: it is no question.
     questions: Option<Vec<InputQuestion>>,
     by_agent: bool,
 }
@@ -140,41 +120,32 @@ pub(crate) struct CodexSession {
     /// its asks.
     thread: Option<Thread>,
     thread_id: String,
-    /// Where it works.
     folder: String,
-    /// The model that answers, as far as we were told.
     model: Option<String>,
     phase: Phase,
-    /// How many messages were sent: an old reply must not pass for the last one's.
+    /// An old reply must not pass for the last message's.
     sent: u64,
-    /// Codex said that the turn runs. Before that it refuses a Stop ("no active turn to interrupt"),
-    /// although its reply to the message has named the turn already (recorded).
+    /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
+    /// message has named the turn already (ADR 0029).
     begun: bool,
-    /// The user stopped a turn that cannot be stopped yet: it is once it can.
+    /// The user stopped a turn that cannot be stopped yet.
     stop_wanted: bool,
-    /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
-    /// Codex could act on an answer before it hears of the Stop.
+    /// No answer goes out before the turn's end, and nobody is asked any more: Codex could act on
+    /// an answer before it hears of the Stop.
     stopping: bool,
     /// Codex did not answer the Stop of this turn in time.
     deaf: bool,
-    /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
-    /// The last message of the turn so far.
     said: String,
-    /// Those of the running turn.
     images: Images,
-    /// The commands that run on after their turn, by their calls.
     left: HashMap<String, Left>,
-    /// When to ask Codex next which of them still run.
     look_at: Instant,
-    /// It is being asked.
     looking: bool,
     /// Codex lists them. Not every version does.
     can_look: bool,
-    /// The user sees this conversation, so what it leaves running is a shell of theirs. What a side
-    /// question or a description leaves ends with it.
+    /// What a side question or a description leaves running ends with it, and is no shell of the
+    /// user's.
     is_chat: bool,
-    /// What Codex said and nobody has taken yet.
     ready: VecDeque<DriverEvent>,
     gone: Option<Gone>,
     /// The conversation ended before its turn did, and the process goes on.
@@ -182,11 +153,9 @@ pub(crate) struct CodexSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
-    /// This chat is one of the process's.
     user: Users,
     /// Kept as long as the thread: with it goes its key.
     agent_tools: Option<Given>,
-    /// The turn's calls of those that are not over.
     our_calls: Vec<OurCall>,
 }
 
@@ -215,17 +184,16 @@ impl CodexSession {
         }
     }
 
-    /// What Codex answered to the last message.
     fn replied(&mut self, reply: Result<Option<String>, Error>) {
         match reply {
             Ok(Some(turn_id)) => self.started(turn_id),
             Ok(None) => {}
-            Err(_) if self.phase != Phase::Starting => {} // it did start, and has said so
+            Err(_) if self.phase != Phase::Starting => {}
             // The thread says next why it is over.
             Err(Error::Closed(_)) => {}
             // It starts all the same; its start names it.
             Err(Error::BadReply { .. }) => {}
-            // It may still run it, so this is no end of a turn that the user stopped: `kill` is next.
+            // It may still run it, so this is no end of a turn that the user stopped.
             Err(Error::TimedOut { .. }) if self.stopping => {}
             Err(Error::TimedOut { .. }) => {
                 self.phase = Phase::Lost;
@@ -245,7 +213,7 @@ impl CodexSession {
         }
     }
 
-    /// The message became a turn. Said by the reply and by the turn itself, whichever is first.
+    /// Said by the reply and by the turn itself, whichever is first.
     fn started(&mut self, id: String) {
         match &mut self.phase {
             Phase::Starting => {
@@ -263,7 +231,6 @@ impl CodexSession {
         }
     }
 
-    /// Asks Codex to end the running turn, as soon as it can be: it has begun, and has a name.
     fn stop(&mut self) {
         let turn = match &self.phase {
             Phase::Running { turn_id } if self.begun && !turn_id.is_empty() => turn_id.clone(),
@@ -271,7 +238,7 @@ impl CodexSession {
                 self.stop_wanted = true;
                 return;
             }
-            Phase::Idle | Phase::Lost => return, // its end is in `ready`
+            Phase::Idle | Phase::Lost => return,
         };
         self.stop_wanted = false;
         let (n, thread) = (self.sent, self.thread_id.clone());
@@ -282,7 +249,6 @@ impl CodexSession {
         });
     }
 
-    /// Ends a turn that Codex did not run.
     fn fail(&mut self, reason: EndReason, message: String) {
         self.images = Images::default();
         let end = End::Failed {
@@ -293,7 +259,6 @@ impl CodexSession {
         self.finish(end, message);
     }
 
-    /// The end of a turn that never ran.
     fn finish(&mut self, end: End, text: String) {
         self.ready.push_back(DriverEvent::TurnEnd(TurnEnd {
             text,
@@ -312,7 +277,6 @@ impl CodexSession {
         self.ready.push_back(DriverEvent::Warning(text));
     }
 
-    /// The thread is over: `next` says so once all it said is taken.
     fn over(&mut self, end: ThreadEnd) {
         let (reason, message) = match end {
             ThreadEnd::Closed(exit) => {
@@ -348,20 +312,18 @@ impl CodexSession {
         self.asks.clear();
     }
 
-    /// Gives the thread up, with all that runs in it. The process stays until that is ended.
     fn close_thread(&mut self) {
         if self.thread.take().is_some() {
             self.connection.outlive_commands(&self.thread_id);
         }
     }
 
-    /// Reads what is there already.
     fn read_all(&mut self) {
         let mut now = Context::from_waker(Waker::noop());
         while self.gone.is_none() && pin!(self.read()).poll(&mut now).is_ready() {}
     }
 
-    /// Reads what is there already. False: the thread is over, or something of it runs.
+    /// False: the thread is over, or something of it runs.
     fn free(&mut self) -> bool {
         self.read_all();
         self.gone.is_none()
@@ -370,8 +332,7 @@ impl CodexSession {
             && !self.ready.contains(&DriverEvent::SelfTurn)
     }
 
-    /// The bridge has said yes to `ask`, and nothing of it goes to Codex: `told_no`, or nothing at
-    /// all. Said before what is in `ready`: that can be the same ask with another change.
+    /// Said before what is in `ready`: that can be the same ask with another change.
     fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
         let why = why.to_owned();
         (self.ready).push_front(DriverEvent::YesNotSaid { ask, told_no, why });
@@ -395,8 +356,7 @@ impl Session for CodexSession {
         if !self.free() {
             return Err(NotSent);
         }
-        // About the turn before. But what became of a yes, and of what runs in the background, still
-        // has to be said.
+        // What became of a yes, and of what runs in the background, still has to be said.
         (self.ready).retain(|e| {
             matches!(
                 e,
@@ -435,7 +395,7 @@ impl Session for CodexSession {
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
-            access: None, // the thread has it, and `fits` keeps other modes out
+            access: None,
         };
         self.work.spawn(async move {
             Done::Started {
@@ -446,9 +406,7 @@ impl Session for CodexSession {
         Ok(())
     }
 
-    /// A yes goes out only if the user could see all it allows ([`Thread::answer`]), and only for
-    /// what Codex asked: it cannot be told to do something else instead. A question gets what the
-    /// user picked, or a no.
+    /// Codex cannot be told to do something else than it asked.
     fn answer(&mut self, verdict: Verdict) {
         let ask = verdict.ask();
         let open = self.asks.get(&ask).filter(|_| !self.stopping);
@@ -478,7 +436,7 @@ impl Session for CodexSession {
 
     fn refuse(&mut self, ask: AskId, _why: &str) {
         if !self.stopping {
-            // Codex has no field for a reason, and an aside gets no message but its question.
+            // Codex has no field for a reason.
             self.reply(ask, Answer::Deny, None);
         }
     }
@@ -489,8 +447,7 @@ impl Session for CodexSession {
         Stop::Asked(STOP_LIMIT)
     }
 
-    /// Codex can end one command and no other. That it has ended, its own end says, or a look at
-    /// Codex's list; if it has not, [`BackgroundLine::NotEnded`] says so.
+    /// That it has ended, its own end says, or a look at Codex's list.
     fn stop_task(&mut self, task: &str) {
         let Some(left) = self.left.get_mut(task).filter(|l| l.stop == Ending::No) else {
             return;
@@ -504,13 +461,13 @@ impl Session for CodexSession {
         });
     }
 
-    /// Other chats have the same process, so each command is ended by itself, as a Stop on it does.
+    /// Other chats have the same process, so each command is ended by itself.
     async fn end_left(&mut self) -> Vec<BackgroundLine> {
         if self.thread.is_none() {
-            return Vec::new(); // whoever closed it had them ended
+            return Vec::new();
         }
         let until = Instant::now() + END_LIMIT;
-        // Those of a stopped turn are being ended already. One that could not be is a shell after that.
+        // Those of a stopped turn are being ended already.
         let ended = self.connection.commands_ended(&self.thread_id);
         let _ = timeout_at(until, ended).await;
         self.read_all();
@@ -524,7 +481,7 @@ impl Session for CodexSession {
         }
         let background = |event: DriverEvent| match event {
             DriverEvent::Background(line) => Some(line),
-            _ => None, // about a turn that is over
+            _ => None,
         };
         self.ready.drain(..).filter_map(background).collect()
     }
@@ -534,18 +491,17 @@ impl Session for CodexSession {
         self.gone.is_none() && runs
     }
 
-    /// Ends only this conversation: others live in the same process. Giving the thread up stops its
-    /// turn, also one that starts later. But a Codex that does not answer a Stop would not hear that
-    /// either, and the turn could go on unseen: then the process has to end. So it does if no other
-    /// chat uses it, because only that ends the turn for sure.
+    /// Giving the thread up stops its turn, also one that starts later. A Codex that does not
+    /// answer a Stop would not hear that either: then the process has to end, and also if no other
+    /// chat uses it (ADR 0029).
     fn kill(&mut self) {
-        self.read_all(); // the turn's end can be there
+        self.read_all();
         (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         let runs = matches!(self.phase, Phase::Starting | Phase::Running { .. });
         let alone = self.user.sessions(1) == 0;
         if self.gone.is_none() && runs && (self.deaf || alone) {
             self.phase = Phase::Lost;
-            self.connection.kill(); // `next` says when it is dead
+            self.connection.kill();
             return;
         }
         self.end(Gone {
@@ -558,8 +514,8 @@ impl Session for CodexSession {
         self.may_run.then_some(MAY_RUN)
     }
 
-    /// Model and effort go with each message, but Codex keeps the last ones named: a chat that goes
-    /// back to the default needs a new thread. The access is fixed when a thread opens.
+    /// Codex keeps the last model and effort named: a chat that goes back to the default needs a
+    /// new thread. The access is fixed when a thread opens.
     fn fits(was: &Setup, wanted: &Setup) -> bool {
         let default_again =
             |was: &Option<String>, now: &Option<String>| was.is_some() && now.is_none();
@@ -584,14 +540,13 @@ impl Session for CodexSession {
     }
 }
 
-/// Dropped as it is, too: the user's commands must not lose their process before they are ended.
+/// The user's commands must not lose their process before they are ended.
 impl Drop for CodexSession {
     fn drop(&mut self) {
         self.close_thread();
     }
 }
 
-/// Why a turn failed, for the chat.
 fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
     match failure.kind {
         FailureKind::SignedOut => {
@@ -603,7 +558,6 @@ fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
     }
 }
 
-/// The images first, then one text: the attachments, as Claude gets them, and the message.
 fn input(prompt: &Prompt, images: &Images) -> Vec<Input> {
     let images = images.paths().iter().cloned();
     let texts = (prompt.attachments.iter()).filter(|a| a.kind != AttachmentKind::Image);

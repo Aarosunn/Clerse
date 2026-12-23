@@ -1,5 +1,3 @@
-//! Tests of a chat against a played `codex app-server`.
-
 use super::super::connection::Limits;
 use super::super::connection::tests::{Played, SOON, done, play, settings_of, turn};
 use super::super::wire::Granted;
@@ -31,13 +29,11 @@ fn setup(mode: PermissionMode) -> Setup {
     }
 }
 
-/// A chat on thread "t" whose Codex is played by the test.
 struct Chat {
     _dir: tempfile::TempDir,
     codex: Played,
     session: CodexSession,
     setup: Setup,
-    /// Another chat has the same process.
     other: Users,
 }
 
@@ -45,7 +41,6 @@ async fn chat(limits: Limits) -> Chat {
     chat_with_queue(limits, 8).await
 }
 
-/// `queue`: how many messages can wait for Codex to read them.
 async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
     let dir = tempfile::tempdir().unwrap();
     let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
@@ -83,7 +78,6 @@ impl Chat {
         event.expect("an event").unwrap()
     }
 
-    /// Sends a message that Codex takes as turn `id`.
     async fn runs(&mut self, id: &str) {
         self.send("hi").unwrap();
         let reply = json!({ "result": { "turn": { "id": id } } });
@@ -92,7 +86,7 @@ impl Chat {
         let session_id = "t".to_owned();
         assert_eq!(self.next().await, DriverEvent::Opened { session_id });
         assert_eq!(self.next().await, DriverEvent::Model("m".into()));
-        self.session.read_all(); // that the turn runs is told to nobody
+        self.session.read_all();
     }
 
     async fn ask(&mut self) -> crate::drivers::event::Ask {
@@ -102,7 +96,6 @@ impl Chat {
         }
     }
 
-    /// The user's yes to `asked` did not get there: was Codex told no?
     async fn yes_not_said(&mut self, asked: AskId) -> &'static str {
         match self.next().await {
             DriverEvent::YesNotSaid { ask, told_no, why } => {
@@ -117,14 +110,12 @@ impl Chat {
         self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
     }
 
-    /// Codex names the rights of `thread` anew.
     async fn now_has(&self, thread: &str, settings: Value) {
         let params = json!({ "threadSettings": settings });
         let method = "thread/settings/updated";
         self.codex.tells(method, thread, params).await;
     }
 
-    /// The chat is over, and nobody can send in it.
     async fn is_given_up(&mut self) {
         let gone = timeout(SOON, self.session.next()).await.expect("an end");
         let gone = gone.unwrap_err();
@@ -132,7 +123,6 @@ impl Chat {
         assert!(self.send("more").is_err());
     }
 
-    /// Codex asks two questions with the same text.
     async fn asks_two(&mut self, id: i64) -> crate::drivers::event::Ask {
         let options = json!([{ "label": "A", "description": "" }]);
         let q = |id| json!({ "id": id, "question": "Which?", "header": "H", "options": options });
@@ -161,7 +151,6 @@ const LIST: &str = "thread/backgroundTerminals/list";
 const TERMINATE: &str = "thread/backgroundTerminals/terminate";
 
 impl Chat {
-    /// A turn that leaves the command `c` running; returns the file with what it writes.
     async fn leaves_one(&mut self) -> std::path::PathBuf {
         self.runs("x").await;
         let item = json!({ "type": "commandExecution", "id": "c", "command": "make",
@@ -203,7 +192,6 @@ impl Chat {
         self.codex.tells("item/completed", "t", ended).await;
     }
 
-    /// The next line about the background; Codex answers with `replies` meanwhile.
     async fn hears(&mut self, replies: Vec<(&str, Value)>) -> BackgroundLine {
         let codex = &mut self.codex;
         let session = &mut self.session;
@@ -281,7 +269,6 @@ async fn a_stop_ends_one_command_or_says_that_it_did_not() {
             (line, None) => assert_eq!(line, ended(ShellStatus::Stopped, None)),
             (BackgroundLine::NotEnded { why, .. }, Some(says)) => {
                 assert!(why.contains(says), "{why}");
-                // It can be tried again.
                 chat.session.stop_task("c");
                 let sent = chat.hears(vec![asked(), listed(&[])]);
                 assert_eq!(sent.await, ended(ShellStatus::Stopped, None));
@@ -298,8 +285,6 @@ async fn a_stop_ends_one_command_or_says_that_it_did_not() {
     assert_eq!(line, ended(ShellStatus::Stopped, None));
 }
 
-/// Codex lives on with its other chats: what one of them left running is over with it, or is still
-/// there to be stopped.
 #[tokio::test(start_paused = true)]
 async fn a_chat_nobody_goes_on_with_ends_what_it_left_running() {
     let asked = (TERMINATE, json!({ "result": { "terminated": true } }));
@@ -327,14 +312,12 @@ async fn a_chat_nobody_goes_on_with_ends_what_it_left_running() {
         }
         assert_eq!(session.leaves(), !ends);
     }
-    // Codex does not answer: nobody waits for ever, and nothing is said to be over.
     let mut chat = chat(Limits::default()).await;
     chat.leaves_one().await;
     assert_eq!(chat.session.end_left().await, []);
     assert!(chat.session.leaves());
 }
 
-/// The Stop of a turn ends its commands. One that could not be ended was in no list so far.
 #[tokio::test]
 async fn a_command_that_a_stop_could_not_end_is_left_running() {
     let mut chat = chat(Limits::default()).await;
@@ -388,7 +371,6 @@ async fn the_recorded_commands_end_as_they_did() {
     let mut files = HashMap::new();
     let mut names: HashMap<String, String> = HashMap::new();
     let mut ends = HashMap::new();
-    // Until the thread is given up.
     for mut line in lines.take_while(|l| l["msg"]["method"] != "thread/unsubscribe") {
         let mut msg = line["msg"].take();
         if line["dir"] == "send" {
@@ -449,7 +431,6 @@ async fn the_recorded_commands_end_as_they_did() {
     assert!(wrote("left").starts_with("left 2\n"));
 }
 
-/// It was over before Codex got the Stop.
 #[tokio::test]
 async fn an_exit_code_of_its_own_stands_after_a_stop() {
     for (code, end) in [
@@ -464,7 +445,6 @@ async fn an_exit_code_of_its_own_stands_after_a_stop() {
         let asked = (TERMINATE, json!({ "result": { "terminated": false } }));
         assert_eq!(chat.hears(vec![asked]).await, end, "{code}");
     }
-    // Nobody here asked for it.
     let mut chat = chat(Limits::default()).await;
     chat.leaves_one().await;
     chat.over(-1).await;
@@ -569,7 +549,6 @@ async fn an_unconfirmed_message_is_not_sent_twice() {
     assert_eq!(end.session_id, None);
     assert!(chat.send("again").is_err(), "nothing goes there any more");
     chat.codex.is_quiet().await;
-    // Given up, it is stopped when it starts after all.
     drop(chat.session);
     chat.codex.tells("turn/started", "t", turn("x", "")).await;
     let stopped = chat.codex.serves("turn/interrupt", done()).await;
@@ -598,17 +577,15 @@ async fn an_ask_is_answered_once_and_only_while_it_is_open() {
         (Allow::Always, &json!("ls"))
     );
     chat.allow(ask.id);
-    chat.allow(ask.id); // the bridge gives no second one
+    chat.allow(ask.id);
     chat.session.refuse(ask.id, "no");
     let end = turn("x", "completed");
     assert_eq!(chat.codex.sent().await, decision(5, "accept"));
     assert_eq!(chat.yes_not_said(ask.id).await, "gone");
-    // Codex confirms it: the card is gone already.
     let resolved = json!({ "requestId": 5 });
     chat.codex
         .tells("serverRequest/resolved", "t", resolved)
         .await;
-    // One that Codex takes back.
     chat.codex.asks(6, "t").await;
     let resolved = json!({ "requestId": 6 });
     chat.codex
@@ -616,13 +593,12 @@ async fn an_ask_is_answered_once_and_only_while_it_is_open() {
         .await;
     let ask = chat.ask().await;
     assert_eq!(chat.next().await, DriverEvent::AskGone(ask.id));
-    chat.allow(ask.id); // a late click
+    chat.allow(ask.id);
     assert_eq!(chat.yes_not_said(ask.id).await, "gone");
     chat.codex.tells("turn/completed", "t", end).await;
     assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
     assert_eq!(chat.ends().await.end, End::Completed);
     chat.codex.is_quiet().await;
-    // Nobody sent for what asks now, so there is nobody to show it to.
     chat.codex.asks(7, "t").await;
     chat.codex
         .tells("warning", "t", json!({ "message": "m" }))
@@ -631,7 +607,6 @@ async fn an_ask_is_answered_once_and_only_while_it_is_open() {
     assert_eq!(chat.codex.sent().await, decision(7, "decline"));
 }
 
-/// Whatever the bridge says: the client could be another one, or have an old card.
 #[tokio::test]
 async fn an_edit_that_no_card_showed_in_full_is_told_no() {
     let mut chat = chat(Limits::default()).await;
@@ -648,8 +623,6 @@ async fn an_edit_that_no_card_showed_in_full_is_told_no() {
     chat.codex.is_quiet().await;
 }
 
-/// Between the click and the moment the answer is written Codex sends the change again. The
-/// chat has not read that yet, but a yes would be for it. It is asked anew, with what it is now.
 #[tokio::test]
 async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
     let changes = |line: &str| {
@@ -662,7 +635,6 @@ async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
     };
     let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
     let over = ("item/completed", json!({ "item": item }));
-    // With one place the yes waits for that, with more it waits in the queue.
     let places = [1, 8];
     let cases = [
         (updated("b"), Some("accept")),
@@ -713,8 +685,6 @@ async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
     }
 }
 
-/// Codex does not read, and nothing more can wait for it: a no gets there all the same, also the one
-/// in place of a yes that could not go out.
 #[tokio::test]
 async fn a_no_finds_its_way_past_a_full_queue() {
     let limits = Limits {
@@ -740,8 +710,6 @@ async fn a_no_finds_its_way_past_a_full_queue() {
     }
 }
 
-/// Codex changes an edit while its card is open: that card goes, and a new one shows the change.
-/// A yes to the old one says nothing to Codex.
 #[tokio::test]
 async fn an_edit_that_changes_is_asked_again() {
     let mut chat = chat(Limits::default()).await;
@@ -762,7 +730,6 @@ async fn an_edit_that_changes_is_asked_again() {
             .tells("item/fileChange/patchUpdated", "t", params)
             .await;
         assert_eq!(chat.next().await, DriverEvent::AskGone(shown.id));
-        // The answer to the card before crosses with the new one, and is told of first.
         chat.allow(shown.id);
         assert_eq!(chat.yes_not_said(shown.id).await, "gone");
         shown = chat.ask().await;
@@ -771,7 +738,6 @@ async fn an_edit_that_changes_is_asked_again() {
     chat.codex.is_quiet().await;
     chat.allow(shown.id);
     assert_eq!(chat.codex.sent().await, decision(5, "accept"));
-    // It was answered: what still comes of it asks nobody.
     let params = json!({ "itemId": "e", "changes": changes("d") });
     chat.codex
         .tells("item/fileChange/patchUpdated", "t", params)
@@ -812,7 +778,6 @@ async fn a_question_gets_what_the_user_picked_or_a_no() {
             false,
         ),
         (answers(json!({ "Which?": "A" })), none.clone(), true),
-        // No text to send: an "allow" is no answer.
         (Say::Allow { input: None }, none.clone(), true),
         (Say::Deny(No::Unanswered), none.clone(), false),
         (Say::Deny(No::TimedOut), none.clone(), false),
@@ -825,7 +790,6 @@ async fn a_question_gets_what_the_user_picked_or_a_no() {
         }
         let sent = chat.codex.sent().await;
         assert_eq!(sent, json!({ "id": 5, "result": heard }));
-        // Nothing comes after it, and the ask is closed for Codex too.
         chat.codex.is_quiet().await;
         let resolved = json!({ "requestId": 5 });
         let method = "serverRequest/resolved";
@@ -865,7 +829,6 @@ async fn a_deny_with_words_steers_them_in() {
         assert_eq!(steer["input"][0]["text"], text);
         assert_eq!(steer["input"].as_array().unwrap().len(), 1);
     }
-    // The turn is over by then: said in the log, and nothing else happens.
     chat.codex.asks(6, "t").await;
     let ask = chat.ask().await.id;
     chat.deny(ask, No::Because("no".into()));
@@ -906,11 +869,9 @@ async fn compact_is_no_message() {
     chat.send(" /compact ").unwrap();
     let params = chat.codex.serves("thread/compact/start", done()).await;
     assert_eq!(params, json!({ "threadId": "t" }));
-    // A turn as any other, though its id comes only with its start.
     chat.codex.tells("turn/started", "t", turn("c", "")).await;
     let session_id = "t".to_owned();
     assert_eq!(chat.next().await, DriverEvent::Opened { session_id });
-    // It was not told of the other model.
     assert_eq!(chat.next().await, DriverEvent::Model("m".into()));
     assert!(chat.send("too early").is_err());
     let end = turn("c", "completed");
@@ -923,7 +884,6 @@ async fn compact_is_no_message() {
         }
     };
     assert_eq!(end.end, End::Completed);
-    // Words around it make it a message, and so does an attachment.
     chat.send("/compact now").unwrap();
     let params = chat.codex.serves("turn/start", done()).await;
     assert_eq!(params["input"][0]["text"], "/compact now");
@@ -983,7 +943,6 @@ async fn changed_rights_stop_the_turn() {
     };
     for (settings, says) in [
         (settings_of(Access::Bypass), "dangerFullAccess"),
-        // Less is something else too: the chat does not show it.
         (settings_of(Access::Aside), "readOnly"),
         (with("cwd", json!("/")), r#"it works in "/""#),
         (Value::Null, "its sandbox is null"),
@@ -1013,7 +972,6 @@ async fn changed_rights_stop_the_turn() {
     }
 }
 
-/// Codex has the message but did not name its turn yet: that turn is stopped once it has a name.
 #[tokio::test]
 async fn changed_rights_stop_a_turn_that_only_starts() {
     let mut chat = chat(Limits::default()).await;
@@ -1068,7 +1026,6 @@ async fn the_same_rights_do_nothing() {
     chat.runs("y").await;
 }
 
-/// A subagent may read only, but not do more than its chat.
 #[tokio::test]
 async fn a_subagents_rights_are_watched_too() {
     let mut chat = chat(Limits::default()).await;
@@ -1085,7 +1042,6 @@ async fn a_subagents_rights_are_watched_too() {
     assert!(failed_because(&chat.ends().await).contains("dangerFullAccess"));
 }
 
-/// Codex could act on the answer before it hears of the Stop.
 #[tokio::test]
 async fn stop_with_an_open_ask_sends_no_answer() {
     let mut chat = chat(Limits::default()).await;
@@ -1106,7 +1062,6 @@ async fn stop_with_an_open_ask_sends_no_answer() {
     let mut refused = chat.codex.refusals();
     refused.sort_by_key(Value::as_i64);
     assert_eq!(refused, [5, 6]);
-    // The next turn asks as ever.
     chat.runs("y").await;
     chat.codex.asks(7, "t").await;
     let ask = chat.ask().await.id;
@@ -1133,8 +1088,7 @@ async fn a_stop_ends_the_turn_and_keeps_the_thread() {
     assert_eq!(chat.codex.connection.ended(), None, "others live there");
 }
 
-/// Codex names the turn in its reply, and refuses a Stop until it says that the turn runs: one that
-/// went out in between was lost, and the turn worked on (seen three times with the real one).
+/// Codex refuses a Stop until it says that the turn runs (ADR 0029).
 #[tokio::test]
 async fn a_stop_waits_until_the_turn_runs() {
     let mut chat = chat(Limits::default()).await;
@@ -1159,13 +1113,10 @@ async fn a_stop_waits_until_the_turn_runs() {
         }
     }
     chat.codex.is_quiet().await;
-    // And the next message is not stopped.
     chat.runs("y").await;
     chat.codex.is_quiet().await;
 }
 
-/// The first turn ended although the reply to its Stop never came. That says nothing about the next
-/// one, whose Stop Codex takes: the process, with its other chats, stays.
 #[tokio::test]
 async fn an_old_stop_without_a_reply_does_not_end_the_process() {
     let limits = Limits {
@@ -1191,13 +1142,12 @@ async fn an_old_stop_without_a_reply_does_not_end_the_process() {
     assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
 }
 
-/// The Stop went out late, so Codex had no time to answer: that is no reason to end the others.
 #[tokio::test]
 async fn a_stop_that_is_still_on_its_way_arrives_and_ends_one_thread_only() {
     let mut chat = chat(Limits::default()).await;
     chat.runs("x").await;
     chat.session.interrupt();
-    tokio::task::yield_now().await; // it is on its way
+    tokio::task::yield_now().await;
     chat.session.kill();
     // With the process killed, this would wait for its end.
     let gone = timeout(SOON, chat.session.next()).await.expect("at once");
@@ -1211,7 +1161,6 @@ fn refusal() -> Value {
     json!({ "error": { "code": -32001, "message": "overloaded" } })
 }
 
-/// Nothing ended the turn after that, and the user could not stop it again.
 #[tokio::test]
 async fn a_refused_stop_is_asked_again() {
     let mut chat = chat(Limits::default()).await;
@@ -1229,7 +1178,6 @@ async fn a_refused_stop_is_asked_again() {
     assert!(more.is_err(), "the turn is over: {more:?}");
 }
 
-/// The chat gave up, and the turn worked on unseen; the reply said "stopped".
 #[tokio::test]
 async fn a_turn_that_did_not_stop_is_said_to_run_and_is_stopped_later() {
     let mut chat = chat(Limits::default()).await;
@@ -1250,7 +1198,6 @@ async fn a_turn_that_did_not_stop_is_said_to_run_and_is_stopped_later() {
     chat.codex.serves("thread/unsubscribe", done()).await;
 }
 
-/// The end came when the time was over, and nobody had read it yet.
 #[tokio::test]
 async fn a_turn_that_ended_in_the_last_moment_did_stop() {
     let mut chat = chat(Limits::default()).await;
@@ -1264,7 +1211,6 @@ async fn a_turn_that_ended_in_the_last_moment_did_stop() {
     assert_eq!(chat.session.may_run(), None);
 }
 
-/// Codex may run a message that it did not confirm, also one that the user stopped.
 #[tokio::test]
 async fn a_stopped_message_that_was_not_confirmed_is_not_said_to_be_stopped() {
     let limits = Limits {
@@ -1280,12 +1226,10 @@ async fn a_stopped_message_that_was_not_confirmed_is_not_said_to_be_stopped() {
     chat.session.kill();
     assert!(timeout(SOON, chat.session.next()).await.unwrap().is_err());
     assert!(chat.session.may_run().is_some());
-    // It is stopped as soon as it starts.
     chat.codex.tells("turn/started", "t", turn("x", "")).await;
     chat.codex.serves("turn/interrupt", done()).await;
 }
 
-/// Only the end of the process ends the turn for sure, and nobody else needs that one.
 #[tokio::test]
 async fn the_only_chat_of_a_codex_that_does_not_stop_ends_the_process() {
     let mut chat = chat(Limits::default()).await;
@@ -1346,7 +1290,6 @@ async fn a_signed_out_codex_says_which_command_helps() {
     assert_eq!(said, line);
 }
 
-/// Else the budget sees a process with idle chats only, and takes them for nothing.
 #[tokio::test]
 async fn a_chat_that_is_being_opened_is_one_of_its_process() {
     let mut chat = chat(Limits::default()).await;
