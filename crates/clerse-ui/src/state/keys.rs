@@ -738,11 +738,7 @@ impl Model {
             let summary = super::chosen(&self.answers, &questions(req));
             self.question_answers.insert(
                 tid.clone(),
-                if summary.is_empty() {
-                    chosen.clone()
-                } else {
-                    summary
-                },
+                if summary.is_empty() { chosen } else { summary },
             );
         }
         self.status.clear();

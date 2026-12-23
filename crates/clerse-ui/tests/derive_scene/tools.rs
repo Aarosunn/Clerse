@@ -280,7 +280,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         resolved_at: Some(10_750),
         message: None,
     });
-    let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
+    let r = row(vec![t], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);

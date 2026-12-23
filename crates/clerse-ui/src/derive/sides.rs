@@ -476,7 +476,7 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
 
 fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
     let out = model.shell_output(s.id);
-    let lines = (out.into_iter()).flat_map(|o| o.lines());
+    let lines = (out.into_iter()).flat_map(super::super::chat::shells::Output::lines);
     let mut items = lines
         .map(|(n, line)| Item::Output { n, line })
         .collect::<Vec<_>>();

@@ -121,7 +121,7 @@ impl Workbench {
                 Ok(Err(e)) => {
                     let msg = format!("no file picker: {e}");
                     this.update_in(cx, |t, w, cx| {
-                        t.with_live(w, cx, |l| l.model.set_error(msg))
+                        t.with_live(w, cx, |l| l.model.set_error(msg));
                     })
                     .ok();
                     return;
@@ -183,7 +183,7 @@ impl Workbench {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
-                })
+                });
             })
             .ok();
         })
@@ -230,9 +230,8 @@ impl Workbench {
                 cx.notify();
                 text
             });
-            let files = (self.live_mut())
-                .map(|l| std::mem::take(&mut l.model.attachments))
-                .unwrap_or_default();
+            let files =
+                (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
             self.left.entry(was).or_default().new_chat = Message { text, files };
         } else {
             self.move_draft(None, cx);
@@ -253,9 +252,8 @@ impl Workbench {
         let text = self.input.read(cx).text().to_string();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
-        let mut files = (self.live_mut())
-            .map(|l| std::mem::take(&mut l.model.attachments))
-            .unwrap_or_default();
+        let mut files =
+            (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
         let restored = if let Some(from) = from {
             if text.is_empty() && files.is_empty() {
                 self.drafts.remove(&from);
@@ -605,7 +603,7 @@ impl Workbench {
             }
             WinEvent::Select(id) => {
                 self.pick_view(id, cx);
-                self.click_window(id, None, cx)
+                self.click_window(id, None, cx);
             }
             WinEvent::Type(id) => self.type_in(id, window, cx),
             WinEvent::Row(id, row, hit) => self.row_event(id, row, hit, window, cx),
@@ -618,18 +616,18 @@ impl Workbench {
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Composer(h) => {
                 self.leave_coming(cx);
-                self.composer_hit(h, window, cx)
+                self.composer_hit(h, window, cx);
             }
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
-                self.step_mode(id, &by, window, cx)
+                self.step_mode(id, &by, window, cx);
             }
             WinEvent::Decide(id, request, key) => {
-                self.click_decision(id, &request, key, window, cx)
+                self.click_decision(id, &request, key, window, cx);
             }
             WinEvent::AskMore(id, request) => self.show_all_of_ask(id, request, cx),
             WinEvent::Folder(id, driver, choice) => {
-                self.click_folder(id, driver, choice, window, cx)
+                self.click_folder(id, driver, choice, window, cx);
             }
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
@@ -641,7 +639,7 @@ impl Workbench {
             }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),
             WinEvent::TabHold(id, at) => {
-                self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx)
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx);
             }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
@@ -671,14 +669,14 @@ impl Workbench {
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
-                self.pick_file_for(win, window, cx)
+                self.pick_file_for(win, window, cx);
             }
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
-                self.close_view(id, cx)
+                self.close_view(id, cx);
             }
             WinEvent::Close(id) => self.close_window(id, window, cx),
             WinEvent::DropFiles(id, paths) if crate::viewer::view_of_win(id).is_some() => {
-                self.drop_files_on(id, &paths, window, cx)
+                self.drop_files_on(id, &paths, window, cx);
             }
             WinEvent::DropFiles(id, paths) => {
                 if self.scene.selected != Some(id) {

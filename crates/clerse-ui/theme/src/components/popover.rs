@@ -221,7 +221,7 @@ pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Win
     under_popup(
         cover(window).on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
             cx.stop_propagation();
-            f(w, cx)
+            f(w, cx);
         }),
     )
 }
@@ -246,7 +246,7 @@ pub(super) fn under_popup(cover: gpui::Stateful<gpui::Div>) -> AnyElement {
 pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .when(open, |d| d.occlude())
+        .when(open, gpui::InteractiveElement::occlude)
         .flex()
         .rounded(u(10.))
         .bg(color(RAISED_CARD))

@@ -60,7 +60,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
         let on = on.clone();
         move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
             cx.stop_propagation();
-            on(i, a, w, cx)
+            on(i, a, w, cx);
         }
     };
     let tag = r.has_branch.then(|| {

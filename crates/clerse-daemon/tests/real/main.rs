@@ -197,7 +197,11 @@ fn the_builtin_lists_are_the_recorded_marks() {
     let lists: BTreeMap<String, BTreeSet<String>> = builtin_lists()
         .into_iter()
         .map(|l| {
-            let names = l.commands.iter().map(|n| n.to_string()).collect();
+            let names = l
+                .commands
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect();
             (l.version.to_owned(), names)
         })
         .collect();

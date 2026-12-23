@@ -18,9 +18,9 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 
 const LIMIT: Duration = Duration::from_secs(30);
-pub const HOLD: &str = "FAKE_CLAUDE_HOLD=1";
+pub(crate) const HOLD: &str = "FAKE_CLAUDE_HOLD=1";
 
-pub fn spawn_line(id: &str, input: Value) -> String {
+pub(crate) fn spawn_line(id: &str, input: Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
         "model": "claude-haiku-5-5",
         "content": [{"type": "tool_use", "id": id, "name": "mcp__clerse__spawn_agent", "input": input}]}})
@@ -33,14 +33,19 @@ fn cost_line(text: &str, usd: f64) -> String {
     .to_string()
 }
 
-pub async fn chat(lines: &[String], extra: &str) -> Env {
+pub(crate) async fn chat(lines: &[String], extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fixture.ndjson");
     std::fs::write(&path, lines.join("\n")).unwrap();
     Env::build(dir, path.to_str().unwrap(), extra).await
 }
 
-pub async fn second_account(env: &Env, c: &mut Client, lines: &[String], extra: &str) -> i64 {
+pub(crate) async fn second_account(
+    env: &Env,
+    c: &mut Client,
+    lines: &[String],
+    extra: &str,
+) -> i64 {
     let d = env.dir.path();
     let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
     std::fs::write(&fixture, lines.join("\n")).unwrap();
@@ -65,7 +70,7 @@ fn log_of(env: &Env, what: &str) -> Vec<String> {
         .collect()
 }
 
-pub async fn until(what: &str, is: impl Fn() -> bool) {
+pub(crate) async fn until(what: &str, is: impl Fn() -> bool) {
     let wait = async {
         while !is() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -80,20 +85,20 @@ async fn all_gone(env: &Env) {
     until("its process ends", || pids.iter().all(process_ended)).await;
 }
 
-pub struct Mcp {
+pub(crate) struct Mcp {
     _relay: Child,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
 }
 
 impl Mcp {
-    pub async fn start(argv: &str) -> Mcp {
+    pub(crate) async fn start(argv: &str) -> Mcp {
         let (_, config) = argv.split_once("--mcp-config ").expect("it has the tools");
         let config: Value = serde_json::from_str(config).unwrap();
         Self::serve(&config["mcpServers"]["clerse"]).await
     }
 
-    pub async fn serve(server: &Value) -> Mcp {
+    pub(crate) async fn serve(server: &Value) -> Mcp {
         let args = server["args"].as_array().unwrap();
         let env = server["env"].as_object().unwrap();
         let mut relay = Command::new(server["command"].as_str().unwrap())
@@ -124,7 +129,7 @@ impl Mcp {
         Some(said["result"].clone())
     }
 
-    pub async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
+    pub(crate) async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
         let params = json!({"name": tool, "arguments": input});
         let said = (self.ask("tools/call", params).await).ok_or("closed")?;
         let text = said["content"][0]["text"].as_str().unwrap().to_owned();
@@ -134,14 +139,14 @@ impl Mcp {
         }
     }
 
-    pub async fn spawn(&mut self, input: &Value) -> Result<i64, String> {
+    pub(crate) async fn spawn(&mut self, input: &Value) -> Result<i64, String> {
         let said = self.call("spawn_agent", input.clone()).await?;
         assert_eq!(said["status"], "running");
         Ok(said["agent"].as_i64().unwrap())
     }
 }
 
-pub async fn calls(c: &mut Client, node: i64, prompt: &str, calls: usize) -> i64 {
+pub(crate) async fn calls(c: &mut Client, node: i64, prompt: &str, calls: usize) -> i64 {
     let sent = c.start(node, prompt).await.unwrap();
     let reply = sent["assistant_node"]["id"].as_i64().unwrap();
     for _ in 0..calls {
@@ -151,7 +156,7 @@ pub async fn calls(c: &mut Client, node: i64, prompt: &str, calls: usize) -> i64
     reply
 }
 
-pub async fn ended(c: &mut Client, id: i64) -> Agent {
+pub(crate) async fn ended(c: &mut Client, id: i64) -> Agent {
     let over = |a: &Agent| a.id == id && a.status != AgentStatus::Running;
     match (c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if over(agent)))).await {
         Event::AgentUpdated { agent } => agent,
@@ -159,17 +164,17 @@ pub async fn ended(c: &mut Client, id: i64) -> Agent {
     }
 }
 
-pub async fn works(c: &mut Client, id: i64) {
+pub(crate) async fn works(c: &mut Client, id: i64) {
     let works = |a: &Agent| a.id == id && a.tool_call_count == 1;
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if works(agent)))
         .await;
 }
 
-pub async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
+pub(crate) async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
     serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
 }
 
-pub async fn chat_of(c: &mut Client, id: i64) -> [Node; 2] {
+pub(crate) async fn chat_of(c: &mut Client, id: i64) -> [Node; 2] {
     let nodes = c.call("agent.nodes", json!({"agent_id": id})).await;
     let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
     nodes.try_into().expect("a task and a reply")
@@ -180,7 +185,7 @@ fn count_files(account: i64) -> Value {
         "model": "opus", "effort": "low"})
 }
 
-pub fn bash_line() -> String {
+pub(crate) fn bash_line() -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
         "model": "claude-opus-5-5",
         "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}})
@@ -876,7 +881,7 @@ async fn an_agent_whose_own_agent_does_not_report_fails_and_says_so() {
     }
 }
 
-pub fn kill(pid: &str) {
+pub(crate) fn kill(pid: &str) {
     let killed = std::process::Command::new("kill")
         .args(["-9", pid])
         .status();

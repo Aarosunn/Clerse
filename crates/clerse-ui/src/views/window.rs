@@ -21,9 +21,9 @@ use crate::canvas::views_window::{self, Symbol, ViewsWin};
 use crate::chat::live::Live;
 use crate::derive::{LitOn, TitleKey};
 
-pub type ViewsPress = Rc<dyn Fn(WinKey, ViewsWinHit, &mut Window, &mut App)>;
+pub(crate) type ViewsPress = Rc<dyn Fn(WinKey, ViewsWinHit, &mut Window, &mut App)>;
 
-pub type WinKey = (NodeId, ViewsWindowId);
+pub(crate) type WinKey = (NodeId, ViewsWindowId);
 
 pub struct Parts {
     pub on: ViewsPress,
@@ -34,15 +34,15 @@ pub struct Parts {
     pub tab_places: (TabPlaces, Camera),
 }
 
-pub type TabPlaces = Rc<RefCell<HashMap<WinKey, TabAt>>>;
+pub(crate) type TabPlaces = Rc<RefCell<HashMap<WinKey, TabAt>>>;
 
-pub const MENU: [(&str, &str); 3] = [
+pub(crate) const MENU: [(&str, &str); 3] = [
     ("Note", "you write it"),
     ("Image", "screenshot, mock-up"),
     ("File", "text or code"),
 ];
 
-pub fn element(
+pub(crate) fn element(
     v: &ViewsWin,
     (tile, opacity): (Rect, f32),
     section: Rect,
@@ -110,7 +110,7 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
         .collect()
 }
 
-pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
+pub(crate) fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     let id = views_window::window_id(v.chat, v.place());
     let tone = if v.sel {
         TabTone::Selected
@@ -122,7 +122,7 @@ pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
         .into_any_element()
 }
 
-pub fn symbols(
+pub(crate) fn symbols(
     of: &[Symbol],
     size: (f32, f32),
     accent: bool,
@@ -144,7 +144,7 @@ pub fn symbols(
             .top(u(r.y))
             .child(
                 ui::views_symbol(views_window::window_id(m.chat, m.id), tip, move |w, cx| {
-                    on(key, ViewsWinHit::Back, w, cx)
+                    on(key, ViewsWinHit::Back, w, cx);
                 })
                 .own(m.own)
                 .dim(!accent),
@@ -551,7 +551,10 @@ impl Workbench {
     }
 
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = self.live_ref().and_then(|l| l.selected_section()) {
+        if let Some(chat) = self
+            .live_ref()
+            .and_then(super::super::chat::live::Live::selected_section)
+        {
             self.unfold_chat(chat as u64, cx);
         }
         let Some(l) = self.live_mut() else {

@@ -13,7 +13,7 @@ const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.sessio
 
 impl Store {
     #[cfg(test)]
-    pub fn insert_node(
+    pub(crate) fn insert_node(
         &self,
         project_id: ProjectId,
         parent_id: Option<NodeId>,
@@ -25,7 +25,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub fn insert_node_as(
+    pub(crate) fn insert_node_as(
         &self,
         account: Option<AccountId>,
         project_id: ProjectId,
@@ -41,7 +41,7 @@ impl Store {
         Ok(node)
     }
 
-    pub fn insert_draft(
+    pub(crate) fn insert_draft(
         &self,
         account: Option<AccountId>,
         project_id: ProjectId,
@@ -60,7 +60,7 @@ impl Store {
         Ok(node)
     }
 
-    pub fn save_node(&self, node: &Node) -> DbResult<()> {
+    pub(crate) fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
         let saved = save_node_on(&db, node);
         match &saved {
@@ -83,7 +83,7 @@ impl Store {
         saved
     }
 
-    pub fn patch_node<E>(
+    pub(crate) fn patch_node<E>(
         &self,
         id: NodeId,
         f: impl FnOnce(&mut Node) -> Result<(), E>,
@@ -91,7 +91,7 @@ impl Store {
         self.patch_node_inner(id, false, f)
     }
 
-    pub fn patch_visible_node<E>(
+    pub(crate) fn patch_visible_node<E>(
         &self,
         id: NodeId,
         f: impl FnOnce(&mut Node) -> Result<(), E>,
@@ -127,7 +127,7 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    pub fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
+    pub(crate) fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE nodes SET last_message_uuid = ?2 WHERE id = ?1",
             params![id, uuid],
@@ -135,7 +135,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn resume_point(&self, id: NodeId) -> DbResult<Option<String>> {
+    pub(crate) fn resume_point(&self, id: NodeId) -> DbResult<Option<String>> {
         Ok(self
             .db()
             .query_row(
@@ -147,18 +147,18 @@ impl Store {
             .flatten())
     }
 
-    pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
+    pub(crate) fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
         let sql = "UPDATE nodes SET last_message_uuid = NULL
                    WHERE id = ?1 AND last_message_uuid IS NOT NULL";
         Ok(self.db().execute(sql, [id])? == 1)
     }
 
     /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
-    pub fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
+    pub(crate) fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
 
-    pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
+    pub(crate) fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
         self.node_on(&self.db(), id).optional()
     }
 
@@ -169,7 +169,7 @@ impl Store {
         Ok(self.overlay(n))
     }
 
-    pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
+    pub(crate) fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "{GONE} {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
@@ -179,7 +179,7 @@ impl Store {
             .collect()
     }
 
-    pub fn each_visible_node(
+    pub(crate) fn each_visible_node(
         &self,
         project_id: ProjectId,
         mut f: impl FnMut(Node),
@@ -203,7 +203,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
+    pub(crate) fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
         let db = self.db();
         let over: Vec<NodeId> = (self.live().values())
             .filter_map(|l| l.unsaved.as_ref())
@@ -222,7 +222,7 @@ impl Store {
         Ok(None)
     }
 
-    pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
+    pub(crate) fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "WITH RECURSIVE sub(id) AS (
@@ -234,7 +234,7 @@ impl Store {
             .collect()
     }
 
-    pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         let Some(head) = self.window_head(id)? else {
             return Ok(None);
         };
@@ -246,11 +246,11 @@ impl Store {
         Ok(None)
     }
 
-    pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
+    pub(crate) fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
         is_hidden_db(&self.db(), id)
     }
 
-    pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
+    pub(crate) fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
              WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
@@ -259,7 +259,7 @@ impl Store {
         )? > 0)
     }
 
-    pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
+    pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
              WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
@@ -268,7 +268,7 @@ impl Store {
         )? > 0)
     }
 
-    pub fn fail_streaming_nodes(&self) -> DbResult<usize> {
+    pub(crate) fn fail_streaming_nodes(&self) -> DbResult<usize> {
         let stuck: Vec<Node> = {
             let db = self.db();
             let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE status = 'streaming'"))?;
@@ -302,7 +302,7 @@ const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
 
-pub fn cancel_pending(c: &mut NodeContent) {
+pub(crate) fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();
     for p in c
         .tools
@@ -375,7 +375,7 @@ pub(super) fn insert_node_on(
     })
 }
 
-pub fn end_thinking(c: &mut NodeContent, at: i64) {
+pub(crate) fn end_thinking(c: &mut NodeContent, at: i64) {
     if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
         open.finished_at = Some(at.max(open.started_at));
     }

@@ -27,7 +27,7 @@ pub(super) struct Picked {
 impl Model {
     pub fn first_mode(&self) -> PermissionMode {
         let of = (self.picked_mode.first).filter(|(p, _)| Some(*p) == self.project);
-        of.map(|(_, (mode, _))| mode).unwrap_or_default()
+        of.map_or_default(|(_, (mode, _))| mode)
     }
 
     pub fn set_first_mode(

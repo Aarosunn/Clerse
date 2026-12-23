@@ -61,7 +61,7 @@ pub(super) fn canvas_cards() -> Scene {
         body: Body::Blank {
             want: crate::canvas::scene::Want::Image,
         },
-        ..diff.clone()
+        ..diff
     };
     if let Body::Unified {
         new_file, hunks, ..

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub const PERF: [&str; 4] = [
+pub(super) const PERF: [&str; 4] = [
     "perf-long-chat",
     "perf-tiles-20",
     "perf-large-ask",

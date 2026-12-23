@@ -214,7 +214,7 @@ impl ThreadWindow {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
                     return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
-                        on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx)
+                        on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx);
                     })
                     .when_some(column, |d, c| d.w(u(c)))
                     .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
@@ -362,12 +362,12 @@ impl ThreadWindow {
                             o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
-                                    f(e, w, cx)
+                                    f(e, w, cx);
                                 }
                             },
                         );
                         match sel {
-                            Some(sel) => div().debug_selector(move || sel.clone()).child(row),
+                            Some(sel) => div().debug_selector(move || sel).child(row),
                             None => div().child(row),
                         }
                         .into_any_element()

@@ -56,7 +56,7 @@ impl Home {
                 .rows()
                 .filter(|r| r.cursor)
                 .map(|r| r.name.clone()),
-        )
+        );
     }
 
     fn validate(&self) -> Result<(), String> {

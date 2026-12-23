@@ -352,7 +352,7 @@ impl RenderOnce for FloatingScrollbar {
 
         let mut thumb = div()
             .id(thumb_id)
-            .debug_selector(move || sel_thumb.clone())
+            .debug_selector(move || sel_thumb)
             .absolute()
             .rounded(u(2.))
             .bg(fill)
@@ -379,7 +379,7 @@ impl RenderOnce for FloatingScrollbar {
 
         let mut track = div()
             .id(self.id)
-            .debug_selector(move || sel_track.clone())
+            .debug_selector(move || sel_track)
             .absolute();
         track = match self.axis {
             ScrollAxis::Vertical => track

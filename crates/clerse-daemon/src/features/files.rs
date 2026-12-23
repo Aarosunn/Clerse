@@ -192,7 +192,7 @@ fn walk_files_bounded(
         .require_git(false)
         .ignore(false)
         .parents(true)
-        .sort_by_file_name(|a, b| a.cmp(b))
+        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
@@ -201,7 +201,9 @@ fn walk_files_bounded(
                 return false;
             }
             if let Some(parent) = entry.path().parent() {
-                let mut state = dir_cap_filter.lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = dir_cap_filter
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let count = state.counts.entry(parent.to_path_buf()).or_insert(0);
                 if *count >= per_dir_cap {
                     state.truncated = true;
@@ -246,7 +248,11 @@ fn walk_files_bounded(
         }
     }
 
-    if dir_cap.lock().unwrap_or_else(|e| e.into_inner()).truncated {
+    if dir_cap
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .truncated
+    {
         walk_truncated = true;
     }
 

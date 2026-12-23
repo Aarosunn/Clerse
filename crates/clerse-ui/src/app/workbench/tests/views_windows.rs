@@ -151,7 +151,7 @@ fn undoing_a_new_window_closes_the_cards_it_got_since(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     draw(cx);
-    wb.update(cx, |t, cx| t.add_views_window(cx));
+    wb.update(cx, super::super::Workbench::add_views_window);
     draw(cx);
     let item = tool_item(&wb, cx, 1);
     view_answer(&wb, cx, a_view(2, item));
@@ -383,7 +383,7 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
     assert_eq!(look(cx), (false, 2, false));
     let press = |cx: &mut VisualTestContext, id| {
         wb.update_in(cx, |t, w, cx| {
-            t.win_event(crate::chat::window::WinEvent::Select(id), w, cx)
+            t.win_event(crate::chat::window::WinEvent::Select(id), w, cx);
         });
     };
     press(cx, view_win(1));

@@ -38,7 +38,7 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
+pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
     let node = app
         .store
@@ -74,7 +74,10 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let agent_tools = agent_tools::offered(app)?;
 
     let cancel = Arc::new(Notify::new());
-    let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
+    let mut running = app
+        .asides
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     app.not_stopping()?;
     if running.len() >= MAX_RUNNING {
         return Err(RpcError::new(
@@ -125,11 +128,11 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     Ok(aside)
 }
 
-pub fn cancel(app: &App, id: AsideId) {
+pub(crate) fn cancel(app: &App, id: AsideId) {
     let n = app
         .asides
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&id)
         .cloned();
     if let Some(n) = n {
@@ -137,7 +140,7 @@ pub fn cancel(app: &App, id: AsideId) {
     }
 }
 
-pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
+pub(crate) fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     let a = app
         .store
         .get_aside(id)
@@ -153,7 +156,7 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
+pub(crate) fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     let a = app
         .store
         .get_aside(id)
@@ -165,9 +168,11 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
+pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     static BRANCHING: Mutex<()> = Mutex::new(());
-    let _one = BRANCHING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = BRANCHING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let a = app
         .store
         .get_aside(id)
@@ -665,7 +670,7 @@ impl Drop for Slot {
         self.0
             .asides
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.1);
     }
 }

@@ -3,11 +3,14 @@ use clerse_protocol::{AccountId, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, params};
 
 impl Store {
-    pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+    pub(crate) fn plan_at(
+        &self,
+        node: NodeId,
+    ) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
         Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    pub fn own_plan_at(
+    pub(crate) fn own_plan_at(
         &self,
         node: NodeId,
         account: AccountId,
@@ -16,7 +19,7 @@ impl Store {
         Ok(plan.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    pub fn plan_note(
+    pub(crate) fn plan_note(
         &self,
         node: NodeId,
         account: AccountId,
@@ -27,7 +30,7 @@ impl Store {
         })
     }
 
-    pub fn take_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+    pub(crate) fn take_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE plans SET note = NULLIF(substr(note, length(?2) + 1), '')
              WHERE node_id = ?1 AND substr(note, 1, length(?2)) = ?2",
@@ -36,7 +39,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+    pub(crate) fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE plans SET note = ?2 || COALESCE(note, '') WHERE node_id = ?1",
             params![owner, lines],
@@ -44,7 +47,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn update_plan(
+    pub(crate) fn update_plan(
         &self,
         node: NodeId,
         f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
@@ -59,7 +62,7 @@ impl Store {
             r.get(0)
         })?;
         let inherited = plan_at(&db, node, Some(account))?;
-        let mut tasks = inherited.map(|p| p.1).unwrap_or_default();
+        let mut tasks = inherited.map_or_default(|p| p.1);
         let mut note = own.flatten();
         if !f(&mut tasks, &mut note) {
             return Ok(None);

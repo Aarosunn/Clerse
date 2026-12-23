@@ -18,7 +18,7 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    pub fn version(&self) -> Option<String> {
+    pub(crate) fn version(&self) -> Option<String> {
         self.version.as_deref().map(shown_version)
     }
 }
@@ -44,7 +44,7 @@ fn login(launch: &Launch) -> Login {
 
 impl Connections {
     #[cfg(test)]
-    pub fn with(limits: Limits) -> Self {
+    pub(crate) fn with(limits: Limits) -> Self {
         Self {
             limits,
             ..Self::default()
@@ -52,7 +52,9 @@ impl Connections {
     }
 
     fn asked(&self) -> MutexGuard<'_, HashSet<Login>> {
-        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn asks(&self, launch: &Launch) -> Option<Asking<'_>> {

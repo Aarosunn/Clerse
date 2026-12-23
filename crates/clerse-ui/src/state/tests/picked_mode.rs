@@ -9,12 +9,12 @@ fn set(node_id: NodeId, mode: P) -> Call {
     }
 }
 
-fn told(node_id: NodeId, mode: P) -> Result<Value, RpcError> {
-    Ok(json!(ChatMode {
+fn told(node_id: NodeId, mode: P) -> Value {
+    json!(ChatMode {
         node_id,
         mode,
         bypass_cli: None
-    }))
+    })
 }
 
 fn click() -> crate::chat::window::PillClick {
@@ -76,17 +76,20 @@ fn the_first_message_goes_once_its_mode_is_set_and_only_once() {
     assert_eq!(m.submit("more"), []);
     assert_eq!(given_back(&mut m), ("more".to_string(), 0));
     let read = Call::ChatGetMode { node_id: 5 };
-    assert_eq!(m.on_response(&read, told(5, P::Auto)), []);
+    assert_eq!(m.on_response(&read, Ok(told(5, P::Auto))), []);
     assert_eq!(m.permission_mode(5), P::Bypass);
     m.apply(Event::ChatModeUpdated {
         node_id: 5,
         mode: P::Bypass,
         bypass_cli: None,
     });
-    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    let calls = m.on_response(&set(5, P::Bypass), Ok(told(5, P::Bypass)));
     assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
     assert!(matches!(&calls[0], Call::TurnSend { attachments, .. } if attachments.len() == 1));
-    assert_eq!(m.on_response(&set(5, P::Bypass), told(5, P::Bypass)), []);
+    assert_eq!(
+        m.on_response(&set(5, P::Bypass), Ok(told(5, P::Bypass))),
+        []
+    );
     m.on_disconnected("gone");
     assert_eq!(given_back(&mut m), (String::new(), 0));
 }
@@ -102,7 +105,7 @@ fn a_mode_that_cannot_be_set_gives_the_message_back() {
     assert_eq!(m.status, "not sent: the mode could not be set (boom)");
     assert!(m.status_is_error());
     assert_eq!(m.submit("hi"), [set(5, P::Bypass)]);
-    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    let calls = m.on_response(&set(5, P::Bypass), Ok(told(5, P::Bypass)));
     assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
     assert!(is_turn(&m.submit("next"), 5, "next"));
 }
@@ -134,7 +137,7 @@ fn a_bypass_that_was_left_is_not_set_later() {
     m.on_connected();
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([draft(5)])));
     assert_eq!(m.submit("hi"), [set(5, P::Auto)]);
-    let calls = m.on_response(&set(5, P::Auto), told(5, P::Auto));
+    let calls = m.on_response(&set(5, P::Auto), Ok(told(5, P::Auto)));
     assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
 }
 
@@ -177,7 +180,7 @@ fn a_message_whose_workspace_was_left_still_goes_to_its_own_chat() {
     assert_eq!(m.first_mode(), P::Auto, "another workspace");
     let calls = m.on_response(&create, Ok(json!(draft(5))));
     assert_eq!(calls, [set(5, P::Bypass)]);
-    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    let calls = m.on_response(&set(5, P::Bypass), Ok(told(5, P::Bypass)));
     assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
 }
 
@@ -215,8 +218,11 @@ fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
     assert_eq!(m.prompt.text, "", "taken");
     assert_eq!(m.retry(4), [], "one at a time");
     assert_eq!(m.pick_mode(&click(), 5, P::Auto, None), [set(5, P::Auto)]);
-    assert_eq!(m.on_response(&set(5, P::Bypass), told(4, P::Bypass)), []);
-    let calls = m.on_response(&set(5, P::Auto), told(4, P::Auto));
+    assert_eq!(
+        m.on_response(&set(5, P::Bypass), Ok(told(4, P::Bypass))),
+        []
+    );
+    let calls = m.on_response(&set(5, P::Auto), Ok(told(4, P::Auto)));
     assert!(is_turn(&calls, 5, "go"), "{calls:?}");
     m.pick_mode(&click(), 5, P::Bypass, None);
     assert_eq!(m.submit("again"), []);
@@ -253,7 +259,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
         answer: clerse_protocol::FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(yes), []);
-    let calls = m.on_response(&set(2, P::Bypass), told(1, P::Bypass));
+    let calls = m.on_response(&set(2, P::Bypass), Ok(told(1, P::Bypass)));
     assert!(is_turn(&calls, 2, "go"), "{calls:?}");
 }
 
@@ -270,7 +276,7 @@ fn a_turn_that_waits_for_a_pick_goes_out_with_another_workspace_open() {
         options: Default::default(),
     };
     assert_eq!(
-        m.on_response(&set(2, P::Bypass), told(1, P::Bypass)),
+        m.on_response(&set(2, P::Bypass), Ok(told(1, P::Bypass))),
         [retry]
     );
     assert!(!m.turn_waits(1));

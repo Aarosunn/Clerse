@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 impl Store {
-    pub fn insert_view(
+    pub(crate) fn insert_view(
         &self,
         project_id: ProjectId,
         node_id: Option<NodeId>,
@@ -34,7 +34,7 @@ impl Store {
         })
     }
 
-    pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
+    pub(crate) fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
         let db = self.db();
         let mut view = db
             .query_row(
@@ -49,7 +49,7 @@ impl Store {
         Ok(view)
     }
 
-    pub fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
+    pub(crate) fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
         let db = self.snapshot()?.db;
         let mut stmt = db.prepare(&format!(
             "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
@@ -63,7 +63,7 @@ impl Store {
             .collect()
     }
 
-    pub fn save_view(&self, v: &mut View) -> DbResult<()> {
+    pub(crate) fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
         v.calls = unlisted_calls(&db, &v.item)?;
@@ -82,14 +82,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
+    pub(crate) fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE views SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
             params![id, now_ms()],
         )? > 0)
     }
 
-    pub fn restore_view(&self, id: ViewId) -> DbResult<bool> {
+    pub(crate) fn restore_view(&self, id: ViewId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE views SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
             [id],

@@ -96,7 +96,7 @@ fn a_window_keeps_its_number() {
 #[test]
 fn a_new_view_goes_to_the_window_used_last() {
     let d = stacked(2);
-    let mut s = d.layout.clone();
+    let mut s = d.layout;
     touch(&mut s, 1);
     minimise(&mut s, 1, true);
     let now = drawn(&s, &open(&[], &[10, 20, 70]));

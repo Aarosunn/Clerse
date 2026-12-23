@@ -6,7 +6,7 @@ use gpui::{App, IntoElement, RenderOnce, Styled, Window};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BulgeRow {
+pub(super) struct BulgeRow {
     pub item: SideItem,
     pub label: String,
     pub count: Option<u32>,
@@ -15,7 +15,7 @@ pub struct BulgeRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BulgeFrame {
+pub(super) struct BulgeFrame {
     pub row: BulgeRow,
     pub leaving: bool,
     pub reveal: f32,
@@ -26,7 +26,7 @@ pub struct BulgeFrame {
 }
 
 #[derive(Debug, Clone)]
-pub struct BulgeMotion {
+pub(super) struct BulgeMotion {
     row: Option<BulgeRow>,
     open: bool,
     reveal: Tween,
@@ -49,7 +49,7 @@ impl Default for BulgeMotion {
 }
 
 impl BulgeMotion {
-    pub fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
+    pub(super) fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
         let out = self.reveal.value(now);
         match target {
             Some(row) => {
@@ -91,7 +91,7 @@ impl BulgeMotion {
         (e < 1.).then_some(from + (natural - from) * e)
     }
 
-    pub fn frame(&self, natural: f32, now: f64) -> Option<BulgeFrame> {
+    pub(super) fn frame(&self, natural: f32, now: f64) -> Option<BulgeFrame> {
         let row = self.row.clone()?;
         let reveal = self.reveal.value(now);
         let moving = self.reveal.running(now)
@@ -163,14 +163,14 @@ impl RenderOnce for Bulge {
 mod tests {
     use super::*;
 
-    fn row(i: usize, top: f32) -> Option<BulgeRow> {
-        Some(BulgeRow {
+    fn row(i: usize, top: f32) -> BulgeRow {
+        BulgeRow {
             item: SideItem::Nav(i),
             label: "Recent".into(),
             count: None,
             alert: false,
             top,
-        })
+        }
     }
 
     #[test]
@@ -180,7 +180,7 @@ mod tests {
         }
         let mut m = BulgeMotion::default();
         assert_eq!(m.frame(100., 0.), None);
-        m.aim(row(0, 0.), 0., 1000.);
+        m.aim(Some(row(0, 0.)), 0., 1000.);
         assert_eq!(m.frame(100., 1000.).unwrap().reveal, 0.);
         let half = m.frame(100., 1120.).unwrap();
         assert!(half.reveal > 0.5 && half.reveal < 1. && half.moving);
@@ -198,8 +198,8 @@ mod tests {
             return;
         }
         let mut m = BulgeMotion::default();
-        m.aim(row(0, 0.), 0., 0.);
-        m.aim(row(1, 38.), 100., 1000.);
+        m.aim(Some(row(0, 0.)), 0., 0.);
+        m.aim(Some(row(1, 38.)), 100., 1000.);
         let start = m.frame(160., 1000.).unwrap();
         assert_eq!((start.top, start.ink, start.width), (0., 0., Some(100.)));
         let mid = m.frame(160., 1110.).unwrap();
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(mid.reveal, 1.);
         let end = m.frame(160., 1220.).unwrap();
         assert_eq!((end.top, end.ink, end.width), (38., 1., None));
-        m.aim(row(1, 20.), 160., 2000.);
+        m.aim(Some(row(1, 20.)), 160., 2000.);
         assert_eq!(m.frame(160., 2000.).unwrap().top, 20.);
     }
 }

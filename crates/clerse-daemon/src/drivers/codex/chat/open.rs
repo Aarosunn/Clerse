@@ -43,7 +43,7 @@ impl CodexSession {
             model: setup.model.clone(),
             effort: setup.effort.clone(),
             access: access(&setup.purpose),
-            config: agent_tools.as_ref().map(tools_config).unwrap_or_default(),
+            config: agent_tools.as_ref().map_or_default(tools_config),
         };
         let connection = (app.codex.get(&launch, Limits::default()).await)
             .map_err(|e| not_open(app, cli, &e))?;

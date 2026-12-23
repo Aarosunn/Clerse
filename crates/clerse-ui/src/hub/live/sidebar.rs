@@ -130,7 +130,7 @@ pub(super) fn side_key(
     })
 }
 
-pub fn on_first(st: &mut MenuState, live: &Live) {
+pub(super) fn on_first(st: &mut MenuState, live: &Live) {
     if st.ws.is_none() {
         st.ws = Ctx::new(live, st).ws().map(|w| w.p.id);
     }

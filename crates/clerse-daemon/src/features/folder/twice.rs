@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 
-pub fn has_a_key_twice(json: &[u8]) -> bool {
+pub(crate) fn has_a_key_twice(json: &[u8]) -> bool {
     let found = Cell::new(false);
     let read = Look(&found).deserialize(&mut serde_json::Deserializer::from_slice(json));
     read.is_ok() && found.get()

@@ -6,7 +6,7 @@ use serde::Deserialize;
 const KEY: &str = "agent_report";
 
 #[derive(Debug, Deserialize)]
-pub struct OwedReport {
+pub(crate) struct OwedReport {
     pub agent: AgentId,
     pub after: NodeId,
     pub told: Vec<NodeId>,
@@ -37,7 +37,7 @@ pub(super) fn told_on(db: &Connection, agents: &[AgentId], by: NodeId) -> DbResu
 }
 
 impl Store {
-    pub fn owe_report(&self, agent: AgentId) {
+    pub(crate) fn owe_report(&self, agent: AgentId) {
         let db = self.db();
         let mut late = self.late();
         if !late.agents.contains_key(&agent) {
@@ -47,14 +47,14 @@ impl Store {
                     return;
                 }
                 Err(e) => {
-                    eprintln!("clerse-daemon: could not keep the report of agent {agent}: {e}")
+                    eprintln!("clerse-daemon: could not keep the report of agent {agent}: {e}");
                 }
             }
         }
         late.reports.insert(agent);
     }
 
-    pub fn owed_reports(&self) -> DbResult<Vec<OwedReport>> {
+    pub(crate) fn owed_reports(&self) -> DbResult<Vec<OwedReport>> {
         self.save_late(&self.db());
         let rows = self.settings_named(KEY)?.into_iter();
         Ok(rows

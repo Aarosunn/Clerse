@@ -136,7 +136,7 @@ fn action_row<A: Copy + 'static>(
         let group: SharedString = el.clone().into();
         div()
             .id(ElementId::Name(el.into()))
-            .debug_selector(move || sel.clone())
+            .debug_selector(move || sel)
             .group(group.clone())
             .size(u(MSG_ACTION))
             .flex()
@@ -153,7 +153,7 @@ fn action_row<A: Copy + 'static>(
             .keeps_press()
             .on_click(move |_: &ClickEvent, w, cx| {
                 cx.stop_propagation();
-                on(a, w, cx)
+                on(a, w, cx);
             })
     };
     div()
@@ -205,7 +205,7 @@ pub fn message_edit_form_mode(
         );
         div()
             .id(ElementId::Name(sel.clone().into()))
-            .debug_selector(move || sel.clone())
+            .debug_selector(move || sel)
             .px(u(11.))
             .py(u(5.))
             .rounded(u(7.))
@@ -233,7 +233,7 @@ pub fn message_edit_form_mode(
             .when(!go, |d| d.hover(|s| s.bg(color(MSG_EDIT_BUTTON_HOVER))))
             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                 cx.stop_propagation();
-                on_end(end, w, cx)
+                on_end(end, w, cx);
             })
     };
     let reply = mode == EditMode::ReplyEdit;

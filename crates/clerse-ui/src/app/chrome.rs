@@ -35,11 +35,7 @@ pub fn notches(c: Rect, p: Popouts) -> Vec<FrameNotch> {
 }
 
 pub fn crumb_text(scene: &Scene, i: usize) -> String {
-    scene
-        .crumb
-        .get(i)
-        .map(|c| c.text.clone())
-        .unwrap_or_default()
+    scene.crumb.get(i).map_or_default(|c| c.text.clone())
 }
 
 fn click(
@@ -122,7 +118,7 @@ pub fn crumb(
     .title_opacity(s.title.1)
     .title_field(field);
     if s.live {
-        crumb = crumb.on_workspace(click(on, |t, w, cx| t.crumb_home(w, cx)));
+        crumb = crumb.on_workspace(click(on, super::workbench::Workbench::crumb_home));
         let on = on.clone();
         crumb = crumb.on_thread(move |clicks, w, cx| {
             on.update(cx, |t, cx| t.switcher_clicked(clicks, w, cx))

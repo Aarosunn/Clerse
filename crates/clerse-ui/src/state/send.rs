@@ -332,7 +332,7 @@ impl Model {
             project_id,
             parent_id: sel,
             message_id: None,
-            options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
+            options: sel.map_or_default(|_| self.turn_options.clone()),
         };
         self.go_to_new(call, String::new())
     }

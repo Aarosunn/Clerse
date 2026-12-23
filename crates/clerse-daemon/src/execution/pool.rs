@@ -107,7 +107,9 @@ impl Pool {
     }
 
     fn rest(&self) -> MutexGuard<'_, Rest> {
-        self.rest.lock().unwrap_or_else(|e| e.into_inner())
+        self.rest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) async fn take_wait(

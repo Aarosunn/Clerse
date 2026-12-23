@@ -5,11 +5,11 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-pub const MAX_OUTPUT_BYTES: usize = 4096;
-pub const MAX_PATCH_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 4096;
+pub(crate) const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Event {
+pub(crate) enum Event {
     TurnStart {
         turn_id: String,
     },
@@ -69,14 +69,14 @@ pub enum Event {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SlashCommand {
+pub(crate) struct SlashCommand {
     pub name: String,
     #[serde(default, deserialize_with = "lenient")]
     pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ToolStart {
+pub(crate) struct ToolStart {
     pub id: String,
     pub kind: ToolKind,
     pub name: String,
@@ -84,7 +84,7 @@ pub struct ToolStart {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ToolEnd {
+pub(crate) struct ToolEnd {
     pub id: String,
     pub outcome: ToolOutcome,
     pub output: String,
@@ -93,7 +93,7 @@ pub struct ToolEnd {
 }
 
 impl ToolEnd {
-    pub fn result(&self) -> (String, bool) {
+    pub(crate) fn result(&self) -> (String, bool) {
         let code = self.exit_code.filter(|code| *code != 0);
         let (says, is_error) = match self.outcome {
             ToolOutcome::Done => (None, false),
@@ -115,13 +115,13 @@ impl ToolEnd {
         (parts.join("\n"), is_error)
     }
 
-    pub fn stopped(&self) -> Option<ToolStop> {
+    pub(crate) fn stopped(&self) -> Option<ToolStop> {
         (self.outcome == ToolOutcome::Stopped).then_some(ToolStop::DuringRun)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolOutcome {
+pub(crate) enum ToolOutcome {
     Done,
     Failed,
     Declined,
@@ -131,7 +131,7 @@ pub enum ToolOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Ask {
+pub(crate) struct Ask {
     pub id: AskNumber,
     pub tool_id: Option<String>,
     pub can_allow: bool,
@@ -140,7 +140,7 @@ pub struct Ask {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum AskKind {
+pub(crate) enum AskKind {
     Command {
         input: bool,
         command: Option<String>,
@@ -174,20 +174,20 @@ pub enum AskKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnEnd {
+pub(crate) enum TurnEnd {
     Completed,
     Interrupted,
     Failed(Failure),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
+pub(crate) struct Failure {
     pub kind: FailureKind,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
+pub(crate) enum FailureKind {
     UsageLimit,
     Overloaded,
     ContextFull,
@@ -200,7 +200,7 @@ pub enum FailureKind {
 }
 
 impl FailureKind {
-    pub fn end_reason(self) -> EndReason {
+    pub(crate) fn end_reason(self) -> EndReason {
         match self {
             Self::UsageLimit => EndReason::RateLimited,
             Self::Overloaded => EndReason::Overloaded,
@@ -216,7 +216,7 @@ impl FailureKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AskedPatch {
+pub(crate) struct AskedPatch {
     pub path: String,
     pub kind: ChangeKind,
     pub hunks: Option<Vec<PatchHunk>>,
@@ -224,7 +224,7 @@ pub struct AskedPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum ChangeKind {
+pub(crate) enum ChangeKind {
     Add,
     Delete,
     Update {
@@ -238,7 +238,7 @@ pub enum ChangeKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Status {
+pub(crate) enum Status {
     Pending,
     #[serde(alias = "in_progress")]
     InProgress,
@@ -251,7 +251,7 @@ pub enum Status {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PlanStep {
+pub(crate) struct PlanStep {
     #[serde(rename = "step", default, deserialize_with = "lenient")]
     pub text: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -260,7 +260,7 @@ pub struct PlanStep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Tokens {
+pub(crate) struct Tokens {
     #[serde(rename = "totalTokens", default, deserialize_with = "lenient")]
     pub total: u64,
     #[serde(rename = "inputTokens", default, deserialize_with = "lenient")]
@@ -278,7 +278,7 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    pub fn since(self, base: Tokens) -> Tokens {
+    pub(crate) fn since(self, base: Tokens) -> Tokens {
         Tokens {
             total: self.total.saturating_sub(base.total),
             input: self.input.saturating_sub(base.input),
@@ -289,7 +289,7 @@ impl Tokens {
     }
 }
 
-pub fn usage(tokens: Tokens) -> Value {
+pub(crate) fn usage(tokens: Tokens) -> Value {
     json!({
         "input_tokens": tokens.input.saturating_sub(tokens.cached_input),
         "cache_read_input_tokens": tokens.cached_input,
@@ -299,7 +299,7 @@ pub fn usage(tokens: Tokens) -> Value {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InputQuestion {
+pub(crate) struct InputQuestion {
     pub id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub header: String,
@@ -327,7 +327,7 @@ fn unless_false<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct InputOption {
+pub(crate) struct InputOption {
     pub label: String,
     #[serde(default, deserialize_with = "lenient")]
     pub description: String,
@@ -336,7 +336,7 @@ pub struct InputOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answer {
+pub(crate) enum Answer {
     Allow,
     Deny,
     Choices(BTreeMap<String, Vec<String>>),

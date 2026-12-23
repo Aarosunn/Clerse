@@ -24,27 +24,27 @@ pub(super) struct Steps {
 }
 
 impl Steps {
-    pub fn new(stop: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(stop: Arc<AtomicBool>) -> Self {
         let left = Cell::new(MAX_FILE_CALLS);
         Self { left, stop }
     }
 
-    pub fn take(&self) -> bool {
+    pub(super) fn take(&self) -> bool {
         let is_left = !self.are_over();
         self.left.set(self.left.get().saturating_sub(1));
         is_left
     }
 
-    pub fn are_over(&self) -> bool {
+    pub(super) fn are_over(&self) -> bool {
         self.left.get() == 0 || self.is_stopped()
     }
 
-    pub fn is_stopped(&self) -> bool {
+    pub(super) fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
-    pub fn taken(&self) -> u32 {
+    pub(super) fn taken(&self) -> u32 {
         MAX_FILE_CALLS - self.left.get()
     }
 }
@@ -64,7 +64,7 @@ pub(super) struct Unsure {
 }
 
 impl Unsure {
-    pub fn no_file(at: PathBuf) -> Self {
+    pub(super) fn no_file(at: PathBuf) -> Self {
         let why = super::NO_FILE.to_owned();
         Self {
             at,
@@ -73,7 +73,7 @@ impl Unsure {
         }
     }
 
-    pub fn unread(at: &Path, e: &Error) -> Self {
+    pub(super) fn unread(at: &Path, e: &Error) -> Self {
         let why = format!("could not be read ({e})");
         Self {
             at: at.to_owned(),

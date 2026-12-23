@@ -106,7 +106,7 @@ impl RenderOnce for Frame {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (x, y, w, h) = self.canvas_rect;
         let notches = self.notches;
-        let notches2 = notches.clone();
+        let notches2 = notches;
         let grid = self.grid;
         let surface = canvas(
             |_, _, _| {},
@@ -549,12 +549,12 @@ impl RenderOnce for BottomBar {
                     .child(div().invisible().child("%"))
                     .child(
                         (div().absolute().inset_0())
-                            .group_hover(BAR_GROUP, |s| s.invisible())
+                            .group_hover(BAR_GROUP, gpui::Styled::invisible)
                             .child(percent_label(&self.percent, TEXT)),
                     )
                     .child(
                         (div().absolute().inset_0().invisible())
-                            .group_hover(BAR_GROUP, |s| s.visible())
+                            .group_hover(BAR_GROUP, gpui::Styled::visible)
                             .child(percent_label(&self.percent, TEXT_SECONDARY)),
                     ),
             ))

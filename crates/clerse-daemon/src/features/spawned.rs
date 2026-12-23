@@ -70,7 +70,9 @@ struct Made {
 
 impl Calls {
     fn now(&self) -> MutexGuard<'_, Option<Now>> {
-        self.now.lock().unwrap_or_else(|e| e.into_inner())
+        self.now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn begin(&self, reply: NodeId, setup: &Setup) {

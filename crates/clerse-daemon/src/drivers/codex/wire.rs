@@ -6,11 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-pub use crate::drivers::rpc::event::{Answer, ChangeKind, InputQuestion, PlanStep, Status, Tokens};
-pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
+pub(super) use crate::drivers::rpc::event::{
+    Answer, ChangeKind, InputQuestion, PlanStep, Status, Tokens,
+};
+pub(super) use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Incoming {
+pub(super) enum Incoming {
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
@@ -29,7 +31,7 @@ pub enum Incoming {
     Ignored,
 }
 
-pub fn parse_line(line: &[u8]) -> Incoming {
+pub(super) fn parse_line(line: &[u8]) -> Incoming {
     match message::read(line) {
         Line::Request { id, method, params } => Incoming::Request {
             id,
@@ -69,7 +71,7 @@ fn unread_end(line: &[u8]) -> Incoming {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ThreadEvent {
+pub(crate) enum ThreadEvent {
     TurnStarted {
         turn_id: String,
     },
@@ -103,7 +105,7 @@ pub enum ThreadEvent {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Delta {
+pub(crate) struct Delta {
     pub item_id: String,
     #[serde(rename = "delta")]
     pub text: String,
@@ -218,7 +220,7 @@ fn notification(method: &str, mut params: Value) -> Option<Incoming> {
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Turn {
+pub(crate) struct Turn {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -231,7 +233,7 @@ pub struct Turn {
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TurnError {
+pub(crate) struct TurnError {
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
     #[serde(default)]
@@ -241,7 +243,7 @@ pub struct TurnError {
 }
 
 impl Turn {
-    pub fn ends(&self, running: &str) -> bool {
+    pub(crate) fn ends(&self, running: &str) -> bool {
         same_turn(&self.id, running)
     }
 }
@@ -264,7 +266,7 @@ pub(super) fn goes_on(now: &mut String, id: &str) -> bool {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum Item {
+pub(crate) enum Item {
     AgentMessage {
         id: String,
         #[serde(default, deserialize_with = "lenient")]
@@ -360,7 +362,7 @@ pub enum Item {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum AgentActivity {
+pub(crate) enum AgentActivity {
     Started,
     Interacted,
     Completed,
@@ -370,7 +372,7 @@ pub enum AgentActivity {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct AsyncQuestion {
+pub(crate) struct AsyncQuestion {
     #[serde(default, deserialize_with = "lenient")]
     pub title: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -378,7 +380,7 @@ pub struct AsyncQuestion {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct CommandAction {
+pub(crate) struct CommandAction {
     #[serde(rename = "type", default, deserialize_with = "lenient")]
     pub kind: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -391,7 +393,7 @@ pub struct CommandAction {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "FileChangeFields")]
-pub struct FileChange {
+pub(crate) struct FileChange {
     pub path: String,
     pub kind: ChangeKind,
     pub diff: Shown<String>,
@@ -428,20 +430,20 @@ impl From<FileChangeFields> for FileChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct McpResult {
+pub(crate) struct McpResult {
     #[serde(default, deserialize_with = "lenient")]
     pub content: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct McpError {
+pub(crate) struct McpError {
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TokenUsage {
+pub(crate) struct TokenUsage {
     #[serde(default, deserialize_with = "lenient")]
     pub total: Tokens,
     #[serde(default, deserialize_with = "lenient")]
@@ -452,7 +454,7 @@ pub struct TokenUsage {
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RateLimits {
+pub(super) struct RateLimits {
     #[serde(default, deserialize_with = "lenient")]
     pub limit_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -465,7 +467,7 @@ pub struct RateLimits {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RateWindow {
+pub(super) struct RateWindow {
     pub used_percent: f64,
     #[serde(default, deserialize_with = "lenient")]
     pub window_duration_mins: Option<u32>,
@@ -474,7 +476,7 @@ pub struct RateWindow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ServerRequest {
+pub(crate) enum ServerRequest {
     Command(CommandAsk),
     FileChange(FileAsk),
     Permissions(PermissionsAsk),
@@ -485,7 +487,7 @@ pub enum ServerRequest {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CommandAsk {
+pub(crate) struct CommandAsk {
     pub thread_id: String,
     pub item_id: String,
     #[serde(default)]
@@ -506,13 +508,13 @@ pub struct CommandAsk {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum CommandAskKind {
+pub(crate) enum CommandAskKind {
     Command,
     WriteStdin,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct NetworkContext {
+pub(crate) struct NetworkContext {
     pub host: String,
     pub protocol: String,
     #[serde(flatten)]
@@ -521,7 +523,7 @@ pub struct NetworkContext {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileAsk {
+pub(crate) struct FileAsk {
     pub thread_id: String,
     pub item_id: String,
     #[serde(default)]
@@ -534,7 +536,7 @@ pub struct FileAsk {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PermissionsAsk {
+pub(crate) struct PermissionsAsk {
     pub thread_id: String,
     pub item_id: String,
     #[serde(default)]
@@ -549,7 +551,7 @@ pub struct PermissionsAsk {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UserInputAsk {
+pub(crate) struct UserInputAsk {
     pub thread_id: String,
     pub item_id: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -560,7 +562,7 @@ pub struct UserInputAsk {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ElicitationAsk {
+pub(crate) struct ElicitationAsk {
     pub thread_id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub server_name: String,
@@ -583,7 +585,7 @@ pub struct ElicitationAsk {
 }
 
 impl ElicitationAsk {
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let parts: Vec<_> = ([&self.message, &self.title, &self.description].into_iter())
             .filter_map(|part| match part {
                 Shown::Is(text) if !text.is_empty() => Some(text.as_str()),
@@ -642,7 +644,7 @@ impl ServerRequest {
         known.unwrap_or(Self::Unsupported { method })
     }
 
-    pub fn thread_id(&self) -> Option<&str> {
+    pub(crate) fn thread_id(&self) -> Option<&str> {
         match self {
             Self::Command(a) => Some(&a.thread_id),
             Self::FileChange(a) => Some(&a.thread_id),
@@ -654,7 +656,7 @@ impl ServerRequest {
     }
 
     /// Among them is where it would run, if that is not here (`environmentId`; recorded: `local`).
-    pub fn unknown(&self) -> Map<String, Value> {
+    pub(crate) fn unknown(&self) -> Map<String, Value> {
         let mut unknown = Map::new();
         let mut add = |place: String, rest: &Map<String, Value>| {
             let new = rest.iter().filter(|(key, value)| {
@@ -687,7 +689,7 @@ impl ServerRequest {
         unknown
     }
 
-    pub fn can_allow(&self) -> bool {
+    pub(crate) fn can_allow(&self) -> bool {
         match self {
             Self::Command(a) => {
                 let named = match &a.network_approval_context {
@@ -725,7 +727,7 @@ impl ServerRequest {
         }
     }
 
-    pub fn result(&self, answer: &Answer) -> Option<Value> {
+    pub(crate) fn result(&self, answer: &Answer) -> Option<Value> {
         let allow = match answer {
             Answer::Allow if self.can_allow() => true,
             Answer::Deny => false,
@@ -766,7 +768,7 @@ impl ServerRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
+pub(crate) enum Access {
     Auto,
     Bypass,
     Aside,
@@ -842,7 +844,7 @@ impl Access {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Granted {
+pub(super) struct Granted {
     pub access: Access,
     pub cwd: Value,
 }
@@ -921,7 +923,7 @@ fn list(value: &Value) -> Option<Vec<&Value>> {
 const REVIEWER: &str = "user";
 
 #[derive(Debug, Clone)]
-pub struct ThreadOptions {
+pub(crate) struct ThreadOptions {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -930,7 +932,7 @@ pub struct ThreadOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Open {
+pub(crate) enum Open {
     New {
         ephemeral: bool,
     },
@@ -1000,7 +1002,7 @@ impl Open {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opened {
+pub(crate) struct Opened {
     pub thread_id: String,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -1023,13 +1025,13 @@ impl Opened {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum Input {
+pub(crate) enum Input {
     Text { text: String },
     LocalImage { path: PathBuf },
 }
 
 #[derive(Debug, Clone)]
-pub struct TurnStart {
+pub(crate) struct TurnStart {
     pub thread_id: String,
     pub input: Vec<Input>,
     pub model: Option<String>,
@@ -1051,7 +1053,7 @@ impl TurnStart {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Model {
+pub(crate) struct Model {
     pub model: String,
     #[serde(default, deserialize_with = "lenient")]
     pub display_name: String,
@@ -1067,7 +1069,7 @@ pub struct Model {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Effort {
+pub(crate) struct Effort {
     #[serde(rename = "reasoningEffort")]
     pub name: String,
     #[serde(default, deserialize_with = "lenient")]

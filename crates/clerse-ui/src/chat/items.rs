@@ -62,14 +62,14 @@ pub fn tool_view(
             ui::tool_dash(size)
                 .debug_selector({
                     let sel = id.clone();
-                    move || sel.clone()
+                    move || sel
                 })
                 .id(SharedString::from(id))
                 .cursor_pointer()
                 .tooltip(ui::text_tip(MINIMISE_TIP))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
-                    on(ToolClick::Minimise, w, cx)
+                    on(ToolClick::Minimise, w, cx);
                 })
                 .into_any_element(),
         )
@@ -83,7 +83,7 @@ pub fn tool_view(
             return row.into_any_element();
         };
         let sel = id.clone();
-        row.debug_selector(move || sel.clone())
+        row.debug_selector(move || sel)
             .id(SharedString::from(id))
             .cursor_pointer()
             .hover(|s| s.bg(color(WINDOW_RAISED)))
@@ -97,7 +97,7 @@ pub fn tool_view(
             .id(SharedString::from(format!("also-{key}-{}", r.index)))
             .debug_selector({
                 let sel = format!("also-{key}-{}", r.index);
-                move || sel.clone()
+                move || sel
             });
         let Some(on) = on.clone() else {
             return Some(line.into_any_element());
@@ -107,7 +107,7 @@ pub fn tool_view(
             line.keeps_press()
                 .on_click(move |_, w, cx| {
                     cx.stop_propagation();
-                    on(ToolClick::Window(win), w, cx)
+                    on(ToolClick::Window(win), w, cx);
                 })
                 .into_any_element(),
         )
@@ -162,7 +162,7 @@ pub fn tool_view(
                     .id(SharedString::from(format!("tools-warn-{key}")))
                     .debug_selector({
                         let sel = format!("tools-warn-{key}");
-                        move || sel.clone()
+                        move || sel
                     })
                     .tooltip(ui::text_tip(tip.clone()))
                     .into_any_element()
@@ -387,7 +387,7 @@ pub fn wrenches(
             let label = tool_label(t);
             let w = ui::tool_wrench(k)
                 .id(SharedString::from(sel.clone()))
-                .debug_selector(move || sel.clone());
+                .debug_selector(move || sel);
             match (on.clone(), click) {
                 (Some(on), Some(click)) => w
                     .cursor_pointer()
@@ -411,7 +411,7 @@ pub fn tools_tail(
     let sel = format!("tools-unfold-{key}");
     let unfold = ui::tool_unfold(k)
         .id(SharedString::from(sel.clone()))
-        .debug_selector(move || sel.clone())
+        .debug_selector(move || sel)
         .tooltip(ui::text_tip(UNFOLD_TIP));
     let unfold = match on {
         Some(on) => unfold
@@ -466,7 +466,7 @@ pub fn perm_preview(
             let (sel, on_more) = (format!("ask-more-{key}-{i}"), on_more.clone());
             let id = SharedString::from(sel.clone());
             ui::diff_more(id, f.rows.len() - shown, move |_, w, cx| on_more(w, cx))
-                .debug_selector(move || sel.clone())
+                .debug_selector(move || sel)
                 .into_any_element()
         });
         let diff = (shown > 0 || more.is_some()).then(|| {
@@ -756,7 +756,7 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
     }
     let label = label.opacity(0.);
     if crate::chat::live::unix_ms() - t.ended_ms < motion::TURN_LINGER.ms as i64 {
-        motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
+        motion::linger(label, ("turn-time", t.node as usize), gpui::Styled::opacity)
     } else {
         label.into_any_element()
     }

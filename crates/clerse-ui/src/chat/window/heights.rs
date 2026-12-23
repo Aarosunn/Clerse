@@ -18,7 +18,7 @@ pub(super) struct Basis {
 }
 
 impl Basis {
-    pub fn wraps_as(self, other: Basis) -> bool {
+    pub(super) fn wraps_as(self, other: Basis) -> bool {
         Basis { scale: 1., ..self } == Basis { scale: 1., ..other }
     }
 }
@@ -82,7 +82,7 @@ pub(super) struct Heights {
 }
 
 impl Heights {
-    pub fn update(
+    pub(super) fn update(
         &mut self,
         basis: Basis,
         keys: &[RowId],
@@ -136,7 +136,7 @@ impl Heights {
         self.pushed = 0.;
     }
 
-    pub fn rest(&mut self, now: impl Fn(usize) -> bool) {
+    pub(super) fn rest(&mut self, now: impl Fn(usize) -> bool) {
         for (i, row) in self.rows.iter_mut().enumerate() {
             if let Height::Scaled(h) = *row
                 && now(i)
@@ -147,11 +147,11 @@ impl Heights {
         }
     }
 
-    pub fn in_parts(&mut self, i: usize) {
+    pub(super) fn in_parts(&mut self, i: usize) {
         self.in_parts = Some(i);
     }
 
-    pub fn grow(&mut self, basis: Basis, key: RowId, by: f32) {
+    pub(super) fn grow(&mut self, basis: Basis, key: RowId, by: f32) {
         if self.basis != Some(basis) {
             return;
         }
@@ -165,11 +165,11 @@ impl Heights {
         }
     }
 
-    pub fn px_of(&self, key: RowId) -> Option<f32> {
+    pub(super) fn px_of(&self, key: RowId) -> Option<f32> {
         Some(self.px_at(self.place(key)?))
     }
 
-    pub fn px_at(&self, i: usize) -> f32 {
+    pub(super) fn px_at(&self, i: usize) -> f32 {
         self.rows.get(i).map_or(0., |r| r.px())
     }
 
@@ -177,7 +177,7 @@ impl Heights {
         self.keys.iter().rposition(|k| *k == key)
     }
 
-    pub fn laid(&mut self, basis: Basis, key: RowId, h: f32, in_list: bool) {
+    pub(super) fn laid(&mut self, basis: Basis, key: RowId, h: f32, in_list: bool) {
         if self.basis != Some(basis) {
             return;
         }
@@ -194,11 +194,11 @@ impl Heights {
         }
     }
 
-    pub fn take_pushed(&mut self) -> f64 {
+    pub(super) fn take_pushed(&mut self) -> f64 {
         std::mem::take(&mut self.pushed)
     }
 
-    pub fn shift(&self, f: Frame, offset: f32) -> f64 {
+    pub(super) fn shift(&self, f: Frame, offset: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
         }
@@ -220,7 +220,7 @@ impl Heights {
         f64::from(f.pad_top) + rows + gaps + f64::from(f.pad_bottom)
     }
 
-    pub fn offset(&self, f: Frame, goal: Goal) -> f32 {
+    pub(super) fn offset(&self, f: Frame, goal: Goal) -> f32 {
         let end = (f64::from(f.view) - self.content(f)).min(0.) as f32;
         let above = |i| {
             let rows = self.rows.iter().take(i);
@@ -246,7 +246,7 @@ impl Heights {
         }
     }
 
-    pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
+    pub(super) fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
         let mut top = f64::from(f.pad_top + offset);
         (self.rows.iter())
             .map(|r| {
@@ -257,7 +257,7 @@ impl Heights {
             .collect()
     }
 
-    pub fn plan(
+    pub(super) fn plan(
         &mut self,
         f: Frame,
         offset: f32,

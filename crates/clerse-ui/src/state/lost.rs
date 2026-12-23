@@ -271,7 +271,7 @@ impl Model {
                 };
                 match field {
                     CanvasField::Collection => {
-                        p.collection_id = value.as_i64().unwrap_or(p.collection_id)
+                        p.collection_id = value.as_i64().unwrap_or(p.collection_id);
                     }
                     CanvasField::State => p.state = parse(value.clone()).unwrap_or(p.state),
                 }

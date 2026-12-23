@@ -154,7 +154,7 @@ fn a_shell_window_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
 fn the_box_takes_the_colour_after_the_plus_of_a_views_window(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
     wb.update_in(cx, |t, w, cx| {
-        t.views_hit((1, 1), clerse_theme::components::ViewsWinHit::Add, w, cx)
+        t.views_hit((1, 1), clerse_theme::components::ViewsWinHit::Add, w, cx);
     });
     settle(&wb, cx);
     assert!(!chat_has_colour(&wb, cx));

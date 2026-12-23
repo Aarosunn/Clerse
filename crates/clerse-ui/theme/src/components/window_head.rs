@@ -67,7 +67,7 @@ impl Acts {
         Some(move |e: &ClickEvent, w: &mut Window, cx: &mut App| {
             let act = of(&does.borrow()).clone();
             if let Some(act) = act {
-                act(e, w, cx)
+                act(e, w, cx);
             }
         })
     }
@@ -81,7 +81,7 @@ impl Acts {
         Some(move |e: &MouseDownEvent, w: &mut Window, cx: &mut App| {
             let act = of(&does.borrow()).clone();
             if let Some(act) = act {
-                act(e, w, cx)
+                act(e, w, cx);
             }
         })
     }
@@ -91,7 +91,7 @@ impl Acts {
         Rc::new(move |w, cx| {
             let act = of(&does.borrow());
             if let Some(act) = act {
-                act(w, cx)
+                act(w, cx);
             }
         })
     }
@@ -152,7 +152,7 @@ impl Head {
         let head_down = self.acts.down(|a| &a.head_down).filter(|_| named);
         let drags = head_down.is_some();
         let tab = (div().min_w_0().child(self.folder(field)))
-            .when(self.full || self.card, |d| d.flex_1());
+            .when(self.full || self.card, gpui::Styled::flex_1);
         let tab = match self.acts.down(|a| &a.tab_down).filter(|_| drags) {
             Some(down) => tab
                 .debug_selector(sel("win-tab"))
@@ -235,7 +235,7 @@ impl Head {
                 .into_any_element(),
             _ => {
                 let sel = format!("tab-title-{}", self.title);
-                label.debug_selector(move || sel.clone()).into_any_element()
+                label.debug_selector(move || sel).into_any_element()
             }
         };
         let age = (!card && self.pill.is_none())
@@ -277,7 +277,7 @@ impl Head {
                 big,
                 self.lead,
                 (self.title.as_ref(), title),
-                meta.map(|m| m.as_ref()),
+                meta.map(std::convert::AsRef::as_ref),
                 self.pill,
                 self.clay,
             ))
@@ -302,7 +302,7 @@ impl Head {
                         div()
                             .id("win-from")
                             .opacity(self.label_opacity)
-                            .debug_selector(move || sel.clone())
+                            .debug_selector(move || sel)
                             .flex_none()
                             .h(u(18.))
                             .px(u(6.))
@@ -329,7 +329,7 @@ impl Head {
                             .font_weight(WEIGHT_SEMIBOLD)
                             .id("win-cut")
                             .opacity(self.label_opacity)
-                            .debug_selector(move || sel.clone())
+                            .debug_selector(move || sel)
                             .min_w_0()
                             .h(u(18.))
                             .line_height(u(18.))
@@ -432,7 +432,7 @@ impl Buttons {
         let close = (self.close.zip(self.acts.click(|a| &a.close))).map(|(i, h)| {
             let sel = format!("win-close-{id}");
             button("win-close", i, look.ink, false)
-                .debug_selector(move || sel.clone())
+                .debug_selector(move || sel)
                 .cursor_pointer()
                 .tooltip(text_tip(self.close_says))
                 .on_click(h)

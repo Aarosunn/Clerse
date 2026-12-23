@@ -8,7 +8,7 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-pub fn load(name: &str) -> Option<MenuScene> {
+pub(super) fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-list") {
         return list(name);
     }
@@ -527,7 +527,7 @@ fn data() -> Live {
             name: (*coll).into(),
             position: i as u32,
         });
-        for (name, chats) in canvases.iter() {
+        for (name, chats) in *canvases {
             add(&mut l, name, *chats, c, ItemState::Active);
         }
     }

@@ -5,4 +5,4 @@ pub(crate) fn max_toggle(l: &mut crate::chat::live::Live, view: clerse_protocol:
     l.dirty = true;
 }
 
-pub const SAY_MAX: &str = "View fills the Views window; double-click its header to restore";
+pub(crate) const SAY_MAX: &str = "View fills the Views window; double-click its header to restore";

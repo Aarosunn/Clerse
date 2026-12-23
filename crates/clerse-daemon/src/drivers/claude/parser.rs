@@ -640,7 +640,7 @@ fn assistant_line(v: &Value) -> Vec<CliEvent> {
         match block["type"].as_str() {
             Some("text") => out.extend(s(&block["text"]).map(CliEvent::AssistantText)),
             Some("thinking") => {
-                out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking))
+                out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking));
             }
             Some("tool_use") => {
                 let name = s(&block["name"]).unwrap_or_default();
@@ -650,7 +650,7 @@ fn assistant_line(v: &Value) -> Vec<CliEvent> {
                     kind,
                     name,
                     input,
-                })
+                });
             }
             _ => {}
         }

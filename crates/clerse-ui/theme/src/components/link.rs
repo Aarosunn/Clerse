@@ -182,7 +182,7 @@ impl RenderOnce for LinkCard {
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 cx.stop_propagation();
                 if e.click_count == 1 {
-                    press(w, cx)
+                    press(w, cx);
                 }
             })
             .on_scroll_wheel(move |_, w, cx| wheel(w, cx));

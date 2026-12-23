@@ -107,7 +107,7 @@ fn dash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         let win = t.scene.windows.iter().find(|w| w.side.head.is_some());
         let id = win.expect("open").id;
-        t.side_event(id, SideHit::Dash, cx)
+        t.side_event(id, SideHit::Dash, cx);
     });
 }
 
@@ -234,7 +234,7 @@ fn a_hidden_tab_keeps_its_scroll(cx: &mut TestAppContext) {
             w.follow_tail = false;
             w.scroll.set_offset(point(px(0.), px(-200.)));
             cx.notify();
-        })
+        });
     });
     settle(&wb, cx);
     let was = at(cx);
@@ -365,7 +365,7 @@ fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
                 t.cancel_perm_reply(w, cx);
                 t.start_perm_reply(on, w, cx);
                 assert_eq!(t.perm_reply.as_ref().map(|r| r.win), Some(want), "{on:?}");
-            })
+            });
         });
     }
 }
@@ -523,8 +523,13 @@ fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
     cx.update(|w, cx| {
         wb.update(cx, |t, cx| {
             t.edit_reply(win, 1, w, cx);
-            assert_eq!(t.msg_edit.as_ref().map(|e| e.node()), Some(51));
-        })
+            assert_eq!(
+                t.msg_edit
+                    .as_ref()
+                    .map(super::super::attempts::MsgEdit::node),
+                Some(51)
+            );
+        });
     });
 }
 
@@ -604,7 +609,7 @@ fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
             let tab = of(side_win(SideKind::Agents, 10));
             let row = &t.live_ref().unwrap().sides[&CHAT][0];
             let mark = tab.side.head.as_ref().unwrap().tabs[0].mark;
-            (chip.text.to_string(), mark, row.mark, row.now.clone())
+            (chip.text, mark, row.mark, row.now.clone())
         })
     };
     let running = SideMark::Running;
@@ -756,7 +761,7 @@ fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppConte
     cx.simulate_keystrokes("ctrl-c");
     assert_eq!(sent(&wb, cx), stop);
     wb.update_in(cx, |t, w, cx| {
-        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx);
     });
     assert_eq!(sent(&wb, cx), stop);
     click_on(cx, "composer-stop");
@@ -784,7 +789,7 @@ fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
             node_id: 1,
             mode,
             bypass_cli: None,
-        })
+        });
     };
     let lines = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -824,7 +829,7 @@ fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
                 ended_at: Some(20),
                 ..runs[1].clone()
             },
-        })
+        });
     });
     assert_eq!(lines(cx), [(says("Count the lines"), Some((2, 1)))]);
     change(cx, &|m| {

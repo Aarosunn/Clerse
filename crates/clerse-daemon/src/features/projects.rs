@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub fn update_project(
+pub(crate) fn update_project(
     app: &Arc<App>,
     id: ProjectId,
     collection_id: Option<CollectionId>,
@@ -30,7 +30,7 @@ pub fn update_project(
 
 const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
-pub fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
+pub(crate) fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
     let named = PathBuf::from(path);
     let looked = app.looking.run(Path::new(path), FOLDER_WAIT, move |_| {
         let real = std::fs::canonicalize(named)?;
@@ -52,7 +52,7 @@ pub fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
     Ok((real, name))
 }
 
-pub fn add_project(
+pub(crate) fn add_project(
     app: &Arc<App>,
     path: &str,
     name: &str,
@@ -82,14 +82,14 @@ pub fn add_project(
     Ok(known)
 }
 
-pub fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {
+pub(crate) fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {
     if project.state == ItemState::Archived {
         restore(app, project.id)?;
     }
     Ok(())
 }
 
-pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
+pub(crate) fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
     let _order = app.workspace_changes();
     let (p, changed) = app
         .store
@@ -102,7 +102,10 @@ pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
     Ok(p)
 }
 
-pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<Project>, RpcError> {
+pub(crate) fn update_projects(
+    app: &Arc<App>,
+    patches: &[ProjectPatch],
+) -> Result<Vec<Project>, RpcError> {
     if patches.iter().any(|p| p.state == Some(ItemState::Unknown)) {
         return Err(bad_request(super::chat::UNKNOWN_STATE));
     }

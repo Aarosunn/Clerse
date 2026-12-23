@@ -106,7 +106,7 @@ fn only_a_finished_reply_nobody_waits_for_and_nothing_follows_leaves_a_question(
     let follow = |m: &mut Model| {
         m.apply(Event::NodeCreated {
             node: node(3, Some(2), Role::User),
-        })
+        });
     };
     assert!(!open(&|m| {
         follow(m);

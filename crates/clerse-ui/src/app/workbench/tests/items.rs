@@ -255,7 +255,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     );
     click_on(cx, group);
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.tools_open())
+        assert!(!t.live_ref().unwrap().model.tools_open());
     });
     click_on(cx, group);
     wb.read_with(cx, |t, _| assert!(t.tools.panel.is_some()));
@@ -463,7 +463,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     long_reply_read_from_top(&wb, cx);
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).unwrap();
     wb.update(cx, |t, cx| {
-        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
     });
     cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
@@ -475,7 +475,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     click_on(cx, "plan-pill");
     assert!(!open(&wb, cx));
     wb.update(cx, |t, cx| {
-        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
     });
     cx.run_until_parked();
     assert!(open(&wb, cx) && has(&wb, cx, true));
@@ -599,7 +599,7 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
     });
     assert_eq!(text, "First.\n\nDone.");
     wb.update_in(cx, |t, w, cx| {
-        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx);
     });
     cx.run_until_parked();
     assert_eq!(of_reply(cx), pieces, "cancelled: in pieces again");

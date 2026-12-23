@@ -428,7 +428,7 @@ impl RenderOnce for CostPlot {
         .h(u(COST_COLS_H));
 
         let move_usd = usd.clone();
-        let move_bounds = cols_bounds.clone();
+        let move_bounds = cols_bounds;
         let move_tx = self.tx.clone();
         let on_move = move |e: &MouseMoveEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             let b = move_bounds.get();

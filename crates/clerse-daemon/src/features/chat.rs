@@ -17,7 +17,7 @@ pub(super) const MAX_DESCRIPTION: usize = 200;
 const MAX_COLLECTION: usize = 60;
 const MAX_DISPLAY_TEXT: usize = 1_000_000;
 
-pub struct ChatPatch {
+pub(crate) struct ChatPatch {
     pub title: Option<String>,
     pub tab_named: Option<bool>,
     pub description: Option<String>,
@@ -33,7 +33,7 @@ pub(super) fn not_found(what: &str, id: i64) -> RpcError {
 
 pub(crate) const UNKNOWN_STATE: &str = "state is \"active\" or \"archived\"";
 
-pub fn update_chat(
+pub(crate) fn update_chat(
     app: &Arc<App>,
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
@@ -113,7 +113,7 @@ pub fn update_chat(
     Ok(node)
 }
 
-pub fn update_reply(
+pub(crate) fn update_reply(
     app: &Arc<App>,
     node_id: NodeId,
     hidden: Option<bool>,
@@ -159,7 +159,7 @@ pub fn update_reply(
     Ok(node)
 }
 
-pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
+pub(crate) fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
     let _order = app.clear_changes();
     crate::execution::start::not_hidden(app, node_id)?;
     let head = crate::features::mode::window_head(&app.store, node_id)?;
@@ -184,7 +184,7 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
-pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
@@ -234,7 +234,7 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
     Ok(under)
 }
 
-pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
@@ -261,7 +261,7 @@ pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, Rpc
     Ok(back)
 }
 
-pub fn create_branch(
+pub(crate) fn create_branch(
     app: &App,
     project_id: ProjectId,
     parent_id: Option<NodeId>,

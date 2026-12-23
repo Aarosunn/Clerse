@@ -17,7 +17,7 @@ mod launch;
 mod own;
 mod plan;
 mod store;
-pub use checks::check_model;
+pub(crate) use checks::check_model;
 use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
@@ -54,7 +54,7 @@ fn max_turns(app: &App) -> Result<usize, RpcError> {
     Ok(set.unwrap_or(DEFAULT_TURNS).clamp(1, MAX_TURNS) as usize)
 }
 
-pub fn start_turn(
+pub(crate) fn start_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: String,
@@ -125,7 +125,7 @@ pub(crate) fn start_shell_turn(
     begin_turn(app, asked)
 }
 
-pub fn resend_turn(
+pub(crate) fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
@@ -151,7 +151,7 @@ pub fn resend_turn(
     begin_turn(app, asked)
 }
 
-pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+pub(crate) async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;

@@ -12,13 +12,13 @@ const CONTEXT_SAMPLE: &str = concat!(
     "/../../dev/fixtures/claude/context_usage.json"
 );
 
-pub const LIMIT: Duration = Duration::from_secs(8);
+pub(crate) const LIMIT: Duration = Duration::from_secs(8);
 
-pub async fn env() -> Env {
+pub(crate) async fn env() -> Env {
     env_with("").await
 }
 
-pub async fn env_with(more: &str) -> Env {
+pub(crate) async fn env_with(more: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name).display().to_string();
     let fixture = at("fixture.ndjson");
@@ -38,7 +38,7 @@ fn says(env: &Env, name: &str, text: &str) {
     std::fs::rename(new, env.dir.path().join(name)).unwrap();
 }
 
-pub fn says_usage(env: &Env, answer: Value) {
+pub(crate) fn says_usage(env: &Env, answer: Value) {
     says(env, "usage.json", &answer.to_string());
 }
 
@@ -52,19 +52,19 @@ async fn pause(env: &Env, since: Instant, what: &str) {
     tokio::time::sleep(Duration::from_millis(5)).await;
 }
 
-pub fn percent(used: u32) -> Value {
+pub(crate) fn percent(used: u32) -> Value {
     json!({"rate_limits_available": true, "rate_limits": {
         "five_hour": {"utilization": used, "resets_at": "2027-01-15T08:00:00Z"},
         "seven_day_opus": null}})
 }
 
-pub fn times_asked(env: &Env, subtype: &str) -> usize {
+pub(crate) fn times_asked(env: &Env, subtype: &str) -> usize {
     env.log()
         .matches(&format!(r#""subtype":"{subtype}""#))
         .count()
 }
 
-pub async fn updated(c: &mut Client) -> AccountUsage {
+pub(crate) async fn updated(c: &mut Client) -> AccountUsage {
     let ev = c.wait_event(|e| matches!(e, Event::UsageUpdated { .. }));
     let Event::UsageUpdated { usage } = ev.await else {
         unreachable!()

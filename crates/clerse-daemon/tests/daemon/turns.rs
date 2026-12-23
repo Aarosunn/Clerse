@@ -1001,7 +1001,7 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     assert_eq!(c.start(last, "12").await.unwrap_err().0, "busy");
 }
 
-pub async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+pub(crate) async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
     let a1 = started["assistant_node"]["id"].as_i64().unwrap();
@@ -1017,7 +1017,7 @@ async fn deny_next(c: &mut Client, aid: i64) {
     deny(c, &ask, aid).await;
 }
 
-pub async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
+pub(crate) async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
     let mut ids = [const { String::new() }; N];
     while ids.iter().any(String::is_empty) {
         let r = c.control_request().await;

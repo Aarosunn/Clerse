@@ -14,7 +14,7 @@ use crate::canvas::scene::FolderCard;
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct FolderAsk {
+pub(super) struct FolderAsk {
     kept: Vec<Call>,
     reading: bool,
     card: Option<Arc<FolderCard>>,
