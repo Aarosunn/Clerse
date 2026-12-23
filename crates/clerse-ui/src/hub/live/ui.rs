@@ -49,6 +49,11 @@ impl KeyBtn {
         }
     }
 
+    /// It answers a request, and the next one takes its place.
+    pub fn answers(self) -> bool {
+        matches!(self, Self::Allow | Self::Always | Self::Deny)
+    }
+
     /// The key it presses.
     pub fn key(self) -> &'static str {
         match self {
@@ -271,15 +276,19 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         Click::Row(i) => row(st, live, i),
         Click::Key(b) => {
             // Waiting's buttons are drawn only there: elsewhere their key could mean something
-            // else, so the click does nothing. Under the keys sheet only `?` works (modal). A
-            // button pressed while the reply box is open acts on its own (it closes the box).
+            // else, so the click does nothing. Under the keys sheet only `?` works (modal).
             let waiting_btn = b != KeyBtn::Enter;
             if waiting_btn && st.layer != Layer::Waiting {
                 return None;
             }
-            if matches!(st.editing, Editing::Why | Editing::Spill) {
-                st.editing = Editing::None;
-                st.text.clear();
+            match st.editing {
+                Editing::Why => {
+                    if beside_reply(st, live, b) {
+                        return None;
+                    }
+                }
+                Editing::Spill => st.editing = Editing::None,
+                _ => {}
             }
             key(st, live, b.key())
         }

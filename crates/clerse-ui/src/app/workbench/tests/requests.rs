@@ -782,3 +782,50 @@ fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) 
         assert_eq!(box_text(&wb, cx), "");
     }
 }
+
+/// A request comes while a path is typed: the field keeps its text and the keys. The card has them
+/// when it closes, after the pause.
+#[gpui::test]
+fn a_request_leaves_the_path_field_alone(cx: &mut TestAppContext) {
+    for already in [false, true] {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("ctrl-n");
+        draw(cx);
+        cx.simulate_input("/srv/");
+        if already {
+            // The workspace is opened again with the request there.
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    l.model.permissions.push(permission("r1", 1));
+                    l.model.open_project(1);
+                })
+            });
+        } else {
+            incoming(&wb, cx, request("r1", 1));
+        }
+        draw(cx);
+        cx.simulate_input("y");
+        let path = wb.read_with(cx, |t, cx| t.path_input.read(cx).content.to_string());
+        assert_eq!(path, "/w/srv/y");
+        sent(&wb, cx);
+        cx.simulate_keystrokes("enter");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ProjectAdd { path, .. }] if path == "/w/srv/y"),
+            "{calls:?}"
+        );
+        cx.simulate_keystrokes("y");
+        assert!(
+            responses(&sent(&wb, cx)).is_empty(),
+            "the card was just seen"
+        );
+        let pause = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+        cx.executor().advance_clock(pause);
+        cx.simulate_keystrokes("y");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Allow)]
+        );
+    }
+}

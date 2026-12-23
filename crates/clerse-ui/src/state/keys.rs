@@ -285,7 +285,8 @@ impl Model {
             }
             Action::AddByPath => {
                 self.leave_menu(self.view_before_menu);
-                self.key("ctrl-n")
+                self.open_path_field();
+                vec![]
             }
             Action::PickFolder => {
                 self.pick_folder = true;
@@ -433,6 +434,13 @@ impl Model {
         }
     }
 
+    /// The field "Add a workspace", with the start folder. It has the keys, also before a card that
+    /// waits.
+    fn open_path_field(&mut self) {
+        self.path_input.set(&self.cwd.clone());
+        self.set_mode(Mode::AddProject);
+    }
+
     pub(super) fn leave_menu(&mut self, to: View) {
         // Nothing open on a sheet keeps the keys once the Hub is gone.
         self.menu.drop_open_choice();
@@ -472,10 +480,7 @@ impl Model {
                     self.set_mode(Mode::Insert);
                 }
             }
-            "ctrl-n" => {
-                self.path_input.set(&self.cwd.clone());
-                self.set_mode(Mode::AddProject);
-            }
+            "ctrl-n" => self.open_path_field(),
             // Cycle the chats; workspaces switch in the Hub.
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),

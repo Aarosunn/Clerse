@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use super::*;
 use crate::derive::{is_old, relative_time};
 use crate::state::sentence;
-use clerse_protocol::{Driver, FolderChoice, UsageWindow};
+use clerse_protocol::{AllowRule, Driver, FolderChoice, UsageWindow};
 use std::path::Path;
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
@@ -91,6 +91,19 @@ pub(super) fn remove_rule(st: &mut MenuState, live: &Live, i: usize) -> Option<A
         undo: vec![Call::AllowRuleRestore { rule_id: rule.id }],
         redo: vec![Call::AllowRuleDelete { rule_id: rule.id }],
     })
+}
+
+/// The daemon's list of rules is `new` now, no more `old`: the cursor stays on its rule, and a first
+/// `d` counts no more. A rule that is gone leaves it on the row that takes its place.
+pub fn rules_changed(st: &mut MenuState, old: &[AllowRule], new: &[AllowRule]) {
+    if !on_permissions(st) || old == new {
+        return;
+    }
+    st.armed = None;
+    let on = (st.row.checked_sub(FIRST_RULE)).and_then(|i| old.get(i));
+    if let Some(i) = on.and_then(|on| new.iter().position(|r| r.id == on.id)) {
+        st.row = FIRST_RULE + i;
+    }
 }
 
 /// The answers that can be turned round here: Claude's. The one there is about Antigravity, a yes, could

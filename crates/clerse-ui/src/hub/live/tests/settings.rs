@@ -1451,3 +1451,23 @@ fn the_form_says_when_its_folder_is_not_there() {
     assert!(is_new(&mut st));
     assert!(key(&mut st, &l, "enter").is_some(), "sent all the same");
 }
+
+/// The cursor stays on its rule when the list changes, and half a `d d` counts no more.
+#[test]
+fn d_d_removes_the_rule_that_was_looked_at() {
+    let mut l = with_rules();
+    let mut st = on_page();
+    keys(&mut st, &l, &["j", "j", "j", "d"]);
+    let old = l.allow_rules.clone();
+    let new = AllowRule {
+        id: 9,
+        ..old[0].clone()
+    };
+    l.allow_rules.insert(0, new);
+    rules_changed(&mut st, &old, &l.allow_rules);
+    assert_eq!(key(&mut st, &l, "d"), None, "the first one again");
+    let Some(Action::Do { redo, .. }) = key(&mut st, &l, "d") else {
+        panic!("nothing is removed")
+    };
+    assert_eq!(redo, [Call::AllowRuleDelete { rule_id: 6 }]);
+}

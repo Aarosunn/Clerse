@@ -746,3 +746,52 @@ fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
     let keys: String = o.buttons.iter().map(|b| b.key.as_str()).collect();
     assert_eq!(keys, "ynN↵");
 }
+
+/// The buttons beside an open reply box lose none of what is typed in it.
+#[test]
+fn a_button_beside_the_reply_box_keeps_the_words() {
+    let l = asks();
+    let open = || {
+        let mut st = opened(&l);
+        keys(&mut st, &l, &["N", "b", "u", "s", "y"]);
+        st
+    };
+    // "deny": they are the reason.
+    let mut st = open();
+    assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Deny)), None);
+    let denied = [respond("a", Decision::Deny, Some("busy"))];
+    assert_eq!(
+        (st.editing, sent(&mut st, &l)),
+        (Editing::None, denied.into())
+    );
+    // "deny and say why" once more: still open.
+    let mut st = open();
+    click(&mut st, &l, Click::Key(KeyBtn::Why));
+    assert_eq!((st.editing, st.text.as_str()), (Editing::Why, "busy"));
+    // Any other: for the chat's box.
+    for b in [KeyBtn::Enter, KeyBtn::Allow] {
+        let mut st = open();
+        click(&mut st, &l, Click::Key(b));
+        assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("busy"));
+    }
+}
+
+/// Pasted after the request left: with what was typed, for the chat's box.
+#[test]
+fn a_paste_after_the_request_left_goes_with_the_words() {
+    let mut l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "o", "n"]);
+    let gone = l.pending.iter().position(|r| r.request_id == "a").unwrap();
+    let gone = l.pending.remove(gone);
+    request_left(&mut st, &gone, None);
+    assert!(paste_text(&mut st, " ice\nnow"));
+    assert_eq!(st.toast_text(), Some("In the chat\u{2019}s box: onice now"));
+    assert_eq!(st.take_spill(true), None, "still typing");
+    assert_eq!(st.text, "");
+    key(&mut st, &l, "enter");
+    assert_eq!(
+        st.take_spill(true).map(|s| s.1).as_deref(),
+        Some("onice now")
+    );
+}

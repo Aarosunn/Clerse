@@ -1777,3 +1777,29 @@ fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut Test
     assert!(command.bottom() < form.bottom(), "{command:?} in {form:?}");
     assert!(form.bottom() <= body.bottom(), "{form:?} in {body:?}");
 }
+
+/// A double click on "allow once" answers one request, not the one that takes its place too.
+#[gpui::test]
+fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let at = center(cx, "wait-btn-y");
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+    let held = wb.read_with(cx, |w, _| w.live_ref().unwrap().model.menu.held.len());
+    assert_eq!(held, 1);
+}
