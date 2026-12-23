@@ -322,44 +322,48 @@ pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
 }
 
 pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
-    let Ok(Some(head)) = app.store.get_node(window_head) else {
-        return;
-    };
-    if !head.is_chat() || head.content.title_by == Some(Author::Owner) {
-        return;
+    if let Err(e) = title_from_first_message(app, window_head) {
+        eprintln!("clerse-daemon: chat {window_head} got no title from its first message: {}", e.message);
     }
-    let Ok(epoch) = app.store.window_epoch(window_head) else {
-        return;
+}
+
+fn title_from_first_message(app: &App, window_head: NodeId) -> Result<(), RpcError> {
+    let head = app.store.get_node(window_head).map_err(internal)?;
+    let Some(head) = head.filter(|h| h.is_chat() && h.content.title_by != Some(Author::Owner)) else {
+        return Ok(());
     };
-    let Ok(line) = app.store.window_line_ids(window_head) else {
-        return;
-    };
-    let mut nodes = (line.into_iter()).filter_map(|id| app.store.get_node(id).ok().flatten());
-    let Some(first_user) = nodes.find(|n| {
-        n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch
-    }) else {
-        return;
-    };
-    let Some(nt) = nice_title(&first_user.content.text) else {
-        return;
+    let epoch = app.store.window_epoch(head.id).map_err(internal)?;
+    let mut first_user = None;
+    for id in app.store.window_line_ids(head.id).map_err(internal)? {
+        let Some(n) = app.store.get_node(id).map_err(internal)? else {
+            continue;
+        };
+        if n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch {
+            first_user = Some(n);
+            break;
+        }
+    }
+    let Some(nt) = first_user.and_then(|n| nice_title(&n.content.text)) else {
+        return Ok(());
     };
     let mut changed = false;
-    let Ok(Some(Ok(updated))) = app.store.patch_visible_node(window_head, |node| {
-        if node.content.title_by == Some(Author::Owner) {
-            return Ok::<(), RpcError>(());
-        }
-        if node.content.title.as_deref() != Some(nt.as_str()) {
+    let patched = app.store.patch_visible_node(head.id, |node| {
+        if node.content.title_by != Some(Author::Owner)
+            && node.content.title.as_deref() != Some(nt.as_str())
+        {
             node.content.title = Some(nt.clone());
             node.content.title_by = Some(Author::Agent);
             changed = true;
         }
         Ok::<(), RpcError>(())
-    }) else {
-        return;
+    });
+    let Some(updated) = patched.map_err(internal)?.transpose()? else {
+        return Ok(());
     };
     if changed {
         app.emit(updated.project_id, Event::NodeUpdated { node: updated });
     }
+    Ok(())
 }
 
 #[cfg(test)]

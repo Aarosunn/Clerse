@@ -179,3 +179,27 @@ fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
         Some("Claude summary")
     );
 }
+
+#[test]
+fn a_chat_is_titled_from_its_first_message_or_says_why_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let proj = store.add_project("/tmp/describe-title", "demo").unwrap();
+    let app = App::for_test(store);
+    let text = "fix the login bug. Then the rest".to_owned();
+    let content = NodeContent {
+        text,
+        ..Default::default()
+    };
+    let root = (app.store)
+        .insert_node(proj.id, None, Role::User, NodeStatus::Done, content)
+        .unwrap();
+
+    title_from_first_message(&app, root.id).unwrap();
+    let titled = app.store.get_node(root.id).unwrap().unwrap();
+    assert_eq!(titled.content.title.as_deref(), Some("Fix the login bug"));
+    assert_eq!(titled.content.title_by, Some(Author::Agent));
+
+    app.store.hide_table("nodes", true);
+    assert!(title_from_first_message(&app, root.id).is_err());
+}

@@ -531,21 +531,25 @@ fn what_it_wrote(output: &str) -> String {
 }
 
 pub(crate) fn turn_over(app: &Arc<App>) {
-    match app.store.shells_to_tell() {
-        Ok(waiting) if waiting.is_empty() => {}
-        Ok(_) => {
-            let again = app.clone();
-            app.spawn(async move {
-                tokio::time::sleep(USER_FIRST).await;
-                for id in again.store.shells_to_tell().unwrap_or_default() {
-                    if let Err(e) = tell_now(&again, id) {
-                        eprintln!("clerse-daemon: shell {id} could not be told: {}", e.message);
-                    }
-                }
-            });
-        }
-        Err(e) => eprintln!("clerse-daemon: could not read the shells to tell: {e}"),
+    if to_tell(app).is_empty() {
+        return;
     }
+    let again = app.clone();
+    app.spawn(async move {
+        tokio::time::sleep(USER_FIRST).await;
+        for id in to_tell(&again) {
+            if let Err(e) = tell_now(&again, id) {
+                eprintln!("clerse-daemon: shell {id} could not be told: {}", e.message);
+            }
+        }
+    });
+}
+
+fn to_tell(app: &App) -> Vec<ShellId> {
+    app.store.shells_to_tell().unwrap_or_else(|e| {
+        eprintln!("clerse-daemon: could not read the shells to tell: {e}");
+        vec![]
+    })
 }
 
 #[cfg(test)]
