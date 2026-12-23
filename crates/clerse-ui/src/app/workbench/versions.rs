@@ -193,10 +193,13 @@ impl Workbench {
             side: Default::default(),
             ..own.clone()
         };
-        let branch = |title, items, composer| Win {
+        let branch = |title, items: Vec<_>, composer| Win {
             pane: Some(WindowKind::Branch),
             title,
-            body: Body::Thread { items, composer },
+            body: Body::Thread {
+                items: items.into(),
+                composer,
+            },
             ..plain.clone()
         };
         let win = match &p.what {

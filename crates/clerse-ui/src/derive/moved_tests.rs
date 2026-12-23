@@ -127,7 +127,7 @@ fn a_branch_on_another_account_starts_with_it() {
 fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     let texts = |m: &Model| {
         let w = window(m, 1);
-        (w.mode.unwrap().1, w.about.unwrap().agent)
+        (w.mode.unwrap().1, w.about.unwrap().agent.to_string())
     };
     let mut m = chat([1, 1, 4]);
     assert_eq!(texts(&m), (Driver::Codex, "Codex".to_string()));

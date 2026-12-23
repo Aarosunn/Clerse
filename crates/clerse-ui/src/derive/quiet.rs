@@ -9,13 +9,13 @@ const QUIET_MINUTES: i64 = 5;
 /// The most of a command the line says, in characters.
 const COMMAND_MAX: usize = 40;
 
-/// What stands under the running reply `n` at `now_ms`: "Nothing from Claude for 5 min", or what it
+/// What stands under the running reply `n`: "Nothing from Claude for 5 min", or what it
 /// waits for. None while it waits for the user.
-pub(super) fn line(model: &Model, n: &Node, now_ms: i64) -> Option<String> {
+pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
     if n.status != NodeStatus::Streaming {
         return None;
     }
-    let minutes = (now_ms - model.heard_at(n.id)?) / 60_000;
+    let minutes = clock.minutes_since(model.heard_at(n.id)?);
     if minutes < QUIET_MINUTES || (model.permissions.iter()).any(|r| model.stops(r, n)) {
         return None;
     }
@@ -85,7 +85,7 @@ mod tests {
 
     fn at(m: &Model, now_ms: i64) -> Option<String> {
         let n = m.nodes.iter().find(|n| n.id == 2).unwrap();
-        line(m, n, now_ms)
+        line(m, n, &Clock::at(now_ms))
     }
 
     fn comes(m: &mut Model, now_ms: i64, ev: Event) {
@@ -214,7 +214,7 @@ mod tests {
         let ask = m.agent_chat_open(a).unwrap();
         m.on_response(&ask, Ok(json!([own])));
         m.hear_running(0);
-        let at = |m: &Model, now_ms| line(m, &m.agent_chat(a)[0], now_ms);
+        let at = |m: &Model, now_ms| line(m, &m.agent_chat(a)[0], &Clock::at(now_ms));
         let said = Some("Nothing from Claude for 5 min".to_string());
         assert_eq!(at(&m, 5 * MIN), said);
         // The chat and another of its agents go on: this one is silent all the same.
@@ -252,7 +252,7 @@ mod tests {
         req.agent_id = Some(under.id);
         comes(&mut m, 19 * MIN, Event::ControlRequest(req));
         assert_eq!(at(&m, 60 * MIN), None);
-        assert_eq!(line(&m, &m.nodes[1].clone(), 60 * MIN), None);
+        assert_eq!(line(&m, &m.nodes[1].clone(), &Clock::at(60 * MIN)), None);
         // A closed window keeps no time: opened again, it counts from then.
         m.agent_chats_keep(&[]);
         assert_eq!(m.heard_at(51), None);

@@ -13,7 +13,7 @@ use clerse_theme::components::AttemptsHit;
 pub const FLIP_REFUSED: &str = "once this answer finishes";
 
 /// Which nodes are attempts of the same message.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct AttemptGroups {
     /// Every node that belongs to a message with two or more attempts: its first attempt.
     origin: HashMap<NodeId, NodeId>,

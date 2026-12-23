@@ -176,8 +176,8 @@ fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
 
 #[test]
 fn sending_a_message_refollows() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -196,8 +196,8 @@ fn sending_a_message_refollows() {
 /// the small push, also in a chat that began empty.
 #[test]
 fn each_send_after_the_first_pushes_the_composer() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -219,8 +219,8 @@ fn each_send_after_the_first_pushes_the_composer() {
 
 #[test]
 fn a_new_permission_card_refollows() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -278,8 +278,8 @@ fn a_new_permission_card_refollows() {
 /// throughout; the text after the tool does not re-follow a user who scrolled up.
 #[test]
 fn text_after_a_tool_does_not_refollow() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -388,8 +388,8 @@ fn the_composer_is_712_wide_at_most_and_a_new_chats_card_540() {
 /// motion off it shows the empty chat at once.
 #[test]
 fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -455,8 +455,8 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
     cx: &mut gpui::TestAppContext,
 ) {
     clerse_theme::motion::force_on(); // without motion nothing is held
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },

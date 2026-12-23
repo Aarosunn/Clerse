@@ -21,7 +21,7 @@ pub(super) fn canvas_1() -> Scene {
             "Permission timeouts",
             r(382.0, 124.0, 511.0, 773.0),
             Body::Thread {
-                items: main_items,
+                items: main_items.into(),
                 composer: main_composer(),
             },
         )
@@ -37,7 +37,7 @@ pub(super) fn canvas_1() -> Scene {
             "Survive a daemon restart",
             r(960.0, 121.0, 588.0, 186.0),
             Body::Thread {
-                items: survive_items(false),
+                items: survive_items(false).into(),
                 composer: compact("Reply on restart"),
             },
         )
@@ -71,7 +71,7 @@ pub(super) fn canvas_1() -> Scene {
                             " map to PermissionSettings. A tool that isn't listed falls back to the default",
                         ),
                     ]),
-                ],
+                ].into(),
                 composer: compact("Reply on per-tool"),
             },
         )
@@ -719,12 +719,12 @@ pub(super) fn canvas_panes() -> Scene {
                     Composer::Full {
                         branch: "agent".into(),
                         placeholder: "Agents are read only for now".into(),
-                        mode: "normal".into(),
+                        mode: "normal",
                         context_tokens: "9.2k".into(),
                         agents: 0,
                         context_fill: 0.1,
                         context_base: None,
-                        context: Box::new(sample_context()),
+                        context: sample_context().into(),
                         model: "Haiku 5.5".into(),
                     },
                 );
