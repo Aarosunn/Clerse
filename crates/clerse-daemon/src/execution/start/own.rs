@@ -74,10 +74,13 @@ pub(in crate::execution) fn own_place(
     let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;
     let epoch = tip.ok_or(NoPlace::Never)?.content.session_epoch;
     let window_epoch = store.window_epoch(window.head).map_err(internal);
-    let goes_on = !apart
-        && window.stands
-        && window_epoch.map_err(never)? == epoch
-        && !mode::has_continuation(store, whose.tip).map_err(never)?;
+    let in_line = !apart && window.stands && window_epoch.map_err(never)? == epoch;
+    let followed = mode::has_continuation(store, whose.tip).map_err(never)?;
+    // What follows can be the message of the turn that runs, which has yet to ask for this session.
+    if in_line && followed && app.is_window_busy(window.head) {
+        return Err(NoPlace::Busy);
+    }
+    let goes_on = in_line && !followed;
     let head = goes_on.then_some(window.head);
     let slot = app.claim_turn(head, usize::MAX);
     let slot = slot.map_err(|_| match head.is_some_and(|h| app.is_window_busy(h)) {

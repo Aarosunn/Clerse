@@ -635,10 +635,10 @@ async fn the_budget_applies_when_the_last_task_ends() {
 }
 
 /// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
-/// else the CLI's reply is a branch.
+/// else the CLI's reply is a branch. Whether or not the message of ours is stored by then.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
-    for takes in [true, false] {
+    for (takes, stored) in [(true, false), (false, false), (true, true), (false, true)] {
         let (_dir, app) = app(&[]);
         let project = app.store.add_project("/p", "p").unwrap().id;
         let insert = |parent, role| {
@@ -658,6 +658,9 @@ async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session()
         let (session, script) = script::session(1);
         park(&app, whose, live(&app, session));
         let ours = app.claim_turn(Some(root), 1).unwrap();
+        if stored {
+            insert(Some(tip), clerse_protocol::Role::User);
+        }
         script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
         tokio::time::sleep(Duration::from_millis(500)).await;
         let woken = || {
