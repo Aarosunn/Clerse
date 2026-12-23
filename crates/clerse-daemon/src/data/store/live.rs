@@ -178,15 +178,23 @@ impl Store {
             }
             done = done.and(saved);
         }
-        let late: Vec<AsideId> = self.late().asides.keys().copied().collect();
         let asides: Vec<AsideId> = self.live_asides().keys().copied().collect();
-        for id in asides.into_iter().filter(|id| !late.contains(id)) {
+        for id in asides {
             let Some(text) = self.live_asides().remove(&id) else {
                 continue;
             };
-            let saved = write_live_aside(&db, id, &text);
-            if saved.is_err() {
-                self.live_asides().entry(id).or_insert(text);
+            // One that could not be saved whole is, with the text since.
+            let late = self.late().asides.get(&id).cloned();
+            let saved = match late {
+                Some(mut a) => {
+                    a.content.text.clone_from(&text);
+                    save_aside_on(&db, &a)
+                }
+                None => write_live_aside(&db, id, &text),
+            };
+            match saved {
+                Ok(()) => drop(self.late().asides.remove(&id)),
+                Err(_) => drop(self.live_asides().entry(id).or_insert(text)),
             }
             done = done.and(saved);
         }
@@ -350,6 +358,39 @@ mod tests {
             ("one two", vec![thought])
         );
         assert_eq!(s.get_aside(btw).unwrap().unwrap().content.text, "because");
+    }
+
+    /// A btw whose save at a block's end failed is saved while it runs on, with what that save had.
+    #[test]
+    fn a_btw_that_could_not_be_saved_whole_is_saved_with_the_text_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let reply = s.insert_node(
+            p,
+            None,
+            Role::Assistant,
+            NodeStatus::Done,
+            Default::default(),
+        );
+        let mut btw = (s.insert_aside(p, Some(reply.unwrap().id), None, "why?")).unwrap();
+        btw.content.text = "be".into();
+        btw.content.model = Some("m".into());
+        s.hide_table("asides", true);
+        assert!(s.save_aside(&btw).is_err());
+        s.append_live_aside(btw.id, "cause", "because");
+        assert!(s.save_live_text().is_err());
+        s.hide_table("asides", false);
+        s.save_live_text().unwrap();
+        assert!(s.late().asides.is_empty() && s.live_asides().is_empty());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let read = s.get_aside(btw.id).unwrap().unwrap().content;
+        assert_eq!(
+            (read.text.as_str(), read.model.as_deref()),
+            ("because", Some("m"))
+        );
     }
 
     /// A btw and an agent that end while nothing can be written: read as over, and written later.

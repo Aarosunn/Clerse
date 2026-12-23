@@ -18,6 +18,7 @@ pub mod mode;
 pub mod models;
 pub mod plan;
 pub mod projects;
+pub mod reports;
 pub mod shells;
 pub mod spawned;
 pub mod transcripts;
