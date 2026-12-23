@@ -10,6 +10,10 @@ fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<St
     questions(req).into_iter().filter_map(own).collect()
 }
 
+/// Said when a key only went to the chat whose card it could answer.
+pub(super) const NOT_THAT_CHAT: &str =
+    "nothing answered: that chat waits for nothing, this one waits longest";
+
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
@@ -455,9 +459,17 @@ impl Model {
         match key {
             "j" => self.step(1),
             "k" => self.step(-1),
-            "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
+            "g" if was_g => {
+                if let Some(&i) = self.shown().first() {
+                    self.select_named(self.nodes[i].id);
+                }
+            }
             "g" => self.pending_g = true,
-            "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
+            "G" => {
+                if let Some(&i) = self.shown().last() {
+                    self.select_named(self.nodes[i].id);
+                }
+            }
             // `b` branches from the selected message (btw opens from `+` / the radial).
             "b" => return self.branch(),
             "E" => self.arm_description(),
@@ -550,40 +562,60 @@ impl Model {
         if key == "ctrl-c" {
             return self.stop_turn();
         }
-        let Some(req) = self.front().cloned() else {
+        if self.oldest_request().is_none() {
             self.leave_modal();
             return vec![];
-        };
-        // Only the card on screen answers. The selection can be elsewhere (the request
-        // arrived while typing in another thread, then a click left the composer): bring the
-        // card on screen and let this key do nothing else.
-        if self.selected != Some(req.node_id) {
+        }
+        // Only the card on screen answers. The selection can be elsewhere: at another message, or in
+        // a chat that waits for nothing. Bring the card on screen (of the chats, the one that waits
+        // longest) and let this key do nothing else.
+        let front = self.front().cloned();
+        let Some(req) = front.filter(|r| self.selected == Some(r.node_id)) else {
             if key == "escape" {
                 self.prev_mode = Mode::Normal;
                 self.disarm(); // Esc cancels an armed edit, as it does in the composer
             }
+            if self.front().is_none() {
+                self.status = NOT_THAT_CHAT.into();
+            }
             self.show_front();
             return vec![];
-        }
+        };
         // Esc from the composer (over a card, `prev_mode` Insert says the text box has the keys:
-        // `keys_moved`) only leaves it: the card takes the keys back, unanswered. A permission
-        // card has no Esc of its own, so there it always does this; a question card's Esc on the
-        // canvas declines it. Once the card is answered, stay on the canvas. An armed edit
+        // `keys_moved`) only leaves it: the card takes the keys back, unanswered. It never answers a
+        // card: `n` says no. Once the card is answered, stay on the canvas. An armed edit
         // (description, resend) is cancelled, as Esc does in the composer.
-        if key == "escape" && (self.prev_mode == Mode::Insert || !is_question(&req)) {
+        if key == "escape" {
             self.prev_mode = Mode::Normal;
             self.disarm();
             self.show_front();
             return vec![];
         }
-        if is_question(&req) {
-            return self.key_question(&req, key);
-        }
-        if key == "enter" {
+        if key == "enter" && !is_question(&req) {
             // Enter is the composer's key here too: what follows is text for the queue, never
             // the card's y / a / n / d.
             self.focus_composer_over_card();
             return vec![];
+        }
+        self.answer_with(req, key)
+    }
+
+    /// A click on the card of request `id`, on what `key` stands for there: it answers that one,
+    /// whatever else waits and whoever has the keys.
+    pub fn click_card(&mut self, id: &str, key: &str) -> Vec<Call> {
+        if !self.pick_card(id) {
+            return vec![];
+        }
+        match self.front().cloned() {
+            Some(req) => self.answer_with(req, key),
+            None => vec![],
+        }
+    }
+
+    /// `key` answers `req`, whose card is the one the keys answer.
+    fn answer_with(&mut self, req: PermissionRequest, key: &str) -> Vec<Call> {
+        if is_question(&req) {
+            return self.key_question(&req, key);
         }
         let decision = match key {
             "y" => Decision::Allow,
@@ -609,7 +641,7 @@ impl Model {
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         self.front_moved();
         // Declining must work whatever the question data looks like.
-        if matches!(key, "n" | "escape") {
+        if key == "n" {
             self.status.clear();
             return self.answered_with(Call::PermissionRespond {
                 request_id: req.request_id.clone(),
@@ -807,11 +839,10 @@ impl Model {
         let Some(req) = self.permissions.iter().find(|p| p.request_id == *id) else {
             return;
         };
-        let front = self.front_request() == Some(id);
         let words = match message {
             Some(m) => m.clone(),
-            None if front && *decision == Decision::Allow => {
-                own_words_in(&self.answers, req).join("\n\n")
+            None if *decision == Decision::Allow => {
+                own_words_in(self.half_given(id).1, req).join("\n\n")
             }
             None => String::new(),
         };
@@ -820,15 +851,16 @@ impl Model {
 
     /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
     /// reach the daemon, goes to its chat's text box.
-    pub(super) fn give_words_back(&mut self, req: &PermissionRequest, was_front: bool) {
+    pub(super) fn give_words_back(&mut self, req: &PermissionRequest) {
         let id = &req.request_id;
+        let at_hand = self.answers_of.as_ref() == Some(id);
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
         // Of an answer that is on its way the daemon says what became of it.
         let kept = self.answers_kept.remove(id);
         if !self.sent_words.contains_key(id) {
             let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
-            let so_far = kept.or(was_front.then_some((&self.answers, &self.ticked)));
+            let so_far = kept.or(at_hand.then_some((&self.answers, &self.ticked)));
             if let Some((answers, ticked)) = so_far {
                 words.extend(own_words_in(answers, req));
                 words.extend(ticked.words.clone());
@@ -925,7 +957,7 @@ impl Model {
         })
     }
 
-    /// Index of the question the modal is showing (AskUserQuestion only).
+    /// Index of the question the card with the keys shows (AskUserQuestion only).
     pub fn question_index(&self) -> usize {
         self.answers.len()
     }

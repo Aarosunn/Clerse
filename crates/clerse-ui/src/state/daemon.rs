@@ -133,11 +133,11 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        let front = self.front_request().map(str::to_string);
         for req in std::mem::take(&mut self.permissions) {
-            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+            self.give_words_back(&req);
         }
         self.reset_question();
+        self.picked_card = None;
         self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
@@ -350,6 +350,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } if self.resend.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
@@ -359,6 +360,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } => {
                 self.prompt.set(prompt);
                 self.resend = Some(*node_id);
@@ -490,7 +492,7 @@ impl Model {
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
-        if self.front().is_some() {
+        if self.oldest_request().is_some() {
             self.enter_modal();
         } else {
             self.leave_modal();
@@ -1248,7 +1250,10 @@ impl Model {
                 let Some(t) = parse::<TurnStarted>(value) else {
                     return vec![];
                 };
-                if let Call::TurnResend { node_id, prompt } = call {
+                if let Call::TurnResend {
+                    node_id, prompt, ..
+                } = call
+                {
                     let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
                     self.replaced_turn(&t.user_node, old, prompt.is_some());
                 }
@@ -1520,6 +1525,30 @@ impl Model {
                     if let Some(t) = c.thinking.get_mut(index) {
                         push_new(&mut t.text, &text, offset);
                     }
+                }
+            }
+            Event::ContextFill { node_id, tokens } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.context_tokens = Some(tokens);
+                }
+            }
+            Event::Compaction {
+                node_id,
+                index,
+                compaction,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.status = NodeStatus::Streaming;
+                    if compaction.finished_at.is_some() && !compaction.failed {
+                        n.content.context_tokens = None;
+                    }
+                    let known = &mut n.content.compactions;
+                    let at = index as usize;
+                    if at < known.len() {
+                        known[at] = compaction;
+                    } else if at == known.len() {
+                        known.push(compaction);
+                    } // else one before it was missed: `node_updated` has them all
                 }
             }
             Event::ToolUse {

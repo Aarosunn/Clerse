@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
-    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch,
-    FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask,
-    Project, ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, Compaction, EndReason,
+    FilePatch, FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,6 +45,18 @@ pub enum Event {
         /// The stretch's `started_at`, with its first piece.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
+    },
+    /// `content.compactions[index]` as it is now: it began (an `index` one past the end), or it is
+    /// over.
+    Compaction {
+        node_id: NodeId,
+        index: u32,
+        compaction: Compaction,
+    },
+    /// `content.context_tokens` of a running reply, after each call to the model.
+    ContextFill {
+        node_id: NodeId,
+        tokens: u64,
     },
     ToolUse {
         node_id: NodeId,

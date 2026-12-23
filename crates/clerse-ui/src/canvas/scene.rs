@@ -352,6 +352,8 @@ pub enum TabStatus {
     Running,
     /// Live: text is streaming.
     Writing,
+    /// Live: the CLI summarises the chat to make room.
+    Compacting,
     /// A permission request or question of this chat waits for the user.
     Waiting,
     /// The last turn ended in an error.
@@ -372,6 +374,7 @@ impl TabStatus {
                 | TabStatus::Editing
                 | TabStatus::Running
                 | TabStatus::Writing
+                | TabStatus::Compacting
         )
     }
 
@@ -384,6 +387,7 @@ impl TabStatus {
             TabStatus::Editing => "editing",
             TabStatus::Running => "running",
             TabStatus::Writing => "writing",
+            TabStatus::Compacting => "compacting",
             TabStatus::Waiting => "waiting for you",
             TabStatus::Failed => "failed",
             TabStatus::Stopped => "stopped",
@@ -721,6 +725,9 @@ pub enum Item {
     /// Another account answers from here on, or a new session was not told all of the chat: a thin
     /// line above the message ("now on Codex", "12 older messages left out").
     NowOn(String),
+    /// The CLI summarises the chat here, or has: a thin line in the reply ("compacting", "Claude
+    /// summarised the chat so far").
+    Compacted(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {
@@ -960,6 +967,8 @@ pub struct FolderPart {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
+    /// The keys answer this one ([`crate::state::Model::front`]); the others wait for a click.
+    pub active: bool,
     /// `command` is shown on rows of its own. Claude's stands beside the title, and under it once it
     /// is too long for that.
     pub whole: bool,
@@ -1024,6 +1033,8 @@ pub enum Composer {
         /// totals only when the daemon has no breakdown.
         context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
+        /// The effort level that goes with it, as the box names it. Empty: nobody picked one.
+        effort: String,
         /// Agents that a Stop in this window ends too.
         agents: usize,
     },

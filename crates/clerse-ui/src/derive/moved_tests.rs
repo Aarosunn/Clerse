@@ -90,6 +90,37 @@ fn what_a_new_session_of_the_same_account_was_not_told_is_said_too() {
     assert_eq!(lines(&m, 1), [(4, says)]);
 }
 
+/// The text box of a window that is not selected has its words from here (R10).
+#[test]
+fn a_box_names_what_its_thread_was_sent_with() {
+    let boxed = |m: &Model, id| match window(m, id).body {
+        Body::Thread {
+            composer: Composer::Full { model, effort, .. },
+            ..
+        } => (model, effort),
+        _ => panic!("a chat has its text box"),
+    };
+    let says = |model: &str, effort: &str| (model.to_string(), effort.to_string());
+    let mut m = chat([1, 1, 1]);
+    m.model_name = Some("haiku".into());
+    assert_eq!(boxed(&m, 1), says("Haiku 5.5", ""), "nobody picked");
+    m.nodes[2].content.model = Some("sonnet".into());
+    m.nodes[2].content.effort = Some("low".into());
+    assert_eq!(boxed(&m, 1), says("Sonnet 5.5", "Low"));
+    // A branch goes on with what it was made from, until its own messages say otherwise.
+    let mut head = heads_branch(node(7, Some(4), Role::User));
+    head.content.text = "another way".into();
+    m.nodes.push(head);
+    assert_eq!(boxed(&m, 7), says("Sonnet 5.5", "Low"));
+    m.nodes[6].content.model = Some("opus".into());
+    assert_eq!(boxed(&m, 7), says("Opus 5.5", "Low"));
+    assert_eq!(boxed(&m, 1), says("Sonnet 5.5", "Low"));
+    // Another account knows nothing of that model.
+    m.nodes[4].account_id = 4;
+    m.nodes[5].account_id = 4;
+    assert_eq!(boxed(&m, 1).1, "");
+}
+
 /// Its first message, sent late or asked again, went with what it was made from. That is no message
 /// above it any more.
 #[test]

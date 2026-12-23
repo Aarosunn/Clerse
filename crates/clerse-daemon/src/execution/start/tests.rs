@@ -208,7 +208,16 @@ async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
     let (_dir, app, [_, first_reply, message, _]) = chat();
     app.store.refuse_replies();
     let mut events = app.events.subscribe();
-    assert!(resend_turn(&app, message, Some("again".into()), 1).is_err());
+    assert!(
+        resend_turn(
+            &app,
+            message,
+            Some("again".into()),
+            TurnOptions::default(),
+            1
+        )
+        .is_err()
+    );
     assert_eq!(app.store.standing(message).unwrap(), message);
     assert_eq!(
         count(&app, first_reply),

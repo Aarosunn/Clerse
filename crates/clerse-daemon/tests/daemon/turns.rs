@@ -1282,6 +1282,108 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
 
+/// R36: the first reply of a chat can run for many minutes before the CLI's full answer.
+#[tokio::test]
+async fn what_fills_the_window_is_told_after_each_call_to_the_model() {
+    let call = |read: u64| {
+        json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_delta",
+            "delta":{},"usage":{"input_tokens":2,"cache_read_input_tokens":read,"output_tokens":8}}})
+        .to_string()
+    };
+    let env = Env::synthetic(&[
+        init_line(),
+        call(1_000),
+        call(1_000),
+        call(2_000),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let seen = std::cell::RefCell::new(vec![]);
+    c.wait_event(|e| {
+        if let Event::ContextFill { tokens, .. } = e {
+            seen.borrow_mut().push(*tokens);
+        }
+        matches!(e, Event::ControlRequest(_))
+    })
+    .await;
+    assert_eq!(seen.into_inner(), [1_010, 2_010], "the same is said once");
+    let live = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(live.content.context_tokens, Some(2_010));
+}
+
+#[tokio::test]
+async fn a_compaction_is_told_as_it_runs_and_kept_in_its_place() {
+    let status = |rest: Value| {
+        let mut line = json!({"type":"system","subtype":"status","status":null});
+        (line.as_object_mut().unwrap()).extend(rest.as_object().unwrap().clone());
+        line.to_string()
+    };
+    let compacting = || status(json!({"status":"compacting","compact_output_chars":0}));
+    let boundary = json!({"type":"system","subtype":"compact_boundary",
+        "compact_metadata":{"trigger":"auto","pre_tokens":67590,"post_tokens":17679}});
+    let mut env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hi."),
+        tool_use_line("t1"),
+        tool_result_line("t1"),
+        compacting(),
+        compacting(), // the CLI says it again when it takes longer
+        status(json!({"compact_result":"success"})),
+        boundary.to_string(),
+        text_start_line(),
+        delta_line("On."),
+        compacting(),
+        status(json!({"compact_result":"failed","compact_error":"too_few_groups"})),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let seen = std::cell::RefCell::new(vec![]);
+    c.wait_event(|e| {
+        if let Event::Compaction {
+            index, compaction, ..
+        } = e
+        {
+            let over = compaction.finished_at.is_some();
+            seen.borrow_mut()
+                .push((*index, over, compaction.failed, compaction.after_tokens));
+        }
+        matches!(e, Event::ControlRequest(_))
+    })
+    .await;
+    assert_eq!(
+        seen.into_inner(),
+        [
+            (0, false, false, None),
+            (0, false, false, None),
+            (0, true, false, None),
+            (0, true, false, Some(17_679)),
+            (1, false, false, None),
+            (1, true, true, None),
+        ]
+    );
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let kept = c.nodes(pid).await.pop().unwrap().content.compactions;
+    let shape: Vec<_> = (kept.iter())
+        .map(|c| (c.text_offset, c.tools_before, c.failed, c.before_tokens))
+        .collect();
+    assert_eq!(
+        shape,
+        [(3, 1, false, Some(67_590)), (8, 1, true, None)],
+        "the database has it"
+    );
+}
+
 #[tokio::test]
 async fn thinking_streams_in_its_place_and_survives_a_restart() {
     let line = |event: Value| {

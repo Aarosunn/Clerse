@@ -314,6 +314,7 @@ impl Workbench {
                 Call::TurnResend {
                     node_id,
                     prompt: Some(text),
+                    ..
                 } => at(node_id, EDITED(text), &mut all),
                 _ => {}
             }

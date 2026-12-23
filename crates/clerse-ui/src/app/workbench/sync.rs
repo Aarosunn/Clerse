@@ -276,6 +276,9 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.note_cards();
+        // The selection may have gone to another chat: its card has just become the one with keys.
+        l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
         l.docks = d.docks;
@@ -340,6 +343,10 @@ impl Workbench {
         if followed {
             l.model.followed = None;
         }
+        // Another window than before: it stands where it was left, unless a message in it was asked for.
+        let named = l.model.named.take();
+        let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
+            && (named.is_none() || named != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
@@ -385,7 +392,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else if !clicked {
+            } else if !clicked && !came {
                 self.scroll_to(w, i, cx);
             }
         }
@@ -658,6 +665,16 @@ impl Workbench {
                 }
                 _ => None,
             };
+            // A box that is left keeps naming what was picked in it.
+            let picked = match &v.win.body {
+                Body::Thread {
+                    composer: Composer::Full { model, .. },
+                    ..
+                } if !full && self.controls.chosen(line) => {
+                    Some(self.controls.names(line, self.own(id, model)))
+                }
+                _ => None,
+            };
             let can_close_chat = match v.win.is_chat() {
                 true => chats >= 2,
                 false => own_chats >= 2,
@@ -793,6 +810,10 @@ impl Workbench {
                 changed |= t.set_msg_edit(msg_edit);
                 if t.status != status {
                     t.status = status;
+                    changed = true;
+                }
+                if t.picked != picked {
+                    t.picked = picked;
                     changed = true;
                 }
                 if t.composer_ui != composer_ui {

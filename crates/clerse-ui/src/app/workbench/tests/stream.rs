@@ -745,3 +745,112 @@ pub(super) fn grows_as_one(cx: &mut TestAppContext, zoom: f32, scale: f32, tall:
     }
     assert!(compared > 100, "{compared} boxes compared");
 }
+
+/// [`long_chat_model`] with a second chat, 5 and 6; reply 4 of the first runs on if `runs`.
+fn two_chats(runs: bool, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = long_chat_model();
+    if runs {
+        let mut n = m.nodes[3].clone();
+        n.status = clerse_protocol::NodeStatus::Streaming;
+        m.apply(Event::NodeUpdated { node: n });
+    }
+    for n in [node(5, None, Role::User), node(6, Some(5), Role::Assistant)] {
+        m.apply(Event::NodeCreated { node: n });
+    }
+    m.select(Some(4));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    draw(cx);
+    advance_chats(cx, 3.);
+    (wb, cx)
+}
+
+fn selected_window(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId> {
+    wb.read_with(cx, |t, _| t.scene.selected)
+}
+
+/// The ways to the other chat that is on the canvas: each is taken there and back.
+type Way = fn(&Entity<Workbench>, &mut VisualTestContext, WinId);
+const WAYS: [(&str, Way); 4] = [
+    ("the chat list", |_, cx, to| {
+        click_on(cx, "crumb-thread");
+        cx.simulate_keystrokes(if to == 1 { "up enter" } else { "down enter" });
+    }),
+    ("the next chat's key", |_, cx, to| {
+        cx.simulate_keystrokes(if to == 1 { "[" } else { "]" })
+    }),
+    ("a press on its window", |wb, cx, to| {
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(to), w, cx))
+    }),
+    ("its ring", |wb, cx, to| {
+        wb.update_in(cx, |t, w, cx| {
+            t.go_to_window(to, cx);
+            cx.notify();
+            w.refresh();
+        })
+    }),
+];
+
+/// R35: a chat stands where it was left, whichever way one comes back to it.
+#[gpui::test]
+fn a_chat_one_comes_back_to_stands_where_it_was_left(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(false, cx);
+    let (_, _, max) = follow_state(&wb, cx);
+    assert!(max > px(500.), "the chat overflows its window: {max:?}");
+    for at in [px(-120.), -max] {
+        for (way, go) in WAYS {
+            wb.update(cx, |t, cx| {
+                t.windows[&1].update(cx, |w, cx| {
+                    w.follow_tail = at == -max;
+                    w.scroll.set_offset(point(px(0.), at));
+                    cx.notify();
+                })
+            });
+            draw(cx);
+            for to in [5, 1] {
+                go(&wb, cx, to);
+                draw(cx);
+                advance_chats(cx, 1.);
+                assert_eq!(selected_window(&wb, cx), Some(to), "{way}");
+            }
+            let (_, off, _) = follow_state(&wb, cx);
+            assert!((off - at).abs() < px(1.), "{way}: {at:?} -> {off:?}");
+        }
+    }
+}
+
+/// R35: one that stood at its end goes on following the reply that runs there.
+#[gpui::test]
+fn a_running_reply_is_still_followed_after_a_visit_elsewhere(cx: &mut TestAppContext) {
+    for (way, go) in WAYS {
+        let (wb, cx) = two_chats(true, cx);
+        assert!(follow_state(&wb, cx).0);
+        go(&wb, cx, 5);
+        draw(cx);
+        stream_lines(&wb, cx);
+        go(&wb, cx, 1);
+        draw(cx);
+        stream_lines(&wb, cx);
+        let (follow, off, max) = follow_state(&wb, cx);
+        assert!(follow && off == -max, "{way}: {follow} {off:?} of {max:?}");
+    }
+}
+
+/// What names a message goes to it, from another chat too: the keys, a card.
+#[gpui::test]
+fn a_message_that_is_named_is_scrolled_to_from_another_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(false, cx);
+    WAYS[2].1(&wb, cx, 5);
+    draw(cx);
+    // From chat 5's first message up to the last reply of chat 1, at its start.
+    cx.simulate_keystrokes("k k");
+    draw(cx);
+    advance_chats(cx, 1.);
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!((selected, selected_window(&wb, cx)), (Some(4), Some(1)));
+    let (follow, off, max) = follow_state(&wb, cx);
+    assert!(
+        !follow && off > -max,
+        "at the reply's start: {off:?} of {max:?}"
+    );
+}

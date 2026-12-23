@@ -818,13 +818,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing
-    /// its key, through `model_key` (the `ModalGuard` grace period, then the model's "only the
-    /// card on screen answers" rule). Nothing happens unless that card is the one the keys
-    /// would answer: the front request of this project, on the canvas, with no popover or key
-    /// sheet over it. Question card options (`1`..`9`, `n`) answer on click too (M38).
-    /// One difference from the keys: a click also answers while the composer has the focus
-    /// (there a key is text; a click on the button is not).
+    /// A click on a decision of the canvas request card at (`win`, `item`) answers that card, whichever
+    /// one the keys answer and whoever has them (in the composer a key is text; a click on the
+    /// button is not). Not while a popover or the keys sheet is over it, nor just after the cards of
+    /// that window changed: another one stands under the pointer then. Question card options
+    /// (`1`..`9`, `n`) answer on click too (M38).
     pub(crate) fn click_decision(
         &mut self,
         win: WinId,
@@ -836,20 +834,31 @@ impl Workbench {
         if self.controls.open.is_some() {
             return;
         }
-        let Some(l) = self.live_ref() else {
+        self.adopt_focus(window, cx);
+        let Some(l) = self.live_mut() else {
             return;
         };
-        let m = &l.model;
-        let front = m.front_request();
-        let clicked = l.request_of_item.get(&(win, item)).map(String::as_str);
-        if m.view != View::Canvas
-            || m.mode != Mode::Modal
-            || m.help
-            || front.is_none()
-            || clicked != front
-        {
+        if l.model.view != View::Canvas || l.model.help || l.model.shell_ask.is_some() {
             return;
         }
+        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
+            return;
+        };
+        let was = l.model.selected;
+        let why = if l.cards_just_came(win) {
+            Some("nothing answered: this card had only just come, click again")
+        } else if !l.model.pick_card(&id) {
+            Some("nothing answered: that request does not wait any more")
+        } else {
+            None
+        };
+        l.dirty = true;
+        if let Some(why) = why {
+            l.model.status = why.into();
+            return cx.notify();
+        }
+        // The card stays under the pointer.
+        self.clicked |= l.model.selected != was;
         if key == "r" {
             self.start_perm_reply(Some(win), window, cx);
             return;
@@ -857,7 +866,7 @@ impl Workbench {
         // Where several answers go, the words in the open field are one of them.
         if key != "n"
             && self.live_ref().is_some_and(|l| l.model.takes_several())
-            && let Some(r) = self.perm_reply.take()
+            && let Some(r) = self.perm_reply.take_if(|r| r.request_id == id)
         {
             let text = r.input.read(cx).content.to_string();
             if let (Some(at), Some(l)) = (r.question, self.live_mut()) {
@@ -866,7 +875,21 @@ impl Workbench {
             }
             window.focus(&self.focus);
         }
-        self.model_key(key, false, window, cx);
+        if !self.note_saves.is_empty() {
+            self.flush_note_saves(cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let calls = l.model.click_card(&id, key);
+        let own_words = std::mem::take(&mut l.model.own_words);
+        l.send_all(calls);
+        l.sync_guard();
+        self.after_model(window, cx);
+        if own_words {
+            self.start_perm_reply(Some(win), window, cx);
+        }
+        cx.notify();
     }
 
     /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
@@ -1134,8 +1157,8 @@ impl Workbench {
         let m = &l.model;
         let waits = m.permissions.iter().any(|p| p.request_id == r.request_id);
         let front = m.front_request() == Some(&r.request_id);
-        // Not front any more, or the question's option was clicked instead.
-        let there = (r.question).is_none_or(|at| front && m.question_index() == at);
+        // Not the one with the keys any more, or the question's option was clicked instead.
+        let there = front && (r.question).is_none_or(|at| m.question_index() == at);
         if waits && there {
             return;
         }

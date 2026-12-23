@@ -12,7 +12,7 @@ use crate::drivers::Setup;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
-use crate::features::agents::{MAX_RECENT_TOOLS, format_tool_label, last_said, last_words};
+use crate::features::agents::{MAX_RECENT_TOOLS, format_tool_label, in_short, last_said};
 use crate::features::{accounts, folder, mode, plan};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeId, NodeStatus, PlanTask,
@@ -577,7 +577,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Age
         }
         .filter(|_| runs),
         asks_folder: agent.asks_folder && runs,
-        answer: last_words(c).filter(|_| !runs),
+        answer: in_short(status, Some(c), c.error.as_deref()),
         ended_at: (!runs).then(|| c.finished_at.unwrap_or(0).max(agent.started_at)),
         ..agent.clone()
     }

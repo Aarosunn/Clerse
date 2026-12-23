@@ -3,6 +3,9 @@
 use super::*;
 use crate::chat::queue::Message;
 
+/// Said when a key came before anyone can have read the card it would have answered.
+const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
+
 /// The window is under the width where the Hub's sidebar shows icons unless the user opens it
 /// (the reducer's `MenuState::narrow`; the view decides the same from the same width).
 fn menu_narrow(window: &Window) -> bool {
@@ -21,6 +24,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         self.adopt_focus(window, cx);
+        let in_box = self.input.read(cx).focus.is_focused(window);
         let Some(l) = self.live_mut() else {
             return true;
         };
@@ -51,16 +55,28 @@ impl Workbench {
                     && !to_text
                     && (held || l.guard.blocks(l.now_ms()))
         };
+        // A key that would answer the card, had it the keys.
+        let decision = matches!(key, "y" | "a" | "n" | "d" | "r" | "1" | "2" | "3");
         if blocked {
+            if !menu && decision {
+                l.model.status = JUST_CAME.into();
+                l.dirty = true;
+                cx.notify();
+            }
             return false;
         }
         // What a key would answer is hidden in a folded chat: the key opens the chat, and only the
         // next one answers what is then seen.
-        let asked = l.model.front().is_some_and(crate::state::is_question);
+        let asked = l.model.front().map(crate::state::is_question);
         let answers = l.model.mode == Mode::Modal
-            && (matches!(key, "y" | "a" | "n" | "N" | "d")
-                || asked && matches!(key, "enter" | " "))
-            || key.parse::<u8>().is_ok() && l.model.mode != Mode::Insert;
+            && (asked.is_some() && matches!(key, "y" | "a" | "n" | "N" | "d")
+                || asked == Some(true) && matches!(key, "enter" | " "))
+            || key.parse::<u8>().is_ok()
+                && match l.model.mode {
+                    Mode::Insert => false,
+                    Mode::Modal => asked.is_some(),
+                    _ => true,
+                };
         if answers
             && !menu
             && let Some(chat) = (l.model.selected).and_then(|n| l.win_of_node.get(&n))
@@ -74,20 +90,36 @@ impl Workbench {
         if menu {
             l.model.menu.narrow = menu_narrow(window);
         }
-        // The Views panel is open: Esc closes it.
-        let panel = !menu && l.model.mode == Mode::Normal && l.model.views_open();
-        if panel && key == "escape" {
+        // Keys that do nothing to the card, wherever it is.
+        let beside = matches!(key, "ctrl-c" | "tab" | "c" | "?")
+            || key == "enter" && asked == Some(false)
+            || key == "escape";
+        if !menu && asked.is_some() && !beside && !self.card_ready(window, cx) {
+            return false;
+        }
+        let Some(l) = self.live_mut() else {
+            return true;
+        };
+        // Esc closes what is open beside the canvas, also while a card waits: it is no answer to that.
+        let closes = key == "escape"
+            && !menu
+            && match l.model.mode {
+                Mode::Normal => true,
+                Mode::Modal => !in_box,
+                Mode::Insert | Mode::AddProject => false,
+            };
+        // The Views panel is open.
+        if closes && l.model.views_open() {
             self.close_views_list(cx);
             return true;
         }
-        // The list of a chat's agents or shells is open: Esc closes it.
-        if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.side_list().is_some()
-        {
+        // The list of a chat's agents or shells is open.
+        if closes && l.model.side_list().is_some() {
             self.close_side_list(cx);
             return true;
         }
-        // The tool panel is open: Esc closes it.
-        if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.tools_open() {
+        // The tool panel is open.
+        if closes && l.model.tools_open() {
             self.close_tools_panel(cx);
             return true;
         }
@@ -103,6 +135,104 @@ impl Workbench {
             l.restart_guard();
         }
         true
+    }
+
+    /// The card the keys answer is on the screen and nothing there moves, so a key may answer it. If
+    /// not, the card is brought there, and the status line says that nothing was answered.
+    fn card_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(l) = self.live_ref().filter(|l| l.model.mode == Mode::Modal) else {
+            return true;
+        };
+        if l.model.help {
+            return true; // the key only closes the sheet
+        }
+        let Some((id, node)) = (l.model.front()).map(|r| (r.request_id.clone(), r.node_id)) else {
+            return true;
+        };
+        let at: Vec<(WinId, usize)> = (l.request_of_item.iter())
+            .filter(|(_, r)| **r == id)
+            .map(|(at, _)| *at)
+            .collect();
+        let moves = self.glide.is_some()
+            || self.key_pan.active()
+            || self.zooming.is_some()
+            || self.sections_move
+            || self.selected_in_hold(cx);
+        let (w, h) = crate::canvas::paint::size_f(window.viewport_size());
+        let canvas = chrome::canvas_rect(w, h);
+        let shows = |(win, item): &(WinId, usize)| {
+            let Some(view) = self.windows.get(win) else {
+                return false;
+            };
+            // One off the screen is not drawn: where its card was says nothing about now.
+            let on_canvas = self.drawn_camera().visible(canvas);
+            let drawn = crate::canvas::paint::intersects(view.read(cx).rect(), on_canvas);
+            if !drawn {
+                return false;
+            }
+            let Some(seen) = view.read(cx).card_shows(*item) else {
+                return false;
+            };
+            let seen = seen + window.cached_view_offset(view.entity_id());
+            let (x, y) = (f32::from(seen.origin.x), f32::from(seen.origin.y));
+            let (w, h) = crate::canvas::paint::size_f(seen.size);
+            let within = |a: f32, len: f32, lo: f32, room: f32| {
+                ((a + len).min(lo + room) - a.max(lo)) * 2. >= len
+            };
+            within(x, w, canvas.x, canvas.w) && within(y, h, canvas.y, canvas.h)
+        };
+        let seen = at.iter().any(shows);
+        let status = if !seen {
+            let line = self.scene.selected;
+            let there = at
+                .iter()
+                .find(|a| Some(a.0) == line)
+                .or(at.first())
+                .copied();
+            if let (Some(l), Some(chat)) = (self.live_mut(), line) {
+                l.ui.folded_chats.remove(&(chat as NodeId));
+            }
+            if let Some((win, item)) = there {
+                self.scroll_to(win, item, cx);
+                self.reveal_window(win, canvas);
+            }
+            "nothing answered: the card was out of sight, here it is"
+        } else if moves {
+            JUST_CAME
+        } else {
+            // It may be another message of that chat that is selected.
+            if let Some(l) = self.live_mut()
+                && l.model.selected != Some(node)
+            {
+                l.model.select(Some(node));
+                self.clicked = true;
+            }
+            return true;
+        };
+        if let Some(l) = self.live_mut() {
+            l.model.status = status.into();
+            l.restart_guard();
+            l.dirty = true;
+        }
+        cx.notify();
+        false
+    }
+
+    /// The camera goes as far as window `win` takes to be on the screen whole.
+    fn reveal_window(&mut self, win: WinId, canvas: crate::canvas::scene::Rect) {
+        let Some(r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
+            return;
+        };
+        if self.scene.is_expanded() {
+            return;
+        }
+        let cam = self.target_camera();
+        let pan = (cam.pan.x, cam.pan.y);
+        let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
+        if by != (0., 0.) {
+            let to = (pan.0 + by.0, pan.1 + by.1);
+            self.glide_to(to, cam.zoom, clerse_theme::motion::BASE_MS);
+        }
     }
 
     /// The model takes `key`, whoever asked: a key let through by [`Self::model_key`], or a click
@@ -334,12 +464,15 @@ impl Workbench {
             return self.finish_rename(None, window, cx);
         }
         // Esc in the btw panel's box (or on the canvas while it is open) hides the panel.
+        let in_box = self.input.read(cx).focus.is_focused(window);
         if self.btw_focused(window, cx)
             || (self.btw.panel.is_some()
                 && self.on_canvas()
-                && self
-                    .live_ref()
-                    .is_some_and(|l| l.model.mode == Mode::Normal))
+                && self.live_ref().is_some_and(|l| match l.model.mode {
+                    Mode::Normal => true,
+                    Mode::Modal => !in_box,
+                    Mode::Insert | Mode::AddProject => false,
+                }))
         {
             return self.close_btw(window, cx);
         }
@@ -483,15 +616,21 @@ impl Workbench {
         // M36: `r` on a front Bash permission card opens the inline deny-reason textarea.
         if key == "r"
             && self.on_canvas()
-            && self.live_ref().is_some_and(|l| {
-                l.model.mode == Mode::Modal
-                    && l.model
-                        .front()
-                        .is_some_and(|p| p.kind == clerse_protocol::ToolKind::Command)
-            })
+            && let Some(l) = self.live_mut()
+            && l.model.mode == Mode::Modal
+            && (l.model.front()).is_some_and(|p| p.kind == clerse_protocol::ToolKind::Command)
         {
             cx.stop_propagation();
-            self.start_perm_reply(None, window, cx);
+            l.sync_guard();
+            if e.is_held || l.guard.blocks(l.now_ms()) {
+                l.model.status = JUST_CAME.into();
+                l.restart_guard();
+                l.dirty = true;
+                return cx.notify();
+            }
+            if self.card_ready(window, cx) {
+                self.start_perm_reply(None, window, cx);
+            }
             return;
         }
         // Canvas `e`: rename the selected chat or branch (the same field a double click opens).

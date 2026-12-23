@@ -275,8 +275,9 @@ fn flushing_two_pending_notes_sends_one_update_per_view(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_notes_box_grows_with_its_text(cx: &mut TestAppContext) {
     let (_wb, cx) = focused_note(cx);
+    // Empty, it is as high as the card already.
     let empty = cx.debug_bounds("note-editor").unwrap().size.height;
-    for _ in 0..30 {
+    for _ in 0..90 {
         cx.simulate_keystrokes("enter");
     }
     cx.run_until_parked();

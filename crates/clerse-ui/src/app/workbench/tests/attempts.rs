@@ -102,6 +102,7 @@ fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_pro
                 &Call::TurnResend {
                     node_id: 1,
                     prompt: None,
+                    options: Default::default(),
                 },
                 Ok(json!({"user_node": user, "assistant_node": answer})),
             );
@@ -133,7 +134,8 @@ fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppC
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
     // The new attempt is shown in the old one's place, in the same window. No pill: a retry is
@@ -264,7 +266,8 @@ fn edit_opens_the_bubble_and_enter_sends_the_new_text_in_its_place(cx: &mut Test
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable per tool".into())
+            prompt: Some("Make the timeout configurable per tool".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -286,7 +289,8 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable now".into())
+            prompt: Some("Make the timeout configurable now".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -332,7 +336,8 @@ fn while_the_window_answers_retry_and_save_wait_and_the_editor_stays(cx: &mut Te
         sent(&wb, cx),
         [Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable now".into())
+            prompt: Some("Make the timeout configurable now".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -393,7 +398,7 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
     assert!(!editing(&wb, cx));
     assert!(matches!(
         &sent(&wb, cx)[..],
-        [Call::TurnResend { node_id: 1, prompt: Some(p) }] if p == changed
+        [Call::TurnResend { node_id: 1, prompt: Some(p), .. }] if p == changed
     ));
 
     // A reply's shown text too.
@@ -826,7 +831,8 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 3,
-            prompt: Some("After the clear again".into())
+            prompt: Some("After the clear again".into()),
+            options: Default::default(),
         }]
     );
 }
