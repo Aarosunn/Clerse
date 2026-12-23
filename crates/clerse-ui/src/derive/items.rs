@@ -177,6 +177,7 @@ pub(super) fn card(
         key: key.into(),
         label: label.into(),
         primary,
+        picked: None,
     };
     let seconds_left = clock.seconds_to(req.deadline_ms);
     let who = match req.driver {
@@ -225,10 +226,26 @@ pub(super) fn card(
             })
             .collect();
         let other = q.options.len();
+        let ticks = front.then_some(&model.ticked);
+        let words = ticks.and_then(|p| p.words.as_deref());
         options.extend(q.typed.then(|| {
             let at_cursor = front && other == model.option_cursor;
-            opt(&(other + 1).to_string(), "Other\u{2026}", at_cursor)
+            let label = words.map_or("Other\u{2026}".into(), plain_text);
+            opt(&(other + 1).to_string(), &label, at_cursor)
         }));
+        if q.several {
+            // "leave it empty" is no answer among others.
+            let ticked = |i: usize| ticks.is_some_and(|p| p.options.contains(&i));
+            for (i, o) in options.iter_mut().enumerate() {
+                o.picked = match i {
+                    i if i == other => Some(words.is_some()),
+                    i if q.optional && i + 1 == other => None,
+                    i => Some(ticked(i)),
+                };
+            }
+            let at_cursor = front && options.len() == model.option_cursor;
+            options.push(opt("enter", "done", at_cursor));
+        }
         options.push(decline);
         return PermissionCard {
             title: plain_text(&q.question),
@@ -534,7 +551,7 @@ pub(super) fn asked(input: &Value) -> String {
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
-    let vals: Vec<&str> = map.values().filter_map(Value::as_str).collect();
+    let vals: Vec<String> = map.values().filter_map(said_text).collect();
     (!vals.is_empty()).then(|| vals.join(", "))
 }
 

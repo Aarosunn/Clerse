@@ -361,22 +361,23 @@ fn titles(questions: &[InputQuestion]) -> Vec<String> {
 }
 
 /// What the user picked, for the CLI. `input` is the ask's input with their `answers` by question
-/// text: an option's label, or a list of labels where several can be picked. An optional one without an
-/// answer is left out. `None` if another has none, or one has an answer that was not to be chosen.
+/// text: an option's label or the user's own words, or a list of them where several can be picked. An
+/// optional one without an answer is left out. `None` if another has none, or one has an answer that
+/// was not to be chosen.
 pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
     if no_answer(questions).is_some() {
         return None;
     }
     let picked = questions.iter().zip(titles(questions)).map(|(q, title)| {
-        let is_option = |said: &str| q.options.iter().any(|o| o.label == said);
+        let fits = |said: &str| {
+            let typed = q.is_other && !said.trim().is_empty();
+            typed || q.options.iter().any(|o| o.label == said)
+        };
         let said = match &input["answers"][title] {
             Value::Null => vec![],
-            Value::String(said) => {
-                let typed = q.is_other && !said.trim().is_empty();
-                (typed || is_option(said)).then(|| vec![said.clone()])?
-            }
+            Value::String(said) => fits(said).then(|| vec![said.clone()])?,
             Value::Array(several) if q.multiple => {
-                let label = |v: &Value| v.as_str().filter(|s| is_option(s)).map(str::to_owned);
+                let label = |v: &Value| v.as_str().filter(|s| fits(s)).map(str::to_owned);
                 several.iter().map(label).collect::<Option<_>>()?
             }
             _ => return None,
