@@ -31,6 +31,7 @@ pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
     }
 }
 
+/// The status pill's word and clock (menu.js `pill`): `running 1:03` counts up from the turn's
 /// start, `waiting 41 s` down to the request's deadline (never below 0), and
 /// `waiting` alone when nothing counts.
 pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {

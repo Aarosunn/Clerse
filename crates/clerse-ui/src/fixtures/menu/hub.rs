@@ -1,4 +1,94 @@
+//! The live Hub's sidebar (H2b) as fixtures: `hub::live::scene` over a fixed `Live`, driven
+//! through the real reducer, with the preview's data (docs/artifact/menu.js: 13 canvases in six
+//! collections, 4 archived, 6 requests waiting).
+//!
+//! - `hub-sidebar`: labels, Recent current, every collection with its count.
+//! - `hub-sidebar-icons`: the same, collapsed to icons (hover a row with `SHOT_POINTER`).
+//! - `hub-sidebar-field`: the name field open, "Reading" typed.
+//! - `hub-sidebar-focus`: the sidebar has the keyboard, on Clerse (`ctrl-h j j j`).
+//!
+//! The list (H3), on the preview's list itself (menu.js `WORKSPACES` and `ARCHIVE`: who is in
+//! which collection, the chats, the "Last active" texts) at a fixed clock in UTC:
+//!
+//! - `hub-list`: Recent in its Today / This week / Earlier groups, one canvas waiting and two
+//!   running.
+//! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
+//! - `hub-list-archive`: Archive.
+//! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
+//! - `hub-list-no-daemon`: ours did not start, with the longest reason it gives (data of a newer
+//!   Clerse); "Try again". `hub-list-no-daemon-file`: a file it may not write.
+//!   `hub-list-no-daemon-copy`: no room for the copy before an upgrade.
+//!   `hub-list-put-aside`: the data was a development build's.
+//!   `hub-list-no-daemon-rows`: it went away while the list was shown.
+//! - `hub-list-starting`: ours copies the data before an upgrade.
+//! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
+//!   `hub-list-old-daemon-rows`: the same, above a list.
+//! - `hub-list-newer-daemon`: an older version was installed while a newer daemon runs.
+//!   `hub-list-old-window`: this window was left open during an update.
+//! - `hub-list-filter`: `/ee` typed, the field still has the keys.
+//! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
+//! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
+//!   and Collection give way.
+//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (`j x j space`).
+//!
+//! The marking keys (H4a). Each lists the keys pressed for the preview's reference shot
+//! of the same state:
+//!
+//! - `hub-list-range`: `j space v j j`, a mark and a live range ("Range · 4 marked").
+//! - `hub-list-cut`: `j space v j j escape x`, four rows cut ("4 cut") and the cut's toast.
+//! - `hub-list-refused`: `space space space d d`, three busy canvases marked: "Chat is running,
+//!   can't archive", the marks kept.
+//! - `hub-list-archived`: `j j space space space d d` and the daemon's answer: two archived, "1
+//!   running kept". Shoot with `SHOT_WAIT=1`: the toast shows for 2.2 s.
+//!
+//! Dragging rows onto a collection (H4b):
+//!
+//! - `hub-list-drag`: `j j j space space`, nvim-config and dotfiles marked. Shoot with
+//!   `SHOT_POINTER` pulling one of them over a collection (the drop target lights, nothing
+//!   else is state).
+//! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
+//!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
+//!
+//! New, folder first (H8a), each after the picker chose a folder and the daemon answered:
+//!
+//! - `hub-list-new`: `~/Desktop/sketches`, no canvas yet: it tops Recent, the cursor on it.
+//! - `hub-list-existing`: `~/Dev/Projects/clerse`, a canvas already: "Already a canvas in
+//!   Clerse, opening it" (shoot with `SHOT_WAIT=1`).
+//! - `hub-list-restored`: `old-experiments`, archived: "..., restored from Archive, opening it"
+//!   (`SHOT_WAIT=1`).
+//!
+//! Waiting (H6), on the preview's requests (menu.js `WT_FIX`) with a question in place of its
+//! long export script, opened from the sidebar row:
+//!
+//! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
+//! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
 //! - `hub-waiting-question`: the question waits for the user, so it is last and has no countdown.
+//! - `hub-waiting-files`: the first one Codex's, an edit of three files that covers more.
+//! - `hub-waiting-change`: the same after `e`, the change of each file under its path.
+//! - `hub-waiting-keys`: `?`, the keys sheet over it.
+//! - `hub-waiting-empty`: nothing waiting.
+//!
+//! Settings (H7a-H7d):
+//!
+//! - `hub-list-agents`: the list with the marks of more than one agent (P10).
+//! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
+//!   SHOT_W=900 it is the narrow sheet.
+//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
+//!   three always-allowed tools (H7b).
+//! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
+//! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
+//! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
+//! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
+//! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
+//! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
+//! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
+//!   focused, and one of a CLI this app does not know, without a report.
+//! - `hub-settings-add-account`: the same with "Add a Claude account" open and refused, its folder not there (D4).
+//! - `hub-settings-rename-account`: the second account's name being edited.
+//! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
+//! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
+//! - `hub-settings-cost-tokens`: Cost when the agent told its tokens and no price.
+
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use crate::state::NoDaemon;

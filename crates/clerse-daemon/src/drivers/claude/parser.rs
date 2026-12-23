@@ -182,9 +182,8 @@ pub(crate) struct AskLine {
     pub unknown: Vec<(String, Value)>,
 }
 
-/// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked.
-/// `permission_suggestions` is what Claude would remember for an "always": Clerse has its own
-/// rules.
+/// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked: the
+/// tool's name once more, what Claude would remember for an "always" (Clerse has its own rules), of
 /// which sort its reason is, whether only a policy of the program that started the CLI asks, and that
 /// it offers the Auto mode.
 const ASK_PARTS: &[&str] = &[

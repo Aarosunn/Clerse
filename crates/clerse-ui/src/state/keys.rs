@@ -794,7 +794,6 @@ impl Model {
         self.sent_words.insert(id.clone(), (req.node_id, words));
     }
 
-    /// What the user wrote for it, and what did not reach the daemon, goes to its chat's text box.
     /// There is no daemon, so the card of `req` goes: it comes back if the request still waits then,
     /// with the answer that got lost. Other words go to the chat's text box.
     pub(super) fn card_away(&mut self, req: &PermissionRequest) {
@@ -805,6 +804,7 @@ impl Model {
         self.returned.extend(typed);
     }
 
+    /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
     /// reach the daemon, goes to its chat's text box. Of an answer that may have reached it
     /// [`Self::settle_lost_answers`] finds out.
     pub(super) fn give_words_back(&mut self, req: &PermissionRequest) {

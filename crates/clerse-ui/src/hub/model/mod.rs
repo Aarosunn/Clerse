@@ -273,6 +273,7 @@ pub struct WaitRow {
     pub open: Option<WaitOpen>,
 }
 
+/// The Waiting sheet over the Hub (menu.js `makeWaiting`): every pending request in one list,
 /// soonest deadline first, then those without one; the selected one open in place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiting {

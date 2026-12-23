@@ -1,6 +1,13 @@
-//! Counts work for `dev/scripts/tools/perf-gate.sh`, which compares it with a tracked baseline.
 //! The five scenarios of `dev/scripts/tools/perf.sh`, zooms over long replies and over
 //! 20 windows, and changes, files
+//! and outputs of 5,000 lines, for a fixed number of frames, counted instead of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
+//! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
+//! numbers are the same on every machine and under any load. `working` and
+//! `waiting` are the ones with motion: a chat's marks move by themselves, and nothing else may be
+//! drawn for them.
+//!
+//! Each checks that what it counts really happened: work that is not done is no work saved.
+//! Ignored in a normal run, which has no baseline to compare with.
 use super::*;
 use crate::app::stats::Counts;
 use serde_json::{Map, Value};
@@ -12,6 +19,8 @@ fn sized(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Runs `frame` [`FRAMES`] times, each followed by what the frame before asked to draw, and writes
+/// what they cost to `$CLERSE_WORK_COUNTS/<scenario>.json`. With motion on, what the marks paint
 /// depends on the clock: those counts are left out. `most_views` is no sum: the most views that one
 /// frame rendered.
 fn count(

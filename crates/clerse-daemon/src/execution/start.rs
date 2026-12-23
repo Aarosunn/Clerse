@@ -85,8 +85,8 @@ pub fn start_turn(
     begin_turn(app, asked)
 }
 
-/// A new branch in `mode` under `parent_id`.
 /// Start a turn as a brand-new window `branch` under `parent_id` (used by `aside.branch`'s
+/// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
@@ -218,7 +218,6 @@ struct Request {
     /// `None` only in a resend: the original's text.
     prompt: Option<String>,
     resend: bool,
-    /// The turn starts a branch in this mode.
     /// The turn starts this branch of its own, whatever follows `node_id`.
     new_window: Option<NewBranch>,
     /// The message says how this shell ended; nobody wrote it.

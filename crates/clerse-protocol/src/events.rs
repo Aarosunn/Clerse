@@ -89,7 +89,6 @@ pub enum Event {
         text: String,
     },
     ControlRequest(PermissionRequest),
-    /// Answered by any client, timed out, or dropped.
     /// The deadline of a pending request changed (`global/questions_wait`): its new `deadline_ms`
     /// and `counts_from`, both absent when it waits for the user from now on.
     PermissionDeadline {

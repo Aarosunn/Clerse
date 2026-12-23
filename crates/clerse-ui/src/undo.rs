@@ -377,7 +377,6 @@ pub struct Undo {
     refused: Option<String>,
 }
 
-/// The daemon's lists leave out what is deleted, so they tell whether `c` happened.
 /// A thing that a list of the daemon's holds for as long as it is not deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listed {
@@ -663,8 +662,7 @@ impl Undo {
         self.lost.iter().any(|(of, _)| *of == s)
     }
 
-    /// `happened`: whether a call is done as far as the lists tell (`None`: not listed yet). A step
-    /// done in part counts as done, so `u` brings back all of it.
+    /// The daemon listed what there is: entries of steps no answer came for go back to the side
     /// they belong to. `there`: whether a thing is there as far as the lists tell (`None`: not listed
     /// yet). One that is done in part counts as done, so `u` brings back all of it.
     pub fn settle_lost(&mut self, there: impl Fn(Surface, Listed) -> Option<bool>) {

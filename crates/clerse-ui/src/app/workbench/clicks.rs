@@ -851,6 +851,7 @@ impl Workbench {
     }
 
     /// The card of request `id` in `win` shows all of its change, until it is answered. The window
+    /// stays where it is: at its end, the click would take the user past what they opened.
     fn show_all_of_ask(&mut self, win: WinId, id: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;

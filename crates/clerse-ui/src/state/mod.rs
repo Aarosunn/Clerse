@@ -75,7 +75,6 @@ pub enum Mode {
     AddProject,
 }
 
-/// `cursor`: a byte offset on a char boundary.
 /// A one-line text field: the text and a cursor (a byte offset between two characters, `text_pos`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
@@ -460,9 +459,8 @@ pub struct Model {
     menu_list_pending: bool,
     pub(super) subscribed: Option<ProjectId>,
     pub pick_folder: bool,
-    /// Refused `view.create` calls since the view last took this count.
-    /// The Views that answered `view.create` calls. The daemon may have handed back one that stood
-    /// already.
+    /// The Views that answered `view.create` calls since the view last took them. The daemon may
+    /// have handed back one that stood already, out of sight (`views::window::reveal`).
     pub views_made: Vec<clerse_protocol::ViewId>,
     pub first_texts: Vec<(NodeId, String)>,
     /// Replies moved into a note View whose `view.create` has not answered.

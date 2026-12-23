@@ -289,6 +289,8 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Before a derive: the Views asked for have arrived. One the daemon had already (a later edit
+    /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
     /// the keyboard (artifact `vwNewNote`: focus when empty) as soon as it has an editor (`note_made`).
     /// If the user went elsewhere since, it takes the words typed for it, not the keys.
     pub(crate) fn place_new_view(&mut self, cx: &mut Context<Self>) {
