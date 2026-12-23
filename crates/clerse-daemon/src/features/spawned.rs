@@ -345,6 +345,8 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
 pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
     let wanted = match &input["agents"] {
         Value::Null => None,
+        // A model's way to leave it out: nobody waits for the end of no agent.
+        Value::Array(ids) if ids.is_empty() => None,
         Value::Array(ids) => Some(
             (ids.iter())
                 .map(|id| {
