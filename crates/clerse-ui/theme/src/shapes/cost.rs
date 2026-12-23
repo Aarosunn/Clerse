@@ -33,7 +33,7 @@ impl CostBarGeom {
             .map(|(i, &v)| {
                 let left = i as f32 * (col_w + gap);
                 let h = if v > 0.0 && max_usd > 0.0 {
-                    ((v / max_usd) as f32 * cols_h).round().clamp(min_h, cols_h)
+                    ((v / max_usd) as f32 * cols_h).round().clamp(min_h.min(cols_h), cols_h)
                 } else {
                     0.0
                 };
@@ -182,6 +182,13 @@ mod tests {
         assert_eq!(g.cols[1], (104.0, 4.0));
         assert_eq!(g.cols[2], (208.0, 105.0));
         assert_eq!(g.cols[3], (312.0, 210.0));
+    }
+
+    #[test]
+    fn a_plot_lower_than_the_least_column_draws_each_day_at_its_full_height() {
+        let g = CostBarGeom::layout(&[0.01, 10.0], 10.0, 100.0, 3.0, 4.0, 4.0);
+        assert_eq!(g.cols[0].1, 3.0);
+        assert_eq!(g.cols[1].1, 3.0);
     }
 
     #[test]

@@ -30,7 +30,7 @@ impl ScrollbarGeom {
             return None;
         }
         let track = (axis_len - 2. * SCROLL_INSET).max(SCROLL_TRACK_MIN);
-        let thumb_len = (track * visible / total).clamp(SCROLL_THUMB_MIN, track);
+        let thumb_len = (track * visible / total).clamp(SCROLL_THUMB_MIN.min(track), track);
         let frac = (offset / over).clamp(0., 1.);
         let thumb_pos = (track - thumb_len) * frac;
         Some(ScrollbarGeom {
@@ -540,6 +540,13 @@ mod tests {
         assert_eq!(g.page_offset(600., 350.), Some(960.));
         let tiny = ScrollbarGeom::compute(400., 100., 50_000., 0.).unwrap();
         assert_eq!(tiny.thumb_len, SCROLL_THUMB_MIN);
+    }
+
+    #[test]
+    fn a_window_shorter_than_the_thumb_minimum_gets_a_thumb_as_long_as_its_track() {
+        let g = ScrollbarGeom::compute(30., 30., 3000., 0.).unwrap();
+        assert_eq!(g.track, SCROLL_TRACK_MIN);
+        assert_eq!(g.thumb_len, SCROLL_TRACK_MIN);
     }
 
     #[test]
