@@ -827,6 +827,42 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(said, [Some(EndReason::Cancelled)]);
 }
 
+/// The report of an agent came before the reply. What it cost stands on the reply however that ends, and
+/// once.
+#[tokio::test]
+async fn the_cost_of_a_report_stays_on_a_reply_that_has_none_of_its_own() {
+    let unsent = || {
+        let DriverEvent::TurnEnd(t) = completed(false) else {
+            unreachable!()
+        };
+        DriverEvent::TurnEnd(TurnEnd {
+            end: End::Interrupted,
+            unsent: true,
+            ..t
+        })
+    };
+    // Stopped before it was asked, with a cost of its own, killed.
+    for (end, cost) in [
+        (Some(unsent()), 0.5),
+        (Some(ended(End::Interrupted)), 0.75),
+        (None, 0.5),
+    ] {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        stopped(&mut turn, session, script, async |cli| {
+            let own = DriverEvent::OwnTurn { cost: Some(0.5) };
+            cli.says.send(own).unwrap();
+            if let Some(end) = end {
+                cli.says.send(end).unwrap();
+            }
+        })
+        .await;
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.end, Some(EndReason::Cancelled));
+        assert_eq!(stored.content.cost_usd, Some(cost));
+    }
+}
+
 #[tokio::test]
 async fn a_cli_that_does_not_react_to_a_stop_is_killed() {
     let (_dir, _app, mut turn) = new_turn();

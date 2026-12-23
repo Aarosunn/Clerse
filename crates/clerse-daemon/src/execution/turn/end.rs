@@ -39,8 +39,8 @@ impl Turn {
         };
         self.stop_agents();
         let is_error = error.is_some();
-        let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base)
-            .map(|c| c + self.own_cost);
+        let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base);
+        let cost_usd = self.with_own_cost(cost_usd);
         let c = &mut self.node.content;
         c.end = Some(reason);
         c.api_status = api_status;
@@ -126,6 +126,16 @@ impl Turn {
         }
     }
 
+    /// `cost` with that of the CLI's own turns in this one, which counts once. The turn may have no cost of
+    /// its own.
+    fn with_own_cost(&mut self, cost: Option<f64>) -> Option<f64> {
+        let own = Some(std::mem::take(&mut self.own_cost)).filter(|c| *c > 0.0);
+        match (cost, own) {
+            (Some(cost), Some(own)) => Some(cost + own),
+            (cost, own) => cost.or(own),
+        }
+    }
+
     /// The CLI never got the message, though the reply can have the words of a turn of the CLI's own:
     /// without a session, the next message brings the chat along.
     pub(super) fn not_heard(&mut self) {
@@ -173,6 +183,7 @@ impl Turn {
         );
         self.stop_agents();
         self.node.status = NodeStatus::Error;
+        self.node.content.cost_usd = self.with_own_cost(self.node.content.cost_usd);
         self.node.content.error = Some(msg.clone());
         self.node.content.end = Some(reason);
         self.stamp_finished();
