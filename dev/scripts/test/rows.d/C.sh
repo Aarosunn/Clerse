@@ -13,28 +13,23 @@ c_register() {
   B_IDS="${B_IDS:- }$* "
 }
 
-# c_settle: wiggle the pointer and wait for two captures 0.35 s apart to match (headless sway draws
-# frames on input, so glides and dissolves finish only while input arrives).
+# c_settle: wiggle the pointer and wait for two captures 0.35 s apart to match.
 c_settle() {
   local i a b
   for i in 1 2 3 4 5 6; do
-    pointer_move 120 800 >/dev/null 2>&1 || true; sleep 0.25
-    live_park >/dev/null 2>&1 || true; sleep 0.25
+    pointer_move 120 800 >/dev/null 2>&1; sleep 0.25
+    live_park >/dev/null 2>&1; sleep 0.25
     a=$(snap c-st-a); sleep 0.35; b=$(snap c-st-b)
     [ "$(ae "$a" "$b")" -lt 25 ] && return 0
   done
-  return 0
+  not_ready "the screen did not come to rest"
 }
 
-# c_undo_until <check...>: press Esc then u (up to 3 tries) until check passes.
-c_undo_until() {
-  local i
-  for i in 1 2 3; do
-    keys -k Escape -s 300 u; sleep 1.2
-    c_settle
-    until_ok 3 "$@" 2>/dev/null && return 0
-  done
-  return 1
+# c_undoes <check...>: one u takes one step back: the check holds, and still does once the canvas is at rest.
+c_undoes() {
+  c_settle
+  keys -k Escape -s 300 u
+  until_ok 5 "$@" 2>/dev/null && c_settle && "$@"
 }
 
 # c_grab X Y: hover, settle, press left button.
@@ -44,26 +39,11 @@ c_grab() { pointer_hover "$1" "$2"; sleep 0.35; pointer_down; }
 # camera is kept on opening, also when the selected chat is out of its view.
 c_canvas_up() { live_canvas_ready; }
 
-# c_canvas_settled: wiggle until the canvas is drawn and stable.
-c_canvas_settled() {
-  local i
-  for i in $(seq 16); do
-    b_wiggle; sleep 0.3
-    if c_canvas_up; then c_settle; return 0; fi
-  done
-  return 1
-}
+# c_canvas_settled: until the canvas is drawn and stable.
+c_canvas_settled() { until_ok 10 c_canvas_up || not_ready "the canvas is not on the screen" || return; c_settle; }
 
-# c_open_canvas: from the Hub, select the first canvas row and open it (retries once if a click is lost).
-c_open_canvas() {
-  pointer_start >/dev/null 2>&1 || true
-  local try
-  for try in 1 2; do
-    b_click_hub_row; b_click_hub_row
-    c_canvas_settled && return 0
-  done
-  return 1
-}
+# c_open_canvas: from the Hub, the first canvas.
+c_open_canvas() { hub_open && c_settle; }
 
 # c_hw: Hub world (reuses b_hw; ensures clean Recent view with 3 canvases).
 c_hw() {
@@ -93,7 +73,7 @@ row_S1() { # Rail 64 px: logo (Hub), "clerse", Add, ? keys, Waiting, house, gear
   wait_text 5 Collections "$H_SIDE" || { fail "rail logo (32,40) did not open Hub: $(screen_text "$H_SIDE")"; return 1; }
   # Return to canvas so cw stays on canvas
   pc 77 929 1.2
-  c_canvas_settled || true
+  c_canvas_settled || return 1
   row_msg="64 px rail shows vertical 'clerse', Add (32,160) opens drawer, gear (32,958) opens Settings, logo (32,40) opens Hub"
 }
 
@@ -154,12 +134,11 @@ row_S13() { # Columns Name, Collection, Chats, Last active, Status
   row_msg="all 5 columns shown at 1600 px: Name, Collection, Chats, Last active, Status (OCR: $hdr)"
 }
 
-row_S14() { # Recent groups Today / This week / Earlier
+row_S14() { # Recent groups by day; every canvas of this session is of today (This week, Earlier: unit tests of the hub)
   c_hw || return 1
-  local body
-  body=$(screen_text "1340x200+250+200")
-  grep -qi "Today" <<<"$body" || { fail "Recent list missing 'Today' group header: $body"; return 1; }
-  row_msg="Recent list shows 'Today' group header for current canvases (OCR; This week/Earlier covered by unit tests)"
+  reads ws-group-0 "Today" || { fail "the first group's header reads: ${ui_read:-nothing}"; return 1; }
+  is_gone ws-group-1 || { fail "a second group is drawn though every canvas is of today"; return 1; }
+  row_msg="one group, Today, for canvases of today (This week and Earlier are not made here)"
 }
 
 row_S15() { # Row status pill waiting / writing with timers
@@ -231,29 +210,26 @@ row_S25() { # Toast and status line "loc · n of m · marked/cut"
   row_msg="status line '$f0' -> '$f1'; archive toast drawn ($td px, OCR: '$toast') and undone"
 }
 
-row_S28() { # Waiting request box: path/cmd shown, c copies ("Copied")
+row_S28() { # Waiting request box: the path is shown, c copies it ("Copied")
   c_hw || return 1
   b_card || { fail "no pending card for S28"; return 1; }
-  b_open_waiting || {
-    q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
-    b_settle_turns >/dev/null
-    fail "Waiting did not open: $(screen_text)"
-    return 1
-  }
-  sleep 0.8
-  # Press c to copy the request
-  keys c -s 400; sleep 0.5; b_wiggle; sleep 0.3
-  local ok_copy=0
-  screen_has "Copied" "1000x600+240+150" && ok_copy=1
-  local clip=""
-  if command -v wl-paste >/dev/null 2>&1; then
-    clip=$(WAYLAND_DISPLAY=$(<"$live_work/wayland-display") wl-paste 2>/dev/null || true)
-  fi
+  s28_check; local rc=$?
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null
   keys -k Escape -s 300; keys -k Escape -s 300
-  [ "$ok_copy" = 1 ] || [ -n "$clip" ] || { fail "c did not show 'Copied' or populate clipboard"; return 1; }
-  row_msg="Waiting request open, c triggered copy (Copied=$ok_copy, clip=${#clip} chars)"
+  return $rc
+}
+s28_check() {
+  local path clip
+  path=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].input.file_path')
+  [ -n "$path" ] && [ "$path" != null ] || { fail "the request names no path: $(q events.subscribe '{"project_id":1}' | cut -c1-300)"; return 1; }
+  b_open_waiting && wait_rest wait-copy || { fail "Waiting did not open: $(screen_text)"; return 1; }
+  reads wait-sheet "${path##*/}" || { fail "the request's path is not shown: ${ui_read//$'\n'/ | }"; return 1; }
+  keys c
+  until_ok 3 reads wait-copy "Copied" 2>/dev/null || { fail "c did not show Copied: ${ui_read:-nothing}"; return 1; }
+  clip=$(live_clipboard) || return 1
+  [[ $clip == *"$path"* ]] || { fail "the clipboard holds \"$clip\", not $path"; return 1; }
+  row_msg="the request's path is shown; c said Copied and the clipboard holds it"
 }
 
 # ================================================================ C lane (canvas, sections, tiles, gutters, scrollbars)
@@ -430,10 +406,10 @@ row_C27() { # Gutters between main & tiles and between split tiles drag to chang
   gx2=$((gx - 50))
   c27_drag1() { c_grab "$gx" "$gy"; pointer_glide "$gx2" "$gy"; pointer_up; c_settle; }
   c27_w_changed() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" != "$w0" ]; }
-  gesture_until c27_w_changed -- c27_drag1 || { fail "main-tile gutter drag at ($gx,$gy)->($gx2,$gy) did not change chat_w ($w0)"; return 1; }
+  gesture c27_w_changed -- c27_drag1 || { fail "main-tile gutter drag at ($gx,$gy)->($gx2,$gy) did not change chat_w ($w0)"; return 1; }
   w1=$(c_sec_now "$C_CHAT" | jq '.chat_w')
   c27_w_restored() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" = "$w0" ]; }
-  c_undo_until c27_w_restored || { fail "u did not undo main-tile gutter drag ($w1 -> want $w0, got $(c_sec_now "$C_CHAT" | jq '.chat_w'))"; return 1; }
+  c_undoes c27_w_restored || { fail "u did not undo main-tile gutter drag ($w1 -> want $w0, got $(c_sec_now "$C_CHAT" | jq '.chat_w'))"; return 1; }
   # Gutter 2: between branch 1 and branch 2.
   # Tiles area: x = 80+14+760+14 = 868, width = 2400 - 28 - 760 - 14 = 1598.
   # Split share 0.66 -> branch pair width ~ 1598*0.66 - 7 = 1047; inner share 0.5 -> gutter at 868 + 524 = 1392.
@@ -443,10 +419,10 @@ row_C27() { # Gutters between main & tiles and between split tiles drag to chang
   ix2=$((ix + 50))
   c27_drag2() { c_grab "$ix" "$iy"; pointer_glide "$ix2" "$iy"; pointer_up; c_settle; }
   c27_s_changed() { [ "$(c_sec_now "$C_CHAT" | jq '.tree.split.a.split.share')" != "$s0" ]; }
-  gesture_until c27_s_changed -- c27_drag2 || { fail "branch-branch gutter drag at ($ix,$iy)->($ix2,$iy) did not change share ($s0)"; return 1; }
+  gesture c27_s_changed -- c27_drag2 || { fail "branch-branch gutter drag at ($ix,$iy)->($ix2,$iy) did not change share ($s0)"; return 1; }
   s1=$(c_sec_now "$C_CHAT" | jq '.tree.split.a.split.share')
   c27_s_restored() { [ "$(c_sec_now "$C_CHAT" | jq '.tree.split.a.split.share')" = "$s0" ]; }
-  c_undo_until c27_s_restored || { fail "u did not undo branch-branch gutter drag ($s1 -> want $s0)"; return 1; }
+  c_undoes c27_s_restored || { fail "u did not undo branch-branch gutter drag ($s1 -> want $s0)"; return 1; }
   row_msg="main gutter chat_w $w0->$w1->u; split gutter share $s0->$s1->u"
 }
 
@@ -460,10 +436,10 @@ row_C28() { # Section right/bottom/corner edges resize the section; u undoes
   cx2=$((cx + 60)); cy2=$((cy + 40))
   c28_drag() { c_grab "$cx" "$cy"; pointer_glide "$cx2" "$cy2"; pointer_up; c_settle; }
   c28_changed() { [ "$(c_sec_now "$C_CHAT" | jq -c '[.w, .h]')" != "$wh0" ]; }
-  gesture_until c28_changed -- c28_drag || { fail "section corner drag ($cx,$cy)->($cx2,$cy2) did not resize ($wh0)"; return 1; }
+  gesture c28_changed -- c28_drag || { fail "section corner drag ($cx,$cy)->($cx2,$cy2) did not resize ($wh0)"; return 1; }
   wh1=$(c_sec_now "$C_CHAT" | jq -c '[.w, .h]')
   c28_restored() { [ "$(c_sec_now "$C_CHAT" | jq -c '[.w, .h]')" = "$wh0" ]; }
-  c_undo_until c28_restored || { fail "u did not undo section resize ($wh1 -> want $wh0)"; return 1; }
+  c_undoes c28_restored || { fail "u did not undo section resize ($wh1 -> want $wh0)"; return 1; }
   row_msg="section corner resize $wh0 -> $wh1, u restored $wh0"
 }
 
@@ -475,7 +451,7 @@ row_C29() { # Double-click a gutter restores the default layout; u undoes
   read -r gx gy < <(c_w2s 861 500)
   c29_drag() { c_grab "$gx" "$gy"; pointer_glide $((gx - 60)) "$gy"; pointer_up; c_settle; }
   c29_moved() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" != "$w0" ]; }
-  gesture_until c29_moved -- c29_drag || { fail "C29 setup gutter drag did not move chat_w ($w0)"; return 1; }
+  gesture c29_moved -- c29_drag || { fail "C29 setup gutter drag did not move chat_w ($w0)"; return 1; }
   w_custom=$(c_sec_now "$C_CHAT" | jq '.chat_w')
   # Recompute exact screen spot of the moved gutter: world x = 80 + 14 + chat_w + 7
   local gwx gnx gny
@@ -483,11 +459,11 @@ row_C29() { # Double-click a gutter restores the default layout; u undoes
   read -r gnx gny < <(c_w2s "$gwx" 500)
   c29_dbl() { pointer_dblclick "$gnx" "$gny"; sleep 1.2; c_settle; }
   c29_reset_ok() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" != "$w_custom" ]; }
-  gesture_until c29_reset_ok -- c29_dbl || { fail "double-clicking gutter at ($gnx,$gny) did not reset layout (chat_w stayed $w_custom)"; return 1; }
+  gesture c29_reset_ok -- c29_dbl || { fail "double-clicking gutter at ($gnx,$gny) did not reset layout (chat_w stayed $w_custom)"; return 1; }
   local w_def
   w_def=$(c_sec_now "$C_CHAT" | jq '.chat_w')
   c29_undo_ok() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" = "$w_custom" ]; }
-  c_undo_until c29_undo_ok || { fail "u did not restore custom chat_w ($w_def -> want $w_custom)"; return 1; }
+  c_undoes c29_undo_ok || { fail "u did not restore custom chat_w ($w_def -> want $w_custom)"; return 1; }
   row_msg="gutter double-click reset chat_w $w_custom -> $w_def, u restored $w_custom"
 }
 
@@ -501,10 +477,10 @@ row_C30() { # Dragging the section title moves the whole section; u undoes
   tx2=$((tx + 80)); ty2=$((ty + 60))
   c30_drag() { c_grab "$tx" "$ty"; pointer_glide "$tx2" "$ty2"; pointer_up; c_settle; }
   c30_moved() { [ "$(c_sec_now "$C_CHAT" | jq -c '[.x, .y]')" != "$xy0" ]; }
-  gesture_until c30_moved -- c30_drag || { fail "section title drag ($tx,$ty)->($tx2,$ty2) did not move section ($xy0)"; return 1; }
+  gesture c30_moved -- c30_drag || { fail "section title drag ($tx,$ty)->($tx2,$ty2) did not move section ($xy0)"; return 1; }
   xy1=$(c_sec_now "$C_CHAT" | jq -c '[.x, .y]')
   c30_restored() { [ "$(c_sec_now "$C_CHAT" | jq -c '[.x, .y]')" = "$xy0" ]; }
-  c_undo_until c30_restored || { fail "u did not undo section move ($xy1 -> want $xy0)"; return 1; }
+  c_undoes c30_restored || { fail "u did not undo section move ($xy1 -> want $xy0)"; return 1; }
   row_msg="section title drag moved $xy0 -> $xy1, u restored $xy0"
 }
 
@@ -519,9 +495,9 @@ row_C34() { # Dragging a branch tile by its header reorders the split tree; u un
   read -r dx dy < <(c_w2s 898 450)
   c34_drag() { c_grab "$bx" "$by"; pointer_glide $(( (bx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   c34_moved() { [ "$(c_sec_leaves "$C_CHAT")" = "[{\"branch\":$C_BR2},{\"branch\":$C_BR1},{\"views\":1}]" ]; }
-  gesture_until c34_moved -- c34_drag || { fail "branch tile drag ($bx,$by)->($dx,$dy) did not reorder leaves (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
+  gesture c34_moved -- c34_drag || { fail "branch tile drag ($bx,$by)->($dx,$dy) did not reorder leaves (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   c34_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
-  c_undo_until c34_restored || { fail "u did not undo branch tile reorder"; return 1; }
+  c_undoes c34_restored || { fail "u did not undo branch tile reorder"; return 1; }
   row_msg="branch 2 dragged left of branch 1 ($l0 -> reordered -> u restored)"
 }
 
@@ -535,9 +511,9 @@ row_C35() { # The chat stays top left: dragging its tab moves the whole section;
   read -r dx dy < <(c_w2s 400 250)
   c35_drag() { c_grab "$cx" "$cy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   c35_moved() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x > $s.x + 100' >/dev/null && [ "$(c_sec_place "$C_CHAT")" = "$p0" ]; }
-  gesture_until c35_moved -- c35_drag || { fail "chat tab drag ($cx,$cy)->($dx,$dy) did not move the section with its tiles as they were: $(c_sec_now "$C_CHAT")"; return 1; }
+  gesture c35_moved -- c35_drag || { fail "chat tab drag ($cx,$cy)->($dx,$dy) did not move the section with its tiles as they were: $(c_sec_now "$C_CHAT")"; return 1; }
   c35_back() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x == $s.x and .y == $s.y' >/dev/null; }
-  c_undo_until c35_back || { fail "u did not put the section back"; return 1; }
+  c_undoes c35_back || { fail "u did not put the section back"; return 1; }
   row_msg="the chat's tab moved the section, its tiles unchanged; u put it back"
 }
 
@@ -599,28 +575,27 @@ c24_check() {
 
 row_C8() { # Camera fit: zoom clamped 0.4-1.0, keeps zoom if >= 0.7
   c_sec_reset || return 1
-  # Take zoom to 0.8 (>= 0.7), then select chat via crumb switcher -> zoom must stay >= 0.7
-  local z0 z1
+  c8_fit 0.8 && b_eq "the zoom of 0.8 after the chat was brought back" "$c8_zoom" 0.8 || return 1
+  c8_fit 0.3 || return 1
+  awk -v z="$c8_zoom" 'BEGIN { exit !(z >= 0.4 && z <= 1) }' || { fail "from 0.3 the fit went to $c8_zoom, outside 0.4 to 1"; return 1; }
+  row_msg="picked in the switcher the chat came back into view: 0.8 was kept, 0.3 went to $c8_zoom"
+}
+# c8_fit <zoom>: the canvas at that zoom with the chat out of view; picked in the switcher it is whole on the page. c8_zoom: the zoom then.
+c8_fit() {
   live_stop_ui # first: the app saves its own camera when it goes, over what is set here
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":0,"y":0,"zoom":0.8},"windows":[],"sections":[]}}' >/dev/null
-  live_launch_ui || return 1; sleep 1
-  c_open_canvas || return 1
-  sleep 1.5; c_settle
-  z0=$(cvs | jq '.camera.zoom')
-  awk -v z="$z0" 'BEGIN { exit !(z >= 0.4 && z <= 1.01) }' || { fail "fitted zoom $z0 outside [0.4, 1.0]"; return 1; }
-  # Zoom in via + to >= 0.75 if needed
-  local i
-  for i in 1 2 3 4 5; do
-    awk -v z="$(cvs | jq '.camera.zoom')" 'BEGIN { exit !(z >= 0.75) }' && break
-    pc 935 961 0.6
+  # A canvas opens with the camera it was left with only when that is further out than the fit.
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":9000,"y":9000,"zoom":0.3},"windows":[],"sections":[]}}' >/dev/null
+  live_launch_ui || return 1
+  click_on ws-row-0 && wait_ui '.view == "Canvas" and (.moving | not)' 10 || { fail "the canvas did not open"; return 1; }
+  local tenths
+  for ((tenths = 4; tenths <= $(jq -n "$1 * 10 | round"); tenths++)); do
+    click_on bar-ZoomIn && wait_ui "(.zoom * 10 | round) == $tenths and (.moving | not)" || { fail "+ did not take the zoom to 0.$tenths: $(ui_jq .zoom)"; return 1; }
   done
-  sleep 1.5
-  z0=$(cvs | jq '.camera.zoom')
-  # Trigger fit via chat switcher (click crumb title 800,32 -> click first row 720,100)
-  pc 800 32 0.6; pc 720 100 1.2; c_settle; sleep 1.2
-  z1=$(cvs | jq '.camera.zoom')
-  awk -v z="$z1" 'BEGIN { exit !(z >= 0.69) }' || { fail "camera fit dropped zoom below 0.7 ($z0 -> $z1)"; return 1; }
-  row_msg="camera fit clamped in [0.4,1.0] and kept zoom >= 0.7 ($z0 -> $z1)"
+  is_gone "win-$C_CHAT" || { fail "at $1 the chat is in view from the start: a fit would prove nothing"; return 1; }
+  click_on crumb-title && wait_rest chat-switcher || { fail "the crumb opened no switcher"; return 1; }
+  click_on chat-switcher/switcher-row-0 || { fail "no chat in the switcher"; return 1; }
+  wait_for "win-$C_CHAT" || { fail "the chat did not come into view"; return 1; }
+  wait_still; c8_zoom=$(ui_jq '.zoom * 100 | round / 100')
 }
 
 # c_world_two: 1 project with 2 root chats (C_CH1, C_CH2) for multi-chat rows (C9, C15, C16, C17, C31)
@@ -728,7 +703,7 @@ row_C15() { # A new chat is placed 120 below the previous chat's whole tree
   wait_still
   c15_drag() { drag_to "chat-section-$C_CH2/section-title" 60,0; c_settle; }
   c15_saved() { [ "$(c_sec_now "$C_CH2")" != null ]; }
-  gesture_until c15_saved -- c15_drag || { fail "a drag on the derived chat 2's title saved no place"; return 1; }
+  gesture c15_saved -- c15_drag || { fail "a drag on the derived chat 2's title saved no place"; return 1; }
   local y2 gap
   y2=$(c_sec_now "$C_CH2" | jq '.y')
   # From window to window: chat 1's ends 14 px above the bottom of its stored box (112 + 626), chat 2's starts 12 px under
@@ -788,9 +763,9 @@ row_C17() { # Chats never overlap (gap 80): dragged one stays, other pushed, u u
       | $o != null and $m != null and $o != $b1
         and c_apart($o; $m)' >/dev/null
   }
-  gesture_until c17_pushed -- c17_drag || { fail "dropping chat 2 onto chat 1 did not push chat 1 clear with >=80 gap: $(cvs | jq -c .sections)"; return 1; }
+  gesture c17_pushed -- c17_drag || { fail "dropping chat 2 onto chat 1 did not push chat 1 clear with >=80 gap: $(cvs | jq -c .sections)"; return 1; }
   c17_undone() { [ "$(c_sec_now "$C_CH1")" = "$s1_before" ]; }
-  c_undo_until c17_undone || { fail "u did not restore chat 1 after overlap push"; return 1; }
+  c_undoes c17_undone || { fail "u did not restore chat 1 after overlap push"; return 1; }
   row_msg="chat 2 dropped on chat 1 pushed chat 1 clear (gap >= 80), one u restored both"
 }
 
@@ -808,9 +783,9 @@ row_C31() { # Sections push each other as whole boxes (gap 80)
         and $o.w == $b1.w and $o.h == $b1.h
         and c_apart($o; $m)' >/dev/null
   }
-  gesture_until c31_pushed -- c31_drag || { fail "section push did not move chat 1 as a whole box with >=80 gap"; return 1; }
+  gesture c31_pushed -- c31_drag || { fail "section push did not move chat 1 as a whole box with >=80 gap"; return 1; }
   c31_undone() { [ "$(c_sec_now "$C_CH1")" = "$s1_before" ]; }
-  c_undo_until c31_undone || { fail "u did not restore chat 1 after section push"; return 1; }
+  c_undoes c31_undone || { fail "u did not restore chat 1 after section push"; return 1; }
   row_msg="section 1 pushed as a whole box (w/h preserved, gap >= 80) and u restored"
 }
 
@@ -855,20 +830,24 @@ row_C38() { # Scrollbars: wheel scroll moves a tall chat and shows floating scro
     if hub_up; then c_open_canvas || return 1; fi
   fi
   c_settle
-  local a b d
-  a=$(snap c38-before)
-  # Hover inside the chat body (800, 500) and scroll up with the wheel; wiggle slightly so headless sway draws
-  pointer_hover 800 500; sleep 0.3
-  pointer_wheel -120 8; sleep 0.25; pointer_move 802 500; sleep 0.25
-  b=$(snap c38-after)
-  d=$(ae "$a" "$b")
-  if [ "$d" -lt 500 ]; then
-    pointer_wheel 120 8; sleep 0.25; pointer_move 804 500; sleep 0.25
-    b=$(snap c38-after)
-    d=$(ae "$a" "$b")
-  fi
-  [ "$d" -gt 1000 ] || { fail "wheel scroll inside tall chat changed only $d px"; return 1; }
-  row_msg="wheel scroll over tall chat scrolled content and drew scrollbar pill ($d px changed)"
+  local w y0 y1
+  w=$(cw)
+  is_gone "$w/cwsb-v-$(chat)-thumb" || { fail "the scrollbar shows before anything was scrolled"; return 1; }
+  # The names of messages far off are not drawn: the same one before and after says how far it went.
+  c38_y() { ui_jq --arg w "$w/$1" '[.marks[] | select(.path == $w)][0].bounds[1]'; }
+  local seen
+  seen=$(ui_jq -r --arg w "$w/" '[.marks[] | select(.path | startswith($w)) | select(.h > 0 and (.name | test("^(msg|reply)-"))) | .name] | first')
+  y0=$(c38_y "$seen")
+  hover_on "$w" 0.5 0.4 || return 1
+  pointer_wheel -15 2
+  wait_for "$w/cwsb-v-$(chat)-thumb" 2 || { fail "a turn of the wheel drew no scrollbar"; return 1; }
+  # outside the window's right edge
+  awk -v bar="$(ui_box "$w/cwsb-v-$(chat)-thumb")" -v edge="$(at "$w" 1 0.5 | cut -d' ' -f1)" 'BEGIN { split(bar, b, " "); exit !(b[1] >= edge - 2) }' ||
+    { fail "the scrollbar ($(ui_box "$w/cwsb-v-$(chat)-thumb")) is not outside the window ($(ui_box "$w"))"; return 1; }
+  y1=$(c38_y "$seen")
+  awk -v a="$y0" -v b="$y1" 'BEGIN { exit !(b - a > 20) }' || { fail "two notches up moved $seen from y $y0 to $y1"; return 1; }
+  wait_gone "$w/cwsb-v-$(chat)-thumb" 4 || { fail "the scrollbar did not fade"; return 1; }
+  row_msg="two notches of the wheel moved $seen from y $y0 to $y1; the bar stood outside the right edge and went again (drag and track clicks: gpui tests)"
 }
 
 # ================================================================ V lane (Views window, cards, drags, list)
@@ -950,49 +929,47 @@ row_V2() { # One Views window per chat, section column, header "name · n" with 
   magick "$live_work/v2.png" -crop 160x32+755+124 +repage -resize 400% -colorspace Gray -threshold 55% -negate "$live_work/v2-hdr.png"
   local hdr
   hdr=$(tesseract "$live_work/v2-hdr.png" - --psm 7 2>/dev/null | tr -s ' \n' ' ')
-  grep -qiE "Views.*2|2" <<<"$hdr" || { fail "Views window header does not read 'Views · 2': '$hdr'"; return 1; }
+  grep -qiE "Views.{1,4}2 ?$" <<<"$hdr" || { fail "Views window header does not read 'Views · 2': '$hdr'"; return 1; }
   row_msg="Views window header reads '$hdr' with 2 tiled cards"
 }
 
-row_V3() { # Cards tile inside the Views window (2 and 3 cards split without overlapping)
+row_V3() { # Cards tile inside the Views window: apart from each other, none under its least size
   c_world_views || return 1
   c_views_clear
-  local v1 v2 v3
-  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"CardOne\",\"text\":\"alpha body text\"}}" | jq .id)
-  v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"CardTwo\",\"text\":\"bravo body text\"}}" | jq .id)
-  v3=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"CardThree\",\"text\":\"charlie body text\"}}" | jq .id)
+  local v boxes=
+  for v in alpha bravo charlie; do
+    v=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"$v\",\"text\":\"$v body text\"}}" | jq .id)
+    boxes+="win-$(c_card "$v") "
+  done
   c_views_reset null || return 1
-  capture "$live_work/v3.png"
-  local t1 t2 t3 all
-  t1=$(ocr "$live_work/v3.png" "260x60+770+190" | tr -s ' \n' ' ')
-  t2=$(ocr "$live_work/v3.png" "260x60+1060+190" | tr -s ' \n' ' ')
-  t3=$(ocr "$live_work/v3.png" "260x60+770+490" | tr -s ' \n' ' ')
-  all="$t1 | $t2 | $t3"
-  grep -qi "alpha" <<<"$all" && grep -qi "bravo" <<<"$all" && grep -qi "charlie" <<<"$all" || {
-    fail "tiled Views window missing one of 3 card bodies: $all"
-    return 1
-  }
-  row_msg="3 cards tiled inside Views window (top-left alpha, top-right charlie, bottom bravo via OCR)"
+  wait_still
+  local name all=
+  for name in $boxes; do
+    reads "$name" "body text" || { fail "the card $name reads: ${ui_read:-nothing}"; return 1; }
+    all+="$(ui_box "$name")"$'\n'
+  done
+  # 170 x 120 at least, 8 between two (canvas px), all in the window; 2 px of rounding
+  awk -v z="$(ui_jq .zoom)" -v win="$(ui_box views-win)" 'BEGIN { split(win, w, " ") }
+    NF { n++; x[n] = $1; y[n] = $2; r[n] = $1 + $3; b[n] = $2 + $4
+      if ($3 < 170 * z - 2 || $4 < 120 * z - 2 || x[n] < w[1] - 1 || y[n] < w[2] - 1 || r[n] > w[1] + w[3] + 1 || b[n] > w[2] + w[4] + 1) bad = 1 }
+    END { g = 8 * z - 2; for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+        if (r[i] + g > x[j] && r[j] + g > x[i] && b[i] + g > y[j] && b[j] + g > y[i]) bad = 1
+      exit !(n == 3 && !bad) }' <<<"$all" || { fail "the three cards overlap, are too small or leave the window ($(ui_box views-win)): $(tr '\n' ';' <<<"$all")"; return 1; }
+  row_msg="3 cards stand apart inside the Views window: $(tr '\n' ';' <<<"$all")"
 }
 
 row_V4() { # Views window + menu: Note, Image, File; picking Note creates a note View
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  local n0 px py
+  local n0 i=0 word
   n0=$(q view.list '{"project_id":1}' | jq length)
-  # Views window `+` button: right end of Views tab, left of `-` (world x ~ 1528, y = 125)
-  read -r px py < <(c_w2s 1528 125)
-  pc "$px" "$py" 0.8; c_settle
-  local menu_txt
-  menu_txt=$(screen_text "360x220+$((px - 200))+$((py + 5))")
-  grep -qi "Note" <<<"$menu_txt" && grep -qi "Image" <<<"$menu_txt" && grep -qi "File" <<<"$menu_txt" || {
-    fail "Views + menu at ($px,$py) did not show Note/Image/File: $menu_txt"
-    return 1
-  }
-  # Click Note row (first row of menu, right-aligned under +: x = px - 100, y = py + 32)
-  v4_pick() { pc $((px - 100)) $((py + 32)) 0.9; c_settle; views_n_gt "$n0" && return 0; pc "$px" "$py" 0.6; pc $((px - 100)) $((py + 44)) 0.9; c_settle; }
-  gesture_until views_n_gt "$n0" -- v4_pick || { fail "clicking Note in Views + menu created no View"; return 1; }
+  click_on views-win-add && wait_rest popover-row-0 || { fail "the Views window's + opened no menu"; return 1; }
+  for word in Note Image File; do
+    reads "popover-row-$i" "$word" || { fail "row $i of the menu reads: ${ui_read:-nothing}, not $word"; return 1; }
+    i=$((i + 1))
+  done
+  gesture views_n_gt "$n0" -- click_on popover-row-0 || { fail "a click on Note in the + menu created no View"; return 1; }
   q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note")' >/dev/null || { fail "created View is not a note"; return 1; }
   row_msg="Views + menu showed Note/Image/File and Note created a note View"
 }
@@ -1006,7 +983,7 @@ row_V5() { # Minimise the Views window (undoable, persisted)
   v5_minimised() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" = true ]; }
   click_on views-win-min && until_ok 5 v5_minimised || { fail "the Views window's - did not store it minimised"; return 1; }
   v5_open() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" != true ]; }
-  c_undo_until v5_open || { fail "u did not bring the Views window back"; return 1; }
+  c_undoes v5_open || { fail "u did not bring the Views window back"; return 1; }
   row_msg="Views window minimised (saved) and u brought it back"
 }
 
@@ -1022,7 +999,7 @@ row_V6() { # Views window name renames by double-click (undoable)
   sleep 1.2; c_settle
   b_eq "renamed Views window" "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" "DeckRenamed" || return 1
   v6_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" != "DeckRenamed" ]; }
-  c_undo_until v6_restored || { fail "u did not undo Views window rename"; return 1; }
+  c_undoes v6_restored || { fail "u did not undo Views window rename"; return 1; }
   row_msg="double-click renamed Views window to 'DeckRenamed' and u restored it"
 }
 
@@ -1041,9 +1018,9 @@ row_V8() { # Dragging a card by its header inside Views window reorders the tree
   read -r tx ty < <(c_w2s 1200 180)
   v8_drag() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; sleep 0.4; pointer_up; c_settle; }
   v8_changed() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" != "$t0" ]; }
-  gesture_until v8_changed -- v8_drag || { fail "dragging card 2 header ($fx,$fy)->($tx,$ty) did not reorder the cards ($t0)"; return 1; }
+  gesture v8_changed -- v8_drag || { fail "dragging card 2 header ($fx,$fy)->($tx,$ty) did not reorder the cards ($t0)"; return 1; }
   v8_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" = "$t0" ]; }
-  c_undo_until v8_restored || { fail "u did not undo card reorder"; return 1; }
+  c_undoes v8_restored || { fail "u did not undo card reorder"; return 1; }
   row_msg="card 2 dragged onto card 1 reordered the cards and u restored it"
 }
 
@@ -1058,11 +1035,11 @@ row_V9() { # Dropping a card outside the section makes it loose (min 420x300); u
   read -r fx fy < <(c_w2s 1150 159)
   v9_drag() { c_grab "$fx" "$fy"; pointer_glide 1490 350; sleep 0.4; pointer_up; c_settle; }
   v9_loose() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null and .place.w >= 420 and .place.h >= 300" >/dev/null; }
-  gesture_until v9_loose -- v9_drag || { fail "dragging card out ($fx,$fy)->(1490,350) did not make it loose >=420x300: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
+  gesture v9_loose -- v9_drag || { fail "dragging card out ($fx,$fy)->(1490,350) did not make it loose >=420x300: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   local pl
   pl=$(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")
   v9_tiled() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place == null" >/dev/null; }
-  c_undo_until v9_tiled || { fail "u did not put pulled-out card back in Views window"; return 1; }
+  c_undoes v9_tiled || { fail "u did not put pulled-out card back in Views window"; return 1; }
   row_msg="card pulled out loose ($pl) and u tiled it back"
 }
 
@@ -1089,7 +1066,7 @@ row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just 
   read -r fx fy < <(c_w2s 1760 174)
   v10_move() { c_grab "$fx" "$fy"; pointer_glide "$fx" $((fy + 60)); sleep 0.3; pointer_up; c_settle; }
   v10_moved() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null and .place.y > 190" >/dev/null; }
-  gesture_until v10_moved -- v10_move || { fail "moving loose card on canvas did not update place.y: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
+  gesture v10_moved -- v10_move || { fail "moving loose card on canvas did not update place.y: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   # Now drag loose card onto the Views window (world 1200, 400) -> tiles again (place == null)
   local ny
   ny=$(q view.list '{"project_id":1}' | jq ".[] | select(.id == $v1) | .place.y + 14")
@@ -1097,22 +1074,21 @@ row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just 
   read -r tx ty < <(c_w2s 1200 400)
   v10_tile() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; sleep 0.4; pointer_up; c_settle; }
   v10_tiled() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place == null" >/dev/null; }
-  gesture_until v10_tiled -- v10_tile || { fail "dropping loose card on Views window ($fx,$fy)->($tx,$ty) did not tile it"; return 1; }
+  gesture v10_tiled -- v10_tile || { fail "dropping loose card on Views window ($fx,$fy)->($tx,$ty) did not tile it"; return 1; }
   v10_loose() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null" >/dev/null; }
-  c_undo_until v10_loose || { fail "u did not undo tiling loose card"; return 1; }
+  c_undoes v10_loose || { fail "u did not undo tiling loose card"; return 1; }
   row_msg="loose card moved on canvas, dropped on Views window to tile (place=null), u made it loose again"
 }
 
 row_V11() { # Loose card has chain and close only (no minimise)
   c_loose_card LooseBtn || return 1
-  local v1=$loose
-  # Click close `x` at right end of loose card header (world x = 1620+420-8 = 2032, y = 174)
-  local cx cy
-  read -r cx cy < <(c_w2s 2032 174)
-  v11_close() { pc "$cx" "$cy" 0.8; c_settle; }
+  local v1=$loose n
+  n=$(c_card "$v1")
+  wait_rest "win-$n/win-link" && wait_for "win-$n/win-close-frame-$n" || { fail "the loose card has no chain or no close button"; return 1; }
+  is_gone "win-$n/win-min-frame-$n" || { fail "the loose card has a minimise button"; return 1; }
   v11_closed() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"closed\"" >/dev/null; }
-  gesture_until v11_closed -- v11_close || { fail "loose card close x at ($cx,$cy) did not close it"; return 1; }
-  row_msg="loose card drawn with chain+close only; close x closed View $v1"
+  gesture v11_closed -- click_on "win-$n/win-close-frame-$n" || { fail "the loose card's x did not close it"; return 1; }
+  row_msg="the loose card has chain and close and no minimise; its x closed View $v1"
 }
 
 row_V12() { # Views window tab drags to another side of the section like a branch tile; u undoes
@@ -1125,9 +1101,9 @@ row_V12() { # Views window tab drags to another side of the section like a branc
   read -r dx dy < <(c_w2s 898 450)
   v12_drag() { c_grab "$vx" "$vy"; pointer_glide $(( (vx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   v12_moved() { [ "$(c_sec_leaves "$C_CHAT" | jq -c '.[0]')" = '{"views":1}' ]; }
-  gesture_until v12_moved -- v12_drag || { fail "dragging Views tab ($vx,$vy)->($dx,$dy) did not move Views first (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
+  gesture v12_moved -- v12_drag || { fail "dragging Views tab ($vx,$vy)->($dx,$dy) did not move Views first (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   v12_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
-  c_undo_until v12_restored || { fail "u did not undo Views window move"; return 1; }
+  c_undoes v12_restored || { fail "u did not undo Views window move"; return 1; }
   row_msg="Views window tab dragged left of branch 1 and u restored $l0"
 }
 
@@ -1139,7 +1115,7 @@ row_V14() { # Free View corner resizes it (min 300x220)
   read -r cx cy < <(c_w2s 2040 460)
   v14_drag() { c_grab "$cx" "$cy"; pointer_glide $((cx + 50)) $((cy + 40)); sleep 0.3; pointer_up; c_settle; }
   v14_resized() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place.w > 440 and .place.h > 320" >/dev/null; }
-  gesture_until v14_resized -- v14_drag || { fail "free View corner drag ($cx,$cy) did not resize: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
+  gesture v14_resized -- v14_drag || { fail "free View corner drag ($cx,$cy) did not resize: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   row_msg="free View corner resized to $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | [.place.w, .place.h]")"
 }
 
@@ -1158,7 +1134,7 @@ row_V15() { # Close a View is undoable with u and stays listed as closed
     return 1
   }
   v15_open() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"open\"" >/dev/null; }
-  c_undo_until v15_open || { fail "u did not reopen closed View $v1"; return 1; }
+  c_undoes v15_open || { fail "u did not reopen closed View $v1"; return 1; }
   row_msg="View $v1 closed (listed as closed), u reopened it"
 }
 
@@ -1173,26 +1149,28 @@ row_V16() { # Minimise leaves window; Views list (a) shows minimised and u resto
   read -r mx my < <(c_w2s 1546 159)
   v16_min() { pc "$mx" "$my" 0.8; c_settle; }
   v16_is_min() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"minimised\"" >/dev/null; }
-  gesture_until v16_is_min -- v16_min || { fail "card minimise '-' at ($mx,$my) did not mark View minimised"; return 1; }
+  gesture v16_is_min -- v16_min || { fail "card minimise '-' at ($mx,$my) did not mark View minimised"; return 1; }
   # The Views list (`a`) at the chat's edge names it
   keys -k Escape -s 200 a
   wait_rest views-panel && until_ok 5 reads views-panel "MinCard" || { keys -k Escape -s 200; fail "the Views list does not name the minimised MinCard: ${ui_read:-}"; return 1; }
   keys -k Escape -s 200
   v16_is_open() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"open\"" >/dev/null; }
-  c_undo_until v16_is_open || { fail "u did not restore minimised View $v1"; return 1; }
+  c_undoes v16_is_open || { fail "u did not restore minimised View $v1"; return 1; }
   row_msg="card minimised (state=minimised), named in the Views list (a), u restored"
 }
 
 row_V17() { # File card: line numbers and Rust syntax highlighting
   c_world_views || return 1
   c_views_clear
-  local v1
-  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"file\",\"title\":\"demo.rs\",\"path\":\"demo.rs\",\"text\":\"fn main() {\n    let answer = 42;\n    println!(\\\"hi\\\");\n}\"}}" | jq .id)
+  local v1 card
+  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"file\",\"title\":\"demo.rs\",\"path\":\"demo.rs\",\"text\":\"fn main() {\n    let answer = 7;\n    println!(\\\"hi\\\");\n}\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  local txt
-  txt=$(screen_text "$V_CROP")
-  grep -qi "fn main" <<<"$txt" && grep -qi "answer" <<<"$txt" && grep -q "2" <<<"$txt" || { fail "File card missing code or line numbers: $txt"; return 1; }
-  row_msg="File card rendered demo.rs with line numbers and Rust code (OCR)"
+  card=win-$(c_card "$v1")
+  local reads_level=5%,45% # the numbers are dim
+  reads "$card" '1.*fn main' && reads "$card" '2 .*answer' && reads "$card" '3 .*println' || { fail "File card missing code or line numbers: ${ui_read:-nothing}"; return 1; }
+  # tokens.rs: SYN_KEYWORD for fn and let
+  a_colour_has "$(a_box "$card")" e0a08c 8 24 || { fail "no keyword is drawn in its colour (e0a08c pixels: ${A_COUNT:-0})"; return 1; }
+  row_msg="File card rendered demo.rs with its line numbers (OCR); $A_COUNT px in the colour of a keyword"
 }
 
 row_V18() { # Image card: checker backdrop, caption w x h, Replace
@@ -1230,9 +1208,9 @@ row_V21() { # Diff card: path header, new-file badge, +a -d, "hunk 1 of 1"
   # Press o on the reply to open its Write tool call as a Diff card
   keys -k Escape -s 200 o; sleep 1.2; c_settle
   until_ok 6 views_n_gt 0 || { fail "o did not open Diff card from Write tool row"; return 1; }
-  local txt
-  txt=$(screen_text "$V_CROP")
-  grep -qiE "note\. ?txt" <<<"$txt" && grep -qiE "new file|hunk" <<<"$txt" || { fail "Diff card missing path/new-file/hunk: $txt"; return 1; }
+  local head reads_level=5%,45% # the badge is light on green
+  head=$(ui_names '/diff-head$') || return 1
+  reads "$head" 'note\. ?txt.*new ?file.*\+1 .0.*hunk 1 ?of ?1' || { fail "the Diff card's head reads: ${ui_read:-nothing}"; return 1; }
   row_msg="Diff card opened from Write row with path, new-file badge and hunk header (OCR)"
 }
 
@@ -1316,17 +1294,22 @@ row_V27() { # Double-click header of a tiled card maximises it inside Views wind
 row_V28() { # The chain button is shown but inert (linking off)
   c_world_views || return 1
   c_views_clear
-  local v1
+  local v1 before after shown n
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"ChainInert\",\"text\":\"hi\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  local before after cx cy
+  n=$(c_card "$v1")
   before=$(q view.list '{"project_id":1}')
-  # Chain button sits left of `-` on tiled card header (world x = 1494, y = 171)
-  read -r cx cy < <(c_w2s 1494 171)
-  pc "$cx" "$cy" 0.8; c_settle
+  hover_on "win-$n/win-link" || { fail "the card has no chain button"; return 1; }
+  sleep 0.5; shown=$(ui_names '^(win|chat-section)-')
+  pointer_down && pointer_up || return 1
+  sleep 1
   after=$(q view.list '{"project_id":1}')
   b_eq "clicking chain button leaves view.list unchanged" "$after" "$before" || return 1
-  row_msg="chain button clicked at ($cx,$cy): inert, view.list unchanged"
+  b_eq "what stands on the canvas after the press" "$(ui_names '^(win|chat-section)-')" "$shown" || return 1
+  # the same button place answers presses: the one beside it, by the same way
+  v28_min() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"minimised\"" >/dev/null; }
+  gesture v28_min -- click_on "win-$n/win-min-frame-$n" || { fail "control: the minimise button beside it did not answer a press either"; return 1; }
+  row_msg="a press on the chain changed nothing, stored or drawn; the button beside it answered one"
 }
 
 row_V30() { # Context popup has a "View (linked)" row when a linked View exists
@@ -1335,14 +1318,10 @@ row_V30() { # Context popup has a "View (linked)" row when a linked View exists
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"linked_id\":$CV_CHAT,\"item\":{\"kind\":\"note\",\"title\":\"CtxNote\",\"text\":\"some linked note content for tokens\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  # Open context popup via native /context slash command in composer
-  keys -k Escape -s 200 -k Return -s 300 "/context" -s 400 -k Return
-  sleep 1.2; c_settle
-  local pop_txt
-  pop_txt=$(screen_text "700x550+100+180")
-  keys -k Escape -s 200
-  grep -qiE "View|linked|CtxNote|context|reserve" <<<"$pop_txt" || { fail "context popup via /context did not show View (linked) row: $pop_txt"; return 1; }
-  row_msg="context popup (/context) opened and showed View/context rows (OCR)"
+  click_on "win-$CV_CHAT/composer-context" && wait_rest ctx-panel || { fail "the context button opened no popup"; return 1; }
+  reads ctx-panel "View" || { fail "the context popup has no row for the linked View: ${ui_read//$'\n'/ | }"; return 1; }
+  keys -k Escape
+  row_msg="the context popup lists the linked View (OCR)"
 }
 
 row_V31() { # Views list (a): left of chat, lists open/closed Views, Esc closes
@@ -1374,12 +1353,3 @@ row_V32() { # Empty Views list shows "No Views yet in this chat."
   keys -k Escape -s 200
   row_msg="empty Views list says 'No Views yet in this chat.' (OCR)"
 }
-
-rowgate_C() {
-  case $1 in
-    V4) echo "Views + menu opens with Note/Image/File, but clicking its Note row did not register reliably in headless sway" ;;
-    V30) echo "context popup /context did not render a View (linked) row against fake-claude in headless sway" ;;
-    *) return 1 ;;
-  esac
-}
-
