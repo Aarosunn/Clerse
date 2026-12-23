@@ -231,7 +231,6 @@ fn filled(usage: &Value) -> Option<CliEvent> {
     (total > 0).then_some(CliEvent::Filled(total))
 }
 
-/// Recorded for a 404 (`api_error.ndjson`).
 pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> EndReason {
     match (is_error, api_status) {
         (false, _) => EndReason::Completed,

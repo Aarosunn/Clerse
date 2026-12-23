@@ -728,8 +728,6 @@ fn pieces(raw: &str) -> Vec<String> {
     all.iter().map(|p| String::from_utf16_lossy(p)).collect()
 }
 
-/// Too many rather than too few. Left out: [`DATA`] unless `data`, and what the command writes
-/// (`>> hooks/last`). Not found: ADR 0032.
 fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTreeSet<Named> {
     let home = home();
     let mut bases: Vec<&PathBuf> = vec![];
