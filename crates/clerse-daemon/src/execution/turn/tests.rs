@@ -1126,6 +1126,34 @@ async fn a_stop_that_lands_after_the_result_still_ends_the_agents() {
     assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_takes_the_message_back_still_ends_the_agents_that_work() {
+    let (_dir, _app, mut turn) = new_turn();
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let (idle, cancel, prompt) = (parked(&turn, session), turn.cancel.clone(), prompt());
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        cancel.notify_one();
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
+        let DriverEvent::TurnEnd(end) = completed(false) else {
+            unreachable!()
+        };
+        let taken_back = TurnEnd {
+            end: End::Interrupted,
+            unsent: true,
+            ..end
+        };
+        script.says.send(DriverEvent::TurnEnd(taken_back)).unwrap();
+    };
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+    let heard = tokio::time::timeout(Duration::from_secs(5), script.stdin.recv()).await;
+    assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!script.open(), "agents that do not stop end with it");
+}
+
 #[tokio::test]
 async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
     let (_dir, app, mut turn) = new_turn();

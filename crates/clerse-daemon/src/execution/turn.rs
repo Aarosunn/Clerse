@@ -591,8 +591,8 @@ impl Turn {
             woken,
             ..self.live(session)
         };
-        // A Stop that came as the reply ended: nobody has taken it.
-        let stopped = stop_pending(&self.cancel);
+        let stopped =
+            stop_pending(&self.cancel) || self.node.content.end == Some(EndReason::Cancelled);
         pool::park_until(&self.app, whose, live, None, stopped)
     }
 
