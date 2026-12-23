@@ -14,11 +14,23 @@ const KEPT: u64 = MAX / 2;
 const NOTE_ENV: &str = "CLERSE_START_NOTE";
 
 pub fn line(message: Arguments) {
+    #[cfg(test)]
+    SAID.with_borrow_mut(|said| said.push(message.to_string()));
     let mut err = io::stderr().lock();
     let _ = err.write_fmt(format_args!("{message}\n"));
     if let Ok(log) = err.as_fd().try_clone_to_owned() {
         let _ = keep_newest(&File::from(log), MAX, KEPT);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_said() -> Vec<String> {
+    SAID.take()
 }
 
 fn keep_newest(mut log: &File, max: u64, kept: u64) -> io::Result<()> {

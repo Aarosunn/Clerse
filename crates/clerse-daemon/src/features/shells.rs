@@ -888,4 +888,21 @@ mod tests {
         let long = "é".repeat(MAX_TOLD);
         assert!(report(&shell, Some(&long)).len() < MAX_TOLD + 1000);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_shells_to_tell_that_cannot_be_read_after_the_wait_say_why() {
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        app.store.end_shell(id, &finished()).unwrap();
+        app.store.tell_shell(id).unwrap().expect("it can be told");
+        crate::log::take_said();
+        turn_over(&app);
+        app.store.hide_table("shells", true);
+        tokio::time::sleep(USER_FIRST * 2).await;
+        let said = crate::log::take_said();
+        let [line] = &said[..] else { panic!("{said:?}") };
+        assert!(line.contains("could not read the shells to tell"), "{line}");
+    }
 }

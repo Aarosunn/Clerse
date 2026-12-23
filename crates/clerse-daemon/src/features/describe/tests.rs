@@ -202,4 +202,9 @@ fn a_chat_is_titled_from_its_first_message_or_says_why_not() {
 
     app.store.hide_table("nodes", true);
     assert!(title_from_first_message(&app, root.id).is_err());
+    crate::log::take_said();
+    on_turn_completed(&app, root.id);
+    let said = crate::log::take_said();
+    let [line] = &said[..] else { panic!("{said:?}") };
+    assert!(line.contains("got no title from its first message"), "{line}");
 }

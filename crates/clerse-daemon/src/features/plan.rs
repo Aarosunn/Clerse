@@ -513,4 +513,19 @@ mod tests {
         open.result = None;
         assert!(!apply(&mut p, &open));
     }
+
+    #[test]
+    fn a_tick_whose_line_cannot_be_read_is_left_out_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let project = store.add_project("/p/demo", "demo").unwrap().id;
+        let app = App::for_test(store);
+        app.store.hide_table("nodes", true);
+        let tick = call("TaskUpdate", json!({"taskId": "1", "status": "completed"}), "ok");
+        crate::log::take_said();
+        on_btw_result(&app, project, 7, None, &tick);
+        let said = crate::log::take_said();
+        let [line] = &said[..] else { panic!("{said:?}") };
+        assert!(line.contains("its line could not be read"), "{line}");
+    }
 }
