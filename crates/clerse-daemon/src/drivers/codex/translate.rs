@@ -3,7 +3,7 @@ use super::connection::{AskNumber, Message, Routed};
 use super::diff::{asked_patches, file_patches};
 use super::wire::{
     AgentActivity, Answer, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item,
-    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, goes_on,
+    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError,
 };
 use crate::drivers::claude::{kept_output, truncate};
 use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
@@ -97,6 +97,7 @@ impl Translator {
             Message::AskGone(ask) => thread.ask_gone(ask, out),
             Message::StillRunning(ids) => thread.still_running(ids, out),
             Message::OthersEnded(n) => out.push_back(Event::OthersEnded(n)),
+            Message::TurnOver { end, running } => thread.turn_over(end, &running, out),
             Message::Event(event) => thread.event(event, out),
         }
         for event in out.range_mut(from..) {
@@ -180,7 +181,6 @@ impl Thread {
     fn event(&mut self, event: ThreadEvent, out: &mut VecDeque<Event>) {
         match event {
             ThreadEvent::TurnStarted { turn_id } => self.turn_start(turn_id, out),
-            ThreadEvent::TurnCompleted(turn) => self.turn_end(turn, out),
             ThreadEvent::ItemStarted(item) => self.item_started(item, out),
             ThreadEvent::ItemCompleted(item) => self.item_completed(item, out),
             ThreadEvent::TextDelta(delta) => {
@@ -208,7 +208,9 @@ impl Thread {
                     out.push_back(Event::Retrying(failure(error)));
                 }
             }
-            ThreadEvent::RequestResolved(_) | ThreadEvent::Settings(_) => {}
+            ThreadEvent::TurnCompleted(_)
+            | ThreadEvent::RequestResolved(_)
+            | ThreadEvent::Settings(_) => {}
             ThreadEvent::Warning(message) => out.push_back(Event::Warning(message)),
             ThreadEvent::ModelRerouted { to } => out.push_back(Event::Model(to)),
         }
@@ -216,10 +218,10 @@ impl Thread {
 
     fn turn_start(&mut self, turn_id: String, out: &mut VecDeque<Event>) {
         if let Some(now) = &mut self.turn {
-            if goes_on(now, &turn_id) {
-                return;
+            if !turn_id.is_empty() {
+                *now = turn_id;
             }
-            self.close(false, out);
+            return;
         }
         self.base = self.total;
         self.turn = Some(turn_id.clone());
@@ -232,12 +234,12 @@ impl Thread {
         }
     }
 
-    fn turn_end(&mut self, turn: Turn, out: &mut VecDeque<Event>) {
-        if self.turn.as_ref().is_some_and(|now| !turn.ends(now)) {
-            return;
-        }
+    fn turn_over(&mut self, end: Option<Turn>, running: &[String], out: &mut VecDeque<Event>) {
         self.turn = None;
-        self.close(turn.status == Status::Interrupted, out);
+        self.close(running, out);
+        let Some(turn) = end else {
+            return;
+        };
 
         let end = match (turn.status, turn.error) {
             (Status::Interrupted, _) => TurnEnd::Interrupted,
@@ -257,10 +259,9 @@ impl Thread {
         });
     }
 
-    fn close(&mut self, interrupted: bool, out: &mut VecDeque<Event>) {
+    fn close(&mut self, running: &[String], out: &mut VecDeque<Event>) {
         for tool in std::mem::take(&mut self.open) {
-            let waits = (self.asks.iter()).any(|a| a.tool_id.as_ref() == Some(&tool.id));
-            let running = tool.command.is_some() && !waits && !interrupted;
+            let running = running.contains(&tool.id);
             out.push_back(Event::ToolEnd(ToolEnd {
                 id: tool.id.clone(),
                 outcome: if running {
