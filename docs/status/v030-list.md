@@ -142,6 +142,8 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 
 38 to 42 are from Codex's review of the last fixes (23 December, by reading the code, none seen in use).
 
+43. **The daemon unloads its program code during work too** (S, a trial; owner, 23 December). With five replies at once it holds 12.8 MB (v0.1.0: 9.8), of it 5.1 MB of its own code, and it touched only about 1 MB of that in 1.5 seconds. Today the code is unloaded only after 30 seconds without work: `crates/clerse-daemon/src/memory.rs` (`rest`, `QUIET`). Try it every 30 seconds during work as well. Expected, not tried: 8 to 9 MB. Keep it only if replies do not get slower: compare the time from a message to the first word, and the longest gap between pieces of text, with and without it (after an idle unload the first call took up to 17 ms once). Measure with a single daemon from its own copy of the program file; two daemons that share a file unload nothing.
+
 ## 4. Bigger work and new features
 Wished for or put off earlier. Each needs a short plan first.
 
