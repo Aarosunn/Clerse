@@ -1154,3 +1154,41 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     turn.fail(EndReason::Crashed, "gone".into());
     assert!(stop_pending(app.store.to_disk()), "a reply that failed");
 }
+
+#[tokio::test]
+async fn a_call_that_is_still_written_is_shown_and_never_kept() {
+    let (dir, app, mut turn) = new_turn();
+    let tool = |input| ToolStart {
+        id: "w".into(),
+        name: "Write".into(),
+        kind: ToolKind::Edit,
+        input,
+    };
+    let path = serde_json::json!({"file_path": "/p/a.md"});
+    let id = turn.node.id;
+    let read = || app.store.get_node(id).unwrap().unwrap().content;
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    let since = read().coming.unwrap().started_at;
+    turn.handle(DriverEvent::ToolComing(Some(tool(path.clone()))));
+    turn.save();
+    let coming = read().coming.unwrap();
+    assert_eq!((&coming.input, coming.started_at), (&path, since));
+    assert!(read().tools.is_empty());
+    let raw = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let row = "SELECT content_json FROM nodes WHERE id = ?1";
+    let row: String = raw.query_row(row, [id], |r| r.get(0)).unwrap();
+    assert!(!row.contains("coming"), "a crash leaves none: {row}");
+
+    turn.handle(DriverEvent::ToolStart(tool(path.clone())));
+    let now = read();
+    assert_eq!((now.coming, now.tools.len()), (None, 1));
+
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    turn.handle(DriverEvent::ToolComing(None));
+    assert_eq!(read().coming, None);
+    turn.handle(DriverEvent::ToolComing(Some(tool(Default::default()))));
+    turn.fail(EndReason::Cancelled, "cancelled".into());
+    let over = read();
+    assert_eq!((over.coming, turn.node.content.coming.take()), (None, None));
+    assert_eq!(over.tools.len(), 1);
+}

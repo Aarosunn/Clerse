@@ -585,6 +585,7 @@ impl Attempt<'_> {
                 }
                 DriverEvent::TurnEnd(end) => break Ok(end),
                 DriverEvent::Thinking(_)
+                | DriverEvent::ToolComing(_)
                 | DriverEvent::Compaction(_)
                 | DriverEvent::Filled(_)
                 | DriverEvent::Agent(_)

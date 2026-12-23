@@ -192,7 +192,7 @@ impl Store {
         project_id: ProjectId,
         mut f: impl FnMut(Node),
     ) -> DbResult<()> {
-        let Snapshot { db, live } = &self.snapshot()?;
+        let Snapshot { db, live, coming } = &self.snapshot()?;
         let ids: Vec<(NodeId, Option<NodeId>)> = db
             .prepare(&format!(
                 "{GONE} SELECT id, parent_id FROM nodes
@@ -202,7 +202,11 @@ impl Store {
             .collect::<DbResult<_>>()?;
         let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
         for (i, _) in clerse_protocol::preorder_of(&ids) {
-            f(overlaid(live, read.query_row([ids[i].0], node_from_row)?));
+            f(overlaid(
+                live,
+                coming,
+                read.query_row([ids[i].0], node_from_row)?,
+            ));
         }
         Ok(())
     }
@@ -391,6 +395,10 @@ pub fn end_thinking(c: &mut NodeContent, at: i64) {
 }
 
 pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
+    let kept = node.content.coming.is_some().then(|| NodeContent {
+        coming: None,
+        ..node.content.clone()
+    });
     db.execute(
         "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5,
              account_id = ?6
@@ -398,7 +406,7 @@ pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
         params![
             node.id,
             enum_str(&node.status),
-            to_json(&node.content),
+            to_json(kept.as_ref().unwrap_or(&node.content)),
             node.claude_session_id,
             now_ms(),
             node.account_id

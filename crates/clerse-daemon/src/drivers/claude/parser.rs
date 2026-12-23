@@ -46,6 +46,14 @@ pub(crate) enum CliEvent {
     AssistantModel(String),
     /// The last one of a turn is the point a fork resumes at (`--resume-session-at`).
     MessageUuid(String),
+    /// The model begins a new message: what it had begun before and not said whole is void.
+    MessageStart,
+    /// The model starts to write a call: its input comes in pieces, then whole as `ToolUse`.
+    ToolStart {
+        id: String,
+        name: String,
+    },
+    ToolInput(String),
     ToolUse {
         id: String,
         name: String,
@@ -299,6 +307,7 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
         ty: Option<Cow<'a, str>>,
         text: Option<String>,
         thinking: Option<String>,
+        partial_json: Option<String>,
     }
     if !line.starts_with(r#"{"type":"stream_event""#) {
         return None;
@@ -313,6 +322,7 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
     let ev = match d.ty.as_deref() {
         Some("text_delta") => d.text.map(CliEvent::TextDelta),
         Some("thinking_delta") => said(d.thinking).map(CliEvent::ThinkingDelta),
+        Some("input_json_delta") => said(d.partial_json).map(CliEvent::ToolInput),
         _ => None,
     };
     Some(ev.into_iter().collect())
@@ -605,6 +615,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
             let ev = &v["event"];
             match ev["type"].as_str() {
                 Some("message_start") => {
+                    out.push(CliEvent::MessageStart);
                     if let Some(m) = real_model(&ev["message"]["model"]) {
                         out.push(CliEvent::AssistantModel(m));
                     }
@@ -615,6 +626,15 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 }
                 Some("content_block_start") if ev["content_block"]["type"] == "thinking" => {
                     out.push(CliEvent::ThinkingStart)
+                }
+                Some("content_block_start") if ev["content_block"]["type"] == "tool_use" => {
+                    let block = &ev["content_block"];
+                    if let (Some(id), Some(name)) = (s(&block["id"]), s(&block["name"])) {
+                        out.push(CliEvent::ToolStart { id, name });
+                    }
+                }
+                Some("content_block_delta") if ev["delta"]["type"] == "input_json_delta" => {
+                    out.extend(said(s(&ev["delta"]["partial_json"])).map(CliEvent::ToolInput));
                 }
                 Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
                     if let Some(t) = s(&ev["delta"]["text"]) {
@@ -1005,7 +1025,7 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
 }
 
 /// A reply's call as its row has it: name, kind and input.
-fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
+pub(super) fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
     match agent_tools::ours(&name).and_then(|tool| agent_tools::row(tool, &input)) {
         Some((name, kind, input)) => (name.into(), kind, input),
         None => (name.clone(), tool_kind(&name), input),

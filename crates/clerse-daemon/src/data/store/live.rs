@@ -2,7 +2,7 @@ use super::asides::{ASIDE_SELECT, aside_from_row};
 use super::{
     DbResult, NODE_SELECT, Store, agents, node_from_row, reports, save_aside_on, save_node_on,
 };
-use clerse_protocol::{Agent, AgentId, Aside, AsideId, Node, NodeId, Thinking};
+use clerse_protocol::{Agent, AgentId, Aside, AsideId, Node, NodeId, Thinking, ToolCall};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -18,6 +18,8 @@ pub(super) struct Late {
     /// See [`Store::owe_report`].
     pub(super) reports: HashSet<AgentId>,
 }
+
+pub(super) type Coming = HashMap<NodeId, Box<ToolCall>>;
 
 #[derive(Default, Clone)]
 pub(super) struct LiveText {
@@ -79,6 +81,19 @@ fn write_live_aside(db: &Connection, id: AsideId, text: &str) -> DbResult<()> {
 impl Store {
     pub(super) fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn coming(&self) -> MutexGuard<'_, Coming> {
+        self.coming.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// For node reads alone: no save writes it, so nothing is left of it after a crash.
+    pub fn set_coming(&self, id: NodeId, call: Option<Box<ToolCall>>) {
+        let mut coming = self.coming();
+        match call {
+            Some(call) => drop(coming.insert(id, call)),
+            None => drop(coming.remove(&id)),
+        }
     }
 
     pub(super) fn live_asides(&self) -> MutexGuard<'_, HashMap<AsideId, String>> {
@@ -279,13 +294,15 @@ impl Store {
 
     /// Call with `conn` held.
     pub(super) fn overlay(&self, n: Node) -> Node {
-        overlaid(&self.live(), n)
+        overlaid(&self.live(), &self.coming(), n)
     }
 }
 
 /// `n` with what `live` has of it, if newer than the row.
-pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, mut n: Node) -> Node {
+pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, coming: &Coming, mut n: Node) -> Node {
+    let coming = coming.get(&n.id).cloned();
     let Some(live) = live.get(&n.id) else {
+        n.content.coming = coming;
         return n;
     };
     if let Some(Unsaved { node, .. }) = &live.unsaved {
@@ -296,6 +313,7 @@ pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, mut n: Node) -> Node {
         n.account_id = node.account_id;
     }
     live.add_to(&mut n);
+    n.content.coming = coming;
     n
 }
 

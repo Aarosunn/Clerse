@@ -4,7 +4,7 @@ use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
     AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, Compaction, EndReason,
     FilePatch, FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
+    PlanTask, Project, ProjectId, Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,6 +53,12 @@ pub enum Event {
     ContextFill {
         node_id: NodeId,
         tokens: u64,
+    },
+    /// `content.coming` as it is now. A `tool_use` of that node and the reply's end clear it too.
+    ToolComing {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<Box<ToolCall>>,
     },
     ToolUse {
         node_id: NodeId,

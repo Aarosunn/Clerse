@@ -723,7 +723,10 @@ fn assistant_and_result_extract_actual_reply_model_and_ignore_synthetic() {
     let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-sonnet-5-5"}}}"#;
     assert_eq!(
         parse_line(start),
-        vec![CliEvent::AssistantModel("claude-sonnet-5-5".into())]
+        vec![
+            CliEvent::MessageStart,
+            CliEvent::AssistantModel("claude-sonnet-5-5".into())
+        ]
     );
 
     let asst = r#"{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"OK"}]},"uuid":"u1"}"#;

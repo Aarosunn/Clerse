@@ -748,7 +748,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::Thinking(_) => "thinking",
                 DriverEvent::BlockEnd => "end",
                 DriverEvent::Compaction(_) => "compact",
-                DriverEvent::Filled(_) => return None,
+                DriverEvent::Filled(_) | DriverEvent::ToolComing(_) => return None,
                 DriverEvent::ToolStart(t) => &t.name,
                 DriverEvent::ToolEnd(t) if t.is_error => "failed",
                 DriverEvent::ToolEnd(_) => "done",
@@ -1518,4 +1518,48 @@ fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
     assert!(ran.starts_with("FIRST\n") && ran.ends_with("LAST"), "{ran}");
     assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
     assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
+}
+
+#[test]
+fn a_call_is_told_when_claude_begins_to_write_it() {
+    let text = fixture_text("allow");
+    let lines: Vec<&str> = text.lines().collect();
+    let told = |lines: &[&str]| {
+        let (mut t, mut out) = (Translator::new(false), Out::default());
+        t.begin();
+        for ev in lines.iter().flat_map(|l| parse_line(l)) {
+            t.push(ev, &mut out);
+        }
+        let calls = out.events.into_iter().filter_map(|e| match e {
+            DriverEvent::ToolComing(None) => Some("none".to_owned()),
+            DriverEvent::ToolComing(Some(t)) => Some(format!("{} {}", t.name, t.input)),
+            DriverEvent::ToolStart(t) => Some(format!("whole {}", t.input)),
+            _ => None,
+        });
+        calls.collect::<Vec<_>>()
+    };
+    let all = told(&lines);
+    let whole = r#"whole {"command":"echo clerse-ok","description":"Echo clerse-ok"}"#;
+    assert_eq!(
+        all[..4],
+        [
+            "Bash {}",
+            r#"Bash {"command":"echo clerse-ok"}"#,
+            &whole.replace("whole", "Bash"),
+            whole,
+        ]
+    );
+    let start = |l: &&str| l.contains(r#""message_start""#);
+    let first = lines.iter().position(start).unwrap();
+    let call = lines
+        .iter()
+        .position(|l| l.contains("input_json_delta"))
+        .unwrap();
+    let mut again = lines[..=call].to_vec();
+    again.push(lines[first]);
+    assert_eq!(
+        told(&again),
+        ["Bash {}", "none"],
+        "the message is begun anew"
+    );
 }

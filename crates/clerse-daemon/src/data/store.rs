@@ -35,7 +35,7 @@ use asides::save_aside_on;
 pub use attempts::{Along, NewBranch};
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
-use live::{Late, LiveText, Unsaved, overlaid, why_unsaved};
+use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
 use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
 pub use nodes::{cancel_pending, end_thinking};
 pub use path::Step;
@@ -58,6 +58,8 @@ pub struct Store {
     /// What of a node is newer than its row; node reads overlay it, `save_node` drops it. Both hold `conn`
     /// around that: else a read can see a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
+    /// The call each running reply still writes ([`Store::set_coming`]).
+    coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
     /// See [`Store::text_waits`].
@@ -122,6 +124,7 @@ impl Store {
             path: path.to_owned(),
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
+            coming: Mutex::default(),
             live_asides: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),
@@ -166,7 +169,8 @@ impl Store {
         // A transaction sees what was there at its first read.
         db.execute_batch("BEGIN; SELECT 1 FROM sqlite_schema LIMIT 1")?;
         let live = self.live().clone();
-        Ok(Snapshot { db, live })
+        let coming = self.coming().clone();
+        Ok(Snapshot { db, live, coming })
     }
 
     pub fn free_cache(&self) {
@@ -189,6 +193,7 @@ impl Store {
 struct Snapshot {
     db: Connection,
     live: HashMap<NodeId, LiveText>,
+    coming: Coming,
 }
 
 fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {

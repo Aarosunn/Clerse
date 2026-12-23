@@ -553,6 +553,59 @@ fn live_events_place_a_tool_call_among_the_words() {
     assert_eq!(got, ["First.", "[$]", "Done."]);
 }
 
+#[test]
+fn a_call_that_is_still_written_runs_until_the_whole_one_takes_its_place() {
+    let mut m = model(chain());
+    m.nodes[3].content.text = "First.".into();
+    m.nodes[3].status = NodeStatus::Streaming;
+    let coming = |input| Event::ToolComing {
+        node_id: 4,
+        call: Some(Box::new(ToolCall {
+            id: "t".into(),
+            name: "Write".into(),
+            kind: clerse_protocol::ToolKind::Edit,
+            input,
+            started_at: Some(1),
+            text_offset: Some(6),
+            ..Default::default()
+        })),
+    };
+    let rows = |m: &Model| -> Vec<(String, String, ToolState, bool)> {
+        (items(&run(m, &UiState::default()), 1)[3..].iter())
+            .filter_map(|i| match i {
+                Item::Tool(r) => Some((r.verb.clone(), r.target.clone(), r.state, r.opens)),
+                _ => None,
+            })
+            .collect()
+    };
+    let row = |target: &str, opens| {
+        let state = ToolState::Running;
+        vec![("Write".to_string(), target.to_string(), state, opens)]
+    };
+    m.apply(coming(json!({})));
+    assert_eq!(rows(&m), row("", false));
+    m.apply(coming(json!({"file_path": "/x/a.md"})));
+    assert_eq!(rows(&m), row("/x/a.md", false));
+    m.apply(Event::ToolUse {
+        node_id: 4,
+        id: "t".into(),
+        name: "Write".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/x/a.md", "content": "a"}),
+        started_at: Some(2),
+        text_offset: Some(6),
+    });
+    assert_eq!(rows(&m), row("/x/a.md", true));
+    m.apply(coming(json!({"file_path": "/x/b.md"})));
+    m.apply(Event::Error {
+        node_id: Some(4),
+        message: "cancelled".into(),
+        reason: Some(clerse_protocol::EndReason::Cancelled),
+    });
+    let stopped: Vec<_> = rows(&m).into_iter().map(|r| (r.1, r.2)).collect();
+    assert_eq!(stopped, [("/x/a.md".into(), ToolState::Stopped)]);
+}
+
 fn one_task(node_id: NodeId) -> Event {
     Event::PlanUpdated {
         node_id,

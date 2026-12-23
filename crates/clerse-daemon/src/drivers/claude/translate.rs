@@ -7,6 +7,7 @@
 //! in the background, for an interrupt ends all agents (`interrupt_agents.ndjson`). After a report
 //! a second turn can come, an `init` and a `result` with nothing between.
 
+use super::coming::Coming;
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
 use super::parser::{
@@ -72,6 +73,8 @@ pub(crate) struct Translator {
     streamed: String,
     /// The last thought as far as its deltas told it, and whether more can come.
     thought: Option<(String, bool)>,
+    /// The call whose input the model still writes.
+    coming: Option<Coming>,
     model: Option<String>,
     /// A message named the model that answered, which counts more than the one in `init` (ADR
     /// 0013).
@@ -482,12 +485,32 @@ impl Translator {
                 }
                 out.events.push_back(DriverEvent::BlockEnd);
             }
+            CliEvent::MessageStart => {
+                if self.coming.take().is_some() {
+                    out.events.push_back(DriverEvent::ToolComing(None));
+                }
+            }
+            CliEvent::ToolStart { id, name } => {
+                self.end_thought();
+                let coming = self.coming.insert(Coming::new(id, name));
+                out.events
+                    .push_back(DriverEvent::ToolComing(Some(coming.call())));
+            }
+            CliEvent::ToolInput(piece) => {
+                if let Some(coming) = &mut self.coming
+                    && coming.reads(&piece)
+                {
+                    out.events
+                        .push_back(DriverEvent::ToolComing(Some(coming.call())));
+                }
+            }
             CliEvent::ToolUse {
                 id,
                 name,
                 kind,
                 input,
             } => {
+                self.coming = None;
                 self.spoke = true;
                 self.end_thought();
                 if kind == ToolKind::Command {
@@ -839,6 +862,9 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TextStart
         | CliEvent::TextDelta(_)
         | CliEvent::AssistantText(_)
+        | CliEvent::MessageStart
+        | CliEvent::ToolStart { .. }
+        | CliEvent::ToolInput(_)
         | CliEvent::ToolUse { .. }
         | CliEvent::ToolResult { .. }
         | CliEvent::OtherControl { .. }

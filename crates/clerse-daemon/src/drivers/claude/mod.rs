@@ -3,6 +3,7 @@
 use crate::data::store::ModelList;
 use clerse_protocol::{Capabilities, Model, PermissionMode};
 
+mod coming;
 mod command;
 mod lines;
 mod parser;
