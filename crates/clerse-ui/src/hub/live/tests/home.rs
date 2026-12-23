@@ -86,7 +86,6 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
             p("old", Some((Dot::Waiting, "waiting 40 s"))),
         ]
     );
-    // A question without a deadline alone: it waits, and nothing counts.
     let mut waits = l.clone();
     waits.pending.retain(|r| r.request_id == "r3");
     waits.pending[0].deadline_ms = None;

@@ -1,7 +1,3 @@
-//! Shape painters. Every shape is first built as an [`Outline`] (lines and arcs in screen pixels),
-//! which tests can inspect, and then turned into a gpui `Path`. Callers convert design px with the
-//! current rem size, so that shapes follow the canvas zoom.
-
 use gpui::{Hsla, Path, PathBuilder, Pixels, Point, Window, point, prelude::*, px};
 use kept::Kept;
 use std::cell::RefCell;
@@ -12,13 +8,10 @@ fn f(p: Pixels) -> f32 {
     f32::from(p)
 }
 
-/// A 1 px floor, so that zoomed-out lines never vanish.
 pub fn hairline(width: Pixels) -> Pixels {
     width.max(px(1.))
 }
 
-/// Arcs are circular, less than half a turn, with SVG `sweep` semantics in y-down screen space
-/// (`true`: clockwise).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
     Line(P),
@@ -33,7 +26,6 @@ impl Seg {
     }
 }
 
-/// `closed` outlines are filled; open ones are stroked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outline {
     pub start: P,
@@ -46,7 +38,6 @@ impl Outline {
         self.segs.last().map_or(self.start, Seg::to)
     }
 
-    /// Arcs are sampled every few degrees.
     pub fn flatten(&self) -> Vec<P> {
         let mut out = vec![self.start];
         let mut cur = self.start;
@@ -55,7 +46,6 @@ impl Outline {
                 let c = arc_center(cur, to, radius, sweep);
                 let a0 = (cur.y - c.y).atan2(cur.x - c.x);
                 let mut da = (to.y - c.y).atan2(to.x - c.x) - a0;
-                // The minor arc in the sweep direction (y is down: a positive angle is clockwise).
                 if sweep && da < 0. {
                     da += std::f32::consts::TAU;
                 }
@@ -74,7 +64,6 @@ impl Outline {
         out
     }
 
-    /// (min, max) of the flattened outline.
     pub fn extent(&self) -> (P, P) {
         let pts = self.flatten();
         let mut lo = pts[0];
@@ -133,9 +122,6 @@ fn cross(a: P, b: P) -> f32 {
     a.x * b.y - a.y * b.x
 }
 
-/// Vertex `i` gets an arc of `radii[i]`; two corners that want more of a segment than it has both
-/// shrink in proportion. Open polylines keep their ends exactly. `None` for fewer than 2 (open) or
-/// 3 (closed) distinct points.
 pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> {
     let mut v: Vec<(P, f32)> = Vec::with_capacity(pts.len());
     for (i, &p) in pts.iter().enumerate() {
@@ -230,8 +216,6 @@ pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> 
     })
 }
 
-/// To the right of travel: for a clockwise shape that is inward. Convex corners' radii shrink,
-/// concave ones grow.
 fn offset_right(pts: &[P], radii: &[f32], d: f32) -> (Vec<P>, Vec<f32>) {
     let n = pts.len();
     let normal = |a: P, b: P| {
@@ -272,11 +256,9 @@ thread_local! {
     static OUTLINES: RefCell<Kept<(Outline, Option<Pixels>)>> = const { RefCell::new(Kept::new()) };
 }
 
-/// In px: an outline comes out a hair different at each place it is worked out at.
 const SAME: f32 = 0.002;
 
 impl Outline {
-    /// [`Self::to_path`], cut into triangles once for all places the same outline is painted at.
     fn kept_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
         let at = self.start;
         let shape = self.seen_from_start();
@@ -303,7 +285,6 @@ impl Outline {
         }
     }
 
-    /// To within [`SAME`]; both seen from their start.
     fn is_like(&self, o: &Outline) -> bool {
         let near = |a: f32, b: f32| (a - b).abs() < SAME;
         let turn = |s: &Seg| match *s {
@@ -335,7 +316,6 @@ fn paint_outline(
     }
 }
 
-/// Centred on `at` and turned by `turn` of a full circle: a gpui div cannot turn.
 pub fn paint_square(
     window: &mut Window,
     at: Point<Pixels>,

@@ -1,6 +1,3 @@
-//! Under a message: its buttons while the pointer is on it, the `‹ n/N ›` pill of its versions, and
-//! the edit form. The workbench acts on them (`app::workbench::attempts`).
-
 use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
@@ -15,9 +12,6 @@ pub enum HoverPart {
     Buttons,
 }
 
-/// Which message shows its buttons: the one under the pointer, kept for `MSG_ACTIONS_HIDE_MS` after
-/// the pointer leaves it. Messages go by their key: a new turn folds older tool lines and shifts
-/// the indices.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
     shown: Option<RowId>,
@@ -25,7 +19,6 @@ pub struct HoverHold {
     /// One mouse move runs every hover listener, the one painted last first (gpui `div.rs`), so a
     /// part can be entered before the other is left: only leaving this one counts.
     over: Option<(RowId, HoverPart)>,
-    /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
     seq: u64,
 }
 
@@ -55,8 +48,6 @@ impl HoverHold {
         changed
     }
 
-    /// The ticket a hide timer hands back to `expire`; `None` when the pointer is already on
-    /// another part.
     pub fn leave(&mut self, key: RowId, part: HoverPart) -> Option<u64> {
         if self.over != Some((key, part)) {
             return None;
@@ -74,7 +65,6 @@ impl HoverHold {
         true
     }
 
-    /// A shown one that is gone hides at once: nothing tells that the pointer left it.
     pub fn retain(&mut self, keys: &[RowId]) {
         if self.shown.is_some_and(|k| !keys.contains(&k))
             || self.leaving.is_some_and(|k| !keys.contains(&k))
@@ -116,7 +106,6 @@ impl ThreadWindow {
             return false;
         }
         if edit.is_some() {
-            // It stands in a row of the thread as it is now.
             self.end_hold();
             self.hover.clear();
         }
@@ -240,7 +229,6 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         let me = self.me.clone();
         let key = self.row(i);
-        // Only a stored message can be hidden or edited.
         let stored = self.nodes.is_empty() || key.0 > 0;
         let actions: Vec<_> = (self.look().map_or(&[][..], |l| l.reply_actions).iter())
             .copied()

@@ -1,6 +1,3 @@
-//! A window's head: its folder tab, and the buttons at its other end. Each is kept ([`gpui::kept`])
-//! for as long as it shows the same.
-
 use super::name_field::NAME_FIELD_PAD;
 use super::window::{HeadButtons, HeadLook, controls, ctl_box, keep_press};
 use super::*;
@@ -28,8 +25,6 @@ pub(super) struct Does {
     pub chips: Vec<RingHandler>,
 }
 
-/// A kept part looks here when it is pressed, so it does what the last frame said and not the frame
-/// that drew it. Two are equal when they are one cell and the same parts do something.
 #[derive(Clone)]
 pub(super) struct Acts {
     does: Rc<RefCell<Does>>,
@@ -43,7 +38,6 @@ impl PartialEq for Acts {
 }
 
 impl Acts {
-    /// Without an id nothing is kept, nor needs a cell.
     pub(super) fn of(id: &Option<ElementId>, does: Does, window: &mut Window) -> Self {
         let has = [
             does.tab.is_some(),
@@ -57,20 +51,11 @@ impl Acts {
             does.owner.is_some(),
             does.mode.is_some(),
         ];
-        let cell = match id {
-            Some(id) => {
-                let key = ElementId::from((id.clone(), "head-acts"));
-                window.with_global_id(key, |key, window| {
-                    window.with_element_state(key, |cell: Option<Rc<RefCell<Does>>>, _| {
-                        let cell = cell.unwrap_or_default();
-                        (cell.clone(), cell)
-                    })
-                })
-            }
-            None => Rc::default(),
+        let does = match id {
+            Some(id) => newest(ElementId::from((id.clone(), "head-acts")), does, window),
+            None => Rc::new(RefCell::new(does)),
         };
-        *cell.borrow_mut() = does;
-        Acts { does: cell, has }
+        Acts { does, has }
     }
 
     fn click(
@@ -125,7 +110,6 @@ pub(super) struct Head {
     pub id: Option<ElementId>,
     pub selected: bool,
     pub card: bool,
-    /// The low tab of a tile, or of a chat in full screen.
     pub full: bool,
     pub picked: bool,
     pub own: bool,
@@ -147,7 +131,6 @@ impl Head {
         if self.id.is_none() {
             return self.draw(field);
         }
-        // A field takes keys, which nothing kept can.
         let edited = field.map(|f| self.draw(Some(f)));
         let head = gpui::kept("head", px(0.), self, |head, _, _| head.draw(None));
         match edited {

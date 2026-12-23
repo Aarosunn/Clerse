@@ -68,7 +68,6 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
     }
 }
 
-/// An image's decoded bytes, not its base64 text.
 fn size(a: &AttachmentInput) -> usize {
     match a.kind {
         AttachmentKind::Image => {
@@ -85,8 +84,6 @@ pub fn key(a: &AttachmentInput) -> (&str, usize) {
 
 const THUMB_PX: u32 = 2 * clerse_theme::tokens::CHIP_THUMB as u32;
 
-/// The middle square of the picture, turned as its camera says; `None` when it cannot be read. Slow
-/// for a big photo: call it off the UI thread.
 pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
     let (whole, turn) = decoded(data)?;
     let (w, h) = (whole.width(), whole.height());
@@ -97,8 +94,6 @@ pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
     Some(turned(small, turn))
 }
 
-/// The whole picture for a message that was sent, and the size it is drawn at (design px). `None`
-/// and slow as [`thumbnail`] is.
 pub fn picture(data: &str) -> Option<(gpui::RenderImage, (f32, f32))> {
     use image::metadata::Orientation as O;
     let (whole, turn) = decoded(data)?;
@@ -148,8 +143,6 @@ fn turned(mut small: image::DynamicImage, turn: image::metadata::Orientation) ->
     gpui::RenderImage::new(vec![image::Frame::new(pixels)])
 }
 
-/// `Ok(false)` when it is a copy (same [`key`]), an error (for the status line) when the list is
-/// full.
 pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, String> {
     if list.iter().any(|b| key(b) == key(&a)) {
         return Ok(false);

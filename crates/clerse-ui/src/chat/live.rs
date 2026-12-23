@@ -32,12 +32,10 @@ pub struct Live {
     pub guard: ModalGuard,
     pub started: Instant,
     pub dirty: bool,
-    /// Only the chats of these messages changed (none: time went by), unless `dirty`.
     touched: Option<BTreeSet<NodeId>>,
     pub node_of_item: IdMap<(crate::canvas::scene::WinId, usize), NodeId>,
     pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
-    /// The requests each window shows cards of, in order, and since when it is these.
     cards_since: HashMap<WinId, (Vec<(String, usize)>, u64)>,
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     pub daemon_window:
@@ -60,13 +58,10 @@ pub struct Live {
 }
 
 impl Live {
-    /// What its text box, model picks and held messages are kept under (`DaemonWindow::line`).
     pub fn line_in(&self, win: crate::canvas::scene::WinId) -> crate::canvas::scene::WinId {
         self.daemon_window.get(&win).map_or(win, |w| w.line)
     }
 
-    /// Its own chat, except for a branch `/clear` cut loose, which stays where it was. For anything
-    /// but the place, ask `Model::root_of`.
     pub fn section_of(&self, win: NodeId) -> NodeId {
         let tiled =
             (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
@@ -172,7 +167,6 @@ impl Live {
         clerse_theme::motion::since(self.started).as_millis() as u64
     }
 
-    /// Its grace period starts when the request appears.
     pub fn sync_guard(&mut self) {
         self.see_replaced();
         let now = self.now_ms();
@@ -212,7 +206,6 @@ impl Live {
         }
     }
 
-    /// A click there may have been meant for what was under the pointer before.
     pub fn cards_just_came(&self, win: WinId) -> bool {
         let Some((cards, since)) = self.cards_since.get(&win) else {
             return true;
@@ -226,7 +219,6 @@ impl Live {
         self.guard.restart(now);
     }
 
-    /// Something changed in the chats of `nodes` alone (none: what they say of the time may have).
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
         self.touched.get_or_insert_default().extend(nodes);
     }
@@ -244,7 +236,6 @@ impl Live {
         self.dirty = true;
     }
 
-    /// For calls that only read: nothing shown changes by asking, unless they do not get out.
     pub fn ask(&mut self, calls: Vec<Call>) {
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
@@ -451,7 +442,6 @@ pub fn unix_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The key names of `Model::key` (`state`).
 pub fn key_name(ks: &Keystroke) -> Option<String> {
     let m = &ks.modifiers;
     if m.alt

@@ -9,7 +9,6 @@ use clerse_protocol::{
 use super::{Model, daemon::turn_from};
 use crate::chat::window::PillClick;
 
-/// Sent once `branch.create` has made its chat.
 #[derive(Debug, Clone)]
 pub(super) struct FirstMessage {
     pub project: ProjectId,
@@ -18,20 +17,13 @@ pub(super) struct FirstMessage {
     pub attachments: Vec<AttachmentInput>,
 }
 
-/// A mode, and the account whose CLI it was picked for.
 type Pick = (PermissionMode, Option<AccountId>);
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Picked {
-    /// For the chat the first message of an empty project makes: `branch.create` has no field for
-    /// one.
     first: Option<(ProjectId, Pick)>,
-    /// Picked for a new chat (its root) and not set in the daemon yet.
     due: std::collections::HashMap<NodeId, Pick>,
-    /// The nodes named by each `chat.set_mode` on its way.
     asked: Vec<NodeId>,
-    /// The turns that wait for one of those, at most one of a window, each with the node it was
-    /// asked for.
     held: Vec<(NodeId, Call)>,
 }
 
@@ -54,13 +46,11 @@ impl Model {
         self.picked_mode.first = None;
     }
 
-    /// The one picked for window `head` that is still to be set, else the stored one.
     pub fn permission_mode(&self, head: NodeId) -> PermissionMode {
         let due = self.picked_mode.due.get(&head).map(|&(mode, _)| mode);
         due.or_else(|| self.known_mode(head)).unwrap_or_default()
     }
 
-    /// For a turn on `cli`: a Bypass picked for another CLI is none there.
     pub fn mode_on(&self, head: NodeId, cli: Driver) -> PermissionMode {
         let due = self.picked_mode.due.contains_key(&head);
         match self.modes.get(&head) {
@@ -69,15 +59,12 @@ impl Model {
         }
     }
 
-    /// The mode of its start, whatever was picked since, and its account. `None`: it does not run.
     pub fn runs_in(&self, tip: NodeId) -> Option<(PermissionMode, AccountId)> {
         let reply = (self.message(tip)).filter(|n| n.status == NodeStatus::Streaming)?;
         let asked = self.message(reply.parent_id?)?;
         Some((asked.content.permission_mode?, reply.account_id))
     }
 
-    /// For the CLI of `account_id` (absent: of the last message). The window's next turn waits for
-    /// the answer.
     pub fn pick_mode(
         &mut self,
         _by: &PillClick,
@@ -88,7 +75,6 @@ impl Model {
         self.send_mode(node_id, mode, account_id)
     }
 
-    /// Without a pick: its next turn is another CLI's.
     pub fn leave_bypass(&mut self, node_id: NodeId) -> Vec<Call> {
         self.send_mode(node_id, PermissionMode::Auto, None)
     }
@@ -99,8 +85,6 @@ impl Model {
         mode: PermissionMode,
         account_id: Option<AccountId>,
     ) -> Vec<Call> {
-        // The newest pick is what is still to be set: else a Bypass that was ended would be set
-        // after all if this call is lost.
         let due = self.picked_mode.due.keys().copied();
         if let Some(head) = due.into_iter().find(|h| self.one_window(*h, node_id)) {
             self.picked_mode.due.insert(head, (mode, account_id));
@@ -120,7 +104,6 @@ impl Model {
         }]
     }
 
-    /// Chat `id` is made for the first message of `project`, whatever else appeared there.
     pub(super) fn first_mode_to(&mut self, project: ProjectId, id: NodeId) {
         if let Some((_, pick)) = self.picked_mode.first.take_if(|(p, _)| *p == project)
             && pick.0 != PermissionMode::default()
@@ -129,8 +112,6 @@ impl Model {
         }
     }
 
-    /// What was picked in the empty project's window is for the one chat without a message, and for
-    /// no chat that has messages.
     pub(super) fn first_mode_moves(&mut self) {
         let Some(project) = self.project else { return };
         if self.first_message.is_some() || self.nodes.is_empty() {
@@ -151,13 +132,10 @@ impl Model {
         }
     }
 
-    /// Also for a node just made: a new database counts from 1 again.
     pub(super) fn mode_not_due(&mut self, head: NodeId) {
         self.picked_mode.due.remove(&head);
     }
 
-    /// Every `turn.send` and `turn.resend` leaves through here: at once, or once its chat is in the
-    /// mode picked for it. One that comes while another waits there goes back into the box.
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
         let p = &self.picked_mode;
         let Some(node) = turn_from(&call).filter(|_| !p.asked.is_empty() || !p.due.is_empty())
@@ -201,7 +179,6 @@ impl Model {
         a == b || head(a).is_some_and(|h| Some(h) == head(b))
     }
 
-    /// The turn that waited for it, unless a newer pick for that window is still on its way.
     pub(super) fn mode_set(&mut self, node: NodeId) -> Vec<Call> {
         self.mode_answered(node);
         if self.mode_asked(node).is_some() {
@@ -210,7 +187,6 @@ impl Model {
         self.take_held(node)
     }
 
-    /// Refused, or never got there: the turn that waited for it did not happen.
     pub(super) fn mode_not_set(&mut self, node: NodeId) {
         self.mode_answered(node);
         let held = self.take_held(node);

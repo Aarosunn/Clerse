@@ -1,7 +1,3 @@
-//! The suggestion list that bulges out of the composer's top edge. The element holds no state: it
-//! scrolls by the caller's `scroll` ([`suggest_scroll`] keeps the cursor row in view). Geometry is
-//! in design px.
-
 use super::*;
 use crate::motion;
 use crate::shapes::{self, Outline};
@@ -16,8 +12,6 @@ use std::rc::Rc;
 
 pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// `matched`: the byte range of the label that matches what was typed. `dimmed`: it cannot run
-/// here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuggestRow {
     pub label: SharedString,
@@ -43,18 +37,13 @@ fn match_in(matched: &Range<usize>, len: usize) -> Range<usize> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuggestGeom {
-    /// Without the joins: its bottom is on the composer's top edge.
     pub body: Bounds<f32>,
-    /// The body less its padding.
     pub list_h: f32,
-    /// How many rows the viewport shows whole.
     pub visible: usize,
-    /// How many rows there are in all.
     pub rows: usize,
     pub row_h: f32,
 }
 
-/// `content_w`: what its rows want ([`suggest_content_w`]).
 pub fn suggest_geom(
     composer: Bounds<f32>,
     content_w: f32,
@@ -83,7 +72,6 @@ pub fn suggest_geom(
 }
 
 impl SuggestGeom {
-    /// Where the element [`suggest_list`] returns goes.
     pub fn origin(&self) -> Point<f32> {
         point(self.body.origin.x - SUGGEST_JOIN, self.body.origin.y)
     }
@@ -94,13 +82,10 @@ impl SuggestGeom {
     }
 }
 
-/// Screen px, `k` px per design px.
 pub fn suggest_outline(body: Bounds<f32>, k: f32) -> Outline {
     shapes::top_bulge(body, SUGGEST_RADIUS * k, SUGGEST_JOIN * k)
 }
 
-/// The offset that shows row `cursor` whole, moving as little as possible from `scroll`. A `scroll`
-/// left over from a longer list is first brought into this list's range.
 pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
     let scroll = scroll.clamp(0., g.max_scroll());
     let top = cursor as f32 * (g.row_h + SUGGEST_ROW_GAP);
@@ -114,7 +99,6 @@ pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
     }
 }
 
-/// The rows that reach into the viewport: only those are built.
 pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
     if g.rows == 0 || g.list_h <= 0. {
         return 0..0;
@@ -129,8 +113,6 @@ pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
     first..end
 }
 
-/// `key` keys the rise or, with `closing`, the sink; the caller drops a closing list after
-/// `motion::SUGGEST_OUT`. Place it at [`SuggestGeom::origin`].
 pub fn suggest_list(
     g: SuggestGeom,
     rows: &[SuggestRow],

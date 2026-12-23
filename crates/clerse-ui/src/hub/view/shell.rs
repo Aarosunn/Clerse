@@ -71,9 +71,10 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
         .items_center()
         .child(brand);
     let slot = match brand_from {
-        Some(from) if from != to => super::tween_eased(
+        Some(from) if from != to => clerse_theme::motion::play(
             slot,
             ("menu-brand-slide", tx.slide.unwrap_or(0) as usize),
+            clerse_theme::motion::SIDEBAR,
             move |d, k| d.w(u(from + (to - from) * k)),
         ),
         _ => slot.w(u(to)).into_any_element(),

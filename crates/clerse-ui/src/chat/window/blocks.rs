@@ -1,11 +1,3 @@
-//! Which blocks of a long reply a frame builds: those near the view; the rest stand in as two blank
-//! boxes of the height they were last laid out at.
-//!
-//! Heights are kept in design px: text wraps the same at every zoom. They are not exact at another
-//! one (a border is 1 px at any zoom, and boxes end on whole px), and a block above the view that
-//! turns out taller would push down what shows, so once the zoom rests the next ones above are laid
-//! out again ([`BlockHeights::beside`]). Px are screen px at the current scale.
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -15,7 +7,6 @@ use clerse_theme::components::{Block, BlockSpan};
 use super::heights::Basis;
 use super::rows::RowId;
 
-/// Replies with fewer top-level blocks are always built whole.
 pub(super) const MIN_BLOCKS: usize = 8;
 
 pub(super) fn block_hash(b: &Block) -> u64 {
@@ -29,7 +20,6 @@ const BESIDE: usize = 4;
 #[derive(Clone, Copy, Debug)]
 struct Known {
     hash: u64,
-    /// Height in design px, and the scale it was laid out at.
     h: f32,
     scale: f32,
 }
@@ -57,7 +47,6 @@ impl BlockHeights {
         self.replies.remove(&key);
     }
 
-    /// How much taller block `i` is than it was held to be, if it was.
     pub fn laid(&mut self, basis: Basis, key: RowId, i: usize, hash: u64, h: f32) -> Option<f32> {
         let r = self.replies.entry(key).or_default();
         if !r.basis.is_some_and(|b| b.wraps_as(basis)) {
@@ -76,8 +65,6 @@ impl BlockHeights {
         was.map(|k| h - k.h * basis.scale)
     }
 
-    /// The next blocks above the `shown` ones to lay out beside the reply: they have a height of
-    /// another zoom and end within `reach` px of those (with `gap` px between two).
     pub fn beside(
         &self,
         basis: Basis,
@@ -104,8 +91,6 @@ impl BlockHeights {
         0..0
     }
 
-    /// The blocks to build when the view runs from `lo` to `hi` px below the reply's top. One with
-    /// no height for what it holds is built wherever it is. `None`: build them all.
     pub fn span(
         &self,
         basis: Basis,

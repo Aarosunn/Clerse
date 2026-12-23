@@ -64,7 +64,6 @@ pub enum Click {
     Drop(usize),
     Key(KeyBtn),
     Timeout(u64),
-    /// "Questions" in Settings: they wait until the user answers (true), or not.
     QuestionsWait(bool),
     When(bool),
     WhenPick(usize),

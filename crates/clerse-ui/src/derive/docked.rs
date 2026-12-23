@@ -1,39 +1,22 @@
-//! Docked branches: a branch without a window of its own, behind the counter of the message it was
-//! made at. The one picked stands in place: the window shows its own chain down to the fork and
-//! goes on with the branch's messages, and what is typed goes to the branch. A message of the
-//! branch can have a counter too, so a window shows a row of [`Stretch`]es, the last of which is
-//! the line the user is in.
-
 use super::*;
 use clerse_theme::components::Attempts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dock {
-    /// Its window id (its head's first attempt).
     pub head: NodeId,
-    /// The line whose message carries it: a window's own, or that of another docked branch.
     pub owner: NodeId,
-    /// How many nodes of the owner's chain stay when it is shown: those above the fork.
     pub cut: usize,
-    /// The message (its first attempt) whose counter counts the branch.
     pub on: NodeId,
-    /// The branch takes the message's place (it was made at it). Otherwise it goes on from the
-    /// reply under the message, which stays.
     pub replaces: bool,
 }
 
-/// Messages of one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stretch {
-    /// The line they are of, by its window id.
     pub head: NodeId,
-    /// Indices into the node list, top to bottom.
     pub nodes: Vec<usize>,
-    /// The message this branch stands in the place of (its first attempt).
     pub instead_of: Option<NodeId>,
 }
 
-/// Where every drawn node is: (thread, place in its chain).
 type Places = HashMap<NodeId, (usize, usize)>;
 
 fn places(nodes: &[Node], threads: &[Thread]) -> Places {
@@ -44,8 +27,6 @@ fn places(nodes: &[Node], threads: &[Thread]) -> Places {
     out
 }
 
-/// `None`: it is no branch, or the message it was made at is not drawn (a retry of a message above
-/// it replaced it).
 fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<Dock> {
     let dock = |ti: usize, cut: usize, on: NodeId, replaces: bool| {
         let owner = map.list[ti].head;
@@ -75,7 +56,6 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
     dock(ti, at + 1, map.groups.origin(nodes[*msg].id), false)
 }
 
-/// Oldest first. One without a place keeps its window.
 pub(crate) fn docks(nodes: &[Node], index: &IdMap<NodeId, usize>, map: &Threads) -> Vec<Dock> {
     let heads = map.list.iter().map(|t| &nodes[index[&t.head]]);
     let heads: Vec<&Node> = heads.filter(|head| head.content.docked).collect();
@@ -111,7 +91,6 @@ pub(crate) fn picked(
     there.then_some(head)
 }
 
-/// `None`: one version only. The caller names the branches.
 pub(crate) fn pill(on: &[&Dock], pick: Option<NodeId>) -> Option<Attempts> {
     if on.is_empty() {
         return None;
@@ -124,14 +103,11 @@ pub(crate) fn pill(on: &[&Dock], pick: Option<NodeId>) -> Option<Attempts> {
     })
 }
 
-/// The one the counter shows, on the chat's own line the first.
 pub fn pull_out(docks: &[Dock], picks: &HashMap<NodeId, NodeId>, on: NodeId) -> Option<NodeId> {
     let first = || docks_on(docks, on).first().map(|d| d.head);
     picked(docks, picks, on).or_else(first)
 }
 
-/// Its own chain down to the first message a branch is picked on, then that branch's in the same
-/// way. `seen` says which nodes of a thread are drawn (a `/clear` hides the ones before it).
 pub(crate) fn line(
     docks: &[Dock],
     threads: &[Thread],
@@ -175,8 +151,6 @@ pub(crate) fn branch_name(head: &Node) -> String {
 }
 
 impl UiState {
-    /// Flip the counters node `id` is behind, so that it is drawn. `line`: the line it is in, by
-    /// its window id. True when something changed.
     pub(crate) fn reveal(&mut self, docks: &[Dock], line: NodeId) -> bool {
         let before = self.dock_pick.clone();
         self.dock_pick
@@ -219,7 +193,6 @@ mod tests {
         }
     }
 
-    /// 1 ask, 2 reply, 3 ask, 4 reply; 5 forks reply 2 (a version of ask 3), 7 forks reply 4.
     fn nodes(docked: bool) -> Vec<Node> {
         vec![
             node(1, None, Role::User, false),

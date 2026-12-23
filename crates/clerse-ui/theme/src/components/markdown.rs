@@ -1,6 +1,3 @@
-//! Markdown blocks in the message style. The data types hold no gpui types: the parser in
-//! `clerse-ui` makes them. Links are underlined but not clickable.
-
 use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -11,7 +8,6 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
-/// `link`: its destination.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inline {
     pub text: String,
@@ -55,7 +51,6 @@ impl Inline {
     }
 }
 
-/// `task`: `Some(checked)` for `- [ ]` / `- [x]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ListItem {
     pub task: Option<bool>,
@@ -86,12 +81,10 @@ pub enum Block {
     },
 }
 
-/// The bytes of text `blocks` show: inline runs, code block text, table cells.
 pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
     blocks.into_iter().map(block_bytes).sum()
 }
 
-/// The words the first line of `b` shows, without any of its style.
 pub fn block_text(b: &Block) -> String {
     let words = |v: &[Inline]| v.iter().map(|i| i.text.as_str()).collect::<String>();
     let first = |v: &[Block]| {
@@ -143,7 +136,6 @@ struct Ctx {
     size: f32,
     color: u32,
     line: f32,
-    /// More text comes at the end of these blocks.
     growing: bool,
 }
 
@@ -156,23 +148,16 @@ impl Ctx {
     }
 }
 
-/// Which of a long text's top-level blocks are built. Those before `shown` are one blank box
-/// `above` px tall, those after it one `below` px tall (screen px, gaps included), so that the text
-/// keeps its height.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSpan {
     pub shown: Range<usize>,
     pub above: f64,
     pub below: f64,
-    /// Blocks laid out as well, out of sight and without taking room, for their heights.
     pub beside: Range<usize>,
 }
 
-/// Told the height (screen px, not rounded) of top-level block `i` in each frame it is in.
 pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 
-/// `.id()` must differ between two messages that are siblings: code blocks keep their scroll
-/// position under it.
 #[derive(IntoElement)]
 pub struct Markdown {
     blocks: Blocks,
@@ -244,7 +229,6 @@ impl Markdown {
         self.id = id.into();
         self
     }
-    /// `None`: all of them.
     pub fn span(mut self, span: Option<BlockSpan>) -> Self {
         self.span = span;
         self
@@ -253,14 +237,10 @@ impl Markdown {
         self.seen = Some(f);
         self
     }
-    /// Keeps what each top-level block painted ([`gpui::kept`]). `within`: a width (design px) the
-    /// text's follows from. `growing`: the last block is not kept, its text changes all the time.
     pub fn kept(mut self, within: f32, growing: bool) -> Self {
         self.kept = Some(Kept { within, growing });
         self
     }
-    /// An element after the last word: at the end of the last block when that is a paragraph, else
-    /// on a line of its own under it.
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
@@ -395,7 +375,6 @@ fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
     blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
 
-/// [`blocks`], so many of them, with `gap` between them; `trail` goes after the last one.
 fn blocks_gap<'a>(
     (count, bs): (usize, impl Iterator<Item = &'a Block>),
     cx: Ctx,

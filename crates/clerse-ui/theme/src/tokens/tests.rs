@@ -29,7 +29,6 @@ fn colours_match_handoff_table() {
     }
 }
 
-/// As the artifact draws it, measured in Chromium.
 #[test]
 fn window_metrics_match_the_artifact() {
     assert_eq!(TAB_SELECTED, 50.);
@@ -37,8 +36,6 @@ fn window_metrics_match_the_artifact() {
     assert_eq!(WINDOW_BORDER, 2.);
 }
 
-/// The see-through frame over the canvas lands on the artifact's measured pixel, within 1 per
-/// channel.
 #[test]
 fn frame_over_canvas_matches_artifact_pixel() {
     let a = (FRAME_A & 0xFF) as f32 / 255.;
@@ -53,7 +50,6 @@ fn frame_over_canvas_matches_artifact_pixel() {
     }
 }
 
-/// A `//` inside a string literal is kept.
 fn code_of(line: &str) -> &str {
     let b = line.as_bytes();
     let (mut in_str, mut i) = (false, 0);
@@ -69,8 +65,6 @@ fn code_of(line: &str) -> &str {
     line
 }
 
-/// A `0x` run of 6 or 8 hex digits (`_` allowed), a `"#RRGGBB"` or `"#RGB"` string, an `rgb(` /
-/// `rgba(` / `hsla(` call on literal numbers, or gpui's `white()` / `black()`.
 fn colour_literal(line: &str) -> bool {
     let line = code_of(line);
     let b = line.as_bytes();
@@ -137,10 +131,8 @@ fn the_colour_scanner_catches_each_pattern() {
     }
 }
 
-/// In `clerse-ui/src` `hsla(` is refused on variables too.
 #[test]
 fn no_colour_literals_outside_tokens() {
-    // What only reads like a colour: the end of its file's path, and the code.
     const NO_COLOURS: [(&str, &str); 2] = [
         ("src/chat/stream.rs", ".wrapping_mul(0x"),
         (

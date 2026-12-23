@@ -1,6 +1,3 @@
-//! What the app knows of the background shells: each chat's list (`shell.list`, `shell_updated`),
-//! and the output of those whose tab is open (`shell.output`: no event carries it).
-
 use crate::terminal_text::shown;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -43,15 +40,12 @@ impl Book {
         self.output.values_mut().for_each(|o| o.asked = None);
     }
 
-    /// What was looked at or told stays: ids are never used again.
     pub fn clear(&mut self) {
         self.chats.clear();
         self.asked.clear();
         self.output.clear();
     }
 
-    /// One that an event already ended stays ended. A shell is in one list: a `/clear` moves those
-    /// of a branch it cuts loose to that one's chat.
     pub fn replace(&mut self, root: NodeId, list: Vec<Shell>) {
         let mut was = self.chats.remove(&root).unwrap_or_default();
         for other in self.chats.values_mut() {
@@ -115,7 +109,6 @@ impl Book {
             && (self.find(id)).is_some_and(|s| s.status == ShellStatus::Running)
     }
 
-    /// `None` while one is on its way, and once it is over and all was read.
     pub fn output_request(&mut self, id: ShellId, connected: bool) -> Option<Call> {
         let over = self.find(id)?.status != ShellStatus::Running;
         let out = self.output.entry(id).or_default();
@@ -129,7 +122,6 @@ impl Book {
         })
     }
 
-    /// `Err`: why it cannot be read. True: there may be more at once.
     pub fn output_answer(&mut self, id: ShellId, piece: Result<ShellOutput, String>) -> bool {
         self.output.get_mut(&id).is_some_and(|o| o.answer(piece))
     }
@@ -142,21 +134,15 @@ impl Book {
 #[derive(Default)]
 pub struct Output {
     lines: VecDeque<Arc<str>>,
-    /// The number of `lines[0]`. A line keeps its number, and none is given twice.
     first: u64,
-    /// What came after the last line end, as it was written.
     open: String,
     next: u64,
-    /// A read is on its way; whether the shell was over when it was asked.
     asked: Option<bool>,
-    /// The shell is over and nothing is left to read.
     whole: bool,
-    /// Why the last read failed.
     unread: Option<String>,
 }
 
 impl Output {
-    /// With their numbers, oldest first; the last may not have ended yet.
     pub fn lines(&self) -> impl Iterator<Item = (u64, Arc<str>)> + '_ {
         let open = (!self.open.is_empty()).then(|| clean(&self.open).into());
         let skip = usize::from(open.is_some() && self.lines.len() == KEPT_LINES);
@@ -216,7 +202,6 @@ impl Output {
         self.lines.push_back(line.into());
     }
 
-    /// A progress bar writes its line again and again: only the last writing is kept.
     fn add_open(&mut self, text: &str) {
         let again = text.trim_end_matches('\r').rfind('\r');
         if let Some(at) = again {

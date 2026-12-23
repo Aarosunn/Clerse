@@ -4,7 +4,6 @@ use super::*;
 
 pub const DESCRIPTION_MAX: usize = 200;
 
-/// `None`: nothing to send.
 pub fn edited(stored: &str, typed: &str) -> Option<String> {
     let text: String = typed.trim().chars().take(DESCRIPTION_MAX).collect();
     let text = text.trim_end();
@@ -36,7 +35,6 @@ impl Model {
         self.describing.contains(&root)
     }
 
-    /// Offline it is not sent: the field stays open.
     pub fn save_description(&mut self, root: NodeId, typed: &str) -> Vec<Call> {
         let Some(text) = edited(self.description_of(root), typed) else {
             return vec![];

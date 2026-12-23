@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// Chat 1 (1 -> 2) whose first message was retried as root 3 (-> 4), and chat 5 (5 -> 6).
 fn retried_chat() -> Model {
     let mut m = model();
     let mut retry = node(3, None, Role::User);

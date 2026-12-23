@@ -8,14 +8,11 @@ use clerse_theme::components::{ModePill, PillTone};
 pub struct Modes {
     pub driver: Driver,
     pub bypass: bool,
-    /// Its login has no Auto: a chat in it runs in the CLI's asking mode (`Account::auto_asks`).
     pub asks: bool,
-    /// The chat's Bypass is for another CLI: the next turn runs in Auto.
     pub not_its_bypass: bool,
     pub runs: Option<Runs>,
 }
 
-/// What a reply that runs was started with. No pick changes that: all are for the next message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Runs {
     pub mode: PermissionMode,
@@ -34,7 +31,6 @@ impl Modes {
         }
     }
 
-    /// An account that is not known (yet) is taken for Claude's.
     pub fn of(accounts: &[Account], account: AccountId) -> Self {
         let known = accounts.iter().find(|a| a.id == account);
         known.map_or(Self::all(Driver::Claude), |a| Self {

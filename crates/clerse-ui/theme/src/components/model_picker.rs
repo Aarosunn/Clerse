@@ -1,6 +1,3 @@
-//! The model picker: accounts, the models of the account shown, and the effort levels, side by
-//! side. The box is as big for every account, so that nothing slides under the pointer.
-
 use super::popover::{backdrop, close_fade, panel_box, unroll};
 use super::*;
 use crate::icons::{Icon, icon};
@@ -24,8 +21,6 @@ const MARK_GAP: f32 = 22.;
 const ABOVE: f32 = 10.;
 const DIM: f32 = 0.4;
 
-/// The account, the shown account's model or the level with this index, or the row that leads into
-/// the levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickAt {
     Account(usize),
@@ -44,14 +39,9 @@ pub struct PickerAccount {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickerRows {
     pub accounts: Vec<PickerAccount>,
-    /// The most models any account had when the picker opened: a longer list scrolls, so that the
-    /// box keeps its size.
     pub model_rows: usize,
-    /// The levels of the chat's own model, whichever account is shown.
     pub levels: Vec<SharedString>,
-    /// The most levels any model had then.
     pub level_rows: usize,
-    /// The chat's own account, model (of that account) and level.
     pub account: Option<usize>,
     pub model: Option<usize>,
     pub level: Option<usize>,
@@ -74,10 +64,8 @@ impl PickerRows {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickerView {
     pub rows: Arc<PickerRows>,
-    /// The account whose models show.
     pub shown: usize,
     pub cursor: PickAt,
-    /// The cursor went there by key: a column that scrolls brings its row into view.
     pub by_key: bool,
 }
 

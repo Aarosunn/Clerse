@@ -31,7 +31,6 @@ pub enum BtnStyle {
 pub struct Btn {
     pub key: KeyBtn,
     pub label: String,
-    /// What its tooltip says; without it the label, which can be cut.
     pub tip: Option<String>,
     pub style: BtnStyle,
 }
@@ -236,10 +235,7 @@ pub struct Code {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitOpen {
-    /// Its request.
     pub request: String,
-    /// The countdown bar; None when it waits for the user, or does not say when it was asked (a row
-    /// from an older daemon): its span is unknown, so no bar is drawn rather than a guessed one.
     pub bar: Option<Countdown>,
     pub agent: &'static str,
     pub reason: Option<String>,
@@ -256,15 +252,12 @@ pub struct WaitRow {
     pub text: String,
     pub tag: Option<String>,
     pub place: String,
-    /// Since when it waits, "since 14:05"; None: a row from an older daemon.
     pub since: Option<String>,
-    /// The time left, "0:41"; None: it waits until the user answers.
     pub clock: Option<String>,
     pub soon: bool,
     pub open: Option<WaitOpen>,
 }
 
-/// Soonest deadline first, then the requests without one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiting {
     pub title: String,
@@ -312,7 +305,6 @@ impl SliderSetting {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropdownSetting {
     pub label: String,
-    /// (name, what it does)
     pub options: Vec<(String, String)>,
     pub selected: usize,
     pub focused: bool,
@@ -351,7 +343,6 @@ impl Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Permissions {
     pub timeout: SliderSetting,
-    /// "Questions": wait until the user answers, or not.
     pub questions_wait: bool,
     pub when_passes: DropdownSetting,
     pub rules: Vec<AllowedRow>,
@@ -490,7 +481,6 @@ pub struct Cost {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Daemon {
-    /// (label, value)
     pub rows: Vec<(String, String)>,
     pub shells: Vec<RunningShell>,
 }

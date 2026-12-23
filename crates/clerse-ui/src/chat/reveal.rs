@@ -11,15 +11,11 @@ use clerse_theme::components::{
 use clerse_theme::motion::WORD_IN;
 
 pub const BASE_CPS: f32 = 110.;
-/// Seconds.
 pub const CATCH_UP: f32 = 0.4;
 pub const FADE: f32 = WORD_IN.ms as f32 / 1000.;
 pub const WORD_WAIT: f32 = 0.25;
-/// Words land at least this far apart, seconds: no more than [`FADE_PIECES`] fade at a time.
 const LAND_GAP: f32 = FADE / (FADE_PIECES - 1) as f32;
-/// In characters: after a long address the text goes on.
 const LONG_WORD: f32 = 24.;
-/// A longer frame (the app was busy or hidden) counts as this long.
 const MAX_STEP: f32 = 0.1;
 const FIRST_STEP: f32 = 1. / 60.;
 
@@ -31,8 +27,6 @@ fn floor(s: &str, n: usize) -> usize {
     n
 }
 
-/// `blocks` with only their first `n` bytes of text ([`text_bytes`]). The blocks before the one
-/// that is cut are shared, not copied: a long reply is taken again in each frame.
 pub fn take_text(blocks: &Blocks, n: usize) -> Blocks {
     let mut left = n;
     let whole = blocks.iter().take_while(|b| {
@@ -155,8 +149,6 @@ pub struct Word {
     pub whole: bool,
 }
 
-/// Up to the next space, with it, or to the end of the block, the list item or the cell. The last
-/// word of a text that still grows is not known to be whole.
 pub fn word_at<'a>(blocks: impl IntoIterator<Item = &'a Block>, at: usize) -> Word {
     let mut f = Finder {
         at,
@@ -256,21 +248,16 @@ impl Finder {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reveal {
-    /// In bytes: a word lands when the pace gets there.
     paced: f32,
     shown: usize,
     at: f64,
-    /// Bytes shown in full, before the first of `landed`.
     full: usize,
-    /// (seconds, bytes shown from then on) of the words that still fade, oldest first.
     landed: VecDeque<(f64, usize)>,
-    /// Where the word that waits for its end starts, and since when.
     waits: Option<(usize, f64)>,
     resting: bool,
 }
 
 impl Reveal {
-    /// `already` bytes show at once and in full: the window opened on a reply under way.
     pub fn new(already: usize, now: f64) -> Self {
         Reveal {
             paced: already as f32,
@@ -378,8 +365,6 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
         self.replies.keys().any(|k| *k == key)
     }
 
-    /// `replies`: (key, what was received, still streaming). One first seen finished is never
-    /// paced; a reveal ends once a finished reply shows everything and has faded in.
     pub fn step<'a, B>(&mut self, replies: &[(K, B, bool)], now: f64) -> HashMap<K, Shown>
     where
         B: Copy + IntoIterator<Item = &'a Block>,
@@ -461,7 +446,6 @@ mod tests {
         assert_eq!(take_text(&shared(&blocks), 0), vec![]);
     }
 
-    /// A long reply is taken in every frame.
     #[test]
     fn take_text_copies_only_the_block_that_is_cut() {
         let blocks = shared(&[para("one "), para("two "), para("three")]);
