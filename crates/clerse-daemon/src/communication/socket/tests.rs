@@ -400,6 +400,29 @@ async fn a_stop_ends_what_the_calls_before_it_start_and_no_later_turn() {
     );
 }
 
+/// The first turn of a new chat learns its window when its reply is stored.
+#[tokio::test]
+async fn a_stop_finds_the_turn_whose_window_could_not_be_read_at_its_start_or_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, message, reply) = with_chat(&dir);
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let parent = |to: &str| {
+        let set = format!("UPDATE nodes SET parent_id = {to} WHERE id = {reply}");
+        db.execute_batch(&set).unwrap();
+    };
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    parent("'x'");
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(reply);
+    assert!(stop(&app, Some(message)).is_err());
+    assert!(!is_stopped(&slot).await);
+
+    parent(&message.to_string());
+    stop(&app, Some(message)).unwrap();
+    assert!(is_stopped(&slot).await);
+}
+
 /// Over the socket: the Stop acts at once, is answered once in its place, and spares a later turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client() {

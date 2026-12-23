@@ -6,6 +6,7 @@ use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
 use crate::drivers::event::{DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
+use crate::errors::internal;
 use crate::execution::reply;
 use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
 use crate::execution::turn::{add_own_turn, stop_pending};
@@ -16,6 +17,7 @@ use crate::features::{commands, mode, reports, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -185,9 +187,19 @@ impl Pool {
         (&mut coming.1).await.ok()
     }
 
-    /// The user's Stop in the window `head`, where no turn runs.
-    pub(crate) fn stop_agents(app: &Arc<App>, head: NodeId) {
-        let here = |tip: NodeId| mode::window_head(&app.store, tip).is_ok_and(|h| h == head);
+    /// The user's Stop in the window `head`, where no turn runs. Err: the window of some agents
+    /// cannot be read, and they run on; those known to be in `head` are stopped all the same.
+    pub(crate) fn stop_agents(app: &Arc<App>, head: NodeId) -> Result<(), RpcError> {
+        let unread = Cell::new(None);
+        let here = |tip: NodeId| match app.store.window_head(tip) {
+            Ok(of_tip) => of_tip == Some(head),
+            Err(e) => {
+                let why =
+                    format!("agents may still run in this chat, its messages cannot be read: {e}");
+                unread.set(Some(internal(why)));
+                false
+            }
+        };
         let settling: Vec<NodeId> = {
             let tips = app.live.settling.lock();
             let tips = tips.unwrap_or_else(|e| e.into_inner());
@@ -201,6 +213,7 @@ impl Pool {
                 app.live.stop_in(|tip| settling.contains(&tip));
             });
         }
+        unread.into_inner().map_or(Ok(()), Err)
     }
 
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {

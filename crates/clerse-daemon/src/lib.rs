@@ -517,6 +517,29 @@ impl App {
         }
     }
 
+    /// Reads again the windows that could not be read when their turns stored a reply: until then a
+    /// Stop or a delete there misses the turn. Call with [`App::clear_changes`] held.
+    pub(crate) fn find_windows(&self) -> Result<(), RpcError> {
+        let unknown = |t: &ActiveTurn| t.reply.filter(|_| t.window_head.is_none());
+        let replies: Vec<_> = self.turns().iter().filter_map(unknown).collect();
+        let mut all = Ok(());
+        for reply in replies {
+            match self.store.window_head(reply) {
+                Ok(head) => {
+                    let mut turns = self.turns();
+                    if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {
+                        t.window_head = head;
+                    }
+                }
+                Err(e) => {
+                    let why = format!("a reply may still run there, its chat cannot be read: {e}");
+                    all = Err(errors::internal(why));
+                }
+            }
+        }
+        all
+    }
+
     fn window_of(&self, reply: NodeId) -> Option<NodeId> {
         self.store.window_head(reply).unwrap_or_else(|e| {
             eprintln!("clerse-daemon: could not read the window of node {reply}: {e}");
