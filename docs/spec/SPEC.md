@@ -71,7 +71,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Links.** A click on a link in an answer or a btw shows its whole address, with hidden characters spelled out; only Open gives it to the system. A path offers only Copy.
 
-**Composer.** Enter sends, Shift+Enter newline; Enter while busy, or while the last send is not yet answered, queues; what is typed or queued and not sent is there again after the app ends, and a start sends nothing (ADR 0036); stop button or `ctrl-c` stops. Up/Down walk sent messages. `/` lists `/clear`, `/compact` (not with Antigravity), the chat's commands and skills, then Clerse's own (`/model`, `/effort`, `/context`, `/usage`); terminal-only ones say so; other text is sent as typed. `@` lists files; `+` uploads, adds an image, new note, btw; paste and drop attach. `ctrl-m` model picker; `ctrl-g` context meter.
+**Composer.** Enter sends, Shift+Enter newline; Enter while busy, or while the last send is not yet answered, queues (queued messages go as one, a queued `/` command as a turn of its own); what is typed or queued and not sent is there again after the app ends, and a start sends nothing (ADR 0036); stop button or `ctrl-c` stops. Up/Down walk sent messages. `/` lists `/clear`, `/compact` (not with Antigravity), the chat's commands and skills, then Clerse's own (`/model`, `/effort`, `/context`, `/usage`); terminal-only ones say so; other text is sent as typed. `@` lists files; `+` uploads, adds an image, new note, btw; paste and drop attach. `ctrl-m` model picker; `ctrl-g` context meter.
 
 **Daemon stopped.** When the daemon stopped or could not start, the canvas and the Hub say why and offer "Try again"; an older daemon that still writes replies offers "Restart now" (ADR 0027).
 

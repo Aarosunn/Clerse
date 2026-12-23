@@ -86,7 +86,9 @@ impl Workbench {
                 }
                 l.send_all(calls);
             } else {
-                back.push((win, message));
+                let behind = self.queue.clear(win).map_or(vec![], |h| h.paragraphs);
+                let all = std::iter::once(message).chain(behind).collect();
+                back.push((win, Message::whole(all)));
             }
         }
         for (win, text) in sent_wins {
