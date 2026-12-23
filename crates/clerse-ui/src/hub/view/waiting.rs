@@ -329,6 +329,8 @@ fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
         let row = if c.numbered {
             row.child(
                 mono(TYPE_MONO_CODE, TEXT_FAINT)
+                    .debug_selector(move || format!("wait-number-{}", i + 1))
+                    .line_height(u(WAIT_CODE_LINE))
                     .w(u(26.))
                     .mr(u(12.))
                     .flex_none()
