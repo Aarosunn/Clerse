@@ -1,6 +1,7 @@
 //! One change from the daemon makes only the windows of its own chat anew (`derive::kept`).
 
 use super::*;
+use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
@@ -128,6 +129,48 @@ fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
     }
 }
 
+/// The daemon answers how full the chat of reply `node_id` is.
+fn context_answered(l: &mut Live, node_id: NodeId, model: &str, max_tokens: u64, now: i64) {
+    let call = Call::ContextUsage { node_id };
+    let usage = json!({"node_id": node_id, "captured_at": now, "model": model,
+        "total_tokens": 5000, "max_tokens": max_tokens});
+    let next = l.model.on_response(&call, Ok(usage));
+    assert!(next.is_empty());
+    l.touch(answer_touches(&call).expect("of one chat"));
+}
+
+/// What was made for the changes since the last derive, which is what a whole one makes.
+fn made(l: &mut Live, now: i64) -> usize {
+    let scope = l.take_change().expect("something changed");
+    WORK.take();
+    let d = derive_changed(&l.model, &l.ui, now, &scope);
+    let made = WORK.take().windows;
+    assert_whole(&d, &l.model, &l.ui, now);
+    made
+}
+
+/// The first reply of a chat says its tokens, not of how many: that is what the newest answer about
+/// its model says, of any chat. Only another size makes the windows anew.
+#[test]
+fn the_size_another_chat_was_told_is_seen() {
+    let mut l = Live::new("/w");
+    l.model = many(12);
+    let content = &mut l.model.nodes[5].content;
+    (content.model, content.context_tokens) = (Some("opus".into()), Some(1000));
+    l.dirty = true;
+    assert_eq!(made(&mut l, 0), 12);
+    for (now, (chat, size), windows) in [
+        (1, (1, 1_000_000), 12),
+        (2, (2, 1_000_000), 1),
+        (3, (1, 1_000_000), 1),
+        (4, (3, 500_000), 12),
+        (5, (3, 500_000), 1),
+    ] {
+        context_answered(&mut l, chat * 10 + 6, "opus", size, now);
+        assert_eq!(made(&mut l, now), windows, "answer {now}");
+    }
+}
+
 // ---------------------------------------------------------------- random events
 
 const CHATS: i64 = 4;
@@ -139,7 +182,8 @@ const KINDS: usize = 33;
 
 /// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
 /// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
-/// run in the first two, whose last replies are on their way.
+/// run in the first two, whose last replies are on their way. The reply in the
+/// first one's branch says its tokens and its model.
 fn chats() -> Live {
     let mut nodes = vec![];
     for c in 0..CHATS {
@@ -167,7 +211,12 @@ fn chats() -> Live {
             }
         });
         add(5, 2, Role::User, &|n| n.content.branch_head = true);
-        add(6, 5, Role::Assistant, &|_| {});
+        add(6, 5, Role::Assistant, &|n| {
+            if c == 0 {
+                n.content.model = Some("claude-opus-4".into());
+                n.content.context_tokens = Some(1000);
+            }
+        });
         add(7, 2, Role::User, &|n| {
             n.content.branch_head = true;
             n.content.branch_of = Some(at(3));
@@ -589,6 +638,12 @@ fn play(steps: Vec<Step>) {
                 l.ui.context_open = Some((c * 100 + 1) as WinId);
                 l.dirty = true;
             }
+            n if n == KINDS + 3 => {
+                let model =
+                    ["claude-opus-4".into(), format!("claude-opus-{i}")][k as usize % 2].clone();
+                let size = [200_000, 1_000_000][k as usize / 2 % 2];
+                context_answered(&mut l, c * 100 + i, &model, size, now);
+            }
             // Time goes by.
             _ => l.touch([]),
         }
@@ -645,7 +700,7 @@ proptest! {
     #[test]
     fn kept_windows_are_what_a_whole_derive_makes(
         steps in proptest::collection::vec(
-            (0..KINDS + 6, (0..CHATS, 1..10i64, 0..10i64),
+            (0..KINDS + 7, (0..CHATS, 1..10i64, 0..10i64),
              prop_oneof![0..1500i64, 0..70_000i64, 0..400_000i64, 0..9_000_000i64]),
             1..40,
         ),

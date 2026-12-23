@@ -866,11 +866,7 @@ fn composer(
             .flatten()
     });
     // The first reply of a chat does not say how large the window is. Another chat's may have.
-    let alike = || {
-        let on = fill?.0.content.model.as_deref()?;
-        let of_it = model.context.values().filter(|u| u.model == on);
-        of_it.max_by_key(|u| u.captured_at)
-    };
+    let alike = || newest_context(model, fill?.0.content.model.as_deref()?);
     let sized = snapshot.or_else(alike);
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
     let linked = chat_root.map_or(0, |r| {
@@ -918,6 +914,15 @@ fn composer(
         effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
     }
+}
+
+/// The newest answer about how full a chat is whose reply was by model `on`.
+pub(super) fn newest_context<'a>(
+    model: &'a Model,
+    on: &str,
+) -> Option<&'a clerse_protocol::ContextUsage> {
+    let of_it = model.context.values().filter(|u| u.model == on);
+    of_it.max_by_key(|u| (u.captured_at, u.node_id))
 }
 
 /// How many agents end when the turn that `nodes` end with is stopped: those that work in its process.
