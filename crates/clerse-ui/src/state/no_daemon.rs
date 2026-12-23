@@ -1,10 +1,21 @@
 use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
     TryAgain,
     RestartNow,
     GoOn,
+}
+
+impl Press {
+    pub fn label(self) -> &'static str {
+        match self {
+            Press::TryAgain => "Try again",
+            Press::RestartNow => "Restart now",
+            Press::GoOn => "Go on",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,14 +77,6 @@ impl NoDaemon {
             NoDaemon::PutAside(_) => Some(Press::GoOn),
             _ => None,
         }
-    }
-
-    pub fn button(&self) -> Option<&'static str> {
-        self.offers().map(|press| match press {
-            Press::TryAgain => "Try again",
-            Press::RestartNow => "Restart now",
-            Press::GoOn => "Go on",
-        })
     }
 
     pub fn pressed(&mut self, press: Press) {

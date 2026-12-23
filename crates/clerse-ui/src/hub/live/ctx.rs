@@ -64,6 +64,7 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let mut asked = (live.pending.iter())
         .filter(|r| r.project_id == p.id)
         .map(|r| r.deadline_ms)
+        .chain((live.folder_waits.iter().any(|a| a.project_id == p.id)).then_some(None))
         .peekable();
     let waiting = (asked.peek().is_some()).then(|| asked.flatten().min());
     let running = live.activity.get(&p.id).copied().unwrap_or_else(|| {
@@ -106,6 +107,37 @@ fn named(w: &Ws, words: &str) -> bool {
 fn chat_hit(w: &Ws, words: &str) -> Option<NodeId> {
     let hits = (w.threads.iter()).filter(|t| t.is_chat && t.title.to_lowercase().contains(words));
     hits.max_by_key(|t| t.last)?.nodes.last().map(|n| n.id)
+}
+
+/// A row of Waiting.
+#[derive(Clone, Copy)]
+pub(super) enum Wait<'a> {
+    Request(&'a PermissionRequest),
+    /// The question about a folder's settings, which is answered at `parent_node_id` of this agent.
+    Folder(&'a Agent),
+}
+
+impl Wait<'_> {
+    pub(super) fn id(self) -> String {
+        match self {
+            Wait::Request(r) => r.request_id.clone(),
+            Wait::Folder(a) => format!("folder:{}", a.project_id),
+        }
+    }
+
+    pub(super) fn at(self) -> (ProjectId, NodeId) {
+        match self {
+            Wait::Request(r) => (r.project_id, r.node_id),
+            Wait::Folder(a) => (a.project_id, a.parent_node_id),
+        }
+    }
+
+    fn times(self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Wait::Request(r) => (r.requested_at, r.deadline_ms),
+            Wait::Folder(a) => (Some(a.started_at), None),
+        }
+    }
 }
 
 pub(super) struct Ctx<'a> {
@@ -158,11 +190,13 @@ impl<'a> Ctx<'a> {
 
     /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order), then those
     /// that wait for the user, the oldest first.
-    pub(super) fn pending(&self) -> Vec<&'a PermissionRequest> {
-        let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s).collect();
-        v.sort_by_key(|&r| {
-            let since = r.deadline_ms.is_none().then_some(r.requested_at);
-            (since, r.deadline_ms, &r.request_id)
+    pub(super) fn pending(&self) -> Vec<Wait<'a>> {
+        let folders = folders_asked(&self.live.folder_waits).map(Wait::Folder);
+        let requests = waiting(self.live, self.s).map(Wait::Request);
+        let mut v: Vec<Wait> = requests.chain(folders).collect();
+        v.sort_by_cached_key(|w| {
+            let (asked, deadline) = w.times();
+            (deadline.is_none().then_some(asked), deadline, w.id())
         });
         v
     }
@@ -173,20 +207,23 @@ impl<'a> Ctx<'a> {
         waiting(self.live, self.s).find(|r| &r.request_id == id)
     }
 
-    pub(super) fn request(&self) -> Option<&'a PermissionRequest> {
+    pub(super) fn request(&self) -> Option<Wait<'a>> {
         let p = self.pending();
         p.iter()
             .copied()
-            .find(|r| Some(&r.request_id) == self.s.request.as_ref())
+            .find(|w| Some(w.id()) == self.s.request)
             .or_else(|| p.get(self.s.row.min(p.len().checked_sub(1)?)).copied())
     }
 
-    pub(super) fn owner(&self, r: &PermissionRequest) -> (Option<&Ws<'a>>, Option<&Th<'a>>) {
-        let w = self.all.iter().find(|w| w.p.id == r.project_id);
+    pub(super) fn owner(
+        &self,
+        (project, node): (ProjectId, NodeId),
+    ) -> (Option<&Ws<'a>>, Option<&Th<'a>>) {
+        let w = self.all.iter().find(|w| w.p.id == project);
         let t = w.and_then(|w| {
             w.threads
                 .iter()
-                .find(|t| t.nodes.iter().any(|n| n.id == r.node_id))
+                .find(|t| t.nodes.iter().any(|n| n.id == node))
         });
         (w, t)
     }

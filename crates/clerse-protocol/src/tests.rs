@@ -659,7 +659,19 @@ fn turn_send_options_are_flat_optional_and_closed() {
     let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
     assert!(c.resume_fallback);
     let c: NodeContent = serde_json::from_str(r#"{"replayed":{"left_out":3}}"#).unwrap();
-    assert_eq!(c.replayed, Some(Replayed { left_out: 3 }));
+    let mut replayed = Replayed {
+        left_out: 3,
+        views_left_out: vec![],
+    };
+    assert_eq!(c.replayed.as_ref(), Some(&replayed));
+    assert_eq!(json!(replayed), json!({"left_out": 3}));
+    replayed.views_left_out.push(LeftOutView {
+        view_id: 7,
+        name: "plan".into(),
+    });
+    let v = json!({"left_out": 3, "views_left_out": [{"view_id": 7, "name": "plan"}]});
+    assert_eq!(json!(replayed), v);
+    assert_eq!(serde_json::from_value::<Replayed>(v).unwrap(), replayed);
 }
 
 #[test]
@@ -1625,6 +1637,7 @@ fn shell_calls_event_and_record_round_trip() {
             Call::ShellList { node_id: 10 },
         ),
         ("shell.running", json!({}), Call::ShellRunning {}),
+        ("agent.waiting", json!({}), Call::AgentWaiting {}),
         (
             "shell.output",
             json!({"shell_id": 3, "from": 7}),

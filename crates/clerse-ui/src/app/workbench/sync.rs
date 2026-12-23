@@ -139,8 +139,10 @@ impl Workbench {
         // flipped to. One that got there while it was selected is left instead (below).
         if let Some(sel) = l.model.selected
             && d.hidden.contains(&sel)
-            && l.was_selected
-                .is_some_and(|w| w != sel && l.model.index_of(w).is_some())
+            && match l.was_selected.filter(|&w| l.model.index_of(w).is_some()) {
+                Some(was) => was != sel,
+                None => l.model.opened_at_chat,
+            }
             && let Some(&line) = d.folded.get(&sel).or(d.win_of_node.get(&sel))
             && l.ui.reveal(&d.docks, line as NodeId)
         {
@@ -237,7 +239,7 @@ impl Workbench {
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
-        scene.inbox = l.model.permissions.len() as u32;
+        scene.inbox = l.model.waiting_count() as u32;
         let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };
