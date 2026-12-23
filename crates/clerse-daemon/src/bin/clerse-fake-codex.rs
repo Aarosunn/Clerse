@@ -49,6 +49,8 @@ fn main() {
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let refuse = std::env::var("FAKE_CODEX_REFUSE").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
+    let writes = std::env::var("FAKE_CODEX_WRITES").unwrap_or_default();
+    let mut writes = writes.split(';').enumerate();
 
     let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
@@ -81,6 +83,17 @@ fn main() {
             step.received.iter().for_each(&mut write);
             continue;
         };
+        if method == "turn/start"
+            && let Some((turn, names)) = writes.next()
+        {
+            let thread = message["params"]["threadId"].as_str().unwrap_or_default();
+            let cwd = started.get(thread).and_then(|s| s["cwd"].as_str());
+            let cwd = cwd.unwrap_or(".");
+            for name in names.split(',').filter(|n| !n.is_empty()) {
+                let path = std::path::Path::new(cwd).join(name);
+                std::fs::write(path, format!("turn {turn}\n")).expect("write FAKE_CODEX_WRITES");
+            }
+        }
         if method == exit_on {
             fail(7, "told to exit");
         }

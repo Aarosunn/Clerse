@@ -84,6 +84,8 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         agents: TurnAgents::new(proj.id, asst.id),
         calls: None,
         spawned: None,
+        changes: None,
+        found: None,
         app: app.clone(),
         project_id: proj.id,
         chat_root: root.id,

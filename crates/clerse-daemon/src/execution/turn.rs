@@ -11,7 +11,7 @@ use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{folder, reports, views};
+use crate::features::{changed, folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -101,6 +101,10 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) running: Running,
     pub(in crate::execution) calls: Option<Arc<Calls>>,
     pub(in crate::execution) spawned: Option<Spawned>,
+    /// From the start of the turn's own work until its end.
+    pub(in crate::execution) changes: Option<changed::Watch>,
+    /// From its end on.
+    pub(in crate::execution) found: Option<changed::Found>,
 }
 
 enum Then {
@@ -175,7 +179,18 @@ impl Turn {
         }
     }
 
-    pub(in crate::execution) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+    pub(in crate::execution) async fn run(mut self, origin: Origin, prompt: Prompt) {
+        self.run_turn(origin, prompt).await;
+        self.tell_changes().await;
+    }
+
+    async fn tell_changes(mut self) {
+        let (app, node, found) = (self.app.clone(), self.node.id, self.found.take());
+        drop(self);
+        changed::tell(&app, node, found).await;
+    }
+
+    async fn run_turn(&mut self, origin: Origin, mut prompt: Prompt) {
         let waits = self.spawned.as_ref().is_some_and(Spawned::asks_folder);
         if waits && !self.folder_answered().await {
             return;
@@ -208,6 +223,7 @@ impl Turn {
                 });
             }
         }
+        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
         self.run_once(idle, &origin, &prompt).await;
         // The session is gone from the CLI's cache: once more, with the history as text.
         if self.resume_miss
@@ -276,7 +292,9 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
+        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
         self.attend(session, "is the CLI's own").await;
+        self.tell_changes().await;
     }
 
     fn take_over(&mut self, mut live: Live) -> AnySession {
