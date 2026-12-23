@@ -755,3 +755,29 @@ fn a_flying_window_keeps_its_colour(cx: &mut TestAppContext) {
     };
     assert!(drawn(true) > drawn(false));
 }
+
+#[gpui::test]
+fn a_chat_chosen_in_the_list_is_seen_from_its_left_edge(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    draw(cx);
+    let canvas = crate::canvas::scene::Rect {
+        x: 0.,
+        y: 0.,
+        w: 1100.,
+        h: 900.,
+    };
+    let (pan, zoom, win) = wb.update(cx, |t, cx| {
+        t.click_window(1, None, cx);
+        t.camera.zoom = 0.9;
+        t.glide = None;
+        let section = t.scene.sections[0].rect;
+        assert!(section.w * 0.9 > canvas.w, "{section:?}");
+        t.section_fit = Some((section, true));
+        t.fit_section(canvas, cx);
+        let win = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
+        let to = t.target_camera();
+        (to.pan, to.zoom, win)
+    });
+    let left = pan.x + win.x * zoom;
+    assert!(left >= 0. && left < canvas.w / 2., "{left}");
+}
