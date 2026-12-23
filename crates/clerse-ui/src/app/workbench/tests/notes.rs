@@ -1,7 +1,7 @@
 use super::*;
 use clerse_protocol::{ViewItem, ViewKind};
 
-fn note_item(text: &str) -> ViewItem {
+pub(super) fn note_item(text: &str) -> ViewItem {
     ViewItem {
         kind: ViewKind::Note,
         title: "note".into(),

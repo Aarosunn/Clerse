@@ -645,7 +645,6 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileState {
-    Outside,
     InView,
     Active,
 }
@@ -674,7 +673,6 @@ pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl In
                 match mark {
                     MapMark::Tile(rect, state) => {
                         let fill = color(match state {
-                            TileState::Outside => MINIMAP_TILE,
                             TileState::InView => MINIMAP_TILE_IN_VIEW,
                             TileState::Active => MINIMAP_TILE_ACTIVE,
                         });

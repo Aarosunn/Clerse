@@ -231,7 +231,7 @@ impl Workbench {
             self.slash.blur();
         } else {
             let (rev, rows) = self.ensure_slash_rows();
-            self.slash.update_cached(&text, caret, &rows, rev);
+            self.slash.update(&text, caret, &rows, rev);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
@@ -301,7 +301,7 @@ impl Workbench {
             let stale = self.slash_rows_cache.as_ref().is_none_or(|c| c.key != key);
             if stale {
                 let (rev, rows) = self.ensure_slash_rows();
-                self.slash.refresh_cached(&rows, rev);
+                self.slash.refresh(&rows, rev);
             }
         }
         if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {

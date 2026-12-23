@@ -718,8 +718,6 @@ impl Workbench {
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",
                         "Pin to View",
-                        true,
-                        false,
                         handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),
                     )));
                 }

@@ -216,13 +216,11 @@ impl Workbench {
             text: self.input.read(cx).text().to_string(),
             files: m.attachments.clone(),
         };
-        let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
         let text = &mut typed.text;
-        let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
+        let elsewhere = match (m.resend, m.desc_armed) {
             _ if text.trim().is_empty() => None,
-            (Some(node), ..) => Some((node, edited(std::mem::take(text)))),
-            (_, Some(chat), _) => Some((chat, about_in_box(std::mem::take(text)))),
-            (.., Some(line)) => Some((line as NodeId, asked(std::mem::take(text)))),
+            (Some(node), _) => Some((node, edited(std::mem::take(text)))),
+            (_, Some(chat)) => Some((chat, about_in_box(std::mem::take(text)))),
             _ => None,
         };
         if let Some((node, what)) = elsewhere {

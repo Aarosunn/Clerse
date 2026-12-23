@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn say(t: &str) -> Vec<clerse_theme::components::Block> {
-        crate::markdown::paragraph(vec![Span::plain(t)])
+        crate::markdown::paragraph(vec![crate::canvas::scene::Span::plain(t)])
     }
 
     const NONE: Beside = Beside {

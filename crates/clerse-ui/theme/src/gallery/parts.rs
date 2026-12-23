@@ -457,7 +457,11 @@ fn sent_files_demo() -> Div {
 }
 
 fn message_actions_demo() -> Div {
-    let bubble = bubble_with(text(14., TEXT).child("Add retries to the client"), 14.);
+    let bubble = bubble_fit(
+        text(14., TEXT).child("Add retries to the client"),
+        14.,
+        None,
+    );
     let editor = text(14., TEXT)
         .child("Add retries with backoff to the client")
         .into_any_element();
@@ -465,10 +469,11 @@ fn message_actions_demo() -> Div {
         .flex()
         .flex_col()
         .gap(u(6.))
-        .child(bubble)
-        .child(div().flex().justify_end().child(message_actions(
+        .child(div().flex().justify_end().child(bubble))
+        .child(div().flex().justify_end().child(message_actions_of(
             s("gallery"),
             true,
+            &MsgAction::ALL,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(div().flex().justify_start().child(reply_actions(
@@ -631,7 +636,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1060., 1484., 480., 16.)).child(caption("background commands (shells)")))
         .child(at((1060., 1510., 480., 380.)).child(shells_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
-            "expanded window + floating pill scrollbars (right & bottom)",
+            "expanded window + floating pill scrollbar",
         )))
         .child(
             at((640., 830., 400., 140.)).child(
@@ -643,14 +648,6 @@ pub(super) fn parts_page() -> impl IntoElement {
                         ScrollAxis::Vertical,
                         ScrollbarGeom::compute(140., 140., 560., 140.).unwrap(),
                     ))
-                    .floating_scroll_h(
-                        floating_scrollbar(
-                            "gallery-sb-h",
-                            ScrollAxis::Horizontal,
-                            ScrollbarGeom::compute(400., 400., 1200., 200.).unwrap(),
-                        )
-                        .active(true),
-                    )
                     .child(div().size_full()),
             ),
         )

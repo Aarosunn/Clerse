@@ -1,22 +1,14 @@
 use super::*;
 
-pub(super) fn canvas_diff(banner: Option<&str>) -> Scene {
+pub(super) fn canvas_diff_failed() -> Scene {
     let mut scene = canvas_1();
-    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.body = Body::Unified {
-            path: "crates/clerse-daemon/src/settings.rs".into(),
-            rows: crate::derive::unified(
-                "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
-                "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
-            )
-            .into(),
-            banner: banner.map(|text| DiffBanner {
-                text: text.into(),
+    for w in &mut scene.windows {
+        if let Body::Unified { banner, .. } = &mut w.body {
+            *banner = Some(DiffBanner {
+                text: "Edit did not apply \u{b7} Nothing changed".into(),
                 failed: true,
-            }),
-            new_file: false,
-            hunks: 1,
-        };
+            });
+        }
     }
     scene
 }
@@ -41,7 +33,7 @@ pub(super) fn canvas_image() -> Scene {
 }
 
 pub(super) fn canvas_cards() -> Scene {
-    let mut scene = canvas_diff(None);
+    let mut scene = canvas_1();
     let Some(first) = scene.windows.iter().position(|w| w.kind == WinKind::Diff) else {
         return scene;
     };
@@ -103,19 +95,6 @@ pub(super) fn canvas_note() -> Scene {
         w.body = Body::Note {
             text: "Retry idea\nBack off 200 ms, then double it up to 5 s.\nCheck the permission bridge first. Then wrap a long line to see it wrap".into(),
         };
-    }
-    scene
-}
-
-pub(super) fn canvas_viewer_min() -> Scene {
-    let mut scene = canvas_diff(None);
-    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.folded = true;
-        w.body = Body::Empty;
-        (w.rect.w, w.rect.h) = (
-            clerse_theme::tokens::MIN_VIEW_W,
-            clerse_theme::tokens::FOLD_TAB,
-        );
     }
     scene
 }

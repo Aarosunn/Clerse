@@ -80,7 +80,6 @@ macro_rules! waits {
 }
 
 motions! {
-    HOVER: 120, ease_css, PAGE, "transition: background-color .12s, color .12s";
     MESSAGE_ACTIONS: 120, ease_css, PAGE, ".mact { position: absolute; z-index: 2; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }";
     HINT: 120, ease_css, PAGE, "pointer-events: none; transition: opacity .12s; }";
     CARET_TURN: 150, ease_css, PAGE, "transition: transform .15s; } .pcrumb .car";
@@ -92,7 +91,6 @@ motions! {
     STAGE_FADE: 250, ease_css, PAGE, ".play .bwin, .play .blinks, .play .psection { transition: filter .25s; }";
     SCROLLBAR_OUT: 350, ease_css, PAGE, "transition: opacity .35s, background .15s, left .15s, width .15s";
     SCROLLBAR_WIDEN: 150, ease_css, PAGE, "background .15s, left .15s, width .15s";
-    MARK_FLOAT: 1500, ease_float, PAGE, "animation: bob 1.5s cubic-bezier(.37, 0, .63, 1) infinite alternate";
 
     BOX_FADE: 180, ease_css, PAGE, "opacity: 0; transition: opacity .18s; } .play .bmark.on";
     BOX_GLIDE: 220, ease_land, PAGE, "DGLIDE = 220, … /* cubic-bezier(.2, .8, .25, 1) */";
@@ -102,7 +100,6 @@ motions! {
     TILE_GLIDE: 260, ease_out_cubic, PAGE, "clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3)";
     TILE_FADE: 200, ease_out, PAGE, "{ duration: 200, easing: \"ease-out\" }";
     RELAX: 300, ease_out_cubic, PAGE, "(now - t0) / 300), e = k < 1 ? 1 - (1 - k) ** 3 : 1";
-    BRANCH_NUDGE: 260, ease_out_cubic, PAGE, "(now - t0) / 260), e = k < 1 ? 1 - (1 - k) ** 3 : 1";
     CHAT_LIFT: 160, ease_lift, PAGE, "transition: transform .16s cubic-bezier(.2, .8, .3, 1)";
     CHAT_DROP: 220, ease_lift, PAGE, "animation: drop .22s cubic-bezier(.2, .8, .3, 1)";
     CAM_FIT: 320, ease_glide, PAGE, "(now - t0) / 320), e = glide(k)";
@@ -113,26 +110,13 @@ motions! {
     WINDOW_FLY: 260, ease_land, PAGE, "{ duration: 260, easing: \"cubic-bezier(.2, .8, .25, 1)\" }";
     CARD_IN: 240, ease_lift, PAGE, "animation: tfIn .24s cubic-bezier(.2, .8, .3, 1) both";
     CARD_SWAP: 240, ease_lift, PAGE, ".play .tfloat .tp-body.swap { animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both; }";
-    CARD_FOLD: 300, ease_lift, PAGE, ".play .tview.anim { transition: height .3s cubic-bezier(.2, .8, .3, 1)";
-    LINK_MARCH: 1000, linear, PAGE, "animation: vMarch 1s linear infinite";
-    CARD_PING: 500, ease_out, PAGE, "animation: vping .5s ease-out";
-    TAB_IN: 260, ease_lift, PAGE, "animation: tfTab .26s cubic-bezier(.2, .8, .3, 1) both";
     TAB_GROW: 240, ease_lift, PAGE, "transition: height .24s cubic-bezier(.2, .8, .3, 1)";
-    TAB_GAP_CLOSE: 240 after 160, ease_lift, PAGE, "margin .24s cubic-bezier(.2, .8, .3, 1) … .play .tf-t:not(.on) { transition-delay: 0s, .16s";
-    TAB_TAIL_OUT: 240 after 120, ease_lift, PAGE, "transition: transform .24s cubic-bezier(.2, .8, .3, 1); pointer … .play .tf-t.on .tf-curve { transition-delay: .12s";
-    TAB_TAIL_IN: 240, ease_lift, PAGE, "transition: transform .24s cubic-bezier(.2, .8, .3, 1); pointer";
     TAB_TINT: 200, ease_css, PAGE, ".tf-curve path { fill: var(--tb); transition: fill .2s";
-    TAB_BODY: 240, ease_lift, PAGE, "animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both";
-    SYMBOL_TINT: 150, ease_css, PAGE, "transition: background .15s, box-shadow .15s; } .play .psection .vsym[hidden]";
 
     BRANCH_IN: 320, ease_lift, PAGE, "animation: bwIn .32s cubic-bezier(.2, .8, .3, 1) both";
-    WINDOW_FOLD: 300, ease_lift, PAGE, "transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s";
     WINDOW_FOLD_FADE: 180, ease_css, PAGE, ".play .cwin-body > * { transition: opacity .18s; }";
-    BRANCH_LABEL: 150, ease_css, PAGE, ".play .bwin .bw-turn { position: relative; opacity: 0; transition: opacity .15s; }";
     MESSAGE_PULL: 200, ease_land, PAGE, "dEase((now - t0) / 200) … /* cubic-bezier(.2, .8, .25, 1) */";
-    BRANCHED: 700, ease_out, PAGE, "animation: branched .7s ease-out";
     BRANCH_FLASH: 1300, ease_out, PAGE, "animation: bFlash 1.3s ease-out";
-    MESSAGE_FLASH: 3000, ease_out, PAGE, "animation: bFlashM 3s ease-out";
 
     EYE_TURN: 1100, ease_look, PAGE, "animation: agEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite";
     LEFT_POPUP_IN: 280, ease_lift, PAGE, "animation: libIn .28s cubic-bezier(.2, .8, .3, 1) both";
@@ -149,7 +133,6 @@ motions! {
     EFFORT_FADE: 150, ease_css, PAGE, "opacity: .4; transition: opacity .15s; }";
     MODE_SWAP: 220, ease_lift, PAGE, "animation: pillSwap .22s cubic-bezier(.2, .8, .3, 1)";
     CONTEXT_IN: 320, ease_unroll, PAGE, "animation: cxIn .32s cubic-bezier(.16, 1, .3, 1) backwards";
-    CONTEXT_BAR: 500, ease_lift, PAGE, "animation: cxGrow .5s cubic-bezier(.2, .8, .3, 1) both";
     CONTEXT_LIST: 300, ease_unroll, PAGE, "transition: max-height .3s cubic-bezier(.16, 1, .3, 1)";
     CONTEXT_LIST_FADE: 200, ease_css, PAGE, "opacity .2s, padding-bottom .3s";
     CONTEXT_METER: 400, ease_css, PAGE, "transition: width .4s; }";
@@ -166,7 +149,6 @@ motions! {
     TOOL_FOLD: 220, ease_in_out, PAGE, "{ duration: 220, easing: \"cubic-bezier(.4, 0, .2, 1)\" }";
     TOOL_UNFOLD: 240, ease_lift, PAGE, "{ duration: 240, easing: \"cubic-bezier(.2, .8, .3, 1)\" }";
     PLAN_IN: 300, ease_lift, PAGE, "animation: cpIn .3s cubic-bezier(.2, .8, .3, 1) both";
-    PLAN_UNFOLD: 220, ease_lift, PAGE, "transition: grid-template-rows .22s cubic-bezier(.2, .8, .3, 1)";
     TURN_TIME: 300, ease_css, PAGE, "opacity: 0; transition: opacity .3s; }";
     TURN_LINGER: 3400, ease_css, PAGE, "animation: tdur 3.4s ease both";
 
@@ -204,7 +186,6 @@ motions! {
     WAIT_LEAVE_FOLD: 380 after 120, ease_slide, MENU, "--ease: cubic-bezier(.32,.72,0,1); --dur: .38s; … max-height var(--dur) var(--ease) .12s";
     KEYS_DIM: 200, ease_css, MENU, "animation:cmKeysFade .2s ease";
     KEYS_PANEL: 320, ease_slide, MENU, "animation:cmKeysUp .32s cubic-bezier(.32,.72,0,1)";
-    DIALOG_IN: 200, ease_slide, MENU, "animation:cmDlg .2s cubic-bezier(.32,.72,0,1)";
     CHOICE_IN: 160, ease_quick, MENU, "animation:pmPop .16s cubic-bezier(.2,0,0,1)";
     CHOICE_CHEVRON: 200, ease_css, MENU, "transition:transform .2s ease";
     RULE_FADE: 200, ease_css, MENU, "opacity .2s ease,height .3s";
@@ -222,7 +203,6 @@ waits! {
     TAB_PEEK_AWAY_MS: 1000, PAGE, "now - peek.last > 1000";
     FLASH_MS: 1400, PAGE, "flashEl = (el, ms = 1400)";
     FLASH_TOOL_MS: 900, PAGE, "flashEl(vw.el, 900)";
-    FLASH_MESSAGE_MS: 3000, PAGE, "flashEl(m, 3000)";
     FAN_OPEN_DELAY_MS: 90, PAGE, "show(); chk(); } }, 90)";
     FAN_BUTTON_DELAY_MS: 50, PAGE, "--d:${50 + i * 40}ms";
     FAN_BUTTON_STAGGER_MS: 40, PAGE, "--d:${50 + i * 40}ms";

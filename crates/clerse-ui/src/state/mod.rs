@@ -339,7 +339,6 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub btw_armed: bool,
     pub refused_asks: Vec<(NodeId, String)>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
@@ -493,7 +492,6 @@ impl Model {
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
-            btw_armed: false,
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
@@ -904,7 +902,7 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
-pub use about::{DESCRIPTION_MAX, edited};
+pub use about::DESCRIPTION_MAX;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;

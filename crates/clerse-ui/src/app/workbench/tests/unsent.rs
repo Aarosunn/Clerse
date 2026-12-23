@@ -27,7 +27,7 @@ pub(super) fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
     nodes
 }
 
-fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
+pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
     let all = wb.update(cx, |t, cx| t.unsent(cx));
     serde_json::from_value(json!(all)).unwrap()
 }

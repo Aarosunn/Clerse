@@ -53,11 +53,6 @@ impl CardTree {
         w.away = self.away;
     }
 
-    pub fn rects(&mut self, open: &[ViewId], window: Rect) -> CardLayout {
-        self.settle(open, window);
-        self.lay(window)
-    }
-
     pub fn lay(&self, window: Rect) -> CardLayout {
         let Some(t) = &self.tree else {
             return CardLayout {

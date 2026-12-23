@@ -1,3 +1,4 @@
+use super::note::{NOTE_NAME_MAX, note_text_call};
 use super::*;
 use crate::state::IdMap;
 use clerse_protocol::{Event, NodeContent, NodeStatus, Role, ToolCall};

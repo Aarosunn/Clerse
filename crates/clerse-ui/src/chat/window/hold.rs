@@ -78,12 +78,7 @@ impl ThreadWindow {
             }
             return false;
         }
-        let same = if new.stack.is_some() {
-            *self.win == *new
-        } else {
-            self.win.looks_like(new)
-        };
-        if same {
+        if self.win.looks_like(new) {
             return false;
         }
         if !motion::disabled()

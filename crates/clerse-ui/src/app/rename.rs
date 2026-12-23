@@ -28,7 +28,7 @@ impl Rename {
 }
 
 pub fn can_rename(w: &Win) -> bool {
-    (!w.folded || w.pane.is_some()) && w.stack.is_none()
+    !w.folded || w.pane.is_some()
 }
 
 #[cfg(test)]
@@ -65,9 +65,6 @@ mod tests {
         let mut f = win(WinKind::Note, None);
         f.folded = true;
         assert!(Rename::start(&f).is_none());
-        let mut s = win(WinKind::Note, None);
-        s.stack = Some(1);
-        assert!(Rename::start(&s).is_none(), "stack members stay put");
     }
 
     #[test]

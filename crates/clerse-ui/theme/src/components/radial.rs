@@ -49,30 +49,19 @@ pub fn popout_glyph(
 pub fn popout_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    primary: bool,
-    danger: bool,
     on_click: RingHandler,
 ) -> impl IntoElement {
     let id: SharedString = id.into();
     let sel = id.clone();
-    let (bg, fg) = match (primary, danger) {
-        (true, _) => (BTW_PIN, BTW_PIN_TEXT),
-        (false, true) => (BTW_BUTTON, HISTORY_DELETE),
-        _ => (BTW_BUTTON, TEXT),
-    };
-    let over = match primary {
-        true => SEND_HOVER,
-        false => BTW_BUTTON_HOVER,
-    };
-    text(TYPE_LABEL, fg)
+    text(TYPE_LABEL, BTW_PIN_TEXT)
         .id(ElementId::Name(id))
         .debug_selector(move || sel.to_string())
         .px(u(11.))
         .py(u(5.))
         .rounded(u(6.))
-        .bg(color(bg))
+        .bg(color(BTW_PIN))
         .cursor_pointer()
-        .hover(move |st| st.bg(color(over)))
+        .hover(move |st| st.bg(color(SEND_HOVER)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)

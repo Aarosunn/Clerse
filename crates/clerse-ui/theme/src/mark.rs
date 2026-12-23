@@ -27,16 +27,6 @@ pub struct MarkPose {
 }
 
 impl MarkPose {
-    pub fn rest() -> Self {
-        MarkPose {
-            body: BODY.to_vec(),
-            pane: PANE.to_vec(),
-            body_alpha: 1.,
-            panes: Vec::new(),
-            glow: 0.,
-        }
-    }
-
     pub fn turned(deg: f32, k: f32) -> Self {
         let at = |outline: &[Pt]| {
             outline
@@ -487,16 +477,6 @@ pub struct WorkEnd {
     splits: [f32; 3],
 }
 
-impl WorkEnd {
-    pub fn rest() -> Self {
-        WorkEnd {
-            deg: 0.,
-            size: 1.,
-            splits: [0.; 3],
-        }
-    }
-}
-
 fn work_eye(t: f32) -> (Turn, f32, f32) {
     let tt = t - W_STILL - W_BACK;
     if tt < 0. {
@@ -814,6 +794,28 @@ impl Mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl MarkPose {
+        fn rest() -> Self {
+            MarkPose {
+                body: BODY.to_vec(),
+                pane: PANE.to_vec(),
+                body_alpha: 1.,
+                panes: Vec::new(),
+                glow: 0.,
+            }
+        }
+    }
+
+    impl WorkEnd {
+        fn rest() -> Self {
+            WorkEnd {
+                deg: 0.,
+                size: 1.,
+                splits: [0.; 3],
+            }
+        }
+    }
 
     fn farthest(a: &[Pt], b: &[Pt]) -> f32 {
         assert_eq!(a.len(), b.len());

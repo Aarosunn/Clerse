@@ -50,13 +50,13 @@ fn a_codex_chat_lists_compact_and_clerses_own() {
 fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
     let rows = super::slash_rows(&[], Driver::Antigravity, "Antigravity");
     let mut m = SlashMenu::default();
-    m.update("/", 1, &rows);
+    m.update("/", 1, &rows, 1);
     assert_eq!(shown_names(&m), [&["clear"], &NATIVES[..]].concat());
     for name in shown_names(&m) {
         let own = Native::from_name(name).unwrap();
         assert_eq!(run(&format!("/{name}"), &rows), Run::Native(own));
     }
-    m.update("/compact", 8, &rows);
+    m.update("/compact", 8, &rows, 1);
     assert!(!m.shows(), "nothing to offer");
     let why = "/compact is not available with Antigravity";
     for typed in [
@@ -154,22 +154,22 @@ fn prefix_matches_rank_before_substring_matches_in_list_order() {
 fn the_lit_row_survives_a_refilter_clamped_and_resets_on_reopen() {
     let rows = slash_rows(&[]);
     let mut m = SlashMenu::default();
-    m.update("/", 1, &rows);
+    m.update("/", 1, &rows, 1);
     assert!(m.is_open());
     assert_eq!((m.cursor, m.opened), (0, 1));
     for _ in 0..4 {
         m.key("down", "/", &rows);
     }
     assert_eq!(m.cursor, 4);
-    m.update("/ex", 3, &rows);
+    m.update("/ex", 3, &rows, 1);
     assert_eq!(shown_names(&m), ["exit", "context"]);
     assert_eq!(m.cursor, 1);
-    m.update("/exq", 4, &rows);
+    m.update("/exq", 4, &rows, 1);
     assert!(!m.is_open());
-    m.update("/ex", 3, &rows);
+    m.update("/ex", 3, &rows, 1);
     assert_eq!((m.cursor, m.opened), (0, 2));
     m.key("down", "/ex", &rows);
-    m.update("/ex", 3, &rows);
+    m.update("/ex", 3, &rows, 1);
     assert_eq!(m.cursor, 1);
 }
 
@@ -177,9 +177,9 @@ fn the_lit_row_survives_a_refilter_clamped_and_resets_on_reopen() {
 fn up_and_down_wrap_and_esc_closes_until_the_text_changes() {
     let rows = slash_rows(&[]);
     let mut m = SlashMenu::default();
-    m.update("/pl", 3, &rows);
+    m.update("/pl", 3, &rows, 1);
     assert_eq!(shown_names(&m), ["plan"]);
-    m.update("/", 1, &rows);
+    m.update("/", 1, &rows, 1);
     let n = m.shown.len();
     assert_eq!(m.key("up", "/", &rows), Some(Outcome::Handled));
     assert_eq!(m.cursor, n - 1);
@@ -188,14 +188,14 @@ fn up_and_down_wrap_and_esc_closes_until_the_text_changes() {
     assert_eq!(m.key("left", "/", &rows), None, "not the list's key");
     assert_eq!(m.key("escape", "/", &rows), Some(Outcome::Handled));
     assert!(!m.is_open());
-    m.update("/", 1, &rows);
+    m.update("/", 1, &rows, 1);
     assert!(!m.is_open(), "Esc holds until the text changes");
     assert_eq!(m.key("down", "/", &rows), None, "shut: history's key");
-    m.update("/c", 2, &rows);
+    m.update("/c", 2, &rows, 1);
     assert!(m.is_open());
     m.blur();
     assert!(!m.shows());
-    m.update("/c", 2, &rows);
+    m.update("/c", 2, &rows, 1);
     assert!(m.is_open());
 }
 
@@ -217,14 +217,14 @@ fn enter_on_a_whole_command_runs_natives_explains_terminal_only_and_sends_the_re
         Some(Outcome::Native(Native::Model))
     );
     assert_eq!(m.key("enter", "/foo", &rows), None);
-    m.update("/vim", 4, &rows);
+    m.update("/vim", 4, &rows, 1);
     m.key("escape", "/vim", &rows);
     assert_eq!(m.key("enter", "/vim", &rows), Some(Outcome::Handled));
     assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
     assert!(m.shows() && !m.is_open());
-    m.update("/vim", 4, &rows);
+    m.update("/vim", 4, &rows, 1);
     assert!(m.message.is_some());
-    m.update("/vi", 3, &rows);
+    m.update("/vi", 3, &rows, 1);
     assert!(m.message.is_none() && m.is_open());
 }
 
@@ -233,7 +233,7 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     let rows = slash_rows(&[]);
     let mut m = SlashMenu::default();
     assert_eq!(m.view(), None);
-    m.update("/", 1, &rows);
+    m.update("/", 1, &rows, 1);
     for _ in 0..6 {
         m.key("down", "/", &rows);
     }
@@ -260,7 +260,7 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
         m.scroll, 71.,
         "row 7 pulled it down; moving up inside the view keeps it"
     );
-    m.update("/v", 2, &rows);
+    m.update("/v", 2, &rows, 1);
     m.key("enter", "/v", &rows);
     let Some(SuggestView {
         body: SuggestBody::Message(text),
@@ -276,7 +276,7 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
 fn picking_a_pass_through_fills_slash_name_and_a_space_keeping_what_followed() {
     let rows = slash_rows(&[cmd("simplify")]);
     let mut m = SlashMenu::default();
-    m.update("/sim tail", 4, &rows);
+    m.update("/sim tail", 4, &rows, 1);
     assert_eq!(shown_names(&m), ["simplify"]);
     assert_eq!(
         m.key("tab", "/sim tail", &rows),
@@ -286,10 +286,10 @@ fn picking_a_pass_through_fills_slash_name_and_a_space_keeping_what_followed() {
         })
     );
     assert!(!m.is_open());
-    m.update("/mo", 3, &rows);
+    m.update("/mo", 3, &rows, 1);
     assert_eq!(m.pick(0, "/mo", &rows), Outcome::Native(Native::Model));
     assert!(!m.shows());
-    m.update("/vi", 3, &rows);
+    m.update("/vi", 3, &rows, 1);
     assert_eq!(m.key("enter", "/vi", &rows), Some(Outcome::Handled));
     assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
     assert_eq!(m.pick(9, "/vi", &rows), Outcome::Handled, "no such row");
@@ -316,7 +316,7 @@ fn an_at_word_is_a_file_query_anywhere_and_a_slash_word_only_at_the_start() {
 #[test]
 fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_daemons_order() {
     let mut m = SlashMenu::default();
-    m.update("see @cr", 7, &[]);
+    m.update("see @cr", 7, &[], 1);
     assert!(!m.is_open(), "nothing to show before an answer");
     assert_eq!(m.wants_files(), Some("cr"));
     assert!(!m.take_ask("c"), "not the letters now typed");
@@ -342,18 +342,18 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
         panic!("{:?}", m.view())
     };
     assert!(rows.iter().all(|r| r.note.is_none() && !r.dimmed));
-    m.update("see @cra", 8, &[]);
+    m.update("see @cra", 8, &[], 1);
     assert!(m.is_open());
     assert_eq!(m.wants_files(), Some("cra"));
     assert!(m.take_ask("cra"));
-    m.update("see @cra", 8, &[]);
+    m.update("see @cra", 8, &[], 1);
     assert_eq!(m.wants_files(), None);
 }
 
 #[test]
 fn a_late_files_answer_never_replaces_a_message_the_box_says() {
     let mut m = SlashMenu::default();
-    m.update("@cr", 3, &[]);
+    m.update("@cr", 3, &[], 1);
     m.say("a turn is running".into());
     m.offer_files("cr", strs(&["crates/a.rs"]));
     assert_eq!(m.message.as_deref(), Some("a turn is running"));
@@ -363,15 +363,15 @@ fn a_late_files_answer_never_replaces_a_message_the_box_says() {
 #[test]
 fn an_answer_for_other_letters_is_dropped_and_never_replaces_a_newer_list() {
     let mut m = SlashMenu::default();
-    m.update("@c", 2, &[]);
-    m.update("@cr", 3, &[]);
+    m.update("@c", 2, &[], 1);
+    m.update("@cr", 3, &[], 1);
     m.offer_files("cr", strs(&["crates/a.rs"]));
     m.offer_files("c", strs(&["a.c", "b.c"]));
     assert_eq!(paths(&m), ["crates/a.rs"]);
-    m.update("@cr and", 7, &[]);
+    m.update("@cr and", 7, &[], 1);
     m.offer_files("cr", strs(&["x"]));
     assert!(!m.is_open());
-    m.update("@cr", 3, &[]);
+    m.update("@cr", 3, &[], 1);
     m.offer_files("cr", strs(&["x"]));
     m.key("escape", "@cr", &[]);
     m.offer_files("cr", strs(&["y"]));
@@ -381,18 +381,18 @@ fn an_answer_for_other_letters_is_dropped_and_never_replaces_a_newer_list() {
 #[test]
 fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list() {
     let mut m = SlashMenu::default();
-    m.update("@s", 2, &[]);
+    m.update("@s", 2, &[], 1);
     m.offer_files("s", strs(&["a", "b", "c"]));
     m.key("down", "@s", &[]);
     m.key("down", "@s", &[]);
     assert_eq!(m.cursor, 2);
-    m.update("@sr", 3, &[]);
+    m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
     assert_eq!((m.cursor, m.opened), (1, 1), "clamped, the same opening");
-    m.update("@srz", 4, &[]);
+    m.update("@srz", 4, &[], 1);
     m.offer_files("srz", vec![]);
     assert!(!m.shows());
-    m.update("@sr", 3, &[]);
+    m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
     assert_eq!((m.cursor, m.opened), (0, 2));
 }
@@ -400,7 +400,7 @@ fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list(
 #[test]
 fn up_down_wrap_and_esc_closes_blur_closes_on_the_file_list_too() {
     let mut m = SlashMenu::default();
-    m.update("@", 1, &[]);
+    m.update("@", 1, &[], 1);
     m.offer_files("", strs(&["a", "b", "c"]));
     assert_eq!(m.key("up", "@", &[]), Some(Outcome::Handled));
     assert_eq!(m.cursor, 2);
@@ -408,7 +408,7 @@ fn up_down_wrap_and_esc_closes_blur_closes_on_the_file_list_too() {
     assert_eq!(m.cursor, 0);
     assert_eq!(m.key("escape", "@", &[]), Some(Outcome::Handled));
     assert!(!m.is_open());
-    m.update("@a", 2, &[]);
+    m.update("@a", 2, &[], 1);
     m.offer_files("a", strs(&["a"]));
     m.blur();
     assert!(!m.shows());
@@ -418,7 +418,7 @@ fn up_down_wrap_and_esc_closes_blur_closes_on_the_file_list_too() {
 fn picking_a_file_replaces_the_at_word_up_to_the_caret_and_leaves_the_caret_after_it() {
     let mut m = SlashMenu::default();
     let text = "see @cr and more";
-    m.update(text, 7, &[]);
+    m.update(text, 7, &[], 1);
     m.offer_files("cr", strs(&["src/a.rs", "crates/b.rs"]));
     m.key("down", text, &[]);
     assert_eq!(
@@ -429,7 +429,7 @@ fn picking_a_file_replaces_the_at_word_up_to_the_caret_and_leaves_the_caret_afte
         })
     );
     assert!(!m.shows());
-    m.update("@", 1, &[]);
+    m.update("@", 1, &[], 1);
     m.offer_files("", strs(&["a b.rs"]));
     assert_eq!(
         m.pick(0, "@", &[]),
@@ -447,18 +447,18 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
     let mut m = SlashMenu::default();
     let v0 = m.version();
 
-    m.update_cached("hello", 5, &rows_v1, 1);
+    m.update("hello", 5, &rows_v1, 1);
     assert_eq!(m.version(), v0);
 
-    m.update_cached("/", 1, &rows_v1, 1);
+    m.update("/", 1, &rows_v1, 1);
     assert_ne!(m.version(), v0);
     let first_ptr = match m.view().unwrap().body {
         SuggestBody::Rows { rows, .. } => Arc::as_ptr(&rows) as *const SuggestRow,
         _ => panic!("expected rows"),
     };
 
-    m.update_cached("/s", 2, &rows_v1, 1);
-    m.update_cached("/", 1, &rows_v1, 1);
+    m.update("/s", 2, &rows_v1, 1);
+    m.update("/", 1, &rows_v1, 1);
     let second_ptr = match m.view().unwrap().body {
         SuggestBody::Rows { rows, .. } => Arc::as_ptr(&rows) as *const SuggestRow,
         _ => panic!("expected rows"),
@@ -466,11 +466,11 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
     assert_eq!(first_ptr, second_ptr, "re-entering `/` reuses cached rows");
 
     let v_before_noop = m.version();
-    assert!(!m.refresh_cached(&rows_v1, 1));
+    assert!(!m.refresh(&rows_v1, 1));
     assert_eq!(m.version(), v_before_noop);
 
     let rows_v2 = slash_rows(&[cmd("simplify"), cmd("superpowers:tdd"), cmd("verify")]);
-    assert!(m.refresh_cached(&rows_v2, 2));
+    assert!(m.refresh(&rows_v2, 2));
     assert_ne!(m.version(), v_before_noop);
     assert!(shown_names(&m).contains(&"verify"));
 }
@@ -480,18 +480,13 @@ fn the_lit_command_stays_lit_when_others_arrive() {
     let few = slash_rows(&[]);
     let all = slash_rows(&[cmd("deep-research"), cmd("simplify")]);
     let lit = |m: &SlashMenu| m.shown[m.cursor].label.clone();
-    for cached in [true, false] {
-        let mut m = SlashMenu::default();
-        m.update_cached("/", 1, &few, 1);
-        while !lit(&m).contains("model") {
-            m.key("down", "/", &few);
-        }
-        let (was, at) = (lit(&m), m.cursor);
-        match cached {
-            true => assert!(m.refresh_cached(&all, 2)),
-            false => m.refresh(&all),
-        }
-        assert_eq!(lit(&m), was);
-        assert_eq!(m.cursor, at + 2);
+    let mut m = SlashMenu::default();
+    m.update("/", 1, &few, 1);
+    while !lit(&m).contains("model") {
+        m.key("down", "/", &few);
     }
+    let (was, at) = (lit(&m), m.cursor);
+    assert!(m.refresh(&all, 2));
+    assert_eq!(lit(&m), was);
+    assert_eq!(m.cursor, at + 2);
 }

@@ -603,9 +603,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             id,
             label: main.title.clone(),
             count: None,
-            detail: None,
-            dot: Dot::None,
-            label_inset: 0.,
             rect: frame,
             tiled: Some(Tiled {
                 chat: *root,
@@ -974,7 +971,7 @@ pub(crate) use ask::*;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
-pub use context::{LINKED_ROW, context_data};
+pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};

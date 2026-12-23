@@ -13,11 +13,6 @@ fn sized_cell(c: &Column, d: Div) -> AnyElement {
         Some(w) => d.w(u(w)).flex_none(),
         None => d.flex_1().min_w_0(),
     };
-    let d = if c.align_end {
-        d.flex().justify_end()
-    } else {
-        d
-    };
     d.overflow_hidden().into_any_element()
 }
 
@@ -131,7 +126,7 @@ pub fn hub_row(
                 )
                 .debug_selector(|| "ws-pill".into()),
             ),
-            Cell::TwoLine(..) | Cell::Empty => div(),
+            Cell::Empty => div(),
         };
         r = r.child(sized_cell(c, body));
     }
@@ -434,8 +429,8 @@ pub fn menu_side_row_lead(
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
 
-pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
-    let d = div()
+pub fn menu_sidebar_header(label: &str) -> Div {
+    div()
         .w_full()
         .h(u(29.))
         .pl(u(14.))
@@ -443,12 +438,7 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())));
-    if add {
-        d.child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
-    } else {
-        d
-    }
+        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())))
 }
 
 pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, grow: f32) -> Div {

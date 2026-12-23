@@ -261,8 +261,7 @@ impl ThreadWindow {
         let full = matches!(composer, Composer::Full { .. });
         let messages = self.rows_are(Rows::Messages);
         let new_chat = full && asks_first(&self.win);
-        let big = full || !self.stack_back.is_empty();
-        let (foot, below) = self.foot(composer, new_chat, big);
+        let (foot, below) = self.foot(composer, new_chat, full);
         if new_chat {
             return div()
                 .relative()
@@ -291,7 +290,7 @@ impl ThreadWindow {
                     .flex_1()
                     .min_h_0()
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
-                    .child(self.thread_list(items, big, column).size_full())
+                    .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
                     .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
                     .children(self.to_end())

@@ -413,29 +413,6 @@ pub(crate) fn streaming(spans: Vec<Span>) -> Item {
     }
 }
 
-pub(crate) fn per_tool_items(ask: bool) -> Vec<Item> {
-    let mut v = vec![];
-    if ask {
-        v.push(user("What if Bash got 30 s and file edits got 120 s?"));
-    }
-    v.extend([
-        asst(
-            vec![s(
-                "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
-            )],
-            vec![],
-        ),
-        tool_group(),
-        tool("Edit", "src/settings.rs", Some("+22 −4")),
-        streaming(vec![
-            s("Adding a "),
-            c("per_tool"),
-            s(" map to PermissionSettings. A tool that isn't listed falls back to the default"),
-        ]),
-    ]);
-    v
-}
-
 pub(crate) fn survive_items(long: bool) -> Vec<Item> {
     let mut v = vec![];
     if long {
@@ -466,9 +443,6 @@ pub(crate) fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) ->
         id,
         label: label.into(),
         count,
-        detail: None,
-        dot: Dot::None,
-        label_inset: 0.0,
         rect,
         tiled: None,
     }

@@ -46,12 +46,6 @@ pub(crate) fn glide_ms(ms: u64) -> f64 {
     }
 }
 
-pub(crate) fn stream_on() -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !motion::disabled()
-        && !*OFF.get_or_init(|| std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off"))
-}
-
 pub enum Source {
     Fixture {
         saved: HashMap<WinId, Composer>,

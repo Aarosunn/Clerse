@@ -228,7 +228,6 @@ impl ThreadWindow {
                 &w.title,
                 &word,
                 std::rc::Rc::new(self.emit_click(WinEvent::Minimise(id))),
-                None,
             );
             return outer.child(scaled(row.into_any_element()));
         }
@@ -270,35 +269,6 @@ impl ThreadWindow {
         } else {
             self.body()
         };
-
-        if !self.stack_back.is_empty() {
-            let tab = |w: &Win| StackTab {
-                lead: lead(w),
-                title: w.title.clone().into(),
-                meta: tab_meta(w).map(Into::into),
-                pill: pill(&w.status),
-            };
-            let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
-            tabs.push(tab(w));
-            let ids: Vec<WinId> = self.stack_back.iter().map(|b| b.id).chain([id]).collect();
-            let on = self.on_event.clone();
-            let top = self.stack_back.first().map_or(w.rect.y, |b| b.rect.y);
-            let left = (w.rect.y + w.rect.h - top) / w.scale
-                - TAB_STACK
-                - STACK_STEP * self.stack_back.len() as f32;
-            let stack = ui::tab_stack(tabs)
-                .on_tab(move |i, _, w, cx| {
-                    if let Some(&s) = ids.get(i) {
-                        on(WinEvent::Select(s), w, cx);
-                    }
-                })
-                .on_controls(
-                    self.emit_click(WinEvent::Park(id)),
-                    self.emit_click(WinEvent::Focus(id)),
-                )
-                .child(div().h(u(left.max(0.))).child(body));
-            return outer.child(scaled(stack.into_any_element()));
-        }
 
         let arrows = match look.map(|l| l.arrows) {
             Some(Arrows::FullScreen) => WinEvent::Expand(id),

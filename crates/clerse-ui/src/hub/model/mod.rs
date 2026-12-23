@@ -118,7 +118,6 @@ pub enum Cell {
     Text(String),
     Mono(String),
     Status(Dot, String),
-    TwoLine(String, String),
     Empty,
 }
 
@@ -172,6 +171,7 @@ pub struct WsTable {
     pub groups: Vec<WsGroup>,
 }
 
+#[cfg(test)]
 impl WsTable {
     pub fn rows(&self) -> impl Iterator<Item = &WsRow> {
         self.groups.iter().flat_map(|g| g.rows.iter())
@@ -537,6 +537,7 @@ pub struct MenuScene {
     pub toast: Option<Toast>,
 }
 
+#[cfg(test)]
 mod validate;
 
 #[cfg(test)]

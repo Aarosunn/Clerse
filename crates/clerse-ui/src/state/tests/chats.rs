@@ -23,22 +23,9 @@ fn chips_ride_the_next_send_and_come_back_when_it_fails() {
 }
 
 #[test]
-fn side_questions_arm_ask_list_delete_and_branch() {
+fn side_questions_list_delete_and_branch() {
     let mut m = model();
     m.select(Some(2));
-    m.arm_btw();
-    assert!(m.btw_armed && m.mode == Mode::Insert);
-    assert_eq!(
-        m.submit("why?"),
-        vec![Call::AsideAsk {
-            node_id: 2,
-            prompt: "why?".into()
-        }]
-    );
-    assert!(!m.btw_armed && m.mode == Mode::Normal);
-    m.arm_btw();
-    press(&mut m, &["escape"]);
-    assert!(!m.btw_armed);
     m.apply(Event::AsideUpdated {
         aside: aside(5, Some(2), NodeStatus::Streaming),
     });
@@ -934,7 +921,7 @@ fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
     for k in ["f", "D", "B"] {
         assert!(m.key(k).is_empty(), "{k}");
     }
-    assert!(!m.btw_armed && m.mode == Mode::Normal);
+    assert_eq!(m.mode, Mode::Normal);
 }
 
 #[test]
