@@ -1,12 +1,6 @@
-//! A conversation with Antigravity, as the turn runner and the pool use one: a session in the process
-//! that all chats of its account share. Built like Codex's (`codex/chat.rs`), with less: agy has no
-//! agents, no shells and no limits that we know of.
-//!
-//! Nothing here waits for agy but [`Session::next`]: a request runs in `work`, and its reply is read
-//! there like any other word of agy.
-//!
-//! The mode is set, and read back, before every message ([`Connection::configure`]): a message never
-//! goes to a session that may do more than the user picked.
+//! A conversation with Antigravity: a session in the process that all chats of its account share
+//! (ADR 0035). Nothing here waits for agy but [`Session::next`]. The mode is set, and read back,
+//! before every message: none goes to a session that may do more than the user picked.
 
 use super::asks::present;
 use super::command::Launch;
@@ -35,15 +29,14 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
-/// How long a turn may take to end after a Stop: a little more than the request itself may take.
+/// A little more than the request itself may take.
 const STOP_LIMIT: Duration = Duration::from_secs(6);
 /// Why a yes was not said.
 const GONE: &str = "Antigravity no longer asked this";
-/// Where the conversation goes on, for a turn whose messages have no ids.
+/// For a turn whose messages have no ids.
 const AT_THE_END: &str = "end";
 
-/// The one place that says what agy may do without asking. There is no Bypass: agy has it only as a
-/// flag of the whole process, which we never pass, so a chat in that mode is refused.
+/// There is no Bypass: agy has it only as a flag of the whole process, which we never pass.
 fn access(purpose: &Purpose) -> Option<Access> {
     match purpose {
         Purpose::Chat {
@@ -60,20 +53,16 @@ fn access(purpose: &Purpose) -> Option<Access> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Phase {
-    /// Takes a message.
     Idle,
-    /// A message is on its way.
     Starting,
     Running,
 }
 
-/// What came of a request.
 enum Done {
     /// The settings a message went out with, or why it did not.
     Sent(Result<Settings, Error>),
     /// With what did not go as it should.
     Answered(Option<String>),
-    /// A yes that did not get there: [`DriverEvent::YesNotSaid`].
     NotSaid {
         ask: AskId,
         told_no: bool,
@@ -85,7 +74,7 @@ enum Done {
 
 struct Asked {
     number: AskNumber,
-    /// What a question asked; `None`: it is no question.
+    /// `None`: it is no question.
     questions: Option<Vec<InputQuestion>>,
 }
 
@@ -104,35 +93,30 @@ pub(crate) struct AcpSession {
     default: (Option<String>, Option<String>),
     effort_named: bool,
     phase: Phase,
-    /// How many messages were sent.
     sent: u64,
     /// Nothing was sent since it was opened, or resumed (true).
     fresh: Option<bool>,
-    /// The user stopped a message that is still on its way: it is stopped once it is there.
+    /// The user stopped a message that is still on its way.
     stop_wanted: bool,
-    /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
+    /// No answer goes out before the turn's end, and nobody is asked any more.
     stopping: bool,
     /// agy did not answer the Stop of this turn in time.
     deaf: bool,
-    /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
     /// How many rows about its mode it has made: each has an id of its own.
     mode_rows: usize,
-    /// The turn has something that only a model does: tokens, a thought, a tool, a question.
+    /// The turn has something that only a model does.
     worked: bool,
     /// Its message is one of agy's own commands, or looks like one.
     is_command: bool,
     /// The last message of the turn so far.
     said: String,
-    /// Where a later message can go on.
     resume_at: Option<String>,
-    /// What agy said and nobody has taken yet.
     ready: VecDeque<DriverEvent>,
     gone: Option<Gone>,
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
-    /// This chat is one of the process's.
     user: Users,
 }
 
@@ -250,14 +234,13 @@ impl AcpSession {
         }
     }
 
-    /// The old conversation cannot go on, and nothing was sent: the turn runner then sends the
-    /// history as text to a new one, once.
+    /// Nothing was sent: the turn runner sends the history as text to a new conversation, once.
     fn lost(&mut self, why: String) {
         self.finish(End::SessionGone, why.clone());
         self.end(EndReason::CliError, why);
     }
 
-    /// Takes in one thing: a reply, or a word of the session. Cancel safe.
+    /// Cancel safe.
     async fn read(&mut self) {
         let Some(conversation) = &mut self.conversation else {
             return;
@@ -318,7 +301,7 @@ impl AcpSession {
         }
     }
 
-    /// The turn runs. Said when the message is out and by the turn itself, whichever is first.
+    /// Said when the message is out and by the turn itself, whichever is first.
     fn started(&mut self) {
         if self.phase != Phase::Starting {
             return;
@@ -331,7 +314,6 @@ impl AcpSession {
         }
     }
 
-    /// Asks agy to end the running turn, as soon as there is one.
     fn stop(&mut self) {
         self.stop_wanted = self.phase == Phase::Starting;
         if self.phase != Phase::Running {
@@ -345,7 +327,6 @@ impl AcpSession {
         });
     }
 
-    /// Ends a turn that agy did not run to its end.
     fn fail(&mut self, reason: EndReason, message: String) {
         let end = End::Failed {
             reason,
@@ -376,8 +357,8 @@ impl AcpSession {
         }));
     }
 
-    /// The turn works in a mode of agy's that is stricter than Auto, which the pill still names: a row in
-    /// the reply says so. Before the next message Auto is set again.
+    /// agy works in a mode stricter than Auto, which the app still names: a row in the reply says
+    /// so.
     fn say_stricter(&mut self, mode: &str) {
         let means = match mode {
             ASK_MODE => "it asks before every edit and command",
@@ -409,7 +390,6 @@ impl AcpSession {
         self.ready.push_back(DriverEvent::Warning(text));
     }
 
-    /// The session is over: `next` says so once all it said is taken.
     fn over(&mut self, end: SessionEnd) {
         let (reason, message) = match end {
             SessionEnd::Closed(exit) => (
@@ -430,13 +410,12 @@ impl AcpSession {
 
     fn end(&mut self, reason: EndReason, message: String) {
         self.gone.get_or_insert(Gone { reason, message });
-        // Its turn is stopped with it, and its asks are refused.
         self.conversation = None;
         self.work = JoinSet::new();
         self.asks.clear();
     }
 
-    /// Reads what is there already. False: the conversation is over, or something of it runs.
+    /// False: the conversation is over, or something of it runs.
     fn free(&mut self) -> bool {
         let mut now = Context::from_waker(Waker::noop());
         while self.gone.is_none() && pin!(self.read()).poll(&mut now).is_ready() {}
@@ -446,7 +425,6 @@ impl AcpSession {
             && !self.ready.contains(&DriverEvent::SelfTurn)
     }
 
-    /// Tells the daemon what agy did.
     fn tell(&mut self, event: Event) {
         self.worked |= matches!(
             event,
@@ -488,7 +466,7 @@ impl AcpSession {
             Event::AskGone(number) => {
                 let open = self.asks.iter().find(|(_, open)| open.number == number);
                 let Some((&id, _)) = open else {
-                    return; // it was answered
+                    return;
                 };
                 self.asks.remove(&id);
                 DriverEvent::AskGone(id)
@@ -532,8 +510,8 @@ impl AcpSession {
         self.ready.push_back(event);
     }
 
-    /// agy went into another mode by itself. One that may do more than the user picked ends the
-    /// conversation, and with it the turn; the next message opens it again, in the right one.
+    /// One that may do more than the user picked ends the conversation; the next message opens it
+    /// again, in the right one.
     fn mode(&mut self, mode: String) {
         if self.access.covers(&mode) {
             if self.settings.mode.as_ref() != Some(&mode) {
@@ -551,7 +529,7 @@ impl AcpSession {
 
     fn ask(&mut self, ask: translate::Ask) {
         if self.stopping {
-            return; // refused at the turn's end
+            return;
         }
         let id = AskId::next();
         let questions = match &ask.what {
@@ -566,7 +544,7 @@ impl AcpSession {
 
     fn turn_end(&mut self, end: translate::TurnEnd, usage: Value) {
         if self.phase == Phase::Idle {
-            return; // one that was given up
+            return;
         }
         let at = (self.resume_at.take()).unwrap_or_else(|| AT_THE_END.into());
         let mut text = std::mem::take(&mut self.said);
@@ -601,18 +579,15 @@ impl AcpSession {
         self.turn_over(end, text, usage);
     }
 
-    /// Was the turn that ends no model's answer? Recorded: with the quota used up agy says so in a
-    /// message like any other, and ends the turn as if it were complete. Not judged by the words: a turn
-    /// that a model has answered has its tokens counted. One of agy's own commands (`/usage`) can end
-    /// without a model too and be right, so after one what agy said stays a reply, whatever it is.
+    /// With the quota used up agy says so in a message like any other, and ends the turn as if it
+    /// were complete (recorded). One of agy's own commands (`/usage`) ends without a model too, and
+    /// is right.
     fn nobody_answered(&self) -> bool {
         self.connection.agent().counts_turns && !self.worked && !self.is_command
     }
 
-    /// Tells agy the answer to an ask. It waits until it hears something: if it cannot take a yes,
-    /// it is told no, and a yes is never tried again.
-    ///
-    /// `words` go first, as a message into the turn that waits: after the no it could be over.
+    /// agy waits until it hears something: if it cannot take a yes, it is told no. `words` go
+    /// first, as a message into the turn that waits: after the no it could be over.
     fn reply(&mut self, ask: AskId, answer: Answer, words: Option<String>) {
         let (Some(asked), Some(conversation)) = (self.asks.remove(&ask), &mut self.conversation)
         else {
@@ -656,7 +631,6 @@ impl AcpSession {
         });
     }
 
-    /// The bridge has said yes to `ask`, and agy does not hear it.
     fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
         let why = why.to_owned();
         (self.ready).push_front(DriverEvent::YesNotSaid { ask, told_no, why });
@@ -678,8 +652,8 @@ impl Session for AcpSession {
 
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
         if !self.free() {
-            // It said something before it was asked anything. A new session has nothing that could still
-            // run; in one that was resumed something may, so the history goes to a new one, once.
+            // A new session has nothing that could still run; in one that was resumed something
+            // may, so the history goes to a new one.
             if self.gone.is_some() || self.connection.ended().is_some() {
                 return Err(NotSent);
             }
@@ -694,14 +668,14 @@ impl Session for AcpSession {
             }
         }
         self.fresh = None;
-        // About the turn before. But what became of a yes still has to be said.
+        // What became of a yes still has to be said.
         (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.said.clear();
         self.resume_at = None;
         (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         self.phase = Phase::Starting;
         self.sent += 1;
-        // The session keeps the last ones named, so a message that names none names the first ones.
+        // The session keeps the last ones named.
         let (model, effort) = self.default.clone();
         self.effort_named |= setup.effort.is_some();
         let effort = effort.filter(|_| self.effort_named);
@@ -724,8 +698,7 @@ impl Session for AcpSession {
         Ok(())
     }
 
-    /// A yes goes out only if the user could see all it allows ([`Conversation::answer`]), and only
-    /// for that one call.
+    /// Only if the user could see all it allows ([`Conversation::answer`]).
     fn answer(&mut self, verdict: Verdict) {
         let ask = verdict.ask();
         let open = self.asks.get(&ask).filter(|_| !self.stopping);
@@ -755,7 +728,7 @@ impl Session for AcpSession {
 
     fn refuse(&mut self, ask: AskId, _why: &str) {
         if !self.stopping {
-            self.reply(ask, Answer::Deny, None); // it has no field for a reason
+            self.reply(ask, Answer::Deny, None);
         }
     }
 
@@ -768,12 +741,12 @@ impl Session for AcpSession {
     /// Nothing of agy is told to run in the background.
     fn stop_task(&mut self, _task: &str) {}
 
-    /// Ends only this conversation: others live in the same process. But an agy that does not answer
-    /// a Stop would not hear that either: then the process has to end.
+    /// Only this conversation: others live in the same process. An agy that does not answer a Stop
+    /// would not hear that either: then the process has to end.
     fn kill(&mut self) {
         self.ready.clear();
         if self.deaf && self.gone.is_none() {
-            self.connection.kill(); // `next` says when it is dead
+            self.connection.kill();
             return;
         }
         let why = format!("this {NAME} conversation was ended");
@@ -794,7 +767,6 @@ impl Session for AcpSession {
     }
 }
 
-/// `error` in words, for the chat.
 pub(super) fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
         true => signed_out(app, cli),
@@ -807,7 +779,7 @@ fn signed_out(app: &App, cli: &Cli) -> String {
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
 }
 
-/// One text: the attachments, as Claude gets them, and the message. The daemon has refused images.
+/// The daemon has refused images.
 fn text(prompt: &Prompt) -> String {
     let texts = (prompt.attachments.iter()).filter(|a| a.kind != AttachmentKind::Image);
     let mut texts: Vec<_> = texts.map(text_block).collect();

@@ -1,5 +1,3 @@
-//! Building the `agy acp` process, and which versions we have tested.
-
 use crate::drivers::claude;
 use crate::drivers::rpc::command::{EnvRules, Tested, agent, serve, version_in};
 use std::ffi::OsString;
@@ -7,10 +5,9 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` are keys, projects
-/// and addresses that would send the user's turns elsewhere; `ANTIGRAVITY_*` and `AGY_*` also what
-/// an agy that started this daemon left behind (session tokens, the conversation's id). The rest
-/// picks a Google Cloud login or project, by the names Google's own libraries read.
+/// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` would send the user's
+/// turns elsewhere; `ANTIGRAVITY_*` and `AGY_*` are also what an agy that started this daemon left
+/// behind. The rest picks a Google Cloud login or project.
 const ENV: EnvRules = EnvRules {
     prefixes: &[
         "GEMINI_",
@@ -32,10 +29,8 @@ const ENV: EnvRules = EnvRules {
 /// Names the agy of accounts that name none; a path without a file means none.
 const BIN_ENV: &str = "CLERSE_AGY_BIN";
 
-/// The agy on this computer, if there is one. It is not started for that.
-///
-/// A debug daemon with a socket or a data folder of its own is one of a test or a script: it has to
-/// name its agy, or a script that forgot to would spend the user's quota.
+/// A debug daemon with a socket or a data folder of its own has to name its agy: a script that
+/// forgot to would spend the user's quota.
 pub(crate) fn found() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let apart = set("CLERSE_SOCKET").is_some() || set("CLERSE_DATA_DIR").is_some();
@@ -65,14 +60,12 @@ fn place(named: Option<OsString>, of_a_test: bool) -> Place {
     }
 }
 
-/// How to start the agy of one account.
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bin: PathBuf,
-    /// The account's config folder (`--gemini-dir`); `None`: the CLI's default. We only pass the
-    /// path on and never open the folder.
+    /// `None`: the CLI's default. We only pass the path on and never open the folder.
     pub home: Option<PathBuf>,
-    /// Where it runs: a neutral folder, or it could read the settings of a project there.
+    /// A neutral folder: it could read the settings of a project there.
     pub folder: PathBuf,
     /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
@@ -99,7 +92,7 @@ impl Launch {
         let mut cmd = self.command(&["usage", "--json"]);
         cmd.stderr(Stdio::null());
         #[cfg(unix)]
-        cmd.process_group(0); // for `KillTree`
+        cmd.process_group(0);
         cmd
     }
 
@@ -117,12 +110,12 @@ impl Launch {
 /// First and last tested `major.minor`.
 const TESTED: ((u32, u32), (u32, u32)) = ((1, 6), (1, 6));
 
-/// `None`: `version` (what the agent says at the start) has no numbers.
+/// `None`: `version` has no numbers.
 pub fn tested(version: &str) -> Option<Tested> {
     version_in(version).map(|(numbers, _)| Tested::within(numbers, TESTED))
 }
 
-/// What an account shows: `1.6.0`, or `1.7.0, not tested with this Clerse`.
+/// `1.6.0`, or `1.7.0, not tested with this Clerse`.
 pub(super) fn shown_version(version: &str) -> String {
     match tested(version) {
         Some(Tested::Yes) => version.to_owned(),
@@ -130,7 +123,7 @@ pub(super) fn shown_version(version: &str) -> String {
     }
 }
 
-/// The sentence that goes behind an error; `None`: this version is tested.
+/// `None`: this version is tested.
 pub(super) fn version_doubt(version: &str) -> Option<String> {
     let ((major, minor), _) = TESTED;
     (tested(version) != Some(Tested::Yes))
@@ -180,7 +173,6 @@ mod tests {
         }
     }
 
-    /// Nothing that skips permissions, ever.
     #[test]
     fn the_arguments_are_these_and_no_others() {
         let mut launch = Launch::new("agy", "/tmp");

@@ -1,6 +1,3 @@
-//! The pure layers on the real recording (`dev/fixtures/agy/`), on messages made after the protocol,
-//! and on broken input. The process side is in `process_tests.rs`.
-
 use super::connection::{AskNumber, Message, Said};
 use super::limits::windows;
 use super::translate::{
@@ -50,7 +47,6 @@ fn limits_as_agy_says_them() {
         ]
     );
     assert_eq!(all[1].used, 0.0);
-    // Unknown is left out, not 0 %, and another shape is no answer.
     let bucket = json!({ "id": "x", "window": "monthly", "name": "Monthly", "reset_time": "soon" });
     let mut known = bucket.clone();
     known["remaining_fraction"] = json!(0.25);
@@ -69,7 +65,6 @@ fn parse(message: &Value) -> Incoming {
     parse_line(message.to_string().as_bytes())
 }
 
-/// A session's translator, fed with messages as the agent writes them.
 struct Chat {
     translator: Translator,
     in_turn: bool,
@@ -204,7 +199,6 @@ fn the_recording_is_understood() {
     // Not an effort: `gemini-pro-orchestrator-neon` is a model of its own.
     assert_eq!(efforts("gemini-pro-orchestrator"), [""; 0]);
 
-    // Outside a turn: neither is work, and an empty context is no news.
     let mut chat = Chat::new();
     chat.in_turn = false;
     let updates = messages[2..].iter().map(parse);
@@ -287,7 +281,6 @@ fn texts_and_thoughts_come_in_pieces() {
         Event::TextStart,
         text("c"),
         Event::BlockEnd,
-        // Where a fork can start.
         Event::ResumeAt("2".into()),
         Event::TurnEnd {
             end: TurnEnd::Completed,
@@ -329,11 +322,9 @@ fn a_tool_call_is_put_together_from_its_updates() {
     let row = end(&events);
     assert_eq!(row.outcome, ToolOutcome::Failed);
     assert_eq!((row.output.as_str(), row.exit_code), ("a\nb", Some(2)));
-    // Said again: no second row.
     assert_eq!(chat.update("tool_call_update", done), []);
 }
 
-/// PROTOCOL.md, "ToolKind".
 #[test]
 fn a_calls_input_has_what_its_kind_promises() {
     for (kind, input, key, value) in [
@@ -379,14 +370,12 @@ fn an_ask_shows_what_it_allows() {
     let ask = chat.asks(&permission(edit("a\n", "b\n")));
     assert!(ask.can_allow);
     assert_eq!(ask.tool_id.as_deref(), Some("e"));
-    // Which of the agent's options "Allow" is.
     assert_eq!(ask.details["allow"], "allow_once");
     let AskKind::Edit { files, .. } = &ask.what else {
         panic!("{ask:?}");
     };
     assert_eq!(files[0].hunks.as_ref().unwrap()[0].lines, ["-a", "+b"]);
 
-    // What was said before the ask counts too.
     let call = json!({ "toolCallId": "c", "kind": "execute", "rawInput": { "command": "ls" } });
     chat.update("tool_call", call);
     let ask = chat.asks(&permission(json!({ "toolCallId": "c" })));
@@ -409,16 +398,13 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         request("session/request_permission", params)
     };
     let hiding = [
-        // Something we cannot read or show.
         part(json!({ "type": "diff", "path": 1 })),
         part(json!({ "type": "terminal", "terminalId": "x" })),
         permission(json!({ "toolCallId": "x", "title": ["rm"], "kind": "other" })),
-        // An edit without its change, a command without its words.
         permission(json!({ "toolCallId": "x", "title": "Edit", "kind": "edit" })),
         permission(edit("a\n", "a\n")),
         permission(json!({ "toolCallId": "x", "kind": "execute" })),
         permission(json!({ "toolCallId": "x" })),
-        // No plain "once", or two that differ in what we do not know.
         options(vec![option("allow_always"), option("reject_once")]),
         options(vec![option("allow_once"), option("allow_once")]),
         options(vec![]),
@@ -449,7 +435,6 @@ fn a_call_that_changed_after_its_ask_can_no_longer_be_allowed() {
     }
 }
 
-/// A second ask about the same call shows the user something else than the first one did.
 #[test]
 fn an_ask_that_changes_its_call_takes_the_yes_from_the_one_before() {
     let with_meta = |meta: Value| {
@@ -481,7 +466,6 @@ fn answers_have_the_shape_of_the_protocol() {
     let chosen = |id: &str| json!({ "outcome": { "outcome": "selected", "optionId": id } });
     assert_eq!(ask.result(&Answer::Allow), Some(chosen("allow_once")));
     assert_eq!(ask.result(&Answer::Deny), Some(chosen("reject_once")));
-    // Without a "reject once", never "always".
     let options = ["allow_once", "reject_always"].map(option);
     let params = json!({ "toolCall": edit("a", "b"), "options": options });
     let ask = request("session/request_permission", params);
@@ -523,10 +507,10 @@ fn a_form_is_asked_and_filled_in() {
     let filled = json!({ "action": "accept", "content": { "db": "lite", "sure": true } });
     assert_eq!(choose(&[("db", "SQLite"), ("sure", "Yes")]), Some(filled));
     for wrong in [
-        &[("more", "x")][..],                   // the required one is missing
-        &[("db", "Oracle")],                    // not an option
-        &[("db", "SQLite"), ("other", "x")],    // not a field
-        &[("db", "SQLite"), ("sure", "maybe")], // not a yes or no
+        &[("more", "x")][..],
+        &[("db", "Oracle")],
+        &[("db", "SQLite"), ("other", "x")],
+        &[("db", "SQLite"), ("sure", "maybe")],
     ] {
         assert_eq!(choose(wrong), None, "{wrong:?}");
     }
@@ -534,7 +518,6 @@ fn a_form_is_asked_and_filled_in() {
         ask.result(&Answer::Deny),
         Some(json!({ "action": "decline" }))
     );
-    // One we cannot read can only be declined; one without fields wants a yes.
     assert!(!Chat::new().asks(&form(json!([]))).can_allow);
     assert!(
         Chat::new()
@@ -556,7 +539,6 @@ fn the_end_of_a_turn_says_why() {
     let ends = |reply, stopped| turn_end(&Chat::new().ends(reply, stopped)).clone();
     assert_eq!(ends(reason("end_turn"), false), TurnEnd::Completed);
     assert_eq!(ends(reason("cancelled"), false), TurnEnd::Interrupted);
-    // Not readable.
     assert_eq!(ends(Ok(Value::Null), false), TurnEnd::Completed);
     assert_eq!(ends(Ok(Value::Null), true), TurnEnd::Interrupted);
     assert_eq!(ends(error(-32603), true), TurnEnd::Interrupted);
@@ -621,7 +603,6 @@ fn work_outside_a_turn_is_one_word() {
     assert_eq!(chat.text(None, "I woke up"), [Event::SelfTurn]);
     assert_eq!(chat.text(None, "again"), []);
     assert_eq!(chat.update("tool_call", edit("a", "b")), []);
-    // The next turn begins clean.
     chat.in_turn = true;
     let text = Event::Text("hi".into());
     assert_eq!(chat.text(None, "hi"), [Event::TextStart, text]);
@@ -637,11 +618,8 @@ fn a_change_of_mode_is_told() {
     assert!(!Access::Auto.covers("accept-edits"));
 }
 
-/// Every part of a message, replaced by something of another type: nothing panics, and the reply
-/// to a prompt stays the end of its turn.
 #[test]
 fn damaged_messages_are_never_fatal() {
-    /// `at`: how many parts are left before the one to replace; `None` when that was done.
     fn damage(message: &Value, at: &mut Option<usize>, with: &Value) -> Value {
         match at {
             Some(0) => {
@@ -693,7 +671,7 @@ fn damaged_messages_are_never_fatal() {
                 let mut left = Some(at);
                 let damaged = damage(message, &mut left, &with);
                 if left.is_some() {
-                    break; // past the last part
+                    break;
                 }
                 tried += 1;
                 let mut chat = Chat::new();

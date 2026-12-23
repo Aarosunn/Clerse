@@ -1,7 +1,3 @@
-//! The connection and a chat's `Session` on it, against a real process: `clerse-fake-acp` replaying
-//! the recorded start, and turns made after the protocol (none could be recorded). What needs no
-//! process is tested in `connection.rs`.
-
 use super::command::Launch;
 use super::connection::{Connection, Error, Limits, SessionEnd};
 use super::session::Session;
@@ -15,11 +11,9 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 const LIMIT: Duration = Duration::from_secs(20);
-/// The recorded session.
 const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
-/// Cargo builds it with the integration tests of this package, and names it only to them. It is in
-/// `target/<profile>`; how deep below that a test lies depends on the cargo.
+/// Cargo names it only to the integration tests of this package.
 fn fake_acp() -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let mut places = test.ancestors().map(|d| d.join("clerse-fake-acp"));
@@ -56,7 +50,6 @@ fn ended(id: i64, reason: &str) -> Value {
 }
 
 impl Fake {
-    /// Plays the recorded start, then `more`.
     fn new(more: &[Value], env: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let recording = concat!(
@@ -114,7 +107,6 @@ async fn next(session: &mut Session) -> Event {
         .unwrap()
 }
 
-/// Reads to the end of the turn; allows every ask. Returns the text, and how the turn ended.
 async fn turn(connection: &Arc<Connection>, session: &mut Session) -> (String, TurnEnd) {
     let mut said = String::new();
     loop {
@@ -140,7 +132,6 @@ async fn a_turn_with_an_ask() {
         &[
             prompt(ONE, 3),
             text(ONE, "I look. "),
-            // The agent's ids can be the same as ours.
             recv(json!({ "method": "session/request_permission", "params": ask, "id": 3 })),
             send(json!({ "id": 3, "result": yes })),
             text(ONE, "Done."),
@@ -169,7 +160,6 @@ async fn a_turn_with_an_ask() {
     let log = fake.log();
     assert!(log.starts_with("argv acp\nenv GEMINI_API_KEY\n"), "{log}");
     assert!(log.ends_with("exit\n"), "its stdin was closed: {log}");
-    // What we announce: forms, and nothing that would let it act through us.
     let hello = r#""clientCapabilities":{"elicitation":{"form":{}}}"#;
     assert!(log.contains(hello), "{log}");
 }
@@ -262,7 +252,6 @@ async fn a_silent_agent_is_not_waited_for() {
     assert_eq!(opened.err(), Some(Error::TimedOut { method }));
 }
 
-/// One that let a chat wait too long is replaced for the next one, and lives on for those it has.
 #[tokio::test]
 async fn a_process_that_hangs_is_replaced_for_new_chats() {
     let fake = Fake::new(&[], &[("FAKE_ACP_SILENT", "session/new")]);
@@ -301,7 +290,6 @@ async fn a_session_that_opens_after_its_chat_gave_up_is_closed() {
     timeout(LIMIT, closed).await.expect("nobody else would");
 }
 
-/// The change came after the card, and nobody has read it when the user says yes.
 #[tokio::test]
 async fn a_yes_is_not_for_what_changed_while_it_was_given() {
     let tool = json!({ "toolCallId": "t", "title": "Clean up", "kind": "execute",
@@ -327,7 +315,7 @@ async fn a_yes_is_not_for_what_changed_while_it_was_given() {
             break ask.id;
         }
     };
-    tokio::time::sleep(Duration::from_millis(100)).await; // until the change has arrived
+    tokio::time::sleep(Duration::from_millis(100)).await;
     let said = session.answer(&connection, id, Answer::Allow).await;
     assert_eq!(said, Err(Error::WrongAnswer));
 }

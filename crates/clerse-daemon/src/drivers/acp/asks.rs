@@ -1,6 +1,5 @@
-//! What agy asks, as the user is shown it. What is shown is what is approved: every fact of an ask
-//! is in the card's input, its files or its details, and one that hides something can only be denied
-//! ([`Ask::can_allow`]). An allow is for that one call: no card offers an "always".
+//! What agy asks, as the user is shown it. What is shown is what is approved: an ask that hides
+//! something can only be denied ([`Ask::can_allow`]).
 
 use super::diff::file_patch;
 use super::translate::{Ask, AskKind};
@@ -21,7 +20,8 @@ const TWICE: &str = "two answers have the same name, so it can only be declined"
 /// agy's own name for "this once" says nothing new.
 const ONCE: [&str; 3] = ["allow once", "allow", "yes"];
 
-/// Names in a tool's input that say what the card has under another one (`Tool::input_text` reads them).
+/// Names in a tool's input that say what the card has under another one (`Tool::input_text` reads
+/// them).
 const CARD_NAMES: [(&[&str], &str); 6] = [
     (&["CommandLine", "command_line", "cmd"], "command"),
     (&["Cwd", "working_directory"], "cwd"),
@@ -30,7 +30,7 @@ const CARD_NAMES: [(&[&str], &str); 6] = [
     (&["Url"], "url"),
     (&["query"], "query"),
 ];
-/// Names of a text that an edit writes or takes away: its lines are those of the change.
+/// Names of a text that an edit writes or takes away.
 const CONTENTS: [&str; 6] = [
     "content",
     "Content",
@@ -40,7 +40,7 @@ const CONTENTS: [&str; 6] = [
     "new_string",
 ];
 
-/// `ask` for the permission bridge, under the number `id`; `folder`: where the chat works.
+/// `folder`: where the chat works.
 pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
     let said = &ask.details;
     let mut files = Vec::new();
@@ -125,7 +125,7 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
     } else if said.is_object() {
         details.extend(beside(said, &input, &files));
     }
-    // Last, and named: they are the model's words, not ours.
+    // They are the model's words, not ours.
     details.extend(reason.map(|r| format!("Antigravity says: {r}")));
     event::Ask {
         id,
@@ -143,10 +143,10 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
     }
 }
 
-/// What agy sent with an ask that its card (`input`, `files`) does not show yet, by name and value.
+/// What agy sent with an ask that its card does not show yet.
 fn beside(said: &Value, input: &Value, files: &[FilePatch]) -> Vec<String> {
     let is_file = |text: &str| files.iter().any(|f| f.path == text);
-    // Only what the card says of the same thing: another value that happens to be equal may mean more.
+    // Another value that happens to be equal may mean more.
     let shown = |name: &str, value: &Value| {
         let on_card = CARD_NAMES.iter().find(|(names, _)| names.contains(&name));
         let on_card = on_card.map_or(name, |(_, card)| card);
@@ -183,7 +183,7 @@ fn beside(said: &Value, input: &Value, files: &[FilePatch]) -> Vec<String> {
     lines
 }
 
-/// Is each line of `text` on the card: a value of its input, a path, or a line of the change?
+/// A value of its input, a path, or a line of the change.
 fn is_shown(text: &str, input: &Value, files: &[FilePatch]) -> bool {
     let whole = (input.as_object().into_iter().flatten()).any(|(_, v)| v.as_str() == Some(text));
     let in_files = |line: &str| {
@@ -287,7 +287,6 @@ mod tests {
         assert_eq!(ask.details, ["about /p/y", "Overwrite = true"]);
     }
 
-    /// Equal by chance is not the same thing.
     #[test]
     fn a_value_is_left_out_only_where_the_card_says_the_same_of_the_same() {
         let details = json!({ "input": {
