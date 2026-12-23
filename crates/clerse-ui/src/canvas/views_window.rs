@@ -95,9 +95,10 @@ pub fn shown(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> bool {
     id_open(s, open, id) && top(s, open, id) == id
 }
 
+/// Also one whose cards are all minimised: nothing else of it is on the canvas.
 pub fn minimised(s: &SectionLayout, open: &Open) -> Vec<(ViewsWindowId, usize)> {
     (s.windows.iter())
-        .filter(|w| w.minimised && live(w, open))
+        .filter(|w| live(w, open) && !is_open(w, open))
         .map(|w| (w.id, card_count(w, open)))
         .collect()
 }

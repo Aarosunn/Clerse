@@ -496,6 +496,12 @@ pub(super) fn reply_items<'a>(
         }
         let mut row = tool_row(n, i, t, pending, clock);
         row.target = in_folder(t, row.target, folder);
+        if n.content.coming.as_ref().is_some_and(|c| c.id == t.id) {
+            (row.stat, row.opens) = (None, false);
+            if t.kind == ToolKind::Edit {
+                row.verb.clone_from(&t.name);
+            }
+        }
         if let Some(a) = agent_of(t) {
             row.opens = true;
             show_agent(&mut row, t, a);

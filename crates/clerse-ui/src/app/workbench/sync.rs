@@ -632,7 +632,12 @@ impl Workbench {
                 .filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
             let draft = for_coming.clone().filter(|_| full).or(draft);
-            let queue = self.queue.paragraphs(line);
+            let mut queue = self.live_ref().map_or_else(Vec::new, |l| {
+                (l.model).folder_waits(|n| l.win_of_node.get(&n) == Some(&id))
+            });
+            let held = self.queue.paragraphs(line);
+            let queue_stays = held.is_empty();
+            queue.extend(held);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
@@ -743,8 +748,8 @@ impl Workbench {
                     t.draft = draft;
                     changed = true;
                 }
-                if t.queue != queue {
-                    t.queue = queue;
+                if (&t.queue, t.queue_stays) != (&queue, queue_stays) {
+                    (t.queue, t.queue_stays) = (queue, queue_stays);
                     changed = true;
                 }
                 if t.queue_slide != queue_slide {

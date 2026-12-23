@@ -71,6 +71,9 @@ pub(super) struct Plan {
     pub measure: Vec<usize>,
     /// The long reply to lay blocks out beside ([`Heights::in_parts`]).
     pub in_parts: Option<usize>,
+    /// A message in view has only a guess and pushes what is below it: the next frame corrects
+    /// that.
+    pub pushes: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +108,10 @@ pub(super) struct Heights {
     /// correction above the view does not move what shows.
     resettling: bool,
     in_parts: Option<usize>,
+    /// The messages of the last frame with a guessed height above one already laid out in view.
+    pushing: Vec<usize>,
+    /// How much further down than planned the last frame showed what is below those.
+    pushed: f64,
 }
 
 impl Heights {
@@ -160,6 +167,8 @@ impl Heights {
         self.keys = keys.to_vec();
         self.basis = Some(basis);
         self.drawn.clear();
+        self.pushing.clear();
+        self.pushed = 0.;
     }
 
     /// Heights of another zoom are to be measured, of the messages `now(i)`.
@@ -212,11 +221,22 @@ impl Heights {
             return;
         }
         if let Some(i) = self.place(key) {
+            let pushing = self.pushing.iter().position(|p| *p == i);
+            if in_list && let Some(at) = pushing {
+                self.pushing.swap_remove(at);
+                self.pushed += f64::from(h) - f64::from(self.rows[i].px());
+            }
             self.rows[i] = Height::Laid(h);
             if in_list && let Some(d) = self.drawn.get_mut(i) {
                 *d = h;
             }
         }
+    }
+
+    /// The list scrolls by this too, once: a message that came in from above was not as tall as
+    /// guessed, and what was in view keeps its place.
+    pub fn take_pushed(&mut self) -> f64 {
+        std::mem::take(&mut self.pushed)
     }
 
     /// How much further down the message at the top of the view sits than in the last frame,
@@ -312,6 +332,11 @@ impl Heights {
             in_parts,
             ..Default::default()
         };
+        // At its tail gpui holds the list by its end, and at a message by that one.
+        let by_offset = keep.is_none() && offset > self.offset(f, Goal::Tail);
+        self.pushing.clear();
+        // Guesses in view with nothing laid out below them so far.
+        let mut last: Vec<usize> = vec![];
         let mut waiting: Vec<(f64, usize)> = vec![];
         let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
@@ -319,8 +344,16 @@ impl Heights {
             let bottom = top + h;
             let away = (-bottom).max(top - view);
             let guess = matches!(row, Height::Guess(_));
-            if away <= margin || keep == Some(i) || in_parts == Some(i) || (guess && at_once) {
+            let unseen_above = guess && by_offset && bottom <= 0.;
+            if !unseen_above
+                && (away <= margin || keep == Some(i) || in_parts == Some(i) || (guess && at_once))
+            {
                 plan.parts.push(Part::Item(i));
+                if guess && by_offset && bottom > 0. {
+                    last.push(i);
+                } else if !guess && bottom > 0. && top < view {
+                    self.pushing.append(&mut last);
+                }
             } else {
                 if guess {
                     waiting.push((away, i));
@@ -335,6 +368,7 @@ impl Heights {
             }
             top = bottom + gap;
         }
+        plan.pushes = !self.pushing.is_empty();
         if in_parts.is_some() {
             waiting.clear();
         }
@@ -493,6 +527,43 @@ mod tests {
         h.plan(FRAME, -2040., None, |_| 1);
         h.laid(BASIS, (4, 0, 0), 145., true);
         assert_eq!(h.shift(FRAME, -2040.), 0.);
+    }
+
+    /// A wheel right after the start is faster than the measuring: each step moves the messages that
+    /// were in view by itself and no more, in the end.
+    #[test]
+    fn a_message_that_comes_in_with_a_guess_does_not_move_the_ones_in_view() {
+        for real in [340_f32, 20.] {
+            let mut h = Heights::default();
+            h.update(BASIS, &keys(200), |_| false, |_| 95.);
+            let mut at = h.offset(FRAME, Goal::Tail);
+            let frame = |h: &mut Heights, at: f32| {
+                let p = h.plan(FRAME, at, None, |_| 60);
+                let list = built(&p);
+                for i in list.iter().chain(&p.measure) {
+                    h.laid(BASIS, (*i as i64, 0, 0), real, list.contains(i));
+                }
+                h.shift(FRAME, at) + h.take_pushed()
+            };
+            for _ in 0..4 {
+                frame(&mut h, at);
+                at = h.offset(FRAME, Goal::Tail);
+            }
+            let mut held = 0;
+            for step in 0..40 {
+                let tops = h.tops(FRAME, at);
+                let shown = |i: &usize| tops[*i] < 200. && matches!(h.rows[*i], Height::Laid(_));
+                let seen = (0..200).rev().find(shown);
+                at += 190.;
+                at -= frame(&mut h, at) as f32;
+                // A step can leave nothing in view that was there before.
+                let Some(seen) = seen else { continue };
+                let off = h.tops(FRAME, at)[seen] - tops[seen] - 190.;
+                assert!(off.abs() < 0.1, "{real}, step {step}: {off} px too far");
+                held += 1;
+            }
+            assert!(held > 20, "{real}: {held}");
+        }
     }
 
     #[test]

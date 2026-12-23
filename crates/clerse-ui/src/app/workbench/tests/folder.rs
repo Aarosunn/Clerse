@@ -216,3 +216,29 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     };
     assert_eq!(sent(&wb, cx), [yes]);
 }
+
+#[gpui::test]
+fn the_words_that_wait_for_the_answer_stand_over_the_box_and_come_back_to_it(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = asked(cx);
+    let waits =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).queue.clone());
+    assert_eq!(waits(cx), ["go"]);
+    assert!(cx.debug_bounds("queue-edit").is_some());
+    assert!(cx.debug_bounds("queue-clear").is_none());
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert_eq!(box_text(&wb, cx), "go");
+    assert!(waits(cx).is_empty(), "once, in the box");
+    assert!(cx.debug_bounds("folder-yes-1").is_none());
+}
+
+#[gpui::test]
+fn edit_takes_the_words_back_from_the_folders_question(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx);
+    click(cx, "queue-edit");
+    assert_eq!(box_text(&wb, cx), "go");
+    let left = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).queue.clone());
+    assert!(left.is_empty(), "{left:?}");
+}

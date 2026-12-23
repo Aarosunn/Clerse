@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
+    AtlasTextureId, AtlasTile, Background, BackgroundTag, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
     Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, px,
 };
 pub(crate) use layers::ScenePlace;
@@ -285,6 +285,31 @@ impl Scene {
     pub fn finish(&mut self) {
         self.painted.sort();
         self.merge_layers();
+    }
+
+    /// Does an opaque quad of this finished scene, drawn later than `order`, lie over all of `area`?
+    pub fn covers(&self, area: Bounds<ScaledPixels>, order: DrawOrder) -> bool {
+        let quads = &self.drawn.quads;
+        let later = quads.partition_point(|quad| quad.order <= order);
+        quads[later..].iter().any(|quad| {
+            let fill = &quad.background;
+            let radii = &quad.corner_radii;
+            let round = (radii.top_left.max(radii.top_right))
+                .max(radii.bottom_left.max(radii.bottom_right));
+            // The corners lie outside of both.
+            let none = ScaledPixels(0.);
+            let within = |x: ScaledPixels, y: ScaledPixels| {
+                let (from, to) = (quad.bounds.origin, quad.bounds.bottom_right());
+                from.x + x <= area.origin.x
+                    && from.y + y <= area.origin.y
+                    && area.bottom_right().x <= to.x - x
+                    && area.bottom_right().y <= to.y - y
+            };
+            matches!(fill.tag, BackgroundTag::Solid)
+                && fill.solid.is_opaque()
+                && area.intersect(&quad.content_mask.bounds) == area
+                && (within(round, none) || within(none, round))
+        })
     }
 
     /// Finishes a scene that will be placed in others with [`Self::insert_layer`].

@@ -540,7 +540,7 @@ fn pass(cx: &mut VisualTestContext, ms: u64) {
     cx.next_frame();
 }
 
-fn show_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: View) {
+pub(super) fn show_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: View) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| l.model.view = view);
         cx.notify();

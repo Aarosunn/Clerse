@@ -130,3 +130,29 @@ fn an_empty_new_chat_draws_only_its_mark_again(cx: &mut TestAppContext) {
     );
     assert_eq!(again, (0, 0, 0), "views, layouts, shaped lines");
 }
+
+#[gpui::test]
+fn the_mark_of_a_new_chat_rests_where_nobody_sees_it(cx: &mut TestAppContext) {
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = super::sections::open_new_chat(cx);
+    let draws = |cx: &mut VisualTestContext| {
+        wb.update(cx, |_, cx| cx.notify());
+        for _ in 0..180 {
+            cx.next_frame();
+        }
+        let was = cx.update(|w, _| w.draw_counters().draws);
+        for _ in 0..60 {
+            cx.next_frame();
+        }
+        cx.update(|w, _| w.draw_counters().draws) - was
+    };
+    assert_eq!(draws(cx), 60, "it moves");
+    super::clear::show_view(&wb, cx, View::Menu);
+    assert_eq!(draws(cx), 0, "the Hub lies over it");
+    super::clear::show_view(&wb, cx, View::Canvas);
+    assert_eq!(draws(cx), 60, "it moves again");
+    wb.update(cx, |t, cx| t.pan_by(9000., 0., cx));
+    assert_eq!(draws(cx), 0, "it is off the screen");
+    wb.update(cx, |t, cx| t.pan_by(-9000., 0., cx));
+    assert_eq!(draws(cx), 60);
+}

@@ -181,7 +181,7 @@ pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, Rp
                 return Err(bad_request(BEFORE_CLEAR));
             }
             let stands = app.store.standing(node_id).map_err(internal)? == node_id;
-            if stands || !app.is_window_busy(head) {
+            if stands || !app.is_window_busy(head)? {
                 for n in app.store.stand(node_id).map_err(internal)? {
                     app.emit(n.project_id, Event::NodeUpdated { node: n });
                 }

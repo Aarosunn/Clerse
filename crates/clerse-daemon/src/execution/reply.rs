@@ -4,7 +4,7 @@ use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use clerse_protocol::{
     Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolPermission,
+    ToolKind, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -157,6 +157,45 @@ pub(crate) fn end_block(app: &App, node: &mut Node) {
     save(app, node);
 }
 
+/// The call whose input the model writes now, or that it is given up.
+pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
+    if tool.is_none() && node.content.coming.is_none() {
+        return;
+    }
+    if tool.is_some() {
+        thought_over(node);
+    }
+    let since = (node.content.coming.take())
+        .filter(|was| tool.as_ref().is_some_and(|t| t.id == was.id))
+        .and_then(|was| was.started_at);
+    let call = tool.map(|tool| {
+        Box::new(ToolCall {
+            id: tool.id,
+            name: tool.name,
+            kind: tool.kind,
+            input: tool.input,
+            started_at: since.or_else(|| Some(now_ms())),
+            text_offset: u32::try_from(node.content.text.len()).ok(),
+            ..Default::default()
+        })
+    });
+    node.content.coming.clone_from(&call);
+    app.store.set_coming(node.id, call.clone());
+    app.emit(
+        node.project_id,
+        Event::ToolComing {
+            node_id: node.id,
+            call,
+        },
+    );
+}
+
+/// The event that follows says it to the clients.
+pub(crate) fn none_comes(app: &App, node: &mut Node) {
+    node.content.coming = None;
+    app.store.set_coming(node.id, None);
+}
+
 /// `permission`: of a request that came before the call.
 pub(crate) fn start_tool(
     app: &App,
@@ -165,6 +204,7 @@ pub(crate) fn start_tool(
     permission: Option<ToolPermission>,
 ) {
     thought_over(node);
+    none_comes(app, node);
     let started_at = Some(now_ms());
     let text_offset = u32::try_from(node.content.text.len()).ok();
     node.content.tools.push(ToolCall {
@@ -243,13 +283,21 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
 }
 
 fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
-    let tool = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id);
-    let Some(p) = tool.and_then(|t| t.permission.as_mut()) else {
+    let Some(tool) = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id) else {
+        return false;
+    };
+    let Some(p) = tool.permission.as_mut() else {
         return false;
     };
     p.outcome = u.outcome;
     p.resolved_at = Some(u.resolved_at.max(p.requested_at));
     p.message.clone_from(&u.message);
+    if tool.kind == ToolKind::Question
+        && let Some(input) = tool.input.as_object_mut()
+    {
+        input.remove("answers");
+        input.extend(u.answers.clone().map(|a| ("answers".to_owned(), a)));
+    }
     true
 }
 

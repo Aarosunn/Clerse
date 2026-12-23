@@ -167,6 +167,7 @@ impl ThreadWindow {
                 .iter()
                 .map(|l| SharedString::from(l.clone()))
                 .collect(),
+            self.queue_stays,
         );
         let el = div()
             .flex()
