@@ -17,7 +17,8 @@ optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the
             'yazi: the folder picker for new workspaces (with $TERMINAL set)'
             'xdg-desktop-portal: the system file and folder dialogs (attachments, and folders when yazi cannot run)')
 makedepends=('cargo')
-options=('!lto' '!debug')
+# !buildflags: makepkg's own compiler flags would override the profile in Cargo.toml (a small daemon) and tie the package to one CPU.
+options=('!lto' '!debug' '!buildflags')
 install=clerse.install
 
 build() {
