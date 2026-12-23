@@ -5,7 +5,7 @@ use super::*;
 use clerse_protocol::{ErrorCode, FolderChoice, RpcError};
 
 /// "go" is sent from window 1 and refused; its card is drawn.
-fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.simulate_keystrokes("enter");

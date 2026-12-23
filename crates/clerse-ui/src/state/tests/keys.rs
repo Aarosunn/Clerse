@@ -445,10 +445,11 @@ fn a_question_that_takes_several_answers_waits_for_enter() {
     let mut m = asked(&two);
     assert!(m.takes_several());
     assert!(m.key("enter").is_empty(), "nothing is ticked");
-    assert!(m.status_is_error() && m.question_index() == 0);
+    assert!(m.ticked.none && m.question_index() == 0);
     // 3, then 1 by the cursor, 2 on and off and on.
     assert!(press(&mut m, &["3", "k", "k", " ", "2", "2", "2"]).is_empty());
     assert_eq!(m.ticked.options, [0, 1, 2].into());
+    assert!(!m.ticked.none);
     assert!(press(&mut m, &["1", "enter"]).is_empty());
     assert!(m.question_index() == 1 && !m.takes_several());
     assert_eq!(m.ticked, Ticks::default());
@@ -1175,4 +1176,20 @@ fn ticks_stay_with_their_card() {
         (m.question_index(), m.ticked.options.clone()),
         (0, [1].into())
     );
+}
+
+/// Own words stand in quotes among the answers: a comma in them does not begin another one.
+#[test]
+fn own_words_are_quoted_in_what_was_chosen() {
+    let ask = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "Capers"}]}]});
+    let mut m = model();
+    let mut ask = permission("q", "AskUserQuestion", ask);
+    ask.tool_use_id = Some("t".into());
+    m.apply(Event::ControlRequest(ask));
+    m.key("1");
+    m.answer_in_words("q", 0, "tofu, a little");
+    m.key("enter");
+    let said: Vec<_> = m.question_answers.values().collect();
+    assert_eq!(said, ["Capers, \u{201c}tofu, a little\u{201d}"]);
 }

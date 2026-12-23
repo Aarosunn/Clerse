@@ -13,9 +13,11 @@ pub fn perm_timeout_soon(seconds_left: u32) -> bool {
     seconds_left <= 10
 }
 
-/// The permission card's countdown label (M34, artifact `times out in Ns`).
-pub fn perm_timeout_label(seconds_left: u32) -> String {
-    format!("times out in {seconds_left}s")
+/// The permission card's countdown label (M34, artifact `times out in Ns`). `in_box`: the caret is in the
+/// chat's text box, so a key is text there and no answer until Esc.
+pub fn perm_timeout_label(seconds_left: u32, in_box: bool) -> String {
+    let esc = if in_box { "Esc for keys \u{b7} " } else { "" };
+    format!("{esc}times out in {seconds_left}s")
 }
 
 /// A permission card's keycap (UX page `.tperm-keys kbd`, `.tq kbd`): 20 px, the primary
@@ -325,7 +327,7 @@ pub fn perm_file(
 /// nobody waits for has none (`time_left` empty). A long question or answer wraps.
 pub fn question_card(
     question: &str,
-    several: bool,
+    several: Option<bool>,
     time_left: &str,
     soon: bool,
     rows: Vec<AnyElement>,
@@ -350,8 +352,11 @@ pub fn question_card(
                         d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
                     }),
             )
-            .children(several.then(|| {
-                let hint = "Pick one or more: 1-9 or Space, then Enter";
+            .children(several.map(|in_box| {
+                let hint = match in_box {
+                    true => "Pick one or more, then done",
+                    false => "Pick one or more: 1-9 or Space, then Enter",
+                };
                 text(TYPE_PERM_KEY, PERM_MUTED).child(hint)
             }))
             .child(div().flex().flex_col().gap(u(3.)).children(rows)),

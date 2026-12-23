@@ -441,6 +441,7 @@ impl Model {
         }
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
+        self.opened_at_chat = false;
         self.project = Some(id);
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
@@ -618,6 +619,7 @@ impl Model {
         }
         self.read_agents(project_id);
         if let Some(n) = self.select_after_load.take() {
+            self.opened_at_chat = true;
             calls.extend(self.open_node(n));
             // If a card has the keys, it is the one on screen (y / a / n answer it).
             self.show_front();
