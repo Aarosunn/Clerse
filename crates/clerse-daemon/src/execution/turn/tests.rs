@@ -1126,6 +1126,34 @@ async fn a_stop_that_lands_after_the_result_still_ends_the_agents() {
     assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_takes_the_message_back_still_ends_the_agents_that_work() {
+    let (_dir, _app, mut turn) = new_turn();
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let (idle, cancel, prompt) = (parked(&turn, session), turn.cancel.clone(), prompt());
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        cancel.notify_one();
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
+        let DriverEvent::TurnEnd(end) = completed(false) else {
+            unreachable!()
+        };
+        let taken_back = TurnEnd {
+            end: End::Interrupted,
+            unsent: true,
+            ..end
+        };
+        script.says.send(DriverEvent::TurnEnd(taken_back)).unwrap();
+    };
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+    let heard = tokio::time::timeout(Duration::from_secs(5), script.stdin.recv()).await;
+    assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!script.open(), "agents that do not stop end with it");
+}
+
 #[tokio::test]
 async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
     let (_dir, app, mut turn) = new_turn();
@@ -1397,7 +1425,12 @@ async fn a_call_that_is_still_written_is_shown_and_never_kept() {
 
 #[tokio::test(start_paused = true)]
 async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
-    let (_dir, app, mut turn) = new_turn();
+    for its_report_has_begun in [false, true] {
+        an_agent_hears_nothing_for_an_hour(its_report_has_begun).await;
+    }
+}
+
+fn run_by_an_agent(app: &App, turn: &mut Turn) {
     let agent = clerse_protocol::Agent {
         id: 0,
         project_id: turn.project_id,
@@ -1427,6 +1460,28 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
         .unwrap();
     turn.node = reply;
     turn.spawned = Some(Spawned::new(agent, false));
+}
+
+#[tokio::test]
+async fn an_answer_that_lacks_the_report_of_one_agent_says_so_though_another_reported() {
+    for (untold, end) in [
+        (vec![], EndReason::Completed),
+        (vec!["a".to_owned()], EndReason::CliError),
+    ] {
+        let (_dir, app, mut turn) = new_turn();
+        run_by_an_agent(&app, &mut turn);
+        let (mut session, script) = script::session(1);
+        session.untold = untold;
+        script.says.send(completed(false)).unwrap();
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        turn.run_once(Some(idle), &Origin::New, &prompt).await;
+        assert_eq!(turn.node.content.end, Some(end));
+    }
+}
+
+async fn an_agent_hears_nothing_for_an_hour(its_report_has_begun: bool) {
+    let (_dir, app, mut turn) = new_turn();
+    run_by_an_agent(&app, &mut turn);
     let (mut session, script) = script::session(1);
     session.agents_open = true;
     let asks = Ask {
@@ -1439,6 +1494,9 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
     let hour = pool::DEFAULT_IDLE_SECS;
     let cli = async {
         script.says.send(completed(false)).unwrap();
+        if its_report_has_begun {
+            script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+        }
         tokio::time::sleep(Duration::from_secs(hour - 1)).await;
         script.says.send(DriverEvent::Ask(asks)).unwrap();
         tokio::time::sleep(Duration::from_secs(hour * 3)).await;
@@ -1451,7 +1509,9 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
     };
     let (idle, prompt) = (parked(&turn, session), prompt());
     let run = turn.run_once(Some(idle), &Origin::New, &prompt);
-    let (_, late) = tokio::join!(run, cli);
+    let run = tokio::time::timeout(Duration::from_secs(hour * 9), run);
+    let (ended, late) = tokio::join!(run, cli);
+    ended.expect("it ends");
     assert!(late.elapsed() < Duration::from_secs(5));
     assert_eq!(turn.node.status, NodeStatus::Error);
     assert!(

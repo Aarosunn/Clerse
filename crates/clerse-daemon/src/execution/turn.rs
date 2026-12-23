@@ -354,7 +354,7 @@ impl Turn {
                 self.turn_end(end);
                 break Left::Free;
             }
-            let waits = self.spawned.as_ref().is_some_and(|a| a.held.waits());
+            let left_work = self.spawned.as_ref().is_some_and(|a| a.held.has_end());
             tokio::select! {
                 biased;
                 _ = cancel.notified(), if stop_by.is_none() && !finished => {
@@ -383,11 +383,11 @@ impl Turn {
                     }
                 }
                 _ = tokio::time::sleep_until(heard + SILENT_FOR),
-                    if waits && stop_by.is_none() && !self.asks.any_open() =>
+                    if left_work && stop_by.is_none() && !self.asks.any_open() =>
                 {
                     let base = self.cost_base;
                     let end = self.spawned.as_mut().and_then(|a| a.held.silent(base));
-                    self.turn_end(end.expect("it waits"));
+                    self.turn_end(end.expect("it has one"));
                     break Left::Free;
                 }
                 task = self.running.stop_asked() => session.stop_task(&task),
@@ -570,7 +570,8 @@ impl Turn {
             woken,
             ..self.live(session)
         };
-        let stopped = stop_pending(&self.cancel);
+        let stopped =
+            stop_pending(&self.cancel) || self.node.content.end == Some(EndReason::Cancelled);
         pool::park_until(&self.app, whose, live, None, stopped)
     }
 

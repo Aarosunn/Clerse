@@ -917,12 +917,12 @@ fn view_calls_records_and_events_round_trip() {
         state: ViewState::Hidden,
         item,
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 5,
         updated_at: 6,
     };
     let v = serde_json::to_value(&view).unwrap();
-    assert!(v.get("call").is_none(), "{v}");
+    assert!(v.get("calls").is_none(), "{v}");
     assert_eq!(v["state"], "hidden");
     assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
     let t: ViewItem = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
