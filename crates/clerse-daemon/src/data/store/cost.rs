@@ -1,6 +1,7 @@
 //! Cost aggregation (`usage.cost`): SQL over assistant nodes' and `btw` asides' per-turn
 //! `cost_usd` (never `session_cost_usd`) and recorded `usage` token counts, bucketed by local
-//! calendar day from the client's UTC offset. Archived canvases are included (money was spent).
+//! calendar day from the client's UTC offset. A CLI that tells tokens and no price is in the report
+//! with its tokens. Archived canvases are included (money was spent).
 
 use super::{DbResult, Store};
 use clerse_protocol::{
@@ -11,22 +12,48 @@ use std::collections::HashMap;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// Priced turns in `[?1, ?2)`: assistant `nodes` and `btw` `asides` with positive per-turn
-/// `cost_usd`.
-const SPEND_CTE: &str = "WITH spend(created_at, content_json) AS (
-  SELECT created_at, content_json
-  FROM nodes
-  WHERE role = 'assistant'
-    AND created_at >= ?1 AND created_at < ?2
-    AND json_type(content_json, '$.cost_usd') IN ('real', 'integer')
-    AND CAST(json_extract(content_json, '$.cost_usd') AS REAL) > 0.0
-  UNION ALL
-  SELECT created_at, content_json
-  FROM asides
-  WHERE created_at >= ?1 AND created_at < ?2
-    AND json_type(content_json, '$.cost_usd') IN ('real', 'integer')
-    AND CAST(json_extract(content_json, '$.cost_usd') AS REAL) > 0.0
-)";
+/// What a turn is known to have cost, as SQL over the column `c` with its content: 0 when its CLI
+/// told no price.
+fn usd_of(c: &str) -> String {
+    format!(
+        "CASE WHEN json_type({c}, '$.cost_usd') IN ('real', 'integer')
+              THEN MAX(CAST(json_extract({c}, '$.cost_usd') AS REAL), 0.0) ELSE 0.0 END"
+    )
+}
+
+/// The tokens a turn told, as SQL over the column `c` with its content; NULL when it told none.
+fn tokens_of(c: &str) -> String {
+    format!(
+        "CASE WHEN json_type({c}, '$.usage') = 'object' THEN
+           COALESCE(json_extract({c}, '$.usage.input_tokens'), 0)
+           + COALESCE(json_extract({c}, '$.usage.cache_creation_input_tokens'), 0)
+           + COALESCE(json_extract({c}, '$.usage.cache_read_input_tokens'), 0)
+           + COALESCE(json_extract({c}, '$.usage.output_tokens'), 0) END"
+    )
+}
+
+/// The turns in `[?1, ?2)` whose cost or tokens are known: assistant `nodes` and `btw` `asides`.
+fn spend_cte() -> String {
+    let (usd, toks) = (usd_of("content_json"), tokens_of("content_json"));
+    format!(
+        "WITH spend(created_at, content_json, usd, toks) AS (
+           SELECT * FROM (
+             SELECT created_at, content_json, {usd} AS usd, {toks} AS toks
+             FROM nodes
+             WHERE role = 'assistant' AND created_at >= ?1 AND created_at < ?2
+             UNION ALL
+             SELECT created_at, content_json, {usd}, {toks}
+             FROM asides
+             WHERE created_at >= ?1 AND created_at < ?2
+           ) WHERE usd > 0.0 OR toks > 0
+         )"
+    )
+}
+
+/// A sum of tokens as the report has it.
+fn count(toks: Option<i64>) -> Option<u64> {
+    toks.map(|t| t.max(0) as u64)
+}
 
 /// Format a chat's fallback title from its root prompt's first non-empty line, matching the UI's
 /// `derive::title_of` (40 chars max with trailing ellipsis).
@@ -82,6 +109,7 @@ impl Store {
         let end_ms = (today_day + 1) * DAY_MS - tz_ms;
 
         let db = self.db();
+        let spend = spend_cte();
 
         // 1. Daily totals: since created_at >= start_ms, (created_at - start_ms) / DAY_MS is the
         // exact 0-based local day bucket (always >= 0).
@@ -93,10 +121,10 @@ impl Store {
             .collect();
         {
             let sql = format!(
-                "{SPEND_CTE}
+                "{spend}
                  SELECT
                    CAST((created_at - ?1) / 86400000 AS INTEGER) AS bucket,
-                   SUM(CAST(json_extract(content_json, '$.cost_usd') AS REAL)) AS usd
+                   SUM(usd)
                  FROM spend
                  GROUP BY bucket"
             );
@@ -135,7 +163,7 @@ impl Store {
         // Pricing ratios: input = 1x, 1h cache write = 2x (conservative vs 1.25x 5m), cache read =
         // 0.1x (saves 0.9x), output = 5x.
         let tokens_sql = format!(
-            "{SPEND_CTE}
+            "{spend}
              SELECT
                COUNT(*) AS n_usage,
                COALESCE(SUM(COALESCE(json_extract(content_json, '$.usage.input_tokens'), 0)
@@ -145,7 +173,7 @@ impl Store {
                COALESCE(SUM(
                  CASE
                    WHEN COALESCE(json_extract(content_json, '$.usage.cache_read_input_tokens'), 0) > 0 THEN
-                     CAST(json_extract(content_json, '$.cost_usd') AS REAL)
+                     usd
                      * (0.9 * COALESCE(json_extract(content_json, '$.usage.cache_read_input_tokens'), 0))
                      / NULLIF(
                          COALESCE(json_extract(content_json, '$.usage.input_tokens'), 0)
@@ -158,7 +186,7 @@ impl Store {
                  END
                ), 0.0)
              FROM spend
-             WHERE json_type(content_json, '$.usage') = 'object'"
+             WHERE toks IS NOT NULL"
         );
         let tokens = db.query_row(&tokens_sql, params![start_ms, end_ms], |r| {
             let n: i64 = r.get(0)?;
@@ -180,29 +208,21 @@ impl Store {
         // 3. By model.
         let by_model = {
             let sql = format!(
-                "{SPEND_CTE}
+                "{spend}
                  SELECT
                    COALESCE(NULLIF(json_extract(content_json, '$.model'), ''), 'unknown') AS model,
-                   SUM(CAST(json_extract(content_json, '$.cost_usd') AS REAL)) AS usd,
-                   SUM(CASE WHEN json_type(content_json, '$.usage') = 'object' THEN 1 ELSE 0 END) AS n_usage,
-                   SUM(CASE WHEN json_type(content_json, '$.usage') = 'object' THEN
-                     COALESCE(json_extract(content_json, '$.usage.input_tokens'), 0)
-                     + COALESCE(json_extract(content_json, '$.usage.cache_creation_input_tokens'), 0)
-                     + COALESCE(json_extract(content_json, '$.usage.cache_read_input_tokens'), 0)
-                     + COALESCE(json_extract(content_json, '$.usage.output_tokens'), 0)
-                   ELSE 0 END) AS toks
+                   SUM(usd) AS usd,
+                   SUM(toks) AS toks
                  FROM spend
                  GROUP BY model
-                 ORDER BY usd DESC, model ASC"
+                 ORDER BY 2 DESC, 3 DESC, model ASC"
             );
             let mut stmt = db.prepare(&sql)?;
             let rows = stmt.query_map(params![start_ms, end_ms], |r| {
-                let n_usage: i64 = r.get(2)?;
-                let toks: i64 = r.get(3)?;
                 Ok(CostModel {
                     model: r.get(0)?,
                     usd: r.get(1)?,
-                    tokens: (n_usage > 0).then_some(toks.max(0) as u64),
+                    tokens: count(r.get(2)?),
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -214,7 +234,9 @@ impl Store {
         // aside's own `project_id`; unanchored asides (`node_id IS NULL`) still roll into their
         // canvas below.
         let by_chat = {
-            let mut stmt = db.prepare(
+            let (usd, toks) = (usd_of("n.content_json"), tokens_of("n.content_json"));
+            let (aside_usd, aside_toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
+            let mut stmt = db.prepare(&format!(
                 "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
                    SELECT id, project_id,
                           COALESCE((SELECT chat_id FROM agents a WHERE a.id = agent_id), resend_of, id),
@@ -225,35 +247,26 @@ impl Store {
                           COALESCE(n.deleted_at, t.deleted_at)
                    FROM nodes n JOIN tree t ON n.parent_id = t.id
                  ),
-                 chat_items(root_id, project_id, content_json) AS (
-                   SELECT t.root_id, n.project_id, n.content_json
+                 chat_items(root_id, project_id, usd, toks) AS (
+                   SELECT t.root_id, n.project_id, {usd}, {toks}
                    FROM nodes n
                    JOIN tree t ON t.id = n.id
                    WHERE n.role = 'assistant'
                      AND n.created_at >= ?1 AND n.created_at < ?2
-                     AND json_type(n.content_json, '$.cost_usd') IN ('real', 'integer')
-                     AND CAST(json_extract(n.content_json, '$.cost_usd') AS REAL) > 0.0
                    UNION ALL
-                   SELECT t.root_id, a.project_id, a.content_json
+                   SELECT t.root_id, a.project_id, {aside_usd}, {aside_toks}
                    FROM asides a
                    JOIN tree t ON t.id = a.node_id
                    WHERE a.created_at >= ?1 AND a.created_at < ?2
-                     AND json_type(a.content_json, '$.cost_usd') IN ('real', 'integer')
-                     AND CAST(json_extract(a.content_json, '$.cost_usd') AS REAL) > 0.0
                  ),
                  chat_spend AS (
                    SELECT
                      root_id,
                      project_id,
-                     SUM(CAST(json_extract(content_json, '$.cost_usd') AS REAL)) AS usd,
-                     SUM(CASE WHEN json_type(content_json, '$.usage') = 'object' THEN 1 ELSE 0 END) AS n_usage,
-                     SUM(CASE WHEN json_type(content_json, '$.usage') = 'object' THEN
-                       COALESCE(json_extract(content_json, '$.usage.input_tokens'), 0)
-                       + COALESCE(json_extract(content_json, '$.usage.cache_creation_input_tokens'), 0)
-                       + COALESCE(json_extract(content_json, '$.usage.cache_read_input_tokens'), 0)
-                       + COALESCE(json_extract(content_json, '$.usage.output_tokens'), 0)
-                     ELSE 0 END) AS toks
+                     SUM(usd) AS usd,
+                     SUM(toks) AS toks
                    FROM chat_items
+                   WHERE usd > 0.0 OR toks > 0
                    GROUP BY root_id, project_id
                  ),
                  chat_branches AS (
@@ -275,20 +288,17 @@ impl Store {
                    json_extract(r.content_json, '$.text'),
                    COALESCE(cb.branches, 0),
                    cs.usd,
-                   cs.n_usage,
                    cs.toks
                  FROM chat_spend cs
                  JOIN projects p ON p.id = cs.project_id
                  JOIN nodes r ON r.id = cs.root_id
                  LEFT JOIN chat_branches cb ON cb.root_id = cs.root_id
-                 ORDER BY cs.usd DESC, cs.root_id ASC",
-            )?;
+                 ORDER BY cs.usd DESC, cs.toks DESC, cs.root_id ASC"
+            ))?;
             let rows = stmt.query_map(params![start_ms, end_ms], |r| {
                 let title: Option<String> = r.get(3)?;
                 let text: Option<String> = r.get(4)?;
                 let branches: i64 = r.get(5)?;
-                let n_usage: i64 = r.get(7)?;
-                let toks: i64 = r.get(8)?;
                 Ok(CostChat {
                     root_node: r.get(0)?,
                     project_id: r.get(1)?,
@@ -296,7 +306,7 @@ impl Store {
                     name: chat_name(title, text),
                     branches: branches.max(0) as u32,
                     usd: r.get(6)?,
-                    tokens: (n_usage > 0).then_some(toks.max(0) as u64),
+                    tokens: count(r.get(7)?),
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -321,34 +331,24 @@ impl Store {
         }
         // Unanchored asides (`node_id IS NULL`) belong to their canvas without a chat section.
         {
-            let mut stmt = db.prepare(
-                "SELECT
-                   a.project_id,
-                   p.name,
-                   SUM(CAST(json_extract(a.content_json, '$.cost_usd') AS REAL)) AS usd,
-                   SUM(CASE WHEN json_type(a.content_json, '$.usage') = 'object' THEN 1 ELSE 0 END) AS n_usage,
-                   SUM(CASE WHEN json_type(a.content_json, '$.usage') = 'object' THEN
-                     COALESCE(json_extract(a.content_json, '$.usage.input_tokens'), 0)
-                     + COALESCE(json_extract(a.content_json, '$.usage.cache_creation_input_tokens'), 0)
-                     + COALESCE(json_extract(a.content_json, '$.usage.cache_read_input_tokens'), 0)
-                     + COALESCE(json_extract(a.content_json, '$.usage.output_tokens'), 0)
-                   ELSE 0 END) AS toks
-                 FROM asides a
-                 JOIN projects p ON p.id = a.project_id
-                 WHERE a.node_id IS NULL
-                   AND a.created_at >= ?1 AND a.created_at < ?2
-                   AND json_type(a.content_json, '$.cost_usd') IN ('real', 'integer')
-                   AND CAST(json_extract(a.content_json, '$.cost_usd') AS REAL) > 0.0
-                 GROUP BY a.project_id",
-            )?;
+            let (usd, toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
+            let mut stmt = db.prepare(&format!(
+                "SELECT project_id, name, SUM(usd), SUM(toks)
+                 FROM (
+                   SELECT a.project_id, p.name, {usd} AS usd, {toks} AS toks
+                   FROM asides a
+                   JOIN projects p ON p.id = a.project_id
+                   WHERE a.node_id IS NULL AND a.created_at >= ?1 AND a.created_at < ?2
+                 )
+                 WHERE usd > 0.0 OR toks > 0
+                 GROUP BY project_id"
+            ))?;
             let rows = stmt.query_map(params![start_ms, end_ms], |r| {
-                let n_usage: i64 = r.get(3)?;
-                let toks: i64 = r.get(4)?;
                 Ok((
                     r.get::<_, ProjectId>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, f64>(2)?,
-                    (n_usage > 0).then_some(toks.max(0) as u64),
+                    count(r.get(3)?),
                 ))
             })?;
             for row in rows {
@@ -371,6 +371,7 @@ impl Store {
         by_canvas.sort_by(|a, b| {
             b.usd
                 .total_cmp(&a.usd)
+                .then_with(|| b.tokens.cmp(&a.tokens))
                 .then_with(|| a.project_id.cmp(&b.project_id))
         });
 

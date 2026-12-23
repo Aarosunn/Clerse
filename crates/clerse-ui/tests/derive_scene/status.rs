@@ -2,6 +2,13 @@
 
 use super::*;
 
+fn failed(why: &str, more: Option<&str>) -> Item {
+    Item::Failed {
+        why: why.into(),
+        more: more.map(Into::into),
+    }
+}
+
 #[test]
 fn streaming_marks_the_last_reply_and_writes_writing() {
     let mut m = model(chain());
@@ -205,14 +212,17 @@ fn error_node_shows_a_stopped_tag_or_a_failed_row_not_a_bubble() {
     nodes[3].content.error = Some("boom".into());
     nodes[3].content.end = None;
     let d = run(&model(nodes.clone()), &UiState::default());
-    assert_eq!(items(&d, 1).last(), Some(&Item::Failed("boom".into())));
+    assert_eq!(items(&d, 1).last(), Some(&failed("boom", None)));
     // The typed reason picks the wording; the CLI's text is the detail.
     nodes[3].content.end = Some(clerse_protocol::EndReason::Overloaded);
     nodes[3].content.error = Some("API Error: 529\nmore".into());
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(
         items(&d, 1).last(),
-        Some(&Item::Failed("Overloaded \u{b7} API Error: 529".into()))
+        Some(&failed(
+            "Overloaded \u{b7} API Error: 529",
+            Some("API Error: 529\nmore")
+        ))
     );
 }
 
@@ -313,7 +323,7 @@ fn a_stopped_turn_keeps_its_reply_and_a_failed_one_is_a_quiet_row() {
         "partial reply stays"
     );
     assert_eq!(it[2], Item::Stopped(Some("12s".into())));
-    assert_eq!(it[5], Item::Failed("boom".into()));
+    assert_eq!(it[5], failed("boom", None));
     assert_eq!(it.len(), 6, "no \"failed: cancelled\" bubble");
 }
 

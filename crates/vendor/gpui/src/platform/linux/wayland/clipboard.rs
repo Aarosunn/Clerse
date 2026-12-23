@@ -6,12 +6,13 @@ use std::{
 
 use calloop::{LoopHandle, PostAction};
 use filedescriptor::Pipe;
+use http_client::Url;
 use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
 use crate::{
-    ClipboardEntry, ClipboardItem, Image, ImageFormat, WaylandClientStatePtr, hash,
+    ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat, WaylandClientStatePtr, hash,
     platform::linux::platform::read_fd,
 };
 
@@ -119,6 +120,19 @@ impl<T: ReceiveData> DataOffer<T> {
         Some(ClipboardItem::new_string(result))
     }
 
+    /// The files on the clipboard, and after them their names as text for who takes only that.
+    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
+        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
+            return None;
+        }
+        let list = String::from_utf8(self.read_bytes(connection, FILE_LIST_MIME_TYPE)?).ok()?;
+        let mut entries = vec![ClipboardEntry::ExternalPaths(files_in(&list)?)];
+        if let Some(text) = self.read_text(connection) {
+            entries.extend(text.into_entries());
+        }
+        Some(ClipboardItem { entries })
+    }
+
     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
         for format in ImageFormat::iter() {
             let mime_type = format.mime_type();
@@ -135,6 +149,18 @@ impl<T: ReceiveData> DataOffer<T> {
         }
         None
     }
+}
+
+/// The files a `text/uri-list` names; `None` when it names anything else too (a link).
+fn files_in(list: &str) -> Option<ExternalPaths> {
+    let paths = (list.lines())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let url = Url::parse(line).ok().filter(|url| url.scheme() == "file")?;
+            url.to_file_path().ok()
+        })
+        .collect::<Option<smallvec::SmallVec<_>>>()?;
+    (!paths.is_empty()).then_some(ExternalPaths(paths))
 }
 
 impl Clipboard {
@@ -206,7 +232,8 @@ impl Clipboard {
         }
 
         let item = offer
-            .read_text(&self.connection)
+            .read_files(&self.connection)
+            .or_else(|| offer.read_text(&self.connection))
             .or_else(|| offer.read_image(&self.connection))?;
 
         self.cached_read = Some(item.clone());

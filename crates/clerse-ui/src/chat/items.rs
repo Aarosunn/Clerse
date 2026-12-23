@@ -207,7 +207,7 @@ pub fn tool_view(
                 .debug_selector(|| "reply-quiet".to_string())
                 .into_any_element()
         }
-        Item::Failed(why) => {
+        Item::Failed { why, more } => {
             let retry = on.map(|on| {
                 ui::failed_retry(size)
                     .id(SharedString::from(format!("retry-{key}")))
@@ -216,7 +216,11 @@ pub fn tool_view(
                     .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx))
                     .into_any_element()
             });
-            ui::failed_row(size, why).children(retry).into_any_element()
+            let more =
+                (more.clone()).map(|m| (SharedString::from(format!("failed-{key}")).into(), m));
+            ui::failed_row(size, why, more)
+                .children(retry)
+                .into_any_element()
         }
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()

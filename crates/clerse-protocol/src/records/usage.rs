@@ -121,13 +121,14 @@ pub struct CostReport {
     /// Token totals across turns with recorded usage; `None` when no turn in the window has usage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<CostTokens>,
-    /// Canvases with spend > 0, sorted by `usd` descending.
+    /// Canvases with spend or recorded tokens, sorted by `usd`, then `tokens`, descending. `usd` is
+    /// 0 where no turn had a known cost.
     #[serde(default)]
     pub by_canvas: Vec<CostCanvas>,
-    /// Chats with spend > 0, sorted by `usd` descending.
+    /// Chats, chosen and sorted like `by_canvas`.
     #[serde(default)]
     pub by_chat: Vec<CostChat>,
-    /// Models with spend > 0, sorted by `usd` descending.
+    /// Models, chosen and sorted like `by_canvas`.
     #[serde(default)]
     pub by_model: Vec<CostModel>,
 }
