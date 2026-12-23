@@ -219,7 +219,7 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
 }
 
 #[tokio::test]
-async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
+async fn archiving_a_chat_is_soft_and_a_state_nobody_knows_is_refused() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -233,10 +233,19 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
     assert!(n["content"].get("state").is_none(), "{n}");
+    for state in ["trashed", "pinned"] {
+        let e = c.try_call("chat.update", chat(root, json!({"state": state})));
+        assert_eq!(e.await.unwrap_err().0, "bad_request");
+        let e = c.try_call("project.update", json!({"project_id": pid, "state": state}));
+        assert_eq!(e.await.unwrap_err().0, "bad_request");
+    }
     let n = c
-        .call("chat.update", chat(root, json!({"state": "trashed"})))
-        .await;
-    assert_eq!(n["content"]["state"], "archived");
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
+    assert!(n.content.state.is_active(), "{n:?}");
 }
 
 #[tokio::test]

@@ -112,11 +112,11 @@ impl Model {
     }
 
     pub(super) fn folder_read(&mut self, record: &FolderSettings) -> Vec<Call> {
-        if let Some(claude) = record.claude {
+        if let Some(claude) = record.answer {
             return self.folder_answered(FolderAnswered {
                 project_id: record.project_id,
                 driver: record.driver,
-                claude,
+                answer: claude,
             });
         }
         if let Some(ask) = self
@@ -152,7 +152,7 @@ impl Model {
         vec![Call::FolderAnswer {
             project_id,
             driver,
-            claude,
+            answer: claude,
             seen,
         }]
     }

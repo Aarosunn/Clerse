@@ -31,6 +31,8 @@ pub(super) fn not_found(what: &str, id: i64) -> RpcError {
     crate::errors::not_found(format!("no {what} {id}"))
 }
 
+pub(crate) const UNKNOWN_STATE: &str = "state is \"active\" or \"archived\"";
+
 pub fn update_chat(
     app: &Arc<App>,
     node_id: clerse_protocol::NodeId,
@@ -56,6 +58,9 @@ pub fn update_chat(
         return Err(bad_request(
             "collection, state and off_canvas require the chat's root node",
         ));
+    }
+    if p.state == Some(ItemState::Unknown) {
+        return Err(bad_request(UNKNOWN_STATE));
     }
     if p.by == Author::Agent
         && (p.tab_named.is_some()

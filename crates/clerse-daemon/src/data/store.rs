@@ -1,3 +1,4 @@
+use crate::in_time::{InOrder, LockOrder, in_order};
 use clerse_protocol::{AsideId, NodeId};
 use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
 use rusqlite::{Connection, OpenFlags, Row};
@@ -149,8 +150,8 @@ impl Store {
         log.into()
     }
 
-    fn db(&self) -> MutexGuard<'_, Connection> {
-        crate::in_time::lock(&self.conn)
+    fn db(&self) -> InOrder<MutexGuard<'_, Connection>> {
+        in_order(LockOrder::Store, || crate::in_time::lock(&self.conn))
     }
 
     fn snapshot(&self) -> DbResult<Snapshot> {

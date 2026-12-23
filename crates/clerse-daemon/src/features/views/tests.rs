@@ -157,7 +157,7 @@ fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
     assert_eq!(names, ["ls", "idea"]);
 
     for v in &views {
-        update(&f.app, v.id, link(root2.id)).unwrap();
+        update(&f.app, v.id, link(root2.id), &mut Seen::new()).unwrap();
     }
     let chain2 = vec![root2.clone(), b1.clone()];
     let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
@@ -249,6 +249,7 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
         &f.app,
         v.id,
         set_item(progress_item(Some("- [ ] check edge case\n"))),
+        &mut Seen::new(),
     )
     .unwrap();
     let (sent5, u6, a6) = f.send_turn(&chain2, &chain2);
@@ -319,7 +320,7 @@ fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id(
         "chat 1 should not receive its own Progress tab after clear: {out_after_clear:?}"
     );
 
-    update(&f.app, v_own.id, link(root2.id)).unwrap();
+    update(&f.app, v_own.id, link(root2.id), &mut Seen::new()).unwrap();
     let chain2 = vec![root2.clone(), b1.clone()];
     let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
     assert_eq!(out2.len(), 1);
@@ -519,14 +520,21 @@ fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
             unlink: true,
             ..Patch::default()
         },
+        &mut Seen::new(),
     )
     .unwrap();
-    update(&f.app, v.id, link(root.id)).unwrap();
+    update(&f.app, v.id, link(root.id), &mut Seen::new()).unwrap();
     let (sent2, u3, a3) = f.send_turn(&chain, &chain);
     assert!(sent2.is_empty());
     chain.extend([u3, a3]);
 
-    update(&f.app, v.id, set_item(note_item("idea", Some("v2")))).unwrap();
+    update(
+        &f.app,
+        v.id,
+        set_item(note_item("idea", Some("v2"))),
+        &mut Seen::new(),
+    )
+    .unwrap();
     let (sent3, u4, a4) = f.send_turn(&chain, &chain);
     assert_eq!(sent3.len(), 1);
     assert_eq!(sent3[0].1.data, "v2");
@@ -536,7 +544,13 @@ fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
     assert!(sent4.is_empty());
     chain.extend([u5, a5]);
 
-    update(&f.app, v.id, set_item(note_item("idea", Some("v1")))).unwrap();
+    update(
+        &f.app,
+        v.id,
+        set_item(note_item("idea", Some("v1"))),
+        &mut Seen::new(),
+    )
+    .unwrap();
     let (sent5, u6, a6) = f.send_turn(&chain, &chain);
     assert_eq!(sent5.len(), 1);
     assert_eq!(sent5[0].1.data, "v1");
@@ -605,7 +619,7 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
     let br_b_chain = vec![root, a1, br_b_u, br_b_a];
     let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
     let card = f.app.store.list_views(f.pid).unwrap()[0].id;
-    update(&f.app, card, link(br_b_u_id)).unwrap();
+    update(&f.app, card, link(br_b_u_id), &mut Seen::new()).unwrap();
     let out_b = linked_context(&f.app, f.pid, &br_b_wins, &steps(&br_b_chain)).unwrap();
     assert!(
         out_b.is_empty(),
@@ -768,10 +782,16 @@ fn two_edits_of_one_file_leave_one_view_with_the_newer_diff() {
         state: Some(s),
         ..Patch::default()
     };
-    update(&f.app, first.id, state(ViewState::Minimised)).unwrap();
+    update(
+        &f.app,
+        first.id,
+        state(ViewState::Minimised),
+        &mut Seen::new(),
+    )
+    .unwrap();
     let back = open(file_edit("/p/a.rs", "t2", a1.id));
     assert_eq!((back.id, back.state), (first.id, ViewState::Open));
-    update(&f.app, first.id, state(ViewState::Closed)).unwrap();
+    update(&f.app, first.id, state(ViewState::Closed), &mut Seen::new()).unwrap();
     assert_ne!(open(file_edit("/p/a.rs", "t2", a1.id)).id, first.id);
     assert_eq!(f.app.store.list_views(f.pid).unwrap().len(), 3);
 }
@@ -809,7 +829,7 @@ fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
         data: Some("aGk=".into()),
         ..empty.clone()
     };
-    let v = update(&f.app, v.id, set_item(filled.clone())).unwrap();
+    let v = update(&f.app, v.id, set_item(filled.clone()), &mut Seen::new()).unwrap();
     assert_eq!(v.item, filled);
     let place = ViewPlace {
         x: -5.,
@@ -821,7 +841,7 @@ fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
         place: Some(place),
         ..Patch::default()
     };
-    update(&f.app, v.id, loose).unwrap();
+    update(&f.app, v.id, loose, &mut Seen::new()).unwrap();
     assert_eq!(
         f.app.store.get_view(v.id).unwrap().unwrap().place,
         Some(place)
@@ -830,12 +850,15 @@ fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
         place: Some(ViewPlace { w: 0., ..place }),
         ..Patch::default()
     };
-    assert!(update(&f.app, v.id, flat).is_err());
+    assert!(update(&f.app, v.id, flat, &mut Seen::new()).is_err());
     let tile = Patch {
         tile: true,
         ..Patch::default()
     };
-    assert_eq!(update(&f.app, v.id, tile).unwrap().place, None);
+    assert_eq!(
+        update(&f.app, v.id, tile, &mut Seen::new()).unwrap().place,
+        None
+    );
 }
 
 #[test]

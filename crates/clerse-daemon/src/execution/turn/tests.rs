@@ -147,8 +147,8 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
     let tool = &turn.node.content.tools[0];
     let outcome = tool.permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Cancelled);
-    let decided = permissions::inbox(&app, 0).unwrap().decided;
-    let yes = |d: &clerse_protocol::DecidedPermission| d.outcome == PermissionOutcome::Allowed;
+    let decided = permissions::decided_in_log(&app);
+    let yes = |(_, o): &(String, PermissionOutcome)| *o == PermissionOutcome::Allowed;
     assert!(!decided.iter().any(yes), "{decided:?}");
 }
 
@@ -408,9 +408,9 @@ async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
     while outcome() != Some(PermissionOutcome::Denied) {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    let decided = permissions::inbox(&app, 0).unwrap().decided;
+    let decided = permissions::decided_in_log(&app);
     assert_eq!(decided.len(), 1);
-    assert_eq!(decided[0].outcome, PermissionOutcome::Denied);
+    assert_eq!(decided[0].1, PermissionOutcome::Denied);
 }
 
 fn deny_and_stop(app: &App) {
@@ -705,7 +705,7 @@ async fn a_yes_that_was_not_said_is_corrected_though_the_session_is_killed() {
     let (idle, prompt) = (parked(&turn, session), prompt());
     tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
     assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
-    let decided = permissions::inbox(&app, 0).unwrap().decided;
+    let decided = permissions::decided_in_log(&app);
     assert!(decided.is_empty(), "no yes was heard: {decided:?}");
 }
 

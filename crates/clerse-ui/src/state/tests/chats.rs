@@ -463,12 +463,9 @@ fn a_labelled_layout_save_offline_changes_nothing() {
 #[test]
 fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     let mut m = model();
-    assert!(m.menu_refresh().contains(&Call::InboxList { since: 0 }));
+    assert!(m.menu_refresh().contains(&Call::InboxList {}));
     let req = permission("r1", "Bash", json!({"command": "ls"}));
-    m.on_response(
-        &Call::InboxList { since: 0 },
-        Ok(json!({"pending": [req], "decided": []})),
-    );
+    m.on_response(&Call::InboxList {}, Ok(json!({"pending": [req]})));
     assert_eq!(m.permissions.len(), 1);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),

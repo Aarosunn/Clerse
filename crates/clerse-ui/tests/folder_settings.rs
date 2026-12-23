@@ -70,7 +70,7 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     c.call(Call::FolderAnswer {
         project_id,
         driver: Driver::Claude,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
         seen: shown["seen"].as_str().map(str::to_string),
     });
     message(&mut c);
@@ -91,7 +91,7 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
             let answer = c.call(call.clone());
             m.on_response(&call, Ok(answer));
         }
-        assert_eq!(m.folders[0].claude, claude, "what the page shows");
+        assert_eq!(m.folders[0].answer, claude, "what the page shows");
         message(&mut c);
         let all = turns(&log, n);
         assert_eq!(all[n - 1].contains(LEFT_OUT), claude == FolderChoice::No);

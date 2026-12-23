@@ -26,6 +26,71 @@ pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum LockOrder {
+    Accounts,
+    Commands,
+    Modes,
+    Rules,
+    Deadlines,
+    Canvases,
+    Clear,
+    Workspaces,
+    Views,
+    Turns,
+    Store,
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static HELD: std::cell::RefCell<Vec<LockOrder>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct InOrder<G> {
+    guard: G,
+    #[cfg(debug_assertions)]
+    order: LockOrder,
+}
+
+pub(crate) fn in_order<G>(order: LockOrder, take: impl FnOnce() -> G) -> InOrder<G> {
+    #[cfg(debug_assertions)]
+    HELD.with_borrow_mut(|held| {
+        if let Some(later) = held.iter().find(|h| **h >= order) {
+            panic!("the lock of {order:?} was taken while {later:?} was held: a lock is never taken while one later in in_time::LockOrder is");
+        }
+        held.push(order);
+    });
+    InOrder {
+        guard: take(),
+        #[cfg(debug_assertions)]
+        order,
+    }
+}
+
+#[cfg(debug_assertions)]
+impl<G> Drop for InOrder<G> {
+    fn drop(&mut self) {
+        HELD.with_borrow_mut(|held| {
+            if let Some(at) = held.iter().rposition(|h| *h == self.order) {
+                held.remove(at);
+            }
+        });
+    }
+}
+
+impl<G: std::ops::Deref> std::ops::Deref for InOrder<G> {
+    type Target = G::Target;
+    fn deref(&self) -> &G::Target {
+        &self.guard
+    }
+}
+
+impl<G: std::ops::DerefMut> std::ops::DerefMut for InOrder<G> {
+    fn deref_mut(&mut self) -> &mut G::Target {
+        &mut self.guard
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Late(Arc<AtWork>);
 
@@ -198,5 +263,28 @@ mod tests {
             waits.await.unwrap()
         });
         assert_eq!(done, Some(true));
+    }
+
+    #[test]
+    fn locks_taken_in_their_order_and_again_after_they_are_let_go_are_fine() {
+        let mut held = vec![in_order(LockOrder::Workspaces, || ())];
+        held.push(in_order(LockOrder::Turns, || ()));
+        held.push(in_order(LockOrder::Store, || ()));
+        drop(held);
+        let _again = in_order(LockOrder::Workspaces, || ());
+    }
+
+    #[test]
+    #[should_panic(expected = "the lock of Workspaces was taken while Store was held")]
+    fn a_lock_taken_after_a_later_one_is_a_panic_in_a_debug_build() {
+        let _store = in_order(LockOrder::Store, || ());
+        let _workspaces = in_order(LockOrder::Workspaces, || ());
+    }
+
+    #[test]
+    #[should_panic(expected = "the lock of Turns was taken while Turns was held")]
+    fn the_same_lock_twice_is_a_panic_in_a_debug_build() {
+        let _turns = in_order(LockOrder::Turns, || ());
+        let _again = in_order(LockOrder::Turns, || ());
     }
 }

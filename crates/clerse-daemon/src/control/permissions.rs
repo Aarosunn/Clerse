@@ -10,9 +10,9 @@ use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use crate::in_time;
 use clerse_protocol::{
-    AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
-    RpcError, RuleSource, ToolKind,
+    AgentId, Allow, AllowRule, AllowRuleId, Decision, Driver, ErrorCode, Event, FilePatch, Inbox,
+    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, RuleSource,
+    ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -180,6 +180,19 @@ impl Asks {
         (!again).then_some((asked.node_id, update))
     }
 
+    pub(crate) fn call_over(&mut self, tool_use_id: &str) {
+        let inner = self.app.perms.lock();
+        let open: HashSet<AskId> = (inner.pending.values()).map(|p| p.ask).collect();
+        drop(inner);
+        (self.asked)
+            .retain(|ask, a| open.contains(ask) || a.tool_use_id.as_deref() != Some(tool_use_id));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        self.asked.len()
+    }
+
     pub(crate) fn dropped(&mut self) -> Vec<AskId> {
         std::mem::take(&mut self.dropped)
     }
@@ -234,12 +247,16 @@ impl Permissions {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn rule_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.rule_changes)
+    fn rule_changes(&self) -> in_time::InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(in_time::LockOrder::Rules, || {
+            in_time::lock(&self.rule_changes)
+        })
     }
 
-    fn deadline_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.deadline_changes)
+    fn deadline_changes(&self) -> in_time::InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(in_time::LockOrder::Deadlines, || {
+            in_time::lock(&self.deadline_changes)
+        })
     }
 
     fn take(&self, id: &str, which: impl Fn(&Pending) -> bool) -> Option<Pending> {
@@ -260,42 +277,27 @@ impl Permissions {
     }
 }
 
-pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
-    let rows = app
-        .store
-        .resolved_permissions(since, 200)
-        .map_err(internal)?;
-    let mut seen = HashSet::new();
-    let decided = rows
-        .into_iter()
-        .filter_map(|(q, r)| {
-            let Ok(Event::ControlRequest(request)) = serde_json::from_str(&q) else {
-                return None;
-            };
-            if !seen.insert(request.request_id.clone()) {
-                return None;
-            }
-            let Ok(Event::PermissionResolved {
-                reason,
-                outcome: Some(outcome),
-                resolved_at: Some(resolved_at),
-                ..
-            }) = serde_json::from_str(&r)
-            else {
-                return None;
-            };
-            (outcome != PermissionOutcome::Cancelled).then_some(DecidedPermission {
-                request,
-                outcome,
-                reason,
-                resolved_at,
-            })
-        })
-        .collect();
-    Ok(Inbox {
+pub fn inbox(app: &App) -> Inbox {
+    Inbox {
         pending: app.perms.pending(),
-        decided,
-    })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn decided_in_log(app: &App) -> Vec<(String, PermissionOutcome)> {
+    let mut seen = HashSet::new();
+    let rows = app.store.logged("permission_resolved").unwrap();
+    let rows = rows.iter().filter_map(|r| match serde_json::from_str(r) {
+        Ok(Event::PermissionResolved {
+            request_id,
+            outcome: Some(outcome),
+            ..
+        }) => Some((request_id, outcome)),
+        _ => None,
+    });
+    let last = rows.filter(|(id, _)| seen.insert(id.clone()));
+    last.filter(|(_, o)| *o != PermissionOutcome::Cancelled)
+        .collect()
 }
 
 pub(crate) struct Ask {

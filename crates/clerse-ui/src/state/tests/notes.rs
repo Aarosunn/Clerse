@@ -187,6 +187,28 @@ fn two_windows_that_write_one_note_keep_both_texts() {
 }
 
 #[test]
+fn a_text_refused_after_another_windows_goes_on_top_of_it_and_keeps_that_one_too() {
+    let mut m = with_note();
+    let ours = write(&mut m, "ours");
+    let [call] = &ours[..] else {
+        panic!("{ours:?}")
+    };
+    let conflict = Err(RpcError::new(ErrorCode::Conflict, ""));
+    assert_eq!(m.on_response(call, conflict), [LIST]);
+    assert_eq!(m.status, "", "no refusal is told: nothing is lost");
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "theirs", "theirs")]);
+    assert_eq!(shown(&m), "ours");
+    let made: Vec<_> = (calls.iter())
+        .filter_map(|c| match c {
+            Call::ViewCreate { item, .. } => item.text.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, ["theirs"], "{calls:?}");
+    assert_eq!(stored(&calls), pair("ours", "ours"), "ours goes again");
+}
+
+#[test]
 fn two_windows_that_change_one_list_make_one_list() {
     let mut m = model();
     lists(&mut m, vec![card(5, ViewKind::List, "l", "- [ ] one\n")]);

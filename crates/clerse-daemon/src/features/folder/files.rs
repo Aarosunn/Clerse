@@ -320,6 +320,25 @@ fn look_with(
             name,
         });
     }
+    if !look_at_scripts(&mut look, folder, steps, scripts, &read) {
+        return look;
+    }
+    look.named.sort();
+    if steps.are_over() {
+        let why = "is not looked at: it names or holds more than Clerse follows. What is there can run \
+                   commands too, and a change there does not ask again";
+        look.cannot_go_on(REST, TOO_FAR, why.into());
+    }
+    look
+}
+
+fn look_at_scripts(
+    look: &mut Look,
+    folder: &Path,
+    steps: &Steps,
+    scripts: BTreeSet<Result<PathBuf, Unsure>>,
+    read: &impl Fn(&Path, &Metadata, Kind, u64) -> Got,
+) -> bool {
     let in_part = |f: &&Found| matches!(f.kind, Kind::Page | Kind::Tasks | Kind::Words);
     let in_part: HashSet<_> = look
         .settings
@@ -332,7 +351,7 @@ fn look_with(
     let mut done = HashSet::new();
     for script in scripts {
         if steps.is_stopped() {
-            return look;
+            return false;
         }
         let way = match script {
             Ok(path) => way(steps, folder, &path),
@@ -358,13 +377,7 @@ fn look_with(
             }
         }
     }
-    look.named.sort();
-    if steps.are_over() {
-        let why = "is not looked at: it names or holds more than Clerse follows. What is there can run \
-                   commands too, and a change there does not ask again";
-        look.cannot_go_on(REST, TOO_FAR, why.into());
-    }
-    look
+    true
 }
 
 fn name(folder: &Path, path: &Path) -> String {

@@ -666,10 +666,10 @@ impl Model {
             Call::FolderAnswer {
                 project_id,
                 driver,
-                claude,
+                answer,
                 ..
             } => (self.folders.iter())
-                .any(|f| (f.project_id, f.driver, f.claude) == (*project_id, *driver, *claude)),
+                .any(|f| (f.project_id, f.driver, f.answer) == (*project_id, *driver, *answer)),
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
             }
