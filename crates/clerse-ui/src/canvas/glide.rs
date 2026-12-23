@@ -73,6 +73,10 @@ impl Workbench {
         } else {
             camera::cam_fit(around, c)
         };
+        let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
+        let pan = chosen.map_or(pan, |w| {
+            camera::show_chosen(w.rect, around, (pan, zoom), c, self.scene.minimap)
+        });
         let from = self.camera.zoom;
         let was = crate::popups::cam_of(self.target_camera());
         self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
