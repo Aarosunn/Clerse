@@ -1385,7 +1385,6 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
                 CliEvent::TaskUpdated {
                     task_id: "b1".into(),
                     status: Some("completed".into()),
-                    end_time: None,
                     background: false,
                 },
             ],

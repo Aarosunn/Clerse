@@ -92,7 +92,6 @@ pub(crate) enum CliEvent {
     TaskUpdated {
         task_id: String,
         status: Option<String>,
-        end_time: Option<i64>,
         /// It ran in the foreground until now. In the CLI's own schema, not recorded: a command
         /// that is moved is started only then (`moved_to_background`).
         background: bool,
@@ -546,7 +545,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 out.push(CliEvent::TaskUpdated {
                     task_id,
                     status: s(&patch["status"]).or_else(|| s(&v["status"])),
-                    end_time: patch["end_time"].as_i64(),
                     background: patch["is_backgrounded"] == true,
                 });
             }
