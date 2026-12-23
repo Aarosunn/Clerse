@@ -698,6 +698,7 @@ impl Model {
             true => self.context_of_ended(&nodes),
             false => vec![],
         };
+        self.menu_nodes.remove(&project_id);
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.heard_of(listed);
