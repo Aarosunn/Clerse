@@ -351,7 +351,10 @@ fn a_verdict_is_one_line_for_one_request() {
     for (no, message) in [
         (No::Plain, "User denied in Clerse"),
         (No::Unanswered, "The user declined to answer"),
-        (No::Because("not\nnow".into()), "not\nnow"),
+        (
+            No::Because("not\nnow".into()),
+            "The user refused this call and said: not\nnow",
+        ),
         (
             No::PutOff,
             "The user put this off: go on without it for now",

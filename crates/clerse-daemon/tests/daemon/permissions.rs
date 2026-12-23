@@ -783,7 +783,7 @@ async fn deny_with_written_reason_reaches_the_cli() {
     assert_eq!(deny_resp["response"]["response"]["behavior"], "deny");
     assert_eq!(
         deny_resp["response"]["response"]["message"],
-        "use rg instead of grep"
+        "The user refused this call and said: use rg instead of grep"
     );
 }
 
