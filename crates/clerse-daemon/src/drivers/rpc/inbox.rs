@@ -144,7 +144,6 @@ impl<M> Slot<M> {
         }
     }
 
-    /// From beside the reader, so it may wait: for `limit`, and then it is lost.
     /// Queues `message` from beside the reader, so it may wait: for `limit`.
     /// `false`: nobody gets it, and the slot should be forgotten.
     pub async fn queue(&self, message: M, limit: Duration) -> bool {

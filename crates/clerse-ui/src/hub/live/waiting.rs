@@ -39,8 +39,6 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// "Always allow" is a rule for the whole tool in that canvas (PROTOCOL.md, `permission.respond`):
-/// the button names the tool.
 /// What "always allow" covers, as the toast says it: the exact tool, as the rule `allow_always` adds
 /// is the whole tool in that project. (menu.js `wtWhat` says "edits" for a file edit; Rust names the
 /// tool, so the words match the rule: `Edit` allows no `Write`.)
@@ -317,7 +315,7 @@ fn tag(r: &PermissionRequest) -> Option<String> {
     })
 }
 
-/// `None` for a request without `created_at`, from an older daemon.
+/// The countdown at `now`: the share of the request's whole span still left. None when the
 /// request waits for the user, or does not say when it was asked (an older daemon).
 pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     let (from, to) = r.span()?;

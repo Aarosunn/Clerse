@@ -54,10 +54,10 @@ pub type DbResult<T> = rusqlite::Result<T>;
 pub struct Store {
     path: PathBuf,
     conn: Mutex<Connection>,
-    /// What of a node is newer than its row; node reads overlay it, `save_node` drops it.
-    /// Lock `conn` first: else a read can see a row older than a dropped entry.
     /// What of a node is newer than its row: the text of a streaming one since its last save, all of
     /// one whose save failed. Node reads overlay it, `save_node`
+    /// drops it. Only touched while `conn` is held by
+    /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,

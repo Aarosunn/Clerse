@@ -31,7 +31,8 @@ fn floor(s: &str, n: usize) -> usize {
     n
 }
 
-/// The first `n` bytes of the text of `blocks` (see [`text_bytes`]).
+/// `blocks` with only their first `n` bytes of text (see [`text_bytes`]): what is shown of a
+/// reply while it is revealed. A block is left out until a byte of it is due, and so is a table's
 /// row; its later cells are empty until then. A rule comes whole once reached. The blocks before the
 /// one that is cut are those of `blocks`, not copies: a long reply is taken again in each frame.
 pub fn take_text(blocks: &Blocks, n: usize) -> Blocks {

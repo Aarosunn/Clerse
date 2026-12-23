@@ -366,8 +366,6 @@ pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) ->
     Some(Answer::Choices(picked.into_iter().collect()))
 }
 
-/// The CLI's answer to an ask has no place for words. `None`: the no alone says it. `by_agent`: a
-/// subagent asked, and the one that started it reads this.
 /// [`AWAY`] in the place of each answer: Codex hands the texts to the model as they are. `None` if these
 /// questions take none.
 pub(super) fn away(questions: &[InputQuestion]) -> Option<Answer> {

@@ -130,7 +130,6 @@ impl Shared {
         if let Some(slot) = slot {
             self.tell(slot, &thread, Message::StillRunning(left.clone()))
                 .await;
-            // Not the reader, so this may wait.
         }
         // Who waits for the end of this finds the word about it in the queue
         // ([`Connection::commands_ended`]).
@@ -143,7 +142,6 @@ impl Shared {
         }
     }
 
-    /// Returns the items of the commands that are over for sure.
     /// Tells the chat of `slot` something of `thread`, from beside the reader: this may wait, and holds
     /// nobody back. A chat that does not hear it loses the thread, and what still runs is ended.
     async fn tell(self: &Arc<Self>, slot: Slot<Routed>, thread: &str, message: Message) {
@@ -207,7 +205,7 @@ impl Shared {
         Ok(reply["terminated"] == true)
     }
 
-    /// Only for a Codex that cannot end single commands: the thread's older commands end with it.
+    /// Only for a Codex that cannot end single commands: a stopped turn must not go on working,
     /// even if the thread's older commands end with it. The chat is told how many those are.
     async fn end_all_commands(
         self: &Arc<Self>,

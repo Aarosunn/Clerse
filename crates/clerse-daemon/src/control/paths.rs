@@ -16,7 +16,7 @@ const LIMIT: Duration = Duration::from_secs(1);
 
 const UNSEEN: &str = "Clerse could not see where this path leads";
 
-/// Puts what the paths of an edit do not say before the other details of `ask`.
+/// Puts what the paths of an edit do not say before the other details of `ask`. `folder`: where the
 /// chat works. Its turn waits for this, so that what the CLI says stays in order. `looking`: one look at
 /// a time in each folder.
 pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
@@ -43,8 +43,6 @@ pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     });
     let said = said.unwrap_or_else(|| vec![unseen]);
     ask.details.splice(0..0, said);
-/// `None` once `work` takes longer than `limit`. Not `spawn_blocking`: the runtime waits for those
-/// when it ends (tokio's docs), and a folder of the network can hang.
 }
 
 fn edited(ask: &Ask) -> Vec<(String, FileChange)> {

@@ -1,5 +1,3 @@
-//! Byte / UTF-16 / char-boundary arithmetic shared by the text editors: gpui's input handler speaks
-//! UTF-16 offsets, the editors keep UTF-8 byte offsets.
 //! Places in a text, for every field one types in. gpui's input handler speaks UTF-16 offsets; the
 //! fields keep UTF-8 byte offsets.
 //!
