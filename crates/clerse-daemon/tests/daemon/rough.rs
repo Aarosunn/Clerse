@@ -3,6 +3,8 @@
 //! request waits, no agent or shell is said to run, no CLI of before is left, and the next message in
 //! every chat gets its answer.
 
+use crate::agy_chats::{self, agy_bin};
+use crate::codex_chats::{self, codex_bin};
 use crate::harness::*;
 use crate::shells::{self, shells};
 use crate::spawned::{
@@ -12,6 +14,7 @@ use crate::turns::{asks, chat_and_branch};
 use clerse_protocol::{AgentStatus, EndReason, Event, Node, NodeStatus, ShellStatus};
 use serde_json::{Value, json};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::Stdio;
 use tokio::process::{Child, Command};
 
@@ -287,6 +290,112 @@ async fn killed_while_it_ends_its_clis() {
         daemon.child = Daemon::spawn(&daemon.env).await;
     }
     assert!(hits > 0, "the moment was never met");
+}
+
+/// The CLI of the script `cli` goes on when its input has closed, and runs a command in a session of its
+/// own. Both ids of each of its processes go to a file beside it ([`pids`]).
+fn never_ends(cli: &Path) {
+    let script = std::fs::read_to_string(cli).unwrap();
+    let run = script.strip_prefix("#!/bin/sh\n").unwrap();
+    let text = format!(
+        "#!/bin/sh\nfake() {{\n{run}}}\n[ \"$1\" = --version ] && fake \"$@\"\n\
+         setsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! $$ >> \"$0.pids\"\n\
+         (fake \"$@\")\nexec sleep 600\n"
+    );
+    std::fs::write(cli, text).unwrap();
+}
+
+fn pids(cli: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(format!("{}.pids", cli.display())).unwrap_or_default();
+    text.split_whitespace().map(str::to_owned).collect()
+}
+
+fn ended(pid: &String) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    stat.is_empty() || stat.contains(") Z ")
+}
+
+/// The guard that `daemon` has started.
+fn guard_of(daemon: u32) -> Option<String> {
+    let all = std::fs::read_dir("/proc").unwrap().flatten();
+    all.filter_map(|e| std::fs::read_to_string(e.path().join("stat")).ok())
+        .find_map(|stat| {
+            let (pid, rest) = stat.split_once(" (clerse-guard) ")?;
+            let parent = rest.split(' ').nth(1)?;
+            (parent == daemon.to_string()).then(|| pid.to_owned())
+        })
+}
+
+/// The daemon ends by `signal` while a process of `cli` runs, which does not mind.
+async fn dies_before(daemon: &mut Daemon, cli: &Path, signal: i32) {
+    until("it runs", || pids(cli).len() == 2).await;
+    let id = daemon.child.id().unwrap();
+    until("it is guarded", || guard_of(id).is_some()).await;
+    let mut all = pids(cli);
+    all.extend(guard_of(id));
+    assert!(!all.iter().any(ended));
+    // SAFETY: a plain system call, on a child that is not waited for yet.
+    unsafe { libc::kill(id as i32, signal) };
+    daemon.child.wait().await.unwrap();
+    until("the CLI, its command and the guard end", || {
+        all.iter().all(ended)
+    })
+    .await;
+}
+
+async fn a_claude_that_hangs_ends(signal: i32) {
+    let env = chat(&[init_line()], "FAKE_CLAUDE_NO_READ=1").await;
+    let cli = env.dir.path().join("claude.sh");
+    never_ends(&cli);
+    let mut daemon = Daemon::new(env).await;
+    let mut c = daemon.env.client().await;
+    let (_, root) = c.setup(&daemon.env.proj()).await;
+    c.start(root, "one").await.unwrap();
+    dies_before(&mut daemon, &cli, signal).await;
+}
+
+#[tokio::test]
+async fn a_claude_that_hangs_ends_with_a_killed_daemon() {
+    a_claude_that_hangs_ends(libc::SIGKILL).await;
+}
+
+#[tokio::test]
+async fn a_claude_that_hangs_ends_with_a_stopped_daemon() {
+    a_claude_that_hangs_ends(libc::SIGTERM).await;
+}
+
+/// A chat on a CLI of its own, whose process is kept after the first reply.
+async fn a_kept_one_ends(env: Env, driver: &str, cli: &Path) {
+    never_ends(cli);
+    let mut daemon = Daemon::new(env).await;
+    let mut c = daemon.env.client().await;
+    let add = json!({"driver": driver, "name": "Other", "bin": cli});
+    let account = c.call("account.add", add).await["id"].clone();
+    let (_, root) = c.setup(&daemon.env.proj()).await;
+    let send = json!({"node_id": root, "prompt": "hi", "account_id": account});
+    let reply = reply_of(c.call("turn.send", send).await);
+    c.finished(reply).await;
+    dies_before(&mut daemon, cli, libc::SIGKILL).await;
+}
+
+#[tokio::test]
+async fn a_codex_that_hangs_ends_with_a_killed_daemon() {
+    let env = Env::new("allow").await;
+    let script = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
+    let cli = codex_bin(&env, &script, "");
+    a_kept_one_ends(env, "codex", &cli).await;
+}
+
+#[tokio::test]
+async fn an_antigravity_that_hangs_ends_with_a_killed_daemon() {
+    let env = Env::new("allow").await;
+    let script = [
+        agy_chats::start(),
+        agy_chats::turn(agy_chats::ONE, 60, "hello"),
+    ]
+    .concat();
+    let cli = agy_bin(&env, &script, "");
+    a_kept_one_ends(env, "antigravity", &cli).await;
 }
 
 /// The call and the Stop come on two connections at the same moment, in whichever order.
