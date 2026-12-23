@@ -626,32 +626,17 @@ impl Model {
             };
             all.then_some(false)
         };
-        // Views and side questions are only held for the open workspace.
-        let open = |s: Surface| (self.project).filter(|&p| s == Surface::Canvas(p));
-        let view_there = |s, id| {
-            let project_id = open(s)?;
-            listed(Call::ViewList { project_id }).then(|| self.views.iter().any(|v| v.id == id))
-        };
-        let aside_there = |s, id| {
-            let project_id = open(s)?;
-            listed(Call::AsideList { project_id }).then(|| self.asides.iter().any(|a| a.id == id))
-        };
-        let collection_there = |id| {
-            listed(Call::CollectionList {}).then(|| self.collections.iter().any(|c| c.id == id))
-        };
-        self.undo.settle_lost(|s, c| match c {
-            Call::NodeRestore { node_id } => node_there(s, *node_id),
-            Call::NodeDelete { node_id } => node_there(s, *node_id).map(|there| !there),
-            Call::ViewRestore { view_id } => view_there(s, *view_id),
-            Call::ViewDelete { view_id } => view_there(s, *view_id).map(|there| !there),
-            Call::AsideRestore { aside_id } => aside_there(s, *aside_id),
-            Call::AsideDelete { aside_id } => aside_there(s, *aside_id).map(|there| !there),
-            Call::CollectionRestore { collection_id, .. } => collection_there(*collection_id),
-            Call::CollectionDelete { collection_id } => {
-                collection_there(*collection_id).map(|there| !there)
+        let mut undo = std::mem::take(&mut self.undo);
+        undo.settle_lost(|s, thing| match thing {
+            Listed::Node(id) => node_there(s, id),
+            Listed::Collection(_) => listed(Call::CollectionList {}).then(|| self.holds(thing)),
+            // These are only held for the open workspace.
+            Listed::View(_) | Listed::Aside(_) => {
+                let open = (self.project).filter(|&p| s == Surface::Canvas(p))?;
+                listed(thing.list(open)).then(|| self.holds(thing))
             }
-            _ => None,
         });
+        self.undo = undo;
     }
 
     /// The daemon's answer to a `call` no connection wrote (fixtures and tests drive the model

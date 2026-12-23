@@ -24,7 +24,7 @@ use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::undo::{Entry, Placements, Surface, Token, Undo};
+use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
 /// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
 /// small whole numbers of our own, so the quick hash does.

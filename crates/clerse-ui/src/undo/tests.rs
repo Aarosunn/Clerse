@@ -44,14 +44,7 @@ fn undo_and_redo_walk_one_surface_in_order() {
 #[test]
 fn a_step_without_an_answer_goes_where_the_daemon_says() {
     let c = Surface::Canvas(1);
-    let deleted = |gone: bool| {
-        move |_, call: &Call| {
-            Some(match call {
-                Call::NodeDelete { .. } => gone,
-                _ => !gone,
-            })
-        }
-    };
+    let deleted = |gone: bool| move |_, _| Some(!gone);
     for written in [true, false] {
         for gone in [true, false] {
             let mut u = Undo::default();
@@ -102,19 +95,19 @@ fn steps_without_an_answer_keep_their_order() {
     }
     u.drop_in_flight();
     // 3 came back, 2 did not.
-    let happened = |_, call: &Call| Some(*call != Call::NodeDelete { node_id: 3 });
+    let there = |_, thing| Some(thing == Listed::Node(3));
     let mut newer = Undo {
         lost: u.lost.clone(),
         ..Undo::default()
     };
-    u.settle_lost(happened);
+    u.settle_lost(there);
     assert_eq!(u.next(c, false).unwrap().redo, del(3).redo);
     assert_eq!(u.undo(c).unwrap().redo, del(2).redo);
     assert_eq!(u.undo(c).unwrap().redo, del(1).redo);
 
     newer.ids = 3;
     newer.push(c, del(4));
-    newer.settle_lost(happened);
+    newer.settle_lost(there);
     assert!(newer.next(c, false).is_none());
     assert_eq!(newer.undo(c).unwrap().redo, del(4).redo);
     assert_eq!(newer.undo(c).unwrap().redo, del(2).redo);
