@@ -1,0 +1,367 @@
+//! What the user types is in the box of the chat they see, also while the daemon still has to make
+//! that chat: every test types before the daemon answers.
+
+use super::attempts::{hover, open_said};
+use super::*;
+use clerse_protocol::{ErrorCode, NodeStatus, RpcError};
+
+const ASKED: &str = "Make the timeout configurable";
+
+/// The line that has the box, what is in it, and where the caret is.
+fn boxed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<WinId>, String, usize) {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let i = t.input.read(cx);
+        (t.composer_win, i.text().to_string(), i.caret())
+    })
+}
+
+fn draft_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        t.drafts
+            .get(&win)
+            .map(|d| d.text.clone())
+            .unwrap_or_default()
+    })
+}
+
+fn typing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w))
+}
+
+/// The daemon answers `call`.
+fn answer(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    said: Result<serde_json::Value, RpcError>,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, said);
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+}
+
+fn no() -> Result<serde_json::Value, RpcError> {
+    Err(RpcError::new(ErrorCode::BadRequest, "the disk is full"))
+}
+
+fn new_line(id: NodeId, of: Option<NodeId>) -> clerse_protocol::Node {
+    let mut n = node(id, None, Role::User);
+    n.status = NodeStatus::Draft;
+    n.content.branch_of = of;
+    match of {
+        Some(_) => heads_branch(n),
+        None => n,
+    }
+}
+
+/// The one call that goes out for what the user did.
+fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
+    let calls = sent(wb, cx);
+    let [call] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    call.clone()
+}
+
+fn turns(calls: &[Call]) -> Vec<(NodeId, String)> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::TurnSend {
+                node_id, prompt, ..
+            } => Some((*node_id, prompt.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// "old" is typed in chat 1, then its message's branch button is clicked.
+fn branch_asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("old");
+    let (w, i) = hover(wb, cx, 1);
+    sent(wb, cx);
+    click_on(cx, sel(format!("branch-{w}-{i}")));
+    asks(wb, cx)
+}
+
+/// R34: from the click on, the keys are the new branch's, though it is not there yet.
+#[gpui::test]
+fn what_is_typed_after_the_click_on_branch_is_the_branchs(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" now");
+    paste(cx, ", please");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(draft_of(&wb, cx, 1), "old");
+    assert_eq!(sent(&wb, cx), []);
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    let text = format!("{ASKED} now, pleas");
+    assert_eq!(boxed(&wb, cx), (Some(5), text.clone(), text.len()));
+    cx.simulate_input("e");
+    assert_eq!(boxed(&wb, cx).1, format!("{text}e"));
+    assert_eq!(draft_of(&wb, cx, 1), "old");
+    assert!(turns(&sent(&wb, cx)).is_empty());
+}
+
+/// Enter too: the message goes out in the branch when it is there, and what is typed after it stays in
+/// the branch's box.
+#[gpui::test]
+fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" now");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("more");
+    assert_eq!(sent(&wb, cx), []);
+    // The event can come before the answer.
+    let head = new_line(5, Some(1));
+    let ev = Event::NodeCreated { node: head.clone() };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
+    cx.simulate_input("!");
+    assert_eq!(sent(&wb, cx), []);
+    answer(&wb, cx, &made, Ok(json!(head)));
+    let calls = sent(&wb, cx);
+    assert_eq!(turns(&calls), [(5, format!("{ASKED} now\n\nand"))]);
+    assert_eq!(boxed(&wb, cx), (Some(5), "more!".into(), 5));
+    assert_eq!(draft_of(&wb, cx, 1), "old");
+}
+
+/// The daemon says no: all of it is in the box of the old chat again, unsent, and a line says so. An
+/// Enter that was on its way does not send it there.
+#[gpui::test]
+fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
+    for sends in [false, true] {
+        let (wb, cx) = open_said(cx);
+        let made = branch_asked(&wb, cx);
+        cx.simulate_input(" now");
+        if sends {
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input("mor");
+        }
+        answer(&wb, cx, &made, no());
+        cx.simulate_input("e");
+        let words = match sends {
+            true => format!("{ASKED} now\n\nmore"),
+            false => format!("{ASKED} nowe"),
+        };
+        let all = (Some(1), format!("{words}\n\nold"), words.len());
+        assert_eq!(boxed(&wb, cx), all);
+        cx.simulate_keystrokes("enter");
+        assert!(turns(&sent(&wb, cx)).is_empty());
+        assert_eq!(boxed(&wb, cx).1, all.1);
+        let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert!(
+            says.contains("disk is full") && says.contains("not sent"),
+            "{says}"
+        );
+        // Once it is seen, Enter sends as ever.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(turns(&sent(&wb, cx)), [(2, all.1)]);
+    }
+}
+
+/// Nothing was typed: the message the branch would start with is not put in the old chat's box.
+#[gpui::test]
+fn a_refused_branch_without_words_leaves_the_old_box_alone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    answer(&wb, cx, &made, no());
+    assert_eq!(boxed(&wb, cx), (Some(1), "old".into(), 3));
+}
+
+/// The user goes back to the old chat before the branch is there: it comes with its words, and does
+/// not take the keys.
+#[gpui::test]
+fn a_branch_that_comes_late_does_not_take_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" now");
+    click_on(cx, "box-1");
+    cx.simulate_input("er");
+    assert_eq!(boxed(&wb, cx), (Some(1), "older".into(), 5));
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    cx.simulate_input("!");
+    assert_eq!(boxed(&wb, cx), (Some(1), "older!".into(), 6));
+    assert_eq!(draft_of(&wb, cx, 5), format!("{ASKED} now"));
+    // Esc: the canvas has the keys, and keeps them.
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" then");
+    cx.simulate_keystrokes("escape");
+    answer(&wb, cx, &made, Ok(json!(new_line(6, Some(1)))));
+    assert!(!typing(&wb, cx));
+    assert_eq!(boxed(&wb, cx).1, format!("{ASKED} then"));
+}
+
+/// The same for all that makes a chat or a branch: New chat, `b`, a branch from a side question.
+#[gpui::test]
+fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
+    let aside = |branch: Option<NodeId>| clerse_protocol::Aside {
+        id: 7,
+        project_id: 1,
+        node_id: Some(2),
+        question: "why?".into(),
+        account_id: 1,
+        status: NodeStatus::Done,
+        content: Default::default(),
+        created_at: 0,
+        branch_node_id: branch,
+    };
+    for (how, refuse) in ["chat", "b", "aside"]
+        .into_iter()
+        .flat_map(|how| [(how, false), (how, true)])
+    {
+        let (wb, cx) = open_said(cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let list = Call::AsideList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!([aside(None)])));
+                l.model.select(Some(2));
+            })
+        });
+        draw(cx);
+        sent(&wb, cx);
+        match how {
+            "chat" => {
+                click_on(cx, "rail-New");
+                click_on(cx, "add-row-0");
+            }
+            "b" => cx.simulate_keystrokes("b"),
+            _ => wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let calls = l.model.aside_branch(7);
+                    l.send_all(calls);
+                })
+            }),
+        }
+        let made = asks(&wb, cx);
+        // Each of these is a key of the canvas.
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("dbx");
+        assert_eq!(sent(&wb, cx), [], "{how}");
+        if refuse {
+            answer(&wb, cx, &made, no());
+            assert_eq!(boxed(&wb, cx), (Some(1), "go\n\ndbx".into(), 7), "{how}");
+            assert!(turns(&sent(&wb, cx)).is_empty(), "{how}");
+            continue;
+        }
+        let head = new_line(5, None);
+        let value = match how {
+            "aside" => {
+                let node = heads_branch(node(5, Some(2), Role::User));
+                let ev = |node| Incoming::msg(ServerMsg::event(Event::NodeCreated { node }));
+                incoming(&wb, cx, ev(node));
+                incoming(&wb, cx, ev(super::node(6, Some(5), Role::Assistant)));
+                json!(aside(Some(5)))
+            }
+            _ => json!(head),
+        };
+        answer(&wb, cx, &made, Ok(value));
+        let to = if how == "aside" { 6 } else { 5 };
+        assert_eq!(turns(&sent(&wb, cx)), [(to, "go".into())], "{how}");
+        assert_eq!(boxed(&wb, cx), (Some(5), "dbx".into(), 3), "{how}");
+        assert!(typing(&wb, cx), "{how}");
+    }
+}
+
+/// A `/` command may be about the window: it is not run on the old chat, and not sent.
+#[gpui::test]
+fn a_command_waits_in_the_box_for_the_new_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| t.add_pick(0, w, cx));
+    let made = asks(&wb, cx);
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), []);
+    answer(&wb, cx, &made, Ok(json!(new_line(5, None))));
+    let calls = sent(&wb, cx);
+    let runs = |c: &Call| matches!(c, Call::TurnSend { .. } | Call::ChatClear { .. });
+    assert!(!calls.iter().any(runs), "{calls:?}");
+    assert_eq!(boxed(&wb, cx), (Some(5), "/clear".into(), 6));
+}
+
+/// A request that comes meanwhile takes neither the box nor the letters.
+#[gpui::test]
+fn a_request_meanwhile_gets_none_of_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    incoming(&wb, cx, request("r1", 1));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.simulate_input(" yan");
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    cx.simulate_input("ay");
+    assert_eq!(boxed(&wb, cx).1, format!("{ASKED} yanay"));
+    assert!(responses(&sent(&wb, cx)).is_empty());
+}
+
+/// The app ends before the daemon has answered: the words are for the chat the user came from.
+#[gpui::test]
+fn words_for_a_branch_on_its_way_outlive_the_app(cx: &mut TestAppContext) {
+    use crate::state::unsent::What;
+    let (wb, cx) = open_said(cx);
+    branch_asked(&wb, cx);
+    let kept = |cx: &mut VisualTestContext| {
+        let all = wb.update(cx, |t, cx| t.unsent(cx));
+        let texts = all.into_iter().map(|u| match u.what {
+            What::Draft { message, .. } => (u.node.map(|n| n.id), message.text),
+            other => panic!("{other:?}"),
+        });
+        texts.collect::<Vec<_>>()
+    };
+    let old = (Some(1), "old".to_string());
+    assert_eq!(kept(cx), std::slice::from_ref(&old));
+    cx.simulate_input(" now");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("more");
+    let sent = (Some(1), format!("{ASKED} now"));
+    assert_eq!(kept(cx), [(Some(1), "more".into()), old, sent]);
+}
+
+/// A new note: what is typed before it is there is in the note, Enter is a line break there.
+#[gpui::test]
+fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
+    for refuse in [false, true] {
+        let (wb, cx) = open_said(cx);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("old");
+        let row = crate::app::ui_state::AttachRow::Note;
+        wb.update_in(cx, |t, w, cx| t.attach_row(row, w, cx));
+        draw(cx);
+        let made = asks(&wb, cx);
+        let Call::ViewCreate { item, .. } = &made else {
+            panic!("{made:?}")
+        };
+        cx.simulate_input("one");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("tw");
+        assert_eq!(sent(&wb, cx), []);
+        if refuse {
+            answer(&wb, cx, &made, no());
+            assert_eq!(boxed(&wb, cx), (Some(1), "one\ntw\n\nold".into(), 6));
+            continue;
+        }
+        answer(&wb, cx, &made, Ok(json!(a_view(3, item.clone()))));
+        cx.simulate_input("o");
+        let win = crate::viewer::view_win(3);
+        let note = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx));
+        assert_eq!(note.as_deref(), Some("one\ntwo"));
+        assert_eq!(boxed(&wb, cx).1, "old");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        draw(cx);
+        let calls = sent(&wb, cx);
+        let saved = |c: &Call| matches!(c, Call::ViewUpdate { item: Some(i), .. } if i.text.as_deref() == Some("one\ntwo"));
+        assert!(calls.iter().any(saved), "{calls:?}");
+    }
+}

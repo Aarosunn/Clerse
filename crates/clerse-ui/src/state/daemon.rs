@@ -133,11 +133,11 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        let front = self.front_request().map(str::to_string);
         for req in std::mem::take(&mut self.permissions) {
-            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+            self.give_words_back(&req);
         }
         self.reset_question();
+        self.picked_card = None;
         self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
@@ -350,6 +350,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } if self.resend.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
@@ -359,6 +360,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } => {
                 self.prompt.set(prompt);
                 self.resend = Some(*node_id);
@@ -374,7 +376,9 @@ impl Model {
                 }
             }
             Call::BranchCreate { .. } => {
-                self.first_message_back();
+                if !self.new_refused(call) {
+                    self.first_message_back();
+                }
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
@@ -408,7 +412,13 @@ impl Model {
                 item: Some(item),
                 ..
             } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
-            Call::ViewCreate { .. } => self.other_text_answered(call, false),
+            Call::ViewCreate { .. } => {
+                self.new_refused(call);
+                self.other_text_answered(call, false)
+            }
+            Call::AsideBranch { .. } => {
+                self.new_refused(call);
+            }
             Call::ChatUpdate {
                 node_id,
                 description: Some(text),
@@ -434,6 +444,7 @@ impl Model {
     /// Subscribe to and load project `id`.
     pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
+            self.coming.leave();
             // The status said something about where we were: the workspace we leave (e.g.
             // "redid delete branch"), or there being none yet.
             self.status.clear();
@@ -481,7 +492,7 @@ impl Model {
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
-        if self.front().is_some() {
+        if self.oldest_request().is_some() {
             self.enter_modal();
         } else {
             self.leave_modal();
@@ -799,6 +810,7 @@ impl Model {
                 if e.code == ErrorCode::FolderQuestion
                     && let Some(calls) = self.keep_for_folder(call) =>
             {
+                self.new_refused(call);
                 return calls;
             }
             Err(e) => {
@@ -1049,14 +1061,18 @@ impl Model {
             }
             // The btw is a branch now (or already was): jump to it. Its nodes arrive as events.
             Call::AsideBranch { .. } => {
-                if let Some(a) = parse::<Aside>(value)
-                    && Some(a.project_id) == self.project
-                {
-                    if let Some(id) = a.branch_node_id {
-                        self.select(Some(id));
+                if let Some(a) = parse::<Aside>(value) {
+                    let go = (a.branch_node_id).filter(|&id| {
+                        self.new_is_there(call, id).unwrap_or(true)
+                            && Some(a.project_id) == self.project
+                    });
+                    if go.is_some() {
+                        self.select(go);
                         self.status.clear();
                     }
-                    self.upsert_aside(a);
+                    if Some(a.project_id) == self.project {
+                        self.upsert_aside(a);
+                    }
                 }
                 vec![]
             }
@@ -1163,7 +1179,9 @@ impl Model {
                     self.branch_made(&node);
                 }
                 let id = node.id;
-                let first = (self.first_message).take_if(|m| m.project == node.project_id);
+                let go = self.new_is_there(call, id);
+                let first =
+                    (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
                     Call::TurnSend {
@@ -1177,20 +1195,20 @@ impl Model {
                     // The workspace changed meanwhile; the message still goes to its chat.
                     return turn.map_or_else(Vec::new, |t| self.turn(t));
                 }
-                let beside = message_id.and_then(|m| self.index_of(m));
-                let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
-                self.select(Some(id));
+                if go != Some(false) {
+                    self.select(Some(id));
+                }
                 if let Some(turn) = turn {
                     return self.turn(turn);
                 }
-                if let Some(text) = text {
-                    self.first_texts.push((id, text));
+                if go.is_none() {
                     self.focus_composer_over_card();
+                }
+                if message_id.is_some() {
                     self.status = "a new branch: change the message and send it (u undoes)".into();
                     self.scope_status(id);
                 } else {
-                    self.focus_composer_over_card();
                     self.status.clear();
                 }
                 self.first_mode_moves();
@@ -1232,7 +1250,10 @@ impl Model {
                 let Some(t) = parse::<TurnStarted>(value) else {
                     return vec![];
                 };
-                if let Call::TurnResend { node_id, prompt } = call {
+                if let Call::TurnResend {
+                    node_id, prompt, ..
+                } = call
+                {
                     let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
                     self.replaced_turn(&t.user_node, old, prompt.is_some());
                 }

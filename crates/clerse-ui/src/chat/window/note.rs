@@ -26,6 +26,17 @@ impl ThreadWindow {
         Some(self.note.as_ref()?.editor.read(cx).focus.clone())
     }
 
+    /// What was typed before the note was there; the caret is behind it.
+    pub fn fill_note(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(s) = &mut self.note {
+            s.unsaved = true;
+            s.editor.update(cx, |e, cx| {
+                e.fill(text);
+                cx.notify();
+            });
+        }
+    }
+
     /// Whether this window's note editor (or its progress step input) has the keyboard.
     pub fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.note

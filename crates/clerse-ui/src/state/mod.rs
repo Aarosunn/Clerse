@@ -334,6 +334,8 @@ pub struct Model {
     pub depth: Vec<usize>,
     /// Where messages were found in `nodes` ([`Model::index_of`]).
     places: RefCell<HashMap<NodeId, usize>>,
+    /// The threads of `nodes` when they were last asked for ([`Model::line_of`]).
+    threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
@@ -355,8 +357,10 @@ pub struct Model {
     prev_mode: Mode,
     pub prompt: Input,
     pub path_input: Input,
-    /// Pending permission requests, oldest first; the front one is on screen.
+    /// Pending permission requests, oldest first ([`Model::front`]: the one the keys answer).
     pub permissions: Vec<PermissionRequest>,
+    /// The request whose card was clicked into: it has the keys of its chat until it is gone.
+    picked_card: Option<String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
@@ -531,6 +535,8 @@ pub struct Model {
     /// The user did something whose next words go in the text box: it takes the keys from any other
     /// field.
     pub(crate) keys_to_box: bool,
+    /// Windows on their way, one of which may have the text box already.
+    pub(crate) coming: coming::AllComing,
     /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
     /// ([`Model::shown_edit_back`]).
     shown_edits_out: Vec<(NodeId, String)>,
@@ -645,6 +651,7 @@ impl Model {
             nodes: vec![],
             nodes_of: None,
             depth: vec![],
+            threads: Default::default(),
             places: RefCell::default(),
             selected: None,
             followed: None,
@@ -657,6 +664,7 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
+            picked_card: None,
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
@@ -740,6 +748,7 @@ impl Model {
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
             keys_to_box: false,
+            coming: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -1013,20 +1022,51 @@ impl Model {
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
-    /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
-    /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
-    /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
-    /// badge and are answered in the Hub (review-p4 high 1).
-    pub fn front_request(&self) -> Option<&str> {
-        self.front().map(|p| p.request_id.as_str())
-    }
-
-    pub fn front(&self) -> Option<&PermissionRequest> {
-        self.permissions.iter().find(|p| {
+    /// The requests whose cards are drawn, the oldest first: in the current project, on a loaded
+    /// node, in a chat on the canvas. Those for other projects, closed chats or nodes not loaded only
+    /// count in the inbox badge and are answered in the Hub (review-p4 high 1).
+    fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
+        self.permissions.iter().filter(|p| {
             Some(p.project_id) == self.project
                 && self.index_of(p.node_id).is_some()
                 && !self.is_off_canvas(p.node_id)
         })
+    }
+
+    /// The request that waits longest of those with a card, in whichever chat.
+    pub fn oldest_request(&self) -> Option<&PermissionRequest> {
+        self.drawn_requests().next()
+    }
+
+    pub fn front_request(&self) -> Option<&str> {
+        self.front().map(|p| p.request_id.as_str())
+    }
+
+    /// The request the keys answer, whose card is drawn so: of the selected chat, the one whose card
+    /// was clicked into, else the oldest. `None`: that chat waits for nothing, and no key answers.
+    pub fn front(&self) -> Option<&PermissionRequest> {
+        let at = self.live_selected()?;
+        let here = |p: &&PermissionRequest| p.node_id == at || self.same_window(at, p.node_id);
+        let mut waits = self.drawn_requests().filter(here);
+        let oldest = waits.next()?;
+        let picked = |p: &&PermissionRequest| self.picked_card.as_ref() == Some(&p.request_id);
+        if picked(&oldest) {
+            return Some(oldest);
+        }
+        Some(waits.find(picked).unwrap_or(oldest))
+    }
+
+    /// How far the card of request `id` is: the row of its cursor, its answers and its ticks.
+    pub fn half_given(&self, id: &str) -> (usize, &Map<String, Value>, &Ticks) {
+        static NONE: std::sync::LazyLock<(Map<String, Value>, Ticks)> =
+            std::sync::LazyLock::new(Default::default);
+        if self.answers_of.as_deref() == Some(id) {
+            return (self.option_cursor, &self.answers, &self.ticked);
+        }
+        match self.answers_kept.get(id) {
+            Some((cursor, answers, ticks)) => (*cursor, answers, ticks),
+            None => (0, &NONE.0, &NONE.1),
+        }
     }
 
     // ---------- reading ----------
@@ -1149,6 +1189,7 @@ mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
+pub(crate) mod coming;
 mod daemon;
 mod folder;
 mod heard;

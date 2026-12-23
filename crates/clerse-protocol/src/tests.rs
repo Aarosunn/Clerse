@@ -555,7 +555,8 @@ fn turn_resend_parses_with_and_without_prompt() {
         r.call,
         Call::TurnResend {
             node_id: 3,
-            prompt: None
+            prompt: None,
+            options: TurnOptions::default(),
         }
     );
     let r = parse(json!({"id": 2, "method": "turn.resend",
@@ -564,7 +565,8 @@ fn turn_resend_parses_with_and_without_prompt() {
         r.call,
         Call::TurnResend {
             node_id: 3,
-            prompt: Some("again".into())
+            prompt: Some("again".into()),
+            options: TurnOptions::default(),
         }
     );
     let line = encode(&Request {
@@ -572,9 +574,29 @@ fn turn_resend_parses_with_and_without_prompt() {
         call: Call::TurnResend {
             node_id: 3,
             prompt: None,
+            options: TurnOptions::default(),
         },
     });
-    assert!(!line.contains("prompt"), "{line}");
+    assert_eq!(
+        line.trim(),
+        r#"{"id":3,"method":"turn.resend","params":{"node_id":3}}"#
+    );
+    // The options are flat, as in `turn.send`.
+    let r = parse(json!({"id": 4, "method": "turn.resend",
+        "params": {"node_id": 3, "account_id": 2, "model": "haiku", "effort": "low"}}));
+    let options = TurnOptions {
+        account_id: Some(2),
+        model: Some("haiku".into()),
+        effort: Some("low".into()),
+    };
+    assert_eq!(
+        r.call,
+        Call::TurnResend {
+            node_id: 3,
+            prompt: None,
+            options
+        }
+    );
     let c: NodeContent = serde_json::from_str(r#"{"text":"x","resend_of":7}"#).unwrap();
     assert_eq!((c.resend_of, c.send_id), (Some(7), None));
     let c: NodeContent = serde_json::from_str(r#"{"text":"x","send_id":9}"#).unwrap();

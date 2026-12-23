@@ -528,13 +528,14 @@ fn an_optional_question_can_be_left_empty() {
 }
 
 /// Review 4: Esc in the composer over a waiting card leaves the text box and gives the card
-/// the keys back; it never answers the card. Only Esc on the canvas declines a question.
+/// the keys back; it never answers the card. On the canvas it does not either: what is ticked and
+/// answered so far stays.
 #[test]
 fn esc_from_the_composer_returns_to_a_waiting_card_unanswered() {
     let question = json!({"questions": [{
         "question": "Red or blue?", "header": "Color", "multiSelect": false,
         "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}]
-    }]});
+    }, {"question": "Which?", "multiSelect": true, "options": [{"label": "A"}, {"label": "B"}]}]});
     for (tool, input) in [
         ("AskUserQuestion", question),
         ("Write", json!({"file_path": "x"})),
@@ -554,22 +555,14 @@ fn esc_from_the_composer_returns_to_a_waiting_card_unanswered() {
         assert!(m.key("escape").is_empty(), "{tool}: typing, Esc only left");
         assert_eq!(m.mode, Mode::Modal);
         m.keys_moved(false);
-        // Now on the canvas: a question's Esc declines it, a permission card has none.
-        let calls = m.key("escape");
+        // Now on the canvas.
         if tool == "AskUserQuestion" {
-            assert!(
-                matches!(
-                    &calls[..],
-                    [Call::PermissionRespond {
-                        decision: Decision::Deny,
-                        ..
-                    }]
-                ),
-                "{calls:?}"
-            );
-        } else {
-            assert!(calls.is_empty());
+            assert!(press(&mut m, &["2", "1"]).is_empty());
         }
+        let so_far = (m.question_index(), m.ticked.clone());
+        assert!(press(&mut m, &["escape", "escape"]).is_empty(), "{tool}");
+        assert_eq!((m.question_index(), m.ticked.clone()), so_far);
+        assert_eq!(m.permissions.len(), 1);
     }
 }
 
@@ -937,8 +930,8 @@ fn own_words_are_offered_where_the_cli_takes_them() {
     assert_eq!(m.answer_in_words("q", 1, "x").len(), 1);
 }
 
-/// Another card comes to the front between two questions (its chat opens again): it begins with its
-/// own first question, and the first card goes on where it was.
+/// Another chat's card gets the keys between two questions: it begins with its own first question, and
+/// the first card goes on where it was.
 #[test]
 fn a_half_answered_question_card_keeps_its_answers_to_itself() {
     let two = json!({"questions": [
@@ -960,9 +953,11 @@ fn a_half_answered_question_card_keeps_its_answers_to_itself() {
     m.apply(Event::NodeCreated {
         node: node(9, None, Role::User),
     });
+    assert_eq!(m.front_request(), Some("y"), "of the selected chat");
+    m.select(Some(9));
     assert_eq!(m.front_request(), Some("x"));
     assert_eq!((m.question_index(), m.option_cursor), (0, 0));
-    m.show_front();
+    assert_eq!((m.half_given("y").0, m.half_given("y").1.len()), (1, 1));
     assert!(m.key("1").is_empty());
     let calls = m.key("1");
     let [
@@ -976,8 +971,9 @@ fn a_half_answered_question_card_keeps_its_answers_to_itself() {
     };
     assert_eq!(v["answers"], json!({"Which?": "A", "Where?": "C"}));
     m.drop_permission("x");
-    assert_eq!((m.question_index(), m.option_cursor), (1, 1));
+    assert_eq!(m.front_request(), None, "nothing waits in this chat now");
     m.show_front();
+    assert_eq!((m.question_index(), m.option_cursor), (1, 1));
     let calls = m.key("enter");
     let [
         Call::PermissionRespond {
@@ -1120,6 +1116,7 @@ fn words_on_a_card_behind_another_one_go_to_the_box_too() {
     m.apply(Event::NodeCreated {
         node: node(9, None, Role::User),
     });
+    m.select(Some(9));
     m.apply(gone("y", PermissionOutcome::TimedOut));
     assert_eq!(m.returned, [(2, "neither".into())]);
     assert_eq!(m.front_request(), Some("x"));
@@ -1140,6 +1137,7 @@ fn ticks_stay_with_their_card() {
         m.apply(Event::NodeCreated {
             node: node(9, None, Role::User),
         });
+        m.select(Some(9));
         assert_eq!(m.front_request(), Some("x"));
     };
     let mut m = model();
@@ -1151,6 +1149,7 @@ fn ticks_stay_with_their_card() {
     assert_eq!(m.ticked, Ticks::default());
     m.key("1");
     m.drop_permission("x");
+    m.show_front();
     assert_eq!(m.ticked.options, [1].into());
     assert_eq!(m.ticked.words.as_deref(), Some("mine"));
 
@@ -1172,6 +1171,7 @@ fn ticks_stay_with_their_card() {
     come(&mut m);
     m.not_answered("y", None);
     m.drop_permission("x");
+    m.show_front();
     assert_eq!(
         (m.question_index(), m.ticked.options.clone()),
         (0, [1].into())
@@ -1192,4 +1192,130 @@ fn own_words_are_quoted_in_what_was_chosen() {
     m.key("enter");
     let said: Vec<_> = m.question_answers.values().collect();
     assert_eq!(said, ["Capers, \u{201c}tofu, a little\u{201d}"]);
+}
+
+/// What can happen while cards wait in three windows: chat 1 (messages 1, 2), its branch (5, 6) and
+/// another chat (7, 8).
+#[derive(Debug, Clone)]
+enum Step {
+    /// A request comes at message `.0`, a question if `.1`.
+    Comes(NodeId, bool),
+    /// The `n`th that waits is taken back.
+    Goes(usize),
+    Select(NodeId),
+    Key(&'static str),
+    /// A click on the `n`th card.
+    Click(usize, &'static str),
+}
+
+fn step() -> impl proptest::strategy::Strategy<Value = Step> {
+    use proptest::prelude::*;
+    let at = || prop::sample::select(vec![2, 6, 8]);
+    let keys = [
+        "y", "a", "n", "d", "1", "2", "enter", " ", "j", "k", "escape",
+    ];
+    let key = prop::sample::select(keys.to_vec());
+    prop_oneof![
+        2 => (at(), any::<bool>()).prop_map(|(n, q)| Step::Comes(n, q)),
+        1 => (0..4usize).prop_map(Step::Goes),
+        2 => prop::sample::select(vec![1, 2, 5, 6, 7, 8]).prop_map(Step::Select),
+        6 => key.clone().prop_map(Step::Key),
+        3 => (0..4usize, key).prop_map(|(i, k)| Step::Click(i, k)),
+    ]
+}
+
+proptest::proptest! {
+    /// A key answers only the request that had the keys before it was pressed, in the selected window,
+    /// and a click only the card it is on; what is half given to one never goes out with another.
+    #[test]
+    fn no_answer_reaches_another_request(
+        steps in proptest::collection::vec(step(), 1..60)
+    ) {
+        let mut m = Model::new("/w");
+        m.project = Some(1);
+        m.nodes_of = Some(1);
+        for n in [
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            heads_branch(node(5, Some(2), Role::User)),
+            node(6, Some(5), Role::Assistant),
+            node(7, None, Role::User),
+            node(8, Some(7), Role::Assistant),
+        ] {
+            m.apply(Event::NodeCreated { node: n });
+        }
+        m.view = View::Canvas;
+        m.select(Some(2));
+        let mut made = 0;
+        for s in steps {
+            let (allowed, calls) = match s {
+                Step::Comes(at, question) => {
+                    made += 1;
+                    let id = format!("r{made}");
+                    let q = |n: u32| json!({"question": format!("{id} {n}?"), "multiSelect": n == 1,
+                        "options": [{"label": "A"}, {"label": "B"}]});
+                    let mut r = match question {
+                        true => {
+                            let input = json!({"questions": [q(0), q(1)]});
+                            permission(&id, "AskUserQuestion", input)
+                        }
+                        false => permission(&id, "Bash", json!({"command": "ls"})),
+                    };
+                    r.node_id = at;
+                    let had = m.front_request().map(str::to_string);
+                    m.apply(Event::ControlRequest(r));
+                    if had.is_some() {
+                        proptest::prop_assert_eq!(m.front_request(), had.as_deref());
+                    }
+                    (None, vec![])
+                }
+                Step::Goes(i) => {
+                    let id = m.permissions.get(i).map(|p| p.request_id.clone());
+                    if let Some(id) = id {
+                        m.apply(gone(&id, PermissionOutcome::TimedOut));
+                    }
+                    (None, vec![])
+                }
+                Step::Select(n) => {
+                    m.select(Some(n));
+                    (None, vec![])
+                }
+                Step::Key(k) => {
+                    let had = m.front().map(|r| (r.request_id.clone(), r.node_id));
+                    if let Some((_, at)) = &had {
+                        let window = |n: NodeId| m.own_line(n).map(|l| l.head);
+                        proptest::prop_assert_eq!(window(*at), window(m.selected.unwrap()));
+                    }
+                    let calls = m.key(k);
+                    proptest::prop_assert!(k != "escape" || calls.is_empty());
+                    (had.map(|h| h.0), calls)
+                }
+                Step::Click(i, k) => match m.permissions.get(i).map(|p| p.request_id.clone()) {
+                    Some(id) => {
+                        let calls = m.click_card(&id, k);
+                        (Some(id), calls)
+                    }
+                    None => (None, vec![]),
+                },
+            };
+            m.own_words = false;
+            for c in calls {
+                let Call::PermissionRespond { request_id, updated_input, .. } = c else {
+                    continue;
+                };
+                proptest::prop_assert_eq!(Some(&request_id), allowed.as_ref());
+                if let Some(input) = updated_input {
+                    let answers = input["answers"].as_object().unwrap();
+                    let own = format!("{request_id} ");
+                    proptest::prop_assert_eq!(answers.len(), 2);
+                    proptest::prop_assert!(answers.keys().all(|q| q.starts_with(&own)));
+                }
+                // The daemon says that it has it.
+                m.apply(gone(&request_id, PermissionOutcome::Allowed));
+            }
+            if m.permissions.is_empty() {
+                proptest::prop_assert_ne!(m.mode, Mode::Modal);
+            }
+        }
+    }
 }

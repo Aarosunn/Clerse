@@ -19,6 +19,10 @@ fn told(node_id: NodeId, mode: P) -> Result<Value, RpcError> {
     }))
 }
 
+fn click() -> crate::chat::window::PillClick {
+    crate::chat::window::PillClick::in_a_test()
+}
+
 fn draft(id: NodeId) -> Node {
     let mut n = node(id, None, Role::User);
     n.status = NodeStatus::Draft;
@@ -41,7 +45,7 @@ fn first_message() -> (Model, Call) {
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
-    m.set_first_mode(P::Bypass, None);
+    m.set_first_mode(&click(), P::Bypass, None);
     m.attach(picture());
     let mut calls = m.submit("hi");
     assert!(
@@ -127,6 +131,25 @@ fn a_connection_lost_before_the_mode_is_set_gives_the_message_back() {
     assert_eq!(m.submit("hi"), [set(5, P::Bypass)]);
 }
 
+/// Its Bypass was still to be set when the user picked an account of another CLI, and that call was
+/// lost too: the next message does not set the Bypass after all.
+#[test]
+fn a_bypass_that_was_left_is_not_set_later() {
+    let (mut m, create) = first_message();
+    m.on_response(&create, Ok(json!(draft(5))));
+    m.on_response(&set(5, P::Bypass), Err(rpc(ErrorCode::Internal)));
+    given_back(&mut m);
+    assert_eq!(m.leave_bypass(5), [set(5, P::Auto)]);
+    assert_eq!(m.permission_mode(5), P::Auto);
+    m.on_lost(9, &set(5, P::Auto));
+    m.on_disconnected("gone");
+    m.on_connected();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([draft(5)])));
+    assert_eq!(m.submit("hi"), [set(5, P::Auto)]);
+    let calls = m.on_response(&set(5, P::Auto), told(5, P::Auto));
+    assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
+}
+
 /// The daemon made the chat, but nobody heard: the message is typed there again, in its mode.
 #[test]
 fn a_connection_lost_before_the_chat_is_known_keeps_the_pick() {
@@ -202,24 +225,27 @@ fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
     });
     m.select(Some(5));
     assert!(is_turn(&m.submit("before"), 5, "before"), "nothing picked");
-    assert_eq!(m.pick_mode(5, P::Bypass, None), [set(5, P::Bypass)]);
+    assert_eq!(
+        m.pick_mode(&click(), 5, P::Bypass, None),
+        [set(5, P::Bypass)]
+    );
     assert_eq!(m.submit("go"), []);
     assert_eq!(m.prompt.text, "", "taken");
     assert_eq!(m.retry(4), [], "one at a time");
     // A newer pick: the turn waits for that one too.
-    assert_eq!(m.pick_mode(5, P::Auto, None), [set(5, P::Auto)]);
+    assert_eq!(m.pick_mode(&click(), 5, P::Auto, None), [set(5, P::Auto)]);
     assert_eq!(m.on_response(&set(5, P::Bypass), told(4, P::Bypass)), []);
     let calls = m.on_response(&set(5, P::Auto), told(4, P::Auto));
     assert!(is_turn(&calls, 5, "go"), "{calls:?}");
     // Refused, it comes back, and the pill shows the mode the chat is in.
-    m.pick_mode(5, P::Bypass, None);
+    m.pick_mode(&click(), 5, P::Bypass, None);
     assert_eq!(m.submit("again"), []);
     let refused = Err(rpc(ErrorCode::Internal));
     assert_eq!(m.on_response(&set(5, P::Bypass), refused), []);
     assert_eq!(m.returned, [(5, "again".into())]);
     assert_eq!(m.permission_mode(4), P::Auto);
     // Another chat's message does not wait.
-    m.pick_mode(5, P::Bypass, None);
+    m.pick_mode(&click(), 5, P::Bypass, None);
     m.apply(Event::NodeCreated { node: draft(9) });
     assert!(is_turn(&m.submit_to(9, "other"), 9, "other"));
 }
@@ -239,7 +265,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
             driver: clerse_protocol::Driver::Claude
         }]
     );
-    m.pick_mode(2, P::Bypass, None);
+    m.pick_mode(&click(), 2, P::Bypass, None);
     let yes = clerse_protocol::FolderAnswered {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
@@ -256,12 +282,13 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
 fn a_turn_that_waits_for_a_pick_goes_out_with_another_workspace_open() {
     let mut m = model();
     m.select(Some(2));
-    m.pick_mode(2, P::Bypass, None);
+    m.pick_mode(&click(), 2, P::Bypass, None);
     assert_eq!(m.retry(1), [], "waits for the pick");
     m.open_project(2);
     let retry = Call::TurnResend {
         node_id: 1,
         prompt: None,
+        options: Default::default(),
     };
     assert_eq!(
         m.on_response(&set(2, P::Bypass), told(1, P::Bypass)),

@@ -201,6 +201,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         picked: None,
     };
     PermissionCard {
+        active: true,
         title: title.into(),
         command: command.into(),
         whole: false,

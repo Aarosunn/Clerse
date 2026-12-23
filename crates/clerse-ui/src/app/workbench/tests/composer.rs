@@ -405,13 +405,36 @@ fn in_mode(
     cx: &mut VisualTestContext,
     mode: clerse_protocol::PermissionMode,
 ) {
+    let claude = clerse_protocol::Driver::Claude;
+    let cli = (mode == clerse_protocol::PermissionMode::Bypass).then_some(claude);
+    told_mode(wb, cx, 1, cli);
+}
+
+/// The daemon says that the window of `head` is in Bypass for `cli`, or in Auto. It always names the
+/// CLI of a Bypass.
+fn told_mode(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    head: NodeId,
+    cli: Option<clerse_protocol::Driver>,
+) {
+    use clerse_protocol::PermissionMode as P;
     let is = Event::ChatModeUpdated {
-        node_id: 1,
-        mode,
-        bypass_cli: None,
+        node_id: head,
+        mode: cli.map_or(P::Auto, |_| P::Bypass),
+        bypass_cli: cli,
     };
     incoming(wb, cx, Incoming::msg(ServerMsg::event(is)));
     sent(wb, cx);
+}
+
+/// The one call that puts the window of `node` in Auto.
+fn to_auto(node: NodeId) -> Vec<Call> {
+    vec![Call::ChatSetMode {
+        node_id: node,
+        mode: clerse_protocol::PermissionMode::Auto,
+        account_id: None,
+    }]
 }
 
 fn cue_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
@@ -431,18 +454,7 @@ fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), vec![], "another login of the same CLI");
     assert!(!cue_of(&wb, cx).contains("Bypass"));
     pick_model(&wb, cx, 3, PickAt::Model(0));
-    let calls = sent(&wb, cx);
-    let auto = |c: &Call| {
-        matches!(
-            c,
-            Call::ChatSetMode {
-                node_id: 2,
-                mode: P::Auto,
-                ..
-            }
-        )
-    };
-    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    assert_eq!(sent(&wb, cx), to_auto(2));
     in_mode(&wb, cx, P::Auto);
     let next = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).modes.map(|m| m.driver));
     assert_eq!(next, Some(clerse_protocol::Driver::Codex));
@@ -459,11 +471,98 @@ fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
         json!({"node_id": 2, "mode": "bypass", "account_id": 4})
     );
     assert!(!cue_of(&wb, cx).contains("Bypass"));
-    in_mode(&wb, cx, P::Bypass);
+    told_mode(&wb, cx, 1, Some(clerse_protocol::Driver::Codex));
     // Back to Claude is another CLI again.
     pick_model(&wb, cx, 0, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), to_auto(2));
+    in_mode(&wb, cx, P::Auto);
+    // In Auto there is nothing to leave, whatever is picked.
+    for account in [3, 2, 0] {
+        pick_model(&wb, cx, account, PickAt::Model(0));
+        assert_eq!(sent(&wb, cx), vec![]);
+    }
+    // Antigravity has no Bypass: the pick ends it all the same.
+    in_mode(&wb, cx, P::Bypass);
+    pick_model(&wb, cx, 2, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), to_auto(2));
+    assert!(cue_of(&wb, cx).contains("Bypass off: this account has none"));
+}
+
+/// Two chats in Bypass: a pick in one is for that one.
+#[gpui::test]
+fn bypass_ends_only_in_the_window_whose_account_was_picked(cx: &mut TestAppContext) {
+    use clerse_protocol::{Driver, PermissionMode as P};
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+    for head in [1, 3] {
+        told_mode(&wb, cx, head, Some(Driver::Claude));
+    }
+    for (win, tip) in [(3, 4), (1, 2)] {
+        wb.update(cx, |t, cx| t.click_window(win, None, cx));
+        draw(cx);
+        sent(&wb, cx);
+        assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(win));
+        pick_model(&wb, cx, 3, PickAt::Model(0));
+        assert_eq!(sent(&wb, cx), to_auto(tip));
+        told_mode(&wb, cx, win as NodeId, None);
+        let other = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.permission_mode(1));
+        let still = if win == 3 { P::Bypass } else { P::Auto };
+        assert_eq!(other, still);
+    }
+}
+
+/// The same before the first message: Bypass was picked in the empty workspace for Claude, then its
+/// message goes to Codex.
+#[gpui::test]
+fn bypass_picked_in_an_empty_workspace_does_not_go_to_another_cli(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_empty(cx);
+    let accounts = fixtures::accounts();
+    let known = Event::AccountsUpdated { accounts };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(known)));
+    let mode = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.first_mode())
+    };
+    draw(cx);
+    click_on(cx, "win-mode-frame-0");
+    assert_eq!(mode(cx), P::Bypass);
+    for account in [3, 2, 0] {
+        pick_model(&wb, cx, account, PickAt::Model(0));
+        assert_eq!(mode(cx), P::Auto);
+    }
+    wb.update_in(cx, |t, w, cx| t.on_submit("hi".into(), w, cx));
     let calls = sent(&wb, cx);
-    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    let create = calls
+        .iter()
+        .find(|c| matches!(c, Call::BranchCreate { .. }));
+    let mut made = node(5, None, Role::User);
+    made.status = clerse_protocol::NodeStatus::Draft;
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let create = create.expect("a new chat");
+            let next = l.model.on_response(create, Ok(json!(made)));
+            l.send_all(next);
+            l.dirty = true;
+        });
+    });
+    let calls = sent(&wb, cx);
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::ChatSetMode { .. })),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, Call::TurnSend { node_id: 5, .. })),
+        "{calls:?}"
+    );
 }
 
 /// Bypass does not go along to an account that has none: the chat is put in Auto at the pick, so
@@ -479,18 +578,7 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
     });
     in_mode(&wb, cx, P::Bypass);
     pick_model(&wb, cx, 1, PickAt::Model(0));
-    let calls = sent(&wb, cx);
-    let auto = |c: &Call| {
-        matches!(
-            c,
-            Call::ChatSetMode {
-                node_id: 2,
-                mode: P::Auto,
-                ..
-            }
-        )
-    };
-    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    assert_eq!(sent(&wb, cx), to_auto(2));
     in_mode(&wb, cx, P::Auto);
     assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).modes.unwrap().bypass));
     let cue = cue_of(&wb, cx);

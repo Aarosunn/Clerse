@@ -304,6 +304,7 @@ impl CodexSession {
             cost_turn: None,
             cost_session: None,
             context_follows: false,
+            unsent: false,
         }));
     }
 

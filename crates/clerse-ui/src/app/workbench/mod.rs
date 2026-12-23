@@ -170,6 +170,8 @@ pub struct Workbench {
     /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
     /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
+    /// When words came back from a window that was refused, while the user was typing them (ms).
+    pub(crate) words_back_ms: Option<f64>,
     /// The workspace whose drafts and picks the text box has now ([`Workbench::change_workspace`]),
     /// and what waits in the others.
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
@@ -259,6 +261,8 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Sections or windows moved by themselves in the last frame.
+    pub(crate) sections_move: bool,
     /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
     /// at its exact size (`paint::picture_zoom`).
     pub(crate) zooming: Option<gpui::Task<()>>,
@@ -565,6 +569,7 @@ impl Workbench {
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            words_back_ms: None,
             workspace: None,
             left: HashMap::new(),
             kept: Default::default(),
@@ -611,6 +616,7 @@ impl Workbench {
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            sections_move: false,
             zooming: None,
             section_fit: None,
             keep_camera: false,
@@ -734,6 +740,7 @@ mod rename;
 mod routing;
 mod side;
 mod sync;
+mod text_box;
 mod unsent;
 mod versions;
 
@@ -750,6 +757,10 @@ impl Render for Workbench {
         .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
+        // Asked for where no window was at hand (a drop): the keys go to the box before the next one.
+        if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
+            self.follow_model(window, cx);
+        }
         let in_box = self.input.read(cx).focus.is_focused(window);
         if std::mem::replace(&mut self.in_box, in_box) != in_box {
             self.sync(cx);
@@ -1026,6 +1037,7 @@ impl Render for Workbench {
                 }
             }))
             .child(content)
+            .children(self.box_without_window())
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))

@@ -56,7 +56,8 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
 }
@@ -719,4 +720,98 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
     cx.simulate_keystrokes("j");
     assert_eq!(wb.read_with(cx, |t, _| t.cursor), Some((win, reply)));
     assert_eq!(marked(&wb, cx), [None, None]);
+}
+
+/// A chat whose message 1 failed on Codex, in a window with room for the picker.
+fn failed_on_codex(
+    cx: &mut TestAppContext,
+    more: impl FnOnce(&mut Model),
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Fix it".into();
+    for n in &mut m.nodes {
+        n.account_id = 4;
+    }
+    m.nodes[1].status = clerse_protocol::NodeStatus::Error;
+    m.nodes[1].content.error = Some("You've hit your usage limit".into());
+    more(&mut m);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    camera_saved(&wb, cx);
+    land_rows(&wb, cx);
+    (wb, cx)
+}
+
+/// What the `turn.resend` that went out names: who runs it.
+fn resent_on(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protocol::TurnOptions {
+    match &sent(wb, cx)[..] {
+        [
+            Call::TurnResend {
+                node_id: 1,
+                options,
+                ..
+            },
+        ] => options.clone(),
+        calls => panic!("{calls:?}"),
+    }
+}
+
+/// F48: a reply failed at one account's limit, another one is picked under it. Retry runs there, and
+/// so does an edit of the message.
+#[gpui::test]
+fn retry_and_edit_run_on_what_the_text_box_shows(cx: &mut TestAppContext) {
+    let (wb, cx) = failed_on_codex(cx, |_| {});
+    click_on(cx, "composer-model");
+    draw(cx);
+    click_on(cx, "picker-account-0");
+    draw(cx);
+    click_on(cx, "picker-model-2");
+    draw(cx);
+    sent(&wb, cx);
+    let shown = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(shown.account_id, Some(1));
+    assert!(shown.model.is_some());
+
+    let cue = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let own = crate::app::picker::Own::first("");
+            t.controls.composer(1, own).cue
+        })
+    };
+    assert!(cue(cx).is_some(), "the next message reads the chat again");
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx), shown);
+    assert_eq!(cue(cx), None, "said until something is sent");
+    let (w, i) = wb.read_with(cx, |t, _| {
+        let of = &t.live_ref().unwrap().node_of_item;
+        *of.iter().find(|(_, n)| **n == 1).unwrap().0
+    });
+    wb.update_in(cx, |t, window, cx| {
+        t.start_msg_edit(w, i, window, cx);
+        let editor = t.msg_edit.as_ref().unwrap().editor.clone();
+        editor.update(cx, |e, cx| e.set_text("Fix it now", cx));
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Save, window, cx);
+    });
+    assert_eq!(resent_on(&wb, cx), shown);
+}
+
+/// Nobody picked anything: the account of the chat's last message is what its box shows, also for an
+/// older message that ran elsewhere.
+#[gpui::test]
+fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
+    let (wb, cx) = failed_on_codex(cx, |_| {});
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx).account_id, Some(4));
+
+    let on_claude = |m: &mut Model| {
+        let more = [
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+        ];
+        m.nodes.extend(more);
+    };
+    let (wb, cx) = failed_on_codex(cx, on_claude);
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx).account_id, Some(1));
 }

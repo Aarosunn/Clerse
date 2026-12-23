@@ -589,6 +589,35 @@ fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) 
     }
 }
 
+/// The app starts in the chat with the newest message, which is another one: the description is in
+/// the box of its own chat, and nothing of it in the other's.
+#[gpui::test]
+fn a_description_comes_back_in_the_box_of_its_own_chat(cx: &mut TestAppContext) {
+    let two = || {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(said(4, None, Role::User, "another chat"));
+        nodes.push(said(5, Some(4), Role::Assistant, "ok"));
+        nodes
+    };
+    let (wb, cx) = app(cx, two());
+    let half = What::AboutInBox {
+        text: "half a sent".into(),
+    };
+    select(&wb, cx, 5);
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(4));
+    finds(&wb, cx, vec![at(1, half)]);
+    let at_1 = wb.read_with(cx, |t, _| t.composer_win);
+    assert_eq!((at_1, box_text(&wb, cx)), (Some(1), "half a sent".into()));
+    assert_eq!(draft_of(&wb, cx, 4), None);
+    cx.simulate_input("ence");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ChatUpdate { node_id: 1, description: Some(d), .. }] if d == "half a sentence"),
+        "{calls:?}"
+    );
+}
+
 /// The app ended before the daemon had a name that was saved: the next one sends it, unless another
 /// window has named the chat since.
 #[gpui::test]

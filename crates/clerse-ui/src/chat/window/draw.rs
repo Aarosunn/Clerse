@@ -3,12 +3,25 @@
 use super::*;
 use clerse_theme::motion::{self, Entry};
 
+/// The user clicked the permission-mode pill. Made here only, where the pill is drawn: the model takes
+/// a mode from nobody without it (`Model::pick_mode`), so nothing else can ask for Bypass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PillClick(());
+
+#[cfg(test)]
+impl PillClick {
+    pub(crate) fn in_a_test() -> Self {
+        Self(())
+    }
+}
+
 impl Render for ThreadWindow {
     /// A window comes in once, the way its kind does ([`motion::Entry`]). A pinned file fades in
     /// again when it folds or unfolds; a chat takes its new height at once and only its content
     /// fades (UX page `.cwin.min`). Closing is instant. Going into or out of the focus stage fades the
     /// windows outside it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.cards_at.borrow_mut().clear();
         let now = clerse_theme::components::now_ms();
         let folded = self.win.folded;
         let entry = self.look().map_or(Entry::Card, |l| l.entry);
@@ -420,7 +433,7 @@ impl ThreadWindow {
                     mode,
                     self.modes.unwrap_or(crate::chat::mode::Modes::all(driver)),
                 ),
-                self.emit_ring(WinEvent::Mode(id)),
+                self.emit_ring(WinEvent::Mode(id, PillClick(()))),
             );
         }
         if !w.side.chips.is_empty() {
