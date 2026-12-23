@@ -520,8 +520,8 @@ pub(crate) fn reply_telling(app: &App, id: ShellId) -> Result<Option<NodeId>, Rp
     let shell = get(app, id)?;
     let head = mode::window_head(&app.store, shell.parent_node_id)?;
     let line = app.store.window_line(head).map_err(internal)?;
-    let told = line.iter().skip_while(|n| n.content.shell_id != Some(id));
-    Ok(told.skip(1).next().map(|n| n.id))
+    let mut told = line.iter().skip_while(|n| n.content.shell_id != Some(id));
+    Ok(told.nth(1).map(|n| n.id))
 }
 
 fn report_of(app: &App, shell: &Shell) -> Result<String, RpcError> {
