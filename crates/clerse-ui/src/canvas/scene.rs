@@ -604,68 +604,6 @@ pub enum DiffKind {
     Gap,
 }
 
-/// Shared parsed Markdown blocks: O(1) clone across `PARSED` -> `Scene` -> `ThreadWindow` ->
-/// `ui::markdown_arc`, and O(1) equality short-circuit when two frames share the same parse.
-#[derive(Debug, Clone)]
-pub struct Blocks(pub std::sync::Arc<[Block]>);
-
-impl Default for Blocks {
-    fn default() -> Self {
-        Self(std::sync::Arc::from([]))
-    }
-}
-
-impl Blocks {
-    pub fn as_arc(&self) -> std::sync::Arc<[Block]> {
-        std::sync::Arc::clone(&self.0)
-    }
-}
-
-impl std::ops::Deref for Blocks {
-    type Target = [Block];
-    fn deref(&self) -> &[Block] {
-        &self.0
-    }
-}
-
-impl PartialEq for Blocks {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
-    }
-}
-
-impl Eq for Blocks {}
-
-impl PartialEq<[Block]> for Blocks {
-    fn eq(&self, other: &[Block]) -> bool {
-        &*self.0 == other
-    }
-}
-
-impl<const N: usize> PartialEq<[Block; N]> for Blocks {
-    fn eq(&self, other: &[Block; N]) -> bool {
-        &*self.0 == other.as_slice()
-    }
-}
-
-impl PartialEq<Vec<Block>> for Blocks {
-    fn eq(&self, other: &Vec<Block>) -> bool {
-        &*self.0 == other.as_slice()
-    }
-}
-
-impl From<Vec<Block>> for Blocks {
-    fn from(v: Vec<Block>) -> Self {
-        Self(std::sync::Arc::from(v))
-    }
-}
-
-impl From<std::sync::Arc<[Block]>> for Blocks {
-    fn from(a: std::sync::Arc<[Block]>) -> Self {
-        Self(a)
-    }
-}
-
 /// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
@@ -936,9 +874,9 @@ pub struct ToolGroup {
     pub warn: Option<String>,
 }
 
-pub use crate::markdown::Block;
 /// A styled run of text (code, bold, italic, strike, link): what excerpts and board cards hold.
 pub use crate::markdown::Inline as Span;
+pub use crate::markdown::{Block, Blocks};
 
 /// Small margin icon beside a message.
 #[derive(Debug, Clone, PartialEq)]

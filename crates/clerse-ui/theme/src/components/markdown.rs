@@ -14,7 +14,6 @@ use gpui::{
 };
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// A run of text with one style. `link` is the destination, if the run is inside a link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -93,8 +92,8 @@ pub enum Block {
 }
 
 /// The bytes of text `blocks` show: inline runs, code block text, table cells.
-pub fn text_bytes(blocks: &[Block]) -> usize {
-    blocks.iter().map(block_bytes).sum()
+pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
+    blocks.into_iter().map(block_bytes).sum()
 }
 
 /// The words the first line of `b` shows, without any of its style.
@@ -190,7 +189,7 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 /// those built (a long reply in a scroll list).
 #[derive(IntoElement)]
 pub struct Markdown {
-    blocks: Arc<[Block]>,
+    blocks: Blocks,
     cx: Ctx,
     fade: Option<Fade>,
     id: ElementId,
@@ -209,7 +208,7 @@ struct Kept {
 
 /// All that a kept block is drawn from.
 struct BlockShows {
-    blocks: Arc<[Block]>,
+    blocks: Blocks,
     i: usize,
     cx: Ctx,
     /// Of the whole text.
@@ -219,17 +218,16 @@ struct BlockShows {
 impl PartialEq for BlockShows {
     fn eq(&self, other: &Self) -> bool {
         (self.i, self.cx, &self.path) == (other.i, other.cx, &other.path)
-            && (Arc::ptr_eq(&self.blocks, &other.blocks)
-                || self.blocks.get(self.i) == other.blocks.get(self.i))
+            && same_block(&self.blocks[self.i], &other.blocks[self.i])
     }
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
-    markdown_arc(Arc::from(blocks), size)
+    markdown_shared(blocks.to_vec().into(), size)
 }
 
 /// Like [`markdown`], taking shared blocks without cloning them on every frame.
-pub fn markdown_arc(blocks: Arc<[Block]>, size: f32) -> Markdown {
+pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
     Markdown {
         blocks,
         cx: Ctx {
@@ -328,7 +326,7 @@ impl RenderOnce for Markdown {
         };
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
-                &self.blocks,
+                (self.blocks.len(), self.blocks.iter()),
                 cx,
                 self.fade,
                 &path,
@@ -364,7 +362,7 @@ fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
 
 /// The top-level column with only `span`'s blocks built (`place` says how), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
 fn spanned(
-    bs: &[Block],
+    bs: &Blocks,
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
@@ -426,12 +424,13 @@ fn spanned(
 /// A column of blocks. `fade` goes to the last block; the ones before it are kept as drawn, so what
 /// still faded there is full when the next one begins.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
+    let bs = (bs.len(), bs.iter());
     blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
 
-/// [`blocks`] with `gap` between them; `trail` goes after the last one.
-fn blocks_gap(
-    bs: &[Block],
+/// [`blocks`], so many of them, with `gap` between them; `trail` goes after the last one.
+fn blocks_gap<'a>(
+    (count, bs): (usize, impl Iterator<Item = &'a Block>),
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
@@ -439,14 +438,14 @@ fn blocks_gap(
     mut trail: Option<Trail>,
     place: Place,
 ) -> Div {
-    let last = bs.len().saturating_sub(1);
+    let last = count.saturating_sub(1);
     div()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(u(cx.size * gap))
-        .children(bs.iter().enumerate().map(|(i, b)| {
+        .children(bs.enumerate().map(|(i, b)| {
             place(i, true, &mut || {
                 block(
                     b,

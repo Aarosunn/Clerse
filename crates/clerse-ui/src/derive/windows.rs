@@ -341,8 +341,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let model = ctx.model;
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let line = (head.and_then(|h| ctx.lines.get(&h))).map_or(&[][..], Vec::as_slice);
-    let mut items = vec![];
-    let (mut nodes_of, mut requests, mut counters_of) = (vec![], vec![], vec![]);
+    let (mut requests, mut counters_of) = (vec![], vec![]);
     // The head node carries the window's metadata: a message's first attempt, so a retried first
     // message keeps the chat's title, description and epoch.
     let head_node = head
@@ -375,6 +374,9 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let visible_nodes: Vec<&Node> = (line.iter())
         .flat_map(|s| s.nodes.iter().map(|&i| &model.nodes[i]))
         .collect();
+    // Most messages are one item.
+    let mut items = Vec::with_capacity(visible_nodes.len());
+    let mut nodes_of = Vec::with_capacity(visible_nodes.len());
     // The plan card stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = visible_nodes

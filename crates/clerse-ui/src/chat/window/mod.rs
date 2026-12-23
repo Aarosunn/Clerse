@@ -821,7 +821,7 @@ impl ThreadWindow {
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
-                } if *streaming || self.reveals.paces(*k) => Some((*k, &blocks[..], *streaming)),
+                } if *streaming || self.reveals.paces(*k) => Some((*k, blocks, *streaming)),
                 _ => None,
             })
             .collect();
@@ -926,8 +926,7 @@ impl ThreadWindow {
         let mut out = items.to_vec();
         for (it, k) in out.iter_mut().zip(self.rows.ids()) {
             if let (Item::Assistant { blocks, .. }, Some(s)) = (it, self.revealed.get(k)) {
-                let taken = crate::chat::reveal::take_text(blocks, s.shown);
-                *blocks = crate::canvas::scene::Blocks(std::sync::Arc::from(taken));
+                *blocks = crate::chat::reveal::take_text(blocks, s.shown);
             }
         }
         std::borrow::Cow::Owned(out)

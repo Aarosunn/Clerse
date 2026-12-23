@@ -1002,17 +1002,25 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
 struct PathRasterizationVertex {
     xy_position: vec2<f32>,
     st_position: vec2<f32>,
+    // Index in b_rasterized_paths.
+    path: u32,
+    pad: u32,
+}
+
+// What the vertices of a path have in common.
+struct RasterizedPath {
     color: Background,
     bounds: Bounds,
     clip: Bounds,
 }
 
 var<storage, read> b_path_vertices: array<PathRasterizationVertex>;
+var<storage, read> b_rasterized_paths: array<RasterizedPath>;
 
 struct PathRasterizationVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) st_position: vec2<f32>,
-    @location(1) vertex_id: u32,
+    @location(1) @interpolate(flat) path: u32,
     //TODO: use `clip_distance` once Naga supports it
     @location(3) clip_distances: vec4<f32>,
 }
@@ -1024,8 +1032,8 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
     var out = PathRasterizationVarying();
     out.position = to_device_position_impl(v.xy_position);
     out.st_position = v.st_position;
-    out.vertex_id = vertex_id;
-    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.clip);
+    out.path = v.path;
+    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, b_rasterized_paths[v.path].clip);
     return out;
 }
 
@@ -1037,9 +1045,8 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
         return vec4<f32>(0.0);
     }
 
-    let v = b_path_vertices[input.vertex_id];
-    let background = v.color;
-    let bounds = v.bounds;
+    let background = b_rasterized_paths[input.path].color;
+    let bounds = b_rasterized_paths[input.path].bounds;
 
     var alpha: f32;
     if (length(vec2<f32>(dx.x, dy.x)) < 0.001) {
