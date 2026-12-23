@@ -124,8 +124,7 @@ impl Workbench {
     }
 
     /// Chat `id` goes full screen on canvas `c`. Its arrows act without selecting it (the
-    /// control keeps its press), so an unselected chat is selected first; one that cannot be
-    /// (a live window with no message yet) stays as it is.
+    /// control keeps its press), so an unselected chat is selected first.
     pub(crate) fn expand(&mut self, id: WinId, c: Rect, cx: &mut Context<Self>) {
         if self.scene.selected != Some(id) {
             self.click_window(id, None, cx);

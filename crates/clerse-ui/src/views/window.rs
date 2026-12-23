@@ -58,17 +58,23 @@ pub const MENU: [(&str, &str); 3] = [
     ("File", "text or code"),
 ];
 
-/// Views window `v` of a section whose box is `section`, positioned in that box.
+/// Views window `v`, drawn at `tile` this opaque, of a section whose box is drawn at `section`:
+/// positioned in that box.
 /// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
-pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> AnyElement {
+pub fn element(
+    v: &ViewsWin,
+    (tile, opacity): (Rect, f32),
+    section: Rect,
+    accent: bool,
+    parts: &mut Parts,
+) -> AnyElement {
     let key = (v.chat, v.id);
     let (field, menu) = (
         parts.field.take_if(|(k, _)| *k == key).map(|p| p.1),
         parts.menu.take_if(|(k, _)| *k == key).map(|p| p.1),
     );
-    let tab = v.tab();
     let on = parts.on.clone();
-    let (w, h) = (v.frame.w, v.frame.h + tab.h);
+    let (w, h) = (tile.w, tile.h);
     let tone = match (v.sel, accent) {
         (true, _) => TabTone::Selected,
         (false, true) => TabTone::Rest,
@@ -100,10 +106,11 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
     };
     div()
         .absolute()
-        .left(u(tab.x - section.x))
-        .top(u(tab.y - section.y))
+        .left(u(tile.x - section.x))
+        .top(u(tile.y - section.y))
         .w(u(w))
         .h(u(h))
+        .opacity(opacity)
         .debug_selector(|| format!("views-win-{}-{}", key.0, key.1))
         .child(el)
         .into_any_element()
