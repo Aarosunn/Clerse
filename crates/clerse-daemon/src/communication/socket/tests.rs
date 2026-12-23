@@ -358,7 +358,7 @@ async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
     first.ask(3, "permission.respond", yes).await;
     assert_eq!(first.next().await, "3");
     let decided = tokio::time::timeout(LONG, session.decided()).await;
-    assert!(decided.unwrap().unwrap().verdict.unwrap().is_yes());
+    assert!(decided.unwrap().verdict.unwrap().is_yes());
     drop(held);
     assert_eq!(first.next().await, "1");
 }

@@ -366,7 +366,7 @@ impl Turn {
                     break Left::Stopped;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
-                Some(decided) = self.asks.decided() => {
+                decided = self.asks.decided() => {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -375,7 +375,7 @@ impl Turn {
                         session.answer(verdict);
                     }
                 }
-                Some(task) = self.running.stop_asked() => session.stop_task(&task),
+                task = self.running.stop_asked() => session.stop_task(&task),
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() =>
                 {

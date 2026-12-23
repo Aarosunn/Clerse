@@ -397,7 +397,7 @@ async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
     assert!(asks.turn_over("turn ended").is_empty());
     assert_eq!(of("tu_own"), None);
     assert!(of("tu_agent's second").is_some());
-    let decided = asks.decided().await.unwrap();
+    let decided = asks.decided().await;
     assert!(decided.verdict.is_some(), "still to be said to the CLI");
     let second = of("tu_agent's second").unwrap();
     respond(&app, &second, Decision::Allow, None, None).unwrap();
