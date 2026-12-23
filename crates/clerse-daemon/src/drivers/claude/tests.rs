@@ -1177,6 +1177,7 @@ fn an_ask_says_what_may_be_answered() {
             ask_rule,
             hook_asked: false,
             safety_check: false,
+            no_always: false,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
             unknown: vec![
@@ -1210,7 +1211,7 @@ fn an_ask_says_what_may_be_answered() {
     assert_eq!(allow(ToolKind::Command, false, rule), Allow::Once);
 }
 
-/// By the CLI's own texts for these fields (2.1.356), what the host allowed before answers neither.
+/// By the CLI's own texts for these fields (2.1.356), what the host allowed before answers none of these.
 #[test]
 fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
     let ask = |why: &Value| {
@@ -1231,6 +1232,8 @@ fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
     };
     let hook = "Asks because a hook wants it, even if Bash is always allowed";
     let check = "Asks because of Claude's own safety check, even if Bash is always allowed";
+    let lasting =
+        "Asks because Claude takes no lasting yes for this, even if Bash is always allowed";
     for (why, says) in [
         (json!({"decision_reason_type": "hook"}), vec![hook]),
         (
@@ -1245,6 +1248,10 @@ fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
             json!({"decision_reason_type": "hook", "classifier_approvable": false}),
             vec![hook, check],
         ),
+        (
+            json!({"decision_reason_type": "other", "suppress_always_allow_rule": true}),
+            vec![lasting],
+        ),
     ] {
         assert_eq!(
             ask(&why),
@@ -1256,6 +1263,7 @@ fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
         json!({}),
         json!({"decision_reason_type": "safetyCheck", "classifier_approvable": true}),
         json!({"decision_reason_type": "mode"}),
+        json!({"decision_reason_type": "other", "suppress_always_allow_rule": false}),
         json!({"decision_reason_type": "someday"}),
     ] {
         assert_eq!(ask(&why), (Allow::Always, vec![]), "{why}");

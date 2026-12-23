@@ -1666,13 +1666,16 @@ struct ZoomedSheet {
     size: f32,
     zoom: f32,
     pictures: f32,
+    /// Since when it glides to the right, by a rem in 10 ms.
+    glides: Option<std::time::Instant>,
 }
 
 impl Render for ZoomedSheet {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let gone = |since| gpui::motion_now().duration_since(since).as_secs_f32() * 100.;
         let place = StyleRefinement::default()
             .absolute()
-            .left(rems(self.at.x))
+            .left(rems(self.at.x + self.glides.map_or(0., gone)))
             .top(rems(self.at.y))
             .w(rems(self.size))
             .h(rems(self.size));
@@ -1700,6 +1703,7 @@ fn open_sheet(
         size: 20.,
         zoom: 1.,
         pictures: 1.,
+        glides: None,
     });
     cx.simulate_resize(size(px(800.), px(600.)));
     cx.simulate_scale(1.);
@@ -1828,4 +1832,29 @@ fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) 
     let at = cx.debug_bounds("sheet-button").unwrap().center();
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(sheet.read_with(cx, |s, _| s.presses.clone()), [at]);
+}
+
+/// Time goes by between the frame that shows and a press. The view is drawn once more where it
+/// stood, or the press would hit what the glide has brought under the pointer since.
+#[gpui::test]
+fn a_press_hits_what_showed_though_the_view_glides(cx: &mut TestAppContext) {
+    let (desk, sheet, cx) = open_sheet(cx);
+    desk.update(cx, |d, cx| {
+        d.glides = Some(gpui::motion_now());
+        cx.notify();
+    });
+    cx.next_frame();
+    desk.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let shown = cx.debug_bounds("sheet-button").unwrap();
+    let at = point(shown.left() + px(1.), shown.center().y);
+    let ms = std::time::Duration::from_millis;
+    cx.executor().advance_clock(ms(30));
+    cx.simulate_click(at, Modifiers::default());
+    assert_eq!(sheet.read_with(cx, |s, _| s.presses.len()), 1);
+    // The next frame is on time again.
+    desk.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let now = cx.debug_bounds("sheet-button").unwrap();
+    assert!(now.left() - shown.left() > px(40.), "{now:?} {shown:?}");
 }

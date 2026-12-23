@@ -7,13 +7,13 @@ use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 
-pub use clerse_theme::components::{Block, Inline, ListItem};
+pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 
 /// Parse `text`. `streaming`: the reply is still arriving, so first close what is open at the end
 /// (see [`close_open`]) to keep raw markers from flashing at the tail.
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
-        return parse_on(text, None).0;
+        return read(text).0;
     }
     let mut b = Builder::default();
     for ev in Parser::new_ext(text, options()) {
@@ -51,21 +51,31 @@ pub struct Cut {
 
 /// [`parse`] of a text on its way, and the last [`Cut`] in it. `before`: the blocks of this text when
 /// it was shorter, with their cut; what is before that must be the same. Only the rest is parsed.
-pub fn parse_on(text: &str, before: Option<(&[Block], Cut)>) -> (Vec<Block>, Cut) {
-    let (known, from) = before.unwrap_or_default();
-    let rest = &text[from.at..];
-    let (closed, fresh) = close(rest);
-    let parser = Parser::new_ext(&closed, options());
-    // A link definition holds for the whole text, also for what is above it: no cut then.
-    let defines = parser.reference_definitions().iter().next().is_some();
+pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
+    let (known, from) = before.map_or_else(Default::default, |(b, cut)| (b.clone(), cut));
+    let (mut done, cut, defines) = read(&text[from.at..]);
     if defines && from.at > 0 {
         return parse_on(text, None);
     }
+    let rest = done.split_off(cut.blocks);
+    let cut = Cut {
+        at: from.at + cut.at,
+        blocks: from.blocks + cut.blocks,
+    };
+    (known.grown(from.blocks, done, rest), cut)
+}
+
+/// The blocks of a text on its way, the last [`Cut`] in it, and whether it defines a link: that holds
+/// for the whole text, also for what is above it, so there is no cut then.
+fn read(text: &str) -> (Vec<Block>, Cut, bool) {
+    let (closed, fresh) = close(text);
+    let parser = Parser::new_ext(&closed, options());
+    let defines = parser.reference_definitions().iter().next().is_some();
     let mut b = Builder::default();
     let mut depth = 0;
     let mut cut = Cut::default();
     // A line that is not whole yet can still become part of the block above it.
-    let whole = rest.rfind('\n').unwrap_or(0);
+    let whole = text.rfind('\n').unwrap_or(0);
     for (ev, range) in parser.into_offset_iter() {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
             let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
@@ -83,13 +93,7 @@ pub fn parse_on(text: &str, before: Option<(&[Block], Cut)>) -> (Vec<Block>, Cut
         }
         b.event(ev);
     }
-    let mut blocks = known[..from.blocks].to_vec();
-    blocks.extend(b.finish());
-    let cut = Cut {
-        at: from.at + cut.at,
-        blocks: from.blocks + cut.blocks,
-    };
-    (blocks, cut)
+    (b.finish(), cut, defines)
 }
 
 /// Gives back the room for more that lists and texts have while they are built: a list makes room
@@ -150,7 +154,7 @@ type Row = Vec<Vec<Inline>>;
 
 /// Inline-only text of `blocks`, in order: paragraphs, headings, list items and quotes flattened
 /// to runs joined by single spaces; code blocks, rules and tables contribute nothing.
-fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
+fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline>) {
     fn push(out: &mut Vec<Inline>, runs: &[Inline]) {
         if runs.is_empty() {
             return;
@@ -180,7 +184,7 @@ pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
 }
 
 /// Characters of visible text in `blocks` (the canvas's low-zoom bars size by it).
-pub fn text_len(blocks: &[Block]) -> usize {
+pub fn text_len<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
     let mut runs = vec![];
     flatten(blocks, &mut runs);
     runs.iter().map(|r| r.text.len()).sum()

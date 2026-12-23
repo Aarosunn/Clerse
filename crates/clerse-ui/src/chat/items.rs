@@ -782,7 +782,10 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
         .pt(u(drop))
         .id(("turn-time", t.node as usize))
         .tooltip(ui::text_tip(TURN_TIME_TIP))
-        .child(ui::mono(size, TEXT_HINT).child(SharedString::from(t.text.clone())));
+        .child(
+            ui::mono(size, TEXT_HINT)
+                .child(SharedString::from(crate::derive::format_duration(t.ms))),
+        );
     if motion::disabled() {
         return label.into_any_element();
     }

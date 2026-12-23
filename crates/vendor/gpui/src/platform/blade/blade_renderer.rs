@@ -66,6 +66,7 @@ struct ShaderShadowsData {
 struct ShaderPathRasterizationData {
     globals: GlobalParams,
     b_path_vertices: gpu::BufferPiece,
+    b_rasterized_paths: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -120,6 +121,15 @@ struct PathSprite {
 struct PathRasterizationVertex {
     xy_position: Point<ScaledPixels>,
     st_position: Point<f32>,
+    /// Index of its [`RasterizedPath`].
+    path: u32,
+    pad: u32, // align to 8 bytes
+}
+
+/// What the vertices of a path have in common.
+#[derive(Clone, Debug)]
+#[repr(C)]
+struct RasterizedPath {
     color: Background,
     bounds: Bounds<ScaledPixels>,
     clip: Bounds<ScaledPixels>,
@@ -154,6 +164,7 @@ impl BladePipelines {
         shader.check_struct_size::<Quad>();
         shader.check_struct_size::<Shadow>();
         shader.check_struct_size::<PathRasterizationVertex>();
+        shader.check_struct_size::<RasterizedPath>();
         shader.check_struct_size::<PathSprite>();
         shader.check_struct_size::<Underline>();
         shader.check_struct_size::<MonochromeSprite>();
@@ -407,6 +418,7 @@ pub struct BladeRenderer {
     path_intermediate_texture_view: gpu::TextureView,
     path_intermediate_msaa_texture: Option<gpu::Texture>,
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
+    path_textures_new: bool,
     rendering_parameters: RenderingParameters,
 }
 
@@ -495,6 +507,7 @@ impl BladeRenderer {
             path_intermediate_texture_view,
             path_intermediate_msaa_texture,
             path_intermediate_msaa_texture_view,
+            path_textures_new: true,
             rendering_parameters,
         })
     }
@@ -577,6 +590,7 @@ impl BladeRenderer {
                 .unzip();
             self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
             self.path_intermediate_msaa_texture_view = path_intermediate_msaa_texture_view;
+            self.path_textures_new = true;
         }
     }
 
@@ -631,16 +645,20 @@ impl BladeRenderer {
     }
 
     #[profiling::function]
+    /// Paints `batches` into the intermediate picture, in place of what was in it.
     fn draw_paths_to_intermediate(
         &mut self,
-        paths: &[Path<ScaledPixels>],
+        batches: &[&[Path<ScaledPixels>]],
         width: f32,
         height: f32,
     ) {
-        self.command_encoder
-            .init_texture(self.path_intermediate_texture);
-        if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-            self.command_encoder.init_texture(msaa_texture);
+        // A texture says once that nothing is in it.
+        if std::mem::take(&mut self.path_textures_new) {
+            self.command_encoder
+                .init_texture(self.path_intermediate_texture);
+            if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
+                self.command_encoder.init_texture(msaa_texture);
+            }
         }
 
         let target = if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
@@ -670,22 +688,32 @@ impl BladeRenderer {
             };
             let mut encoder = pass.with(&self.pipelines.path_rasterization);
 
-            let mut vertices = Vec::new();
-            for path in paths {
-                vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
-                    xy_position: v.xy_position,
-                    st_position: v.st_position,
+            let all = || batches.iter().copied().flatten();
+            let paths: Vec<_> = all()
+                .map(|path| RasterizedPath {
                     color: path.color,
                     bounds: path.clipped_bounds(),
                     clip: path.drawn_area(),
+                })
+                .collect();
+            let count = all().map(|path| path.vertex_count()).sum();
+            let mut vertices = Vec::with_capacity(count);
+            for (ix, path) in all().enumerate() {
+                vertices.extend(path.placed_vertices().map(|v| PathRasterizationVertex {
+                    xy_position: v.xy_position,
+                    st_position: v.st_position,
+                    path: ix as u32,
+                    pad: 0,
                 }));
             }
             let vertex_buf = unsafe { self.instance_belt.alloc_typed(&vertices, &self.gpu) };
+            let path_buf = unsafe { self.instance_belt.alloc_typed(&paths, &self.gpu) };
             encoder.bind(
                 0,
                 &ShaderPathRasterizationData {
                     globals,
                     b_path_vertices: vertex_buf,
+                    b_rasterized_paths: path_buf,
                 },
             );
             encoder.draw(0, vertices.len() as u32, 0, 1);
@@ -733,6 +761,20 @@ impl BladeRenderer {
             pad: 0,
         };
 
+        let (width, height) = (globals.viewport_size[0], globals.viewport_size[1]);
+        let batches: Vec<_> = scene.batches().collect();
+        let mut pictures = crate::scene::path_pictures(batches.iter().filter_map(|b| match b {
+            PrimitiveBatch::Paths(paths) => Some(*paths),
+            _ => None,
+        }))
+        .into_iter();
+        // What each batch still to come copies from the picture that is painted.
+        let mut areas = Vec::new().into_iter();
+        if let Some(first) = pictures.next() {
+            self.draw_paths_to_intermediate(&first.paths, width, height);
+            areas = first.areas.into_iter();
+        }
+
         let mut pass = self.command_encoder.render(
             "main",
             gpu::RenderTargetSet {
@@ -746,7 +788,7 @@ impl BladeRenderer {
         );
 
         profiling::scope!("render pass");
-        for batch in scene.batches() {
+        for batch in batches {
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
@@ -773,32 +815,29 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, shadows.len() as u32);
                 }
-                PrimitiveBatch::Paths(paths) => {
-                    if paths.is_empty() {
-                        continue;
+                PrimitiveBatch::Paths(_) => {
+                    if areas.as_slice().is_empty()
+                        && let Some(next) = pictures.next()
+                    {
+                        drop(pass);
+                        self.draw_paths_to_intermediate(&next.paths, width, height);
+                        areas = next.areas.into_iter();
+                        pass = self.command_encoder.render(
+                            "main",
+                            gpu::RenderTargetSet {
+                                colors: &[gpu::RenderTarget {
+                                    view: frame.texture_view(),
+                                    init_op: gpu::InitOp::Load,
+                                    finish_op: gpu::FinishOp::Store,
+                                }],
+                                depth_stencil: None,
+                            },
+                        );
                     }
-                    drop(pass);
-                    self.draw_paths_to_intermediate(
-                        paths,
-                        self.surface_config.size.width as f32,
-                        self.surface_config.size.height as f32,
-                    );
-                    pass = self.command_encoder.render(
-                        "main",
-                        gpu::RenderTargetSet {
-                            colors: &[gpu::RenderTarget {
-                                view: frame.texture_view(),
-                                init_op: gpu::InitOp::Load,
-                                finish_op: gpu::FinishOp::Store,
-                            }],
-                            depth_stencil: None,
-                        },
-                    );
                     let mut encoder = pass.with(&self.pipelines.paths);
                     // When copying paths from the intermediate texture to the drawable,
                     // each pixel must only be copied once, in case of transparent paths.
-                    let sprites: Vec<_> = crate::scene::copied_areas(paths)
-                        .into_iter()
+                    let sprites: Vec<_> = (areas.next().into_iter().flatten())
                         .map(|bounds| PathSprite { bounds })
                         .collect();
                     let instance_buf =

@@ -6,15 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, px,
 };
 pub(crate) use layers::ScenePlace;
-use layers::{MergeBuffers, Runs, SceneLayer};
+use layers::{Run, Runs, SceneLayer};
 use std::{
     fmt::Debug,
     iter::Peekable,
     ops::{Add, Sub},
     slice,
+    sync::Arc,
 };
 
 mod layers;
@@ -53,7 +54,8 @@ pub(crate) struct Scene {
     blurred_reach: Option<Bounds<ScaledPixels>>,
     /// Set by `finish_layer`.
     runs: Runs,
-    buffers: MergeBuffers,
+    /// Room for the runs of a merge, kept from frame to frame.
+    merged: Vec<Run>,
 }
 
 impl Primitives {
@@ -113,7 +115,6 @@ impl Scene {
         self.layer_stack.clear();
         self.painted.clear();
         self.layers.clear();
-        self.buffers.recycle(&mut self.drawn.paths);
         self.drawn.clear();
         self.reach = None;
         self.blurred_reach = None;
@@ -163,7 +164,7 @@ impl Scene {
             lines.push((p.order, 1, line(p.clone().into(), look)));
         }
         for p in &drawn.paths {
-            let first = p.vertices.first().map(|v| Bounds {
+            let first = p.placed_vertices().next().map(|v| Bounds {
                 origin: v.xy_position,
                 size: Size::default(),
             });
@@ -171,7 +172,7 @@ impl Scene {
                 "path {} {:?} {} from {:?}",
                 p.order,
                 p.color,
-                p.vertices.len(),
+                p.vertex_count(),
                 first.map(|first| at(&first))
             );
             lines.push((p.order, 2, line(p.clone().into(), look)));
@@ -836,7 +837,11 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
     pub(crate) order: DrawOrder,
     pub(crate) bounds: Bounds<P>,
     pub(crate) content_mask: ContentMask<P>,
-    pub(crate) vertices: Vec<PathVertex<P>>,
+    /// Shared by all the places and sizes it is painted at: they stand at `scale` times these, and then
+    /// `shift` further on.
+    vertices: Arc<Vec<PathVertex<f32>>>,
+    scale: f32,
+    shift: Point<f32>,
     pub(crate) color: Background,
     start: Point<P>,
     current: Point<P>,
@@ -849,7 +854,9 @@ impl Path<Pixels> {
         Self {
             id: PathId(0),
             order: DrawOrder::default(),
-            vertices: Vec::new(),
+            vertices: Arc::default(),
+            scale: 1.,
+            shift: Point::default(),
             start,
             current: start,
             bounds: Bounds {
@@ -862,16 +869,20 @@ impl Path<Pixels> {
         }
     }
 
+    /// Clerse: the corners of its triangles, where they stand.
+    pub fn corners(&self) -> impl Iterator<Item = Point<Pixels>> {
+        let (scale, shift) = (self.scale, self.shift);
+        (self.vertices.iter()).map(move |vertex| (vertex.xy_position * scale + shift).map(px))
+    }
+
     /// Clerse: the same path `by` further on, for one that is cut into triangles once and painted
-    /// in many places or frames.
+    /// in many places or frames. No triangle is copied.
     pub fn moved(&self, by: Point<Pixels>) -> Self {
         let mut path = self.clone();
         path.bounds.origin = path.bounds.origin + by;
         path.start = path.start + by;
         path.current = path.current + by;
-        for vertex in &mut path.vertices {
-            vertex.xy_position = vertex.xy_position + by;
-        }
+        path.shift = path.shift + by.map(f32::from);
         path
     }
 
@@ -882,9 +893,8 @@ impl Path<Pixels> {
         path.bounds = path.bounds.map(|v| v * factor);
         path.start = path.start * factor;
         path.current = path.current * factor;
-        for vertex in &mut path.vertices {
-            vertex.xy_position = vertex.xy_position * factor;
-        }
+        path.scale *= factor;
+        path.shift = path.shift * factor;
         path
     }
 
@@ -895,11 +905,9 @@ impl Path<Pixels> {
             order: self.order,
             bounds: self.bounds.scale(factor),
             content_mask: self.content_mask.scale(factor),
-            vertices: self
-                .vertices
-                .iter()
-                .map(|vertex| vertex.scale(factor))
-                .collect(),
+            vertices: self.vertices.clone(),
+            scale: self.scale * factor,
+            shift: self.shift * factor,
             start: self.start.map(|start| start.scale(factor)),
             current: self.current.scale(factor),
             contour_count: self.contour_count,
@@ -964,21 +972,18 @@ impl Path<Pixels> {
                 size: Default::default(),
             });
 
-        self.vertices.push(PathVertex {
-            xy_position: xy.0,
-            st_position: st.0,
-            content_mask: Default::default(),
-        });
-        self.vertices.push(PathVertex {
-            xy_position: xy.1,
-            st_position: st.1,
-            content_mask: Default::default(),
-        });
-        self.vertices.push(PathVertex {
-            xy_position: xy.2,
-            st_position: st.2,
-            content_mask: Default::default(),
-        });
+        let (scale, shift) = (self.scale, self.shift);
+        let vertices = Arc::make_mut(&mut self.vertices);
+        if (scale, shift) != (1., Point::default()) {
+            for vertex in vertices.iter_mut() {
+                vertex.xy_position = vertex.xy_position * scale + shift;
+            }
+            (self.scale, self.shift) = (1., Point::default());
+        }
+        vertices.extend([(xy.0, st.0), (xy.1, st.1), (xy.2, st.2)].map(|(xy, st)| PathVertex {
+            xy_position: xy.map(f32::from),
+            st_position: st,
+        }));
     }
 }
 
@@ -993,6 +998,19 @@ where
 }
 
 impl Path<ScaledPixels> {
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.vertices.len()
+    }
+
+    /// Its vertices where it stands.
+    pub(crate) fn placed_vertices(&self) -> impl Iterator<Item = PathVertex<ScaledPixels>> {
+        let (scale, shift) = (self.scale, self.shift);
+        self.vertices.iter().map(move |vertex| PathVertex {
+            xy_position: (vertex.xy_position * scale + shift).map(ScaledPixels),
+            st_position: vertex.st_position,
+        })
+    }
+
     /// Clerse: every pixel the path may colour. A pixel counts by its middle, so the soft pixels at
     /// an edge are lost where a path is cut at its own bounds; the mask cuts as it does elsewhere.
     pub(crate) fn drawn_area(&self) -> Bounds<ScaledPixels> {
@@ -1018,6 +1036,48 @@ pub(crate) fn copied_areas(paths: &[Path<ScaledPixels>]) -> Vec<Bounds<ScaledPix
     areas
 }
 
+/// Clerse: batches of paths that are painted into one picture before any of them is copied from it.
+/// Painting the picture means leaving the pass that draws the window, clearing a texture as large as
+/// the window and resolving it, so batches that have no pixel in common share one.
+pub(crate) struct PathPicture<'a> {
+    pub(crate) paths: Vec<&'a [Path<ScaledPixels>]>,
+    /// Per batch, what is copied where its turn comes ([`copied_areas`]).
+    pub(crate) areas: Vec<Vec<Bounds<ScaledPixels>>>,
+}
+
+/// Clerse: the pictures that `batches` need, in drawing order; each has as many as it can take.
+pub(crate) fn path_pictures<'a>(
+    batches: impl Iterator<Item = &'a [Path<ScaledPixels>]>,
+) -> Vec<PathPicture<'a>> {
+    let mut pictures: Vec<PathPicture> = Vec::new();
+    // The whole pixels of what the last picture has.
+    let mut taken: Vec<Bounds<ScaledPixels>> = Vec::new();
+    for paths in batches {
+        let areas = copied_areas(paths);
+        let pixels = areas.iter().map(|area| {
+            let to = area.bottom_right().map(|v| v.ceil());
+            Bounds::from_corners(area.origin.map(|v| v.floor()), to)
+        });
+        let pixels: Vec<_> = pixels.collect();
+        let apart = |area: &Bounds<ScaledPixels>| !taken.iter().any(|other| other.intersects(area));
+        match pictures.last_mut() {
+            Some(picture) if pixels.iter().all(apart) => {
+                picture.paths.push(paths);
+                picture.areas.push(areas);
+            }
+            _ => {
+                taken.clear();
+                pictures.push(PathPicture {
+                    paths: vec![paths],
+                    areas: vec![areas],
+                });
+            }
+        }
+        taken.extend(pixels);
+    }
+    pictures
+}
+
 impl From<Path<ScaledPixels>> for Primitive {
     fn from(path: Path<ScaledPixels>) -> Self {
         Primitive::Path(path)
@@ -1029,17 +1089,6 @@ impl From<Path<ScaledPixels>> for Primitive {
 pub(crate) struct PathVertex<P: Clone + Debug + Default + PartialEq> {
     pub(crate) xy_position: Point<P>,
     pub(crate) st_position: Point<f32>,
-    pub(crate) content_mask: ContentMask<P>,
-}
-
-impl PathVertex<Pixels> {
-    pub fn scale(&self, factor: f32) -> PathVertex<ScaledPixels> {
-        PathVertex {
-            xy_position: self.xy_position.scale(factor),
-            st_position: self.st_position,
-            content_mask: self.content_mask.scale(factor),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1052,6 +1101,26 @@ mod path_tests {
         path.bounds = Bounds::new(point(Px(x), Px(y)), size(Px(w), Px(h)));
         path.content_mask.bounds = Bounds::new(point(Px(0.), Px(0.)), size(Px(clip), Px(clip)));
         path
+    }
+
+    #[test]
+    fn a_path_shares_its_triangles_wherever_it_is_painted() {
+        let at = |x: f32, y: f32| point(crate::px(x), crate::px(y));
+        let mut path = Path::new(at(1., 1.));
+        path.line_to(at(3., 1.));
+        path.line_to(at(3., 2.));
+        let corners = |p: &Path<Pixels>| -> Vec<_> {
+            let placed = p.scale(2.);
+            assert!(Arc::ptr_eq(&placed.vertices, &p.vertices));
+            placed.placed_vertices().map(|v| (v.xy_position.x.0, v.xy_position.y.0)).collect()
+        };
+        assert_eq!(corners(&path), [(2., 2.), (6., 2.), (6., 4.)]);
+        let mut other = path.resized(3.).moved(at(1., 0.));
+        assert_eq!(corners(&other), [(8., 6.), (20., 6.), (20., 12.)]);
+        // More of it is drawn from where it stands now; the first path has none of that.
+        other.line_to(at(4., 9.));
+        assert_eq!(corners(&other)[3..], [(8., 6.), (20., 12.), (8., 18.)]);
+        assert_eq!(corners(&path).len(), 3);
     }
 
     #[test]
@@ -1080,5 +1149,27 @@ mod path_tests {
             assert!(areas.iter().any(|a| area.is_contained_within(a)));
         }
         assert!(!areas[0].intersects(&areas[1]));
+    }
+
+    #[test]
+    fn batches_of_paths_share_a_picture_unless_they_share_a_pixel() {
+        let batches = [
+            vec![path(0., 0., 10., 10., 100.), path(50., 0., 10., 10., 100.)],
+            vec![path(20., 0., 10., 10., 100.)],
+            // Its mask ends inside the pixel where the next one begins.
+            vec![path(0., 20., 20., 10., 12.5)],
+            vec![path(0., 40., 10.5, 10., 100.)],
+            vec![path(10.6, 40., 5., 5., 100.)],
+            vec![path(50., 5., 5., 5., 100.)],
+        ];
+        let pictures = path_pictures(batches.iter().map(Vec::as_slice));
+        let shared: Vec<_> = pictures.iter().map(|p| p.paths.len()).collect();
+        assert_eq!(shared, [4, 2]);
+        for picture in &pictures {
+            assert_eq!(picture.paths.len(), picture.areas.len());
+            for (paths, areas) in picture.paths.iter().zip(&picture.areas) {
+                assert_eq!(*areas, copied_areas(paths));
+            }
+        }
     }
 }

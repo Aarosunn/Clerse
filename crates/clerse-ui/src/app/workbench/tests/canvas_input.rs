@@ -1527,3 +1527,40 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A press during a key pan is drawn once more before it is handled: that is no step of the pan, so
+/// it hits what was under the pointer in the frame that showed.
+#[gpui::test]
+fn a_press_hits_what_showed_though_a_key_pans(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    zoom_to(&wb, cx, 1.);
+    zoom_rests(cx);
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion.
+    }
+    let selected = wb.read_with(cx, |t, _| {
+        let selected = t.scene.selected.unwrap();
+        let r = (t.scene.windows.iter().find(|w| w.id == selected))
+            .unwrap()
+            .rect;
+        (r.x + r.w / 2., r.y + r.h / 2.)
+    });
+    let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.drawn_camera());
+    let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
+    let start = camera(cx);
+    wb.update(cx, |t, cx| t.pan_key(-200., 0., cx));
+    for _ in 0..3 {
+        cx.next_frame();
+    }
+    let (shown, before) = (camera(cx), views(cx));
+    assert_ne!(shown.pan, start.pan, "it pans");
+    let at = point(
+        px(selected.0 * shown.zoom + shown.pan.x),
+        px(selected.1 * shown.zoom + shown.pan.y),
+    );
+    cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::default());
+    assert!(views(cx) > before, "the window was drawn where it is");
+    // The press ended the pan.
+    assert_eq!(camera(cx).pan, shown.pan);
+}

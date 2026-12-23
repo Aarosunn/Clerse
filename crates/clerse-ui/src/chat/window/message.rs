@@ -181,7 +181,7 @@ impl ThreadWindow {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    let md = ui::markdown_arc(blocks.as_arc(), bsize)
+                    let md = ui::markdown_shared(blocks.clone(), bsize)
                         .color(if *unsent { UNSENT_TEXT } else { TEXT })
                         .line(BUBBLE_LINE)
                         .id(("md", i));
@@ -258,7 +258,7 @@ impl ThreadWindow {
                 } else {
                     attachments = a;
                     // The newest words fade in as they land (no caret: the page has none).
-                    let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
+                    let mut md_el = ui::markdown_shared(blocks.clone(), size)
                         .fade(self.fade_of(i))
                         .kept(column.unwrap_or(self.body_width()), *streaming)
                         .id(("md", i));

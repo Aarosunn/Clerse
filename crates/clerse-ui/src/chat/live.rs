@@ -23,8 +23,7 @@ use crate::state::{ModalGuard, Model};
 pub struct TurnTime {
     pub item: usize,
     pub node: NodeId,
-    /// "4s", "1m 12s".
-    pub text: String,
+    pub ms: i64,
     pub ended_ms: i64,
 }
 
@@ -464,7 +463,7 @@ impl Live {
             out.entry(w).or_default().push(TurnTime {
                 item,
                 node,
-                text: crate::derive::format_duration(ms),
+                ms,
                 ended_ms,
             });
         }
@@ -601,7 +600,7 @@ mod tests {
             [TurnTime {
                 item: 2,
                 node: 2,
-                text: "4s".into(),
+                ms: 4_200,
                 ended_ms: 5_200
             }]
         );

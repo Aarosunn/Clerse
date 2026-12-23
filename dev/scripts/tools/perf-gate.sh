@@ -3,7 +3,7 @@
 # windows, two with 5,000 lines in a card, and two with motion on, for a fixed number of frames in the debug test build
 # (crates/clerse-ui/src/app/workbench/tests/work.rs) and compares counts (views rendered, element
 # layouts, text shapes, glyph pictures, primitives, the batches they are drawn in, those of paths among
-# them, allocations), not times: a loaded machine gives the same answer as an idle one. The tests draw no
+# them, allocations, and most_views, the most views one frame rendered), not times: a loaded machine gives the same answer as an idle one. The tests draw no
 # glyphs, so the real batches are more.
 #
 # Usage:
