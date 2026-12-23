@@ -1,7 +1,7 @@
 use crate::{
     AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, DispatchEventResult, GpuSpecs,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, RequestFrameOptions, Size, TestPlatform, TileId, WindowAppearance,
+    Point, PromptButton, RenderGlyphParams, RequestFrameOptions, Size, TestPlatform, TileId, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowParams,
 };
 use collections::HashMap;
@@ -20,7 +20,7 @@ pub(crate) struct TestWindowState {
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
     platform: Weak<TestPlatform>,
-    sprite_atlas: Arc<dyn PlatformAtlas>,
+    pub(crate) sprite_atlas: Arc<TestAtlas>,
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
@@ -317,6 +317,16 @@ impl TestAtlas {
             next_id: 0,
             tiles: HashMap::default(),
         }))
+    }
+
+    /// The pictures of glyphs, each with what it was made for.
+    pub fn glyphs(&self) -> HashMap<u32, (RenderGlyphParams, AtlasTile)> {
+        let state = self.0.lock();
+        let glyphs = state.tiles.iter().filter_map(|(key, tile)| match key {
+            AtlasKey::Glyph(params) => Some((tile.tile_id.0, (params.clone(), tile.clone()))),
+            _ => None,
+        });
+        glyphs.collect()
     }
 }
 

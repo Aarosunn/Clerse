@@ -280,6 +280,15 @@ impl TaffyLayoutEngine {
         placed
     }
 
+    /// As [`Self::layout_bounds`], not rounded.
+    pub fn exact_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+        let origin = self.placed(id, scale_factor).exact;
+        Bounds {
+            origin: origin.map(|v| Pixels((v / scale_factor as f64) as f32)),
+            size: self.exact_size(id).map(|v| Pixels(v / scale_factor)),
+        }
+    }
+
     /// See [`Window::layout_fraction`]; in device pixels.
     pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
         (self.placed(id, scale_factor).exact).map(|v| (v - v.floor()) as f32)
@@ -368,7 +377,7 @@ impl ToTaffy<taffy::style::Style> for Style {
             aspect_ratio: self.aspect_ratio,
             margin: self.margin.to_taffy(rem_size, scale_factor),
             padding: self.padding.to_taffy(rem_size, scale_factor),
-            border: self.border_widths.to_taffy(rem_size, scale_factor),
+            border: self.border_room().to_taffy(rem_size, scale_factor),
             align_items: self.align_items.map(|x| x.into()),
             align_self: self.align_self.map(|x| x.into()),
             align_content: self.align_content.map(|x| x.into()),

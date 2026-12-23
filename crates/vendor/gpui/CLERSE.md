@@ -24,6 +24,7 @@ Input and text:
   clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
   asked for). Drop with a release that ellipsizes in flex rows.
   The line it was measured with is used again if that is the whole one, else a kept part shaped it twice.
+  The width is that of the box before it is rounded to pixels, so a label that just fits is not cut when a zoom rests.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
@@ -50,10 +51,16 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
 - `src/layer.rs` (`Placement`, `CachedView::scale_at`), `src/scene/layers.rs` (`ScenePlace`): while a zoom moves
   (`with_glyph_zoom`), a cached view whose lengths only follow the rem size is placed larger or smaller, not rendered.
-  It is rendered when its glyph pictures are to be of another size, every 15%, when it changes, and at rest. Edges that
-  were on whole pixels stay on whole ones, and a line of 1 px keeps its width. Each zoom step rendered every window that
+  It is rendered when its glyph pictures are to be of another size, every 15%, when it changes, when the zoom begins and at rest. Edges of
+  boxes are drawn on whole pixels, and a line of 1 px keeps its width. Each zoom step rendered every window that
   shows: 1,327 elements laid out for 12 of them, now 299 as a mean over a zoom by hand. A wheel that scrolls renders such
   a view first: what it can be scrolled by is in px of its render.
+- `src/window.rs` (`between_pixels`), `src/taffy.rs` (`exact_bounds`), `src/elements/div.rs` (scroll offset): while a zoom
+  moves nothing is rounded to device pixels in the layout, only box edges where they are drawn. Each render at a new size
+  rounded each text its own way: at scale 1.5 letters were up to 4.6 px from their place, and jumped by up to 3.8.
+- `src/style.rs` (`border_room`, `line_height_in_pixels`), `src/elements/text.rs` (`whole_at_default_rem`): at another rem
+  size than 16 px, the room of a border, a line height and the width of a text are those at 16 px in proportion, not whole
+  pixels again. Else what is below or beside them moves against the rest in a zoom. At 16 px nothing changes.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run: copied as a block, then moved, cut and faded where they are. Renderers read `scene.drawn` where they read `scene` before
@@ -186,7 +193,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   the batches they are drawn in.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
   `pressables` (all that shows a pointing hand, for tests that press every control) and
-  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
+  `glyphs` (where each letter is drawn; with real fonts by `TestAppContext::use_text_system`).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.

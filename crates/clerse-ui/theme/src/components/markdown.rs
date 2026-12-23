@@ -488,7 +488,8 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .into_any_element(),
         Block::Rule => div()
             .w_full()
-            .py(u(cx.size * 0.3))
+            .h(u(cx.size * 0.6 + 1.))
+            .pt(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
         Block::Table { header, rows } => {

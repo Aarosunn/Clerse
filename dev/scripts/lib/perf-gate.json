@@ -116,22 +116,22 @@
     "shapes": 358,
     "glyphs": 60,
     "primitives": 29859,
-    "batches": 2342,
-    "path_batches": 773,
+    "batches": 1800,
+    "path_batches": 600,
     "allocs": 424536,
     "most_views": 18
   },
   "zoom": {
     "draws": 120,
-    "views": 19,
+    "views": 10,
     "reused_views": 581,
-    "layouts": 5975,
+    "layouts": 4766,
     "shapes": 124,
-    "glyphs": 55,
+    "glyphs": 28,
     "primitives": 4317,
     "batches": 972,
     "path_batches": 367,
-    "allocs": 83138,
+    "allocs": 65520,
     "most_views": 1
   }
 }
