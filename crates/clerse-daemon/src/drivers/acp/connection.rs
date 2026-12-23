@@ -5,8 +5,8 @@
 
 use super::command::Launch;
 use super::wire::{
-    ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Input, Open, Opened, RequestId,
-    RpcError, SessionOptions, Setting, Settings, Update, VERSION, parse_line, parse_unread, prompt,
+    ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Open, Opened, RequestId, RpcError,
+    SessionOptions, Setting, Settings, Update, VERSION, parse_line, parse_unread, prompt,
 };
 use crate::drivers::Users;
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
@@ -197,21 +197,6 @@ impl Connection {
         open: &Open,
         options: &SessionOptions,
     ) -> Result<(Opened, SessionEvents), Error> {
-        if let Open::Fork {
-            message_id: Some(_),
-            ..
-        } = open
-            && !self.agent.forks_at_message()
-        {
-            return Err(Error::Refused {
-                method: "session/fork",
-                error: RpcError {
-                    message: "this version cannot fork at an older message".into(),
-                    code: REFUSED,
-                    data: Value::Null,
-                },
-            });
-        }
         let (method, params) = open.request(options);
         let limits = &self.shared.link.limits;
         let (slot, messages) = inbox(limits);
@@ -303,18 +288,18 @@ impl Connection {
 
     /// It starts a turn, or steers the running one. After `Ok` the turn has exactly one end, or the
     /// process is gone.
-    pub async fn prompt(&self, session: &str, input: &[Input]) -> Result<(), Error> {
-        self.say(session, input, false).await
+    pub async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
+        self.say(session, text, false).await
     }
 
     /// Only into a turn that runs: it never starts one.
-    pub async fn steer(&self, session: &str, input: &[Input]) -> Result<(), Error> {
-        self.say(session, input, true).await
+    pub async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
+        self.say(session, text, true).await
     }
 
-    async fn say(&self, session: &str, input: &[Input], steers: bool) -> Result<(), Error> {
+    async fn say(&self, session: &str, text: &str, steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
-        let message = prompt(session, input);
+        let message = prompt(session, text);
         let place = self.shared.heed(link.place(link.limits.request).await)?;
         {
             let mut state = self.shared.state();
@@ -837,8 +822,7 @@ pub(super) mod tests {
         }
 
         async fn prompted(&mut self, session: &str) -> Value {
-            let hi = [Input::Text("hi".into())];
-            self.connection.prompt(session, &hi).await.unwrap();
+            self.connection.prompt(session, "hi").await.unwrap();
             let sent = self.sent().await;
             assert_eq!(sent["method"], "session/prompt");
             sent["id"].clone()
@@ -1231,20 +1215,5 @@ pub(super) mod tests {
         assert_eq!(allow, Err(Error::WrongAnswer));
         feed(format!("{end}\n")).await;
         assert_eq!(end_of(&mut session).await, TurnEnd::Completed);
-    }
-
-    #[tokio::test]
-    async fn an_old_agent_is_not_asked_to_fork_at_a_message() {
-        let mut agy = play(Limits::default());
-        let connection = Arc::get_mut(&mut agy.connection).unwrap();
-        connection.agent.version = "1.5.27".into();
-        let open = Open::Fork {
-            session_id: "s".into(),
-            message_id: Some("m".into()),
-        };
-        let options = options(Access::Ask);
-        let forked = agy.connection.open_session(&open, &options).await;
-        assert!(matches!(forked, Err(Error::Refused { .. })));
-        agy.is_quiet();
     }
 }
