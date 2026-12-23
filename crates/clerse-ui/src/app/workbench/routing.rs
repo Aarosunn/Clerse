@@ -30,6 +30,7 @@ impl Workbench {
         };
         l.sync_guard();
         let shown = l.model.selected;
+        let in_path = l.model.mode == Mode::AddProject;
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in
         // Waiting would answer one request after another, a held `d` archive row after row:
@@ -127,10 +128,11 @@ impl Workbench {
         if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.own_words)) {
             self.start_perm_reply(None, window, cx);
         }
-        // The key only brought the card on screen: the pause starts when it is seen.
+        // The key only brought the card on screen, or closed the path field before it: the pause
+        // starts when it is seen.
         if let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
-            && l.model.selected != shown
+            && (l.model.selected != shown || in_path)
         {
             l.restart_guard();
         }
@@ -404,6 +406,8 @@ impl Workbench {
                 window.focus(&path_input.read(cx).focus.clone());
             }
             Mode::Normal if in_input || in_path => window.focus(&canvas),
+            // The path field closed before a card that waits.
+            Mode::Modal if in_path => window.focus(&canvas),
             _ => {}
         }
         let open_later = crate::hub::live::open_timer(&mut l.model.menu);

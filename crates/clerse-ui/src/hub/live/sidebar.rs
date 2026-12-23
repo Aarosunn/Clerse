@@ -159,6 +159,14 @@ pub(super) fn side_key(
     })
 }
 
+/// The cursor is on a canvas, not on the first row: the first one shown now, if it had none. One that
+/// comes to the top later does not get under it.
+pub fn on_first(st: &mut MenuState, live: &Live) {
+    if st.ws.is_none() {
+        st.ws = Ctx::new(live, st).ws().map(|w| w.p.id);
+    }
+}
+
 /// Carry out a sidebar item, for its click or Enter on it.
 pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Option<Action> {
     match item {
@@ -168,6 +176,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             go(st, live);
             st.home_view = v;
             st.ws = None;
+            on_first(st, live);
             None
         }
         SideFocus::AddCollection => {

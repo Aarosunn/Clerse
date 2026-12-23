@@ -633,7 +633,7 @@ fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
 /// "Add a Claude account", quiet under the last block.
 fn add_row(focused: bool, open: bool, tx: &Tx) -> Stateful<Div> {
     head_row(("settings-account-add", 0), focused)
-        .children((focused && !open).then(|| tx.page.mark(0, "add")))
+        .children((focused && !open).then(|| tx.page.mark("add".into())))
         .debug_selector(|| "settings-account-add".into())
         .gap(u(8.))
         .on_click(tx.on(Click::AddAccount))
@@ -779,7 +779,7 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
         }
     };
     head_row(of("settings-usage-header", id), a.focused)
-        .children(a.focused.then(|| tx.page.mark(0, &format!("account {id}"))))
+        .children(a.focused.then(|| tx.page.mark(format!("account {id}"))))
         .debug_selector(move || format!("settings-usage-header-{id}"))
         .justify_between()
         .on_click(tx.on(Click::UsageFold(id)))

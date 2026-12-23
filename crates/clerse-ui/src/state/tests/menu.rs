@@ -1544,3 +1544,47 @@ fn the_hub_reads_each_workspaces_agents_from_its_replies() {
     m.menu_refresh();
     assert_eq!(agents(&m, 1), Some(vec![Driver::Unknown, Driver::Claude]));
 }
+
+/// A card waits on the canvas: ctrl-n in the Hub opens the path field all the same.
+#[test]
+fn ctrl_n_in_the_hub_opens_the_path_field_over_a_card() {
+    let mut m = menu_model();
+    m.push_permission(permission("r1", "Bash", json!({"command": "ls"})));
+    assert_eq!(m.mode, Mode::Modal);
+    press(&mut m, &["ctrl-n"]);
+    assert_eq!((m.view, m.mode), (View::Canvas, Mode::AddProject));
+    assert_eq!(m.path_input.text, "/home/me");
+    press(&mut m, &["escape"]);
+    assert_eq!(m.mode, Mode::Modal, "the card has the keys");
+}
+
+/// The daemon goes away within the 5 s in which `u` takes an answer back.
+#[test]
+fn an_answer_held_when_the_daemon_goes_away_is_said() {
+    use crate::hub::live::Click;
+    let mut m = menu_model();
+    m.push_permission(permission("r1", "Bash", json!({"command": "ls"})));
+    m.menu_click(Click::Waiting);
+    assert_eq!(press(&mut m, &["y"]), []);
+    assert_eq!(m.menu.held.len(), 1);
+    m.on_disconnected("gone");
+    assert!(m.menu.held.is_empty());
+    let said = "connection lost \u{2014} not sent: your answer to Bash ls";
+    assert_eq!(m.menu.toast_text(), Some(said));
+}
+
+/// The daemon's list of rules is the one under the cursor (`rules_changed`).
+#[test]
+fn a_rule_that_arrives_does_not_move_the_cursor() {
+    use crate::hub::{live::Click, model::Section};
+    let rule = |id| json!({"id": id, "project_id": 1, "tool": "Bash", "kind": "command", "created_at": id});
+    let mut m = menu_model();
+    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule(2), rule(1)])));
+    m.menu_click(Click::Settings);
+    m.menu_click(Click::Section(Section::Permissions));
+    press(&mut m, &["l", "j", "j", "j", "d"]);
+    let rules = serde_json::from_value(json!([rule(3), rule(2), rule(1)])).unwrap();
+    m.apply(Event::AllowRulesUpdated { rules });
+    let removed = press(&mut m, &["d", "d"]);
+    assert_eq!(removed, [Call::AllowRuleDelete { rule_id: 1 }]);
+}

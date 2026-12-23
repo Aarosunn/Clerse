@@ -85,6 +85,7 @@ fn first_agent(live: &Live) -> Driver {
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
     let agents = cx.live.agents.get(&w.p.id).map_or(&[][..], Vec::as_slice);
     WsRow {
+        id: w.p.id,
         name: w.p.name.clone(),
         agent: (agents.first().copied()).unwrap_or_else(|| first_agent(cx.live)),
         others: agents.iter().skip(1).copied().collect(),
