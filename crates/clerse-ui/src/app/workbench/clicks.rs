@@ -1,5 +1,3 @@
-//! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
-
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 use clerse_theme::tokens::ACCENT_TEXT;
@@ -9,12 +7,9 @@ use crate::chat::queue::Message;
 use crate::terminal_text::shown;
 
 impl Workbench {
-    /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
-    /// Waiting and Settings open their sheet alone over the canvas.
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use ui::RailAction as R;
         match a {
-            // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
             R::New => {
                 if self.on_canvas() {
                     if self.add_open {
@@ -29,7 +24,6 @@ impl Workbench {
                 return;
             }
             R::Keys => {
-                // Out of the box first: the next key closes the sheet, it is not text.
                 self.leave_box(window, cx);
                 if let Some(l) = self.live_mut() {
                     l.model.help = !l.model.help;
@@ -37,12 +31,9 @@ impl Workbench {
                 }
                 return;
             }
-            // The logo and Clerse are the crumb's workspace name: one path to the menu home.
             R::Home | R::Clerse => return self.crumb_home(window, cx),
             R::Inbox | R::Settings => {}
         }
-        // A click is explicit, unlike a key typed into the composer: leave the composer (the draft
-        // stays) and act (F verify4 25b/25d).
         self.leave_box(window, cx);
         self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
@@ -56,15 +47,12 @@ impl Workbench {
                 R::Settings => crate::hub::live::open_settings(&mut l.model.menu, None),
                 _ => {}
             }
-            // Alone over the canvas: closing the sheet closes the Hub (menu.js `S.only`).
             l.model.menu.alone = true;
             cx.notify();
         }
     }
 
-    /// A click elsewhere takes the keys from the field that has them, and does no more. It is no Esc
-    /// ([`Self::focus_canvas`]), which answers what waits: it declines a question, says "not now" for
-    /// the folder, drops a new name.
+    /// No Esc ([`Self::focus_canvas`]), which answers what waits: it declines a question, drops a new name.
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         if let Some(l) = self.live_mut() {
@@ -73,7 +61,6 @@ impl Workbench {
         self.after_model(window, cx);
     }
 
-    /// Close the Add drawer: it slides back into the rail, then is gone.
     pub(crate) fn close_add(&mut self, cx: &mut Context<Self>) {
         if !self.add_open {
             return;
@@ -98,9 +85,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
-    /// (Image and File start empty: drop a file on it, or Choose) that is not linked and sits at
-    /// the screen centre.
     pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
@@ -116,8 +100,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// An image card's Replace button, or an empty card's Choose: pick a file and put it in the
-    /// card (`viewer::fill_card`).
     pub(crate) fn pick_file_for(
         &mut self,
         win: WinId,
@@ -161,7 +143,6 @@ impl Workbench {
         .detach();
     }
 
-    /// Files were dropped on card `win`: the first one goes in it (`viewer::fill_card`).
     pub(crate) fn drop_files_on(
         &mut self,
         win: WinId,
@@ -180,7 +161,6 @@ impl Workbench {
         });
     }
 
-    /// Crumb workspace name: the menu's home (`tab`).
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_box(window, cx);
         self.model_step("tab", window, cx);
@@ -193,8 +173,6 @@ impl Workbench {
         }
     }
 
-    /// Another workspace may be open than at the last call: what was typed and picked in the one that
-    /// is left waits there. Before anything of the new one is sent or shown.
     pub(crate) fn change_workspace(&mut self, cx: &mut Context<Self>) {
         let Some(now) = self.live_ref().map(|l| l.model.project) else {
             return;
@@ -209,7 +187,6 @@ impl Workbench {
         let (picks, edit) = there.unwrap_or_default();
         let picks = self.controls.change_picks(picks);
         let edit = std::mem::replace(&mut self.msg_edit, edit);
-        // With no workspace before, what is typed is for the first.
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
@@ -230,17 +207,11 @@ impl Workbench {
         }
     }
 
-    /// The composer moved to `to` (or left): stash the input's text under the window it was
-    /// typed in and bring back `to`'s own draft (or nothing). A window that is gone (a branch taken
-    /// back with undo) keeps its text for when it returns. The scene is re-derived lazily (at
-    /// render), so keys can land in the input before the move is seen: text typed while there was
-    /// no composer window, or in the "New chat" stand-in that became the real thread, stays in the
-    /// input, after `to`'s draft.
+    /// ADR 0004, "Who owns input".
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
         }
-        // What is in the input (a recalled prompt too) is this window's draft from here on.
         if let Some(h) = self.history.get_mut(&self.history_key()) {
             h.reset();
         }
@@ -278,8 +249,6 @@ impl Workbench {
         });
     }
 
-    /// What was typed in the open workspace's "New chat" before another one was opened is back in the
-    /// box, also when it has a chat by now.
     pub(crate) fn new_chat_back(&mut self, cx: &mut Context<Self>) {
         if let Some(win) = self.composer_win
             && let Some(left) = self.workspace.and_then(|p| self.left.get_mut(&p))
@@ -290,8 +259,6 @@ impl Workbench {
         }
     }
 
-    /// A click on window `id` (`item`: on that message, else anywhere): select it and put the
-    /// message cursor on `item` or its last message, as j / k would.
     pub(crate) fn click_window(&mut self, id: WinId, item: Option<usize>, cx: &mut Context<Self>) {
         let last = match self.scene.windows.iter().find(|w| w.id == id) {
             Some(Win {
@@ -303,11 +270,9 @@ impl Workbench {
             )),
             _ => None,
         };
-        // A click moves the cursor without a mark: the page marks only what j / k picked.
         if last.is_some() {
             self.cursor_shown = false;
         }
-        // A chat's or branch's window takes the colour back from a Views window.
         if crate::viewer::view_of_win(id).is_none() {
             self.unselect_views(cx);
         }
@@ -320,8 +285,6 @@ impl Workbench {
                 self.sync(cx);
             }
             Source::Live(l) => {
-                // The model's selection moves to the window's last message; derive follows. A window
-                // that shows none (a new branch, a cleared chat) has its line all the same.
                 let node = last.and_then(|c| l.node_of_item.get(&c).copied());
                 let end = || l.model.line_of(id as NodeId).map(|line| line.tip);
                 if let Some(n) = node.or_else(end) {
@@ -334,7 +297,6 @@ impl Workbench {
         }
     }
 
-    /// Window `id` is the selected one, or will be once the scene has followed the selection.
     pub(super) fn is_selected(&self, id: WinId) -> bool {
         let shown = self.scene.selected == Some(id);
         self.live_ref().map_or(shown, |l| {
@@ -345,23 +307,18 @@ impl Workbench {
         })
     }
 
-    /// Scroll window `w` so item `i` is visible.
     pub(crate) fn scroll_to(&mut self, w: WinId, i: usize, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.scroll_to_item(i));
         }
     }
 
-    /// Window `w` follows its tail again: the selection followed a turn that just started onto
-    /// its reply. Stopped, as for any turn, by the user scrolling the window or by a `scroll_to`
-    /// (j/k, a jump) that leaves its end.
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_tail = true);
         }
     }
 
-    /// j / k: next / previous message across windows; its window becomes the selected one.
     pub fn move_cursor(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor_shown = true;
         if self.live_ref().is_some() {
@@ -385,15 +342,12 @@ impl Workbench {
         self.scroll_to(w, i, cx);
     }
 
-    /// o: show / hide the attachment windows of the cursor's message.
     pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
         if let Some((wid, i)) = self.cursor {
             self.toggle_attachment_at(wid, i, None, cx);
         }
     }
 
-    /// `shift-p` on a reply: pin the first file its tool uses touch that is not pinned yet; when
-    /// all are pinned, unpin them. Reads the file from disk once (read-only viewer window).
     pub(crate) fn pin_file(&mut self, cx: &mut Context<Self>) {
         let Some((wid, i)) = self.cursor else { return };
         if !self.on_canvas() {
@@ -421,7 +375,6 @@ impl Workbench {
             Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
             None => pinned.retain(|f| !paths.contains(&f.path)),
         }
-        // An unpinned file's name goes with it.
         let ui = &mut l.ui;
         ui.titles.retain(|k, _| match k {
             crate::derive::TitleKey::File(p) => ui.pinned_files.iter().any(|f| &f.path == p),
@@ -431,8 +384,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `o` on message `i` of window `wid` (all its attachments), or a click on its margin icon
-    /// `icon` (that one alone).
     pub(crate) fn toggle_attachment_at(
         &mut self,
         wid: WinId,
@@ -478,7 +429,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// m / z: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
     pub(crate) fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
@@ -490,7 +440,6 @@ impl Workbench {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
                     Toggle::Focus => {
                         l.ui.focus = !l.ui.focus;
-                        // What is put in the middle is seen whole.
                         if let Some(w) = selected {
                             l.ui.folded_chats.remove(&(w as NodeId));
                         }
@@ -506,14 +455,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The dash or square of window `win` (`None`: the selected one, `p`). A chat folds in place
-    /// to its head and a strip, or opens again; what stands beside it stays (UX page `bMin`). A
-    /// branch folds onto its message's version switcher (M52). No undo step, as on the page.
     pub(crate) fn fold(&mut self, win: Option<WinId>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = win.or(self.scene.selected).filter(|_| self.on_canvas()) else {
             return;
         };
-        // The selection can outlive its window, and the empty workspace's "New chat" is no thread.
         if id == crate::derive::EMPTY_WIN || !self.scene.windows.iter().any(|w| w.id == id) {
             return;
         }
@@ -525,9 +470,8 @@ impl Workbench {
         }
         let selected = self.scene.selected == Some(id);
         let Some(l) = self.live_mut() else {
-            return; // a fixture's folded windows are data
+            return;
         };
-        // On the focus stage nothing folds: leave it first.
         if l.ui.focus {
             return;
         }
@@ -538,7 +482,6 @@ impl Workbench {
             return;
         }
         l.ui.folded_chats.insert(chat);
-        // Nothing hangs from a folded chat, and nothing in it has the keys.
         let btw = self.btw.panel.is_some();
         self.shut_left_popups();
         if let Some(r) = self.perm_reply.take_if(|r| r.win == id) {
@@ -553,7 +496,6 @@ impl Workbench {
         }
     }
 
-    /// Chat `id` is open again if it was folded, and the scene knows at once.
     pub(crate) fn unfold_chat(&mut self, id: WinId, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
             && l.ui.folded_chats.remove(&(id as NodeId))
@@ -564,7 +506,6 @@ impl Workbench {
         }
     }
 
-    /// A click in a canvas window: the same action its key would take, on that window.
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             WinEvent::Side(id, hit) => self.side_event(id, hit, cx),
@@ -684,8 +625,6 @@ impl Workbench {
         }
     }
 
-    /// A click on a tool line of message `item` of thread `win` (live threads). A single line
-    /// does what `o` does for that one tool: its attachment window opens or closes.
     pub(crate) fn tool_click(
         &mut self,
         win: WinId,
@@ -777,7 +716,6 @@ impl Workbench {
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }
         if c == ToolClick::Retry {
-            // The failed reply's prompt, asked again as a new sibling turn.
             let prompt = l
                 .model
                 .nodes
@@ -789,8 +727,6 @@ impl Workbench {
             }
             return;
         }
-        // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
-        // still running shows its rows in place and has nothing to open.
         if let ToolClick::Group(first) = c
             && canvas
         {
@@ -798,9 +734,6 @@ impl Workbench {
         }
     }
 
-    /// The copy button under message `item` of thread `win`: the message's
-    /// own text, as it was sent, goes to the clipboard. Live threads only: a fixture's sample
-    /// messages are parsed blocks without their source text.
     pub(crate) fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -824,11 +757,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A click on a decision of request `id`'s card in window `win` answers that request, whichever
-    /// one the keys answer and whoever has them (in the composer a key is text; a click on the
-    /// button is not). Not while a popover or the keys sheet is over it, nor just after the cards of
-    /// that window changed: another one stands under the pointer then. Question card options
-    /// (`1`..`9`, `n`) answer on click too (M38).
     pub(crate) fn click_decision(
         &mut self,
         win: WinId,
@@ -860,13 +788,11 @@ impl Workbench {
             l.model.status = why.into();
             return cx.notify();
         }
-        // The card stays under the pointer.
         self.clicked |= l.model.selected != was;
         if key == "r" {
             self.start_perm_reply(Some(win), window, cx);
             return;
         }
-        // Where several answers go, the words in the open field are one of them.
         if key != "n"
             && self.live_ref().is_some_and(|l| l.model.takes_several())
             && let Some(r) = self.perm_reply.take_if(|r| r.request_id == id)
@@ -895,8 +821,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
-    /// stays where it is: at its end, the click would take the user past what they opened.
     fn show_all_of_ask(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -914,7 +838,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A click on the card about the folder's own settings. The text box keeps the keyboard.
     fn click_folder(
         &mut self,
         win: WinId,
@@ -933,8 +856,7 @@ impl Workbench {
         });
     }
 
-    /// "Not now" on the card in window `win`: what waits there goes back to its text box. False
-    /// when nothing does.
+    /// `false`: nothing waited there.
     pub(crate) fn folder_not_now(
         &mut self,
         win: WinId,
@@ -949,8 +871,6 @@ impl Workbench {
         any
     }
 
-    /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes
-    /// out with the model and effort that window has picked, as one typed there would.
     fn click_answer(
         &mut self,
         win: WinId,
@@ -975,10 +895,6 @@ impl Workbench {
         });
     }
 
-    /// Open the text field inside the front card, a Bash permission's (M36: why it is denied) or a
-    /// question's (the answer in the user's own words): the one in
-    /// window `on`, which was clicked. By key: in the agents window with the colour when it has
-    /// the card, else in the chat's or branch's.
     pub(crate) fn start_perm_reply(
         &mut self,
         on: Option<WinId>,
@@ -1010,7 +926,6 @@ impl Workbench {
             return;
         };
         self.leave_coming(cx);
-        // One that did not reach the daemon is there again.
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let several = self.live_ref().is_some_and(|l| l.model.takes_several());
         let input = cx.new(|cx| {
@@ -1040,7 +955,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Fixture helper: open the inline deny-reason box on `win` with sample text.
     pub fn show_perm_reply(
         &mut self,
         win: WinId,
@@ -1068,8 +982,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Fixture helper (`--fixture canvas-look-full`): the selected chat's two finished turns
-    /// show their times (items 2 and 5), and item 5 is a reply you edited.
     pub fn show_look_states(&mut self, cx: &mut Context<Self>) {
         let id = self.scene.selected.unwrap_or(1);
         if let Source::Fixture { turn_times, .. } = &mut self.source {
@@ -1091,8 +1003,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Fixture helper (`--fixture canvas-l3b`): mark item 1 hidden, item 3 edited, and open the
-    /// permission card's inline deny-reason box on window 1.
     pub fn show_l3b_states(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.scene.selected.unwrap_or(1);
         self.show_perm_reply(
@@ -1122,7 +1032,6 @@ impl Workbench {
         }
     }
 
-    /// Send what was written in the card's field, the reason or the answer, and close it (M36).
     pub(crate) fn submit_perm_reply(
         &mut self,
         text: String,
@@ -1141,16 +1050,12 @@ impl Workbench {
                 None => l.model.deny_with_reply(&reply.request_id, &text),
             };
             l.send_all(calls);
-            // The next question of the card, if there is one, is not answered by what is typed on.
             l.restart_guard();
         });
         window.focus(&self.focus);
         self.sync(cx);
     }
 
-    /// The card under the open field is gone (timed out, taken back, answered elsewhere, no daemon):
-    /// what was typed goes to its chat's text box, and the caret with it, so what is typed on is not
-    /// lost and answers nothing. If the card only stands behind another, its words are there again.
     pub(crate) fn leave_gone_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(r), Some(l)) = (&self.perm_reply, self.live_ref()) else {
             return;
@@ -1161,7 +1066,6 @@ impl Workbench {
         let m = &l.model;
         let waits = m.permissions.iter().any(|p| p.request_id == r.request_id);
         let front = m.front_request() == Some(&r.request_id);
-        // Not the one with the keys any more, or the question's option was clicked instead.
         let there = front && (r.question).is_none_or(|at| m.question_index() == at);
         if waits && there {
             return;
@@ -1192,7 +1096,6 @@ impl Workbench {
         }
     }
 
-    /// Close the inline deny-reason box and return to the permission card options (M36).
     pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.perm_reply.take().is_some() {
             window.focus(&self.focus);

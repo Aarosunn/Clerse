@@ -1,16 +1,10 @@
-//! The pointer moves with something in its hand, and the left button comes up: whatever it held
-//! ends.
-//!
-//! gpui's element listeners fire only while the pointer is over the element and nothing that
-//! occludes it is in between (the crumb bar, a popup), and the pointer keeps its window while a
-//! button is down: a drag let go outside the window sends its release there, at a point no element
-//! is under. [`anywhere`] listens on the window itself, so a drag follows the pointer and ends the
-//! same way wherever that is.
+//! gpui's element listeners fire only over the element with nothing that occludes it in between, and Wayland keeps
+//! the pointer on its window while a button is down: a drag let go outside sends its release to a point no element
+//! is under. So [`anywhere`] listens on the window itself.
 
 use super::*;
 
 impl Workbench {
-    /// The pointer has something in its hand: a pan, a chat or section, a window, the map's view.
     pub(super) fn pointer_holds(&self) -> bool {
         self.drag.is_some()
             || self.mid_drag.is_some()
@@ -31,7 +25,6 @@ impl Workbench {
             if e.pressed_button == Some(MouseButton::Left) && self.on_canvas() {
                 return self.carry_moved(e.position, cx);
             }
-            // The release got lost.
             self.carry_home(cx);
         }
         self.radial_move(e.position, e.pressed_button.is_some(), cx);
@@ -53,8 +46,6 @@ impl Workbench {
                 cx.notify();
             }
         }
-        // Each drag follows its own button, so a release gpui never saw (outside the
-        // window) cannot turn a later drag with the other button into a pan.
         let last = match e.pressed_button {
             Some(MouseButton::Left) => &mut self.drag,
             Some(MouseButton::Middle) => &mut self.mid_drag,
@@ -68,17 +59,14 @@ impl Workbench {
         }
     }
 
-    /// Capture phase (windows stop the bubbling release): pans, holds and what is carried end.
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.take().is_some() && self.grabbed {
             cx.notify();
         }
         self.suppress_head_click |= self.carry_released(at, cx);
-        // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
         if !self.on_canvas() {
             self.cancel_hold();
         }
-        // A drag cancelled mid-way (Esc) has already set the suppression.
         let ended = self.end_hold();
         self.suppress_head_click |= ended == HoldEnd::Moved;
         if ended != HoldEnd::None {
@@ -86,8 +74,6 @@ impl Workbench {
         }
     }
 
-    /// After the elements under the pointer had the release: the drag of a pinned file is over, and a
-    /// press on a header that did not move is over.
     pub(super) fn left_dropped(&mut self) {
         self.drag = None;
         self.suppress_head_click = false;
@@ -97,8 +83,6 @@ impl Workbench {
     }
 }
 
-/// An element that moves what the pointer holds, wherever it is, and ends every drag whose button
-/// comes up outside its bounds (the window's).
 pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> {
     let this = cx.entity().downgrade();
     gpui::canvas(

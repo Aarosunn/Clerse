@@ -1,5 +1,3 @@
-//! Model to scene: refresh, derive, follow the selection and sync the window entities.
-
 use super::*;
 use crate::app::ui_state::{ComposerView, UiAction};
 use crate::canvas::section;
@@ -9,7 +7,6 @@ use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
-/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
 fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
         project: l.model.project,
@@ -23,8 +20,6 @@ fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Tar
 }
 
 impl Live {
-    /// A folded chat that is written in, or that a left popup opens from, unfolds first (UX page
-    /// `unfoldFirst`): both belong to what the fold hides.
     fn unfold_asked(&mut self) {
         if self.ui.folded_chats.is_empty() {
             return;
@@ -45,8 +40,6 @@ impl Live {
         }
     }
 
-    /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
-    /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
         let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
             return;
@@ -70,9 +63,6 @@ impl Live {
         }
     }
 
-    /// A chat was just made: its section goes under the others and is stored there, so it stays
-    /// put (`section::below`). Its box there; `None` when it already has a stored place (a chat
-    /// reopened) or is the only one.
     fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
         let saved = &self.model.layout.as_ref()?.sections;
         if saved.iter().any(|s| s.root == new.layout.root) {
@@ -83,7 +73,6 @@ impl Live {
             .collect();
         let at = section::below(&new.layout, &others)?;
         let frame = section::footprint(&at);
-        // Nothing was there before it: no undo step, and no earlier place to keep.
         let calls = self.model.arrange(&[], &[at], None);
         self.send_all(calls);
         self.dirty = true;
@@ -92,16 +81,11 @@ impl Live {
 }
 
 impl Workbench {
-    /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
-    /// pan, zoom and folded chats are as they were after a round trip through the menu.
     pub(crate) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas
     }
 
-    /// Re-derive what the current view shows from the model if anything changed (at most once
-    /// per frame).
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        // UI-only steps an undo / redo handed back (hide / show children).
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
             _ => vec![],
@@ -109,8 +93,6 @@ impl Workbench {
         for s in steps {
             self.apply_local(s, cx);
         }
-        // What is held was taken from another canvas than the stored one that is here now: let
-        // go of it there, it would go over the stored one.
         if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.layout_came)) {
             self.cancel_hold();
             self.drop_carry(cx);
@@ -121,7 +103,6 @@ impl Workbench {
         self.return_refused_asks(cx);
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
-        // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
         self.slash_refresh();
         let now_ms = self.now_ms();
         let Source::Live(l) = &mut self.source else {
@@ -129,7 +110,7 @@ impl Workbench {
         };
         let open = (self.controls.open).and_then(|(m, line)| (m == Menu::Context).then_some(line));
         if std::mem::replace(&mut l.ui.context_open, open) != open {
-            l.dirty = true; // it says how old its numbers are
+            l.dirty = true;
         }
         let Some(mut scope) = l.take_change() else {
             return;
@@ -166,14 +147,11 @@ impl Workbench {
         }
         l.was_selected = l.model.selected;
         l.ui.keep_homes(&d);
-        // (An owner whose message went is kept: the View may still stand.)
         l.ui.view_owners
             .extend(d.view_owners.iter().map(|(v, o)| (*v, o.clone())));
         if l.model.layout.is_some() || !l.model.nodes.is_empty() {
             l.ui.retain_nodes(&l.model.nodes);
         }
-        // A tile came or went in the selected chat's section since the last derive (not the
-        // saved canvas arriving): the camera fits the section on the next frame.
         let selected = (d.scene.windows.iter())
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
@@ -182,17 +160,12 @@ impl Workbench {
         if l.canvas_shown
             && let Some(s) = now
         {
-            // A chat came or went: keep the zoom. A tile did: fit anew.
             let left = l.model.left;
             let shown = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats, left);
             if let Some(f) = shown {
-                // The answer may be here before the next frame: the wait for it is over too.
                 if l.model.left.take().is_some() {
                     self.keep_camera = false;
                 }
-                // Only a chat that just appeared is placed: closing one moves no other, a
-                // reopened one goes back to its row, and the "New chat" window (shown once the
-                // last chat closed) is no chat, so no place of its own is stored.
                 let root = s.layout.root;
                 let new = root != crate::derive::NO_CHAT
                     && !l.closed_chats.contains(&root)
@@ -223,8 +196,6 @@ impl Workbench {
                 l.place_new_chat(s, &d.sections);
             }
         }
-        // What is open now is what the section is from here on: a stored one is stored again (no
-        // undo step), so the next launch finds it as it was left.
         let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
@@ -234,7 +205,6 @@ impl Workbench {
                 })
                 .map(|s| s.layout.clone())
                 .collect();
-            // (`send_all` with nothing to send would re-derive forever.)
             let calls = l.model.restore_sections(changed);
             if !calls.is_empty() {
                 l.send_all(calls);
@@ -246,7 +216,6 @@ impl Workbench {
             l.ui.keep_laid(&l.model, &d);
         }
         l.canvas_shown = l.model.layout.is_some();
-        // A section that changed by itself glides there (`canvas::motion`).
         let tiles_changed = (d.sections.iter()).any(|s| {
             (l.sections.iter())
                 .find(|w| w.layout.root == s.layout.root)
@@ -268,8 +237,6 @@ impl Workbench {
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
         scene.inbox = l.model.permissions.len() as u32;
-        // "Moved" is a different message, not a different item index: folding tool lines
-        // shifts the indices under a cursor that has not moved.
         let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };
@@ -283,7 +250,6 @@ impl Workbench {
             cx.notify();
         }
         l.note_cards();
-        // The selection may have gone to another chat: its card has just become the one with keys.
         l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
@@ -292,22 +258,15 @@ impl Workbench {
         l.folded = d.folded;
         l.sides = d.sides;
         l.model.in_place = d.in_place;
-        // A selection inside an attempt that is not shown (a retry made elsewhere, a reload), or in
-        // what a flip put behind a counter, moves to the window's shown line (below, once the scene
-        // is in place).
         let hidden_sel = (l.model.selected)
             .filter(|s| d.hidden.contains(s))
             .and_then(|s| l.win_of_node.get(&s).copied());
         l.hidden = d.hidden;
-        // A window's stored mode (its pill) and its head are the daemon's: read them when a
-        // window's chain first shows with that tip (a new message, or a retry shown, may be
-        // another daemon window).
         let mut asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.daemon_window.get(&w.id))
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
-        // So are a chat's subagents and background shells (its windows share the one read).
         let of_chats = |w: &&Win| w.mode.is_some() && l.daemon_window.contains_key(&w.id);
         for w in scene.windows.iter().filter(of_chats) {
             let win = w.id as NodeId;
@@ -315,7 +274,6 @@ impl Workbench {
             asks.extend(l.model.shells_request(win));
         }
         asks.extend(l.model.folder_request(l.now_ms()));
-        // An agent whose tab shows has its own chat read; one with an open tab keeps it.
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
             .flat_map(|(_, w)| w.tabs.iter().copied())
@@ -326,7 +284,6 @@ impl Workbench {
             .filter(|h| h.key.kind == SideKind::Agents)
             .filter_map(|h| l.model.agent_chat_open(h.shown));
         asks.extend(chats);
-        // A shell whose tab shows was looked at, and its output is read.
         let open: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Shells)
             .flat_map(|(_, w)| w.tabs.iter().copied())
@@ -340,32 +297,23 @@ impl Workbench {
         l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
-        // The selection followed a turn that just started onto its reply (not the user's move):
-        // the window follows the stream instead of scrolling to where the reply begins. Taken
-        // once, so a later move onto the same reply (its chat closed and reopened) is a plain
-        // move again.
+        // The selection followed a turn that just started onto its reply: the window follows the stream.
         let followed =
             moved && l.model.followed.is_some() && now.and_then(|(_, n)| n) == l.model.followed;
         if followed {
             l.model.followed = None;
         }
-        // Another window than before: it stands where it was left, unless a message in it was asked for.
         let named = l.model.named.take();
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
             && (named.is_none() || named != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
-        // The selection following a turn onto its reply marks nothing (only j / k does).
         if followed {
             self.cursor_shown = false;
         }
-        // A window shown for the first time (opened, reopened, a workspace loaded) starts at its
-        // tail (`Win::scroll_end`), wherever the selection sits in it: a cursor arriving with it
-        // is not a move to scroll to.
         let fresh = self
             .cursor
             .is_some_and(|(w, _)| !self.windows.contains_key(&w));
-        // `/clear` cut these loose: what plays in the cleared window waits for their lines.
         self.cut_lines.retain(|_, until| *until > now_ms);
         let was = |id| {
             (self.scene.windows.iter())
@@ -384,7 +332,6 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
-        // A tile came or went: the camera leaves room for what stands beside it.
         if tile_fit && let Some((f, keep)) = self.section_fit.take() {
             self.section_fit = Some((self.box_with_sides(f), keep));
         }
@@ -404,7 +351,6 @@ impl Workbench {
         }
     }
 
-    /// Live: keep the selected window in view and centre a fresh project (`camera::Follow`).
     pub(crate) fn follow(&mut self, c: Rect) {
         let section = self.selected_section();
         let Source::Live(l) = &mut self.source else {
@@ -423,8 +369,6 @@ impl Workbench {
             return;
         };
         let t = follow_target(l, sel, r, section);
-        // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
-        // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
         let still = std::mem::take(&mut self.keep_camera);
         let held = self.win_hold.is_some() || self.in_hand() || still;
         let Source::Live(l) = &mut self.source else {
@@ -434,7 +378,6 @@ impl Workbench {
             l.follow.track(t);
             return;
         }
-        // Follow acts on where the camera is going, not where a glide has got to.
         let cam = self.glide.map_or(self.camera, |g| Camera {
             pan: point(g.to.0.0, g.to.0.1),
             zoom: g.to.1,
@@ -443,7 +386,6 @@ impl Workbench {
         let stepped = l
             .follow
             .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap);
-        // Fitted on opening: resizes keep fitting until the camera moves for another reason.
         let fitted = stepped.is_some() && l.follow.fitted;
         let ((pan, zoom), moved) = (
             stepped.unwrap_or(((cam.pan.x, cam.pan.y), cam.zoom)),
@@ -462,20 +404,15 @@ impl Workbench {
         }
     }
 
-    /// Push scene state into the window entities (creating missing ones, dropping stale ones);
-    /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.change_workspace(cx);
         self.place_unsent(cx);
         self.settle_expanded(cx);
-        // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))
             .chain(self.scene.windows.iter().map(|w| w.id))
-            // The hidden tabs of an agents window: each keeps its scroll.
             .chain(self.side_tabs())
             .collect();
-        // A field whose chat went away (closed, another project) has nowhere to be drawn.
         if self
             .about_edit
             .as_ref()
@@ -483,10 +420,7 @@ impl Workbench {
         {
             self.about_edit = None;
         }
-        // The editor closes when its message is no longer drawn there (its chat went away, or the pill
-        // flipped to another attempt).
         let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
-        // While its workspace loads nothing is drawn yet.
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
             self.put_edit_away(cx);
@@ -508,8 +442,6 @@ impl Workbench {
         self.last.borrow_mut().retain(|a, _| match a {
             Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
         });
-        // The window with the text box, and the line it is of (a docked branch shown in place has
-        // its own).
         let mut box_at = None;
         let mut placeholder = None;
         for w in &self.scene.windows {
@@ -528,7 +460,6 @@ impl Workbench {
         if let Some(p) = placeholder {
             self.input.update(cx, |i, _| i.placeholder = p);
         }
-        // Before the chips are drawn: they move with the text.
         if let Source::Live(l) = &mut self.source {
             let texts = l.model.first_texts.drain(..);
             self.drafts
@@ -542,14 +473,11 @@ impl Workbench {
             self.move_draft(box_at.map(line), cx);
             self.new_chat_back(cx);
         }
-        // A popover stands on its line's box: with that gone nothing shows it, and it would still take
-        // the keys and the clicks.
         let open = self.controls.open.map(|(_, line)| line);
         if open.is_some_and(|line| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
         self.input_win = box_at.filter(|_| coming.is_none());
-        // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
                 (!l.model.status.is_empty())
@@ -571,8 +499,6 @@ impl Workbench {
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
         });
-        // The last chat has no x (UX page: `chats.length > 1`). A branch cut loose is no chat of
-        // its own there, but its x is the only way to put it away.
         let open = |own: fn(&crate::canvas::scene::Win) -> bool| {
             let of = |w: &&_| own(w) && w.id != crate::derive::EMPTY_WIN;
             self.scene.windows.iter().filter(of).count()
@@ -593,7 +519,6 @@ impl Workbench {
                 .map(|(_, i)| i);
             let has_box = self.input_win == Some(id);
             let input = has_box.then(|| self.input.clone());
-            // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
                     (l.model.index_of(*n))
@@ -652,7 +577,6 @@ impl Workbench {
                 let cues = [Some(next), view.cue.take()].into_iter().flatten();
                 view.cue = Some(cues.collect::<Vec<_>>().join(" \u{b7} "));
             }
-            // A box that is left keeps naming what was picked in it.
             let picked = match &v.win.body {
                 Body::Thread {
                     composer: Composer::Full { model, .. },
@@ -666,7 +590,6 @@ impl Workbench {
                 true => chats >= 2,
                 false => own_chats >= 2,
             };
-            // The line whose panel is open stays lit (UX page `.tsel`).
             let panel = self.tools.panel.as_ref().filter(|p| p.win == id);
             let lit_line = panel.and_then(|p| {
                 let (Source::Live(l), Body::Thread { items, .. }) = (&self.source, &v.win.body)
@@ -682,7 +605,6 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
-            // A box that is left keeps showing its words, as each window's own field does on the page.
             let draft = (self.drafts.get(&line).filter(|_| !has_box))
                 .map(|d| d.text.as_str())
                 .filter(|t| !t.is_empty());
@@ -693,7 +615,6 @@ impl Workbench {
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let pictures = self.pictures.clone();
-            // Another tab of its agents window was there: this one does not come in.
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
@@ -733,7 +654,6 @@ impl Workbench {
                                 let Some(n) = l.model.message(nid) else {
                                     return Default::default();
                                 };
-                                // One "edited" mark per reply, after its last words.
                                 let goes_on = (i + 1..items.len())
                                     .take_while(|&j| nodes[j] == nodes[i])
                                     .any(|j| matches!(items[j], Item::Assistant { .. }));
@@ -764,7 +684,6 @@ impl Workbench {
                     t.muted = muted;
                     changed = true;
                 }
-                // A /clear or a fold starts a hold: time its end now, from the state change.
                 t.arm_hold(cx);
                 if t.nodes != nodes {
                     t.nodes = nodes;
@@ -856,16 +775,13 @@ impl Workbench {
     }
 }
 
-/// What stands round a window while `/clear` plays in it.
 impl Workbench {
-    /// The crumb's chat title and how strongly it shows ([`ThreadWindow::clear_title`]).
-    /// Asks for frames itself: the window may be off screen, where it draws none.
+    /// Asks for frames itself: a window off screen draws none.
     pub(crate) fn crumb_title(
         &self,
         window: &mut Window,
         cx: &App,
     ) -> (Option<gpui::SharedString>, f32) {
-        // A branch's crumb names its chat, which its own clear does not touch.
         let win = (self.scene.windows.iter())
             .find(|w| Some(w.id) == self.scene.selected && w.pane != Some(WindowKind::Branch));
         let title = win.and_then(|w| self.windows.get(&w.id)?.read(cx).clear_title());
@@ -875,7 +791,6 @@ impl Workbench {
         title.unwrap_or((None, 1.))
     }
 
-    /// The sections whose title waits for the old thread to be gone.
     pub(crate) fn held_titles(&self, cx: &App) -> HashMap<NodeId, gpui::SharedString> {
         (self.scene.sections.iter())
             .filter_map(|s| {

@@ -1,10 +1,4 @@
-//! Typed text survives the app: what is typed or queued and not sent is collected here for
-//! `app::unsent`, which has it on disk, and what an earlier app left goes back where it was.
-//!
-//! Once a second at most, and at once when a message leaves the text box. A text comes back when
-//! its workspace is open and read. Nothing is sent by that: a queue goes on waiting only for a
-//! reply that still runs. One whose reply ended while no app was there is in its text box, as after
-//! a failed reply, for the user to look at and send.
+//! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left goes back.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -25,39 +19,26 @@ const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply
 const EDIT_IS_KEPT: &str =
     "the text you changed is kept: its editor opens again when the message is back";
 
-/// The longest the app's end waits for the daemon to take the last calls.
 const LAST_CALLS: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    /// None in fixtures and tests: nothing is kept.
     keeper: Option<Keeper>,
-    /// Something may have been typed since the last write.
     pub(crate) changed: bool,
     /// How many batches of other apps are part of what is here.
     taken: usize,
-    /// Not where it was yet: its workspace is not open.
     waiting: Vec<Unsent>,
-    /// Editors that open again once their message is drawn and no other one is open.
     edits: Vec<Unsent>,
-    /// Descriptions for the text box, once it is free.
     abouts: Vec<Unsent>,
-    /// What went back into a text box, while its message can still arrive.
     late: Vec<Late>,
-    /// Texts for the "Add a step" lines of cards that are not drawn (yet, or any more).
     steps: Vec<Unsent>,
-    /// The workspace and the card of each window with such a line.
     cards: HashMap<WinId, (Made, Made)>,
-    /// The btw panel of this window was open.
     btw: Option<WinId>,
-    /// The scene changed: one of these two may be possible now.
     look: bool,
     /// Where each text is whose chat may go away meanwhile (its workspace, its message).
     places: HashMap<NodeId, (Made, Made)>,
 }
 
-/// The text of a message that may have been sent: a daemon that stood still stores it when it goes
-/// on.
 struct Late {
     line: WinId,
     text: String,
@@ -67,19 +48,17 @@ struct Late {
 }
 
 impl Workbench {
-    /// Keep unsent text in folder `dir`, and bring back what is there.
     pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let (keeper, mut found) = Keeper::start(dir);
         self.kept.keeper = Some(keeper);
         let task = cx.spawn(async move |this, cx| {
             while let Some(all) = found.next().await {
                 if this.update(cx, |t, cx| t.unsent_found(all, cx)).is_err() {
-                    return; // window closed
+                    return;
                 }
             }
         });
         self._tasks.push(task);
-        // The window is closed, or the app is told to end.
         cx.on_release(|t, cx| t.keep_last(cx)).detach();
         cx.on_app_quit(|t, cx| {
             t.keep_last(cx);
@@ -88,14 +67,12 @@ impl Workbench {
         .detach();
     }
 
-    /// Write what changed since the last time. Called once a second.
     pub(crate) fn keep_unsent(&mut self, cx: &App) {
         if std::mem::take(&mut self.kept.changed) {
             self.keep_now(cx);
         }
     }
 
-    /// The same without waiting for the next second: a message left the text box or the queue.
     pub(crate) fn keep_now(&mut self, cx: &App) {
         if self.kept.keeper.is_none() {
             return;
@@ -107,7 +84,6 @@ impl Workbench {
     }
 
     fn keep_last(&mut self, cx: &App) {
-        // Notes are the daemon's: what waits for a quiet moment goes now.
         let notes = self.note_saves.take_all();
         if let Some(l) = self.live_mut() {
             let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
@@ -122,7 +98,6 @@ impl Workbench {
         }
     }
 
-    /// Everything the user wrote that no message of the daemon holds.
     pub(crate) fn unsent(&mut self, cx: &App) -> Vec<Unsent> {
         let was = std::mem::take(&mut self.kept.places);
         let mut places = HashMap::new();
@@ -132,7 +107,6 @@ impl Workbench {
         let m = &l.model;
         let mut all: Vec<Unsent> = vec![];
         let mut at = |node: NodeId, what: What, all: &mut Vec<Unsent>| {
-            // A chat deleted meanwhile keeps its text: undo brings it back.
             let Some(place) = m.made(node).or_else(|| was.get(&node).copied()) else {
                 return;
             };
@@ -164,7 +138,6 @@ impl Workbench {
             newest: m.newest_before(win as NodeId),
         };
 
-        // The text box. What it holds can be for another place than its chat.
         let mut typed = Message {
             text: self.input.read(cx).text().to_string(),
             files: m.attachments.clone(),
@@ -181,8 +154,6 @@ impl Workbench {
         {
             at(node, what(std::mem::take(&mut typed.text)), &mut all);
         }
-        // And those of the other lines. What was typed for a window that is on its way is in the box
-        // the user came from: after a restart nobody waits for that window.
         let open = self.workspace;
         let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
         boxes.extend(
@@ -214,7 +185,6 @@ impl Workbench {
                 false => at(win as NodeId, draft(win, message), &mut all),
             }
         }
-        // The other workspaces.
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
             new_chat(Some(project), left.new_chat.clone(), options, &mut all);
@@ -222,7 +192,6 @@ impl Workbench {
         for (project, message, options) in m.first_unsent() {
             new_chat(Some(project), message, options, &mut all);
         }
-        // What was picked, beside a text or alone.
         let open = self.controls.unsent().map(|pick| (self.workspace, pick));
         let away = (self.left.iter()).flat_map(|(&project, left)| {
             left.picks.unsent().map(move |pick| (Some(project), pick))
@@ -239,7 +208,6 @@ impl Workbench {
                 });
             }
         }
-        // The queues.
         for (win, held) in self.queue.all() {
             let known = m.made(held.node).or_else(|| was.get(&held.node).copied());
             let Some(reply) = known else { continue };
@@ -251,7 +219,6 @@ impl Workbench {
             };
             at(win as NodeId, what, &mut all);
         }
-        // The editors.
         let away = self.left.values().filter_map(|left| left.edit.as_ref());
         for edit in away.chain(&self.msg_edit) {
             if let Some(text) = edit.typed(cx) {
@@ -274,7 +241,6 @@ impl Workbench {
         for (root, text) in m.abouts_unsaved() {
             at(root, ABOUT(text.to_string()), &mut all);
         }
-        // The cards.
         let on_card = |project: Option<ProjectId>, what: What, all: &mut Vec<Unsent>| {
             let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
             if let Some(project) = project {
@@ -320,14 +286,12 @@ impl Workbench {
                 }),
             }
         }
-        // Side questions.
         if let Some((win, text)) = self.btw.typed(cx) {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
         }
         for (&win, text) in &self.btw.unsent {
             at(win as NodeId, ASKED(text.clone()), &mut all);
         }
-        // What went out without an answer, and what still waits to go out.
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
         }
@@ -354,7 +318,6 @@ impl Workbench {
                 _ => {}
             }
         }
-        // What has not been put back yet.
         let kept = &self.kept;
         all.extend(
             (kept
@@ -365,13 +328,11 @@ impl Workbench {
                 .chain(&kept.abouts))
             .cloned(),
         );
-        // The maps have no order: the same texts are the same file.
         all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
         self.kept.places = places;
         all
     }
 
-    /// What is picked for line `win`, in the open workspace or in one that was left.
     fn picked(&self, win: WinId) -> TurnOptions {
         let open = self.live_ref().and_then(|l| l.model.made(win as NodeId));
         let left = open.and_then(|(project, _)| {
@@ -381,10 +342,8 @@ impl Workbench {
         left.unwrap_or_else(|| self.controls.options(win))
     }
 
-    /// Another app left this.
     pub(crate) fn unsent_found(&mut self, all: Vec<Unsent>, cx: &mut Context<Self>) {
         self.kept.taken += 1;
-        // An app that ended while it took over another's texts left them twice.
         let here = self.unsent(cx);
         let new = all.into_iter().filter(|u| !here.contains(u));
         self.kept.waiting.extend(new);
@@ -392,7 +351,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// Put back what was written in the workspace that is open now, once it is read.
     pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
         self.kept.look = true;
         self.late_messages(cx);
@@ -407,7 +365,6 @@ impl Workbench {
             m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
         });
         let cards = m.views_read();
-        // Typed before any workspace was open: that is for the first.
         let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
             read && (u.project.is_none() || u.project == open) && (cards || !u.on_card())
         });
@@ -466,12 +423,11 @@ impl Workbench {
                 return;
             };
             self.controls.pick_again(EMPTY_WIN, options);
-            // `new_chat_back` has it in the box, also when there is a chat by now.
             let left = self.left.entry(project).or_default();
             return left.new_chat.push_front(message);
         };
         if !m.has(node) {
-            return; // the user deleted the chat, and the undo of that ended with the app
+            return;
         }
         let line = m.own_line(node.id).map_or(node.id, |l| l.head) as WinId;
         match what {
@@ -515,13 +471,12 @@ impl Workbench {
                 *unsent = Message::in_front(&text, unsent);
                 self.kept.btw = open.then_some(line).or(self.kept.btw);
             }
-            // Leaving the field saves it, and so did the end of the app.
             What::About { text } => {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
-            What::Note { .. } | What::Step { .. } | What::Again { .. } | What::Pick { .. } => {} // above
+            What::Note { .. } | What::Step { .. } | What::Again { .. } | What::Pick { .. } => {}
             What::Sent {
                 call,
                 request,
@@ -550,8 +505,6 @@ impl Workbench {
         }
     }
 
-    /// Messages that arrived after their text went back into its box: it leaves that again, if
-    /// nobody has changed it.
     fn late_messages(&mut self, cx: &mut Context<Self>) {
         if self.kept.late.is_empty() {
             return;
@@ -584,7 +537,6 @@ impl Workbench {
         }
     }
 
-    /// The queue of `line` waited for `reply`.
     fn place_held(
         &mut self,
         line: WinId,
@@ -607,7 +559,6 @@ impl Workbench {
             return self.queue.hold_again(line, held);
         }
         let message = held.whole();
-        // It was sent, and the app ended before it wrote that down.
         let same_files = |n: &Node| {
             let mut sent = n.content.attachments.iter();
             let held = message.files.iter().all(|f| {
@@ -615,7 +566,6 @@ impl Workbench {
                 (sent.next())
                     .is_some_and(|a| (a.kind, &*a.name, a.size) == (f.kind, name, size as u64))
             });
-            // Behind them are the daemon's own: linked Views and notes to the CLI.
             held && sent.all(|a| a.view_id.is_some() || a.kind == AttachmentKind::Note)
         };
         let sent = m.nodes.iter().any(|n| {
@@ -632,8 +582,6 @@ impl Workbench {
         }
     }
 
-    /// An editor or the btw panel that was open is again, once there is a place for it. The keys stay
-    /// where the user has them.
     pub(crate) fn unsent_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.kept.look) || !self.on_canvas() {
             return;
@@ -658,8 +606,6 @@ impl Workbench {
         }
     }
 
-    /// The description that was being typed in the text box is there again. It takes the keys, as `E`
-    /// does, so only while nothing else is going on.
     fn about_in_box_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(u) = self.kept.abouts.first() else {
             return;
@@ -689,8 +635,6 @@ impl Workbench {
         });
     }
 
-    /// Only the windows `ids` stay: what stands in the "Add a step" line of another waits for its
-    /// return (another workspace was opened, a tab was closed).
     pub(super) fn keep_steps(&mut self, ids: &HashSet<WinId>, cx: &App) {
         let gone = |id: &WinId| !ids.contains(id);
         for (&win, &(project, view)) in self.kept.cards.iter().filter(|(id, _)| gone(id)) {
@@ -729,7 +673,6 @@ impl Workbench {
             let What::Step { view, text } = &u.what else {
                 continue;
             };
-            // Not of the open workspace, or not read again yet.
             let there = self
                 .live_ref()
                 .is_some_and(|l| l.model.card(*view).is_some());
@@ -742,8 +685,6 @@ impl Workbench {
         }
     }
 
-    /// The message that is edited is not drawn any more: what was changed waits until it is, as after a
-    /// restart (`edit_again`).
     pub(super) fn put_edit_away(&mut self, cx: &App) {
         let Some(edit) = self.msg_edit.take() else {
             return;
@@ -752,7 +693,6 @@ impl Workbench {
         let Some(m) = self.live_ref().map(|l| &l.model) else {
             return;
         };
-        // One that was deleted is known from the last time everything was written down.
         let was = || self.kept.places.get(&edit.node()).copied();
         let Some((project, node)) = m.made(edit.node()).or_else(was) else {
             return;
@@ -783,7 +723,7 @@ impl Workbench {
             let there = l.is_some();
             let says = l.and_then(|l| l.editable(node.id, mode));
             if says.is_some_and(|says| says.trim() == text.trim()) {
-                continue; // it was saved
+                continue;
             }
             if there && self.editor_back(node.id, mode, text.clone(), window, cx) {
                 break;
