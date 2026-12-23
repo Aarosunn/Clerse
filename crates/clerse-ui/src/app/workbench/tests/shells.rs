@@ -336,3 +336,26 @@ fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut
         assert!(l.model.status.contains("by itself"));
     });
 }
+
+#[gpui::test]
+fn output_that_cannot_be_read_is_said_and_not_shown_as_none(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![shell(3, ShellStatus::Running)], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 3, cx));
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("reply-quiet").is_none());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let call = Call::ShellOutput {
+            shell_id: 3,
+            from: 0,
+        };
+        let why = "the output could not be read: Permission denied";
+        let e = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, why);
+        l.model.on_response(&call, Err(e));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("reply-quiet").is_some());
+    answer(&wb, cx, 0, "one\n");
+    assert!(cx.debug_bounds("reply-quiet").is_none());
+}

@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::control::permissions::PermUpdate;
-use crate::data::store::{DbResult, cancel_pending, now_ms};
+use crate::data::store::{Along, DbResult, cancel_pending, now_ms};
 use crate::drivers::event::{
     AgentLine, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, ToolEnd, ToolStart,
@@ -12,8 +12,8 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::reply;
 use crate::execution::start::root_of;
 use clerse_protocol::{
-    Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId, NodeStatus,
-    ProjectId, Role, RpcError, ToolCall, ToolKind, ToolPermission, ToolStop, preorder,
+    Agent, AgentId, AgentStatus, EndReason, Event, FIRST_ACCOUNT, Node, NodeContent, NodeId,
+    NodeStatus, ProjectId, RpcError, ToolCall, ToolKind, ToolPermission, ToolStop, preorder,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -119,24 +119,25 @@ struct Chat {
 impl Chat {
     fn open(app: &App, agent: &Agent, task: &str) -> DbResult<Self> {
         let parent = app.store.get_node(agent.parent_node_id)?;
-        let node = |parent_id, role, status, content| {
-            let content = NodeContent {
-                agent_id: Some(agent.id),
-                ..content
-            };
-            let account = parent.as_ref().map(|p| p.account_id);
-            (app.store).insert_node_as(account, agent.project_id, parent_id, role, status, content)
-        };
-        let text = NodeContent {
+        let account = parent.map_or(FIRST_ACCOUNT, |p| p.account_id);
+        let task = NodeContent {
+            agent_id: Some(agent.id),
             text: task.to_owned(),
             ..Default::default()
         };
-        let task = node(None, Role::User, NodeStatus::Done, text)?;
-        let model = NodeContent {
+        let reply = NodeContent {
+            agent_id: Some(agent.id),
             model: agent.model.clone(),
             ..Default::default()
         };
-        let reply = node(Some(task.id), Role::Assistant, NodeStatus::Streaming, model)?;
+        let (task, reply) = (app.store).insert_turn(
+            account,
+            agent.project_id,
+            None,
+            task,
+            reply,
+            Along::default(),
+        )?;
         for node in [&task, &reply] {
             app.emit(agent.project_id, Event::NodeCreated { node: node.clone() });
         }

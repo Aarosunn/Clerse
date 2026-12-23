@@ -151,6 +151,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
     }
+    app.store.to_disk().notify_one();
     spawned::settle(&app, &n);
     if !told {
         app.emit(project_id, failed);

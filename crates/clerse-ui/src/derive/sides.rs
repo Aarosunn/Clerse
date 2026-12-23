@@ -11,6 +11,7 @@ use crate::chat::pane::WindowKind;
 use crate::chat::side::{
     self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
 };
+use crate::state::sentence;
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
@@ -481,10 +482,13 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
 }
 
 fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
-    let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
-    let items = lines
+    let out = model.shell_output(s.id);
+    let lines = (out.into_iter()).flat_map(|o| o.lines());
+    let mut items = lines
         .map(|(n, line)| Item::Output { n, line })
         .collect::<Vec<_>>();
+    let unread = out.and_then(|o| o.unread());
+    items.extend(unread.map(|why| Item::Quiet(sentence(&shown(why)))));
     let mut state = shell_word(s);
     if let Some(first) = state.get_mut(..1) {
         first.make_ascii_uppercase();
