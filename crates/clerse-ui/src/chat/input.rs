@@ -174,8 +174,8 @@ impl TextInput {
     }
     /// Where the field is in the window now.
     pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
-        let moved = self.view.map(|view| window.cached_view_offset(view));
-        self.bounds + moved.unwrap_or_default()
+        let place = self.view.map(|view| window.cached_view_place(view));
+        place.unwrap_or_default().bounds(self.bounds)
     }
     /// Replace the whole text (per-window drafts), cursor at the end.
     pub fn set_text(&mut self, text: String) {
