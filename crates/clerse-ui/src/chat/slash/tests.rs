@@ -484,3 +484,25 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
     assert_ne!(m.version(), v_before_noop);
     assert!(shown_names(&m).contains(&"verify"));
 }
+
+/// The chat's commands come a moment after `/` was typed, and stand above Clerse's own.
+#[test]
+fn the_lit_command_stays_lit_when_others_arrive() {
+    let few = slash_rows(&[]);
+    let all = slash_rows(&[cmd("deep-research"), cmd("simplify")]);
+    let lit = |m: &SlashMenu| m.shown[m.cursor].label.clone();
+    for cached in [true, false] {
+        let mut m = SlashMenu::default();
+        m.update_cached("/", 1, &few, 1);
+        while !lit(&m).contains("model") {
+            m.key("down", "/", &few);
+        }
+        let (was, at) = (lit(&m), m.cursor);
+        match cached {
+            true => assert!(m.refresh_cached(&all, 2)),
+            false => m.refresh(&all),
+        }
+        assert_eq!(lit(&m), was);
+        assert_eq!(m.cursor, at + 2);
+    }
+}

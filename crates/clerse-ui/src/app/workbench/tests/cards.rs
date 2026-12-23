@@ -42,8 +42,7 @@ fn state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Mode, u32, Stri
     })
 }
 
-/// Q6: no window draws the message such a request stands at, so there is no card. The canvas keys went
-/// dead over it until it timed out.
+/// No window draws the message such a request stands at, so there is no card: the canvas has its keys.
 #[gpui::test]
 fn a_request_without_a_card_leaves_the_canvas_its_keys(cx: &mut TestAppContext) {
     for clear in [true, false] {
@@ -130,7 +129,7 @@ fn a_request_without_a_card_is_answered_in_the_hub(cx: &mut TestAppContext) {
     assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
 }
 
-/// Q10: half of a card is not what it asks. All of it has to stand on the screen before a key answers.
+/// Half of a card is not what it asks. All of it has to stand on the screen before a key answers.
 #[gpui::test]
 fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -190,7 +189,7 @@ fn a_card_larger_than_the_screen_still_takes_keys(cx: &mut TestAppContext) {
     }
 }
 
-/// Q8: all that stands on a card which can only be denied does something.
+/// All that stands on a card which can only be denied does something.
 #[gpui::test]
 fn every_button_of_a_card_that_can_only_be_denied_works(cx: &mut TestAppContext) {
     for key in ["n", "d", "r"] {

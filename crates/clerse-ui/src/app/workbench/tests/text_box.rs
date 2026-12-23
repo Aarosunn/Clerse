@@ -305,8 +305,7 @@ fn a_request_meanwhile_gets_none_of_the_keys(cx: &mut TestAppContext) {
     assert!(responses(&sent(&wb, cx)).is_empty());
 }
 
-/// Q9: the field of a card that was clicked meanwhile keeps the keys: the window that comes then took them
-/// in the middle of a word.
+/// The field of a card that was clicked meanwhile keeps the keys when the window comes.
 #[gpui::test]
 fn a_cards_field_keeps_the_keys_when_the_branch_comes(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
