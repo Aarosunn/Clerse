@@ -597,7 +597,7 @@ impl Workbench {
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
-            WinEvent::Mode(id) => self.step_mode(id, window, cx),
+            WinEvent::Mode(id, by) => self.step_mode(id, &by, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
