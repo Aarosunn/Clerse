@@ -15,6 +15,17 @@ pub struct Modes {
     pub asks: bool,
     /// The chat's Bypass is for another CLI: the next turn runs in Auto.
     pub not_its_bypass: bool,
+    /// A reply runs in the chat.
+    pub runs: Option<Runs>,
+}
+
+/// What a reply that runs was started with. No pick changes that: all are for the next message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Runs {
+    pub mode: PermissionMode,
+    pub driver: Driver,
+    /// [`Modes::asks`] of its account.
+    pub asks: bool,
 }
 
 impl Modes {
@@ -25,6 +36,7 @@ impl Modes {
             bypass: true,
             asks: false,
             not_its_bypass: false,
+            runs: None,
         }
     }
 
@@ -36,7 +48,26 @@ impl Modes {
             bypass: a.capabilities.modes.contains(&PermissionMode::Bypass),
             asks: a.auto_asks,
             not_its_bypass: false,
+            runs: None,
         })
+    }
+
+    /// The word for the next message in a chat that is in `mode`.
+    fn next_word(&self, mode: PermissionMode) -> &'static str {
+        let mode = match self.not_its_bypass {
+            true => PermissionMode::Auto,
+            false => mode,
+        };
+        words(mode, self.driver, self.asks).0
+    }
+
+    /// What the box says of the next message in a chat that is in `mode`, when a reply runs in
+    /// another one: the pill says that one's.
+    pub fn next_differs(&self, mode: PermissionMode) -> Option<String> {
+        let runs = self.runs?;
+        let next = self.next_word(mode);
+        (words(runs.mode, runs.driver, runs.asks).0 != next)
+            .then(|| format!("Next message: {next}"))
     }
 }
 
@@ -49,17 +80,44 @@ pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
     }
 }
 
-/// The pill for `mode`: lowercase word, the quiet tone for auto, the brick look for bypass
-/// (approvals off), and the artifact's tooltip style. `of`: the chat's account, as auto is another
-/// thing with each CLI (ADR 0029). Without Bypass it says why a click does nothing.
+/// The pill of a chat that is in `mode`: lowercase word, the quiet tone for auto, the brick look for
+/// bypass (approvals off), and the artifact's tooltip style. `of`: the chat's account, as auto is
+/// another thing with each CLI (ADR 0029). While a reply runs it is that one's mode; the next
+/// message's stands in the tooltip and in the box. Without Bypass it says why a click does nothing.
 pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
-    let mode = if of.not_its_bypass {
-        PermissionMode::Auto
-    } else {
-        mode
+    let mode_next = match of.not_its_bypass {
+        true => PermissionMode::Auto,
+        false => mode,
     };
-    let (label, tone, what) = match (mode, of.driver) {
-        (PermissionMode::Auto, _) if of.asks => (
+    let (label, tone, what) = match of.runs {
+        Some(r) => words(r.mode, r.driver, r.asks),
+        None => words(mode_next, of.driver, of.asks),
+    };
+    let click = match of.driver {
+        _ if next(mode_next, of.bypass).is_some() => "click to change",
+        Driver::Antigravity => "no bypass: its CLI has that only for all chats at once",
+        _ => "this account has no other mode",
+    };
+    let click = match of.next_differs(mode) {
+        Some(next) => format!("{next}, {click}"),
+        None => click.into(),
+    };
+    ModePill {
+        label: label.into(),
+        tone,
+        tip: format!("{label}: {what} \u{b7} {click}").into(),
+    }
+}
+
+/// The word, the tone and the meaning of `mode` with an account of `driver`; `asks`:
+/// [`Modes::asks`].
+fn words(
+    mode: PermissionMode,
+    driver: Driver,
+    asks: bool,
+) -> (&'static str, PillTone, &'static str) {
+    match (mode, driver) {
+        (PermissionMode::Auto, _) if asks => (
             "ask",
             PillTone::Quiet,
             "this login has no auto mode, so more asks",
@@ -85,16 +143,6 @@ pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
             PillTone::ApprovalsOff,
             "no permission prompts at all",
         ),
-    };
-    let click = match of.driver {
-        _ if next(mode, of.bypass).is_some() => "click to change",
-        Driver::Antigravity => "no bypass: its CLI has that only for all chats at once",
-        _ => "this account has no other mode",
-    };
-    ModePill {
-        label: label.into(),
-        tone,
-        tip: format!("{label}: {what} \u{b7} {click}").into(),
     }
 }
 

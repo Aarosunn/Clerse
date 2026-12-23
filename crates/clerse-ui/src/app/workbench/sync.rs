@@ -639,7 +639,7 @@ impl Workbench {
             } else {
                 None
             };
-            let composer_ui = match &v.win.body {
+            let mut composer_ui = match &v.win.body {
                 Body::Thread {
                     composer: Composer::Full { model, .. },
                     ..
@@ -658,6 +658,15 @@ impl Workbench {
                 }
                 _ => None,
             };
+            let mode = v.win.mode.map(|(mode, _)| mode);
+            let modes = mode.and_then(|mode| self.pill_modes(id, mode));
+            if let (Some(view), Some((mode, of))) = (&mut composer_ui, mode.zip(modes))
+                && !self.controls.says_bypass_off(line)
+                && let Some(next) = of.next_differs(mode)
+            {
+                let cues = [Some(next), view.cue.take()].into_iter().flatten();
+                view.cue = Some(cues.collect::<Vec<_>>().join(" \u{b7} "));
+            }
             // A box that is left keeps naming what was picked in it.
             let picked = match &v.win.body {
                 Body::Thread {
@@ -757,13 +766,6 @@ impl Workbench {
                     ),
                     _ => None,
                 };
-            let mut modes = v.win.mode.and_then(|_| self.modes(id));
-            if let (Some((mode, _)), Some(of)) = (v.win.mode, &mut modes)
-                && let Some(l) = self.live_ref()
-                && let Some(dw) = l.daemon_window.get(&id)
-            {
-                of.not_its_bypass = l.model.mode_on(dw.head, of.driver) != mode;
-            }
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);

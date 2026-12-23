@@ -6,7 +6,7 @@ use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, Permission
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
-use super::mode::Modes;
+use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
@@ -495,6 +495,23 @@ impl Workbench {
     pub(crate) fn modes(&self, win: WinId) -> Option<Modes> {
         let l = self.live_ref()?;
         Some(Modes::of(&l.model.accounts, self.runs_on(l.line_in(win))))
+    }
+
+    /// [`Self::modes`] with what the pill of `win`, a chat in `mode`, shows besides.
+    pub(crate) fn pill_modes(&self, win: WinId, mode: PermissionMode) -> Option<Modes> {
+        let (l, mut of) = (self.live_ref()?, self.modes(win)?);
+        if let Some(dw) = l.daemon_window.get(&win) {
+            of.not_its_bypass = l.model.mode_on(dw.head, of.driver) != mode;
+            of.runs = l.model.runs_in(dw.tip).map(|(mode, account)| {
+                let its = Modes::of(&l.model.accounts, account);
+                Runs {
+                    mode,
+                    driver: its.driver,
+                    asks: its.asks,
+                }
+            });
+        }
+        Some(of)
     }
 
     fn has_bypass(&self, win: WinId) -> bool {

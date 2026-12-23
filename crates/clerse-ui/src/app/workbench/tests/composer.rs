@@ -488,6 +488,78 @@ fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
     assert!(cue_of(&wb, cx).contains("Bypass off: this account has none"));
 }
 
+/// The pill's word in window 1, and what the box says of its next message.
+fn pill_and_cue(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, String) {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let w = t.windows[&1].read(cx);
+        let pill = crate::chat::mode::pill(w.win.mode.unwrap().0, w.modes.unwrap());
+        let cue = w.composer_ui.as_ref().and_then(|c| c.cue.clone());
+        (pill.label.to_string(), cue.unwrap_or_default())
+    })
+}
+
+/// What was approved without a question when the reply began is not taken back by a pick: the pill
+/// says what runs until it ends, the box what comes after.
+#[gpui::test]
+fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
+    use clerse_protocol::{Driver, NodeStatus, PermissionMode as P};
+    let (wb, cx) = open_live(cx);
+    let reply = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, status, ran: P| {
+        let nodes = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            [1, 2].map(|id| l.model.message(id).unwrap().clone())
+        });
+        let [mut asked, mut reply] = nodes;
+        asked.content.permission_mode = Some(ran);
+        reply.status = status;
+        for node in [asked, reply] {
+            incoming(
+                wb,
+                cx,
+                Incoming::msg(ServerMsg::event(Event::NodeUpdated { node })),
+            );
+        }
+    };
+    let is = |pill: &str, cue: &str| (pill.to_string(), cue.to_string());
+    let bypass_runs = is("bypass", "Next message: auto");
+    in_mode(&wb, cx, P::Bypass);
+    reply(&wb, cx, NodeStatus::Streaming, P::Bypass);
+    assert_eq!(pill_and_cue(&wb, cx), is("bypass", ""));
+
+    // A click is for the next message, and another takes it back.
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(sent(&wb, cx), to_auto(2));
+    in_mode(&wb, cx, P::Auto);
+    assert_eq!(pill_and_cue(&wb, cx), bypass_runs);
+    click_on(cx, "win-mode-frame-1");
+    let set = serde_json::to_value(sent(&wb, cx)).unwrap();
+    assert_eq!(set[0]["params"]["mode"], "bypass");
+    in_mode(&wb, cx, P::Bypass);
+    assert_eq!(pill_and_cue(&wb, cx), is("bypass", ""));
+
+    // Another CLI's account: the box has its own words for that.
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), to_auto(2));
+    in_mode(&wb, cx, P::Auto);
+    let (pill, cue) = pill_and_cue(&wb, cx);
+    assert_eq!(pill, "bypass");
+    assert!(cue.starts_with("Bypass off here") && !cue.contains("Next message: auto"));
+    reply(&wb, cx, NodeStatus::Done, P::Bypass);
+    assert_eq!(pill_and_cue(&wb, cx).0, "auto", "nothing runs any more");
+
+    // The other way round: a Bypass that was picked does not run yet.
+    reply(&wb, cx, NodeStatus::Streaming, P::Auto);
+    draw(cx);
+    click_on(cx, "win-mode-frame-1");
+    let set = serde_json::to_value(sent(&wb, cx)).unwrap();
+    assert_eq!(set[0]["params"]["mode"], "bypass");
+    told_mode(&wb, cx, 1, Some(Driver::Codex));
+    let (pill, cue) = pill_and_cue(&wb, cx);
+    assert_eq!(pill, "auto");
+    assert!(cue.starts_with("Next message: bypass"), "{cue}");
+}
+
 /// Two chats in Bypass: a pick in one is for that one.
 #[gpui::test]
 fn bypass_ends_only_in_the_window_whose_account_was_picked(cx: &mut TestAppContext) {
