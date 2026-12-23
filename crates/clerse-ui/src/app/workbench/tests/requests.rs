@@ -712,6 +712,95 @@ fn several_answers_are_ticked_and_sent_with_done(cx: &mut TestAppContext) {
     );
 }
 
+/// The keys a card names, pressed in the window. While the caret is in the text box they are text, and
+/// the card says so; after Esc a number and Space tick, and Enter sends.
+#[gpui::test]
+fn the_keys_of_a_card_work_once_the_text_box_is_left(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    let mut ask = permission("q1", 1);
+    ask.tool_name = "AskUserQuestion".into();
+    ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+    ask.input = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}]}]});
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    land_rows(&wb, cx);
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        draw(cx);
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+    };
+    // The text box, what the card's window knows of the caret, the ticks.
+    let state = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let model = &t.live_ref().unwrap().model;
+            let ticks: Vec<_> = model.ticked.options.iter().copied().collect();
+            let in_box = t.windows[&1].read(cx).in_box;
+            (t.input.read(cx).text().to_string(), in_box, ticks)
+        })
+    };
+    sent(&wb, cx);
+    press(cx, "1 space 2");
+    assert_eq!(state(cx), ("1 2".into(), true, vec![]));
+    press(cx, "escape");
+    assert_eq!(state(cx), ("1 2".into(), false, vec![]));
+    press(cx, "enter");
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.ticked.none));
+    press(cx, "1");
+    assert_eq!(state(cx).2, [0], "a number ticks");
+    press(cx, "j");
+    press(cx, "space");
+    assert_eq!(state(cx), ("1 2".into(), false, vec![0, 1]));
+    assert!(!wb.read_with(cx, |t, _| t.space_held), "no pan");
+    press(cx, "k");
+    press(cx, "space");
+    assert_eq!(responses(&sent(&wb, cx)), vec![], "nothing before Enter");
+    press(cx, "enter");
+    let calls = sent(&wb, cx);
+    let answers = calls.iter().find_map(|c| match c {
+        Call::PermissionRespond { updated_input, .. } => {
+            Some(updated_input.clone()?["answers"].clone())
+        }
+        _ => None,
+    });
+    assert_eq!(answers, Some(json!({"Which?": ["B"]})));
+    // Space pans again.
+    cx.simulate_keystrokes("space");
+    assert!(wb.read_with(cx, |t, _| t.space_held));
+}
+
+/// A permission card is not answered by what is typed, and says that its keys wait.
+#[gpui::test]
+fn typing_answers_no_permission_card_and_the_card_says_so(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    incoming(&wb, cx, request("r1", 1));
+    land_rows(&wb, cx);
+    let in_box =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).in_box);
+    sent(&wb, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    draw(cx);
+    cx.simulate_keystrokes("y a n d");
+    draw(cx);
+    assert!(in_box(cx));
+    assert_eq!(responses(&sent(&wb, cx)), vec![]);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!in_box(cx));
+    let says = clerse_theme::components::perm_timeout_label;
+    assert_eq!(says(9, true), "Esc for keys \u{b7} times out in 9s");
+    assert_eq!(says(9, false), "times out in 9s");
+}
+
 /// A card that goes away while its field is typed in: the words are in the chat's box, in front of
 /// what is there, and what is typed on goes on in them. Nothing is sent, no other card answered.
 #[gpui::test]

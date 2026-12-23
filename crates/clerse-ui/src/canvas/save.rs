@@ -17,12 +17,18 @@ impl Workbench {
     /// Opening a workspace: once its layout has loaded, glide to the camera it saved (`c`: the
     /// canvas area), raised to a readable zoom (`placement::camera_restored`), unless the selected
     /// chat's section would not fit the window at that zoom: then, and when nothing was saved,
-    /// to the section fitted (`camera::opened_camera`, the page's `camFit`).
+    /// to the section fitted (`camera::opened_camera`, the page's `camFit`). Opened at a chat (a
+    /// request of the Hub's, one its search found), the camera moves on until that shows.
     pub(crate) fn restore_camera(&mut self, c: Rect) {
         let section = self.selected_section();
+        let sel = self.scene.selected;
+        let chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
+        let chat = chat.map(|w| w.rect);
+        let minimap = self.scene.minimap;
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let chat = chat.filter(|_| l.model.opened_at_chat);
         let saved = l.model.layout.as_ref().map(|s| {
             s.camera
                 .as_ref()
@@ -31,7 +37,11 @@ impl Workbench {
         let Some(saved) = l.follow.restore(saved) else {
             return;
         };
-        if let Some((pan, zoom)) = camera::opened_camera(saved, section, c) {
+        if let Some((mut pan, zoom)) = camera::opened_camera(saved, section, c) {
+            if let Some(r) = chat {
+                let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
+                pan = (pan.0 + dx, pan.1 + dy);
+            }
             self.camera_auto = false;
             self.glide_eased(
                 pan,

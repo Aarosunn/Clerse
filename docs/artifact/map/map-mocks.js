@@ -546,7 +546,7 @@
   const AGENTS = {
     claude: { name: "Claude", models: ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], first: 1, efforts: ["Low", "Medium", "High", "Extra high", "Max"] },
     codex: { name: "Codex", models: ["GPT-5.6 Sol", "GPT-5.6 Terra"], first: 0, efforts: ["Low", "Medium", "High", "Extra high"] },
-    gemini: { name: "Gemini", models: ["Gemini 4 Hydrogen"], first: 0, efforts: ["Low", "High"] },
+    gemini: { name: "Antigravity", models: ["Gemini 4 Hydrogen"], first: 0, efforts: ["Low", "High"] },
   };
   const CHECK = '<svg class="chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>';
   const MORE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>';
@@ -1085,7 +1085,7 @@
     } },
     "ag-codex": { title: "Start a chat with Codex", async play(x) {
       const { C: A } = await x.chat({ w: 490, h: 680 }), S = agents(x.win, A), CHS = x.win.__chats;
-      /* a Gemini chat is there already, and at work */
+      /* an Antigravity chat is there already, and at work */
       const G = S.beside(x.D.newChat(), A); G.choose("gemini");
       G.turn = async () => {
         await G.sayLine("It names the setting, but not its limits. I'll check what the built docs say.");

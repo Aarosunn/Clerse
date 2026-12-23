@@ -151,6 +151,8 @@ pub struct Workbench {
     pub(crate) msg_edit: Option<attempts::MsgEdit>,
     /// Inline deny-reason box open in a Bash permission card (M36).
     pub(crate) perm_reply: Option<PermReply>,
+    /// The text box has the caret: a key there is text, never an answer to a card.
+    pub(crate) in_box: bool,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     /// The window whose full composer holds `input` (the last sync's), if any.
@@ -506,10 +508,11 @@ impl Workbench {
         })
         .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
-            if let Some(l) = t.live_mut() {
+            // A card may have taken the keys since: this Enter is no answer to it.
+            if let Some(l) = (t.live_mut()).filter(|l| l.model.mode == Mode::AddProject) {
                 l.model.path_input.set(&e.0);
+                t.model_key("enter", false, w, cx);
             }
-            t.model_key("enter", false, w, cx);
         })
         .detach();
         let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
@@ -550,6 +553,7 @@ impl Workbench {
             about_edit: None,
             msg_edit: None,
             perm_reply: None,
+            in_box: false,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -742,6 +746,10 @@ impl Render for Workbench {
         .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
+        let in_box = self.input.read(cx).focus.is_focused(window);
+        if std::mem::replace(&mut self.in_box, in_box) != in_box {
+            self.sync(cx);
+        }
         self.shown_edit_back(window, cx);
         self.names_back(window, cx);
         self.unsent_back(window, cx);
@@ -851,6 +859,10 @@ impl Render for Workbench {
                     && !e.keystroke.modifiers.platform
                     && t.on_canvas()
                     && !t.typing_or_modal(w, cx)
+                    // Space ticks a row of the card that has the keys.
+                    && !(t.live_ref()).is_some_and(|l| {
+                        l.model.mode == Mode::Modal && l.model.takes_several()
+                    })
                 {
                     t.space_held = true;
                     cx.stop_propagation();

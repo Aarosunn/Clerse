@@ -1,12 +1,13 @@
 //! The order of things between us and one `claude`: what may be written when. Pure: the time is given,
 //! the lines to write are left in [`Talk::lines`].
 //!
-//! A turn the CLI starts by itself is interrupted at once and ends within 0.1 s (recorded 2026-12-22,
-//! CLI 2.1.355); all that runs in the background goes on. A message that comes while such a turn
-//! runs, or is due, waits for its end.
+//! A turn the CLI starts by itself for a shell is interrupted at once and ends within 0.1 s (recorded
+//! 2026-12-22, CLI 2.1.355); all that runs in the background goes on. A message that comes while such a
+//! turn runs, or is due, waits for its end.
 //!
-//! While an agent works in the background such a turn is not interrupted but told
-//! ([`DriverEvent::Woken`]); a message waits for its end just the same, and a Stop then ends it.
+//! One with an agent's report, and any while an agent works in the background, is not interrupted but
+//! told ([`DriverEvent::Woken`]); a message waits for its end just the same, and a Stop then ends it, and
+//! the reports that were still to come.
 
 use super::lines::{self, Line};
 use super::parser::parse_line;
@@ -146,7 +147,8 @@ impl Talk {
 
     /// When [`Self::wake`] has something to do.
     pub(super) fn wake_at(&self) -> Option<Instant> {
-        let waits = self.waiting.is_some() && !self.translator.own_turn();
+        let waits = self.waiting.is_some() && !self.translator.own_turn()
+            || self.translator.waits_for_report();
         (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
     }
 
@@ -158,6 +160,10 @@ impl Talk {
             return false;
         }
         self.send_waiting(now);
+        if self.translator.waits_for_report() && now >= self.last_end + DUE_LIMIT {
+            self.translator.report_is_late();
+            self.events.push_back(DriverEvent::OwnTurn { cost: None });
+        }
         true
     }
 
@@ -166,22 +172,26 @@ impl Talk {
         self.waiting.take().map(|_| unsent(End::SessionGone))
     }
 
+    /// An agent works in the background, or its report is still to come.
     pub(super) fn agents_open(&self) -> bool {
-        self.translator.agents_open()
+        self.translator.agents_open() || self.translator.report_comes()
     }
 
     pub(super) fn interrupt(&mut self) -> Stop {
         if self.waiting.take().is_some() {
             // The CLI never heard of it.
-            if self.translator.told_own_turn() {
+            if self.translator.told_own_turn() || self.translator.own_turn_begun() {
                 self.interrupt_line();
+                self.translator.stopped(true);
                 self.given_up = true;
             } else {
+                self.translator.stopped(false);
                 self.translator.hold(false);
                 self.events.push_back(unsent(End::Interrupted));
             }
         } else if self.translator.can_interrupt() {
             self.interrupt_line();
+            self.translator.stopped(true);
             self.stopped = Some(false);
         } else {
             return Stop::MustKill;
@@ -217,6 +227,7 @@ fn unsent(end: End) -> DriverEvent {
         cost_turn: None,
         cost_session: None,
         context_follows: false,
+        unsent: true,
     })
 }
 

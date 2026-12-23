@@ -50,10 +50,11 @@ fn stop_pending(cancel: &Notify) -> bool {
     stop.poll(&mut cx).is_ready()
 }
 
-/// The reply `n` has said or done something: the CLI has the message before it.
+/// The reply `n` has said or done something, in a session: the CLI has the message before it.
 pub(in crate::execution) fn has_begun(n: &Node) -> bool {
     let c = &n.content;
-    !(c.text.is_empty() && c.thinking.is_empty() && c.tools.is_empty())
+    n.claude_session_id.is_some()
+        && !(c.text.is_empty() && c.thinking.is_empty() && c.tools.is_empty())
 }
 
 /// A turn the CLI started by itself after the reply `node` was ended: its cost, if any, is that
@@ -499,7 +500,8 @@ impl Turn {
             && (self.node.status == NodeStatus::Done
                 || (stopped && has_begun(&self.node))
                 || (stopped && self.running.busy().is())
-                || (self.agents.any_works() && !self.resume_miss))
+                || ((self.agents.any_works() || woken.is_some() || session.agents_open())
+                    && !self.resume_miss))
         {
             // No turn goes on in a session from before a `/clear` (one may have landed during the
             // brief context-answer settling window after `result` freed the slot).
@@ -517,10 +519,10 @@ impl Turn {
                 self.app.live.expire(id);
             }
         } else {
-            // An error with no agent in the background, a resume miss, or an agent, which gets no
-            // second message: nobody goes on in this session. A process of its own dies with all that
-            // goes on in it. One that chats share lives on, so what was left running in it is ended by
-            // itself.
+            // An error with no agent in the background or about to report, a resume miss, or an agent,
+            // which gets no second message: nobody goes on in this session. A process of its own dies
+            // with all that goes on in it. One that chats share lives on, so what was left running in it
+            // is ended by itself.
             for line in session.end_left().await {
                 let tools = self.node.content.tools.iter().chain(self.agents.tools());
                 self.running.on_line(line, self.node.id, tools, false);
@@ -569,6 +571,7 @@ impl Turn {
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
                     self.yes_not_said(ask, told_no, &why);
                 }
+                Ok(DriverEvent::TurnEnd(end)) if end.unsent => self.not_heard(),
                 Ok(_) => {}
                 Err(gone) => return gone,
             }

@@ -669,6 +669,7 @@ fn turn_end() -> DriverEvent {
         cost_turn: None,
         cost_session: None,
         context_follows: false,
+        unsent: false,
     })
 }
 

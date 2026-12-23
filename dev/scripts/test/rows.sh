@@ -429,7 +429,8 @@ s_M65() { # terminal-only command: said not supported, never sent
   [ -z "$real" ] || wait_text "$ui_wait" "supported in" 460x50+720+765 || { fail "no \"not supported\" note after /vim on screen"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
-  keys -k Escape -s 200 -M ctrl a -m ctrl -k BackSpace -s 200 # leave the composer empty
+  # Leave the box empty: the app keeps unsent text over its own restart (ADR 0036). Before the Escape, which leaves the box.
+  keys -M ctrl a -m ctrl -k BackSpace -s 200 -k Escape -s 200
 }
 s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
   local c=$(chat) m

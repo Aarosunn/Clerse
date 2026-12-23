@@ -69,6 +69,11 @@ by `dev/scripts/tools/perf-gate.sh`):
   when it is on no list any more (`ElementStateBox::held`). Else the next frame, which only places
   the layer, drops them: a press, a scroll position or the focus was lost.
   A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
+- `src/bounds_tree.rs`: a flat tree over the boxes in the order they are painted. 0.2.2 puts each box beside the one it
+  enlarges least, which makes a chain of lines painted from top to bottom: 1,000 lines of code went through 4.1 million
+  nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
+  random places cost about five times what they did; nothing we paint is like that.
+- `src/text_system/line_layout.rs`: which lines belong to a kept part is looked up in a set, not in a list.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
@@ -86,7 +91,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
-  its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
+  its indent too, not before each ASCII sign (`Context<Self>` | `) {`) nor a no-break space, and
+  one space hangs over.
   Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all

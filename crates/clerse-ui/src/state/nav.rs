@@ -181,6 +181,19 @@ impl Model {
         }
     }
 
+    /// A click took the keys from the text box: what Esc typed there does, and nothing where none
+    /// was typed in. A card that waits gets the keys, not an answer.
+    pub fn leave_box(&mut self) {
+        match self.mode {
+            Mode::Insert | Mode::AddProject => self.set_mode(Mode::Normal),
+            Mode::Modal if self.prev_mode != Mode::Normal => {
+                self.prev_mode = Mode::Normal;
+                self.disarm();
+            }
+            Mode::Modal | Mode::Normal => {}
+        }
+    }
+
     /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     pub(super) fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
