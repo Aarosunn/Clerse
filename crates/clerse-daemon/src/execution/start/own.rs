@@ -32,9 +32,10 @@ pub(in crate::execution) enum NoPlace {
     /// Its window runs a turn, which may be about to take this very session.
     Busy,
     /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is, or the user
-    /// has said "no" to the folder's settings, which the process has. Or the daemon stops.
+    /// has said "no" to the folder's settings, which the process has. Also when it cannot be read whether
+    /// the user has taken such a right back. Or the daemon stops.
     Never,
-    /// The database could not be read.
+    /// The database could not be read, and the turn has no right that the user can have taken back.
     Failed(RpcError),
 }
 
@@ -57,19 +58,30 @@ pub(in crate::execution) fn own_place(
     };
     let store = &app.store;
     let _clear_order = app.clear_changes();
-    not_hidden(app, whose.tip).map_err(never)?;
-    let window = store.window_path(whose.tip).map_err(internal);
-    let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
-    let now = mode::for_cli(store, window.head, whose.setup.cli.driver).map_err(never)?;
-    if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
-        return Err(NoPlace::Never);
-    }
     let setup = &whose.setup;
-    if setup.cli.driver == Driver::Claude
-        && setup.own_settings
-        && folder::is_no(app, whose.project_id)
-    {
-        return Err(NoPlace::Never);
+    if setup.cli.driver == Driver::Claude && setup.own_settings {
+        let no = folder::is_no(app, whose.project_id);
+        if no.inspect_err(|e| not_known(e)).unwrap_or(true) {
+            return Err(NoPlace::Never);
+        }
+    }
+    let bypass = whose.mode() == PermissionMode::Bypass;
+    // The CLI goes on while nobody reads what it says: a right that cannot be looked up is none.
+    let unread = |e: RpcError| match bypass {
+        true => {
+            not_known(&e);
+            NoPlace::Never
+        }
+        false => never(e),
+    };
+    not_hidden(app, whose.tip).map_err(unread)?;
+    let window = store.window_path(whose.tip).map_err(internal);
+    let window = window.map_err(unread)?.ok_or(NoPlace::Never)?;
+    if bypass {
+        let now = mode::for_cli(store, window.head, setup.cli.driver).map_err(unread)?;
+        if now != PermissionMode::Bypass {
+            return Err(NoPlace::Never);
+        }
     }
     let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;
     let epoch = tip.ok_or(NoPlace::Never)?.content.session_epoch;
@@ -88,6 +100,11 @@ pub(in crate::execution) fn own_place(
         false => NoPlace::Never,
     })?;
     Ok(OwnPlace { slot, head, epoch })
+}
+
+fn not_known(e: &RpcError) {
+    let why = &e.message;
+    eprintln!("clerse-daemon: a turn of the CLI's own is ended, its rights cannot be read: {why}");
 }
 
 /// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says

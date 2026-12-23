@@ -336,8 +336,9 @@ pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool 
 }
 
 /// The user has said "no" for Claude. A process from before that may still have the folder's settings.
-pub(crate) fn is_no(app: &App, id: ProjectId) -> bool {
-    matches!(stored(app, id, Driver::Claude), Ok(Some(answer)) if answer.claude == FolderChoice::No)
+pub(crate) fn is_no(app: &App, id: ProjectId) -> Result<bool, RpcError> {
+    let answer = stored(app, id, Driver::Claude)?;
+    Ok(answer.is_some_and(|a| a.claude == FolderChoice::No))
 }
 
 /// The folder's answer for Claude is newer than `since` (unix ms): a process from before it has the old files.

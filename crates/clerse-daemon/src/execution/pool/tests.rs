@@ -913,6 +913,51 @@ async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
     }
 }
 
+/// Whether the user has taken Bypass or the folder's settings back cannot be read: the turn is ended at
+/// once. One that has neither waits until the database can be read.
+#[tokio::test(start_paused = true)]
+async fn a_turn_whose_rights_cannot_be_read_is_interrupted() {
+    let auto = || setup(PermissionMode::Auto);
+    let with_folder = Setup {
+        own_settings: true,
+        ..auto()
+    };
+    let without = Setup {
+        own_settings: false,
+        ..auto()
+    };
+    let bypass = Setup {
+        own_settings: false,
+        ..setup(PermissionMode::Bypass)
+    };
+    for (setup, hidden, ends) in [
+        (bypass.clone(), "settings", true),
+        (bypass, "nodes", true),
+        (with_folder, "settings", true),
+        (without, "nodes", false),
+    ] {
+        let (_dir, app) = app(&[]);
+        let (message, tip) = chat(&app);
+        let (session, mut script) = script::session(1);
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: message,
+            setup,
+        };
+        park(&app, whose, live(&app, session));
+        app.store.hide_table(hidden, true);
+        script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let heard = script
+            .stdin
+            .try_recv()
+            .is_ok_and(|line| line == "interrupt");
+        assert_eq!(heard, ends, "{hidden}");
+        app.store.hide_table(hidden, false);
+    }
+}
+
 fn turn_end() -> DriverEvent {
     DriverEvent::TurnEnd(TurnEnd {
         end: End::Completed,
