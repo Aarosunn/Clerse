@@ -237,7 +237,7 @@ impl Workbench {
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
-        scene.inbox = l.model.permissions.len() as u32;
+        scene.inbox = l.model.waiting_count() as u32;
         let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };

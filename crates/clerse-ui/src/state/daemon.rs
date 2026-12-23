@@ -33,6 +33,7 @@ impl Model {
                 key: "model".into(),
             },
             Call::AccountList {},
+            Call::AgentWaiting {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
@@ -112,8 +113,8 @@ impl Model {
         self.undo.drop_in_flight();
         self.listed.clear();
         self.lists_again.clear();
-        self.turns_out.clear();
         self.lists_failed.clear();
+        self.turns_out.clear();
         self.asks_out.clear();
         if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
             self.shell_ask = None;
@@ -150,6 +151,7 @@ impl Model {
         self.leave_modal();
         self.shell_ask = None;
         self.drop_folder_asks();
+        self.folder_waits.clear();
     }
 
     fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
@@ -804,8 +806,6 @@ impl Model {
                         self.lists_again.push(call.clone());
                         return vec![call.clone()];
                     }
-                    Call::AgentNodes { agent_id } if e.code == ErrorCode::NotFound => {
-                        self.settle_agent_answers(*agent_id, &[], true);
                     Call::NodeList { .. }
                     | Call::ViewList { .. }
                     | Call::AsideList { .. }
@@ -814,6 +814,8 @@ impl Model {
                     {
                         self.lists_failed.push(call.clone());
                     }
+                    Call::AgentNodes { agent_id } if e.code == ErrorCode::NotFound => {
+                        self.settle_agent_answers(*agent_id, &[], true);
                     }
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
@@ -1274,6 +1276,10 @@ impl Model {
                 self.running_shells = parse(value).unwrap_or_default();
                 vec![]
             }
+            Call::AgentWaiting {} => {
+                self.folder_waits = parse(value).unwrap_or_default();
+                vec![]
+            }
             Call::AgentNodes { agent_id } => {
                 if let Some(nodes) = parse::<Vec<Node>>(value) {
                     self.settle_agent_answers(*agent_id, &nodes, true);
@@ -1705,6 +1711,7 @@ impl Model {
                 self.remember_commands((node_id, account_id), commands);
             }
             Event::AgentUpdated { agent } => {
+                self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
                 }

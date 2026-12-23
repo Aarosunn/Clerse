@@ -83,6 +83,20 @@ impl Model {
         None
     }
 
+    /// Of any workspace: `agent_updated` tells of one that waits, and when it no longer does.
+    pub(super) fn folder_wait(&mut self, agent: &clerse_protocol::Agent) {
+        self.folder_waits.retain(|a| a.id != agent.id);
+        if agent.asks_folder && agent.status == clerse_protocol::AgentStatus::Running {
+            self.folder_waits.push(agent.clone());
+            self.folder_waits.sort_by_key(|a| (a.started_at, a.id));
+        }
+    }
+
+    /// As many as the Hub's Waiting has rows.
+    pub fn waiting_count(&self) -> usize {
+        self.permissions.len() + crate::hub::live::folders_asked(&self.folder_waits).count()
+    }
+
     pub(super) fn any_node(&self, node: NodeId) -> Option<&Node> {
         let others = self.menu_nodes.values().flatten();
         self.nodes.iter().chain(others).find(|n| n.id == node)
@@ -168,6 +182,7 @@ impl Model {
         self.folders.sort_by_key(|f| f.project_id);
         if a.driver == Driver::Claude {
             self.agents.folder_answered(a.project_id);
+            self.folder_waits.retain(|w| w.project_id != a.project_id);
         }
         let ask = self.folder_asks.remove(&(a.project_id, a.driver));
         let kept = ask.map_or(vec![], |ask| ask.kept);

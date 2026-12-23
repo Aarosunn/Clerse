@@ -1622,6 +1622,7 @@ fn shell_calls_event_and_record_round_trip() {
             Call::ShellList { node_id: 10 },
         ),
         ("shell.running", json!({}), Call::ShellRunning {}),
+        ("agent.waiting", json!({}), Call::AgentWaiting {}),
         (
             "shell.output",
             json!({"shell_id": 3, "from": 7}),

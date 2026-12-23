@@ -830,3 +830,51 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
     let says = st.toast_text().unwrap();
     assert!(says.starts_with("Timed out, denied: "), "{says}");
 }
+
+fn folder_wait(id: i64, project: ProjectId, at: NodeId, since: i64) -> Agent {
+    serde_json::from_value(json!({"id": id, "project_id": project, "chat_id": at,
+        "parent_node_id": at, "tool_call_id": format!("t{id}"), "status": "running",
+        "description": format!("task {id}"), "asks_folder": true, "started_at": since}))
+    .unwrap()
+}
+
+#[test]
+fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
+    let mut l = asks();
+    l.folder_waits = vec![
+        folder_wait(1, 2, 4, NOW - 60_000),
+        folder_wait(2, 2, 3, NOW - 30_000),
+    ];
+    let mut st = opened(&l);
+    let texts = |l: &Live, st: &MenuState| -> Vec<String> {
+        let w = waiting_of(l, st);
+        w.rows.into_iter().map(|r| r.text).collect()
+    };
+    let rows = texts(&l, &st);
+    assert_eq!(rows.len(), 4);
+    let at = rows.iter().position(|t| t == FOLDER_TITLE).unwrap();
+    select(&mut st, &l, at);
+    let w = waiting_of(&l, &st);
+    let (i, open) = open_row(&w);
+    assert_eq!((i, w.rows[i].place.as_str()), (at, "there / theirs"));
+    let names = open.code.lines.iter().map(|l| l[0].text.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["task 1", "task 2"]);
+    assert!(open.reason.unwrap().starts_with("These agents wait"));
+    let shown: Vec<KeyBtn> = open.buttons.iter().map(|b| b.key).collect();
+    assert_eq!(shown, [KeyBtn::Enter]);
+    assert_eq!(keys(&mut st, &l, &["y", "a", "n", "N"]), []);
+    assert!(st.held.is_empty() && st.editing == Editing::None);
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, at, "it stays open");
+    let there = Action::Open {
+        project: 2,
+        node: Some(4),
+    };
+    assert_eq!(keys(&mut st, &l, &["enter"]), [there]);
+
+    l.pending.clear();
+    let ws = workspaces(&l);
+    let there = ws.iter().find(|w| w.p.id == 2).unwrap();
+    assert_eq!(there.busy, Some(Busy::Waiting { deadline_ms: None }));
+    l.folder_waits.clear();
+    assert!(texts(&l, &st).is_empty());
+}

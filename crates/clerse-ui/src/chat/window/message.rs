@@ -315,7 +315,7 @@ impl ThreadWindow {
                          AGENTS.md or GEMINI.md, only when it is new.",
                     ),
                     _ => (
-                        "This folder has its own Claude settings",
+                        crate::derive::FOLDER_TITLE,
                         vec![
                             ("Yes, use them", "yes", Some(Yes)),
                             ("No, leave them out", "no", Some(No)),

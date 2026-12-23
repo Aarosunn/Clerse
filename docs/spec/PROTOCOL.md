@@ -91,6 +91,7 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 | `chat.commands` | `{node_id, account_id?}` | `SlashCommand[]` from the latest CLI `system:init` of that account in the chat (enriched by `commands_changed`); `[]` before any process of it ran there, and always for Codex and Antigravity. Commands and skills live in a login's settings folder, so each account has its own list; without `account_id`: the account of `node_id`. A client asks for the account the next turn runs on. Survives reconnects and restarts. Any node in the chat. `not_found`: unknown node or account |
 | `agent.list` | `{node_id}` | `Agent[]`: every agent started in the chat, oldest first, replaced turns' and cleared ones too, and those its agents started. Any node in the chat, or in the own chat of one of its agents. `not_found`: node |
 | `agent.nodes` | `{agent_id}` | `Node[]` in tree preorder: the agent's own chat (ADR 0026), its task as a user node and its run as the reply, deleted branches left out. While it runs, the reply is `streaming` and has what the agent wrote so far; `node_created`, `node_updated`, `assistant_delta`, `thinking_delta`, `tool_use`, `tool_result` and `tool_output` with those node ids carry the rest to the project's subscribers. `not_found`: agent |
+| `agent.waiting` | `{}` | `Agent[]`: every agent that waits for `folder.answer` (`asks_folder`), in any project, oldest first |
 | `shell.list` | `{node_id}` | `Shell[]`: every command left running in the background in that chat, oldest first, ended ones too; `shell_updated` keeps it current. `not_found`: node |
 | `shell.running` | `{}` | `Shell[]`: every one that runs now, in any project, oldest first; also those whose chat or branch was deleted (deleting stops none) |
 | `shell.output` | `{shell_id, from?}` | `ShellOutput`: what it wrote after byte `from` (0, or the `end` of the last answer). No event tells of new output: ask again while somebody looks. A larger `from` in the answer: what is between was left out. A smaller one: there is less now than before, begin again with this. Of an ended shell whose file is gone, its last 64 KB, from the start unless `from` is their end. `internal`: the output cannot be read, `message` says why (an empty `text` means that it wrote nothing); while the shell runs, ask again. `not_found`: shell |
@@ -158,7 +159,7 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 
 ## Events
 
-Delivery: a connection gets events of the project it subscribed to (`events.subscribe`); `control_request`, `permission_deadline` and `permission_resolved` of every project once it has subscribed (so a user viewing B can approve a tool in A); and, subscribed or not, `project_updated`, `collections_updated`, `allow_rules_updated`, `folder_answered`, `accounts_updated`, `usage_updated`, `project_activity` (a Hub with no workspace open lists workspaces, collections, plan usage, and which workspaces run). Workspace and collection events go out in the order the changes were stored.
+Delivery: a connection gets events of the project it subscribed to (`events.subscribe`); `control_request`, `permission_deadline` and `permission_resolved` of every project once it has subscribed (so a user viewing B can approve a tool in A); and, subscribed or not, `project_updated`, `collections_updated`, `allow_rules_updated`, `folder_answered`, `accounts_updated`, `usage_updated`, `project_activity`, and `agent_updated` of an agent that waits for `folder.answer`, up to the one that says it waits no longer (a Hub with no workspace open lists workspaces, collections, plan usage, and which workspaces run). Workspace and collection events go out in the order the changes were stored.
 
 | `event` | Fields | Fires when |
 |---|---|---|
@@ -194,7 +195,7 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `chat_commands_updated` | `node_id, account_id, commands` | the slash commands of `account_id` in the chat changed; `node_id` = chat root, `commands` = whole `SlashCommand[]`; other accounts' lists stay |
 | `chat_mode_updated` | `node_id, mode, bypass_cli?` | `chat.set_mode` changed a window's mode or the CLI its `bypass` is for (`bypass_cli`), a turn on another CLI ended its `bypass`, or a new branch started in another mode than `auto` (sent after its `node_created`); `node_id` = window head |
 | `chat_cleared` | `node_id, session_epoch` | `chat.clear` incremented the epoch; `node_id` = window head |
-| `agent_updated` | `agent` | an agent started, made progress or ended; whole `Agent` |
+| `agent_updated` | `agent` | an agent started, made progress or ended; whole `Agent`. Of one with `asks_folder`, and the first without it after that, to every client |
 | `shell_updated` | `shell` | a background shell started, ended, was stopped or told; whole `Shell` |
 
 ## Records

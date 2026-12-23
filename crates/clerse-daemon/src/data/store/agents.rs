@@ -137,6 +137,15 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
+    pub fn agents_that_wait(&self) -> DbResult<Vec<Agent>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM agents
+             WHERE status = 'running' AND json_extract(info_json, '$.asks_folder') ORDER BY id"
+        ))?;
+        stmt.query_map([], from_row)?.collect()
+    }
+
     pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
         self.db()
             .query_row(

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
-    Account, AccountId, AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport,
+    Account, AccountId, AccountUsage, Agent, AllowRule, Call, Collection, CollectionId, CostReport,
     Decision, Driver, FilePatch, INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest,
     Project, ProjectId, Role, ToolKind,
 };
@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    agent_name, always_covers, always_label, ask_details, ask_files, by_agent, file_count,
-    input_beside, option_text, other_ask, plain_line, plain_text, str_of, target, threads,
-    title_of,
+    FOLDER_TITLE, agent_name, always_covers, always_label, ask_details, ask_files, by_agent,
+    file_count, input_beside, option_text, other_ask, plain_line, plain_text, str_of, target,
+    threads, title_of,
 };
 use crate::hub::model::*;
 use crate::state::questions;
@@ -63,6 +63,8 @@ pub struct Live {
     /// (ADR 0004, "Known limits").
     pub nodes: HashMap<ProjectId, Vec<Node>>,
     pub pending: Vec<PermissionRequest>,
+    /// Agents that wait for the answer about their folder, oldest first.
+    pub folder_waits: Vec<Agent>,
     /// `None`: the daemon's default.
     pub timeout_secs: Option<u64>,
     /// `None` or empty: the CLI's default.
@@ -308,6 +310,14 @@ fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a Pe
     live.pending
         .iter()
         .filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
+}
+
+/// The oldest agent of each workspace whose folder is asked about: one answer is for all of them.
+pub fn folders_asked(waits: &[Agent]) -> impl Iterator<Item = &Agent> {
+    let first = |i: usize| (waits[..i].iter()).all(|b| b.project_id != waits[i].project_id);
+    (0..waits.len())
+        .filter(move |&i| first(i))
+        .map(|i| &waits[i])
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -307,6 +307,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::DaemonVersion {}
         | Call::AgentList { .. }
         | Call::AgentNodes { .. }
+        | Call::AgentWaiting {}
         | Call::ShellList { .. }
         | Call::ShellRunning {}
         | Call::ShellOutput { .. }
@@ -1406,6 +1407,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::AgentWaiting {} => to_value(app.store.agents_that_wait().map_err(internal)?),
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),

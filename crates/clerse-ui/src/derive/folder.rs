@@ -6,6 +6,8 @@ use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
 
+pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
+
 /// Nothing is cut: the user decides by it. The text is the repo's, so what would not be seen in it
 /// is made visible.
 pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {

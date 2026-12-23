@@ -314,7 +314,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
         .iter()
         .filter(|p| HomeView::Archive.passes(p))
         .count();
-    let waiting = waiting(live, st).count();
+    let waiting = cx.pending().len();
     Sidebar {
         new_label: s("New"),
         nav: vec![

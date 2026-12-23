@@ -478,6 +478,8 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
     folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    /// The agents that wait for the answer about their folder, of every workspace.
+    folder_waits: Vec<clerse_protocol::Agent>,
     /// Messages that were not sent, each for the text box of the line its node is on: the workbench
     /// takes them.
     pub returned: Vec<(NodeId, Message)>,
@@ -637,6 +639,7 @@ impl Model {
             allow_rules: vec![],
             folders: vec![],
             folder_asks: HashMap::new(),
+            folder_waits: vec![],
             returned: vec![],
             questions_wait: None,
             on_timeout: None,

@@ -300,3 +300,39 @@ fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
     answered["claude"] = json!("yes");
     assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
 }
+
+#[test]
+fn an_agent_of_a_workspace_that_is_not_open_waits_in_the_hub() {
+    let mut m = model();
+    assert!(m.on_connected().contains(&Call::AgentWaiting {}));
+    let agent = |id: i64, project: i64, asks: bool| -> clerse_protocol::Agent {
+        serde_json::from_value(json!({"id": id, "project_id": project, "chat_id": 70,
+            "parent_node_id": 71, "tool_call_id": format!("t{id}"), "description": "d",
+            "status": "running", "asks_folder": asks, "started_at": id}))
+        .unwrap()
+    };
+    let waits = |m: &Model| -> Vec<i64> {
+        let live = m.menu_live(0);
+        live.folder_waits.iter().map(|a| a.id).collect()
+    };
+    let tell = |m: &mut Model, agent| m.apply(Event::AgentUpdated { agent });
+    m.on_response(&Call::AgentWaiting {}, Ok(json!([agent(5, 2, true)])));
+    tell(&mut m, agent(6, 2, true));
+    tell(&mut m, agent(7, 3, true));
+    assert_eq!((waits(&m), m.waiting_count()), (vec![5, 6, 7], 2));
+    tell(&mut m, agent(5, 2, false));
+    assert_eq!(waits(&m), [6, 7]);
+    m.folder_answered(FolderAnswered {
+        project_id: 2,
+        driver: Driver::Claude,
+        claude: FolderChoice::No,
+    });
+    assert_eq!(waits(&m), [7]);
+    let mut stopped = agent(7, 3, true);
+    stopped.status = clerse_protocol::AgentStatus::Stopped;
+    tell(&mut m, stopped);
+    assert_eq!((waits(&m), m.waiting_count()), (vec![], 0));
+    tell(&mut m, agent(8, 3, true));
+    m.on_disconnected("gone");
+    assert!(waits(&m).is_empty());
+}

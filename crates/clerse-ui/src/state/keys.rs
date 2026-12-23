@@ -126,6 +126,7 @@ impl Model {
             collections: self.collections.clone(),
             nodes,
             pending: self.permissions.clone(),
+            folder_waits: self.folder_waits.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
             connected: !self.is_away(),
@@ -388,6 +389,7 @@ impl Model {
                 | Call::DaemonStop { .. }
                 | Call::AgentList { .. }
                 | Call::AgentNodes { .. }
+                | Call::AgentWaiting { .. }
                 | Call::ShellList { .. }
                 | Call::ShellRunning { .. }
                 | Call::ShellOutput { .. }

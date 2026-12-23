@@ -164,6 +164,19 @@ pub(super) fn copy_text(r: &PermissionRequest) -> String {
     }
 }
 
+fn wait_text(live: &Live, w: Wait) -> String {
+    match w {
+        Wait::Request(r) => copy_text(r),
+        Wait::Folder(first) => {
+            let agents = (live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
+            agents
+                .map(|a| a.description.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+}
+
 fn tok(text: impl Into<String>, tone: Tone) -> Tok {
     Tok {
         text: text.into(),
@@ -329,16 +342,16 @@ pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     })
 }
 
-fn place(cx: &Ctx, r: &PermissionRequest) -> String {
-    match cx.owner(r) {
+fn place(cx: &Ctx, w: Wait) -> String {
+    match cx.owner(w.at()) {
         (Some(w), Some(t)) => format!("{} / {}", w.p.name, t.title),
         (Some(w), None) => w.p.name.clone(),
-        (None, _) => format!("workspace {}", r.project_id),
+        (None, _) => format!("workspace {}", w.at().0),
     }
 }
 
 fn project_name(cx: &Ctx, r: &PermissionRequest) -> String {
-    cx.owner(r).0.map_or_else(
+    cx.owner(Wait::Request(r).at()).0.map_or_else(
         || format!("workspace {}", r.project_id),
         |w| w.p.name.clone(),
     )
@@ -387,11 +400,13 @@ pub(super) fn waiting_keys() -> KeysSheet {
 pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     let (live, st) = (cx.live, cx.s);
     let home = live.home.as_deref();
-    let pending = cx.pending();
-    let sel = cx.request().map(|r| r.request_id.clone());
-    let rows: Vec<WaitRow> = pending
-        .iter()
-        .map(|r| {
+    let sel = cx.request().map(Wait::id);
+    let rows: Vec<WaitRow> = (cx.pending().into_iter())
+        .map(|w| {
+            let r = match w {
+                Wait::Request(r) => r,
+                Wait::Folder(a) => return folder_row(cx, a, sel.as_ref() == Some(&w.id())),
+            };
             let left = secs_left(r, live.now_ms);
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
                 request: r.request_id.clone(),
@@ -406,11 +421,7 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
                     .filter(|d| !d.trim().is_empty())
                     .map(|d| plain_text(&d)),
                 code: code(r, home, st.expanded.contains(&r.request_id)),
-                copied: st
-                    .copied
-                    .as_ref()
-                    .filter(|(id, _)| *id == r.request_id)
-                    .map(|&(_, n)| n),
+                copied: st.copied_of(&r.request_id),
                 buttons: buttons(r),
                 reply: (st.editing == Editing::Why && st.request.as_ref() == Some(&r.request_id))
                     .then(|| st.text.clone()),
@@ -419,7 +430,7 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
                 glyph: glyph(r),
                 text: summary(r, home),
                 tag: tag(r),
-                place: place(cx, r),
+                place: place(cx, w),
                 since: (r.requested_at).map(|at| when::since(at, live.now_ms, &live.tz)),
                 clock: left.map(when::clock),
                 soon: left.is_some_and(|left| left < 60),
@@ -435,6 +446,49 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
         rows,
         empty: (n == 0).then(|| s("Nothing waiting")),
         say: st.toast.clone(),
+    }
+}
+
+/// The same words as the card at the reply, which has the answers and shows the files.
+fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
+    let wait = Wait::Folder(first);
+    let agents = (cx.live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
+    let names: Vec<Vec<Tok>> = agents
+        .map(|a| match plain_line(&a.description) {
+            name if name.trim().is_empty() => vec![tok("agent", Tone::Plain)],
+            name => vec![tok(name, Tone::Plain)],
+        })
+        .collect();
+    let who = match names.len() {
+        1 => "This agent waits",
+        _ => "These agents wait",
+    };
+    WaitRow {
+        glyph: Glyph::Folder,
+        text: s(FOLDER_TITLE),
+        tag: None,
+        place: place(cx, wait),
+        since: Some(when::since(first.started_at, cx.live.now_ms, &cx.live.tz)),
+        clock: None,
+        soon: false,
+        open: open.then(|| WaitOpen {
+            request: wait.id(),
+            bar: None,
+            agent: agent_name(Driver::Claude),
+            details: vec![],
+            reason: Some(format!(
+                "{who} for the answer. The question is in the thread."
+            )),
+            code: Code {
+                lines: names,
+                numbered: false,
+                expanded: false,
+                change: false,
+            },
+            copied: cx.s.copied_of(&wait.id()),
+            buttons: vec![btn(KeyBtn::Enter, "open thread", BtnStyle::Raised)],
+            reply: None,
+        }),
     }
 }
 
@@ -526,6 +580,11 @@ pub(super) fn beside_reply(st: &mut MenuState, live: &Live, b: KeyBtn) -> bool {
 }
 
 impl MenuState {
+    fn copied_of(&self, id: &str) -> Option<u64> {
+        let of = |(copied, n): &(String, u64)| (copied == id).then_some(*n);
+        self.copied.as_ref().and_then(of)
+    }
+
     /// The reply box, if it is open, closes unsent: its words go to the text box of the chat that
     /// asked. `pending`: what waits.
     pub fn close_reply(&mut self, pending: &[PermissionRequest]) {
@@ -540,11 +599,7 @@ impl MenuState {
 }
 
 pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
-    let Some(id) = Ctx::new(live, st)
-        .pending()
-        .get(i)
-        .map(|r| r.request_id.clone())
-    else {
+    let Some(id) = Ctx::new(live, st).pending().get(i).map(|w| w.id()) else {
         return;
     };
     if st.editing == Editing::Spill {
@@ -576,8 +631,8 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
         "j" | "down" | "k" | "up" => {
             let d = if matches!(key, "j" | "down") { 1 } else { -1 };
             let cx = Ctx::new(live, st);
-            let ids: Vec<String> = cx.pending().iter().map(|r| r.request_id.clone()).collect();
-            let cur = cx.request().map(|r| r.request_id.clone());
+            let ids: Vec<String> = cx.pending().into_iter().map(Wait::id).collect();
+            let cur = cx.request().map(Wait::id);
             drop(cx);
             if let Some(next) = moved(&ids, cur.as_ref(), d) {
                 st.row = ids.iter().position(|x| *x == next).unwrap_or(0);
@@ -587,7 +642,7 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
         }
         "y" | "a" | "n" | "N" => decide(st, live, key),
         "e" => {
-            let id = Ctx::new(live, st).request()?.request_id.clone();
+            let id = Ctx::new(live, st).request()?.id();
             if !st.expanded.remove(&id) {
                 st.expanded.insert(id);
             }
@@ -596,14 +651,17 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
         "c" => {
             let (id, text) = Ctx::new(live, st)
                 .request()
-                .map(|r| (r.request_id.clone(), copy_text(r)))?;
+                .map(|w| (w.id(), wait_text(live, w)))?;
             let n = st.serial();
             st.copied = Some((id, n));
             Some(Action::Copy(text))
         }
-        "enter" => Ctx::new(live, st).request().map(|r| Action::Open {
-            project: r.project_id,
-            node: Some(r.node_id),
+        "enter" => Ctx::new(live, st).request().map(|w| {
+            let (project, node) = w.at();
+            Action::Open {
+                project,
+                node: Some(node),
+            }
         }),
         "u" | "ctrl-r" => undo_key(st, live, key, false),
         "tab" => Some(Action::Close),
@@ -648,10 +706,7 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         _ => return None,
     };
-    let row = cx
-        .pending()
-        .iter()
-        .position(|x| x.request_id == r.request_id);
+    let row = cx.pending().iter().position(|w| w.id() == r.request_id);
     let held = hold(r, decision, None, word);
     drop(cx);
     leave(st, live, held, said, row);
@@ -667,10 +722,7 @@ pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
     } else {
         format!("Denied, told {} \"{msg}\"", agent_name(r.driver))
     };
-    let row = cx
-        .pending()
-        .iter()
-        .position(|x| x.request_id == r.request_id);
+    let row = cx.pending().iter().position(|w| w.id() == r.request_id);
     let held = hold(
         r,
         Decision::Deny,
