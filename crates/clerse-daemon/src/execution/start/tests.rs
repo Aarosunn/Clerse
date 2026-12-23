@@ -27,8 +27,7 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     app.store.save_node(&reply).unwrap();
     let asked = Request {
         node_id: reply.id,
-        prompt: Some("go on".into()),
-        resend: false,
+        words: Words::Send("go on".into()),
         new_window: None,
         shell: None,
         options: TurnOptions::default(),
@@ -51,8 +50,7 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
 fn send_from(node_id: NodeId) -> Request {
     Request {
         node_id,
-        prompt: Some("mine".into()),
-        resend: false,
+        words: Words::Send("mine".into()),
         new_window: None,
         shell: None,
         options: TurnOptions::default(),
@@ -231,8 +229,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
         let app = App::for_test(store);
         let asked = Request {
             node_id: last.unwrap(),
-            prompt: Some("go on".into()),
-            resend: false,
+            words: Words::Send("go on".into()),
             new_window: None,
             shell: None,
             options: TurnOptions::default(),
@@ -298,8 +295,7 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
     for (node_id, new_window) in [(answer, None), (answer, Some(branch)), (draft.id, None)] {
         let asked = Request {
             node_id,
-            prompt: Some("go on".into()),
-            resend: false,
+            words: Words::Send("go on".into()),
             new_window,
             shell: None,
             options: TurnOptions::default(),
@@ -339,8 +335,7 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
     next.unwrap();
     let asked = Request {
         node_id: answer,
-        prompt: Some("a branch".into()),
-        resend: false,
+        words: Words::Send("a branch".into()),
         new_window: None,
         shell: None,
         options: TurnOptions::default(),
@@ -380,7 +375,7 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
     app.store.save_node(&Node { status, ..answer }).unwrap();
 
     let again = Request {
-        resend: true,
+        words: Words::Resend(Some("mine".into())),
         ..send_from(branch)
     };
     let (mut place, wrong) = find(&app, &again).unwrap();

@@ -1,4 +1,4 @@
-use super::{Place, Request, check_effort, check_mode, check_model, check_prompt};
+use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
 use crate::data::store::Step;
 use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -106,27 +106,27 @@ pub(super) fn plan(
     let Place {
         target, project, ..
     } = place;
-    let (prompt, options) = if place.resend {
-        let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
-        check_prompt(&prompt)?;
-        let options = match asked.options == TurnOptions::default() {
-            true => TurnOptions {
-                account_id: Some(target.account_id),
-                model: target.content.model.clone(),
-                effort: target.content.effort.clone(),
-            },
-            false => asked.options.clone(),
-        };
-        (prompt, options)
-    } else {
-        if target.status == NodeStatus::Streaming {
+    let (prompt, options) = match &asked.words {
+        Words::Resend(edited) => {
+            let prompt = (edited.clone()).unwrap_or_else(|| target.content.text.clone());
+            check_prompt(&prompt)?;
+            let options = match asked.options == TurnOptions::default() {
+                true => TurnOptions {
+                    account_id: Some(target.account_id),
+                    model: target.content.model.clone(),
+                    effort: target.content.effort.clone(),
+                },
+                false => asked.options.clone(),
+            };
+            (prompt, options)
+        }
+        Words::Send(_) if target.status == NodeStatus::Streaming => {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
-        let prompt = asked.prompt.clone().expect("send always has a prompt");
-        (prompt, asked.options.clone())
+        Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;

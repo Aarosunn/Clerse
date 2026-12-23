@@ -71,8 +71,7 @@ pub fn start_turn(
     let sizes = check_attachments(&attachments)?;
     let asked = Request {
         node_id,
-        prompt: Some(prompt),
-        resend: false,
+        words: Words::Send(prompt),
         new_window: None,
         shell: None,
         options,
@@ -95,8 +94,7 @@ pub(crate) fn start_branch_turn(
     }
     let asked = Request {
         node_id: parent_id,
-        prompt: Some(prompt),
-        resend: false,
+        words: Words::Send(prompt),
         new_window: Some(branch),
         shell: None,
         options,
@@ -115,8 +113,7 @@ pub(crate) fn start_shell_turn(
 ) -> Result<TurnStarted, RpcError> {
     let asked = Request {
         node_id,
-        prompt: Some(report),
-        resend: false,
+        words: Words::Send(report),
         new_window: None,
         shell: Some(shell),
         options,
@@ -142,8 +139,7 @@ pub fn resend_turn(
     }
     let asked = Request {
         node_id,
-        prompt,
-        resend: true,
+        words: Words::Resend(prompt),
         new_window: None,
         shell: None,
         options,
@@ -204,10 +200,14 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
     }
 }
 
+enum Words {
+    Send(String),
+    Resend(Option<String>),
+}
+
 struct Request {
     node_id: NodeId,
-    prompt: Option<String>,
-    resend: bool,
+    words: Words,
     new_window: Option<NewBranch>,
     shell: Option<ShellId>,
     options: TurnOptions,
@@ -253,7 +253,7 @@ impl Place {
 }
 
 fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), RpcError> {
-    let (node_id, resend) = (asked.node_id, asked.resend);
+    let (node_id, resend) = (asked.node_id, matches!(asked.words, Words::Resend(_)));
     let target = app
         .store
         .get_node(node_id)
