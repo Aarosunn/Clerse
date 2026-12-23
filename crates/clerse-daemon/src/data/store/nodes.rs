@@ -1,5 +1,3 @@
-//! The `nodes` table: the messages of the DAG, as they are made, read, changed and deleted.
-
 use super::{
     DbResult, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on,
     now_ms, overlaid, to_json, why_unsaved,
@@ -10,15 +8,10 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-/// [`Store::session_cost_base`]'s query, run on every turn: uses the `nodes(claude_session_id)`
-/// index.
 const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
 
 impl Store {
-    // ---------- nodes ----------
-
-    /// A new node on its parent's account (a root: [`FIRST_ACCOUNT`]).
     #[cfg(test)]
     pub fn insert_node(
         &self,
@@ -31,10 +24,7 @@ impl Store {
         self.insert_node_as(None, project_id, parent_id, role, status, content)
     }
 
-    /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
-    /// the message) it is a new attempt, and stands in the message's place. What is added to an
-    /// agent's own chat (a message, an attempt, a branch, one beside its first message too)
-    /// belongs to that agent too.
+    /// `account`: `None` = its parent's. With `content.resend_of` it stands in that message's place.
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,
@@ -51,8 +41,7 @@ impl Store {
         Ok(node)
     }
 
-    /// A new draft, and with `starts` the mark that it is the head of a window of its own, in that
-    /// mode: both or none. Else as [`Self::insert_node_as`].
+    /// `starts`: the draft is the head of a window of its own, in that mode.
     pub fn insert_draft(
         &self,
         account: Option<AccountId>,
@@ -72,8 +61,7 @@ impl Store {
         Ok(node)
     }
 
-    /// Writes the mutable fields (status, content, account, session id) of `node`. If that fails it
-    /// is kept in memory ([`Self::unsaved`]) and written with the next save that works.
+    /// If this fails the node is kept in memory and written with the next save that works.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
         let saved = save_node_on(&db, node);
@@ -97,10 +85,7 @@ impl Store {
         saved
     }
 
-    /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
-    /// agent's title and an owner's edit, a draft being sent) cannot overwrite each other's field.
-    /// `Ok(None)`: no such node. The closure's `Err` leaves the row untouched. A row is written
-    /// only if the closure changed it.
+    /// Read, change and write under one hold of the store lock. `Ok(None)`: no such node.
     pub fn patch_node<E>(
         &self,
         id: NodeId,
@@ -109,8 +94,7 @@ impl Store {
         self.patch_node_inner(id, false, f)
     }
 
-    /// Like [`Self::patch_node`], but returns `Ok(None)` under the same lock when `id` or any of
-    /// its ancestors has been soft-deleted.
+    /// [`Self::patch_node`]; `Ok(None)` also when `id` or a node above it is deleted.
     pub fn patch_visible_node<E>(
         &self,
         id: NodeId,
@@ -147,7 +131,7 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
+    /// Where the CLI's `--resume-session-at` cuts: the last assistant message of `id`'s turn.
     pub fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE nodes SET last_message_uuid = ?2 WHERE id = ?1",
@@ -168,18 +152,14 @@ impl Store {
             .flatten())
     }
 
-    /// Uses up the resume point of `id`: a session that is continued itself, not a copy of it, ends
-    /// there no longer. True: there was one, and nobody else has it.
+    /// False: there was none, or another turn has taken it.
     pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
         let sql = "UPDATE nodes SET last_message_uuid = NULL
                    WHERE id = ?1 AND last_message_uuid IS NOT NULL";
         Ok(self.db().execute(sql, [id])? == 1)
     }
 
-    /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
-    /// continued by a live process, or forked from one, carries the whole session's total (spike:
-    /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
-    /// `None`: none recorded one.
+    /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
     pub fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
@@ -188,7 +168,6 @@ impl Store {
         self.node_on(&self.db(), id).optional()
     }
 
-    /// [`Self::get_node`] in the caller's transaction, of a node that is there.
     pub(super) fn node_on(&self, db: &Connection, id: NodeId) -> DbResult<Node> {
         let n = db
             .prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?
@@ -196,9 +175,6 @@ impl Store {
         Ok(self.overlay(n))
     }
 
-    /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
-    /// chats of its agents.
-    /// Unordered.
     pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -209,7 +185,7 @@ impl Store {
             .collect()
     }
 
-    /// [`Self::list_visible_nodes`] one at a time, in tree order: only one is in memory.
+    /// In tree order; only one is in memory at a time.
     pub fn each_visible_node(
         &self,
         project_id: ProjectId,
@@ -230,11 +206,8 @@ impl Store {
         Ok(())
     }
 
-    /// When the project's oldest `streaming` node outside deleted branches was made (what
-    /// `project_activity` carries), or None when none streams.
     pub fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
         let db = self.db();
-        // Those that ended while they could not be saved.
         let over: Vec<NodeId> = (self.live().values())
             .filter_map(|l| l.unsaved.as_ref())
             .filter(|u| u.node.status != NodeStatus::Streaming)
@@ -252,7 +225,6 @@ impl Store {
         Ok(None)
     }
 
-    /// `id` and everything under it, unordered.
     pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -265,8 +237,7 @@ impl Store {
             .collect()
     }
 
-    /// The newest reply of the window `id` belongs to, on its line: where a btw's plan tick shows
-    /// (each branch its own plan, spec 10). `None` when there is none.
+    /// The newest reply on the line of the window `id` is in.
     pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         let Some(head) = self.window_head(id)? else {
             return Ok(None);
@@ -279,14 +250,11 @@ impl Store {
         Ok(None)
     }
 
-    /// True when `id` or one of its ancestors is deleted.
     pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Deletes message `id`, every attempt at it: stamps `deleted_at`, and `deleted_seq` with the
-    /// highest node id so far (the window rule orders a deletion against node creation by it);
-    /// false when it already was.
+    /// Every attempt at message `id`; false when it already was deleted.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
@@ -296,7 +264,6 @@ impl Store {
         )? > 0)
     }
 
-    /// Undoes [`Self::soft_delete_node`]; false when message `id` was not deleted.
     pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
@@ -306,7 +273,6 @@ impl Store {
         )? > 0)
     }
 
-    /// Startup recovery: a node still `streaming` belongs to a turn whose process died with us.
     pub fn fail_streaming_nodes(&self) -> DbResult<usize> {
         let stuck: Vec<Node> = {
             let db = self.db();
@@ -315,7 +281,6 @@ impl Store {
                 .collect::<DbResult<_>>()?
         };
         for mut n in stuck.iter().cloned() {
-            // It thought until the daemon died, some time after this: not until now.
             let last_saved =
                 self.db()
                     .query_row("SELECT updated_at FROM nodes WHERE id = ?1", [n.id], |r| {
@@ -325,7 +290,7 @@ impl Store {
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
             n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
-            cancel_pending(&mut n.content); // whoever was being asked died with us
+            cancel_pending(&mut n.content);
 
             self.save_node(&n)?;
         }
@@ -338,13 +303,11 @@ pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, st
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
     resend_of, replaced, agent_id FROM nodes";
 
-/// The deleted branches of project `?1`, with all under them.
 const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
 
-/// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
-/// time of the call (daemon clock), never before the request.
+/// Marks what nobody answered before the turn ended as cancelled.
 pub fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();
     for p in c
@@ -358,7 +321,6 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
-/// [`Store::insert_node_as`] in the caller's transaction.
 pub(super) fn insert_node_on(
     db: &Connection,
     account: Option<AccountId>,
@@ -421,7 +383,6 @@ pub(super) fn insert_node_on(
     })
 }
 
-/// The open stretch of thinking, if there is one, is over since `at`.
 pub fn end_thinking(c: &mut NodeContent, at: i64) {
     if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
         open.finished_at = Some(at.max(open.started_at));
@@ -445,7 +406,6 @@ pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     Ok(())
 }
 
-/// The account of node `id`; [`FIRST_ACCOUNT`] when there is no such node.
 pub(super) fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
     let a = db
         .query_row("SELECT account_id FROM nodes WHERE id = ?1", [id], |r| {
@@ -455,12 +415,9 @@ pub(super) fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
     Ok(a.unwrap_or(FIRST_ACCOUNT))
 }
 
-/// The replies of project `?1` that run, oldest first. They are few: whether one is deleted is looked up
-/// from it, not by a walk down from every deleted message.
 const RUNNING: &str = "SELECT id, created_at FROM nodes
      WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
 
-/// True when `id` or one of its ancestors is soft-deleted.
 pub(super) fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
     db.prepare_cached(
         "WITH RECURSIVE up(parent_id, gone) AS (
@@ -473,7 +430,6 @@ pub(super) fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
 }
 
 pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
-    // Parsed where SQLite has it: a copy of each message is what reading a chat would cost most.
     let mut content: NodeContent = serde_json::from_str(r.get_ref(5)?.as_str()?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
@@ -504,7 +460,6 @@ mod tests {
 
     #[test]
     fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
-        // Each writer used to save its own stale copy of the whole row.
         let dir = tempfile::tempdir().unwrap();
         let s = std::sync::Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
         let p = s.add_project("/x", "x").unwrap();
@@ -540,7 +495,6 @@ mod tests {
         let got = s.get_node(id).unwrap().unwrap();
         assert_eq!(got.content.title.as_deref(), Some("t199"));
         assert_eq!(got.content.collection.as_deref(), Some("c199"));
-        // A closure error writes nothing; a missing row is None.
         let r = s
             .patch_node(id, |n| {
                 n.content.title = Some("never".into());
@@ -580,7 +534,6 @@ mod tests {
         assert_eq!(got[1].content.text, "so far", "what is not saved yet too");
     }
 
-    /// A big workspace that was read kept every reply from being saved.
     #[test]
     fn a_long_read_sees_one_moment_and_keeps_nobody_waiting() {
         let dir = tempfile::tempdir().unwrap();
@@ -609,7 +562,6 @@ mod tests {
         assert_eq!(s.list_visible_nodes(p).unwrap().len(), 3);
     }
 
-    /// The `EXPLAIN QUERY PLAN` detail lines of `sql`, with `arg` bound to `?1`.
     fn query_plan(db: &Connection, sql: &str, arg: &dyn rusqlite::ToSql) -> Vec<String> {
         db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap()
@@ -621,7 +573,6 @@ mod tests {
 
     #[test]
     fn the_tree_walks_and_the_session_lookup_use_an_index() {
-        // One chat: question, reply in session "s", next question.
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&dir.path().join("walks.db")).unwrap();
         s.db()
@@ -640,9 +591,6 @@ mod tests {
         assert_eq!(s.session_cost_base("s").unwrap(), Some(0.5));
         assert_eq!(s.session_cost_base("other").unwrap(), None);
 
-        // The SQL the store runs searches `nodes` by index; none of it scans the whole table.
-        // Without the index each step of a walk is a full scan (BR1: 19 s for `window_head` on
-        // a 2000-node chat in a 32k-node database).
         let db = s.db();
         for (sql, arg, index) in [
             (
@@ -661,7 +609,6 @@ mod tests {
                 plan.iter().any(|l| l.contains(&format!("INDEX {index} "))),
                 "{index} unused: {plan:?}\n{sql}"
             );
-            // A walk scans what it has queued, one row, and no table.
             let queue = ["SCAN up", "SCAN line", "SCAN CONSTANT ROW"];
             assert!(
                 (plan.iter()).all(|l| !l.starts_with("SCAN ") || queue.contains(&l.as_str())),
@@ -670,8 +617,7 @@ mod tests {
         }
     }
 
-    /// SQLite may prepare a statement again because another value is bound to it: a walk that runs
-    /// one per message then parses SQL per message.
+    /// See the QPSG setting in [`Store::open`].
     #[test]
     fn a_kept_statement_is_prepared_once_whatever_is_bound_to_it() {
         let dir = tempfile::tempdir().unwrap();
