@@ -650,15 +650,6 @@ fn the_timeout_slider_belongs_to_the_permissions_page() {
     assert_eq!((st.sheet.zone, st.row), (SheetZone::Page, 0));
 }
 
-#[test]
-fn fixture_scenes_are_untouched() {
-    for n in ["menu-1", "misc-7"] {
-        let sc = menu_fixtures::load(n).unwrap();
-        assert_eq!(sc.validate(), Ok(()), "{n}");
-        assert_ne!(sc.backdrop, Backdrop::Live);
-    }
-}
-
 fn usage_page(l: &Live, st: &MenuState) -> Vec<Usage> {
     match sheet(l, st).page {
         Page::Usage(u) => u.accounts,

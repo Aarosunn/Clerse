@@ -471,9 +471,10 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
              13). Give your account the right to read and write it, then try again."
                 .into(),
         ),
-        "hub-list-no-daemon-rows" => NoDaemon::Down(
-            "The part of Clerse that runs in the background (clerse-daemon) has stopped.".into(),
-        ),
+        "hub-list-no-daemon-rows" => {
+            let gone = std::io::ErrorKind::NotFound.into();
+            NoDaemon::Down(crate::app::client::cant_reach("".as_ref(), &gone))
+        }
         "hub-list-no-daemon-copy" => NoDaemon::Down(
             "Clerse could not copy /home/me/.local/share/clerse/canvas.db before upgrading it, so \
              it was not upgraded: No space left on device (os error 28). If the disk is full, make \

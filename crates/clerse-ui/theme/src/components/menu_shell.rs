@@ -231,9 +231,14 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
     div().min_w_0().truncate().child(t.into())
 }
 
-pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
-    search_bar(search_field_sized(placeholder, key, 560., TYPE_SEARCH_HINT))
-        .hover(|s| s.border_color(color(KEYCAP_BORDER)))
+pub fn top_search(placeholder: &str) -> Div {
+    search_bar(search_field_sized(
+        placeholder,
+        None,
+        560.,
+        TYPE_SEARCH_HINT,
+    ))
+    .hover(|s| s.border_color(color(KEYCAP_BORDER)))
 }
 
 fn search_bar(d: Div) -> Div {

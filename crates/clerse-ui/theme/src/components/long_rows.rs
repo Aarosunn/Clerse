@@ -290,7 +290,8 @@ pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<
 }
 
 impl<S: RowSource> LongRows<S> {
-    /// Every row, as a plain column would hold them: tests compare this element with it.
+    /// Every row, as a plain column would hold them.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn into_rows(self) -> Vec<AnyElement> {
         let mut source = self.source.expect("not drawn yet");
         source.prepare();

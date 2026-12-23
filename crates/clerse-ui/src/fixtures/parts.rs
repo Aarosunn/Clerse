@@ -333,24 +333,27 @@ pub(crate) fn closed_icons() -> Vec<Attachment> {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct Place {
+    pub id: WinId,
+    pub section: SectionId,
+    pub rect: Rect,
+}
+
 pub(crate) fn win(
-    id: WinId,
-    section: SectionId,
+    at: Place,
     kind: WinKind,
     title: &str,
     meta: Option<&str>,
     dot: Dot,
-    rect: Rect,
     body: Body,
 ) -> Win {
     let (meta, status) = tab(kind, meta, dot);
     Win {
-        section: Some(section),
+        section: Some(at.section),
         meta,
         status,
         pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-        ..Win::new(id, kind, title, rect, body)
+        ..Win::new(at.id, kind, title, at.rect, body)
     }
 }
 

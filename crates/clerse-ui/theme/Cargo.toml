@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# What only tests call, for those of the crates that use this one.
+test-support = []
+
 [dependencies]
 gpui.workspace = true
 futures.workspace = true

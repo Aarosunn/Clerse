@@ -80,7 +80,7 @@ fn cell(c: &Cell) -> ui::Cell {
     match c {
         Cell::Text(t) => ui::cell_text(t.clone()),
         Cell::Mono(t) => ui::cell_mono(t.clone()),
-        Cell::Status(d, t) => ui::cell_status(dot_state(*d), t.clone()),
+        Cell::Status(d, t) => ui::Cell::Status(dot_state(*d), t.clone().into()),
         Cell::TwoLine(a, b) => ui::cell_two_line(a.clone(), b.clone()),
         Cell::Empty => ui::Cell::Empty,
     }
