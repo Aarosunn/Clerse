@@ -125,10 +125,14 @@ pub(super) fn plan(
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
-        let options = TurnOptions {
-            account_id: Some(target.account_id),
-            model: target.content.model.clone(),
-            effort: target.content.effort.clone(),
+        // All of the one or all of the other: a model means nothing to another account.
+        let options = match asked.options == TurnOptions::default() {
+            true => TurnOptions {
+                account_id: Some(target.account_id),
+                model: target.content.model.clone(),
+                effort: target.content.effort.clone(),
+            },
+            false => asked.options.clone(),
         };
         (prompt, options)
     } else {

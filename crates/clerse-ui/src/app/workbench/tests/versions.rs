@@ -174,7 +174,8 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
         sent(&wb, cx),
         [Call::TurnResend {
             node_id: 5,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
     // Back: the chat's own line, with what was in its box.

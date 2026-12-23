@@ -1073,7 +1073,8 @@ fn a_refused_edit_stays_an_edit() {
         m.submit("edited"),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("edited".into())
+            prompt: Some("edited".into()),
+            options: Default::default(),
         }]
     );
 }
