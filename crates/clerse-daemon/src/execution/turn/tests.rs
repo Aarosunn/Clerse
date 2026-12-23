@@ -664,8 +664,11 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
         stopped: Some(("go on".into(), Some(0.5))),
     });
     let id = turn.node.id;
-    let replayed = Some(clerse_protocol::Replayed { left_out: 2 });
-    turn.node.content.replayed = replayed;
+    let replayed = Some(clerse_protocol::Replayed {
+        left_out: 2,
+        views_left_out: vec![],
+    });
+    turn.node.content.replayed = replayed.clone();
     let prompt = Prompt {
         text: "all that was said, and: go on".into(),
         attachments: vec![],

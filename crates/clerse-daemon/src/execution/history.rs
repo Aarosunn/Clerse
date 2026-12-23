@@ -190,7 +190,10 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         );
         Ok(Told {
             text,
-            replayed: Some(Replayed { left_out }),
+            replayed: Some(Replayed {
+                left_out,
+                views_left_out: vec![],
+            }),
         })
     }
 

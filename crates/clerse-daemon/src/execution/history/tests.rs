@@ -349,7 +349,7 @@ fn the_first_message_and_the_newest_stay() {
     assert_eq!(r.before("go").unwrap().replayed, Some(Replayed::default()));
     r.budget = 3500;
     let replayed = r.before("go").unwrap().replayed;
-    assert_eq!(replayed, Some(Replayed { left_out: 7 }));
+    assert_eq!(replayed.map(|r| r.left_out), Some(7));
     let told = r.messages(0, 0).unwrap().0;
     assert!(
         told.starts_with("User: THE TASK\n\n[7 earlier messages left out]\n\nAssistant: n7 xxx"),

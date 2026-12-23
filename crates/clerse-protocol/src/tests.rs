@@ -647,7 +647,16 @@ fn turn_send_options_are_flat_optional_and_closed() {
     let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
     assert!(c.resume_fallback);
     let c: NodeContent = serde_json::from_str(r#"{"replayed":{"left_out":3}}"#).unwrap();
-    assert_eq!(c.replayed, Some(Replayed { left_out: 3 }));
+    let mut replayed = Replayed {
+        left_out: 3,
+        views_left_out: vec![],
+    };
+    assert_eq!(c.replayed.as_ref(), Some(&replayed));
+    assert_eq!(json!(replayed), json!({"left_out": 3}));
+    replayed.views_left_out.push("plan".into());
+    let v = json!({"left_out": 3, "views_left_out": ["plan"]});
+    assert_eq!(json!(replayed), v);
+    assert_eq!(serde_json::from_value::<Replayed>(v).unwrap(), replayed);
 }
 
 #[test]

@@ -250,13 +250,7 @@ pub fn linked_context(
     windows: &[NodeId],
     chain: &[Step],
 ) -> Result<Linked, RpcError> {
-    let views: Vec<View> = app
-        .store
-        .list_views(project_id)
-        .map_err(internal)?
-        .into_iter()
-        .filter(|v| v.linked_id.is_some_and(|l| windows.contains(&l)))
-        .collect();
+    let views = linked_to(app, project_id, windows)?;
     if views.is_empty() {
         return Ok(vec![]);
     }
@@ -303,20 +297,59 @@ pub fn linked_context(
     Ok(out)
 }
 
-/// For a session that turned out not to have what came before message `id`: the Views the message
-/// brings itself, and the other linked ones.
-pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<(Vec<ViewId>, Linked), RpcError> {
+#[derive(Default)]
+pub(crate) struct Again {
+    /// The Views the message brings itself.
+    pub brought: Vec<ViewId>,
+    pub linked: Linked,
+    /// The names of linked ones that could not be read.
+    pub unread: Vec<String>,
+}
+
+/// For a session that turned out not to have what came before message `id`.
+pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Again, RpcError> {
     let Some(n) = app.store.get_node(id).map_err(internal)? else {
-        return Ok((vec![], vec![]));
+        return Ok(Again::default());
     };
     let path = app.store.path(id).map_err(internal)?;
     let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-    let brought: Vec<ViewId> = (n.content.attachments.iter())
-        .filter_map(|a| a.view_id)
-        .collect();
-    let mut linked = linked_context(app, n.project_id, &windows, &[])?;
-    linked.retain(|(v, _)| !brought.contains(v));
-    Ok((brought, linked))
+    let recv_window = match windows.last() {
+        Some(&recv) => app.store.window_head(recv).map_err(internal)?,
+        None => None,
+    };
+    let mut again = Again {
+        brought: (n.content.attachments.iter())
+            .filter_map(|a| a.view_id)
+            .collect(),
+        ..Default::default()
+    };
+    for v in linked_to(app, n.project_id, &windows)? {
+        if again.brought.contains(&v.id) {
+            continue;
+        }
+        match render(app, &v, &[], recv_window) {
+            Ok(Some(a)) => again.linked.push((v.id, a)),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("clerse-daemon: node {id}: View {}: {}", v.id, e.message);
+                again.unread.push(name_of(&v));
+            }
+        }
+    }
+    Ok(again)
+}
+
+fn linked_to(app: &App, project_id: ProjectId, windows: &[NodeId]) -> Result<Vec<View>, RpcError> {
+    let mut views = app.store.list_views(project_id).map_err(internal)?;
+    views.retain(|v| v.linked_id.is_some_and(|l| windows.contains(&l)));
+    Ok(views)
+}
+
+fn name_of(v: &View) -> String {
+    match v.item.title.trim().is_empty() {
+        true => format!("View {}", v.id),
+        false => v.item.title.clone(),
+    }
 }
 
 /// `None`: nothing to send, or the receiving chat has it: the View was made by a reply in `chain`, or
@@ -339,11 +372,7 @@ fn render(
     {
         return Ok(None);
     }
-    let name = if t.title.trim().is_empty() {
-        format!("View {}", v.id)
-    } else {
-        t.title.clone()
-    };
+    let name = name_of(v);
     let note = |data: String| AttachmentInput {
         kind: AttachmentKind::Note,
         name: name.clone(),
