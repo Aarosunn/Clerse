@@ -613,6 +613,7 @@ impl Model {
             },
         };
         self.option_cursor = row;
+        self.ticked.none = false;
         if q.optional && row + 1 == count {
             let label = q.options[row].0.clone();
             return self.answer(req, q, Value::Null, label);
@@ -634,7 +635,7 @@ impl Model {
         let picked = self.ticked.options.iter().map(|&i| q.options[i].0.clone());
         let said: Vec<String> = picked.chain(self.ticked.words.clone()).collect();
         if said.is_empty() {
-            self.set_error("nothing is picked yet: 1-9 or Space picks, n declines".into());
+            self.ticked.none = true;
             return vec![];
         }
         self.answer(req, q, said.into(), String::new())
@@ -664,6 +665,7 @@ impl Model {
                     Some(same) => drop(self.ticked.options.insert(same)),
                     None => self.ticked.words = Some(words.into()),
                 }
+                self.ticked.none = false;
                 self.option_cursor = q.options.len() + 1;
                 vec![]
             }
@@ -692,12 +694,7 @@ impl Model {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
         if let Some(tid) = &req.tool_use_id {
-            let summary: String = self
-                .answers
-                .values()
-                .filter_map(said_text)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let summary = super::chosen(&self.answers, &questions(req));
             self.question_answers.insert(
                 tid.clone(),
                 if summary.is_empty() {
@@ -811,7 +808,11 @@ impl Model {
                 // Ticked as they were: only "Done" is asked again.
                 let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
                 let options = all.iter().filter_map(place).collect();
-                *ticked = Ticks { options, words };
+                *ticked = Ticks {
+                    options,
+                    words,
+                    none: false,
+                };
             } else if let Some(words) = words {
                 // What the user wrote is there again when "Other…" is picked again.
                 self.lost_reasons.insert(id.into(), (node, words));

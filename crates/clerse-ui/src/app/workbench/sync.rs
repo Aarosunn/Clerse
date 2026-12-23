@@ -613,6 +613,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
+            let in_box = full && self.in_box;
             let perm_reply = self
                 .perm_reply
                 .as_ref()
@@ -802,6 +803,10 @@ impl Workbench {
                     != perm_reply.as_ref().map(Entity::entity_id)
                 {
                     t.perm_reply = perm_reply;
+                    changed = true;
+                }
+                if t.in_box != in_box {
+                    t.in_box = in_box;
                     changed = true;
                 }
                 if let Some(rm) = reply_meta
