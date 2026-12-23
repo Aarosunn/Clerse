@@ -150,6 +150,8 @@ const ROOMY_SIZE: f32 = 15.5;
 const ROOMY_MIN_H: f32 = 110.;
 /// The chat's message box with one line in it.
 const CHAT_MIN_H: f32 = 21.;
+/// Past this height the message box scrolls.
+pub(crate) const CHAT_MAX_H: f32 = 110.;
 /// How much a new chat's box grows after `/clear`, from one line of its own type.
 pub(crate) const ROOMY_GROWTH: f32 = ROOMY_MIN_H - ROOMY_SIZE * COMPOSER_LINE;
 
@@ -158,7 +160,7 @@ pub const COMPOSER_LINE: f32 = 1.5;
 
 /// The chat composer's box: one row (`min-height: 21px`) to 110 px.
 pub fn chat_box() -> Field {
-    Field::composer(CHAT_MIN_H, 110.)
+    Field::composer(CHAT_MIN_H, CHAT_MAX_H)
 }
 
 /// The btw panel's box: three rows with its 11 px padding (`calc(3 * 1.5em + 16px)`, less the
