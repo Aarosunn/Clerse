@@ -253,6 +253,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         outcome: PermissionOutcome::Allowed,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     });
     assert_eq!(asked(&app)[0], Some(PermissionOutcome::Allowed));
 
@@ -525,6 +526,48 @@ async fn a_late_deny_and_stop_stops_no_later_reply() {
     let prompt = prompt();
     tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
     assert_eq!(turn.node.status, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn a_question_keeps_the_answers_that_its_cli_heard() {
+    let (_dir, app, mut turn) = new_turn();
+    let asked = serde_json::json!({"questions": [{"question": "Example?"}, {"question": "Mode?"}]});
+    turn.handle(DriverEvent::ToolStart(ToolStart {
+        id: "t1".into(),
+        name: "question".into(),
+        kind: ToolKind::Question,
+        input: asked.clone(),
+    }));
+    let DriverEvent::Ask(ask) = bash_ask() else {
+        unreachable!()
+    };
+    let id = ask.id;
+    turn.handle(DriverEvent::Ask(Ask {
+        kind: ToolKind::Question,
+        allow: Allow::Once,
+        input: asked.clone(),
+        ..ask
+    }));
+    let mut said = asked.clone();
+    said["answers"] =
+        serde_json::json!({"Example?": r#"use "Mode?"="fast""#, "Mode?": ["slow", "a, b"]});
+    let request = open_request(&app).await;
+    permissions::respond(&app, &request, Decision::Allow, Some(said.clone()), None).unwrap();
+    let update = turn.asks.decided().await.update;
+    turn.apply_permission(update.unwrap());
+    let stored = || {
+        let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+        node.content.tools[0].input.clone()
+    };
+    assert_eq!(stored(), said);
+    let (told_no, why) = (true, "why".into());
+    turn.handle(DriverEvent::YesNotSaid {
+        ask: id,
+        told_no,
+        why,
+    });
+    let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(node.content.tools[0].input, asked);
 }
 
 #[tokio::test]
@@ -1056,6 +1099,7 @@ async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_c
         outcome: PermissionOutcome::Denied,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     };
     add_own_turn(&app, id, Some(0.5));
     reply::answer_late(&app, id, &no);

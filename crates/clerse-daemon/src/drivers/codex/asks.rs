@@ -376,8 +376,7 @@ pub(super) fn away(questions: &[InputQuestion]) -> Option<Answer> {
     (no_answer(questions).is_none()).then(|| Answer::Choices(questions.iter().map(says).collect()))
 }
 
-/// What the reply keeps of the answer to these questions, in the words of Claude's
-/// (`execution/history.rs` reads them).
+/// What the reply shows as heard of the answer to these questions, in the words of Claude's.
 pub(super) fn result(questions: &[InputQuestion], answer: &Answer) -> (ToolOutcome, String) {
     let Answer::Choices(given) = answer else {
         return (ToolOutcome::Declined, String::new());

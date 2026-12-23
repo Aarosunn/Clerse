@@ -268,7 +268,7 @@ A question is a tool call of `kind` `question`; `input.questions` is `[{question
 
 A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is the user's own words, as they are, in the place of a label, or in a list beside them where several answers go: Claude takes one for every question, another CLI for one with `typed`. To any other question the CLI is told no.
 
-The call stays in the reply. Its `result` holds what the CLI heard: each answer as `"<question>"="<answer>"`, or the words for a user who is away.
+The call stays in the reply. Its `input.answers` holds the answers as `updated_input` had them (there with the reply's next `node_updated`; not if the CLI did not hear them, and not in calls from before 2026-12-23). Its `result` holds what the CLI heard, to show and not to parse: each answer as `"<question>"="<answer>"` without escapes, or the words for a user who is away.
 
 A CLI may also ask and end its turn (Codex, outside plan mode): then the call has no request and no `permission`, and the answer is the next `turn.send`.
 

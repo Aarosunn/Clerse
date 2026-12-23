@@ -33,6 +33,8 @@ pub struct PermUpdate {
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
     pub message: Option<String>,
+    /// What the user answered a question, as the call's input keeps it (PROTOCOL.md, "Questions").
+    pub answers: Option<Value>,
 }
 
 /// The answer to one ask. No `Clone`, private fields and no constructor: only this module makes one,
@@ -460,6 +462,7 @@ pub(crate) fn on_request(
             outcome: PermissionOutcome::Allowed,
             resolved_at: now,
             message: None,
+            answers: None,
         });
         app.emit(
             project_id,
@@ -605,6 +608,7 @@ fn refuse(
         outcome,
         resolved_at: now,
         message: None,
+        answers: None,
     });
     app.emit(
         project_id,
@@ -726,6 +730,9 @@ fn resolve(
                 .map(str::to_owned)
         })
         .flatten();
+    let answers = (updated_input.as_ref())
+        .filter(|_| allowed && p.req.kind == ToolKind::Question)
+        .and_then(|input| input.get("answers").filter(|a| a.is_object()).cloned());
     let say = match decision {
         Decision::Allow | Decision::AllowAlways => Say::Allow {
             input: updated_input,
@@ -754,6 +761,7 @@ fn resolve(
         outcome,
         resolved_at: now,
         message: message.clone(),
+        answers,
     });
     app.emit(
         p.req.project_id,
@@ -864,6 +872,7 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
         outcome: PermissionOutcome::Cancelled,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     });
     let _ = p.turn.send(Decided {
         update,
@@ -901,6 +910,7 @@ fn not_said(
         outcome,
         resolved_at: now,
         message: None,
+        answers: None,
     })
 }
 
