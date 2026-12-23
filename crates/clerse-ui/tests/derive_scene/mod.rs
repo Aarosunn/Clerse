@@ -32,8 +32,6 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> Node {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at: NOW - 4 * 60_000,
     }
 }

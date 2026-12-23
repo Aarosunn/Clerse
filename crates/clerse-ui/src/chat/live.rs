@@ -485,8 +485,6 @@ mod tests {
             content: NodeContent::default(),
             account_id: 1,
             claude_session_id: None,
-            x: 0.,
-            y: 0.,
             created_at: started,
         };
         let mut l = Live::new("/w");

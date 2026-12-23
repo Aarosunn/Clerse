@@ -198,9 +198,6 @@ pub struct Node {
     pub account_id: AccountId,
     /// The CLI's, for this turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
-    /// Reserved, as `y`: clients ignore them.
-    pub x: f64,
-    pub y: f64,
     pub created_at: i64,
 }
 
@@ -854,8 +851,6 @@ mod tests {
             content: NodeContent::default(),
             account_id: 1,
             claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
             created_at: 0,
         }
     }
