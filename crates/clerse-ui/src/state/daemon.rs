@@ -104,6 +104,9 @@ impl Model {
         self.agents.forget_asked();
         self.shells.forget_asked();
         self.agent_chats.forget_asked();
+        for lost in self.lost_answers.values_mut() {
+            lost.agent_asked = false;
+        }
         self.heard.clear();
         self.menu.adding.clear();
         self.undo.drop_in_flight();
@@ -795,6 +798,9 @@ impl Model {
                         self.lists_again.push(call.clone());
                         return vec![call.clone()];
                     }
+                    Call::AgentNodes { agent_id } if e.code == ErrorCode::NotFound => {
+                        self.settle_agent_answers(*agent_id, &[], true);
+                    }
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
@@ -1254,7 +1260,8 @@ impl Model {
                 vec![]
             }
             Call::AgentNodes { agent_id } => {
-                if let Some(nodes) = parse(value) {
+                if let Some(nodes) = parse::<Vec<Node>>(value) {
+                    self.settle_agent_answers(*agent_id, &nodes, true);
                     self.agent_chats.read(*agent_id, nodes);
                 }
                 vec![]
@@ -1371,8 +1378,10 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node }
                 if node.content.agent_id.is_some() =>
             {
+                if let Some(id) = node.content.agent_id {
+                    self.settle_agent_answers(id, std::slice::from_ref(&node), false);
+                }
                 self.agent_chats.upsert(node);
-                self.settle_lost_answers();
             }
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {

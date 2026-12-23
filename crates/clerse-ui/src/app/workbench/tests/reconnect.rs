@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::unsent::Unsent;
 use clerse_protocol::{Node, NodeStatus, PermissionOutcome};
 
 fn delta(offset: usize, text: &str) -> Incoming {
@@ -254,5 +255,70 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
                 t.input.update(cx, |i, cx| i.set_text("", cx))
             });
         }
+    }
+}
+
+/// What the app leaves for the next one, as it is on the disk.
+fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
+    let all = wb.update(cx, |t, cx| t.unsent(cx));
+    serde_json::from_value(json!(all)).unwrap()
+}
+
+/// The daemon is away and nobody knows whether it has the answer, and the app ends; the next one
+/// starts without a daemon, too.
+#[gpui::test]
+fn a_lost_answer_outlives_the_app(cx: &mut TestAppContext) {
+    use PermissionOutcome::{Denied, Pending, TimedOut};
+    let mut ask = permission("r1", 1);
+    ask.tool_use_id = Some("t1".into());
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    let (wb, first) = open_live(cx);
+    first.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    listed(&wb, first, &asked_nodes(Pending, None));
+    first.simulate_keystrokes("enter");
+    first.simulate_input("draft");
+    first.simulate_keystrokes("escape");
+    let event = Event::ControlRequest(ask.clone());
+    incoming(&wb, first, Incoming::msg(ServerMsg::event(event)));
+    first.executor().advance_clock(grace);
+    sent(&wb, first);
+    first.simulate_keystrokes("r");
+    first.simulate_input("because");
+    first.simulate_keystrokes("enter");
+    let calls = sent(&wb, first);
+    assert_eq!(responses(&calls), [("r1".into(), Decision::Deny)]);
+    on_model(&wb, first, |m| m.on_lost(9, &calls[0]));
+    incoming(&wb, first, Incoming::Closed("socket closed".into()));
+    on_model(&wb, first, Model::on_late);
+    let all = left(&wb, first);
+    // (how the request ended while no app was there, the box then)
+    for (end, in_box) in [
+        (None, "draft"),
+        (Some((Denied, Some("because"))), "draft"),
+        (Some((TimedOut, None)), "because\n\ndraft"),
+    ] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+        on_model(&wb, cx, Model::on_late);
+        wb.update(cx, |t, cx| t.unsent_found(all.clone(), cx));
+        draw(cx);
+        assert_eq!(left(&wb, cx), all);
+        let waiting = Vec::from_iter(end.is_none().then(|| ask.clone()));
+        back(&wb, cx, &waiting);
+        let (outcome, message) = end.unwrap_or((Pending, None));
+        listed(&wb, cx, &asked_nodes(outcome, message));
+        assert!(responses(&sent(&wb, cx)).is_empty());
+        if end.is_none() {
+            assert_eq!(left(&wb, cx), all);
+            cx.executor().advance_clock(grace);
+            cx.simulate_keystrokes("r");
+            let field = wb.read_with(cx, |t, _| t.perm_reply.as_ref().unwrap().input.clone());
+            assert_eq!(field.read_with(cx, |i, _| i.content.to_string()), "because");
+            cx.simulate_keystrokes("escape");
+        }
+        super::unsent::select(&wb, cx, 2);
+        assert_eq!(box_text(&wb, cx), in_box, "{end:?}");
+        assert!(responses(&sent(&wb, cx)).is_empty());
     }
 }

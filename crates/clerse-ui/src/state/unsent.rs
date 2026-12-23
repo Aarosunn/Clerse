@@ -5,6 +5,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 pub use super::lost::Of;
+pub use super::lost_answers::LostAnswer;
 
 /// By id and when it was made: ids are used again after a purge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +114,15 @@ pub enum What {
         request: u64,
         stood: Option<NodeId>,
         newest: NodeId,
+    },
+    /// To a request, in the user's words, and nobody knows whether it arrived
+    /// ([`Model::answer_before`]).
+    Answer {
+        request: String,
+        lost: LostAnswer,
+        /// What its card has in the field.
+        field: Option<String>,
+        so_far: HalfGiven,
     },
 }
 

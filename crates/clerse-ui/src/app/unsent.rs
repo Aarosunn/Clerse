@@ -21,6 +21,7 @@ const LAST_WRITE: Duration = Duration::from_secs(2);
 const TEXTS: &str = "unsent.json";
 const LOCK: &str = "lock";
 const NOTHING: &str = "[]";
+const ENDED: &str = "the part of Clerse that writes it has stopped";
 
 pub fn dir() -> PathBuf {
     clerse_protocol::data_dir().join("unsent")
@@ -39,25 +40,34 @@ pub enum Said {
     NotRead(String),
 }
 
-pub struct Keeper(Sender<Job>);
+pub struct Keeper {
+    jobs: Sender<Job>,
+    say: UnboundedSender<Said>,
+}
 
 impl Keeper {
     pub fn start(root: PathBuf) -> (Keeper, UnboundedReceiver<Said>) {
         let (jobs, todo) = mpsc::channel();
         let (say, said) = unbounded();
+        let keeper = Keeper {
+            jobs,
+            say: say.clone(),
+        };
         std::thread::spawn(move || run(Store::new(root), &todo, &say));
-        (Keeper(jobs), said)
+        (keeper, said)
     }
 
     /// `taken`: how many of the batches found are part of `all`. Their old files go once it is
     /// written.
     pub fn keep(&self, all: Vec<Unsent>, taken: usize) {
-        self.0.send(Job::Keep(all, taken)).ok();
+        if self.jobs.send(Job::Keep(all, taken)).is_err() {
+            self.say.unbounded_send(Said::NotSaved(ENDED.into())).ok();
+        }
     }
 
     pub fn done(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::sync_channel(1);
-        self.0.send(Job::Done(tx)).map_err(|e| e.to_string())?;
+        (self.jobs.send(Job::Done(tx))).map_err(|_| ENDED.to_string())?;
         rx.recv_timeout(LAST_WRITE)
             .unwrap_or_else(|_| Err("the disk does not answer".into()))
     }
