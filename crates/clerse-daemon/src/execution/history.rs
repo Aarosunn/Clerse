@@ -323,10 +323,8 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{p
         };
         let mut at = 0;
         for (i, t) in c.tools.iter().enumerate() {
-            // An old row does not say where the call fell: after the text.
-            let to = t.text_offset.map_or(c.text.len(), |o| {
-                c.text.floor_char_boundary(o as usize).max(at)
-            });
+            let to = t.text_offset.unwrap_or_default() as usize;
+            let to = c.text.floor_char_boundary(to).max(at);
             say(&guarded(&c.text[at..to]), true);
             at = to;
             if !counted.contains(&i) {

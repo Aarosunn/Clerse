@@ -535,8 +535,8 @@ async fn watch(
                     }
                     break;
                 }
-                Some(task) = live.running.stop_asked() => live.session.stop_task(&task),
-                Some(decided) = live.asks.decided() => {
+                task = live.running.stop_asked() => live.session.stop_task(&task),
+                decided = live.asks.decided() => {
                     tell_decided(&app, decided, &mut live.agents, &mut live.session);
                 }
                 _ = tokio::time::sleep_until(at) => break,
@@ -629,8 +629,8 @@ async fn watch(
             }
             _ = &mut timer, if !works => break,
             Some(question) = to_ask.recv() => session.ask(question),
-            Some(task) = running.stop_asked() => session.stop_task(&task),
-            Some(decided) = asks.decided() => tell_decided(&app, decided, agents, session),
+            task = running.stop_asked() => session.stop_task(&task),
+            decided = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());

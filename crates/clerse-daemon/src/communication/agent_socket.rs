@@ -162,6 +162,10 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
         return;
     };
     let Some(mut peer) = app.agent_keys.connect(&secret) else {
+        eprintln!(
+            "clerse-daemon: warn: agents' socket: refused a client: its key is unknown, in use, or of a \
+             session that is over"
+        );
         return;
     };
     let tools = Arc::new(Offer {

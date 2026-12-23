@@ -1006,6 +1006,22 @@ async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
 }
 
 #[tokio::test]
+async fn an_agy_installed_while_the_daemon_runs_is_found() {
+    let mut env = Env::new("allow").await;
+    env.agy_bin = Some(env.dir.path().join("agy.sh"));
+    env.restart().await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let account = json!({ "driver": "antigravity", "name": "Antigravity" });
+    let account = c.call("account.add", account).await["id"].clone();
+    let send = json!({ "node_id": root, "prompt": "hi", "account_id": account });
+    let (_, why) = c.try_call("turn.send", send.clone()).await.unwrap_err();
+    assert!(why.contains("Antigravity is not installed"), "{why}");
+    agy_bin(&env, &start(), "");
+    c.call("turn.send", send).await;
+}
+
+#[tokio::test]
 async fn not_installed_and_signed_out_say_so() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

@@ -467,7 +467,6 @@ fn subagent_lifecycle_and_tool_use_lines_parse_defensively() {
         vec![CliEvent::TaskUpdated {
             task_id: "a9c".into(),
             status: Some("completed".into()),
-            end_time: Some(1_796_725_333_966),
             background: false,
         }]
     );

@@ -9,6 +9,10 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The labels of the two limits that every CLI has.
+pub(crate) const SESSION_LIMIT: &str = "Current session";
+pub(crate) const WEEK_LIMIT: &str = "This week";
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum DriverEvent {
     /// Can come again in every turn.

@@ -23,6 +23,14 @@ pub(crate) use files::Known;
 use files::{Look, Prints};
 
 /// `None`: nobody is asked about its files.
+/// What is asked about in a folder. Codex asks about nothing.
+fn whats_asked(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Antigravity => "files that Antigravity reads by itself",
+        Driver::Claude | Driver::Codex | Driver::Unknown => "its own Claude settings",
+    }
+}
+
 fn setting_key(driver: Driver) -> Option<&'static str> {
     match driver {
         Driver::Claude => Some("folder_claude"),
@@ -259,16 +267,14 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
     };
     Err(RpcError::folder_question(
         driver,
-        match driver {
-            Driver::Antigravity => format!(
-                "this folder has files that Antigravity reads by itself{why}: say first whether to start"
-            ),
-            _ => {
-                format!(
-                    "this folder has its own Claude settings{why}: say first whether to use them"
-                )
+        format!(
+            "this folder has {}{why}: say first whether to {}",
+            whats_asked(driver),
+            match driver {
+                Driver::Antigravity => "start",
+                Driver::Claude | Driver::Codex | Driver::Unknown => "use them",
             }
-        },
+        ),
     ))
 }
 
@@ -325,13 +331,22 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
         return vec![];
     };
     match decided(app, &project, driver) {
-        Ok(Stands::Ask(changed)) if changed.is_empty() => vec![
-            "this folder has its own Claude settings: you are asked about them before the agent runs"
-                .into(),
-        ],
-        Ok(Stands::Ask(changed)) => (lines(&changed).iter())
-            .map(|c| format!("{c} since you allowed this folder's Claude settings: you are asked again before the agent runs"))
-            .collect(),
+        Ok(Stands::Ask(changed)) if changed.is_empty() => vec![format!(
+            "this folder has {}: you are asked about them before the agent runs",
+            whats_asked(driver)
+        )],
+        Ok(Stands::Ask(changed)) => {
+            let allowed = match driver {
+                Driver::Antigravity => "files for Antigravity",
+                Driver::Claude | Driver::Codex | Driver::Unknown => "Claude settings",
+            };
+            let again = format!(
+                "since you allowed this folder's {allowed}: you are asked again before the agent runs"
+            );
+            (lines(&changed).iter())
+                .map(|c| format!("{c} {again}"))
+                .collect()
+        }
         Ok(_) | Err(_) => vec![],
     }
 }

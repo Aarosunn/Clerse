@@ -423,7 +423,7 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: root.clone(),
         agent_tools: None,
     };

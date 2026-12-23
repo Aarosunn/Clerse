@@ -41,9 +41,10 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
 
 /// Why `prompt` is not sent to a chat of this CLI: it would be plain text to it.
 pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
-    let first = prompt.split_whitespace().next()?;
-    (driver == Driver::Antigravity && first == "/compact")
-        .then(|| format!("{first} is not available with Antigravity"))
+    match driver {
+        Driver::Antigravity => acp::no_command(prompt),
+        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+    }
 }
 
 /// Does [`Origin::Fork`] open a copy? If not, only a turn that follows the session's last one may
@@ -361,13 +362,14 @@ impl AnySession {
         }
     }
 
-    /// Unix ms. Of a Claude: it has the folder's files as they were then.
-    pub(crate) fn opened_at(&self) -> i64 {
+    /// Unix ms: since when it has the files of its folder as they were then. `None`: it reads them
+    /// anew.
+    pub(crate) fn files_since(&self) -> Option<i64> {
         match self {
-            AnySession::Claude(s) => s.opened_at(),
-            AnySession::Codex(_) | AnySession::Acp(_) => i64::MAX,
+            AnySession::Claude(s) => Some(s.opened_at()),
+            AnySession::Codex(_) | AnySession::Acp(_) => None,
             #[cfg(test)]
-            AnySession::Script(_) => 0,
+            AnySession::Script(_) => Some(0),
         }
     }
 
