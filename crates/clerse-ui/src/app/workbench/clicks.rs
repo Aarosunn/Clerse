@@ -71,7 +71,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(
-                    clerse_theme::motion::DRAWER_OUT_MS,
+                    clerse_theme::motion::DRAWER_OUT.ms,
                 ))
                 .await;
             this.update(cx, |t, cx| {

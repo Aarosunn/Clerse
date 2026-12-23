@@ -21,31 +21,28 @@ impl ThreadWindow {
         let handoff =
             rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
         if handoff {
-            return motion::animate_eased(
+            return motion::play(
                 div().relative().child(el),
                 gpui::ElementId::Name(
                     format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
                 ),
-                motion::dur(motion::QUEUE_SLIDE_MS),
-                motion::ease_lift,
+                motion::QUEUE_SLIDE,
                 move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
             );
         }
         if !rises {
             let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
-            return motion::animate_eased(
+            return motion::play(
                 div().relative().child(el),
                 key,
-                motion::dur(motion::WORD_UP_MS),
-                motion::ease_bump,
+                motion::WORD_UP,
                 move |d, e| d.top(u(motion::WORD_UP_EM * em * (1. - e))),
             );
         }
-        motion::animate_eased(
+        motion::play(
             div().relative().child(el),
             key,
-            motion::dur(motion::BUMP_MS),
-            motion::ease_bump,
+            motion::MESSAGE_IN,
             move |d, e| {
                 let (y, o) = motion::bump(e);
                 d.top(u(y)).opacity(o)

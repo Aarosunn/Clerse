@@ -291,7 +291,7 @@ impl ThreadWindow {
             )
             .into(),
         );
-        motion::animate_eased(row, id, motion::fast(), motion::ease_css, move |d, t| {
+        motion::play(row, id, motion::MESSAGE_ACTIONS, move |d, t| {
             d.opacity(if shown { t } else { 1. - t })
         })
     }

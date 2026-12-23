@@ -231,7 +231,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         );
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(
-                clerse_theme::motion::FOLD_MS + 20,
+                clerse_theme::motion::TOOL_FOLD.ms + 20,
             ));
         cx.run_until_parked();
         draw(cx);
