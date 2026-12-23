@@ -488,6 +488,8 @@ pub struct Model {
     /// What the user wrote in an answer that is on its way, by the request's id: until the daemon
     /// says that it has it. Empty for an answer without words.
     sent_words: HashMap<String, Words>,
+    /// Answers that did not arrive as far as anybody knows, by the request's id.
+    lost_answers: HashMap<String, lost_answers::LostAnswer>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
     /// Windows just cleared, by their heads, until the workbench closed what hung from them.
@@ -722,6 +724,7 @@ impl Model {
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
+            lost_answers: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
             again: vec![],
@@ -1227,6 +1230,7 @@ mod heard;
 mod keys;
 pub mod looks;
 mod lost;
+mod lost_answers;
 mod nav;
 pub mod no_daemon;
 mod notes;

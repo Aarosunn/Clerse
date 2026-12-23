@@ -2,7 +2,7 @@
 //! events: everything is read again, and nothing on screen shows it.
 
 use super::*;
-use clerse_protocol::{Node, NodeStatus};
+use clerse_protocol::{Node, NodeStatus, PermissionOutcome};
 
 fn delta(offset: usize, text: &str) -> Incoming {
     Incoming::msg(ServerMsg::event(Event::AssistantDelta {
@@ -181,4 +181,87 @@ fn a_reply_that_ended_in_the_gap_lets_the_held_message_go(cx: &mut TestAppContex
         matches!(&calls[..], [Call::TurnSend { node_id: 4, prompt, .. }] if prompt == "held"),
         "{calls:?}"
     );
+}
+
+/// The daemon's node 2 after the request of its call was answered so.
+fn asked_nodes(outcome: PermissionOutcome, message: Option<&str>) -> Vec<Node> {
+    let mut nodes = nodes("");
+    nodes[1].content.tools = vec![clerse_protocol::ToolCall {
+        id: "t1".into(),
+        name: "Bash".into(),
+        permission: Some(clerse_protocol::ToolPermission {
+            outcome,
+            requested_at: 1,
+            resolved_at: Some(2),
+            message: message.map(str::to_string),
+        }),
+        ..Default::default()
+    }];
+    nodes
+}
+
+/// `r`, a reason and Enter, and the connection breaks: nobody knows whether the daemon has it. The
+/// request still waits: its card has the reason in its field, and nothing goes out by itself. The
+/// daemon had it: the reason is nowhere. The request ended otherwise: the reason is in the chat's
+/// box, a paragraph of its own. It is all the same how long the connection was away.
+#[gpui::test]
+fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestAppContext) {
+    use PermissionOutcome::{Denied, Pending, TimedOut};
+    let mut ask = permission("r1", 1);
+    ask.tool_use_id = Some("t1".into());
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    for away in [false, true] {
+        // (how the request ended while nobody listened, the box then)
+        for (end, in_box) in [
+            (None, "draft"),
+            (Some((Denied, Some("because"))), "draft"),
+            (Some((TimedOut, None)), "because\n\ndraft"),
+            (Some((Denied, Some("another window"))), "because\n\ndraft"),
+        ] {
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input("draft");
+            cx.simulate_keystrokes("escape");
+            let event = Event::ControlRequest(ask.clone());
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+            cx.executor().advance_clock(grace);
+            sent(&wb, cx);
+            cx.simulate_keystrokes("r");
+            cx.simulate_input("because");
+            cx.simulate_keystrokes("enter");
+            let calls = sent(&wb, cx);
+            assert_eq!(responses(&calls), [("r1".into(), Decision::Deny)]);
+            on_model(&wb, cx, |m| m.on_lost(9, &calls[0]));
+            incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+            if away {
+                on_model(&wb, cx, Model::on_late);
+            }
+            assert_eq!(box_text(&wb, cx), "draft", "not known yet");
+            let waiting = if end.is_none() {
+                vec![ask.clone()]
+            } else {
+                vec![]
+            };
+            back(&wb, cx, &waiting);
+            assert_eq!(box_text(&wb, cx), "draft", "not known yet");
+            let (outcome, message) = end.unwrap_or((Pending, None));
+            listed(&wb, cx, &asked_nodes(outcome, message));
+            assert_eq!(box_text(&wb, cx), in_box, "{away} {end:?}");
+            assert!(responses(&sent(&wb, cx)).is_empty());
+            if end.is_none() {
+                cx.executor().advance_clock(grace);
+                cx.simulate_keystrokes("r");
+                let field = wb.read_with(cx, |t, _| t.perm_reply.as_ref().unwrap().input.clone());
+                assert_eq!(field.read_with(cx, |i, _| i.content.to_string()), "because");
+                cx.simulate_keystrokes("enter");
+                assert_eq!(sent(&wb, cx), calls);
+                on_model(&wb, cx, |m| m.on_response(&calls[0], Ok(json!(null))));
+                assert_eq!(box_text(&wb, cx), "draft");
+            }
+            wb.update_in(cx, |t, _, cx| {
+                t.input.update(cx, |i, cx| i.set_text("", cx))
+            });
+        }
+    }
 }
