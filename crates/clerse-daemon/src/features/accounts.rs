@@ -2,6 +2,7 @@
 //! hands that folder to the CLI; it never opens it and never handles a sign-in.
 
 use crate::App;
+use crate::control::paths;
 use crate::data::store::AccountRow;
 use crate::drivers::{self, acp, claude, codex};
 use crate::errors::{bad_request, internal, not_found};
@@ -193,7 +194,13 @@ fn tidy_folder(dir: &str) -> Result<String, RpcError> {
     Ok(tidy.to_string_lossy().into_owned())
 }
 
+/// Where it really is: a link to a login is that login.
 fn login_folder(a: &AccountRow) -> Option<PathBuf> {
+    let folder = named_folder(a)?;
+    Some(paths::real(&folder).unwrap_or(folder))
+}
+
+fn named_folder(a: &AccountRow) -> Option<PathBuf> {
     if let Some(dir) = &a.config_dir {
         return Some(dir.into());
     }
@@ -407,6 +414,21 @@ mod tests {
         ] {
             assert_eq!(sign_in(driver, folder, bin), line);
         }
+    }
+
+    #[test]
+    fn a_link_to_a_login_is_that_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let at = |name: &str| Some(dir.path().join(name).to_string_lossy().into_owned());
+        let add = |name: &str| add(&app, Driver::Codex, name.into(), None, at(name));
+        std::fs::create_dir(dir.path().join("own")).unwrap();
+        std::os::unix::fs::symlink("own", dir.path().join("link")).unwrap();
+        std::os::unix::fs::symlink("later", dir.path().join("early")).unwrap();
+        add("own").unwrap();
+        assert_eq!(add("link").unwrap_err().code, ErrorCode::AlreadyExists);
+        add("early").unwrap();
+        assert_eq!(add("later").unwrap_err().code, ErrorCode::AlreadyExists);
     }
 
     #[tokio::test]
