@@ -232,6 +232,9 @@ impl Live {
     }
 
     pub fn send_all(&mut self, calls: Vec<Call>) {
+        if calls.is_empty() {
+            return;
+        }
         self.ask(calls);
         self.dirty = true;
     }
@@ -503,6 +506,16 @@ mod tests {
             ])),
         );
         l
+    }
+
+    #[test]
+    fn nothing_to_send_asks_for_no_new_derive() {
+        let mut l = Live::new("/w");
+        l.dirty = false;
+        l.send_all(vec![]);
+        assert!(!l.dirty);
+        l.send_all(vec![Call::ProjectList {}]);
+        assert!(l.dirty);
     }
 
     fn result(node_id: NodeId) -> Event {
