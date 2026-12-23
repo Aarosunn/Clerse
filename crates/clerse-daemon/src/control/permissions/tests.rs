@@ -590,3 +590,67 @@ async fn the_inbox_keeps_a_decision_that_the_event_log_did_not() {
         (request.as_str(), PermissionOutcome::Denied)
     );
 }
+
+#[tokio::test]
+async fn a_yes_is_forgotten_once_its_call_is_over_and_an_open_ask_is_kept() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let mut asks = Asks::new(&app);
+    let (said, open) = (
+        bash_ask("said", PermissionMode::Auto),
+        bash_ask("open", PermissionMode::Auto),
+    );
+    let said_id = said.id;
+    asks.ask(pid, asst, said);
+    asks.ask(pid, asst, open);
+    let of = |tool: &str| {
+        let pending = app.perms.pending();
+        let found = pending
+            .into_iter()
+            .find(|r| r.tool_use_id.as_deref() == Some(tool));
+        found.unwrap().request_id
+    };
+    respond(&app, &of("tu_said"), Decision::Allow, None, None).unwrap();
+    assert!(asks.decided().await.verdict.is_some_and(|v| v.is_yes()));
+    asks.call_over("tu_said");
+    asks.call_over("tu_open");
+    assert_eq!(asks.kept(), 1, "the open one stays");
+    assert_eq!(asks.yes_not_said(said_id, false, "late"), None);
+}
+
+#[tokio::test]
+async fn an_ask_that_nobody_answers_is_never_approved() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let mut events = app.events.subscribe();
+    let ends: [fn(&mut Asks, &Arc<App>); 4] = [
+        |asks, _| assert!(asks.turn_over("turn ended").is_empty()),
+        |asks, _| asks.call_over("tu_r"),
+        |_, app| {
+            let id = app.perms.pending()[0].request_id.clone();
+            on_timeout_expired(app, &id, i64::MAX);
+        },
+        |asks, app| {
+            let ask = app.perms.lock().pending.values().next().unwrap().ask;
+            withdraw(app, ask);
+            asks.call_over("tu_r");
+        },
+    ];
+    for end in ends {
+        let mut asks = Asks::new(&app);
+        asks.ask(pid, asst, bash_ask("r", PermissionMode::Auto));
+        end(&mut asks, &app);
+        drop(asks);
+        assert!(app.perms.pending().is_empty());
+    }
+    let mut outcomes = vec![];
+    while let Ok((_, event)) = events.try_recv() {
+        if let Event::PermissionResolved { outcome, .. } = &*event {
+            outcomes.push(*outcome);
+        }
+    }
+    assert_eq!(outcomes.len(), 4, "{outcomes:?}");
+    assert!(
+        !outcomes.contains(&Some(PermissionOutcome::Allowed)),
+        "{outcomes:?}"
+    );
+    assert_eq!(app.store.allow_rules().unwrap(), []);
+}

@@ -181,6 +181,20 @@ impl Asks {
         (!again).then_some((asked.node_id, update))
     }
 
+    /// The CLI has the call's result: no yes for it can go unsaid any more.
+    pub(crate) fn call_over(&mut self, tool_use_id: &str) {
+        let inner = self.app.perms.lock();
+        let open: HashSet<AskId> = (inner.pending.values()).map(|p| p.ask).collect();
+        drop(inner);
+        (self.asked)
+            .retain(|ask, a| open.contains(ask) || a.tool_use_id.as_deref() != Some(tool_use_id));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        self.asked.len()
+    }
+
     pub(crate) fn dropped(&mut self) -> Vec<AskId> {
         std::mem::take(&mut self.dropped)
     }

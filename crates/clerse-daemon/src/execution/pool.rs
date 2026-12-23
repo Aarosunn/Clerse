@@ -4,7 +4,7 @@
 use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
-use crate::drivers::event::{DriverEvent, Woke};
+use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
 use crate::execution::reply;
@@ -607,6 +607,9 @@ async fn watch(
                     running.on_line(line, whose.tip, agents.tools(), false);
                 }
                 Ok(DriverEvent::Agent(line)) => {
+                    if let AgentLine::ToolResult(l) = &line {
+                        asks.call_over(&l.tool_use_id);
+                    }
                     agents.on_event(&app, line, &whose.setup.cwd, None);
                 }
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
