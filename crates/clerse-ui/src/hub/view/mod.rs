@@ -664,10 +664,11 @@ fn overlay_at(
     tx: &Tx,
     local: &SheetUi,
     wait: &waiting::WaitUi,
+    window: &Window,
 ) -> AnyElement {
     let s = match o {
         Overlay::Settings(s) => s,
-        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait),
+        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait, window),
     };
     let r = fit::overlay(w, h, settings::SIZE, 84.);
     let mut s = (**s).clone();
@@ -892,7 +893,7 @@ impl Render for MenuView {
         )
         .children(back)
         .children(scrim)
-        .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
+        .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait, window)))
         .children(self.scene.keys.as_ref().map(|k| keys_sheet_over(k, &tx)))
         .children(toast)
     }
