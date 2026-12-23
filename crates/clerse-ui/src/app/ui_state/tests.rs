@@ -417,6 +417,60 @@ fn a_fork_is_seeded_once_and_a_model_that_is_gone_shows_as_its_id() {
     assert_eq!(c.options(4), picked(4, "gpt-4", None), "and is still sent");
 }
 
+/// Thread 1 at message `tip`, by which it runs on `chat`; what its next message runs on then.
+fn after(c: &mut Controls, tip: NodeId, chat: TurnOptions) -> TurnOptions {
+    c.follow(1, tip, || chat);
+    c.options(1)
+}
+
+#[test]
+fn a_picked_level_stays_while_the_model_follows_the_chat() {
+    let mut c = controls();
+    after(&mut c, 2, picked(1, "opus", Some("low")));
+    c.apply(UiAction::TogglePicker {
+        win: 1,
+        own: own("Opus 5.5"),
+        levels: true,
+    });
+    c.apply(UiAction::PickRow(Level(2)));
+    c.picked(1, Some(2));
+    let level = c.options(1).effort.unwrap();
+    assert_ne!(level, "low");
+    let sonnet = picked(1, "sonnet", Some("low"));
+    assert_eq!(after(&mut c, 4, sonnet), picked(1, "sonnet", Some(&level)));
+    // Also after the chat ran on the same level for one message.
+    after(&mut c, 6, picked(1, "opus", Some(&level)));
+    let next = after(&mut c, 8, picked(1, "opus", Some("low")));
+    assert_eq!(next, picked(1, "opus", Some(&level)));
+}
+
+#[test]
+fn a_pick_made_while_the_last_message_is_on_its_way_stays() {
+    let mut c = controls();
+    let pick = |c: &mut Controls, options: TurnOptions| {
+        c.pick_again(1, options);
+        c.picked(1, Some(2));
+    };
+    after(&mut c, 2, picked(1, "opus", None));
+    pick(&mut c, picked(2, "opus", None));
+    c.sent(1);
+    assert_eq!(c.options(1), picked(2, "opus", None), "not back to the old");
+    let next = picked(4, "gpt-6.3-astra", None);
+    pick(&mut c, next.clone());
+    assert_eq!(after(&mut c, 4, picked(2, "opus", None)), next);
+}
+
+#[test]
+fn an_open_picker_follows_the_chat_to_its_new_account() {
+    let mut c = controls();
+    after(&mut c, 2, picked(1, "haiku", None));
+    open(&mut c, 1, "Haiku 5.5");
+    after(&mut c, 4, picked(4, "gpt-5.6-terra", None));
+    let rows = c.picker().unwrap().rows;
+    assert_eq!(rows.account, Some(3));
+    assert!(rows.model.is_some());
+}
+
 #[test]
 fn a_plus_row_the_cli_does_not_have_is_dim_and_says_so() {
     let mut c = controls();

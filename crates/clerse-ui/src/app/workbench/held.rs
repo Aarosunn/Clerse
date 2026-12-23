@@ -56,6 +56,10 @@ impl Workbench {
         for (win, node, message, send) in ended {
             // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
             if send && !l.model.is_off_canvas(node) {
+                if let Some(line) = l.model.own_line(win as NodeId) {
+                    let chat = || l.model.inherited_options(line.tip);
+                    self.controls.follow(win, line.tip, chat);
+                }
                 l.model.turn_options = self.controls.options(win);
                 let text = message.text.clone();
                 let calls = l.model.submit_to(node, message);
