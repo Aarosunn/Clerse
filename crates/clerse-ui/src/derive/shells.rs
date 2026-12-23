@@ -236,7 +236,11 @@ mod tests {
             old_rights(m, 1, &nodes, &nodes[cleared..])
         };
         let set = |m: &mut Model, mode| {
-            m.apply(clerse_protocol::Event::ChatModeUpdated { node_id: 1, mode })
+            m.apply(clerse_protocol::Event::ChatModeUpdated {
+                node_id: 1,
+                mode,
+                bypass_cli: None,
+            })
         };
         assert_eq!(lines(&m, 0), [], "nobody knows the mode yet");
         set(&mut m, PermissionMode::Bypass);

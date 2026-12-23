@@ -1064,6 +1064,7 @@ fn switching_projects_clears_per_project_node_maps() {
     m.apply(Event::ChatModeUpdated {
         node_id: 10,
         mode: clerse_protocol::PermissionMode::Bypass,
+        bypass_cli: None,
     });
     assert_eq!(
         m.permission_mode(10),

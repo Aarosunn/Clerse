@@ -43,6 +43,7 @@ pub fn apply_note_edits(model: &mut Model, mut edits: Vec<(ViewId, String)>) -> 
     edits.sort_by_key(|(view, _)| *view);
     let mut calls = Vec::new();
     for (view, text) in edits {
+        model.saving(view, &text);
         let Some(call) = note_text_call(model, view, &text) else {
             continue;
         };

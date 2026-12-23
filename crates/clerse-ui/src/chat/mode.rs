@@ -13,6 +13,8 @@ pub struct Modes {
     pub bypass: bool,
     /// Its login has no Auto: a chat in it runs in the CLI's asking mode (`Account::auto_asks`).
     pub asks: bool,
+    /// The chat's Bypass is for another CLI: the next turn runs in Auto.
+    pub not_its_bypass: bool,
 }
 
 impl Modes {
@@ -22,6 +24,7 @@ impl Modes {
             driver,
             bypass: true,
             asks: false,
+            not_its_bypass: false,
         }
     }
 
@@ -32,6 +35,7 @@ impl Modes {
             driver: a.driver,
             bypass: a.capabilities.modes.contains(&PermissionMode::Bypass),
             asks: a.auto_asks,
+            not_its_bypass: false,
         })
     }
 }
@@ -49,6 +53,11 @@ pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
 /// (approvals off), and the artifact's tooltip style. `of`: the chat's account, as auto is another
 /// thing with each CLI (ADR 0029). Without Bypass it says why a click does nothing.
 pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
+    let mode = if of.not_its_bypass {
+        PermissionMode::Auto
+    } else {
+        mode
+    };
     let (label, tone, what) = match (mode, of.driver) {
         (PermissionMode::Auto, _) if of.asks => (
             "ask",

@@ -3,6 +3,15 @@
 use super::*;
 use std::path::Path;
 
+/// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
+fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
+    let own = |q: Question| match answers.get(&q.question) {
+        Some(Value::String(said)) if q.options.iter().all(|o| o.0 != *said) => Some(said.clone()),
+        _ => None,
+    };
+    questions(req).into_iter().filter_map(own).collect()
+}
+
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
@@ -530,6 +539,7 @@ impl Model {
     }
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        self.front_moved();
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
             self.status.clear();
@@ -587,6 +597,7 @@ impl Model {
     /// another card or question stands there by now: the words were not meant for that.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
+        self.front_moved();
         let req = self.front().filter(|r| r.request_id == id).cloned();
         let Some(req) = req.filter(|_| !words.is_empty() && at == self.answers.len()) else {
             return vec![];
@@ -664,22 +675,12 @@ impl Model {
         let front = self.front_request() == Some(id);
         let words = match message {
             Some(m) => m.clone(),
-            None if front && *decision == Decision::Allow => self.own_answers(req).join("\n\n"),
+            None if front && *decision == Decision::Allow => {
+                own_words_in(&self.answers, req).join("\n\n")
+            }
             None => String::new(),
         };
         self.sent_words.insert(id.clone(), (req.node_id, words));
-    }
-
-    /// The answers so far to the questions of `req`, the front request, that are the user's own
-    /// words.
-    fn own_answers(&self, req: &PermissionRequest) -> Vec<String> {
-        let own = |q: Question| match self.answers.get(&q.question) {
-            Some(Value::String(said)) if q.options.iter().all(|o| o.0 != *said) => {
-                Some(said.clone())
-            }
-            _ => None,
-        };
-        questions(req).into_iter().filter_map(own).collect()
     }
 
     /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
@@ -689,8 +690,10 @@ impl Model {
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
         // Of an answer that is on its way the daemon says what became of it.
-        if was_front && !self.sent_words.contains_key(id) {
-            words.extend(self.own_answers(req));
+        let kept = self.answers_kept.remove(id).map(|(_, answers)| answers);
+        if !self.sent_words.contains_key(id) {
+            let answers = kept.as_ref().or(was_front.then_some(&self.answers));
+            words.extend(answers.map_or(vec![], |a| own_words_in(a, req)));
         }
         words.extend(crate::hub::live::request_left(
             &mut self.menu,

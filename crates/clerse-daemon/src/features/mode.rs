@@ -70,8 +70,14 @@ pub(crate) fn ensure_window_head(
 /// until it asks. After the branch's `node_created`.
 pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {
     if mode != PermissionMode::default() {
-        let node_id = head.id;
-        app.emit(head.project_id, Event::ChatModeUpdated { node_id, mode });
+        app.emit(
+            head.project_id,
+            Event::ChatModeUpdated {
+                node_id: head.id,
+                mode,
+                bypass_cli: bypass_cli(&app.store, head.id, mode),
+            },
+        );
     }
 }
 
@@ -101,6 +107,12 @@ pub(crate) fn for_cli(
     Ok(PermissionMode::Auto)
 }
 
+/// The CLI the mode of window `head`, `mode`, is for: that of a `Bypass`.
+fn bypass_cli(store: &Store, head: NodeId, mode: PermissionMode) -> Option<Driver> {
+    let picked = (mode == PermissionMode::Bypass).then(|| picked_for(store, head).ok());
+    picked.flatten()
+}
+
 fn picked_for(store: &Store, head: NodeId) -> Result<Driver, RpcError> {
     let stored = store.get_setting(&scope(head), CLI_KEY).map_err(internal)?;
     if let Some(v) = stored {
@@ -127,7 +139,7 @@ pub(crate) fn moves_to(
 ) -> Result<(), RpcError> {
     let _order = app.mode_changes();
     if for_cli(&app.store, head, driver)? != get_for_head(&app.store, head)? {
-        put(app, project, head, PermissionMode::Auto)?;
+        put(app, project, head, PermissionMode::Auto, None)?;
     }
     Ok(())
 }
@@ -183,6 +195,7 @@ pub(crate) fn get_mode(app: &App, node_id: NodeId) -> Result<ChatMode, RpcError>
     Ok(ChatMode {
         node_id: head,
         mode,
+        bypass_cli: bypass_cli(&app.store, head, mode),
     })
 }
 
@@ -206,6 +219,7 @@ pub(crate) fn set_mode(
 
     let _order = app.mode_changes();
     let head = window_head(&app.store, node_id)?;
+    let mut cli = None;
     if mode == PermissionMode::Bypass {
         let account = match account {
             Some(id) => id,
@@ -216,26 +230,31 @@ pub(crate) fn set_mode(
                 last.map_or(node.account_id, |n| n.account_id)
             }
         };
-        // Before the mode: a `Bypass` never stands beside the CLI of an older pick.
-        let cli = json!(driver_of(&app.store, account)?);
-        (app.store.set_setting(&scope(head), CLI_KEY, &cli)).map_err(internal)?;
+        cli = Some(driver_of(&app.store, account)?);
     }
-    put(app, node.project_id, head, mode)?;
+    put(app, node.project_id, head, mode, cli)?;
     Ok(ChatMode {
         node_id: head,
         mode,
+        bypass_cli: cli,
     })
 }
 
-/// Stores `mode` for window `head`, ends its idle processes of another one and says so. The caller
+/// Stores `mode` for window `head` (a `Bypass` with the CLI it is for), ends its idle processes of another one and says so. The caller
 /// holds [`App::mode_changes`].
 fn put(
     app: &Arc<App>,
     project: ProjectId,
     head: NodeId,
     mode: PermissionMode,
+    cli: Option<Driver>,
 ) -> Result<(), RpcError> {
     let prev = get_for_head(&app.store, head)?;
+    let prev = (prev, bypass_cli(&app.store, head, prev));
+    // Before the mode: a `Bypass` never stands beside the CLI of an older pick.
+    if let Some(cli) = cli {
+        (app.store.set_setting(&scope(head), CLI_KEY, &json!(cli))).map_err(internal)?;
+    }
     let val = serde_json::to_value(mode).map_err(internal)?;
     app.store
         .set_setting(&scope(head), SETTING_KEY, &val)
@@ -249,12 +268,13 @@ fn put(
         }
     }
 
-    if prev != mode {
+    if prev != (mode, cli) {
         app.emit(
             project,
             Event::ChatModeUpdated {
                 node_id: head,
                 mode,
+                bypass_cli: cli,
             },
         );
     }
@@ -395,14 +415,23 @@ mod tests {
 
         set_mode(&app, a, Bypass, None).unwrap();
         assert_eq!(modes(), [Bypass, Bypass, Auto]);
-        set_mode(&app, a, Bypass, Some(codex)).unwrap();
+        let mut events = app.events.subscribe();
+        let set = set_mode(&app, a, Bypass, Some(codex)).unwrap();
         assert_eq!(modes(), [Auto, Auto, Bypass], "a new pick");
+        assert_eq!(set.bypass_cli, Some(Driver::Codex));
+        assert_eq!(get_mode(&app, a).unwrap(), set);
+        let said = format!(
+            "{:?}",
+            events.try_recv().expect("the other apps hear of it")
+        );
+        assert!(said.contains("Codex"), "{said}");
         // A turn there keeps it, one elsewhere ends it for good.
         moves_to(&app, pid, r, Driver::Codex).unwrap();
         assert_eq!(modes(), [Auto, Auto, Bypass]);
         moves_to(&app, pid, r, Driver::Claude).unwrap();
         assert_eq!(modes(), [Auto, Auto, Auto]);
-        assert_eq!(get_mode(&app, a).unwrap().mode, Auto);
+        let now = get_mode(&app, a).unwrap();
+        assert_eq!((now.mode, now.bypass_cli), (Auto, None));
         assert!(set_mode(&app, a, Bypass, Some(99)).is_err());
         assert_eq!(modes(), [Auto, Auto, Auto]);
 
