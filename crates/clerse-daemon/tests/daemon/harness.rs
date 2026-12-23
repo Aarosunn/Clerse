@@ -458,6 +458,20 @@ impl Client {
         })
         .await
     }
+
+    /// Until no turn holds its process: a process whose turn is over is parked by then.
+    pub async fn parked(&mut self) {
+        let free = async {
+            loop {
+                let work = self.call("daemon.version", json!({})).await;
+                if work["turns"] == 0 && work["agents"] == 0 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        (tokio::time::timeout(Duration::from_secs(10), free).await).expect("the turns end");
+    }
 }
 
 pub const PNG_B64: &str = "iVBORw0KGgo=";
