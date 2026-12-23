@@ -12,6 +12,7 @@ use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Body, Composer, WinId};
+use crate::chat::window::PillClick;
 use crate::derive::{Lack, lacks};
 use crate::state::{Mode, View};
 
@@ -506,12 +507,18 @@ impl Workbench {
         lacks(accounts, self.runs_on(self.composer_win?), Lack::Images)
     }
 
-    /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
-    /// window) for the mode after the stored one of window `win`'s daemon window.
+    /// The user clicked the pill: ask the daemon for the mode after the stored one of window `win`'s
+    /// daemon window (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the window).
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
     /// `chat_mode_updated` event arrive. An empty project's window has no daemon window yet: its
     /// mode is kept here for the first chat.
-    pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn step_mode(
+        &mut self,
+        win: WinId,
+        by: &PillClick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let bypass = self.has_bypass(win);
         let line = self.live_ref().map_or(win, |l| l.line_in(win));
         let account = self.runs_on(line);
@@ -525,11 +532,11 @@ impl Workbench {
             let account = (mode == PermissionMode::Bypass).then_some(account);
             match l.daemon_window.get(&win) {
                 Some(dw) => {
-                    let set = l.model.pick_mode(dw.tip, mode, account);
+                    let set = l.model.pick_mode(by, dw.tip, mode, account);
                     l.send_all(set);
                 }
                 None => {
-                    l.model.set_first_mode(mode, account);
+                    l.model.set_first_mode(by, mode, account);
                     l.dirty = true;
                 }
             }
@@ -551,7 +558,18 @@ impl Workbench {
         if mode_in(l, win, before) == Some(PermissionMode::Bypass)
             && !(same_cli && self.has_bypass(win))
         {
-            self.step_mode(win, window, cx);
+            // Auto by name, never a step from the mode there is: seen from the account that is picked
+            // now that is Auto already, and the step after it is Bypass.
+            self.with_live(window, cx, |l| match l.daemon_window.get(&win) {
+                Some(dw) => {
+                    let set = l.model.leave_bypass(dw.tip);
+                    l.send_all(set);
+                }
+                None => {
+                    l.model.leave_first_bypass();
+                    l.dirty = true;
+                }
+            });
             self.controls.set_bypass_off(line, true);
         }
     }

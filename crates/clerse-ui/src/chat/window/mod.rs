@@ -207,7 +207,7 @@ pub enum WinEvent {
     /// The Choose button of an empty image or file card: pick the file that fills it.
     Choose(WinId),
     /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
-    Mode(WinId),
+    Mode(WinId, PillClick),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
     /// Own item `i` of a View's progress tab: tick or untick it.
@@ -1123,6 +1123,7 @@ use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, message_field};
+pub use draw::PillClick;
 
 #[cfg(test)]
 mod tests;
