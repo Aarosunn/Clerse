@@ -859,7 +859,11 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     assert_eq!((i, w.rows[i].place.as_str()), (at, "there / theirs"));
     let names = open.code.lines.iter().map(|l| l[0].text.as_str());
     assert_eq!(names.collect::<Vec<_>>(), ["task 1", "task 2"]);
-    assert!(open.reason.unwrap().starts_with("These agents wait"));
+    let why = open.reason.unwrap();
+    assert!(
+        why.contains(FOLDER_TITLE) && why.contains("These agents wait"),
+        "{why}"
+    );
     let shown: Vec<KeyBtn> = open.buttons.iter().map(|b| b.key).collect();
     assert_eq!(shown, [KeyBtn::Enter]);
     assert_eq!(keys(&mut st, &l, &["y", "a", "n", "N"]), []);

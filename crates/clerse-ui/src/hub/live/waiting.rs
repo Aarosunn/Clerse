@@ -477,7 +477,7 @@ fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
             agent: agent_name(Driver::Claude),
             details: vec![],
             reason: Some(format!(
-                "{who} for the answer. The question is in the thread."
+                "{FOLDER_TITLE}. {who} for your answer, in the thread."
             )),
             code: Code {
                 lines: names,
