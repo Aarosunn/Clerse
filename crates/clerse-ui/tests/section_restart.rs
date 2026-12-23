@@ -1,10 +1,3 @@
-//! A chat's section comes back after a daemon restart: the layout the UI stores when the owner
-//! arranges it goes to a real daemon over its socket, the daemon restarts, and a fresh UI model fed
-//! what `canvas.get` returns draws the same section.
-//!
-//! `clerse-daemon` is a dev-dependency, to start and stop a server ([`start`], [`Handle::shutdown`])
-//! and for nothing else: all that the UI side reads or writes goes over that server's socket.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -22,7 +15,6 @@ pub fn config(dir: &Path) -> Config {
         agent_tools: None,
         socket: dir.join("run/clerse.sock"),
         db_path: dir.join("data/clerse.db"),
-        // No turn is sent: the binary is never started.
         claude_bin: dir.join("no-claude"),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
@@ -30,7 +22,6 @@ pub fn config(dir: &Path) -> Config {
     }
 }
 
-/// A line-per-message client on the daemon's socket.
 pub struct Client {
     rd: BufReader<UnixStream>,
     wr: UnixStream,
@@ -49,7 +40,6 @@ impl Client {
         }
     }
 
-    /// Send `call` and return its result (events in between are skipped).
     pub fn call(&mut self, call: Call) -> Value {
         let id = self.next;
         self.next += 1;
@@ -73,7 +63,6 @@ impl Client {
         }
     }
 
-    /// A UI model of project `pid` as it loads: projects, nodes, the saved canvas.
     fn model(&mut self, pid: i64) -> Model {
         let mut m = Model::new("/w");
         m.on_connected();
@@ -122,8 +111,6 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
         .unwrap(),
     );
     let root = root["id"].as_i64().unwrap();
-    // The owner arranges it: wider and taller, the chat narrower, a Views window opened
-    // beside it and renamed, a second one stacked on it, a third minimised.
     let mut m = c.model(pid);
     let drawn = section(&m);
     assert_eq!(drawn.layout.root, root);

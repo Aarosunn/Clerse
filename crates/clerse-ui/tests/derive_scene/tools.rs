@@ -1,5 +1,3 @@
-//! Tool lines and their groups, the plan, and the order a reply reads in.
-
 use super::*;
 
 #[test]
@@ -37,7 +35,6 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         (edit.state, edit.index, edit.opens),
         (ToolState::Done, 0, true)
     );
-    // A lone search stays a plain line; it has no result and its reply is done: stopped.
     let Item::Tool(grep) = &it[5] else { panic!() };
     assert_eq!(
         (grep.verb.as_str(), grep.target.as_str()),
@@ -50,7 +47,6 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         ("$", ToolState::Failed, 2)
     );
 
-    // Open the Bash terminal (tool 2 = second attachment) in a View.
     let ui = UiState::default();
     with_view(&mut m, &[(4, 2)]);
     let d = run(&m, &ui);
@@ -81,7 +77,6 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         (LinkKind::Attachment, 1, 3, Some(1), id)
     );
 
-    // The diff numbers from 1.
     with_view(&mut m, &[(4, 0)]);
     let d = run(&m, &ui);
     let Body::Unified { rows, path, .. } = &win(&d, view1()).body else {
@@ -115,7 +110,6 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     let m = model(nodes);
     let d = run(&m, &UiState::default());
     let it = items(&d, 1);
-    // user, reply, user, reply, then: group(3), Bash, lone Read.
     assert_eq!(it.len(), 4 + 3);
     let Item::ToolGroup(g) = &it[4] else { panic!() };
     assert_eq!(
@@ -130,14 +124,11 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     assert!(!g.open);
     assert!(matches!(&it[5], Item::Tool(r) if r.verb == "$" && r.index == 3));
     assert!(matches!(&it[6], Item::Tool(r) if r.verb == "Read" && r.index == 4));
-    // Every item still maps to its node, and the reply keeps its margin icons.
     for i in 0..it.len() {
         assert!(d.node_of_item.contains_key(&(1, i)), "item {i}");
     }
     assert_eq!(d.node_of_item[&(1, 6)], 4);
 
-    // A finished group draws no rows under its line (its click opens a panel); a row's time is
-    // the daemon's (finished_at - started_at).
     let ui = UiState::default();
     let mut m = m;
     let read = m
@@ -163,8 +154,6 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
 
 #[test]
 fn minimised_tools_become_wrenches_after_their_sentence_and_running_ones_stay() {
-    // UX page `setMin`: a finished tool line folds into a wrench after the sentence before it;
-    // a run of reads is one line, so one wrench.
     let mut nodes = chain();
     nodes[3].content.tools = vec![
         tool("Read", json!({"file_path": "a.rs"}), Some("x"), false),
@@ -187,8 +176,6 @@ fn minimised_tools_become_wrenches_after_their_sentence_and_running_ones_stay() 
     );
     assert_eq!(d.node_of_item[&(1, 3)], 4);
 
-    // A tool still running stays a line; a finished one after it has no sentence before it,
-    // so it starts a line of wrenches of its own (`.tmin-bare`).
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].content.tools = vec![
@@ -275,13 +262,11 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     };
     let mut t = tool("Bash", json!({"command": "ls"}), None, false);
     t.started_at = Some(10_000);
-    // Running: "running Ns" from the daemon's started_at, ticking with `now`.
     let r = row(vec![t.clone()], NodeStatus::Streaming, 22_300);
     assert_eq!(
         (r.state, r.time.as_deref()),
         (ToolState::Running, Some("running 12s"))
     );
-    // Finished: its time is finished_at - started_at.
     t.result = Some("ok".into());
     t.finished_at = Some(11_250);
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
@@ -289,7 +274,6 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         (r.state, r.time.as_deref()),
         (ToolState::Done, Some("1.2s"))
     );
-    // A tool that waited for approval is timed from the owner's answer, not from tool_use.
     t.permission = Some(ToolPermission {
         outcome: PermissionOutcome::Allowed,
         requested_at: 10_100,
@@ -298,7 +282,6 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     });
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
-    // Still pending: no run time at all, and the row says that it waits.
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);
     w.permission = Some(ToolPermission {
@@ -312,7 +295,6 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         (r.state, r.time.as_deref()),
         (ToolState::Waiting, Some("waiting"))
     );
-    // A row from before the daemon recorded times shows none.
     let r = row(
         vec![tool("Bash", json!({"command": "ls"}), Some("ok"), false)],
         NodeStatus::Done,
@@ -344,7 +326,6 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
         tool("TaskList", json!({}), Some("ok"), false),
     ];
     let mut m = model(nodes);
-    // No plan from the daemon yet: Task tool lines still draw nothing.
     let d = run(&m, &UiState::default());
     assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
     assert!(
@@ -352,7 +333,6 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
             .iter()
             .any(|i| matches!(i, Item::Tool(r) if r.verb.starts_with("Task")))
     );
-    // Stored at reply 2; the tip (4) reads it as its nearest ancestor's.
     m.apply(Event::PlanUpdated {
         node_id: 2,
         tasks: vec![
@@ -368,7 +348,6 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
     assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
     assert_eq!(plans[0][0].text, "step 1");
-    // The card is the last item: it took reply 4's last Task line, after the Bash line.
     assert!(matches!(its.last(), Some(Item::Plan(_))), "{its:?}");
     assert!(matches!(&its[its.len() - 2], Item::Tool(r) if r.verb == "$" && r.target == "ls"));
 }
@@ -410,13 +389,11 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
     );
 }
 
-/// What `it` is, for order checks: a reply's words, or a tool line's verb.
 fn said(it: &Item) -> String {
     match it {
         Item::Assistant { blocks, after, .. } => {
             let words = format!("{blocks:?}");
             let words = words.split('"').nth(1).unwrap_or("");
-            // Its minimised tools: a wrench each after its last word.
             let wrenches: String = after
                 .tools
                 .iter()
@@ -457,22 +434,18 @@ fn a_reply_reads_in_the_order_it_happened() {
     };
     let ui = UiState::default();
 
-    // "Run the Write tool, then say Done."
     let mut nodes = chain();
     nodes[3].content.text = "Done.".into();
     nodes[3].content.tools = vec![at(write(), 0)];
     assert_eq!(order(nodes.clone(), &ui), ["[Write]", "Done."]);
-    // Its margin icon, and the line of the View it opens, stay at its words.
     let mut m = model(nodes.clone());
     with_view(&mut m, &[(4, 0)]);
     let d = run(&m, &ui);
     let link = &d.scene.links[0];
     assert_eq!((link.from_item, link.from_attachment), (4, Some(0)));
-    // A row from before the offsets: the words first, as it always drew.
     nodes[3].content.tools[0].text_offset = None;
     assert_eq!(order(nodes, &ui), ["Done.", "[Write]"]);
 
-    // Words between reads keep them from folding into one line.
     let mut nodes = chain();
     nodes[3].content.text = "First.\n\nThen.\n\nDone.".into();
     nodes[3].content.tools = vec![
@@ -500,8 +473,6 @@ fn a_reply_reads_in_the_order_it_happened() {
         order(nodes.clone(), &min),
         ["First. +[Read 2 files]", "Then. +[Read] +[Write]", "Done."]
     );
-    // Hidden, edited, or under its editor, the reply is one piece, where its last words are.
-    // Nothing stands between the reads then, so they fold into one line.
     let tools = ["[Read 3 files]", "[Write]"];
     let editing = UiState {
         reply_editing: Some(4),
@@ -624,7 +595,6 @@ fn a_plan_without_task_lines_is_shown() {
     let mut m = codex_model(chain());
     m.apply(one_task(2));
     let d = run(&m, &UiState::default());
-    // With the words of the reply whose turn made it.
     let at = items(&d, 1).iter().position(|i| i.plan_card().is_some());
     assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
     assert_eq!(at, Some(1));
@@ -632,7 +602,6 @@ fn a_plan_without_task_lines_is_shown() {
 
 #[test]
 fn claudes_plan_card_stays_where_it_was() {
-    // A plan in a window without Task lines is one from before a `/clear` or a fork.
     let mut m = model(chain());
     m.apply(one_task(4));
     let d = run(&m, &UiState::default());
