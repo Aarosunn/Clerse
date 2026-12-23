@@ -495,6 +495,7 @@ impl Workbench {
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
             self.msg_edit = None;
         }
+        self.keep_steps(&ids, cx);
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         if let Source::Live(l) = &self.source {

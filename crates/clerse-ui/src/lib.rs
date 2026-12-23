@@ -29,9 +29,11 @@ extern crate self as clerse_ui;
 #[path = "../tests/derive_scene/mod.rs"]
 mod derive_scene_tests;
 #[cfg(test)]
+#[path = "../tests/folder_settings.rs"]
+mod folder_settings_tests;
+#[cfg(test)]
 #[path = "../tests/layers.rs"]
 mod layers_tests;
-#[cfg(test)]
 #[cfg(test)]
 #[path = "../tests/picture_formats.rs"]
 mod picture_formats_tests;

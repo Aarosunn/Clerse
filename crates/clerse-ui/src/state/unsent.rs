@@ -4,6 +4,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+pub use super::lost::Of;
+
 /// A workspace or a message, by its id and when it was made: ids are used again after a purge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
@@ -85,6 +87,12 @@ pub enum What {
     Step { view: Made, text: String },
     /// In a rename field.
     Name { of: Named, text: String },
+    /// A name that was saved, and not confirmed (`state::lost`).
+    Again {
+        of: Of,
+        value: Value,
+        known: Vec<Value>,
+    },
     /// Sent, and nobody knows whether it arrived ([`Model::sent_before`]).
     Sent {
         call: Call,

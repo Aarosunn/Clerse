@@ -234,11 +234,13 @@ fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancel
     );
     assert_eq!(field(&st), None);
     assert_eq!(sidebar_of(&l, &st).focus, Some(SideItem::AddCollection));
-    // A name the list already has: nothing is sent (menu.js `addCollection`).
+    // A name the list already has: nothing is sent, and it stays in the field.
     click(&mut st, &l, Click::AddCollection);
     keys(&mut st, &l, &["C", "l", "e", "r", "s", "e"]);
     assert_eq!(key(&mut st, &l, "enter"), None);
-    assert_eq!(field(&st), None);
+    assert_eq!(field(&st).as_deref(), Some("Clerse"));
+    assert_eq!(st.toast_text(), Some("A collection already has that name"));
+    key(&mut st, &l, "escape");
     // Nothing typed: nothing is sent.
     click(&mut st, &l, Click::AddCollection);
     keys(&mut st, &l, &[" ", " "]);

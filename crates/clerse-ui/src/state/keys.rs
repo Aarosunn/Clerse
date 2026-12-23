@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use lost::Of;
 use std::path::Path;
 
 /// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
@@ -113,6 +114,7 @@ impl Model {
     /// The accounts are `accounts` now: every project's agents are read again.
     pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
         self.accounts = accounts;
+        self.heard_of(|of| matches!(of, Of::Account(_)));
         let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
             .chain(self.project)
             .collect();
@@ -356,8 +358,77 @@ impl Model {
                 {
                     vec![call]
                 }
+                // Settings > Permissions: a folder's own Claude settings.
+                Call::FolderAnswer { .. } => vec![call],
                 Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
-                _ => vec![],
+                // Not the Hub's to send. Every call is named here, so that a new one has to be sorted.
+                Call::ProjectList { .. }
+                | Call::ProjectUpdateMany { .. }
+                | Call::CollectionList { .. }
+                | Call::CollectionMove { .. }
+                | Call::CollectionDelete { .. }
+                | Call::CollectionRestore { .. }
+                | Call::ChatUpdate { .. }
+                | Call::ChatCanvas { .. }
+                | Call::ReplyUpdate { .. }
+                | Call::ProjectAdd { .. }
+                | Call::NodeList { .. }
+                | Call::NodeDelete { .. }
+                | Call::NodeRestore { .. }
+                | Call::BranchCreate { .. }
+                | Call::BranchDock { .. }
+                | Call::TurnSend { .. }
+                | Call::AsideAsk { .. }
+                | Call::AsideList { .. }
+                | Call::AsideCancel { .. }
+                | Call::AsideDelete { .. }
+                | Call::AsideRestore { .. }
+                | Call::AsideBranch { .. }
+                | Call::CanvasGet { .. }
+                | Call::CanvasSet { .. }
+                | Call::ViewList { .. }
+                | Call::ViewCreate { .. }
+                | Call::ViewUpdate { .. }
+                | Call::ViewDelete { .. }
+                | Call::ViewRestore { .. }
+                | Call::AttachmentGet { .. }
+                | Call::TurnResend { .. }
+                | Call::TurnRestore { .. }
+                | Call::ContextUsage { .. }
+                | Call::ContextRefresh { .. }
+                | Call::PlanGet { .. }
+                | Call::TurnCancel { .. }
+                | Call::EventsSubscribe { .. }
+                | Call::InboxList { .. }
+                | Call::AllowRuleList { .. }
+                | Call::AllowRuleDelete { .. }
+                | Call::AllowRuleRestore { .. }
+                | Call::FolderGet { .. }
+                | Call::FolderList { .. }
+                | Call::SettingsGet { .. }
+                | Call::SettingsSet { .. }
+                | Call::AccountList { .. }
+                | Call::AccountModels { .. }
+                | Call::UsageLimits { .. }
+                | Call::UsageRefresh { .. }
+                | Call::UsageCost { .. }
+                | Call::ChatCommands { .. }
+                | Call::DaemonVersion { .. }
+                | Call::DaemonStop { .. }
+                | Call::AgentList { .. }
+                | Call::AgentNodes { .. }
+                | Call::ShellList { .. }
+                | Call::ShellRunning { .. }
+                | Call::ShellOutput { .. }
+                | Call::ShellTell { .. }
+                | Call::ChatDescribe { .. }
+                | Call::ChatSetMode { .. }
+                | Call::ChatGetMode { .. }
+                | Call::ChatClear { .. }
+                | Call::ProjectFiles { .. } => {
+                    self.menu.say(format!("Not sent: {}", method_name(&call)));
+                    vec![]
+                }
             },
         }
     }

@@ -1276,9 +1276,9 @@ fn hiding_children_offline_is_undone_and_redone() {
 }
 
 /// A name is the daemon's, and so is whether the tab shows it: undo puts both back in one call.
-/// Offline none of it happens, and a refused one is no undo step.
+/// A refused one is no undo step. (Without a daemon: `lost.rs`.)
 #[test]
-fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
+fn a_chat_is_named_and_unnamed_with_the_daemon() {
     let mut m = model();
     let name = |t: &str, tab_named| Call::ChatUpdate {
         node_id: 1,
@@ -1295,8 +1295,6 @@ fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     assert_eq!(named, [name("A", Some(true))]);
     m.on_response(&named[0], Ok(json!(null)));
     m.on_disconnected("gone");
-    assert_eq!(m.name_thread("rename", 1, "B".into(), Some(true)), vec![]);
-    assert_eq!(m.undo(), vec![]);
     m.on_connected();
     let undo = m.undo();
     assert_eq!(undo, [name("Auto", Some(false))]);

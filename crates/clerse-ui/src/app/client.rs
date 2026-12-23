@@ -70,9 +70,12 @@ impl Conn {
         Ok(id)
     }
 
-    /// Requests that never got an answer (the socket closed under them), with their ids.
+    /// Requests that never got an answer (the socket closed under them), with their ids, in the
+    /// order they were sent.
     pub fn drain(&mut self) -> Vec<(u64, Call)> {
-        self.pending.drain().collect()
+        let mut all: Vec<_> = self.pending.drain().collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
     }
 
     /// Requests without an answer yet, with their ids.
