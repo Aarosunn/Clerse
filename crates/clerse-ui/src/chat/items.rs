@@ -572,8 +572,7 @@ pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,
 ) -> Option<&'static str> {
-    let decisions = p.options.iter().any(|o| o.key == "y");
-    if decisions {
+    if !p.is_question() {
         ["y", "a", "n", "d", "r"].into_iter().find(|k| *k == o.key)
     } else {
         let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "enter", "n"];

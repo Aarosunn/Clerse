@@ -296,8 +296,8 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     wb.update_in(cx, |t, w, cx| {
         let l = t.live_ref().unwrap();
         let mut drawn = l.request_of_item.iter();
-        let (win, item) = *drawn.find(|(_, r)| *r == "a").expect("still drawn").0;
-        t.click_decision(win, item, "y", w, cx)
+        let (win, _) = *drawn.find(|(_, r)| *r == "a").expect("still drawn").0;
+        t.click_decision(win, "a", "y", w, cx)
     });
     assert_eq!(responses(&sent(&wb, cx)), []);
     assert!(status(&wb, cx).contains("does not wait any more"));
