@@ -508,10 +508,11 @@ impl Workbench {
         })
         .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
-            if let Some(l) = t.live_mut() {
+            // A card may have taken the keys since: this Enter is no answer to it.
+            if let Some(l) = (t.live_mut()).filter(|l| l.model.mode == Mode::AddProject) {
                 l.model.path_input.set(&e.0);
+                t.model_key("enter", false, w, cx);
             }
-            t.model_key("enter", false, w, cx);
         })
         .detach();
         let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
