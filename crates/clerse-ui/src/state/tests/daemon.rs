@@ -1177,7 +1177,11 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     assert_eq!(lost(Some(stored.clone())), []);
     assert_eq!(lost(None), [(2, "go".into())]);
     stored.content.send_id = Some(8);
-    assert_eq!(lost(Some(stored)), [(2, "go".into())], "same words, another send");
+    assert_eq!(
+        lost(Some(stored)),
+        [(2, "go".into())],
+        "same words, another send"
+    );
 }
 
 #[test]
