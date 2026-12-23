@@ -664,8 +664,7 @@ pub struct SlashCommand {
     pub terminal_only: bool,
 }
 
-/// Claude's commands that need its terminal UI. The CLI's own `init.terminal_slash_commands`
-/// leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`); the daemon marks these.
+/// `init.terminal_slash_commands` leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`).
 pub const CLAUDE_TERMINAL_ONLY: [&str; 14] = [
     "login",
     "logout",
