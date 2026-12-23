@@ -50,6 +50,10 @@ use tokio::sync::Notify;
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
+pub(crate) fn is_full(e: &rusqlite::Error) -> bool {
+    e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+}
+
 /// One connection, for what is short: every turn saves through it. What reads much has one of its own
 /// ([`Store::snapshot`]).
 pub struct Store {

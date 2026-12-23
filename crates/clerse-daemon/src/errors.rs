@@ -1,4 +1,7 @@
+use crate::data::store;
 use clerse_protocol::{ErrorCode, RpcError};
+use std::any::Any;
+use std::fmt::Display;
 
 pub(crate) fn bad_request(msg: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::BadRequest, msg)
@@ -8,11 +11,12 @@ pub(crate) fn not_found(msg: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::NotFound, msg)
 }
 
-pub fn internal(e: impl std::fmt::Display) -> RpcError {
-    let mut why = e.to_string();
-    if why == "database or disk is full" {
-        why = "the disk is full. Free some space, then try again.".into();
-    }
+pub fn internal(e: impl Display + 'static) -> RpcError {
+    let full = (&e as &dyn Any).downcast_ref().is_some_and(store::is_full);
+    let why = match full {
+        true => "the disk is full. Free some space, then try again.".into(),
+        false => e.to_string(),
+    };
     RpcError::new(ErrorCode::Internal, why)
 }
 
