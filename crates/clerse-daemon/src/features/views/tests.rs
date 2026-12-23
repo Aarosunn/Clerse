@@ -728,10 +728,13 @@ mod blank_note {
         let f = Fixture::new();
         for blank in [None, Some(""), Some("  \n")] {
             let v = view(tab(ViewKind::Note, blank));
-            assert!(render(&f.app, &v, &[], None).is_none(), "{blank:?}");
+            assert!(
+                render(&f.app, &v, &[], None).unwrap().is_none(),
+                "{blank:?}"
+            );
         }
         let v = view(tab(ViewKind::Note, Some("try x")));
-        let out = render(&f.app, &v, &[], None).unwrap();
+        let out = render(&f.app, &v, &[], None).unwrap().unwrap();
         assert_eq!(out.kind, AttachmentKind::Note);
         assert_eq!(out.data, "try x");
     }
@@ -775,7 +778,9 @@ fn a_linked_diff_sends_every_edit_it_shows() {
         ..Default::default()
     };
     let a1 = f.node(Some(root.id), Role::Assistant, content);
-    let text = tool_text(&f.app, &file_edit("/p/a.rs", "t3", a1.id)).unwrap();
+    let text = tool_text(&f.app, &file_edit("/p/a.rs", "t3", a1.id))
+        .unwrap()
+        .unwrap();
     let has = ["one", "two", "three"].map(|s| text.contains(&format!("\"{s}\"")));
     assert_eq!(has, [true, false, true], "{text}");
 }
@@ -867,4 +872,46 @@ fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
         ..Patch::default()
     };
     assert_eq!(update(&f.app, v.id, tile).unwrap().place, None);
+}
+
+/// Claude was not told of a View whose reply could not be read, as if it was deleted.
+#[test]
+fn a_view_that_cannot_be_read_is_an_error_and_not_left_out() {
+    let f = Fixture::new();
+    let asked = f.node(None, Role::User, NodeContent::default());
+    let reply = f.node(Some(asked.id), Role::Assistant, NodeContent::default());
+    let here = f.node(None, Role::User, NodeContent::default());
+    let db = rusqlite::Connection::open(f._dir.path().join("clerse.db")).unwrap();
+    let card = |kind, text: Option<&str>| {
+        let item = ViewItem {
+            kind,
+            title: "card".into(),
+            node_id: Some(reply.id),
+            text: text.map(str::to_owned),
+            ..serde_json::from_value(json!({"kind": "note", "title": ""})).unwrap()
+        };
+        let (at, to) = (Some(reply.id), Some(here.id));
+        (f.app
+            .store
+            .insert_view(f.pid, at, to, ViewState::Open, item))
+        .unwrap()
+    };
+    let linked = || linked_context(&f.app, f.pid, &[here.id], &[]);
+    let unread = format!("UPDATE nodes SET parent_id = 'x' WHERE id = {}", reply.id);
+    let read = format!(
+        "UPDATE nodes SET parent_id = {} WHERE id = {}",
+        asked.id, reply.id
+    );
+    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    for (kind, text, sent) in [
+        (ViewKind::Progress, Some("- [ ] mine"), 1),
+        (ViewKind::Output, None, 0),
+    ] {
+        let view = card(kind, text);
+        assert_eq!(linked().unwrap().len(), sent, "{kind:?}");
+        db.execute_batch(&unread).unwrap();
+        assert!(linked().is_err(), "{kind:?}");
+        db.execute_batch(&read).unwrap();
+        f.app.store.soft_delete_view(view.id).unwrap();
+    }
 }
