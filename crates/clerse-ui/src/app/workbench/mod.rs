@@ -170,6 +170,8 @@ pub struct Workbench {
     /// and what waits in the others.
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
+    /// Keeps all such text over the end of the app (`unsent`).
+    pub(crate) kept: unsent::Kept,
     /// Prompts sent in this session, oldest first, per chat (a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -384,6 +386,7 @@ impl Workbench {
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
         ];
+        this.keep_unsent_in(super::unsent::dir(), cx);
         this.show_splash(cx);
         this
     }
@@ -482,8 +485,11 @@ impl Workbench {
         // Every change of the input's text or caret re-filters the `/` list; losing the focus
         // closes it. (The blur arrives while a frame draws, when the input's own notify reaches
         // no observer and a sync would go undrawn: the update runs right after it.)
-        cx.observe_in(&input, window, |t, _, w, cx| t.slash_update(w, cx))
-            .detach();
+        cx.observe_in(&input, window, |t, _, w, cx| {
+            t.kept.changed = true;
+            t.slash_update(w, cx)
+        })
+        .detach();
         let input_focus = input.read(cx).focus.clone();
         // The mode tag follows a click into the text box at once, not at the next event.
         cx.on_focus(&input_focus, window, |_, w, cx| {
@@ -513,7 +519,11 @@ impl Workbench {
         // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
         // stayed unpainted until the next input. Notifies made during a draw do not reach
         // observers, and a clean refresh notifies nothing, so this does not loop.
-        cx.observe_self(|t, cx| t.refresh(cx)).detach();
+        cx.observe_self(|t, cx| {
+            t.kept.changed = true;
+            t.refresh(cx)
+        })
+        .detach();
         // What is carried goes home when the window loses the focus: its release may never come.
         cx.observe_window_activation(window, |t, w, cx| {
             t.in_front = w.is_window_active();
@@ -549,6 +559,7 @@ impl Workbench {
             composer_win: None,
             workspace: None,
             left: HashMap::new(),
+            kept: Default::default(),
             history: HashMap::new(),
             hidden: HashSet::new(),
             cursor: None,
@@ -713,6 +724,7 @@ mod rename;
 mod routing;
 mod side;
 mod sync;
+mod unsent;
 mod versions;
 
 impl Focusable for Workbench {
@@ -729,6 +741,7 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.shown_edit_back(window, cx);
+        self.unsent_back(window, cx);
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);

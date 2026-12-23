@@ -11,10 +11,12 @@ pub mod picker;
 pub mod prefs;
 pub mod rename;
 pub mod route;
+pub mod signals;
 pub mod stats;
 pub mod switcher;
 pub mod ui_map;
 pub mod ui_state;
+pub mod unsent;
 pub mod workbench;
 
 use gpui::{App, KeyBinding, actions};

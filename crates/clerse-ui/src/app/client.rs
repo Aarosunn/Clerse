@@ -75,6 +75,11 @@ impl Conn {
         self.pending.drain().collect()
     }
 
+    /// Requests without an answer yet, with their ids.
+    pub fn unanswered(&self) -> impl Iterator<Item = (u64, &Call)> {
+        self.pending.iter().map(|(id, call)| (*id, call))
+    }
+
     /// The call a response answers, so the model knows what the result means.
     pub fn take(&mut self, id: u64) -> Option<Call> {
         self.pending.remove(&id)

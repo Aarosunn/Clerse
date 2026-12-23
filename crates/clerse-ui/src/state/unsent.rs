@@ -1,0 +1,200 @@
+//! What the user wrote and the daemon does not have (yet), as it is kept over the end of the app
+//! (`app::unsent` puts it on disk, `workbench::unsent` collects it and puts it back).
+
+use super::*;
+use serde::{Deserialize, Serialize};
+
+/// A workspace or a message, by its id and when it was made: ids are used again after a purge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Made {
+    pub id: i64,
+    pub at: i64,
+}
+
+impl From<&Node> for Made {
+    fn from(n: &Node) -> Self {
+        Made {
+            id: n.id,
+            at: n.created_at,
+        }
+    }
+}
+
+impl From<&Project> for Made {
+    fn from(p: &Project) -> Self {
+        Made {
+            id: p.id,
+            at: p.created_at,
+        }
+    }
+}
+
+/// One text and where it was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Unsent {
+    /// None: no workspace was open yet.
+    pub project: Option<Made>,
+    /// The message it is about, or any of the line it was typed in. None: the "New chat" of a
+    /// workspace without a chat.
+    pub node: Option<Made>,
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum What {
+    /// In the text box of a line, with what was picked there.
+    Draft {
+        message: Message,
+        options: TurnOptions,
+    },
+    /// In the queue of a line, until `reply` ends.
+    Held {
+        reply: Made,
+        messages: Vec<Message>,
+        after_stop: bool,
+        options: TurnOptions,
+    },
+    /// In the editor of a message, or of what a reply shows.
+    Edit { reply: bool, text: String },
+    /// A side question in the btw panel of a line. `open`: the panel was.
+    Question { text: String, open: bool },
+    /// In the description field of a chat.
+    About { text: String },
+    /// Sent, and nobody knows whether it arrived ([`Model::sent_before`]).
+    Sent {
+        call: Call,
+        request: u64,
+        stood: Option<NodeId>,
+        newest: NodeId,
+    },
+}
+
+impl Unsent {
+    /// The attachments in it.
+    pub fn files_mut(&mut self) -> Vec<&mut Vec<AttachmentInput>> {
+        match &mut self.what {
+            What::Draft { message, .. } => vec![&mut message.files],
+            What::Held { messages, .. } => messages.iter_mut().map(|m| &mut m.files).collect(),
+            What::Sent {
+                call: Call::TurnSend { attachments, .. },
+                ..
+            } => vec![attachments],
+            _ => vec![],
+        }
+    }
+}
+
+/// The node a call with words of the user goes from.
+fn says_from(call: &Call) -> Option<NodeId> {
+    match call {
+        Call::AsideAsk { node_id, .. }
+        | Call::TurnSend { node_id, .. }
+        | Call::TurnResend {
+            node_id,
+            prompt: Some(_),
+        } => Some(*node_id),
+        _ => None,
+    }
+}
+
+impl Model {
+    /// Message `id` and its workspace, if they are loaded.
+    pub(crate) fn made(&self, id: NodeId) -> Option<(Made, Made)> {
+        let node = self.any_node(id)?;
+        let project = self.projects.iter().find(|p| p.id == node.project_id)?;
+        Some((project.into(), node.into()))
+    }
+
+    /// `m` is loaded, and no other message that got its id.
+    pub(crate) fn has(&self, m: Made) -> bool {
+        (self.index_of(m.id)).is_some_and(|i| self.nodes[i].created_at == m.at)
+    }
+
+    /// The words that went out and may have arrived, each with the node they went from. `wire`: the
+    /// connection's calls without an answer, by request id.
+    pub(crate) fn sent_unanswered<'a>(
+        &self,
+        wire: impl Iterator<Item = (u64, &'a Call)>,
+    ) -> Vec<(NodeId, What)> {
+        let wire = wire.filter_map(|(request, call)| {
+            let from = says_from(call)?;
+            let out = match call {
+                Call::AsideAsk { .. } => &self.asks_out,
+                _ => &self.turns_out,
+            };
+            let out = *out.iter().find(|o| o.from == from)?;
+            Some((TurnOut { request, ..out }, call))
+        });
+        let lost = self.lost_sends.iter().map(|(out, call)| (*out, call));
+        (wire.chain(lost))
+            .filter_map(|(out, call)| {
+                let what = What::Sent {
+                    call: call.clone(),
+                    request: out.request,
+                    stood: out.stood,
+                    newest: out.newest,
+                };
+                Some((says_from(call)?, what))
+            })
+            .collect()
+    }
+
+    /// The app that sent `call` ended before the answer came: the daemon's lists tell whether it
+    /// arrived, as after a lost connection. The open workspace's messages are loaded.
+    pub(crate) fn sent_before(
+        &mut self,
+        call: Call,
+        request: u64,
+        stood: Option<NodeId>,
+        newest: NodeId,
+    ) {
+        let (Some(from), Some(project_id)) = (says_from(&call), self.project) else {
+            return;
+        };
+        let ask = matches!(call, Call::AsideAsk { .. });
+        let out = TurnOut {
+            from,
+            stood,
+            newest,
+            request,
+        };
+        self.lost_sends.push((out, call));
+        if !ask {
+            self.settle_lost_sends(project_id);
+        } else if self.listed.contains(&Call::AsideList { project_id }) {
+            self.settle_lost_asks();
+        }
+    }
+
+    /// Messages that wait inside the model: for their chat's mode, for the answer about the folder's
+    /// files, or for their workspace to be open.
+    pub(crate) fn never_sent(&self) -> Vec<Call> {
+        let kept = self.turns_kept().chain(self.folder_kept()).cloned();
+        let returned = self.returned.iter().map(|(node_id, m)| Call::TurnSend {
+            node_id: *node_id,
+            prompt: m.text.clone(),
+            options: TurnOptions::default(),
+            attachments: m.files.clone(),
+        });
+        kept.chain(returned).collect()
+    }
+
+    /// First messages of workspaces whose chat is not made yet.
+    pub(crate) fn first_unsent(&self) -> Vec<(ProjectId, Message, TurnOptions)> {
+        (self.first_message.iter().chain(&self.first_returned))
+            .map(|m| {
+                let message = Message {
+                    text: m.prompt.clone(),
+                    files: m.attachments.clone(),
+                };
+                (m.project, message, m.options.clone())
+            })
+            .collect()
+    }
+
+    /// Edits of what a reply shows that the daemon has not confirmed.
+    pub(crate) fn shown_edits_unsaved(&self) -> impl Iterator<Item = &(NodeId, String)> {
+        self.shown_edits_out.iter().chain(&self.shown_edits_back)
+    }
+}
