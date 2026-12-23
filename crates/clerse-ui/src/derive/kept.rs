@@ -11,6 +11,7 @@
 use super::*;
 use clerse_protocol::AccountId;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
@@ -106,16 +107,27 @@ struct Outside {
     question: usize,
     /// The model of each account's newest reply.
     said_model: Vec<(AccountId, String)>,
+    /// How many tokens a chat of each model holds ([`newest_context`]).
+    sizes: BTreeMap<String, u64>,
 }
 
 impl Outside {
     fn of(model: &Model) -> Self {
         let said = said_models(model).into_iter();
+        let mut sizes = BTreeMap::new();
+        for u in model.context.values() {
+            if !sizes.contains_key(&u.model)
+                && let Some(newest) = newest_context(model, &u.model)
+            {
+                sizes.insert(u.model.clone(), newest.max_tokens);
+            }
+        }
         Outside {
             project: model.project,
             front: model.front_request().map(str::to_string),
             question: model.question_index(),
             said_model: said.map(|(a, m)| (a, m.to_string())).collect(),
+            sizes,
         }
     }
 
@@ -128,6 +140,9 @@ impl Outside {
             && self.question == model.question_index()
             && (self.said_model.iter()).all(|(a, m)| newest(*a) == Some(m))
             && said().all(|n| self.said_model.iter().any(|(a, _)| *a == n.account_id))
+            && (self.sizes.iter())
+                .all(|(on, size)| newest_context(model, on).map(|u| u.max_tokens) == Some(*size))
+            && (model.context.values()).all(|u| self.sizes.contains_key(&u.model))
     }
 }
 

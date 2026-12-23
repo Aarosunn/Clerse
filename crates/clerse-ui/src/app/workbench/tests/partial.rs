@@ -1,11 +1,13 @@
 //! One change from the daemon makes only the windows of its own chat anew (`derive::kept`).
 
 use super::*;
+use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
     AgentStatus, AllowRule, Aside, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
-    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
+    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolCall,
+    ToolKind,
 };
 use proptest::prelude::*;
 
@@ -128,6 +130,100 @@ fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
     }
 }
 
+/// The daemon answers how full the chat of reply `node_id` is.
+fn context_answered(l: &mut Live, node_id: NodeId, model: &str, max_tokens: u64, now: i64) {
+    let call = Call::ContextUsage { node_id };
+    let usage = json!({"node_id": node_id, "captured_at": now, "model": model,
+        "total_tokens": 5000, "max_tokens": max_tokens});
+    let next = l.model.on_response(&call, Ok(usage));
+    assert!(next.is_empty());
+    l.touch(answer_touches(&call).expect("of one chat"));
+}
+
+/// What was made for the changes since the last derive, which is what a whole one makes.
+fn made(l: &mut Live, now: i64) -> usize {
+    let scope = l.take_change().expect("something changed");
+    WORK.take();
+    let d = derive_changed(&l.model, &l.ui, now, &scope);
+    let made = WORK.take().windows;
+    assert_whole(&d, &l.model, &l.ui, now);
+    made
+}
+
+/// The first reply of a chat says its tokens, not of how many: that is what the newest answer about
+/// its model says, of any chat. Only another size makes the windows anew.
+#[test]
+fn the_size_another_chat_was_told_is_seen() {
+    let mut l = Live::new("/w");
+    l.model = many(12);
+    let content = &mut l.model.nodes[5].content;
+    (content.model, content.context_tokens) = (Some("opus".into()), Some(1000));
+    l.dirty = true;
+    assert_eq!(made(&mut l, 0), 12);
+    for (now, (chat, size), windows) in [
+        (1, (1, 1_000_000), 12),
+        (2, (2, 1_000_000), 1),
+        (3, (1, 1_000_000), 1),
+        (4, (3, 500_000), 12),
+        (5, (3, 500_000), 1),
+    ] {
+        context_answered(&mut l, chat * 10 + 6, "opus", size, now);
+        assert_eq!(made(&mut l, now), windows, "answer {now}");
+    }
+}
+
+/// A View of a call in one chat, linked to another, counts in the other's next turn: that one is
+/// made with it, and with nothing else that the first one says.
+#[test]
+fn the_result_of_a_call_is_seen_in_the_chat_its_view_is_linked_to() {
+    let mut l = Live::new("/w");
+    l.model = many(12);
+    let call = |id: &str| Event::ToolUse {
+        node_id: 6,
+        id: id.into(),
+        name: "Bash".into(),
+        kind: ToolKind::Command,
+        input: json!({"command": "cargo test"}),
+        started_at: Some(0),
+        text_offset: None,
+    };
+    let result = |id: &str, content: &str| Event::ToolResult {
+        node_id: 6,
+        tool_use_id: id.into(),
+        content: content.into(),
+        is_error: false,
+        stopped: None,
+        finished_at: Some(0),
+        files: vec![],
+    };
+    l.model.apply(call("t1"));
+    l.model.apply(call("t2"));
+    l.model.apply(linked_view(1, (6, "t1"), 11));
+    l.dirty = true;
+    assert_eq!(made(&mut l, 0), 12);
+    let mut whole = l.model.nodes[5].clone();
+    whole.content.tools[0].result = Some("cut".into());
+    for (ev, windows) in [
+        (delta(6, "a word"), 1),
+        (result("t2", "of no View"), 1),
+        (result("t1", "3 passed in 0.1s"), 2),
+        (Event::NodeUpdated { node: whole }, 2),
+    ] {
+        let what = format!("{ev:?}");
+        l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), 0);
+        assert_eq!(made(&mut l, 0), windows, "{what}");
+    }
+}
+
+/// View `id` of call `tool` of a message, linked to chat `chat`.
+fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event {
+    let view = json!({"event": "view_updated", "view": {
+        "id": id, "project_id": 1, "node_id": node_id, "state": "open", "linked_id": chat,
+        "item": {"kind": "output", "title": "o", "node_id": node_id, "tool_use_id": tool},
+        "created_at": 0, "updated_at": 0}});
+    serde_json::from_value(view).unwrap()
+}
+
 // ---------------------------------------------------------------- random events
 
 const CHATS: i64 = 4;
@@ -139,7 +235,8 @@ const KINDS: usize = 33;
 
 /// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
 /// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
-/// run in the first two, whose last replies are on their way.
+/// run in the first two, whose last replies are on their way. The first one's has a call, whose View
+/// is linked to the second chat; the reply in its branch says its tokens and its model.
 fn chats() -> Live {
     let mut nodes = vec![];
     for c in 0..CHATS {
@@ -165,9 +262,20 @@ fn chats() -> Live {
             if c < 2 {
                 n.status = NodeStatus::Streaming;
             }
+            if c == 0 {
+                n.content.tools.push(ToolCall {
+                    id: "t0".into(),
+                    ..Default::default()
+                });
+            }
         });
         add(5, 2, Role::User, &|n| n.content.branch_head = true);
-        add(6, 5, Role::Assistant, &|_| {});
+        add(6, 5, Role::Assistant, &|n| {
+            if c == 0 {
+                n.content.model = Some("claude-opus-4".into());
+                n.content.context_tokens = Some(1000);
+            }
+        });
         add(7, 2, Role::User, &|n| {
             n.content.branch_head = true;
             n.content.branch_of = Some(at(3));
@@ -184,6 +292,7 @@ fn chats() -> Live {
     let m = &mut l.model;
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
     m.agent_chat_open(AGENT);
+    m.apply(linked_view(1, (4, "t0"), 101));
     m.hear_running(0);
     l
 }
@@ -363,6 +472,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 status: [TaskStatus::Pending, TaskStatus::Completed][k as usize % 2],
             }],
         },
+        23 if k % 2 == 0 => linked_view(1 + k % 3, (reply, &call), (c + 1) % CHATS * 100 + 1),
         23 => from_json(json!({"event": "view_updated", "view": {
             "id": 1 + k % 3, "project_id": 1, "node_id": id, "state": "open",
             "linked_id": (k > 4).then_some(id),
@@ -589,6 +699,12 @@ fn play(steps: Vec<Step>) {
                 l.ui.context_open = Some((c * 100 + 1) as WinId);
                 l.dirty = true;
             }
+            n if n == KINDS + 3 => {
+                let model =
+                    ["claude-opus-4".into(), format!("claude-opus-{i}")][k as usize % 2].clone();
+                let size = [200_000, 1_000_000][k as usize / 2 % 2];
+                context_answered(&mut l, c * 100 + i, &model, size, now);
+            }
             // Time goes by.
             _ => l.touch([]),
         }
@@ -645,7 +761,7 @@ proptest! {
     #[test]
     fn kept_windows_are_what_a_whole_derive_makes(
         steps in proptest::collection::vec(
-            (0..KINDS + 6, (0..CHATS, 1..10i64, 0..10i64),
+            (0..KINDS + 7, (0..CHATS, 1..10i64, 0..10i64),
              prop_oneof![0..1500i64, 0..70_000i64, 0..400_000i64, 0..9_000_000i64]),
             1..40,
         ),
