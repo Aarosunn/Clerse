@@ -11,6 +11,7 @@
 #   sampler    a sampler that ended early is a fault of the session
 #   map        an element that is not drawn is gone; without a map, or with a dead app, nothing is
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
+#   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
@@ -105,6 +106,12 @@ if seen != [0, 0, 1, 1, 1]:
     sys.exit(f"FAIL growth: faults named {seen}, not [0, 0, 1, 1, 1]")
 print("PASS growth")
 PY
+
+repo=$(mktemp -d "$top/wrappers.XXXXXX")
+mkdir -p "$repo/main/dev/scripts/lib" && cp "$root/dev/scripts/lib/realrun.py" "$repo/main/dev/scripts/lib/" &&
+  git -C "$repo/main" init -q && git -C "$repo/main" add . && git -C "$repo/main" -c user.name=c -c user.email=c@c commit -qm c &&
+  git -C "$repo/main" worktree add -q "$repo/main/.runs/wt" 2>/dev/null
+is "wrappers: from a worktree" "$(python3 "$repo/main/.runs/wt/dev/scripts/lib/realrun.py" runs-dir)" "$repo/main/.runs"
 
 python3 - "$root/dev/scripts/lib" <<'PY' || failed=1
 import os

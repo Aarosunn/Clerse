@@ -11,6 +11,7 @@ is replaced by the real spend at exit; `claude` is <run-dir>/claude, through dev
   realrun.py cost [--cap USD] FILE...    "<usd> <1 if settled, else 0>" for each claude-<n>.ndjson
   realrun.py spent [LEDGER]              dollars spent so far, or why the ledger is refused
   realrun.py login                       `account.update` params for this shell's login (CLAUDE_CONFIG_DIR), or nothing
+  realrun.py runs-dir                    the run folder (.runs) of this checkout, also from a linked worktree
 Python scripts import process_cost, runs_dir, ensure_guarded, own_login.
 """
 
@@ -381,12 +382,16 @@ def main() -> int:
     c.add_argument("--cap", type=float, default=DEFAULT_PROCESS_CAP)
     c.add_argument("files", nargs="+")
     sub.add_parser("login")
+    sub.add_parser("runs-dir")
     s = sub.add_parser("spent")
     s.add_argument("ledger", nargs="?")
     args = ap.parse_args()
     if args.cmd_name == "login":
         if login := own_login():
             print(json.dumps(login))
+        return 0
+    if args.cmd_name == "runs-dir":
+        print(runs_dir())
         return 0
     if args.cmd_name == "cost":
         for f in args.files:

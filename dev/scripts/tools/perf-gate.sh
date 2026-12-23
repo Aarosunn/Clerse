@@ -16,12 +16,8 @@ baseline=$root/dev/scripts/lib/perf-gate.json
 update=${1:-}
 case "$update" in "" | --update) ;; *) echo "usage: perf-gate.sh [--update]" >&2; exit 2 ;; esac
 
-wrapper() {
-  local name=$1 cand
-  for cand in "$root/../bin/$name" "$root/.runs/bin/$name"; do
-    [ -x "$cand" ] && { echo "$cand"; return; }
-  done
-}
+runs_bin=$(python3 "$root/dev/scripts/lib/realrun.py" runs-dir)/bin
+wrapper() { [ ! -x "$runs_bin/$1" ] || echo "$runs_bin/$1"; }
 cap_build=${PERF_CAP_BUILD-$(wrapper cap-build)}
 cap_run=${PERF_CAP_RUN-$(wrapper cap-run)}
 
