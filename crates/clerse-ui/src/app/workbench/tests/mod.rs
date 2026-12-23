@@ -37,6 +37,7 @@ mod rail;
 mod reconnect;
 mod rename;
 mod requests;
+mod rest;
 mod sections;
 mod shells;
 mod side;
@@ -347,6 +348,8 @@ fn tool_ran(
 fn resolved(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, allowed: bool) {
     let ev = Event::PermissionResolved {
         request_id: id.into(),
+        node_id: None,
+        agent_id: None,
         allowed,
         reason: String::new(),
         outcome: None,

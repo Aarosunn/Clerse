@@ -142,6 +142,8 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     // Answered: back to what the turn is doing.
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: String::new(),
         outcome: None,

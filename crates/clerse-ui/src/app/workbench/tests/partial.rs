@@ -58,6 +58,7 @@ fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
         let mode = Event::ChatModeUpdated {
             node_id: 1,
             mode: PermissionMode::Bypass,
+            bypass_cli: None,
         };
         let changes = [
             (delta(6, "more words"), 6),
@@ -229,6 +230,8 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
         8 => Event::ControlRequest(asks(k > 6)),
         9 => Event::PermissionResolved {
             request_id: format!("r{}", k % 3),
+            node_id: None,
+            agent_id: None,
             allowed: k > 4,
             reason: String::new(),
             tool_use_id: Some(call),
@@ -321,6 +324,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
         26 => Event::ChatModeUpdated {
             node_id: c * 100 + [1, 5][k as usize % 2],
             mode: [PermissionMode::Bypass, PermissionMode::Auto][k as usize / 2 % 2],
+            bypass_cli: None,
         },
         27 => Event::ChatCleared {
             node_id: c * 100 + [1, 5][k as usize % 2],
@@ -382,6 +386,8 @@ fn what_an_agent_does_touches_its_chat() {
     m.apply(asked);
     let answered = Event::PermissionResolved {
         request_id: "r".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: String::new(),
         tool_use_id: None,

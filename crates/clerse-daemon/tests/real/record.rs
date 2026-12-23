@@ -88,7 +88,7 @@ pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, St
 /// daemon builds it: the order of the keys depends on the features serde_json was compiled with.
 fn held_settings() -> String {
     let no = json!({"type": "command", "command": "exit 2"});
-    let hook = json!({"matcher": "project_settings|local_settings|skills", "hooks": [no]});
+    let hook = json!({"matcher": "*", "hooks": [no]});
     json!({"hooks": {"ConfigChange": [hook]}}).to_string()
 }
 

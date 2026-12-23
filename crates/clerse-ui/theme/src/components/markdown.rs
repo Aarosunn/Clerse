@@ -153,8 +153,8 @@ impl Ctx {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSpan {
     pub shown: Range<usize>,
-    pub above: f32,
-    pub below: f32,
+    pub above: f64,
+    pub below: f64,
     /// Blocks laid out as well, out of sight and without taking room, for their heights.
     pub beside: Range<usize>,
 }
@@ -359,7 +359,7 @@ fn spanned(
     });
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
-    let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
+    let blank = |h: f64| (div().flex_none().h(gpui::px(h as f32))).into_any_element();
     let mut build = |i: usize| {
         block(
             &bs[i],
@@ -603,7 +603,7 @@ fn list(
 }
 
 /// Task-list box, a little smaller than a line: filled with a check when done, else an outline.
-fn task_box(done: bool, size: f32) -> Div {
+pub(super) fn task_box(done: bool, size: f32) -> Div {
     let b = div()
         .size(u(size * 0.95))
         .flex_none()

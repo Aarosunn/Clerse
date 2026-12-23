@@ -12,7 +12,11 @@ fn set(node_id: NodeId, mode: P) -> Call {
 }
 
 fn told(node_id: NodeId, mode: P) -> Result<Value, RpcError> {
-    Ok(json!(ChatMode { node_id, mode }))
+    Ok(json!(ChatMode {
+        node_id,
+        mode,
+        bypass_cli: None
+    }))
 }
 
 fn draft(id: NodeId) -> Node {
@@ -80,6 +84,7 @@ fn the_first_message_goes_once_its_mode_is_set_and_only_once() {
     m.apply(Event::ChatModeUpdated {
         node_id: 5,
         mode: P::Bypass,
+        bypass_cli: None,
     });
     let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
     assert!(is_turn(&calls, 5, "hi"), "{calls:?}");

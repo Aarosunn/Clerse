@@ -142,6 +142,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
+  `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
+  a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it
+  measured what is above and laid out all that shows again.
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
   column would be.

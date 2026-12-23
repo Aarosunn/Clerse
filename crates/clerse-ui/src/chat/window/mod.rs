@@ -620,6 +620,28 @@ impl ThreadWindow {
             _sub,
         });
     }
+
+    /// What stands in this window's "Add a step" line.
+    pub fn step_typed(&self, cx: &gpui::App) -> Option<String> {
+        let text = self.step_input.as_ref()?.input.read(cx).content.to_string();
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// `text` stands there again. False: this window has no such line.
+    pub fn step_again(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.ensure_step_input(window, cx);
+        let typed = self.step_typed(cx);
+        let Some(s) = &self.step_input else {
+            return false;
+        };
+        let text = typed.map_or(text.to_string(), |typed| format!("{text} {typed}"));
+        s.input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
+        });
+        true
+    }
+
     /// Take the step just submitted in this window's progress tab input.
     pub fn take_progress_step(&mut self) -> Option<String> {
         self.step_input.as_mut()?.pending.take()
@@ -775,6 +797,12 @@ impl ThreadWindow {
 
     /// Screen px per design px inside this window at its last draw (canvas zoom times the
     /// window's own scale, each rem quantised as drawn).
+    /// The first message, out of view, was laid out `h` px tall.
+    #[cfg(test)]
+    pub(crate) fn first_row_is(&self, h: f32) {
+        self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
+    }
+
     #[cfg(test)]
     pub(crate) fn drawn_scale(&self) -> f32 {
         crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.

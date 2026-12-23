@@ -268,6 +268,8 @@ mod tests {
         assert_eq!(at(&m, 30 * MIN), None);
         let answered = Event::PermissionResolved {
             request_id: "r1".into(),
+            node_id: None,
+            agent_id: None,
             allowed: true,
             reason: String::new(),
             outcome: Some(PermissionOutcome::Allowed),

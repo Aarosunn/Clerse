@@ -480,7 +480,11 @@ impl Turn {
         if left == Left::Stopped {
             session.kill();
             self.ended(&mut session).await; // the slot is free only once its process is dead
-            self.fail(EndReason::Cancelled, "cancelled".into());
+            match session.may_run() {
+                // Never "stopped" for a turn that nobody saw stop.
+                Some(why) => self.fail(EndReason::CliError, why.into()),
+                None => self.fail(EndReason::Cancelled, "cancelled".into()),
+            }
         } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;

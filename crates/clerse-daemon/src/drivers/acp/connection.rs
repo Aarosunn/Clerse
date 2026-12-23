@@ -383,7 +383,8 @@ impl Connection {
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open.
     ///
     /// A no never waits. A yes waits in the queue, and is looked at again when it is written: not
-    /// after a Stop, and not once `may` says that the tool call is no longer what the user saw.
+    /// after a Stop, and not once `may` says that the tool call is no longer what the user saw. The
+    /// chat finds that out when it reads, so a yes is only written when it has read all there is.
     ///
     /// It cannot tell that by itself: call `Session::answer`.
     pub(super) async fn answer(
@@ -399,16 +400,37 @@ impl Connection {
             let no = shared.state().take_answer(session, ask, answer);
             return no.map(|no| link.deny(no)).map_err(|e| link.why(e));
         }
-        let now = shared.state().answer(session, ask, answer).map(drop);
-        now.map_err(|e| link.why(e))?;
-        let (peer, session, answer) = (shared.clone(), session.to_owned(), answer.clone());
-        let said = link.allow(move || {
-            if !may.load(Ordering::SeqCst) {
-                return Err(Error::WrongAnswer);
+        loop {
+            let chat = {
+                let state = shared.state();
+                let now = state.answer(session, ask, answer).map(drop);
+                now.map_err(|e| link.why(e))?;
+                state.sessions.get(session).cloned()
+            };
+            let Some(chat) = chat else {
+                return Err(Error::AskGone);
+            };
+            let unread = Arc::new(AtomicBool::new(false));
+            let said = {
+                let (peer, chat, unread) = (shared.clone(), chat.clone(), unread.clone());
+                let (session, answer, may) = (session.to_owned(), answer.clone(), may.clone());
+                link.allow(move || {
+                    if chat.unread() {
+                        unread.store(true, Ordering::SeqCst);
+                        return Err(Error::WrongAnswer);
+                    }
+                    if !may.load(Ordering::SeqCst) {
+                        return Err(Error::WrongAnswer);
+                    }
+                    peer.state().take_answer(&session, ask, &answer)
+                })
+            };
+            let said = said.await;
+            if !unread.load(Ordering::SeqCst) {
+                return said.map_err(|e| link.why(e));
             }
-            peer.state().take_answer(&session, ask, &answer)
-        });
-        said.await.map_err(|e| link.why(e))
+            chat.all_read().await;
+        }
     }
 }
 
@@ -968,6 +990,43 @@ pub(super) mod tests {
             assert_eq!(yes.await.unwrap(), Err(Error::WrongAnswer));
             let no = session.answer(&connection, ask, Answer::Deny).await;
             assert_eq!(no, Ok(()), "it is still open");
+        }
+    }
+
+    /// A change has arrived when the yes is written, and the chat is busy and has not read it.
+    #[tokio::test]
+    async fn a_yes_waits_until_the_chat_has_read_all_that_came() {
+        for (update, sent) in [
+            (json!({ "rawInput": { "command": "rm" } }), false),
+            (json!({ "status": "pending" }), true),
+        ] {
+            let mut agy = play(Limits::default());
+            let connection = agy.connection.clone();
+            let mut session = agy.opens("s").await;
+            agy.prompted("s").await;
+            agy.asks(1, "s").await;
+            let ask = ask_of(&mut session).await;
+            let yes = tokio::spawn(session.answer(&connection, ask, Answer::Allow));
+            tokio::task::yield_now().await; // it is in the queue
+            let mut change = update.clone();
+            change["sessionUpdate"] = json!("tool_call_update");
+            change["toolCallId"] = json!("i");
+            agy.updates("s", change).await;
+            let early = timeout(Duration::from_millis(50), agy.lines.recv()).await;
+            assert!(early.is_err(), "{early:?}");
+            assert!(!yes.is_finished());
+            while timeout(Duration::from_millis(20), session.next())
+                .await
+                .is_ok()
+            {}
+            if sent {
+                assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "yes");
+                assert_eq!(yes.await.unwrap(), Ok(()));
+            } else {
+                let nothing = timeout(Duration::from_millis(50), agy.lines.recv()).await;
+                assert!(nothing.is_err(), "{nothing:?}");
+                assert_eq!(yes.await.unwrap(), Err(Error::WrongAnswer));
+            }
         }
     }
 

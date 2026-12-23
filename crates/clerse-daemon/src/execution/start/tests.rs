@@ -252,6 +252,22 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
     assert!(events.try_recv().is_err(), "nothing has happened");
 }
 
+/// The plan note is told once, and a message that was not stored has told nobody.
+#[tokio::test]
+async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
+    let (_dir, app, [.., answer]) = chat();
+    (app.store)
+        .update_plan(answer, |_, note| {
+            *note = Some("Task #1 is now pending".into());
+            true
+        })
+        .unwrap();
+    app.store.refuse_attachments();
+    assert!(begin_turn(&app, send_from(answer)).is_err());
+    let (_, note) = app.store.plan_at(answer).unwrap().unwrap();
+    assert_eq!(note.as_deref(), Some("Task #1 is now pending"));
+}
+
 /// Another client deletes the branch while a send from the middle of it makes a new window.
 #[tokio::test]
 async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
@@ -321,13 +337,21 @@ fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_ta
         let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
         (plan.is_some(), deny)
     };
+    let told = || {
+        let (plan, _) = one_time_notes(&app, btw_reply, 1, false).unwrap();
+        crate::features::plan::take_note(&app, &plan.unwrap());
+    };
     // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
     assert_eq!(notes(false), (true, false));
+    told();
+    assert_eq!(notes(false), (false, false));
     plan_note(&app);
     // The btw branch's own first turn: both notes in one turn...
     assert_eq!(notes(true), (true, true));
-    // ...the plan note taken as it is read; the deny note only by the user node that
-    // carries it (R-F2d: a turn that fails before its node exists leaves it owed).
+    // ...each taken only by the user node that carries it (R-F2d: a turn that fails before its
+    // node exists leaves them owed).
+    assert_eq!(notes(true), (true, true));
+    told();
     assert_eq!(notes(true), (false, true));
     let first = node(Some(btw_reply), Role::User);
     assert!(app.store.take_deny_note(btw_reply, first).unwrap());

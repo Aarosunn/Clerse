@@ -1,8 +1,9 @@
 //! A conversation with Codex, as the turn runner and the pool use one: a thread in the process that
 //! all chats of its account share.
 //!
-//! Stop asks Codex to end the turn. If it does not, this chat gives its thread up; only a Codex that
-//! did not even answer the request is killed, with every chat in it.
+//! Stop asks Codex to end the turn. If it does not, this chat gives its thread up, and Codex is asked
+//! on; the reply says that the turn may still run. Only a Codex that did not even answer the request,
+//! or that no other chat uses, is killed, with every chat in it.
 //!
 //! Nothing here waits for Codex but [`Session::next`]: a request runs in `work`, and its reply is
 //! read there like any other word of Codex.
@@ -66,6 +67,10 @@ fn access(purpose: &Purpose) -> Access {
         Purpose::Aside | Purpose::Describe | Purpose::Question => Access::Aside,
     }
 }
+
+/// What a reply says whose turn was stopped and did not end. A client shows the first line.
+const MAY_RUN: &str = "Codex did not confirm the Stop: this turn may still run and change files. \
+    Clerse goes on asking it to stop";
 
 /// Why a yes was not said.
 const GONE: &str = "Codex no longer asked this";
@@ -172,6 +177,8 @@ pub(crate) struct CodexSession {
     /// What Codex said and nobody has taken yet.
     ready: VecDeque<DriverEvent>,
     gone: Option<Gone>,
+    /// The conversation ended before its turn did, and the process goes on.
+    may_run: bool,
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
@@ -218,6 +225,8 @@ impl CodexSession {
             Err(Error::Closed(_)) => {}
             // It starts all the same; its start names it.
             Err(Error::BadReply { .. }) => {}
+            // It may still run it, so this is no end of a turn that the user stopped: `kill` is next.
+            Err(Error::TimedOut { .. }) if self.stopping => {}
             Err(Error::TimedOut { .. }) => {
                 self.phase = Phase::Lost;
                 self.fail(
@@ -322,7 +331,11 @@ impl CodexSession {
     }
 
     fn end(&mut self, gone: Gone) {
-        self.gone.get_or_insert(gone);
+        if self.gone.is_none() {
+            let runs = matches!(self.phase, Phase::Starting | Phase::Running { .. });
+            self.may_run = runs && self.connection.ended().is_none();
+            self.gone = Some(gone);
+        }
         self.close_thread();
         self.agent_tools = None;
         if matches!(self.phase, Phase::Running { .. }) {
@@ -522,10 +535,14 @@ impl Session for CodexSession {
 
     /// Ends only this conversation: others live in the same process. Giving the thread up stops its
     /// turn, also one that starts later. But a Codex that does not answer a Stop would not hear that
-    /// either, and the turn could go on unseen: then the process has to end.
+    /// either, and the turn could go on unseen: then the process has to end. So it does if no other
+    /// chat uses it, because only that ends the turn for sure.
     fn kill(&mut self) {
-        self.ready.clear();
-        if self.deaf && self.gone.is_none() {
+        self.read_all(); // the turn's end can be there
+        (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
+        let runs = matches!(self.phase, Phase::Starting | Phase::Running { .. });
+        let alone = self.user.sessions(1) == 0;
+        if self.gone.is_none() && runs && (self.deaf || alone) {
             self.phase = Phase::Lost;
             self.connection.kill(); // `next` says when it is dead
             return;
@@ -534,6 +551,10 @@ impl Session for CodexSession {
             reason: EndReason::Crashed,
             message: "this Codex conversation was ended".into(),
         });
+    }
+
+    fn may_run(&self) -> Option<&'static str> {
+        self.may_run.then_some(MAY_RUN)
     }
 
     /// Model and effort go with each message, but Codex keeps the last ones named: a chat that goes

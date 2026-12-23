@@ -529,7 +529,7 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
 
 /// What a chat says in the tests below: every kind of block, so of every height, and marks (rules,
 /// tables, code) that tell where the text stands: tests draw no glyphs.
-fn mixed_reply(i: usize) -> String {
+pub(super) fn mixed_reply(i: usize) -> String {
     let words = "some words that wrap in a narrow column ".repeat(1 + i % 4);
     let cell = if i.is_multiple_of(2) { &words } else { "4" };
     format!(
@@ -572,14 +572,14 @@ fn open_mixed(
 }
 
 /// The boxes painted in a frame, in device pixels: where, how large, and how they look.
-struct Marks {
-    marks: Vec<(f32, String)>,
+pub(super) struct Marks {
+    pub marks: Vec<(f32, String)>,
     /// The part of the screen the chat scrolls in, without its edges.
     view: std::ops::Range<f32>,
     offset: f32,
 }
 
-fn marks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Marks {
+pub(super) fn marks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Marks {
     let scale = cx.update(|w, _| w.scale_factor());
     let (bounds, offset) = wb.read_with(cx, |t, cx| {
         let scroll = &t.windows[&1].read(cx).scroll;
@@ -634,7 +634,7 @@ fn moved_as_one(was: &Marks, now: &Marks, by: f32) -> Result<usize, String> {
     }
 }
 
-fn wheel(cx: &mut VisualTestContext, by: f32) {
+pub(super) fn wheel(cx: &mut VisualTestContext, by: f32) {
     cx.simulate_event(gpui::ScrollWheelEvent {
         position: point(px(800.), px(400.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
@@ -701,38 +701,47 @@ fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
     for (zoom, scale) in ZOOMS_AND_SCALES {
-        let (wb, cx) = open_mixed(cx, 6, zoom, scale);
-        let mut reply = node(14, Some(13), Role::Assistant);
-        reply.status = clerse_protocol::NodeStatus::Streaming;
-        for node in [node(13, Some(12), Role::User), reply] {
-            incoming(
-                &wb,
-                cx,
-                Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
-            );
-        }
-        advance_chats(cx, 1.);
-        let text = mixed_reply(3).repeat(3);
-        let mut compared = 0;
-        for (i, piece) in text.as_bytes().chunks(41).enumerate() {
-            let was = marks(&wb, cx);
-            let text = String::from_utf8(piece.to_vec()).unwrap();
-            let delta = Event::AssistantDelta {
-                node_id: 14,
-                text,
-                offset: None,
-            };
-            incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
-            advance_chats(cx, 0.1);
-            let now = marks(&wb, cx);
-            // The block that grows is not one of those above.
-            let was = Marks {
-                view: was.view.start..was.view.end - 0.5 * (was.view.end - was.view.start),
-                ..was
-            };
-            compared += moved_as_one(&was, &now, now.offset - was.offset)
-                .unwrap_or_else(|e| panic!("zoom {zoom}, scale {scale}, piece {i}: {e}"));
-        }
-        assert!(compared > 100, "{compared} boxes compared");
+        grows_as_one(cx, zoom, scale, None);
     }
+}
+
+/// `tall`: so high is the first message said to be.
+pub(super) fn grows_as_one(cx: &mut TestAppContext, zoom: f32, scale: f32, tall: Option<f32>) {
+    let (wb, cx) = open_mixed(cx, 6, zoom, scale);
+    if let Some(tall) = tall {
+        let chat = wb.read_with(cx, |t, _| t.windows[&1].clone());
+        chat.update(cx, |chat, _| chat.first_row_is(tall));
+    }
+    let mut reply = node(14, Some(13), Role::Assistant);
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    for node in [node(13, Some(12), Role::User), reply] {
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+        );
+    }
+    advance_chats(cx, 1.);
+    let text = mixed_reply(3).repeat(3);
+    let mut compared = 0;
+    for (i, piece) in text.as_bytes().chunks(41).enumerate() {
+        let was = marks(&wb, cx);
+        let text = String::from_utf8(piece.to_vec()).unwrap();
+        let delta = Event::AssistantDelta {
+            node_id: 14,
+            text,
+            offset: None,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+        advance_chats(cx, 0.1);
+        let now = marks(&wb, cx);
+        // The block that grows is not one of those above.
+        let was = Marks {
+            view: was.view.start..was.view.end - 0.5 * (was.view.end - was.view.start),
+            ..was
+        };
+        compared += moved_as_one(&was, &now, now.offset - was.offset)
+            .unwrap_or_else(|e| panic!("zoom {zoom}, scale {scale}, piece {i}: {e}"));
+    }
+    assert!(compared > 100, "{compared} boxes compared");
 }

@@ -386,6 +386,11 @@ fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
     assert_eq!(say(json!({ "Which?": ["A", "B"] })), q(&["A", "B"]));
     let left = say(json!({ "Which?": ["A, B"], "Why?": null }));
     assert_eq!(left, q(&["A, B"]));
+    let mut typed = questions.clone();
+    typed[0].is_other = true;
+    let own = json!({ "answers": { "Which?": ["A", "my own"] } });
+    assert_eq!(choices(&typed, &own), q(&["A", "my own"]));
+    assert_eq!(choices(&questions, &own), None, "it takes no words");
     for wrong in [
         json!({ "Which?": "A,B" }),
         json!({ "Which?": ["A", "C"] }),
