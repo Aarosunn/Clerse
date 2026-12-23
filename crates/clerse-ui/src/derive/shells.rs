@@ -7,6 +7,7 @@ use clerse_theme::components::SideMark;
 
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
+use crate::state::side_windows::SideKind;
 
 /// Its command as one line.
 pub fn command_line(s: &Shell) -> String {
@@ -74,10 +75,13 @@ pub(super) fn shell_mark(s: &Shell) -> SideMark {
     }
 }
 
+/// What the line of a call says whose command or agent goes on without it.
+pub(super) const IN_BACKGROUND: &str = "running in background";
+
 /// The line of the command that started `s`. The CLI has its answer at once ("runs in the
 /// background"), so by itself the line would say it is done.
 pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
-    row.shell = Some(s.id);
+    row.background = Some(SideKind::Shells);
     row.time = None;
     row.state = match s.status {
         ShellStatus::Running => ToolState::Running,
@@ -86,7 +90,7 @@ pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
         ShellStatus::Stopped | ShellStatus::Unknown => ToolState::Stopped,
     };
     row.stat = Some(match (s.status, s.exit_code) {
-        (ShellStatus::Running, _) => "running in background".into(),
+        (ShellStatus::Running, _) => IN_BACKGROUND.into(),
         (_, Some(code)) => {
             row.time = shell_ran(s);
             format!("exit {code} \u{b7}")

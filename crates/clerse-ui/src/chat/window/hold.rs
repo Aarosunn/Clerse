@@ -392,7 +392,7 @@ mod tests {
             state,
             opens: false,
             also: None,
-            shell: None,
+            background: None,
         })
     }
 
