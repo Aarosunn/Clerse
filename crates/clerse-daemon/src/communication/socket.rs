@@ -1136,6 +1136,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
+            started_at: app.started_at,
             work: app.work(),
             put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(|p| p.replaced()),

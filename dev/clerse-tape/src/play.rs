@@ -13,7 +13,7 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 /// Asked before the app goes on with a daemon: opens no gate, on the tape or live.
@@ -35,6 +35,7 @@ struct Plan {
     /// Results of the recorded `project.add`s: the `project.list` answer when the tape has none
     /// (tapes made by `drive` start with `project.add`; the UI starts with `project.list`).
     projects: Vec<Value>,
+    started_at: i64,
 }
 
 fn plan(tape: &Tape) -> Plan {
@@ -82,7 +83,10 @@ pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
             "speed must be > 0",
         ));
     }
-    let plan = plan(&tape);
+    let mut plan = plan(&tape);
+    plan.started_at = UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |since| since.as_millis() as i64);
     for stream in listener.incoming() {
         let (plan, stream) = (plan.clone(), stream?);
         std::thread::spawn(move || {
@@ -141,6 +145,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
         let version = DaemonVersion {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL,
+            started_at: plan.started_at,
             work: Default::default(),
             put_aside: None,
             replaced: false,
