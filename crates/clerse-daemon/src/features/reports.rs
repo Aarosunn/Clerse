@@ -55,14 +55,23 @@ pub(crate) fn owed(
     Ok(reports)
 }
 
+/// Beside the note stands what Claude's CLI writes when it opens a session again whose agent was
+/// still at work: status `failed`, `Background agent "…" didn't finish before the previous session
+/// ended`. Claude believes that one unless it is named.
+const FALSE_NOTICE: &str = "The notice that it \"didn't finish before the previous session ended\" \
+     (status \"failed\") is wrong for this agent: it did finish. What it changed and what it reported \
+     stand.\n\n";
+
 /// The name and the text of the note that tells how `agent` ended.
 fn note(app: &App, agent: &Agent) -> Result<(String, String), RpcError> {
     let nodes = app.store.agent_nodes(agent.id).map_err(internal)?;
     let reply = nodes.iter().rfind(|n| n.role == Role::Assistant);
     let content = reply.map(|n| &n.content);
-    let end = match agent.status {
-        AgentStatus::Failed => "failed",
-        _ => "finished",
+    let (end, notice) = match agent.status {
+        AgentStatus::Done => ("finished", FALSE_NOTICE),
+        AgentStatus::Failed => ("failed", ""),
+        AgentStatus::Stopped => ("stopped", ""),
+        AgentStatus::Running | AgentStatus::Unknown => ("ended", ""),
     };
     let why = match content.and_then(|c| c.error.as_deref()) {
         Some(why) => format!(": {why}"),
@@ -79,7 +88,7 @@ fn note(app: &App, agent: &Agent) -> Result<(String, String), RpcError> {
     let text = format!(
         "[Written by Clerse, not by the user: an agent you started in the background has ended, and \
          its process could not tell you. This is how it really ended, whatever else you were told of \
-         it.]\n\nAgent: {name}\nResult: {end}{why}\n\n{said}"
+         it.]\n\nAgent: {name}\nResult: {end}{why}\n\n{notice}{said}"
     );
     Ok((format!("Agent \u{201c}{name}\u{201d} {end}"), text))
 }
@@ -89,6 +98,84 @@ mod tests {
     use super::*;
     use crate::data::store::{Along, Store};
     use clerse_protocol::{NodeContent, NodeStatus};
+
+    fn agent_of(project_id: i64, reply: NodeId, task: NodeId) -> Agent {
+        Agent {
+            id: 0,
+            project_id,
+            chat_id: 0,
+            parent_node_id: reply,
+            parent_agent_id: None,
+            tool_call_id: "t1".into(),
+            child_node_id: Some(task),
+            description: "Job".into(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at: 1,
+            ended_at: None,
+        }
+    }
+
+    #[test]
+    fn only_a_finished_agent_is_said_to_have_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/reports", "demo").unwrap().id;
+        let app = App::for_test(store);
+        let node = |parent, role, content| {
+            let node = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+            node.unwrap().id
+        };
+        let root = node(None, Role::User, NodeContent::default());
+        let starts = node(Some(root), Role::Assistant, NodeContent::default());
+        let task = node(None, Role::User, NodeContent::default());
+        let agent = agent_of(project, starts, task);
+        let agent = app.store.save_agent(&agent, Some("a1")).unwrap();
+        let reply = NodeContent {
+            text: "The file is made.".into(),
+            agent_id: Some(agent.id),
+            ..Default::default()
+        };
+        node(Some(task), Role::Assistant, reply);
+        let note = |status| {
+            note(
+                &app,
+                &Agent {
+                    status,
+                    ..agent.clone()
+                },
+            )
+            .unwrap()
+        };
+        let (name, text) = note(AgentStatus::Done);
+        assert_eq!(name, "Agent \u{201c}Job\u{201d} finished");
+        let told = "Result: finished\n\nThe notice that it \"didn't finish before the previous session \
+                    ended\" (status \"failed\") is wrong for this agent: it did finish. What it \
+                    changed and what it reported stand.\n\nIts last message, which is its report:\n";
+        assert!(
+            text.contains(told) && text.contains("The file is made."),
+            "{text}"
+        );
+        for (status, word) in [
+            (AgentStatus::Failed, "failed"),
+            (AgentStatus::Stopped, "stopped"),
+            (AgentStatus::Unknown, "ended"),
+        ] {
+            let (name, text) = note(status);
+            assert_eq!(name, format!("Agent \u{201c}Job\u{201d} {word}"));
+            let told = format!("Result: {word}\n\nIts last message");
+            assert!(text.contains(&told), "{text}");
+        }
+    }
 
     /// Each line of the chat that has the agent takes its report once: a branch too, and a message in
     /// the place of the one that had it. Not what comes before the agent.
@@ -114,29 +201,7 @@ mod tests {
         let root = node(None, Role::User);
         let starts = node(Some(root), Role::Assistant);
         let agents_task = node(None, Role::User);
-        let agent = Agent {
-            id: 0,
-            project_id: project,
-            chat_id: 0,
-            parent_node_id: starts,
-            parent_agent_id: None,
-            tool_call_id: "t1".into(),
-            child_node_id: Some(agents_task),
-            description: "Job".into(),
-            agent_type: None,
-            model: None,
-            account_id: None,
-            effort: None,
-            status: AgentStatus::Running,
-            stuck: None,
-            asks_folder: false,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
-        };
+        let agent = agent_of(project, starts, agents_task);
         let agent = app.store.save_agent(&agent, Some("a1")).unwrap();
         let at = |tip: NodeId, resent| {
             let line = app.store.context(tip).unwrap();
