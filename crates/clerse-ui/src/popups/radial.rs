@@ -95,6 +95,7 @@ impl Workbench {
             || self.switcher.is_some()
             || self.controls.open.is_some()
             || self.splash.is_some()
+            || self.link.is_open()
             || l.model.mode == Mode::AddProject;
         if !self.on_canvas() || self.scene.is_expanded() || modal {
             return vec![];

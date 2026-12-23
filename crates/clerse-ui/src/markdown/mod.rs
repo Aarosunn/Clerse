@@ -1,5 +1,5 @@
 use crate::terminal_text::shown;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
@@ -274,6 +274,11 @@ impl Builder {
             Tag::Strong => self.bold += 1,
             Tag::Emphasis => self.italic += 1,
             Tag::Strikethrough => self.strike += 1,
+            Tag::Link {
+                link_type: LinkType::Email,
+                dest_url,
+                ..
+            } => self.link.push(format!("mailto:{dest_url}")),
             Tag::Link { dest_url, .. } => self.link.push(dest_url.to_string()),
             Tag::BlockQuote(_) => {
                 self.flush();
