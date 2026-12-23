@@ -97,6 +97,10 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: QUESTIONS_WAIT.into(),
+            },
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
@@ -155,6 +159,7 @@ impl Model {
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
             folders: self.folders.clone(),
+            questions_wait: self.questions_wait,
             on_timeout: self.on_timeout.clone(),
             accounts: self.accounts.clone(),
             usage: self.usage.clone(),
@@ -183,7 +188,7 @@ impl Model {
                 .any(|(p, ns)| !self.activity.contains_key(p) && streaming(ns));
         let hub = self.view == View::Menu;
         streaming(&self.nodes)
-            || !self.permissions.is_empty()
+            || (self.permissions.iter()).any(|p| p.deadline_ms.is_some())
             || self.agents.any_running()
             || !hub && now_ms.div_euclid(15_000) != drawn_ms.div_euclid(15_000)
             || hub && hub_pill

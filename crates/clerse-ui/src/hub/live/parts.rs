@@ -37,8 +37,8 @@ pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-pub(super) fn secs_left(r: &PermissionRequest, now: i64) -> u64 {
-    secs_until(r.deadline_ms, now)
+pub(super) fn secs_left(r: &PermissionRequest, now: i64) -> Option<u64> {
+    r.deadline_ms.map(|at| secs_until(at, now))
 }
 
 /// Whole seconds left until `deadline_ms`, rounded up (1 ms left reads 1 s), never below 0:

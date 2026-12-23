@@ -155,7 +155,8 @@ impl Model {
             Event::ChatModeUpdated { node_id, .. } => Some(vec![*node_id]),
             Event::Error { node_id, .. } => Some(node_id.map_or(vec![], of)),
             Event::ControlRequest(req) => asked(req),
-            Event::PermissionResolved { request_id, .. } => {
+            Event::PermissionDeadline { request_id, .. }
+            | Event::PermissionResolved { request_id, .. } => {
                 let mut known = self.permissions.iter().chain(&self.answered);
                 asked(known.find(|r| r.request_id == *request_id)?)
             }

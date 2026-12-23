@@ -116,6 +116,8 @@ pub enum Click {
     Key(KeyBtn),
     /// Slider released: the timeout value, seconds.
     Timeout(u64),
+    /// "Questions" in Settings: they wait until the user answers (true), or not.
+    QuestionsWait(bool),
     /// The "When the timeout passes" button: open (true) or close its list.
     When(bool),
     /// Option `i` of that list.
@@ -300,6 +302,9 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = ROW_TIMEOUT;
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
         }
+        Click::QuestionsWait(waits) => on_permissions(st)
+            .then(|| set_questions_wait(live, waits))
+            .flatten(),
         Click::When(open) => {
             if !on_permissions(st) {
                 return None;

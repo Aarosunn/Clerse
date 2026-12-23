@@ -66,14 +66,14 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
     mid.push(other);
     // old waits on two requests: the nearer deadline (41 s) counts.
     let mut later = req("r2", 1, 2, "Bash", json!({"command": "pwd"}));
-    later.deadline_ms = NOW + 90_000;
+    later.deadline_ms = Some(NOW + 90_000);
     l.pending.push(later);
     l.pending
         .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
     // both runs and waits.
     l.nodes.get_mut(&4).unwrap()[1].status = NodeStatus::Streaming;
     let mut soon = req("r3", 4, 8, "Bash", json!({"command": "make"}));
-    soon.deadline_ms = NOW + 5_500;
+    soon.deadline_ms = Some(NOW + 5_500);
     l.pending.push(soon);
     let pills = |l: &Live| -> Vec<(String, Option<(Dot, String)>)> {
         home_of(l, &MenuState::default())
@@ -104,6 +104,11 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
             p("old", Some((Dot::Waiting, "waiting 40 s"))),
         ]
     );
+    // A question without a deadline alone: it waits, and nothing counts.
+    let mut waits = l.clone();
+    waits.pending.retain(|r| r.request_id == "r3");
+    waits.pending[0].deadline_ms = None;
+    assert_eq!(pills(&waits)[2], p("both", Some((Dot::Waiting, "waiting"))));
     // Past its deadline a pill stays at 0 until the request goes.
     l.now_ms = NOW + 10_000;
     assert_eq!(pills(&l)[2], p("both", Some((Dot::Waiting, "waiting 0 s"))));

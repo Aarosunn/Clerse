@@ -383,7 +383,7 @@ fn new_workspace_is_the_folder_picker() {
 fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
     let mut late = req("r2", 1, 2, "Bash", json!({"command": "b"}));
-    late.deadline_ms = NOW + 60_000;
+    late.deadline_ms = Some(NOW + 60_000);
     l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), late];
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);

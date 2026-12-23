@@ -582,7 +582,7 @@ impl MenuView {
                     let open_id = |w: &Waiting| {
                         w.rows
                             .iter()
-                            .find_map(|r| r.open.as_ref()?.bar.as_ref().map(|c| c.request.clone()))
+                            .find_map(|r| Some(r.open.as_ref()?.request.clone()))
                     };
                     if let (Some(was), Some(now)) = (open_id(old), open_id(new))
                         && was != now

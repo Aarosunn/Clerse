@@ -39,12 +39,15 @@ pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
 }
 
 /// The status pill's word and clock (menu.js `pill`): `running 1:03` counts up from the turn's
-/// start, `waiting 41 s` down to the request's deadline (never below 0).
+/// start, `waiting 41 s` down to the request's deadline (never below 0), and
+/// `waiting` alone when nothing counts.
 pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     match busy {
         Busy::Waiting { deadline_ms } => (
             Dot::Waiting,
-            format!("waiting {} s", parts::secs_until(deadline_ms, now_ms)),
+            deadline_ms.map_or("waiting".into(), |at| {
+                format!("waiting {} s", parts::secs_until(at, now_ms))
+            }),
         ),
         Busy::Running { since_ms } => (
             Dot::Running,

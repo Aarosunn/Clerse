@@ -10,19 +10,21 @@ use gpui::{
 };
 
 /// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
-pub fn perm_timeout_soon(seconds_left: u32) -> bool {
-    seconds_left <= 10
+pub fn perm_timeout_soon(seconds_left: Option<u32>) -> bool {
+    seconds_left.is_some_and(|left| left <= 10)
 }
 
 /// The permission card's countdown label (M34, artifact `times out in Ns`), after what answers it now
-/// when that is no key.
-pub fn perm_timeout_label(seconds_left: u32, keys: CardKeys) -> String {
+/// when that is no key. A card without a deadline (`None`) says only that.
+pub fn perm_timeout_label(seconds_left: Option<u32>, keys: CardKeys) -> String {
     let how = match keys {
-        CardKeys::Work => "",
-        CardKeys::InBox => "Esc for keys \u{b7} ",
-        CardKeys::Elsewhere => "click to answer \u{b7} ",
+        CardKeys::Work => None,
+        CardKeys::InBox => Some("Esc for keys".to_owned()),
+        CardKeys::Elsewhere => Some("click to answer".to_owned()),
     };
-    format!("{how}times out in {seconds_left}s")
+    let left = seconds_left.map(|left| format!("times out in {left}s"));
+    let parts: Vec<_> = how.into_iter().chain(left).collect();
+    parts.join(" \u{b7} ")
 }
 
 /// What the keys on a request card do now.

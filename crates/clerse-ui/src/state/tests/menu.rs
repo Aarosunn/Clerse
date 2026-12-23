@@ -26,6 +26,10 @@ fn menu_model() -> Model {
                 scope: "global".into(),
                 key: "permission_on_timeout".into()
             },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "questions_wait".into()
+            },
             // H7c: latest Claude plan limits.
             Call::UsageLimits {},
             // H7d: 30-day aggregated API-equivalent cost.
@@ -90,6 +94,12 @@ fn the_tick_runs_while_a_shown_pill_or_countdown_moves() {
     assert!(!m.ticks(t, t), "b's pill is not on the canvas");
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     assert!(m.ticks(t, t), "the request's countdown");
+    m.apply(Event::PermissionDeadline {
+        request_id: "r1".into(),
+        deadline_ms: None,
+        counts_from: None,
+    });
+    assert!(!m.ticks(t, t), "it waits, and nothing counts");
 }
 
 /// 5 s into a minute (unix ms).
@@ -566,6 +576,26 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
     m.on_response(&set, Ok(Value::Null));
     assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
+}
+
+/// Read with the rest of the page, and shown once the daemon has stored it.
+#[test]
+fn the_hub_loads_whether_questions_wait() {
+    let (scope, key) = (String::from("global"), String::from("questions_wait"));
+    let get = Call::SettingsGet {
+        scope: scope.clone(),
+        key: key.clone(),
+    };
+    let mut m = Model::new("/");
+    m.view = View::Menu;
+    assert!(m.on_connected().contains(&get) && m.menu_refresh().contains(&get));
+    m.on_response(&get, Ok(json!(false)));
+    assert_eq!(m.menu_live(0).questions_wait, Some(false));
+    let value = json!(true);
+    let set = Call::SettingsSet { scope, key, value };
+    assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
+    m.on_response(&set, Ok(Value::Null));
+    assert_eq!(m.menu_live(0).questions_wait, Some(true));
 }
 
 /// H7fix #7: undo/redo of an allow-rule call answered `not_found` (e.g. redo after a no-op
