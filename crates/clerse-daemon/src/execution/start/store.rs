@@ -1,15 +1,15 @@
 //! Storing the nodes of a new turn: the message, its attachments and the reply.
 
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
-use crate::data::store::NewBranch;
+use crate::data::store::{Along, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
 use crate::features::plan::PlanNote;
 use crate::features::{clear, mode, reports};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node, NodeContent,
-    NodeStatus, ProjectId, RpcError, ViewId,
+    AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
+    NodeContent, NodeStatus, ProjectId, RpcError, ViewId,
 };
 
 /// The turn's two nodes, and what goes with its message.
@@ -84,10 +84,11 @@ pub(super) fn store(
         replayed: plan.told.replayed,
         ..Default::default()
     };
+    let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();
     let stored = if place.is_draft {
-        send_draft(app, place, plan, with.refs, reply)
+        send_draft(app, place, plan, with.refs, reply, &told)
     } else {
-        store_message(app, place, plan, with.refs, reply)
+        store_message(app, place, plan, with.refs, reply, &told)
     };
     let (user, assistant) = stored?;
     // The reply is there from here on, and needs its turn: nothing may fail any more.
@@ -100,7 +101,6 @@ pub(super) fn store(
     {
         eprintln!("clerse-daemon: the denials of node {reply} will be told once more: {e}");
     }
-    reports::told(app, reports, user.id);
     app.emit(
         project,
         Event::NodeCreated {
@@ -183,6 +183,7 @@ fn send_draft(
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
     reply: NodeContent,
+    reports: &[AgentId],
 ) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
     // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
@@ -203,7 +204,7 @@ fn send_draft(
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
-    let (n, reply) = (app.store.send_draft(target.id, sent, reply))
+    let (n, reply) = (app.store.send_draft(target.id, sent, reply, reports))
         .map_err(internal)?
         .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
@@ -218,6 +219,7 @@ fn store_message(
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
     reply: NodeContent,
+    reports: &[AgentId],
 ) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
@@ -254,12 +256,15 @@ fn store_message(
     } else {
         None
     };
-    let starts = (starts_window && parent.is_some()).then_some(NewBranch {
-        mode: plan.mode,
-        aside: plan.aside,
-    });
+    let along = Along {
+        starts: (starts_window && parent.is_some()).then_some(NewBranch {
+            mode: plan.mode,
+            aside: plan.aside,
+        }),
+        reports,
+    };
     let (n, reply) = (app.store)
-        .insert_turn(plan.account, project, parent, content, reply, starts)
+        .insert_turn(plan.account, project, parent, content, reply, along)
         .map_err(internal)?;
     if !starts_window
         && !place.resend

@@ -30,6 +30,7 @@
 //! `FAKE_CLAUDE_HANDBACK` (set: an agent that ends hands its report over: that turn's origin is a `peer`,
 //! and an empty one follows; recorded 2026-12-22, CLI 2.1.356).
 //! `FAKE_CLAUDE_OWN_DELAY_MS` (pause before each turn of the CLI's own).
+//! `FAKE_CLAUDE_OWN_SIGN` (a file: no turn of the CLI's own begins before it is there).
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //! Protocol: read the prompt line (requests before it are answered, as the real CLI does), replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
@@ -406,6 +407,11 @@ fn next_message(
         input.shells.look(out);
         if let Some(due) = input.shells.owed.pop_front() {
             std::thread::sleep(millis("FAKE_CLAUDE_OWN_DELAY_MS"));
+            if let Some(sign) = std::env::var_os("FAKE_CLAUDE_OWN_SIGN") {
+                while !std::path::Path::new(&sign).exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
             own_turn(input, out, session_id, due);
             continue;
         }

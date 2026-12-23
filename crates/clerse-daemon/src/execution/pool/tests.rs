@@ -635,10 +635,10 @@ async fn the_budget_applies_when_the_last_task_ends() {
 }
 
 /// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
-/// else the CLI's reply is a branch.
+/// else the CLI's reply is a branch. Whether or not the message of ours is stored by then.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
-    for takes in [true, false] {
+    for (takes, stored) in [(true, false), (false, false), (true, true), (false, true)] {
         let (_dir, app) = app(&[]);
         let project = app.store.add_project("/p", "p").unwrap().id;
         let insert = |parent, role| {
@@ -658,6 +658,9 @@ async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session()
         let (session, script) = script::session(1);
         park(&app, whose, live(&app, session));
         let ours = app.claim_turn(Some(root), 1).unwrap();
+        if stored {
+            insert(Some(tip), clerse_protocol::Role::User);
+        }
         script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
         tokio::time::sleep(Duration::from_millis(500)).await;
         let woken = || {
@@ -907,6 +910,51 @@ async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
         assert!(script.open(), "b goes on");
         script.says.send(over("b")).unwrap();
         until(|| !script.open() && tips(&app).is_empty()).await;
+    }
+}
+
+/// Whether the user has taken Bypass or the folder's settings back cannot be read: the turn is ended at
+/// once. One that has neither waits until the database can be read.
+#[tokio::test(start_paused = true)]
+async fn a_turn_whose_rights_cannot_be_read_is_interrupted() {
+    let auto = || setup(PermissionMode::Auto);
+    let with_folder = Setup {
+        own_settings: true,
+        ..auto()
+    };
+    let without = Setup {
+        own_settings: false,
+        ..auto()
+    };
+    let bypass = Setup {
+        own_settings: false,
+        ..setup(PermissionMode::Bypass)
+    };
+    for (setup, hidden, ends) in [
+        (bypass.clone(), "settings", true),
+        (bypass, "nodes", true),
+        (with_folder, "settings", true),
+        (without, "nodes", false),
+    ] {
+        let (_dir, app) = app(&[]);
+        let (message, tip) = chat(&app);
+        let (session, mut script) = script::session(1);
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: message,
+            setup,
+        };
+        park(&app, whose, live(&app, session));
+        app.store.hide_table(hidden, true);
+        script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let heard = script
+            .stdin
+            .try_recv()
+            .is_ok_and(|line| line == "interrupt");
+        assert_eq!(heard, ends, "{hidden}");
+        app.store.hide_table(hidden, false);
     }
 }
 

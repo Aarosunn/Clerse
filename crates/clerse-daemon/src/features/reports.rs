@@ -1,71 +1,31 @@
 //! What agents in the background found, when their process could not tell the chat (ADR 0023): it ended
 //! first, or its turn with the report had no right to run. The next message takes it along as a note.
 //!
-//! Kept as the setting [`KEY`] of the first message of the agent's own chat, so it goes with that chat.
+//! What is owed, and which messages told it: `data/store/reports.rs`.
 
 use crate::App;
 use crate::data::store::Step;
+use crate::drivers::AnySession;
 use crate::errors::internal;
-use crate::execution::pool::Live;
-use crate::features::agents::last_said;
+use crate::features::agents::{TurnAgents, last_said};
 use crate::features::shells::fenced;
 use crate::features::spawned::cut;
 use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, Role, RpcError};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-
-const KEY: &str = "agent_report";
-
-#[derive(Serialize, Deserialize)]
-struct Owed {
-    agent: AgentId,
-    /// The reply that started it: who goes on after that waits for the report.
-    after: NodeId,
-    /// The messages that took it along, one in each line of the chat.
-    told: Vec<NodeId>,
-}
 
 /// A report that a new message is about to take along.
 pub(crate) struct Report {
-    scope: String,
-    owed: Owed,
+    pub agent: AgentId,
     /// The note's name and text; `None`: the message is asked again, and brings the note it had.
     pub note: Option<(String, String)>,
 }
 
-/// The process of `live` tells nothing any more: notes the reports that are still due in it.
-pub(crate) fn owe(app: &App, live: &Live) {
-    for task in live.session.untold() {
-        let Some(id) = live.agents.named(&task) else {
-            continue;
-        };
-        if let Err(e) = owe_one(app, id) {
-            eprintln!(
-                "clerse-daemon: the report of agent {id} will not be told: {}",
-                e.message
-            );
+/// `session` tells nothing any more: notes the reports of `agents`, its own, that are still due in it.
+pub(crate) fn owe(app: &App, session: &AnySession, agents: &TurnAgents) {
+    for task in session.untold() {
+        if let Some(id) = agents.named(&task) {
+            app.store.owe_report(id);
         }
     }
-}
-
-fn owe_one(app: &App, id: AgentId) -> Result<(), RpcError> {
-    let Some(agent) = app.store.agent(id).map_err(internal)? else {
-        return Ok(());
-    };
-    let ended = matches!(agent.status, AgentStatus::Done | AgentStatus::Failed);
-    let (true, Some(chat)) = (ended, agent.child_node_id) else {
-        return Ok(());
-    };
-    let owed = Owed {
-        agent: id,
-        after: agent.parent_node_id,
-        told: vec![],
-    };
-    // Not while a message takes one along, which writes the same setting.
-    let _order = app.clear_changes();
-    (app.store
-        .set_setting(&format!("node:{chat}"), KEY, &json!(owed)))
-    .map_err(internal)
 }
 
 /// The reports for a message that goes on after `line`, since the last `/clear`, and in which nobody
@@ -76,10 +36,7 @@ pub(crate) fn owed(
     resent: Option<NodeId>,
 ) -> Result<Vec<Report>, RpcError> {
     let mut reports = vec![];
-    for (scope, value) in app.store.settings_named(KEY).map_err(internal)? {
-        let Ok(owed) = serde_json::from_value::<Owed>(value) else {
-            continue;
-        };
+    for owed in app.store.owed_reports().map_err(internal)? {
         let has = |id: NodeId| line.iter().any(|s| s.id == id);
         if !has(owed.after) || owed.told.iter().any(|t| has(*t)) {
             continue;
@@ -92,23 +49,10 @@ pub(crate) fn owed(
             };
             Some(note(app, &agent)?)
         };
-        reports.push(Report { scope, owed, note });
+        let agent = owed.agent;
+        reports.push(Report { agent, note });
     }
     Ok(reports)
-}
-
-/// Message `by` has them.
-pub(crate) fn told(app: &App, reports: Vec<Report>, by: NodeId) {
-    for Report {
-        scope, mut owed, ..
-    } in reports
-    {
-        owed.told.push(by);
-        if let Err(e) = app.store.set_setting(&scope, KEY, &json!(owed)) {
-            let id = owed.agent;
-            eprintln!("clerse-daemon: the report of agent {id} will be told once more: {e}");
-        }
-    }
 }
 
 /// The name and the text of the note that tells how `agent` ended.
@@ -143,7 +87,7 @@ fn note(app: &App, agent: &Agent) -> Result<(String, String), RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::store::Store;
+    use crate::data::store::{Along, Store};
     use clerse_protocol::{NodeContent, NodeStatus};
 
     /// Each line of the chat that has the agent takes its report once: a branch too, and a message in
@@ -158,6 +102,14 @@ mod tests {
             let content = NodeContent::default();
             let node = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
             node.unwrap().id
+        };
+        let message = |parent, reports: &[AgentId]| {
+            let along = Along {
+                starts: None,
+                reports,
+            };
+            let none = NodeContent::default;
+            (app.store).insert_turn(1, project, Some(parent), none(), none(), along)
         };
         let root = node(None, Role::User);
         let starts = node(Some(root), Role::Assistant);
@@ -190,27 +142,38 @@ mod tests {
             let line = app.store.context(tip).unwrap();
             owed(&app, &line, resent).unwrap()
         };
-        owe_one(&app, agent.id).unwrap();
+        app.store.owe_report(agent.id);
         assert!(at(starts, None).is_empty(), "it still works");
 
         let done = Agent {
             status: AgentStatus::Done,
             ..agent
         };
-        let agent = app.store.save_agent(&done, Some("a1")).unwrap();
-        owe_one(&app, agent.id).unwrap();
+        // Neither the agent's end nor that its report is owed can be written at first.
+        app.store.hide_table("settings", true);
+        app.store.hide_table("agents", true);
+        let _ = app.store.save_agent(&done, Some("a1"));
+        app.store.owe_report(agent.id);
+        app.store.hide_table("agents", false);
+        assert!(app.store.owed_reports().is_err());
+        app.store.hide_table("settings", false);
         assert!(at(root, None).is_empty());
         let reports = at(starts, None);
         assert!(reports[0].note.is_some());
-        let message = node(Some(starts), Role::User);
-        told(&app, reports, message);
+        // The message is told with the mark that it has the report, or it is not stored.
+        let stored = app.store.list_visible_nodes(project).unwrap().len();
+        app.store.hide_table("settings", true);
+        assert!(message(starts, &[agent.id]).is_err());
+        app.store.hide_table("settings", false);
+        let now = app.store.list_visible_nodes(project).unwrap().len();
+        assert_eq!(now, stored);
+        let first = message(starts, &[agent.id]).unwrap().0.id;
 
-        assert!(at(message, None).is_empty(), "this line has it");
+        assert!(at(first, None).is_empty(), "this line has it");
         assert!(at(starts, None)[0].note.is_some(), "a branch has not");
-        let again = at(starts, Some(message));
+        let again = at(starts, Some(first));
         assert!(again[0].note.is_none(), "asked again, it brings its note");
-        let retry = node(Some(starts), Role::User);
-        told(&app, again, retry);
+        let retry = message(starts, &[agent.id]).unwrap().0.id;
         assert!(at(retry, None).is_empty());
     }
 }

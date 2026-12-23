@@ -119,7 +119,7 @@ async fn a_draft_is_sent_once() {
         n.content.text = "theirs".into();
         n.status = done;
     };
-    let (_, theirs) = (app.store.send_draft(draft, first, content()))
+    let (_, theirs) = (app.store.send_draft(draft, first, content(), &[]))
         .unwrap()
         .unwrap();
     app.store
@@ -359,7 +359,7 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
     );
     let branch = draft.unwrap().id;
     let sent = |n: &mut Node| n.status = NodeStatus::Done;
-    let (_, answer) = (app.store.send_draft(branch, sent, content()))
+    let (_, answer) = (app.store.send_draft(branch, sent, content(), &[]))
         .unwrap()
         .unwrap();
     let status = NodeStatus::Done;

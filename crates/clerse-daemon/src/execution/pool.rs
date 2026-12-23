@@ -646,7 +646,7 @@ async fn watch(
                 }
                 Err(NoPlace::Never) => {
                     // Before the interrupt: after it nothing counts as due any more.
-                    reports::owe(&app, &live);
+                    reports::owe(&app, &live.session, &live.agents);
                     match live.session.interrupt() {
                         Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
                         Stop::MustKill => break,
@@ -780,7 +780,7 @@ fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &
 
 /// The parked session `id` ends, and what goes on in it.
 fn over(app: &App, id: u64, mut live: Live) {
-    reports::owe(app, &live);
+    reports::owe(app, &live.session, &live.agents);
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);
