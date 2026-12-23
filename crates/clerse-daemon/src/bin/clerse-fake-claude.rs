@@ -27,6 +27,8 @@
 //! without a turn. What runs is listed at every change (`background_tasks_changed`), and an
 //! `interrupt` ends every agent among it (recorded: `interrupt_agents.ndjson`).
 //! `FAKE_CLAUDE_OWN_FIXTURE` (ndjson replayed as such a turn of the CLI's own, from its `init` on).
+//! `FAKE_CLAUDE_HANDBACK` (set: an agent that ends hands its report over: that turn's origin is a `peer`,
+//! and an empty one follows; recorded 2026-12-22, CLI 2.1.356).
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //! Protocol: read the prompt line (requests before it are answered, as the real CLI does), replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
@@ -375,8 +377,8 @@ fn next_message(
 ) -> bool {
     loop {
         input.shells.look(out);
-        if let Some(run) = input.shells.owed.pop_front() {
-            own_turn(input, out, session_id, &run);
+        if let Some(due) = input.shells.owed.pop_front() {
+            own_turn(input, out, session_id, due);
             continue;
         }
         let wait = input.shells.wait();
@@ -434,8 +436,13 @@ fn next_message(
 #[derive(Default)]
 struct Shells {
     running: Vec<Value>,
-    /// Those the model has to be told of, by run id.
-    owed: VecDeque<String>,
+    /// The turns of the CLI's own that are due.
+    owed: VecDeque<Due>,
+}
+
+struct Due {
+    origin: Value,
+    empty: bool,
 }
 
 impl Shells {
@@ -474,7 +481,9 @@ impl Shells {
         let Some(dir) = std::env::var_os("FAKE_CLAUDE_SHELLS") else {
             return;
         };
-        for task in self.running.iter().map(id_of).collect::<Vec<_>>() {
+        let hands_back = std::env::var_os("FAKE_CLAUDE_HANDBACK").is_some();
+        for running in self.running.clone() {
+            let task = id_of(&running);
             let file = std::path::Path::new(&dir).join(format!("{task}.end"));
             let Some(code) = (std::fs::read_to_string(file).ok())
                 .and_then(|code| code.trim().parse::<i32>().ok())
@@ -486,7 +495,18 @@ impl Shells {
                 n => ("failed", format!("failed with exit code {n}")),
             };
             self.end(&task, status, &how, out);
-            self.owed.push_back(format!("run-{task}"));
+            let empty = hands_back && running["task_type"] != "local_bash";
+            if empty {
+                self.owed.push_back(Due {
+                    origin: serde_json::json!({"kind": "peer", "from": task, "handback": true}),
+                    empty: false,
+                });
+            }
+            let run = format!("run-{task}");
+            self.owed.push_back(Due {
+                origin: serde_json::json!({"kind": "task-notification", "runId": run}),
+                empty,
+            });
         }
     }
 
@@ -512,10 +532,23 @@ fn id_of(task: &Value) -> String {
     task["task_id"].as_str().expect("a task id").to_owned()
 }
 
-/// The turn that tells the model of the end of `run`.
-fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: &str, run: &str) {
+/// A turn of the CLI's own: it tells the model what has ended.
+fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: &str, due: Due) {
     use serde_json::json;
-    let origin = json!({"kind": "task-notification", "runId": run});
+    let Due { origin, empty } = due;
+    if empty {
+        say(
+            out,
+            &json!({"type": "system", "subtype": "init", "session_id": session_id, "model": "m"}),
+        );
+        say(
+            out,
+            &json!({"type": "result", "subtype": "success", "is_error": false, "result": "",
+                "num_turns": 0, "session_id": session_id, "total_cost_usd": 0.05,
+                "model_usage_since_last_result": {}, "origin": origin}),
+        );
+        return;
+    }
     if let Some(path) = std::env::var_os("FAKE_CLAUDE_OWN_FIXTURE") {
         let lines = std::fs::read_to_string(path).expect("read FAKE_CLAUDE_OWN_FIXTURE");
         let with_origin = |line: &str| {

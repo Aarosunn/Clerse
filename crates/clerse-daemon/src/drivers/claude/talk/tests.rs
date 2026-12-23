@@ -80,6 +80,11 @@ fn init() -> Value {
     json!({"type": "system", "subtype": "init", "session_id": "s", "model": "m"})
 }
 
+/// The CLI asks the model: there is something in the turn that has begun.
+fn requesting() -> Value {
+    json!({"type": "system", "subtype": "status", "status": "requesting"})
+}
+
 fn says(text: &str) -> Value {
     json!({"type": "assistant", "parent_tool_use_id": null,
         "message": {"content": [{"type": "text", "text": text}]}})
@@ -282,22 +287,25 @@ fn what_ended_before_the_next_question_to_the_model_was_told_in_that_turn() {
     assert_eq!(c.wrote(), ["interrupt"], "the turn for b");
 }
 
-/// Recorded: its report is a turn whose origin names no run, then an empty one that does.
+/// Recorded: its report is a turn whose origin names no run, then an empty one that does. A message
+/// that comes meanwhile waits for both, and its reply starts with the report.
 #[test]
-fn both_turns_after_a_background_agent_are_held() {
-    let mut c = Chat::new(&["a"]);
+fn a_message_waits_for_both_turns_after_a_background_agent() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
     c.ends("a");
     c.send("two");
-    for origin in [
-        json!({"kind": "peer", "from": "a", "handback": true}),
-        json!({"kind": "task-notification", "runId": "r-a"}),
-    ] {
-        c.says(init());
-        assert_eq!(c.wrote(), ["interrupt"]);
-        c.says(result(Some(origin)));
-    }
+    reports(&mut c, "a");
+    assert!(c.wrote().is_empty(), "the empty one is still due");
+    empty_turn(&mut c, "a");
     assert_eq!(c.wrote(), ["user"]);
-    assert_eq!(own_turns(&c.told()), 2);
+    c.says(init());
+    c.says(says("yours"));
+    c.says(result(None));
+    let told = c.told();
+    assert_eq!(texts(&told), ["report of a", "yours"]);
+    assert_eq!(own_turns(&told), 2);
+    assert_eq!(ends_of_turns(&told), [&End::Completed]);
 }
 
 /// The user is asked whenever an agent asks, and the answer still finds its request in the next
@@ -565,11 +573,11 @@ fn ends_of_turns(events: &[DriverEvent]) -> Vec<&End> {
 fn a_recorded_turn_of_the_clis_own_is_told_while_agents_work() {
     let mut c = asked_once();
     for line in recorded("interrupt_agents") {
-        let init = line["subtype"] == "init";
+        let begins = line["status"] == "requesting";
         c.says(line);
         assert!(c.wrote().is_empty(), "never an interrupt of ours");
         let told = c.told();
-        if init && let [Woke::Task { shell, title, .. }] = woken(&told)[..] {
+        if begins && let [Woke::Task { shell, title, .. }] = woken(&told)[..] {
             assert_eq!((*shell, title.as_str()), (false, "Sleep 15 seconds"));
             return;
         }
@@ -578,7 +586,7 @@ fn a_recorded_turn_of_the_clis_own_is_told_while_agents_work() {
 }
 
 #[test]
-fn a_turn_of_the_clis_own_is_a_whole_turn_while_an_agent_works_and_ended_after_the_last() {
+fn a_turn_of_the_clis_own_is_a_whole_turn_while_an_agent_works_and_for_the_last_one() {
     let mut c = Chat::new(&["shell"]);
     c.says(started("a"));
     c.ends("shell");
@@ -604,11 +612,332 @@ fn a_turn_of_the_clis_own_is_a_whole_turn_while_an_agent_works_and_ended_after_t
     assert_eq!(own_turns(&told), 0);
     assert_eq!(c.talk.wake_at(), None);
 
+    // Recorded so when the agent does not hand over: one turn, whose origin names its run.
     c.ends("a");
     c.says(init());
-    assert_eq!(c.wrote(), ["interrupt"], "no agent is left");
+    c.says(says("its answer"));
     c.says(own_result("a"));
+    assert!(c.wrote().is_empty());
+    let told = c.told();
+    assert_eq!(woken(&told), [&by_agent("a", false)]);
+    assert_eq!(texts(&told), ["its answer"]);
+    assert_eq!(ends_of_turns(&told), [&End::Completed]);
+    assert_eq!((c.talk.wake_at(), c.talk.agents_open()), (None, false));
+}
+
+fn by_agent(task: &str, failed: bool) -> Woke {
+    Woke::Task {
+        shell: false,
+        title: format!("Agent {task}"),
+        failed,
+    }
+}
+
+/// The turn with the report of `task`, as recorded with CLI 2.1.356.
+fn reports(c: &mut Chat, task: &str) {
+    c.says(init());
+    c.says(requesting());
+    c.says(says(&format!("report of {task}")));
+    c.says(handed_over(task));
+}
+
+fn handed_over(task: &str) -> Value {
+    result(Some(
+        json!({"kind": "peer", "from": task, "handback": true}),
+    ))
+}
+
+/// The one that follows it.
+fn empty_turn(c: &mut Chat, task: &str) {
+    c.says(init());
+    let mut end = own_result(task);
+    end["result"] = "".into();
+    end["num_turns"] = 0.into();
+    end["model_usage_since_last_result"] = json!({});
+    c.says(end);
+}
+
+/// Who asks for an agent gets its answer. The empty turn is none.
+#[test]
+fn the_last_agents_report_is_a_reply_and_the_empty_turn_after_it_is_not() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.ends("a");
+    assert!(c.talk.agents_open(), "its process is still needed");
+    c.told();
+    reports(&mut c, "a");
+    let told = c.told();
+    assert_eq!(woken(&told), [&by_agent("a", false)]);
+    assert_eq!(texts(&told), ["report of a"]);
+    assert_eq!(ends_of_turns(&told), [&End::Completed]);
+    empty_turn(&mut c, "a");
+    let told = c.told();
+    assert!(
+        matches!(told[..], [DriverEvent::OwnTurn { .. }]),
+        "{told:?}"
+    );
+    assert!(c.wrote().is_empty(), "nothing was interrupted");
+    assert_eq!((c.talk.wake_at(), c.talk.agents_open()), (None, false));
+    c.send("two");
+    assert_eq!(c.wrote(), ["user"]);
+}
+
+#[test]
+fn two_agents_have_a_reply_each_in_whatever_order_their_turns_come() {
+    // One after the other (recorded); both at once, by task and by kind; one turn for both reports.
+    for (order, replies) in [("aAbB", 2), ("abAB", 2), ("aABb", 2), ("aAB", 1)] {
+        for together in [false, true] {
+            let mut c = Chat::new(&[]);
+            c.says(started("a"));
+            c.says(started("b"));
+            c.ends("a");
+            if together {
+                c.ends("b");
+            }
+            for turn in order.chars() {
+                if turn == 'b' && !together {
+                    c.ends("b");
+                }
+                let task = turn.to_lowercase().to_string();
+                match turn.is_lowercase() {
+                    true => reports(&mut c, &task),
+                    false => empty_turn(&mut c, &task),
+                }
+            }
+            let told = c.told();
+            assert_eq!(woken(&told).len(), replies, "{order} {together}");
+            assert_eq!(ends_of_turns(&told).len(), replies);
+            assert!(c.wrote().is_empty());
+        }
+    }
+}
+
+/// The turn for a shell stays interrupted, but never while the report may be what begins.
+#[test]
+fn an_agent_and_a_shell_that_end_together() {
+    let mut c = Chat::new(&["shell"]);
+    c.says(started("a"));
+    c.ends("a");
+    c.ends("shell");
+    reports(&mut c, "a");
+    empty_turn(&mut c, "a");
+    assert!(c.wrote().is_empty());
+    let told = c.told();
+    assert_eq!(woken(&told), [&by_agent("a", false)]);
+    c.says(init());
+    assert_eq!(c.wrote(), ["interrupt"]);
+    c.says(own_result("shell"));
     assert!(woken(&c.told()).is_empty());
+
+    // The shell first: nobody can tell its turn from the agent's before its end.
+    let mut c = Chat::new(&["shell"]);
+    c.says(started("a"));
+    c.ends("shell");
+    c.ends("a");
+    c.says(init());
+    c.says(says("the shell"));
+    c.says(own_result("shell"));
+    reports(&mut c, "a");
+    empty_turn(&mut c, "a");
+    assert!(c.wrote().is_empty());
+    let told = c.told();
+    assert_eq!(texts(&told), ["the shell", "report of a"]);
+    assert_eq!(woken(&told)[1], &by_agent("a", false));
+
+    // The shell while the empty one is still due.
+    let mut c = Chat::new(&["shell"]);
+    c.says(started("a"));
+    c.ends("a");
+    reports(&mut c, "a");
+    c.ends("shell");
+    c.told();
+    empty_turn(&mut c, "a");
+    c.says(init());
+    c.says(requesting());
+    assert_eq!(c.wrote(), ["interrupt"]);
+    c.says(own_result("shell"));
+    assert!(woken(&c.told()).is_empty());
+}
+
+/// It ends every agent, and nothing may wake Claude after it: not a report that was due already, nor one
+/// that crosses with the Stop.
+#[test]
+fn after_a_stop_no_report_is_told() {
+    for crosses in [false, true] {
+        let mut c = Chat::new(&[]);
+        c.says(started("a"));
+        c.says(started("b"));
+        c.ends("a");
+        if !crosses {
+            c.ends("b");
+        }
+        c.says(init());
+        c.says(says("report"));
+        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert_eq!(c.wrote(), ["interrupt"]);
+        if crosses {
+            c.ends("b");
+        }
+        let mut end = handed_over("a");
+        end["is_error"] = true.into();
+        end["terminal_reason"] = "aborted_streaming".into();
+        c.says(end);
+        assert_eq!(ends_of_turns(&c.told()), [&End::Interrupted]);
+        assert!(!c.talk.agents_open(), "nothing is waited for");
+        empty_turn(&mut c, "a");
+        assert!(c.wrote().is_empty());
+        c.says(init());
+        c.says(requesting());
+        assert_eq!(c.wrote(), ["interrupt"], "that of b");
+        c.says(handed_over("b"));
+        empty_turn(&mut c, "b");
+        let told = c.told();
+        assert!(woken(&told).is_empty() && ends_of_turns(&told).is_empty());
+        // The next message starts afresh.
+        c.send("two");
+        c.wrote();
+        c.says(init());
+        c.says(started("c"));
+        c.says(result(None));
+        c.ends("c");
+        c.told();
+        reports(&mut c, "c");
+        assert_eq!(woken(&c.told()), [&by_agent("c", false)]);
+    }
+}
+
+#[test]
+fn a_stopped_agent_wakes_nobody_and_a_failed_one_does() {
+    for status in ["stopped", "failed"] {
+        let mut c = Chat::new(&[]);
+        c.says(started("a"));
+        c.says(
+            json!({"type": "system", "subtype": "task_notification", "task_id": "a",
+            "run_id": "r-a", "status": status, "summary": "x"}),
+        );
+        assert_eq!(c.talk.agents_open(), status == "failed");
+        c.says(init());
+        c.says(says("hm"));
+        c.says(own_result("a"));
+        let told = c.told();
+        if status == "failed" {
+            assert_eq!(woken(&told), [&by_agent("a", true)]);
+            assert!(c.wrote().is_empty());
+        } else {
+            assert!(woken(&told).is_empty());
+            assert_eq!(c.wrote(), ["interrupt"], "nobody knows why it began");
+        }
+    }
+}
+
+/// The message was written before the agent ended.
+#[test]
+fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.send("two");
+    c.ends("a");
+    reports(&mut c, "a");
+    c.told();
+    empty_turn(&mut c, "a");
+    assert!(ends_of_turns(&c.told()).is_empty());
+    c.says(init());
+    c.says(says("yours"));
+    assert_eq!(texts(&c.told()), ["yours"], "at once");
+    c.says(result(None));
+    assert_eq!(ends_of_turns(&c.told()), [&End::Completed]);
+    assert_eq!(c.wrote(), ["user"]);
+
+    // Ours comes before the empty one: it still streams.
+    c.send("three");
+    c.says(started("b"));
+    c.ends("b");
+    reports(&mut c, "b");
+    c.told();
+    c.says(init());
+    c.says(requesting());
+    c.says(says("yours"));
+    assert_eq!(texts(&c.told()), ["yours"]);
+}
+
+/// The model was asked something after the agent's end, so it may know. If the report comes in a turn of
+/// its own all the same, it is told; an empty turn is not, and a shell's is interrupted.
+#[test]
+fn an_agent_that_ends_in_a_turn_of_ours() {
+    for next in ["report", "empty", "shell"] {
+        let mut c = Chat::new(&["shell"]);
+        c.says(started("a"));
+        c.send("two");
+        c.says(init());
+        c.ends("a");
+        c.says(requesting());
+        if next == "shell" {
+            c.ends("shell");
+        }
+        c.says(result(None));
+        c.told();
+        c.wrote();
+        match next {
+            "report" => reports(&mut c, "a"),
+            "empty" => empty_turn(&mut c, "a"),
+            _ => {
+                c.says(init());
+                c.says(requesting());
+            }
+        }
+        let woke = usize::from(next == "report");
+        assert_eq!(woken(&c.told()).len(), woke, "{next}");
+        let stops = usize::from(next == "shell");
+        assert_eq!(c.wrote().len(), stops, "{next}");
+    }
+}
+
+#[test]
+fn an_own_turn_that_only_fails_is_told() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.ends("a");
+    c.says(init());
+    let mut end = handed_over("a");
+    end["is_error"] = true.into();
+    end["result"] = "API Error: 529".into();
+    c.says(end);
+    let told = c.told();
+    assert_eq!(woken(&told).len(), 1);
+    assert!(matches!(ends_of_turns(&told)[..], [End::Failed { .. }]));
+}
+
+/// Else the process would be kept for it for good.
+#[test]
+fn a_report_that_does_not_come_is_waited_for_a_second_only() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.ends("a");
+    c.told();
+    let ended = c.now;
+    assert!(c.wake());
+    assert_eq!(c.now - ended, DUE_LIMIT);
+    assert!(!c.talk.agents_open());
+    assert_eq!(own_turns(&c.told()), 1, "whoever holds the process looks");
+    assert_eq!(c.talk.wake_at(), None);
+    reports(&mut c, "a");
+    assert_eq!(woken(&c.told()).len(), 1, "late is better than never");
+}
+
+/// Its kind is not known, and only the CLI's list had it.
+#[test]
+fn the_end_of_an_unknown_kind_of_task_counts_as_an_agents() {
+    let mut c = Chat::new(&[]);
+    c.says(
+        json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+        {"task_id": "x", "task_type": "new"}]}),
+    );
+    c.ends("x");
+    c.says(init());
+    c.says(says("x is over"));
+    c.says(own_result("x"));
+    assert_eq!(woken(&c.told()), [&Woke::Unknown]);
+    assert!(c.wrote().is_empty());
 }
 
 /// Only the list says that there is one, and of a kind nobody knows.
@@ -674,6 +1003,7 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
         c.says(started("a"));
         c.ends("shell");
         c.says(init());
+        c.says(requesting());
         if waits {
             c.send("two");
         }
@@ -712,15 +1042,21 @@ fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
     assert!(c.wrote().is_empty(), "once");
 }
 
+/// The recording had an interrupt of the prober's there; ours would not come.
 #[test]
-fn a_recorded_turn_of_the_clis_own_is_interrupted_and_the_next_message_answered() {
+fn a_recorded_turn_for_the_last_agent_is_told_and_the_next_message_answered() {
     let mut c = asked_once();
     for line in recorded("own_turn_interrupted") {
         let own = line["origin"].is_object();
         c.says(line);
         if own {
-            assert_eq!(c.wrote(), ["interrupt"], "once, as it was recorded");
-            assert_eq!(own_turns(&c.told()), 1);
+            assert!(c.wrote().is_empty(), "never an interrupt of ours");
+            let told = c.told();
+            assert!(matches!(
+                woken(&told)[..],
+                [Woke::Task { shell: false, .. }]
+            ));
+            assert_eq!(ends_of_turns(&told), [&End::Completed, &End::Interrupted]);
             c.send("what did it say?");
             assert_eq!(c.wrote(), ["user"], "at once");
         }

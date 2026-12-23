@@ -104,6 +104,7 @@ pub(crate) trait Session {
     /// Asks the CLI to end the running turn and to keep the conversation.
     fn interrupt(&mut self) -> Stop;
     /// Does an agent work in it that an interrupt would end, or may one, by what only the driver knows?
+    /// Or has one just ended, and the CLI's turn with its report is still to come?
     fn agents_open(&self) -> bool {
         false
     }
