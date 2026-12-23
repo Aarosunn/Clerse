@@ -105,7 +105,7 @@ impl Store {
             let sql = format!(
                 "{spend}
                  SELECT
-                   CAST((created_at - ?1) / 86400000 AS INTEGER) AS bucket,
+                   CAST((created_at - ?1) / {DAY_MS} AS INTEGER) AS bucket,
                    SUM(usd)
                  FROM spend
                  GROUP BY bucket"
