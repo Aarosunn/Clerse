@@ -232,7 +232,7 @@ impl ThreadWindow {
     fn plan_overlay(&self, items: &[Item]) -> Option<gpui::Div> {
         items.iter().enumerate().rev().find_map(|(i, it)| {
             let steps = it.plan_card()?;
-            let (me, id) = (self.me.clone(), self.win.id);
+            let (me, id, row) = (self.me.clone(), self.win.id, self.row(i));
             let (on_pin, on_x) = (self.on_event.clone(), self.on_event.clone());
             let card = ui::plan_float(
                 ("plan-float", self.win.id as usize),
@@ -251,10 +251,12 @@ impl ThreadWindow {
                         }
                     }),
                     on_pin: Rc::new(move |w, cx| {
-                        on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
+                        let hit = RowHit::Tool(ToolClick::PinPlan);
+                        on_pin(WinEvent::Row(id, row, hit), w, cx)
                     }),
                     on_dismiss: Rc::new(move |w, cx| {
-                        on_x(WinEvent::Tool(id, i, ToolClick::DismissPlan), w, cx)
+                        let hit = RowHit::Tool(ToolClick::DismissPlan);
+                        on_x(WinEvent::Row(id, row, hit), w, cx)
                     }),
                 },
             );
@@ -316,7 +318,8 @@ impl ThreadWindow {
                     .when(messages, |d| d.child(ui::list_fade(fill)))
                     .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
                     .children(self.to_end())
-                    .children(full.then(|| self.plan_overlay(items)).flatten()),
+                    .children(full.then(|| self.plan_overlay(items)).flatten())
+                    .children(self.cover_leaving()),
             )
             .children(foot)
             .into_any_element()

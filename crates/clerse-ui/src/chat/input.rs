@@ -7,8 +7,6 @@
 //! they have no meaning inside it). Dropped: selection by mouse, clipboard.
 //! The chat composer and the btw box are multi-line `NoteEditor`s (`Field::composer`); this file
 //! also holds their `Submit` / `Up` / `Down` actions and the `Submitted` / `HistoryStep` events.
-//! ponytail: char boundaries instead of graphemes (no unicode-segmentation dep); real impl
-//! should use graphemes.
 
 use std::ops::Range;
 
@@ -19,7 +17,7 @@ use gpui::{
     relative, size,
 };
 
-use super::text_pos::{next_boundary, prev_boundary, range8, utf16_at};
+use super::text_pos::{ceil_boundary, fit, next_boundary, prev_boundary, range8, utf16_at};
 use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, color, color_a};
 
 actions!(
@@ -158,13 +156,14 @@ impl TextInput {
             .unwrap_or(self.cursor..self.cursor);
         let (before, after) = (&self.content[..r.start], &self.content[r.end..]);
         let kept = before.chars().count() + after.chars().count();
-        let end = self
-            .limit
-            .and_then(|n| text.char_indices().nth(n.saturating_sub(kept)))
-            .map_or(text.len(), |(i, _)| i);
-        self.content = format!("{before}{}{after}", &text[..end]).into();
-        self.cursor = r.start + end;
-        r.start..self.cursor
+        let text = match self.limit {
+            Some(most) => fit(text, most.saturating_sub(kept)),
+            None => text,
+        };
+        self.content = format!("{before}{text}{after}").into();
+        let end = r.start + text.len();
+        self.cursor = ceil_boundary(&self.content, end);
+        r.start..end
     }
 
     fn utf16(&self, utf8: usize) -> usize {
@@ -443,6 +442,27 @@ mod tests {
                     .as_deref(),
                 Some("a")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn a_character_of_several_parts_is_never_cut(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
+        input.update_in(cx, |i, w, cx| {
+            i.set_text("a👍🏽e\u{301}".into());
+            i.left(&Left, w, cx);
+            assert_eq!(i.cursor, 9);
+            i.left(&Left, w, cx);
+            assert_eq!(i.cursor, 1);
+            i.right(&Right, w, cx);
+            i.backspace(&Backspace, w, cx);
+            assert_eq!(i.content.as_ref(), "ae\u{301}");
+            i.end(&End, w, cx);
+            i.backspace(&Backspace, w, cx);
+            assert_eq!(i.content.as_ref(), "a");
+            i.limit = Some(2);
+            i.replace_text_in_range(None, "👍🏽", w, cx);
+            assert_eq!(i.content.as_ref(), "a", "it does not fit whole");
         });
     }
 

@@ -72,6 +72,30 @@ fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
     }
 }
 
+/// A press on a character made of several puts the caret on its nearer side, never inside it.
+#[gpui::test]
+fn a_click_on_an_emoji_goes_to_its_nearer_side(cx: &mut TestAppContext) {
+    let (e, cx) = drawn("a👍🏽b", cx);
+    let (at, char_w) = e.read_with(cx, |e, _| {
+        let l = e.layout.as_ref().unwrap();
+        let start = l.origin + point(px(0.), l.line_height * 0.5);
+        (start, l.lines[0].1.unwrapped_layout.x_for_index(1))
+    });
+    // `a` is one wide, each half of the emoji two (the tests' text system has no ligatures).
+    for (x, caret) in [
+        (0.8, 1),
+        (1.2, 1),
+        (2.8, 1),
+        (3.2, 9),
+        (4.8, 9),
+        (5.2, 9),
+        (5.8, 10),
+    ] {
+        cx.simulate_click(at + point(char_w * x, px(0.)), Default::default());
+        assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), caret, "at {x}");
+    }
+}
+
 #[test]
 fn selection_rows_handles_float_drift_and_empty_layout_does_not_panic() {
     // Exact drift case from R-C1 #7: origin.y=237.5, lh=22.4, 4 rows (k=3).

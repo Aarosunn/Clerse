@@ -24,7 +24,7 @@ use gpui::{
 
 use super::input::{Backspace, Down, End, HistoryStep, Home, Left, Right, Submit, Submitted, Up};
 use super::note_buffer::NoteBuffer;
-use super::text_pos::{range8, utf16_at};
+use super::text_pos::{floor_boundary, next_boundary, range8, utf16_at};
 use clerse_theme::components as ui;
 use clerse_theme::motion;
 use clerse_theme::tokens::{
@@ -240,6 +240,25 @@ impl Layout {
         let bottom = self.top(self.lines.len() - 1) + last.size(self.line_height).height;
         self.point_of(at).y + self.line_height >= self.origin.y + bottom
     }
+    /// The side of the character with byte `i` of `line` that is nearer to `at`, a place in that line. The
+    /// layout knows glyphs, of which a character can have several.
+    fn nearer_side(&self, line: &gpui::WrappedLine, i: usize, at: Point<Pixels>) -> usize {
+        let whole = &line.unwrapped_layout;
+        let row = (at.y / self.line_height) as usize;
+        let row_starts = (row
+            .checked_sub(1)
+            .and_then(|k| line.wrap_boundaries().get(k)))
+        .map_or(px(0.), |b| {
+            whole.runs[b.run_ix].glyphs[b.glyph_ix].position.x
+        });
+        let x = row_starts + at.x;
+        let start = floor_boundary(&line.text, i);
+        let end = next_boundary(&line.text, start);
+        match whole.x_for_index(end) - x < x - whole.x_for_index(start) {
+            true => end,
+            false => start,
+        }
+    }
     fn index_at(&self, p: Point<Pixels>) -> usize {
         if self.placeholder {
             return 0;
@@ -258,8 +277,9 @@ impl Layout {
             rel.x.max(px(0.)),
             (rel.y - self.top(k)).clamp(px(0.), last_row),
         );
-        let i = match line.closest_index_for_position(local, self.line_height) {
-            Ok(i) | Err(i) => i,
+        let i = match line.index_for_position(local, self.line_height) {
+            Ok(i) => self.nearer_side(line, i, local),
+            Err(i) => i,
         };
         start + i.min(line.len())
     }

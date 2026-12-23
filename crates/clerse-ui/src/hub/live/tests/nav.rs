@@ -67,6 +67,15 @@ fn the_filter_keeps_canvases_whose_name_or_chat_holds_its_text() {
     assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
 }
 
+#[test]
+fn backspace_in_the_filter_takes_a_whole_character() {
+    let l = live(vec![(project(1, "alpha", 0), vec![])]);
+    let mut st = MenuState::default();
+    let family = "👨‍👩‍👧";
+    keys(&mut st, &l, &["/", "a", family, "backspace"]);
+    assert_eq!(st.filter.as_deref(), Some("a"));
+}
+
 /// A canvas the filter found by a chat's title opens at that chat, the newest of several; one
 /// found by its name, or without a filter, where one was last.
 #[test]
