@@ -1,7 +1,7 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -338,10 +338,10 @@ impl Turn {
             Some(s) => Ok(s),
             None => tokio::select! {
                 biased;
-                _ = cancel.notified() => Err(Gone {
+                _ = cancel.notified() => Err(NotOpen::Failed(Gone {
                     reason: EndReason::Cancelled,
                     message: "cancelled".into(),
-                }),
+                })),
                 s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
                     let _ = s.send(prompt, &self.setup);
                     s
@@ -351,7 +351,11 @@ impl Turn {
         match opened {
             Ok(session) if reused => self.attend(session, "continues a live process").await,
             Ok(session) => self.attend(session, "started").await,
-            Err(gone) => self.fail(gone.reason, gone.message),
+            Err(NotOpen::SessionGone(_)) if self.retry.is_some() => self.resume_miss = true,
+            Err(not) => {
+                let gone = not.into_gone();
+                self.fail(gone.reason, gone.message);
+            }
         }
     }
 

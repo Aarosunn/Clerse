@@ -2,7 +2,10 @@ use super::{DbResult, backup};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub(super) const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_v0.2.0.sql")];
+pub(super) const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_v0.2.0.sql"),
+    include_str!("../../../migrations/0002_deny_notes.sql"),
+];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
 
@@ -184,7 +187,8 @@ mod tests {
             let Err(err) = Store::open(&files[0]) else {
                 panic!("schema {version} must not open");
             };
-            let said = format!("newer Clerse (schema {version}, this version knows 1)");
+            let known = MIGRATIONS.len();
+            let said = format!("newer Clerse (schema {version}, this version knows {known})");
             assert!(err.to_string().contains(&said), "{err}");
             assert!(bytes() == before, "the files changed");
         }
@@ -224,5 +228,35 @@ mod tests {
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
         assert_eq!(fk, 1);
+    }
+
+    #[test]
+    fn the_deny_notes_of_the_first_schema_are_kept_owed_or_taken() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn, &MIGRATIONS[..1]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+                 VALUES (5, 1, 'user', 'done', '{}', 1, 1);
+             INSERT INTO asides (id, project_id, status, question, content_json, created_at,
+                                 updated_at, deny_note, deny_note_node)
+                 VALUES (1, 1, 'done', 'q', '{}', 1, 1, 0, NULL),
+                        (2, 1, 'done', 'q', '{}', 1, 1, 1, NULL),
+                        (3, 1, 'done', 'q', '{}', 1, 1, 2, 5),
+                        (4, 1, 'done', 'q', '{}', 1, 1, 0, 5);",
+        )
+        .unwrap();
+        migrate(&conn, MIGRATIONS).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT aside_id, taken_by FROM deny_notes ORDER BY aside_id")
+            .unwrap();
+        let rows: Vec<(i64, Option<i64>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(2, None), (3, Some(5))]);
+        let old = conn.prepare("SELECT deny_note FROM asides");
+        assert!(old.is_err(), "the old columns are gone");
     }
 }

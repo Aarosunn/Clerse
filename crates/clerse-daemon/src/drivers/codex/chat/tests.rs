@@ -5,7 +5,7 @@ use super::super::wire::{Open, ThreadOptions};
 use super::*;
 use crate::control::permissions::AWAY;
 use crate::data::store::Store;
-use crate::drivers::Origin;
+use crate::drivers::{NotOpen, Origin};
 use clerse_protocol::{Allow, AttachmentInput, Driver};
 use clerse_protocol::{ShellStatus, TaskStatus, ToolKind, ToolStop};
 use serde_json::json;
@@ -54,7 +54,7 @@ async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
     let connection = codex.connection.clone();
     let other = connection.users.clone();
     let model = Some("m".into());
-    let session = CodexSession::new(&app, &setup, connection, Some(thread), model);
+    let session = CodexSession::new(&app, &setup, connection, thread, model);
     Chat {
         _dir: dir,
         codex,
@@ -1413,4 +1413,33 @@ async fn a_chat_that_is_being_opened_is_one_of_its_process() {
         _ = chat.codex.sent() => {}
     }
     assert_eq!(users.sessions(1), 2);
+}
+
+#[tokio::test]
+async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_session_is_gone() {
+    let mut chat = chat(Limits::default()).await;
+    let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
+    let options = ThreadOptions {
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        access: Access::Auto,
+        config: Default::default(),
+    };
+    let origin = Origin::Fork {
+        session_id: "x".into(),
+        at: None,
+    };
+    let fork = Open::Fork {
+        thread_id: "x".into(),
+        last_turn_id: None,
+        ephemeral: false,
+    };
+    let opened = CodexSession::open_in(&app, &chat.setup, &origin, connection, &fork, &options);
+    match opened.await {
+        Err(NotOpen::SessionGone(why)) => assert!(why.contains("not known where"), "{why}"),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("a session opened"),
+    }
+    chat.codex.is_quiet().await;
 }
