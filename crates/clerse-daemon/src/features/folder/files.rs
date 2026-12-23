@@ -332,7 +332,6 @@ fn look_with(
     look
 }
 
-/// False when the look was stopped on the way.
 fn look_at_scripts(
     look: &mut Look,
     folder: &Path,

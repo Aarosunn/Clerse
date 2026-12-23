@@ -459,7 +459,6 @@ impl Client {
         .await
     }
 
-    /// Until no turn holds its process: a process whose turn is over is parked by then.
     pub async fn parked(&mut self) {
         let free = async {
             loop {

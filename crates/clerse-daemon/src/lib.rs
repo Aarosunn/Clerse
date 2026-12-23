@@ -77,7 +77,6 @@ pub(crate) struct App {
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     workspace_changes: Mutex<()>,
-    /// How often each View's `item` was stored since the start, for `view.update`'s `conflict`.
     view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,

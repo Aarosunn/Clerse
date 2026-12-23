@@ -156,7 +156,6 @@ pub struct Patch {
     pub tile: bool,
 }
 
-/// Of `App::view_changes`, what one connection has read or stored itself.
 pub type Seen = HashMap<ViewId, u64>;
 
 pub fn update(app: &App, id: ViewId, patch: Patch, seen: &mut Seen) -> Result<View, RpcError> {
@@ -211,7 +210,6 @@ pub fn update(app: &App, id: ViewId, patch: Patch, seen: &mut Seen) -> Result<Vi
     Ok(v)
 }
 
-/// The project's Views, each marked as read by the connection whose `seen` it is.
 pub fn list(app: &App, project_id: ProjectId, seen: &mut Seen) -> Result<Vec<View>, RpcError> {
     let written = app.view_changes();
     let views = app.store.list_views(project_id).map_err(internal)?;

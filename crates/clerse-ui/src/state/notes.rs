@@ -57,7 +57,6 @@ impl Model {
         }
     }
 
-    /// `call` wrote a card's text after another window had: it goes again on top of a fresh list.
     pub(super) fn after_another_card(&self, call: &Call, result: &Result<Value, RpcError>) -> bool {
         matches!(call, Call::ViewUpdate { item: Some(_), .. })
             && matches!(result, Err(e) if e.code == ErrorCode::Conflict)

@@ -576,7 +576,6 @@ pub struct FolderAnswered {
     pub project_id: ProjectId,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
-    /// Read as `claude` too, its name before protocol 3.
     #[serde(alias = "claude")]
     pub answer: FolderChoice,
 }
