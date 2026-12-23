@@ -1,7 +1,7 @@
 //! The Plan card's data (ADR 0010): from the CLI's task calls, never from its own task files.
 
 use crate::App;
-use crate::data::store::Step;
+use crate::data::store::{DbResult, Step};
 use crate::drivers::event::PlanStep;
 use crate::execution::history::other_agents_last;
 use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
@@ -143,10 +143,13 @@ pub(crate) fn on_btw_result(
     let Some(status_only) = btw_tick(tool) else {
         return;
     };
-    let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
-    let asked = app.store.get_node(node).ok().flatten();
-    let epoch = asked.map_or(0, |n| n.content.session_epoch);
-    let mut path = app.store.context(tip).unwrap_or_default();
+    let (epoch, mut path) = match line_of(app, node) {
+        Ok(line) => line,
+        Err(e) => {
+            eprintln!("clerse-daemon: a side question's tick has no plan, its line could not be read: {e}");
+            return;
+        }
+    };
     let last = path.iter().rposition(|s| s.session_epoch == epoch);
     path.truncate(last.map_or(0, |i| i + 1));
     let at = match forked {
@@ -170,6 +173,12 @@ pub(crate) fn on_btw_result(
         }
         true
     });
+}
+
+fn line_of(app: &App, node: NodeId) -> DbResult<(u32, Vec<Step>)> {
+    let tip = app.store.line_tip(node)?.unwrap_or(node);
+    let epoch = app.store.get_node(node)?.map_or(0, |n| n.content.session_epoch);
+    Ok((epoch, app.store.context(tip)?))
 }
 
 fn another_went_on(path: &[Step], from: NodeId) -> bool {
