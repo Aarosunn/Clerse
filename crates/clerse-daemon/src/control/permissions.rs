@@ -235,12 +235,16 @@ impl Permissions {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn rule_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.rule_changes)
+    fn rule_changes(&self) -> in_time::InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(in_time::LockOrder::Rules, || {
+            in_time::lock(&self.rule_changes)
+        })
     }
 
-    fn deadline_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.deadline_changes)
+    fn deadline_changes(&self) -> in_time::InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(in_time::LockOrder::Deadlines, || {
+            in_time::lock(&self.deadline_changes)
+        })
     }
 
     fn take(&self, id: &str, which: impl Fn(&Pending) -> bool) -> Option<Pending> {
