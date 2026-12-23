@@ -54,6 +54,7 @@ libc = "0.2"
 # steps. MIT/Apache.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 gpui = { workspace = true, features = ["test-support"] }
+clerse-theme = { workspace = true, features = ["test-support"] }
 # C33's restart test runs a real daemon as its server (`tests/section_restart.rs`); the UI side
 # talks to it only over the socket.
 clerse-daemon = { path = "../clerse-daemon" }
