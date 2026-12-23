@@ -105,13 +105,16 @@ impl HoverHold {
     }
 }
 
-/// The bubble's editor: no cap worth meeting, the bubble's type, two rows (`.bedit
-/// { min-height: 44px; line-height: 1.45 }`).
-pub fn message_field() -> Field {
+/// The editor in a message's place: no cap worth meeting, the message's own type (`.bedit { font:
+/// inherit }`), so its lines stay where they are, and two rows (`min-height: 44px; line-height: 1.45`).
+pub fn message_field(mode: EditMode) -> Field {
     Field {
         max_chars: 100_000,
         hint: "",
-        size: TYPE_BODY,
+        size: match mode {
+            EditMode::Ask => TYPE_BUBBLE,
+            EditMode::ReplyEdit => TYPE_BODY,
+        },
         line: 1.45,
         min_h: 44.,
         max_h: None,

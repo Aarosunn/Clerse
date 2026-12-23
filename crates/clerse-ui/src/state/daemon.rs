@@ -1438,6 +1438,7 @@ impl Model {
                 resolved_at,
                 message,
             } => {
+                let wrote = message.is_some();
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
@@ -1467,12 +1468,16 @@ impl Model {
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
-                // The tool's line shows the answer; only a reason has nowhere else to stand.
-                let verdict = if allowed { "allowed" } else { "denied" };
-                self.status = match reason.is_empty() {
-                    true => String::new(),
-                    false => format!("{} {verdict}: {reason}", req.tool_name),
-                };
+                // The tool's line shows the user's answer. What else ended the request is said in
+                // the window that asked, and nowhere else.
+                let answered = allowed
+                    || wrote
+                    || outcome == Some(PermissionOutcome::Deferred)
+                    || matches!(&reason[..], "" | "denied");
+                if !answered {
+                    self.status = format!("denied: {reason}");
+                    self.scope_status(req.node_id);
+                }
             }
             Event::Result {
                 node_id,
