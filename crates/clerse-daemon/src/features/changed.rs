@@ -187,14 +187,17 @@ fn seen(path: &Path) -> Seen {
 }
 
 /// A path is changed when it was written since the turn began, or is not as it was at the start.
-/// Without a start, only the first counts.
+/// Without a start, only the first counts, from a tick earlier on.
 fn changed(
     before: Option<&Snapshot>,
     after: &Snapshot,
     since: SystemTime,
     edited: &BTreeSet<PathBuf>,
 ) -> Vec<String> {
-    let since = since.checked_sub(CLOCK_TICK).unwrap_or(since);
+    let since = match before {
+        Some(_) => since,
+        None => since.checked_sub(CLOCK_TICK).unwrap_or(since),
+    };
     let written = |now: &Seen| now.is_some_and(|(_, at)| at >= since);
     let mut paths: Vec<String> = (after.iter())
         .filter(|&(path, now)| {
@@ -250,10 +253,16 @@ mod tests {
     }
 
     #[test]
-    fn a_write_a_tick_before_the_clock_we_read_still_counts() {
+    fn a_write_a_tick_before_the_clock_we_read_counts_unless_the_start_saw_it() {
         let since = START + Duration::from_secs(100);
         let after = snap(&[("/w/a", Some((1, since - Duration::from_millis(5))))]);
         assert_eq!(changed(None, &after, since, &BTreeSet::new()), ["/w/a"]);
+        let before = after.clone();
+        let found = changed(Some(&before), &after, since, &BTreeSet::new());
+        assert!(
+            found.is_empty(),
+            "the start saw it so: it was written before"
+        );
     }
 
     #[test]

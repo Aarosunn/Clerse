@@ -1627,7 +1627,8 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
         SAYS_PINEAPPLE,
     ];
     let mut chat = chat_writing(&script(&parts), "x.txt;notes.txt;notes.txt;y.txt", true).await;
-    let first = chat.c.turn(chat.root, "list").await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
     let found = chat.changed(&[first]).await;
     let x = ChangedFiles {
         paths: vec![chat.file("x.txt")],
@@ -1653,7 +1654,8 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
 async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
     let parts = [START, LISTS_FILES, SAYS_PINEAPPLE];
     let mut chat = chat_writing(&script(&parts), "x.txt;y.txt", false).await;
-    let first = chat.c.turn(chat.root, "list").await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
     let done = |e: &Event| matches!(e, Event::NodeUpdated { node } if node.id == first);
     chat.c.wait_event(done).await;
     assert!(chat.env.proj().join("x.txt").exists());

@@ -17,6 +17,8 @@ mod recording;
 use recording::{find, steps};
 
 const LOG: &str = "FAKE_CODEX_LOG";
+/// More than one tick of the clock Linux stamps files with, as with any real command.
+const COMMAND_AFTER: Duration = Duration::from_millis(30);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -83,12 +85,13 @@ fn main() {
             step.received.iter().for_each(&mut write);
             continue;
         };
+        let thread = message["params"]["threadId"].as_str().unwrap_or_default();
+        let cwd = started.get(thread).and_then(|s| s["cwd"].as_str());
         if method == "turn/start"
+            && let Some(cwd) = cwd
             && let Some((turn, names)) = writes.next()
         {
-            let thread = message["params"]["threadId"].as_str().unwrap_or_default();
-            let cwd = started.get(thread).and_then(|s| s["cwd"].as_str());
-            let cwd = cwd.unwrap_or(".");
+            std::thread::sleep(COMMAND_AFTER);
             for name in names.split(',').filter(|n| !n.is_empty()) {
                 let path = std::path::Path::new(cwd).join(name);
                 std::fs::write(path, format!("turn {turn}\n")).expect("write FAKE_CODEX_WRITES");
