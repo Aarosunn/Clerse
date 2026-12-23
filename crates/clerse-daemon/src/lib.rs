@@ -719,7 +719,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     }
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
-    store.settle_shells(now).map_err(failed)?;
+    features::shells::settle(&store, now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
