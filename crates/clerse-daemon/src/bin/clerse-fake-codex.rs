@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::process::exit;
+use std::time::Duration;
 
 #[path = "fake/damage.rs"]
 mod damage;
