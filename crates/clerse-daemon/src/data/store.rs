@@ -102,7 +102,9 @@ impl Store {
         }
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
+        // A crash of the daemon loses no commit, a power cut the last ones (the file stays whole). FULL
+        // waits for the disk at each: 8 ms, and a send makes four (measured 2026-12-23, btrfs, NVMe).
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // Without it SQLite prepares a kept statement again for each new value, if the value could
         // matter to its plan (a partial index is enough): a walk up a chat parsed SQL per message.
