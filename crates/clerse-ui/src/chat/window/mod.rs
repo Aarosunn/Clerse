@@ -1049,7 +1049,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::NowOn(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
-        Item::Failed(why) => rows(why),
+        Item::Failed { why, .. } => rows(why),
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Folder(f, _) => {

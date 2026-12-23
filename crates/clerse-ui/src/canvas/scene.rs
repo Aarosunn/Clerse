@@ -658,8 +658,9 @@ pub enum Item {
     Stopped(Option<String>),
     /// Nothing has come of the running reply above for some minutes: a quiet line that says so.
     Quiet(String),
-    /// A turn that ended in an error: a quiet line with the reason.
-    Failed(String),
+    /// A turn that ended in an error: a quiet line with the reason, and in its tip the last lines
+    /// of what the CLI said (`more`), when that was more than one.
+    Failed { why: String, more: Option<String> },
     /// An inline approval card.
     Permission(PermissionCard),
     /// The folder has its own Claude settings: may Claude use them? Kept by the model, never
