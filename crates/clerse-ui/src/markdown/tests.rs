@@ -7,7 +7,6 @@ fn p(inl: Vec<Inline>) -> Block {
 fn t(s: &str) -> Inline {
     Inline::plain(s)
 }
-/// All visible text of a block list, in order.
 fn text_of(bs: &[Block]) -> String {
     fn inl(v: &[Inline], out: &mut String) {
         for i in v {
@@ -39,8 +38,6 @@ fn text_len_counts_visible_text() {
     assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
 }
 
-/// A reply with the output of a command in it, whole and as it comes: no code for a terminal is
-/// drawn, nor half of one.
 #[test]
 fn codes_for_a_terminal_are_not_drawn() {
     let text = "It says \u{1b}[1mok\u{1b}[0m\n\n- \u{1b}[31mred\u{1b}[0m\n\n\
@@ -199,7 +196,6 @@ fn code_blocks() {
             text: "indented".into()
         }]
     );
-    // Markers inside a fence stay literal.
     assert_eq!(text_of(&parse("```\n**x** # y\n```", false)), "**x** # y\n");
 }
 
@@ -249,7 +245,6 @@ fn unicode_survives() {
         parse("**héllo** 世界 🦀 `ß`", false),
         vec![p(vec![t("héllo").bold(), t(" 世界 🦀 "), t("ß").code()])]
     );
-    // Streaming cut right after a multi-byte char must not split it.
     assert_eq!(parse("**世", true), vec![p(vec![t("世").bold()])]);
 }
 
@@ -282,7 +277,6 @@ fn streaming_closes_emphasis_and_code() {
         parse("**a *b", true),
         vec![p(vec![t("a ").bold(), t("b").bold().italic()])]
     );
-    // A code span hides markers inside it.
     assert_eq!(parse("`a * b", true), vec![p(vec![t("a * b").code()])]);
 }
 
@@ -319,17 +313,14 @@ fn streaming_closes_fences() {
     );
     assert_eq!(close_open("```rust\nfn\n``"), "```rust\nfn\n```");
     assert_eq!(close_open("~~~\nx\n"), "~~~\nx\n~~~");
-    // Markers after a closed fence still get their closers; inside a fence they do not.
     assert_eq!(
         close_open("```\n\n**a\n```\nb **c"),
         "```\n\n**a\n```\nb **c**"
     );
     assert_eq!(close_open("```\n**a"), "```\n**a\n```");
-    // Only the last paragraph is touched.
     assert_eq!(close_open("**a\n\nb"), "**a\n\nb");
 }
 
-/// Deterministic pseudo-random generator, enough for a fuzz loop without a dependency.
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {
@@ -354,8 +345,6 @@ fn fuzz_never_panics_and_keeps_letters() {
             .collect();
         for streaming in [false, true] {
             let bs = parse(&s, streaming);
-            // Without a fence info string or setext/indent subtleties eating text, every
-            // letter of the input is somewhere in the output, in order.
             if s.contains("```") || s.contains("~~~") {
                 continue;
             }
@@ -366,7 +355,6 @@ fn fuzz_never_panics_and_keeps_letters() {
     }
 }
 
-/// Lines whose meaning hangs on what comes after or stood before them, and pieces of lines.
 const PIECES: &[&str] = &[
     "\n",
     "\n",
@@ -452,7 +440,6 @@ const PIECES: &[&str] = &[
 proptest! {
     #![proptest_config(ProptestConfig { cases: 3000, failure_persistence: None, ..Default::default() })]
 
-    /// A text that grows, however it is cut: read on from its last cut it is what it is read whole.
     #[test]
     fn a_text_read_on_is_the_text_read_whole(
         pieces in prop::collection::vec(prop::sample::select(PIECES), 1..60),
@@ -473,7 +460,6 @@ proptest! {
     }
 }
 
-/// What the end can change further up stays open until it no longer can.
 #[test]
 fn a_cut_leaves_open_what_may_still_change() {
     let cut = |t: &str| parse_on(t, None).1;
