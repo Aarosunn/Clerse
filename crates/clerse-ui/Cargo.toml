@@ -10,6 +10,9 @@ license.workspace = true
 # input callback). Without integration tests, only `cargo build` makes the app binary.
 autotests = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "clerse"
 path = "src/main.rs"
