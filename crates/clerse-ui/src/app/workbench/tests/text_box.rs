@@ -425,3 +425,39 @@ fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
     answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
     assert_eq!(shown(cx, 5), Some(format!("{ASKED} now")));
 }
+
+/// A file `name` on the disk.
+fn a_file(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, "one").unwrap();
+    path
+}
+
+fn files_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Vec<String> {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let files = match t.composer_win == Some(win) {
+            true => &t.live_ref().unwrap().model.attachments[..],
+            false => t.drafts.get(&win).map_or(&[][..], |d| &d.files),
+        };
+        files.iter().map(|f| f.name.clone()).collect()
+    })
+}
+
+/// O2: files dropped on a chat are in that chat's box, whichever was selected, also while a branch is
+/// on its way.
+#[gpui::test]
+fn dropped_files_are_in_the_box_of_the_chat_they_fell_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for (on, other, branch) in [(4, 1, false), (1, 4, true)] {
+        let (wb, cx) = open_both(cx);
+        if branch {
+            branch_asked(&wb, cx);
+        }
+        let dropped = WinEvent::DropFiles(on, vec![a_file(&dir, "a.txt")]);
+        wb.update_in(cx, |t, w, cx| t.win_event(dropped, w, cx));
+        assert_eq!(boxed(&wb, cx).0, Some(on));
+        assert_eq!(files_of(&wb, cx, on), ["a.txt"]);
+        assert_eq!(files_of(&wb, cx, other), [""; 0]);
+    }
+}
