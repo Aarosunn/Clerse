@@ -132,6 +132,8 @@ pub struct Finder {
     replaced: bool,
     /// This app has worked with a daemon.
     connected: bool,
+    /// The daemon connected to last ([`DaemonVersion::started_at`]).
+    daemon: i64,
     /// Ours, not answering yet.
     started: Option<Started>,
     /// Why ours did not start: it says more than that none runs, which is all a later try finds.
@@ -148,6 +150,7 @@ impl Default for Finder {
             may_start: true,
             replaced: false,
             connected: false,
+            daemon: 0,
             started: None,
             failure: None,
             put_aside: None,
@@ -164,6 +167,24 @@ impl Finder {
     /// gives its own reason.
     pub fn find(&mut self, socket: &Path, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
         self.find_with(socket, pressed, start_daemon)
+    }
+
+    /// The daemon connected to last ([`DaemonVersion::started_at`]).
+    pub fn daemon(&self) -> i64 {
+        self.daemon
+    }
+
+    /// Waits for `wait`, but no longer than the daemon connected to last runs. Blocks.
+    pub fn wait(&mut self, socket: &Path, wait: Duration) {
+        let until = Instant::now() + wait;
+        let Ok(mut link) = Link::open(socket) else {
+            return;
+        };
+        let answered = link.age().is_ok();
+        self.put_aside = link.put_aside.take().or(self.put_aside.take());
+        if answered && link.started_at == self.daemon {
+            link.ended(until.saturating_duration_since(Instant::now()));
+        }
     }
 
     fn find_with(
@@ -209,6 +230,7 @@ impl Finder {
                     }
                     self.may_start = false;
                     self.connected = true;
+                    self.daemon = link.started_at;
                     self.failure = None;
                     return link.run().map_err(|e| Down(cant_reach(socket, &e)));
                 }
@@ -238,7 +260,7 @@ impl Finder {
                             restarting: false,
                         });
                     }
-                    if !link.ended() {
+                    if !link.ended(STOP_WAIT) {
                         return Err(Down(
                             "The old version was told to stop and has not ended yet.".into(),
                         ));
@@ -400,6 +422,8 @@ struct Link {
     next_id: u64,
     /// [`DaemonVersion::put_aside`] of its answer.
     put_aside: Option<String>,
+    /// [`DaemonVersion::started_at`] of its answer.
+    started_at: i64,
 }
 
 impl Link {
@@ -411,6 +435,7 @@ impl Link {
             writer,
             next_id: first_id(),
             put_aside: None,
+            started_at: 0,
         })
     }
 
@@ -444,6 +469,7 @@ impl Link {
                 let mut version: DaemonVersion = serde_json::from_value(v)
                     .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
                 self.put_aside = version.put_aside.take();
+                self.started_at = version.started_at;
                 Ok(version)
             }
             Err(e) => Err(e),
@@ -461,9 +487,9 @@ impl Link {
     }
 
     /// Wait until the daemon has closed this connection, as one that stops does. Not until nobody
-    /// listens on its socket: the next daemon may do so already. False: it takes too long.
-    fn ended(mut self) -> bool {
-        let until = Instant::now() + STOP_WAIT;
+    /// listens on its socket: the next daemon may do so already. False: not within `patience`.
+    fn ended(mut self, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
         let mut line = Vec::new();
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -629,6 +655,7 @@ pub(crate) fn pair() -> (Connection, UnixStream) {
         writer: mine,
         next_id: 0,
         put_aside: None,
+        started_at: 0,
     };
     (link.run().unwrap(), daemon)
 }

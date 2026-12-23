@@ -69,6 +69,20 @@ async fn restart_keeps_tree_and_content() {
     assert_eq!(c.nodes(pid).await, before);
 }
 
+#[tokio::test]
+async fn a_client_can_tell_a_new_daemon_from_the_last_one() {
+    async fn started(env: &Env) -> i64 {
+        let mut c = env.client().await;
+        let v = c.call("daemon.version", json!({})).await;
+        v["started_at"].as_i64().unwrap()
+    }
+    let mut env = Env::new("allow").await;
+    let first = started(&env).await;
+    assert_eq!(started(&env).await, first);
+    env.restart().await;
+    assert!(started(&env).await > first);
+}
+
 /// An app after an update asks the daemon it finds which protocol it speaks, and may stop it: not
 /// under a running turn unless it insists.
 #[tokio::test]

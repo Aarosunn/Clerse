@@ -1781,14 +1781,16 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
     assert!(!v.work.any());
     // What runs stands beside the version.
-    let v = json!({"version": "0.2.0", "protocol": 2,
+    let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1_700_000_000_000_i64,
         "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(read.started_at, 1_700_000_000_000);
     assert_eq!((read.work.turns, read.work.agents), (1, 2));
     assert!(read.work.any());
     assert_eq!(serde_json::to_value(&read).unwrap(), v);
     assert!(!read.replaced, "an older one does not say");
-    let v = json!({"version": "0.2.0", "protocol": 2, "put_aside": "/data/canvas.db.old", "replaced": true,
+    let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1,
+        "put_aside": "/data/canvas.db.old", "replaced": true,
         "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
