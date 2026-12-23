@@ -1,5 +1,3 @@
-//! A folder's own Claude settings: what `folder.*` answers and keeps (ADR 0032).
-
 use crate::harness::*;
 use crate::spawned::{HOLD, Mcp, agents, calls, chat, ended, spawn_line};
 use clerse_protocol::*;

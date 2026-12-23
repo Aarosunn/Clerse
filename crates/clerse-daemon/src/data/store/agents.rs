@@ -1,5 +1,3 @@
-//! ADR 0026.
-
 use super::{
     DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, to_json,
 };
@@ -135,8 +133,6 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
     )
 }
 
-/// It runs in the CLI of the reply that started it: one with a turn of its own (`spawn_agent`) names
-/// its account.
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
@@ -171,8 +167,6 @@ impl Store {
             .optional()
     }
 
-    /// The store sets `id`, `chat_id` and `parent_agent_id`; the caller's are ignored. `native_id`: what
-    /// its CLI calls it. Only a new one can fail: a change waits in memory for the next save that works.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
@@ -193,7 +187,6 @@ impl Store {
         }
     }
 
-    /// An agent the daemon runs itself, with its own chat: its task and the reply that starts.
     pub fn insert_agent(
         &self,
         a: &Agent,
@@ -231,7 +224,6 @@ impl Store {
         }))
     }
 
-    /// `parent`: the reply that turned out to have started it.
     pub fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
         self.db().execute(
             "UPDATE agents SET parent_node_id = ?2 WHERE id = ?1",
@@ -273,7 +265,6 @@ impl Store {
             .collect()
     }
 
-    /// `None`: all of them, at start-up. An end that cannot be written waits in memory, like any change.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,
@@ -295,7 +286,6 @@ impl Store {
         };
         let db = self.db();
         let mut late = self.late();
-        // The row of one that is newer in memory can say anything.
         let running = match late.agents.is_empty() {
             true => "AND status = 'running'",
             false => "",
@@ -349,28 +339,10 @@ mod tests {
 
     fn agent(chat_id: NodeId, parent_node_id: NodeId, call: &str) -> Agent {
         Agent {
-            id: 0,
-            project_id: 1,
             chat_id,
-            parent_node_id,
-            parent_agent_id: None,
-            tool_call_id: call.into(),
-            child_node_id: None,
-            reply_node_id: None,
-            description: String::new(),
-            agent_type: None,
-            model: None,
-            account_id: None,
-            effort: None,
-            status: AgentStatus::Running,
             stuck: Some("no answer".into()),
             asks_folder: true,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
+            ..Agent::started(1, parent_node_id, call, 1)
         }
     }
 

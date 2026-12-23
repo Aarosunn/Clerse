@@ -62,8 +62,6 @@ pub fn cam_fit_keep(r: Rect, c: Rect, current_zoom: f32) -> ((f32, f32), f32) {
     cam_fit_with(r, c, Some(current_zoom))
 }
 
-/// `pan` for a camera on `group`, so that of a group that is larger than the canvas the `chosen`
-/// window in it is seen, a larger one from its top left.
 pub fn show_chosen(
     chosen: Rect,
     group: Rect,
@@ -98,7 +96,6 @@ fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
     (pan, zoom)
 }
 
-/// `None`: nothing to move to.
 pub fn opened_camera(
     saved: Option<((f32, f32), f32)>,
     section: Option<Rect>,
@@ -170,11 +167,9 @@ pub struct Target {
     pub project: Option<ProjectId>,
     pub node: Option<NodeId>,
     pub win: WinId,
-    /// The empty project's "New chat" window.
     pub fresh: bool,
     pub rect: Rect,
     pub requests: usize,
-    /// `None`: a window standing free.
     pub section: Option<Rect>,
 }
 
@@ -184,7 +179,6 @@ pub struct Follow {
     rect: Option<Rect>,
     centred: Option<ProjectId>,
     opened: Option<Option<ProjectId>>,
-    /// The view goes on fitting it on a resize until the camera moves for another reason.
     pub fitted: bool,
     restored: bool,
 }
@@ -251,8 +245,6 @@ impl Follow {
         self.restored
     }
 
-    /// `saved`: `None` until `canvas.get` has answered, `Some(None)` when nothing was saved.
-    /// Call after `step`: it wins.
     pub fn restore(
         &mut self,
         saved: Option<Option<((f32, f32), f32)>>,
@@ -308,7 +300,6 @@ impl Ease {
 }
 
 impl Glide {
-    /// (pan, zoom) at `now_ms`, eased with `ease`; `from` before it starts, `to` once the time is up.
     pub fn at(&self, now_ms: f64) -> ((f32, f32), f32) {
         if self.dur_ms <= 0. || now_ms >= self.start_ms + self.dur_ms {
             return self.to;

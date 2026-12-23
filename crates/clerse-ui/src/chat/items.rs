@@ -138,6 +138,24 @@ pub fn tool_view(
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
         Item::Tool(r) => one(r, Some(TEXT_HINT)),
+        Item::Changed(c) => {
+            let r = &c.row;
+            ui::tool_row_warned(
+                size,
+                Some(TEXT_HINT),
+                ui::ToolText {
+                    lead: &r.verb,
+                    rest: &r.target,
+                    counts: "",
+                    note: "",
+                },
+                None,
+                tool_mark(r.state),
+                also(r),
+            )
+            .debug_selector(|| "reply-changed".to_string())
+            .into_any_element()
+        }
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)

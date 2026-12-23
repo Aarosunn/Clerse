@@ -1,5 +1,3 @@
-//! Window builders: View windows, threads and their windows, tab status.
-
 use super::*;
 use clerse_protocol::{AccountId, Agent, Shell};
 use clerse_theme::components::Attempts;
@@ -41,17 +39,14 @@ pub(super) struct Ctx<'a> {
     pub(super) index: &'a IdMap<NodeId, usize>,
     pub(super) scope: &'a Scope,
     pub(super) groups: &'a AttemptGroups,
-    /// The branches docked on messages.
     pub(super) docks: &'a [Dock],
     pub(super) lines: &'a HashMap<NodeId, Vec<Stretch>>,
     pub(super) threads: &'a [Thread],
     pub(super) ui: &'a UiState,
     pub(super) clock: Clock,
     pub(super) selected_win: Option<WinId>,
-    /// By the reply that started them, and the calls that started an agent.
     pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
     pub(super) agent_calls: HashMap<(NodeId, &'a str), &'a Agent>,
-    /// Of each account's newest reply, once a thread without a reply asks.
     pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
 }
 
@@ -61,8 +56,6 @@ impl Ctx<'_> {
         said.get(&account).map(|m| m.to_string())
     }
 
-    /// Nothing changed the text of `n` since the last derive. What changes a message of an agent's
-    /// own chat does not name it ([`Model::touches`]): not known of those.
     pub(super) fn untouched(&self, n: &Node) -> bool {
         let Scope::Chats(touched) = self.scope else {
             return false;
@@ -70,7 +63,6 @@ impl Ctx<'_> {
         !touched.contains(&n.id) && self.index.contains_key(&n.id)
     }
 
-    /// From a branch (true) or a chat (or what is gone by now).
     pub(super) fn cut_from_branch(&self, n: &Node) -> Option<bool> {
         let from = self.index.get(&n.content.detached_from?);
         Some(from.is_some_and(|&i| self.model.nodes[i].content.branch_head))
@@ -92,26 +84,18 @@ pub(super) const ZERO: Rect = Rect {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Thread {
-    /// The window id: the head's first attempt.
     pub(crate) head: NodeId,
-    /// Indices into `Model::nodes`, head first (the shown attempt of the head's message).
     pub(crate) nodes: Vec<usize>,
-    /// The drawn node a branch hangs off: the reply above its head, or, made at a chat's first
-    /// message, that message.
     pub(crate) from: Option<NodeId>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Threads {
-    /// In tree order.
     pub(crate) list: Vec<Thread>,
-    /// Every node inside a replaced attempt (ADR 0024), and the drawn node that stands for it.
-    /// Lines to and from a hidden node use it.
     pub(crate) stand_in: HashMap<NodeId, NodeId>,
     pub(crate) groups: AttemptGroups,
 }
 
-/// All that [`thread_map`] and [`kept::Found`] read of a message.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
     id: NodeId,
@@ -164,17 +148,12 @@ pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
     thread_map(nodes).list
 }
 
-/// In tree order, each message at the attempt that stands (ADR 0024). `nodes` is in preorder. A
-/// branch starts a thread of its own ([`Node::is_branch`]). What it reads of a message is in
-/// [`Shape`].
 pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
     let first_of = |n: &Node| &nodes[index[&groups.origin(n.id)]];
     let is_fork = |n: &Node| first_of(n).is_branch();
-    // The shown attempt of its lowest-id message that is not a fork. An unsent draft ranks after
-    // every sent message.
     let mut first: HashMap<NodeId, (bool, NodeId)> = HashMap::new();
     for n in nodes {
         let Some(p) = parent_of(n).filter(|_| !is_fork(n)) else {
@@ -188,8 +167,6 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
         .into_iter()
         .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o])))
         .collect();
-    // A fork (or an attempt of one) under a hidden node is not hidden with it: its own shown
-    // attempt stands in.
     let mut stand_in: HashMap<NodeId, NodeId> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         let hidden_parent = (!is_fork(n))
@@ -202,8 +179,6 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
             stand_in.insert(n.id, s);
         }
     }
-    // A fork inside a hidden attempt hangs off that attempt's stand-in, one made at a chat's first
-    // message off that message.
     let mut forks: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         if stand_in.contains_key(&n.id) {
@@ -219,7 +194,6 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     for heads in forks.values_mut() {
         heads.sort_by_key(|&i| groups.origin(nodes[i].id));
     }
-    // Node preorder would list a fork off an early message after the whole rest of the chain.
     let mut list = vec![];
     let hang = |at: Option<NodeId>| {
         let heads = forks.get(&at).into_iter().flatten().rev();
@@ -247,9 +221,6 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     }
 }
 
-/// When the user has not picked a model: what the next turn on the thread's account is sent with
-/// (`sent`, else the setting, which is Claude's), else the model of the account's newest reply on
-/// this thread, else anywhere. A later account of the same CLI is named too.
 fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> String {
     let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
@@ -272,7 +243,6 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> Str
     with_account(&model.accounts, account, name)
 }
 
-/// A thread's messages from before it are not shown (ADR 0015).
 fn epoch_of(model: &Model, index: &IdMap<NodeId, usize>, head: NodeId) -> u32 {
     (index.get(&head))
         .and_then(|&i| model.nodes[i].content.window_session_epoch)
@@ -285,7 +255,6 @@ fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
     Some(known_or_guessed_head(model, &nodes, tip))
 }
 
-/// Only what came after a `/clear` (ADR 0015).
 pub(super) fn seen_of(model: &Model, index: &IdMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
     let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
     let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
@@ -315,8 +284,6 @@ pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
     slug(first_message(&visible).as_deref().unwrap_or(""))
 }
 
-/// The empty project's "New chat" when `head` is None. What it reads of other chats, [`kept`] has
-/// to know.
 pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let model = ctx.model;
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
@@ -349,7 +316,6 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let visible_nodes: Vec<&Node> = (line.iter())
         .flat_map(|s| s.nodes.iter().map(|&i| &model.nodes[i]))
         .collect();
-    // Most messages are one item.
     let mut items = Vec::with_capacity(visible_nodes.len());
     let mut nodes_of = Vec::with_capacity(visible_nodes.len());
     let plan_anchor = visible_nodes
@@ -375,8 +341,6 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             })
             .unzip()
     };
-    // Branches shown in place, one at the first message of another: their counters are the next
-    // message's own, outer first.
     let mut instead: Vec<NodeId> = vec![];
     let mut starts: Vec<(usize, NodeId)> = vec![];
     let mut at = 0;
@@ -453,8 +417,11 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
                 }
+                let folder = model.current_project().map_or("", |p| &p.path);
+                if let Some(c) = changed_row(n, folder) {
+                    push(&mut items, Item::Changed(c));
+                }
                 if let Left::Open(q) = left {
-                    // The label goes out as the user's own words: nothing in it stays unseen.
                     let options = q.options.iter().map(|(label, _)| plain_line(label));
                     let (question, options) = (plain_line(&q.question), options.collect());
                     push(&mut items, Item::Question { question, options });
@@ -472,7 +439,6 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             push(&mut items, it);
         }
     }
-    // A branch in place that shows nothing (it was cleared) still needs its counter.
     instead.extend(starts.into_iter().map(|(_, on)| on));
     let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
     if let Some(head) = last.filter(|_| !instead.is_empty()) {
@@ -615,9 +581,6 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     }
 }
 
-/// What the line above message `n` says when another account answers it than gave the reply before
-/// it, and what did not go along when a new session was told the chat. After a `/clear`
-/// nothing was carried over. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
     let before = n.parent_id.and_then(|p| ctx.index.get(&p));
@@ -650,8 +613,6 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 
-/// `n` with the call it still writes as its last one, so that this stands where the whole one will.
-/// Task calls have no row.
 fn with_coming(n: &Node) -> Cow<'_, Node> {
     let coming = n.content.coming.as_deref();
     let Some(call) = coming.filter(|t| !is_task_tool(&t.name)) else {
@@ -719,8 +680,6 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     )
 }
 
-/// Where in the reply `n` of `who` its chat was summarised, a line stands among its pieces `said`.
-/// A reply that is nothing else (`/compact`) is the line alone.
 fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &str) {
     let mut any = false;
     for c in &n.content.compactions {
@@ -741,14 +700,12 @@ fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &st
     }
 }
 
-/// Nothing came after `c` in the running reply `n`, whether or not the CLI said how it ended.
 fn compacting(c: &clerse_protocol::Compaction, n: &Node) -> bool {
     c.finished_at.is_none()
         && c.text_offset as usize == n.content.text.len()
         && c.tools_before as usize == n.content.tools.len()
 }
 
-/// `None`: it changed nothing.
 fn compacted(c: &clerse_protocol::Compaction, runs: bool, who: &str) -> Option<String> {
     if c.failed {
         return None;
@@ -763,9 +720,6 @@ fn compacted(c: &clerse_protocol::Compaction, runs: bool, who: &str) -> Option<S
     Some(format!("{who} summarised the chat so far{sizes}"))
 }
 
-/// The reply a plan stands at when no tool line says so: a CLI other than Claude's sends its plan
-/// whole, without calls. Claude's plan without lines is one from before a `/clear` or a fork, and
-/// stays away.
 fn silent_plan(model: &Model, nodes: &[&Node]) -> Option<NodeId> {
     let at = (nodes.iter()).rposition(|n| {
         model.plans.contains_key(&n.id) && model.driver_of(n.id) != Driver::Claude
@@ -787,11 +741,9 @@ fn ended_row(model: &Model, n: &Node) -> Option<Item> {
 struct BoxOf<'a> {
     daemon: Option<DaemonWindow>,
     nodes: &'a [&'a Node],
-    /// A branch: the message it goes on from.
     forked_from: Option<NodeId>,
 }
 
-/// After reply `n`, as far as its CLI said while it worked.
 fn said_since(n: &Node) -> Option<context::Since> {
     let c = &n.content;
     let done = |c: &&clerse_protocol::Compaction| c.finished_at.is_some() && !c.failed;
@@ -886,8 +838,6 @@ pub(super) fn newest_context<'a>(
     of_it.max_by_key(|u| (u.captured_at, u.node_id))
 }
 
-/// Those that work in its process; one in an older process, by the reply that started it, goes on.
-/// Once that turn is over: all that work for this window, if their CLI can be told so.
 pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
         return 0;
@@ -909,7 +859,6 @@ pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     model.agents_of(root).iter().filter(running).count()
 }
 
-/// `own`: every node of the chat itself.
 fn about(
     model: &Model,
     kind: pane::WindowKind,
@@ -956,9 +905,6 @@ fn about(
     }
 }
 
-/// Walking back from `tip`: the head the daemon named for the nearest node ([`DaemonWindow`]), else a
-/// guess: the first attempt of the chain's first message. Never name a call by the guess: a branch
-/// inside a thread can be a window of its own in the daemon.
 fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
     for n in chain.iter().rev() {
         if let Some(head) = model.daemon_window(n.id) {
@@ -969,8 +915,6 @@ fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
     first.content.resend_of.unwrap_or(first.id)
 }
 
-/// A pending request wins; a streaming node is one of the four live states, guessed from what it
-/// holds so far; otherwise how the last node ended, or its age.
 pub(super) fn tab_status(nodes: &[&Node], waiting: bool, clock: &Clock) -> TabStatus {
     if waiting {
         return TabStatus::Waiting;

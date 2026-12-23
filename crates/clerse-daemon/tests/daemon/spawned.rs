@@ -4,6 +4,7 @@
 
 use crate::harness::*;
 use crate::own_turns::{agent_says, call, end, end_as, started};
+use crate::rough::ended as process_ended;
 use clerse_protocol::{
     Account, Agent, AgentStatus, Allow, EndReason, Event, Node, NodeStatus, PermissionMode,
     ToolKind,
@@ -74,13 +75,9 @@ pub async fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 async fn all_gone(env: &Env) {
-    let gone = |pid: &String| {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        stat.is_empty() || stat.contains(") Z ")
-    };
     let pids = log_of(env, "pid ");
     assert_eq!(pids.len(), 1);
-    until("its process ends", || pids.iter().all(gone)).await;
+    until("its process ends", || pids.iter().all(process_ended)).await;
 }
 
 pub struct Mcp {
@@ -172,7 +169,7 @@ pub async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
     serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
 }
 
-async fn chat_of(c: &mut Client, id: i64) -> [Node; 2] {
+pub async fn chat_of(c: &mut Client, id: i64) -> [Node; 2] {
     let nodes = c.call("agent.nodes", json!({"agent_id": id})).await;
     let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
     nodes.try_into().expect("a task and a reply")

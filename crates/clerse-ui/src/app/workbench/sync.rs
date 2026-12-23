@@ -135,8 +135,6 @@ impl Workbench {
         if scope != Scope::All {
             crate::derive::assert_whole(&d, &l.model, &l.ui, now);
         }
-        // The user went to a message that is behind a counter (undo, a jump, a request): it is
-        // flipped to. One that got there while it was selected is left instead (below).
         if let Some(sel) = l.model.selected
             && d.hidden.contains(&sel)
             && match l.was_selected.filter(|&w| l.model.index_of(w).is_some()) {
@@ -183,8 +181,6 @@ impl Workbench {
         if self.keep_camera {
             self.section_fit = None;
         }
-        // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
-        // goes under the others as a new chat's does, selected or not.
         if l.canvas_shown {
             let cut = |s: &&section::Drawn| {
                 let root = s.layout.root;
@@ -300,8 +296,6 @@ impl Workbench {
         l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
-        // The selection followed a turn that just started onto its reply: the window follows the
-        // stream.
         let followed =
             moved && l.model.followed.is_some() && now.and_then(|(_, n)| n) == l.model.followed;
         if followed {
@@ -408,7 +402,6 @@ impl Workbench {
         }
     }
 
-    /// The message each row of window `id`'s thread belongs to.
     fn nodes_of_rows(&self, id: WinId, body: &Body) -> Vec<Option<NodeId>> {
         match (&self.source, body) {
             (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
@@ -418,7 +411,6 @@ impl Workbench {
         }
     }
 
-    /// The rows of window `id`'s thread as they stand now.
     pub(super) fn rows_of(&self, id: WinId) -> Vec<RowId> {
         let win = self.scene.windows.iter().find(|w| w.id == id);
         match win.map(|w| &w.body) {
@@ -800,7 +792,6 @@ impl Workbench {
 }
 
 impl Workbench {
-    /// Asks for frames itself: a window off screen draws none.
     pub(crate) fn crumb_title(
         &self,
         window: &mut Window,

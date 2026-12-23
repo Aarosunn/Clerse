@@ -290,7 +290,7 @@ fn pids(cli: &Path) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
-fn ended(pid: &String) -> bool {
+pub fn ended(pid: &String) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     stat.is_empty() || stat.contains(") Z ")
 }

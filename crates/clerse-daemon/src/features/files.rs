@@ -1,5 +1,3 @@
-//! The files of a workspace for `@file` completion.
-
 use crate::App;
 use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{ProjectFiles, ProjectId, RpcError};

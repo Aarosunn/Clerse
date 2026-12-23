@@ -1,6 +1,3 @@
-//! Cards that stand in another chat's section (`fixtures::sections::card_abroad`): chat 10 holds
-//! card 1 of a branch of chat 1 and card 2 of chat 20, which is closed.
-
 use clerse_protocol::{Event, ViewId};
 
 use super::*;

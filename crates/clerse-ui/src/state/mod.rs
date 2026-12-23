@@ -22,11 +22,9 @@ use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
-/// The ids are the daemon's own small numbers, so the quick hash does.
 pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
 pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
 
-/// An account that is not known (yet) is taken for Claude.
 fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
     match account {
         Some(a) if a.driver == Driver::Unknown => (a.driver, &a.name),
@@ -45,18 +43,15 @@ pub enum View {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fetched {
-    /// A picture's base64, or a file's text.
     Data(String),
     Refused,
     Lost,
 }
 
-/// The popups that grow out of a chat's left edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPopup {
     Views,
     Btw(BtwMode),
-    /// It stays that chat's or branch's own when the selection moves.
     Side(side_windows::SideKey),
     Tools,
 }
@@ -75,7 +70,6 @@ pub enum Mode {
     AddProject,
 }
 
-/// `cursor`: a byte offset between two characters (`text_pos`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
     pub text: String,
@@ -99,7 +93,6 @@ impl Input {
         self.cursor = ceil_boundary(&self.text, self.cursor + s.len());
     }
 
-    /// False: `key` is not an editing key.
     fn edit(&mut self, key: &str) -> bool {
         match key {
             "backspace" => {
@@ -120,7 +113,6 @@ impl Input {
                 self.text.replace_range(..self.cursor, "");
                 self.cursor = 0;
             }
-            // A cluster of several characters (emoji, combining marks): every key name is ASCII.
             k if k.chars().count() == 1 || !k.is_ascii() => self.insert(k),
             _ => return false,
         }
@@ -130,16 +122,13 @@ impl Input {
 
 type Words = (NodeId, String);
 
-/// The row of a card's cursor, its answers and its ticks.
 pub type HalfGiven = (usize, Map<String, Value>, Ticks);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     pub question: String,
     pub header: String,
-    /// `(label, description)`
     pub options: Vec<(String, String)>,
-    /// The last of `options` is [`LEAVE_EMPTY`], which gives no answer.
     pub optional: bool,
     pub typed: bool,
     pub several: bool,
@@ -149,11 +138,9 @@ pub struct Question {
 pub struct Ticks {
     pub options: std::collections::BTreeSet<usize>,
     pub words: Option<String>,
-    /// Enter came with nothing ticked: the card says why nothing went out.
     pub none: bool,
 }
 
-/// The user's own words stand in quotes: a comma in them does not begin another answer.
 pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
     let mut all = vec![];
     for (question, said) in answers {
@@ -209,7 +196,6 @@ pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
 const NO_CARD: &str =
     "a request waits at a message that is not shown: answer it in the Hub, Waiting";
 
-/// A malformed AskUserQuestion is none: it gets the plain allow/deny card.
 pub fn is_question(req: &PermissionRequest) -> bool {
     req.kind == ToolKind::Question && !questions(req).is_empty()
 }
@@ -224,8 +210,6 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// For display. `clerse_protocol` panics when it has neither a home nor an override, so those cases
-/// show nothing.
 fn daemon_paths(home: Option<&str>) -> (String, String) {
     let set = |k| std::env::var_os(k).is_some();
     if home.is_none() && !(set("CLERSE_SOCKET") && set("CLERSE_DATA_DIR")) {
@@ -257,7 +241,6 @@ pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
 pub struct ModalGuard {
-    /// The request, and how many of its questions have an answer.
     front: Option<(String, usize)>,
     since_ms: u64,
 }
@@ -280,27 +263,17 @@ impl ModalGuard {
 }
 
 pub struct Model {
-    /// Archived ones included.
     pub projects: Vec<Project>,
-    /// In list order; empty until the Hub first shows.
     pub collections: Vec<Collection>,
     pub project: Option<ProjectId>,
-    /// Of the current project, in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
-    /// The workspace whose nodes those are; `None` until the opened one's list has come.
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     places: RefCell<IdMap<NodeId, usize>>,
     threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
-    /// The reply the selection just moved to because its turn started (`follow_turn`): the view
-    /// takes it and follows that reply's stream. A user's move drops it.
     pub followed: Option<NodeId>,
-    /// The message the selection was moved to by name (Up / Down, a card): the view takes it and
-    /// scrolls there.
     pub named: Option<NodeId>,
-    /// The chat closed last while the selection was in it: once it is gone the camera goes where
-    /// the selection went.
     pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
@@ -308,39 +281,30 @@ pub struct Model {
     prev_mode: Mode,
     pub prompt: Input,
     pub path_input: Input,
-    /// Oldest first.
     pub permissions: Vec<PermissionRequest>,
     picked_card: Option<String>,
-    /// The requests no window drew a card for ([`Model::cards_drawn`]).
     no_card: HashSet<String>,
     pub question_answers: HashMap<String, String>,
     pub option_cursor: usize,
     pub own_words: bool,
     pub ticked: Ticks,
     answers: Map<String, Value>,
-    /// The request those two are for, and those of cards that gave way to another one meanwhile.
     answers_of: Option<String>,
     answers_kept: HashMap<String, HalfGiven>,
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
     pub model_name: Option<String>,
-    /// Set by the view just before it submits. Empty: the daemon's defaults.
     pub turn_options: TurnOptions,
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
-    /// By window head node. Absent: not read yet.
     modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
-    /// The head of the daemon window each node belongs to, as the daemon named it (ADR 0013).
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
-    /// Bumped whenever `commands` changes.
     commands_rev: u64,
     heard: heard::Heard,
-    /// The lists the daemon has answered on this connection.
     listed: Vec<Call>,
     lists_again: Vec<Call>,
-    /// The lists that could not be read, the second time neither: `u` asks for them.
     lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
     shells: crate::chat::shells::Book,
@@ -349,16 +313,12 @@ pub struct Model {
     agent_chats: agents::AgentChats,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
-    /// Texts of cards that the daemon has not confirmed (`state::notes`).
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
     /// The `view.create`s of texts by another window that ours went over; whether each is on its
     /// way.
     other_texts: Vec<(Call, bool)>,
-    /// What has to go out for `unsaved`, `other_texts` and `again`.
     pub(crate) view_calls: Vec<Call>,
-    /// Values the user set that did not get to the daemon, or nobody knows (`state::lost`).
     again: Vec<lost::Again>,
-    /// Other calls that got no answer, until a list tells whether they were done.
     lost_clicks: Vec<lost::LostClick>,
     /// Those that were not done, and whether that is sure.
     lost_said: Vec<(&'static str, bool)>,
@@ -366,56 +326,30 @@ pub struct Model {
     pub(crate) names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the daemon has not confirmed; whether each has to go again.
     abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
-    /// Bumped each time View content comes into `views`: while it is unchanged, so is each image
-    /// (`viewer::ImageCache`).
     pub views_rev: u64,
-    /// Per undone "add a Views window" (its undo entry): what opens its cards again.
     pub(super) closed_with: HashMap<u64, Vec<Call>>,
-    /// By the node they are stored at; read with `plan_at`.
     pub plans: HashMap<NodeId, Vec<PlanTask>>,
-    /// `None` until `canvas.get` answers. `set_layout` changes it at once and saves it.
     pub layout: Option<CanvasLayout>,
-    /// `layout` is from before a `canvas.get` that has not answered: it shows, and nothing is saved
-    /// over what the daemon has.
     pub(super) layout_old: bool,
-    /// The layout as the daemon has it, as far as this window knows.
     pub(super) layout_stored: Option<CanvasLayout>,
-    /// Another window had stored the canvas when this one's change came: the change goes on top of
-    /// what the next `canvas.get` brings.
     pub(super) layout_refused: bool,
-    /// Sections this window changed by itself, until the daemon has them: they never go on top of
-    /// another window's.
     pub(super) layout_derived: HashMap<NodeId, SectionLayout>,
-    /// `canvas.get` brought another layout than the one shown: a drag that began on that one ends
-    /// unsaved.
     pub layout_came: bool,
-    /// Answered here, `permission_resolved` still to come.
     answered: Vec<PermissionRequest>,
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
-    /// Until the workbench applies them.
     pub local_steps: Vec<crate::undo::Local>,
     pub btw_armed: bool,
-    /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
     pub refused_asks: Vec<(NodeId, String)>,
-    /// Why a request was denied, by its id, where the denial did not arrive.
     lost_reasons: HashMap<String, Words>,
-    /// What the user wrote in an answer on its way, by the request's id. Empty for an answer
-    /// without words.
     sent_words: HashMap<String, Words>,
-    /// Answers that did not arrive as far as anybody knows, by the request's id.
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
-    /// Those to requests of another database.
     pub(crate) set_aside: Vec<unsent::Unsent>,
-    /// Another request has come under the id of one that was shown.
     pub(crate) card_replaced: bool,
     pub clear_busy: bool,
     cleared: Vec<NodeId>,
     files_answer: Option<(String, Vec<String>)>,
-    /// The letters of the newest `project.files`: the daemon answers in parallel, so an older one's
-    /// answer can come last.
     files_asked: Option<String>,
-    /// `E`: the next Enter saves the composer text as this chat's description (its root node).
     pub desc_armed: Option<NodeId>,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
@@ -428,14 +362,10 @@ pub struct Model {
     first_message: Option<picked_mode::FirstMessage>,
     first_returned: Vec<picked_mode::FirstMessage>,
     picked_mode: picked_mode::Picked,
-    /// The next send is `turn.resend` of this message.
     pub resend: Option<NodeId>,
-    /// Lines (by their window ids) that go on in a docked branch shown in place, and which.
     pub in_place: HashMap<NodeId, NodeId>,
-    /// Each turn call written and not answered yet.
     turns_out: Vec<TurnOut>,
     asks_out: Vec<TurnOut>,
-    /// Turn calls and questions whose answer died with the connection, until a list tells.
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
@@ -443,51 +373,36 @@ pub struct Model {
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
     pub home: Option<String>,
-    /// Resolved once at start; empty where they cannot be resolved.
     pub daemon_paths: (String, String),
     error_status: Option<String>,
-    /// Why the connection closed, for at most a second ([`Self::on_closed`]).
     pub(super) closed: Option<String>,
     unreachable: Option<NoDaemon>,
     pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
     pub menu: MenuState,
-    /// `None` until the app calls `load_prefs`: tests never touch the data dir.
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
-    /// The last `node.list` of every other project: events arrive for the current one only.
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
     menu_agents: HashMap<ProjectId, Vec<Driver>>,
-    /// The selection each workspace had when it was left.
     left_selection: HashMap<ProjectId, NodeId>,
     pub timeout_secs: Option<u64>,
     select_after_load: Option<NodeId>,
     pub opened_at_chat: bool,
     pub(crate) opened_on: start::OpenedOn,
-    /// `menu_refresh` sent a `project.list` whose answer loads the other projects instead of
-    /// opening the current one.
     menu_list_pending: bool,
     pub(super) subscribed: Option<ProjectId>,
     pub pick_folder: bool,
-    /// The Views that answered `view.create` calls. The daemon may have handed back one that stood
-    /// already.
     pub views_made: Vec<clerse_protocol::ViewId>,
     pub first_texts: Vec<(NodeId, String)>,
-    /// Replies moved into a note View whose `view.create` has not answered.
     pub reply_notes: Vec<(NodeId, String)>,
     pub clipboard: Option<String>,
     pub tz: crate::hub::live::when::Tz,
     pub system_tz: bool,
-    /// `project_activity` per workspace on this connection.
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
     folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
-    /// The agents that wait for the answer about their folder, of every workspace.
     folder_waits: Vec<clerse_protocol::Agent>,
-    /// Messages that were not sent, each for the text box of the line its node is on: the workbench
-    /// takes them.
     pub returned: Vec<(NodeId, Message)>,
-    /// `global/questions_wait`, read when the Hub opens; None = the daemon default.
     pub questions_wait: Option<bool>,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
@@ -497,7 +412,6 @@ pub struct Model {
 
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
-/// Whether a question of a CLI waits until the user answers.
 const QUESTIONS_WAIT: &str = "questions_wait";
 
 const MENU_SETTINGS: [&str; 4] = [
@@ -660,7 +574,6 @@ impl Model {
         self.error_status = Some(msg);
     }
 
-    /// `call` did not happen: puts back what the Hub moved for it ahead of the answer.
     pub(super) fn hub_refused(&mut self, call: &Call) {
         match call {
             Call::CollectionDelete { collection_id } => {
@@ -671,7 +584,6 @@ impl Model {
         }
     }
 
-    /// On the canvas status line and, while the Hub shows, in its toast.
     pub fn notice(&mut self, msg: String) {
         if self.view == View::Menu {
             self.menu.say(msg.clone());
@@ -704,13 +616,10 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// `None`: not read yet.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
         self.modes.get(&head).map(|&(mode, _)| mode)
     }
 
-    /// True when this moved the window on: a `chat.clear` answer and its `chat_cleared` event say
-    /// the same, and either can be first.
     fn remember_epoch(&mut self, head: NodeId, epoch: u32) -> bool {
         let Some(i) = self.index_of(head) else {
             return false;
@@ -734,7 +643,6 @@ impl Model {
         }
     }
 
-    /// Only the answer to the newest `query` is kept (`take_files_answer`).
     pub fn files_request(&mut self, query: &str) -> Option<Call> {
         let call = Call::ProjectFiles {
             project_id: self.project?,
@@ -745,12 +653,10 @@ impl Model {
         Some(call)
     }
 
-    /// Taken once.
     pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
         self.files_answer.take()
     }
 
-    /// Taken once.
     pub fn take_cleared(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.cleared)
     }
@@ -759,7 +665,6 @@ impl Model {
         std::mem::take(&mut self.clear_busy)
     }
 
-    /// `cli`: the one a Bypass is for.
     fn remember_mode(
         &mut self,
         head: NodeId,
@@ -777,13 +682,10 @@ impl Model {
         self.daemon_windows.get(&node).copied()
     }
 
-    /// What is read of the chats before their events were asked for could change unheard, so it is
-    /// read after.
     pub(super) fn listens(&self) -> bool {
         self.connected && self.subscribed == self.project
     }
 
-    /// Once per tip and connection: a mode set while this client was away only reaches it this way.
     pub fn mode_request(&mut self, tip: NodeId) -> Option<Call> {
         if !self.listens() || !self.modes_asked.insert(tip) {
             return None;
@@ -801,7 +703,6 @@ impl Model {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Once per chat, account and connection.
     pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
         if !self.listens() || !self.commands_asked.insert((root, account)) {
@@ -813,12 +714,10 @@ impl Model {
         })
     }
 
-    /// Until the accounts are known it is taken for Claude.
     pub fn driver_of(&self, node: NodeId) -> Driver {
         driver_and_agent(self.account_of(node)).0
     }
 
-    /// "Claude", "Codex", else the account's own name.
     pub fn agent_of(&self, node: NodeId) -> &str {
         driver_and_agent(self.account_of(node)).1
     }
@@ -834,12 +733,10 @@ impl Model {
         self.accounts.iter().find(|a| a.id == id)
     }
 
-    /// `None`: it has.
     pub fn lacks(&self, node: NodeId, what: Lack) -> Option<String> {
         lacks(&self.accounts, self.account_of(node)?.id, what)
     }
 
-    /// True until the accounts are known.
     pub fn has_agents(&self, node: NodeId) -> bool {
         self.account_of(node).is_none_or(|a| a.capabilities.agents)
     }
@@ -867,8 +764,6 @@ impl Model {
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
-    /// The requests whose cards are drawn, oldest first. Those of other projects, of closed chats,
-    /// or at a message no window shows are answered in the Hub.
     fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
         self.permissions.iter().filter(|p| {
             Some(p.project_id) == self.project
@@ -878,8 +773,6 @@ impl Model {
         })
     }
 
-    /// The canvas was made anew, with cards for the requests `drawn`: who has the keys follows.
-    /// True: it has to be made once more.
     pub fn cards_drawn(&mut self, drawn: &HashSet<&str>) -> bool {
         let was = std::mem::take(&mut self.no_card);
         let without = self.drawn_requests().map(|p| p.request_id.as_str());
@@ -907,8 +800,6 @@ impl Model {
         self.half_given(id).1.len()
     }
 
-    /// The request the keys answer: of the selected chat, the one whose card was clicked into, else
-    /// the oldest. `None`: no key answers.
     pub fn front(&self) -> Option<&PermissionRequest> {
         let at = self.live_selected()?;
         let here = |p: &&PermissionRequest| p.node_id == at || self.same_window(at, p.node_id);
@@ -921,7 +812,6 @@ impl Model {
         Some(waits.find(picked).unwrap_or(oldest))
     }
 
-    /// The row of its cursor, its answers and its ticks.
     pub fn half_given(&self, id: &str) -> (usize, &Map<String, Value>, &Ticks) {
         static NONE: std::sync::LazyLock<(Map<String, Value>, Ticks)> =
             std::sync::LazyLock::new(Default::default);
@@ -944,7 +834,6 @@ impl Model {
             .or_else(|| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
-    /// Each window asks on each derive, so the places are kept.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
         self.kept_place(id).or_else(|| {
             let at = self.nodes.iter().position(|n| n.id == id)?;
@@ -968,15 +857,11 @@ impl Model {
     }
 }
 
-/// A turn call or an `aside.ask` on its way ([`Model::batch_tokens`]).
 #[derive(Debug, Clone, Copy)]
 struct TurnOut {
     from: NodeId,
-    /// A `turn.resend`: the attempt that stood when it was written.
     stood: Option<NodeId>,
-    /// The newest node (or aside) there was then.
     newest: NodeId,
-    /// Once it is lost: the request it was.
     request: u64,
 }
 

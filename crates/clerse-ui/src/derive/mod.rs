@@ -30,82 +30,50 @@ use crate::state::{
 use crate::terminal_text::shown;
 use crate::viewer;
 
-/// Its root, its root thread (`None`: the empty workspace's "New chat"), and its open branches'
-/// threads.
 type ChatRow = (NodeId, Option<usize>, Vec<usize>);
 
-/// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
-    /// Chats (root nodes) folded in place to their head and a strip.
     pub folded_chats: BTreeSet<NodeId>,
     pub minimap: bool,
     pub focus: bool,
     pub zoom_percent: u32,
-    /// Per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
     pub tools_min: bool,
-    /// Plan cards the user dismissed, by the reply that carries the list.
     pub plan_hidden: BTreeSet<NodeId>,
-    /// Edit requests whose card shows all of the change, by request id.
     pub asks_open: BTreeSet<String>,
-    /// The size of a View held by a resize handle.
     pub win_size: HashMap<WinId, (f32, f32)>,
-    /// Where the user put each empty workspace's "New chat" ([`NO_CHAT`]): there is no node to save
-    /// it under until the first message makes one.
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
-    /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
-    /// Tabs a held card opened on its way (`canvas::carrying`): drawn as shown, not stored. A later
-    /// one of the same stack wins.
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     pub view_sel: Option<clerse_protocol::ViewId>,
-    /// `None` until the canvas is measured.
     pub new_chat_size: Option<(f32, f32)>,
-    /// Each chat's first layout, by root node, fixed the first time it is laid out with its canvas
-    /// loaded, so resizing the app does not resize it.
     pub homes: HashMap<NodeId, Home>,
-    /// The section of each chat that has no stored one, as last drawn, by root node: a tile that
-    /// opens joins the section as it stands.
     pub laid: HashMap<NodeId, SectionLayout>,
     pub image_cache: viewer::ImageCache,
     pub card_bodies: viewer::Bodies,
     pub windows: Windows,
-    /// Edited replies that show their original text.
     pub reply_show_orig: BTreeSet<NodeId>,
-    /// The reply whose display text is being edited: drawn whole, under one editor.
     pub reply_editing: Option<NodeId>,
-    /// Only its numbers say how old they are, so no other window changes with the minute.
     pub context_open: Option<WinId>,
-    /// What has the colour instead of the selected chat's or branch's window.
     pub lit: Option<Lit>,
-    /// As last known: the message a View was made at may be deleted while the View stands.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
-    /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
-    /// The docked branch each message shows in place, by the message's first attempt. It counts
-    /// while that branch is docked there.
     pub dock_pick: HashMap<NodeId, NodeId>,
-    /// What stood in the box of a branch not sent yet when it was put in place, by its head.
     pub unsent: HashMap<NodeId, String>,
     pub sides: crate::state::side_windows::SideWindows,
 }
 
-/// The one window with the colour when that is not the selected chat's or branch's. Its text field,
-/// if it has one, has the keys (`Workbench::follow_keys`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lit {
     pub on: LitOn,
-    /// The chat or branch window selected then: it takes the colour back when another is.
     pub over: Option<WinId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LitOn {
-    /// This Views window of this chat (root node).
     Views(NodeId, clerse_protocol::ViewsWindowId),
     Side(crate::state::side_windows::SideKey),
-    /// Only while its text has the keys.
     Card(clerse_protocol::ViewId),
 }
 
@@ -115,7 +83,6 @@ impl UiState {
     }
 }
 
-/// The chat (root node) and, when it was made in a branch in its section, that branch's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewOwner {
     pub chat: NodeId,
@@ -130,8 +97,6 @@ enum ChatIs {
     Deleted,
 }
 
-/// `here`: it stands in its owner's section. `gone`: its message was deleted. `None`: it is simply
-/// the chat's.
 fn owner_text(o: &ViewOwner, here: bool, chat: ChatIs, gone: bool) -> Option<String> {
     let gone = gone && chat != ChatIs::Deleted;
     let branch = (o.branch.as_ref()).map(|b| match gone {
@@ -156,14 +121,12 @@ impl UiState {
             .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
     }
 
-    /// Fix the first layout of each chat `d` laid out for the first time.
     pub fn keep_homes(&mut self, d: &Derived) {
         for s in d.sections.iter().filter(|s| s.layout.root != NO_CHAT) {
             self.homes.entry(s.layout.root).or_insert(s.home);
         }
     }
 
-    /// The sections `d` drew that are not stored ([`UiState::laid`]).
     pub fn keep_laid(&mut self, model: &Model, d: &Derived) {
         let stored = |root| {
             (model.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == root))
@@ -191,69 +154,42 @@ impl UiState {
     }
 }
 
-/// What a renamed title belongs to. Never a position, so closing others cannot move it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TitleKey {
-    /// By its first node: its title is the daemon's (`chat.update`).
     Chat(NodeId),
     Branch(NodeId),
-    /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
-    /// A chat's Views window (root node): its name is stored with the chat's section.
     ViewsWindow(NodeId, clerse_protocol::ViewsWindowId),
-    /// Its name is its item's title (`view.update`).
     Card(clerse_protocol::ViewId),
 }
 
-/// The name the user gave `head` in its own tab, which shows it from then on.
 pub fn tab_name(head: &Node) -> Option<&String> {
     (head.content.title.as_ref()).filter(|_| head.content.tab_named)
 }
 
-/// The daemon resolves the window from any node in it, so `chat.get_mode`, `chat.set_mode` and
-/// `chat.clear` name the shown chain's `tip`; their answers name the window's head, which keys its
-/// stored mode and `/clear` epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonWindow {
     pub tip: NodeId,
-    /// What the daemon's answer for `tip` named (`Model::daemon_window`); until one came, see
-    /// `known_or_guessed_head`.
     pub head: NodeId,
-    /// The line shown at the window's end, by its window id: the window's own, or the docked branch
-    /// that stands in place. Its text box, picks and history are that line's.
     pub line: WinId,
-    /// `head` of the window's own line.
     pub own_head: NodeId,
 }
 
-/// A scene plus the maps the views need to turn input back into model terms.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derived {
     pub scene: Scene,
     pub node_of_item: IdMap<(WinId, usize), NodeId>,
     pub win_of_node: IdMap<NodeId, WinId>,
-    /// Where `Model.selected` is.
     pub cursor: Option<(WinId, usize)>,
-    /// Permission card item → request_id.
     pub request_of_item: HashMap<(WinId, usize), String>,
     pub title_key: HashMap<WinId, TitleKey>,
-    /// Each thread window's daemon window (ADR 0013 / 0015). An older branch or fork inside the
-    /// chain may be a window of its own in the daemon.
     pub daemon_window: HashMap<WinId, DaemonWindow>,
-    /// Nodes inside a replaced attempt, and under it (ADR 0024), and those behind a counter: drawn
-    /// nowhere, though `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
-    /// As drawn, top chat first.
     pub sections: Vec<Drawn>,
-    /// Of the Views whose message is there.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     pub docks: Vec<Dock>,
-    /// The messages whose counters an item carries, outer first: one per [`Item::User`]'s
-    /// `attempts`.
     pub counters_of: HashMap<(WinId, usize), Vec<NodeId>>,
-    /// Lines that go on in another one on screen, and which.
     pub in_place: HashMap<NodeId, NodeId>,
-    /// The docked branch each of its nodes is in.
     pub folded: IdMap<NodeId, WinId>,
     pub sides: Sides,
 }
@@ -262,10 +198,8 @@ pub struct Derived {
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct Work {
     pub derives: usize,
-    /// Chats and branches whose rows were made, and those rows.
     pub windows: usize,
     pub rows: usize,
-    /// Bytes of messages compared with what was parsed of them.
     pub read: usize,
     pub parsed: usize,
 }
@@ -282,26 +216,19 @@ pub(crate) fn worked(f: impl FnOnce(&mut Work)) {
     WORK.set(w);
 }
 
-/// Window of an empty project: a "New chat" whose composer sends the first prompt. No node has id
-/// 0.
 pub const EMPTY_WIN: WinId = 0;
-/// The root its section is laid out under. Never saved.
 pub const NO_CHAT: NodeId = 0;
 
 const CONTEXT_MAX: f64 = 200_000.;
 
-/// Images, cards and parsed Markdown of items no longer shown are dropped from their caches
-/// afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     derive_changed(model, ui, now_ms, &Scope::All)
 }
 
-/// [`derive`] after a change of `scope`: the windows of the other chats as they were made last.
 pub fn derive_changed(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Derived {
     let d = derive_scene(model, ui, now_ms, scope);
     ui.image_cache.sweep();
     ui.card_bodies.sweep();
-    // A window that was kept did not ask for its texts: only a whole derive tells what is not used.
     if *scope == Scope::All {
         sweep_parsed();
         sweep_test_counts();
@@ -325,7 +252,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
-            // The workbench owns full screen and puts it on the scene after each derive.
             expanded: None,
         },
         node_of_item: IdMap::default(),
@@ -358,7 +284,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
-    // Tree order: what a head hangs off is in an earlier thread.
     let mut chat_of: IdMap<NodeId, NodeId> = IdMap::default();
     for t in map.list.iter().chain(closed_threads) {
         let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
@@ -437,9 +362,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             c.2.push(ti);
         }
     }
-    // The section whose stored layout has the card says where it stands: a card may stand in
-    // another chat's. Any other card stands with the window its message is in; one whose message
-    // was deleted stays in its chat's section.
     let stored = cards_stored(model.layout.as_ref());
     let node_at = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
     let owner = |v: &clerse_protocol::View| -> Option<NodeId> {
@@ -926,14 +848,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     d
 }
 
-/// `chat.canvas`.
 fn closed(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> bool {
     (index.get(&chat)).is_some_and(|&i| model.nodes[i].content.off_canvas)
 }
 
-/// Its own, but a branch `/clear` cut loose stays where it was while that chat is on the canvas.
-/// Only the place: what is sent, the mode, the title and the lists go by the chat itself
-/// (`Model::root_of`).
 fn section_of(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> NodeId {
     let node = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
     match clerse_protocol::section_chat(node, chat) {
@@ -959,7 +877,6 @@ pub(crate) fn kept_in(
     saved?.sections.iter().find(has).map(|s| s.root)
 }
 
-/// The one the pointer holds, else the stored one.
 fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLayout> {
     let saved = model.layout.as_ref();
     let held = ui.section_hold.as_ref().filter(|s| s.root == root);
@@ -1022,7 +939,6 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
         .max()
 }
 
-/// Oldest first (ADR 0024). Just `[first]` when it was never retried.
 pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);

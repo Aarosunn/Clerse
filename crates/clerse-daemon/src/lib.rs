@@ -35,23 +35,11 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
-/// Removes the login variables and `CLERSE_*` from `cmd` (CLAUDE.md, Hard rules). Not
-/// `CLAUDE_CONFIG_DIR`: each account sets or removes its own.
-pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
-    drivers::process::scrub_inherited_env(cmd);
-}
-
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
-
-pub fn find_codex() -> Option<PathBuf> {
-    drivers::codex::command::found()
-}
-
-pub fn find_agy() -> Option<PathBuf> {
-    drivers::acp::command::found()
-}
-pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+pub use drivers::process::scrub_inherited_env as scrub_claude_env;
+pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
+pub use features::transcripts::transcripts_dir;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -84,8 +72,6 @@ pub(crate) struct App {
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
-    /// At most one per window and `max_turns` in all (ADR 0008), and beside them `max_agents` agents
-    /// that chats started (ADR 0031).
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
@@ -97,6 +83,7 @@ pub(crate) struct App {
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) folder_files: features::folder::Known,
+    pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
@@ -546,6 +533,7 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             folder_files: Default::default(),
+            changing: Default::default(),
             looking: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),

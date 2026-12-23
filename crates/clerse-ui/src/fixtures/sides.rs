@@ -102,7 +102,6 @@ pub fn model() -> Model {
     )
 }
 
-/// Three of its agents run in the daemon, on accounts of their own (`spawn_agent`, ADR 0031).
 pub fn any_model() -> Model {
     let mut m = model();
     m.on_response(

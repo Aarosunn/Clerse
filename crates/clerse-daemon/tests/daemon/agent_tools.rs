@@ -1,5 +1,3 @@
-//! `clerse-daemon agent-tools`, the program a CLI starts to reach its chat's agent tools (ADR 0031).
-
 use crate::harness::*;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

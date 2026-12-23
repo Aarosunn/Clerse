@@ -1,5 +1,3 @@
-//! `agy usage --json`: a process of its own that runs no turn.
-
 use super::command::Launch;
 use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::drivers::process::KillTree;

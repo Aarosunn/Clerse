@@ -1,4 +1,3 @@
-//! The app opens the folder it is started in (ADR 0034).
 use super::*;
 
 fn add(path: &str) -> Call {

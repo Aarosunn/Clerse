@@ -3,7 +3,6 @@ use super::*;
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
 impl ThreadWindow {
-    /// Once per item, by its key.
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
         if matches!(it, Item::Output { .. }) {
@@ -54,7 +53,6 @@ impl ThreadWindow {
         self.settled = None;
     }
 
-    /// The workbench passes the cursor only after a j / k.
     pub(crate) fn mark(&self, i: usize) -> Option<ui::MessageMark> {
         if self.cursor != Some(i) || self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i) {
             return None;
@@ -69,8 +67,6 @@ impl ThreadWindow {
         }
     }
 
-    /// What follows a reply's last word: the Progress note, the edit toggle and the wrenches of its
-    /// minimised tool lines.
     fn reply_after(
         &self,
         md: ui::Markdown,
@@ -136,8 +132,6 @@ impl ThreadWindow {
             .into_any_element()
     }
 
-    /// `big`: main-thread type; `column`: the message column's width when attachments hang in a
-    /// margin beside it.
     pub(super) fn item(
         &self,
         items: &[Item],
@@ -245,6 +239,7 @@ impl ThreadWindow {
             }
             Item::Tool(_)
             | Item::ToolGroup(_)
+            | Item::Changed(_)
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }
@@ -263,7 +258,6 @@ impl ThreadWindow {
                 let retries =
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
-                // A command's output has one size in every window.
                 let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
                 tool_view(
                     it,
@@ -456,8 +450,6 @@ impl ThreadWindow {
                 }
             }
         };
-        // A press on an answer is for what it was pressed on: a card that comes into the place of
-        // another one has other buttons.
         let content = match it {
             Item::Permission(p) => {
                 let asked = ElementId::NamedInteger(p.request_id.clone().into(), p.question as u64);
@@ -511,8 +503,6 @@ impl ThreadWindow {
         if let (Item::Assistant { .. }, Some(m)) = (it, self.mark(i)) {
             main = main.child(ui::message_mark(m));
         }
-        // The press is the text column's, not the row's: the row runs under the margin icons of the
-        // messages above, and would take their press.
         let grabbable = self.look().is_some_and(|l| l.gives_messages)
             && !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
             && matches!(

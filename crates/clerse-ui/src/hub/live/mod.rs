@@ -59,15 +59,10 @@ pub const TIMEOUT_STEP: u64 = 5;
 pub struct Live {
     pub projects: Vec<Project>,
     pub collections: Vec<Collection>,
-    /// The last `node.list` of each project: of the others a snapshot from when the menu opened
-    /// (ADR 0004, "Known limits").
     pub nodes: HashMap<ProjectId, Vec<Node>>,
     pub pending: Vec<PermissionRequest>,
-    /// Agents that wait for the answer about their folder, oldest first.
     pub folder_waits: Vec<Agent>,
-    /// `None`: the daemon's default.
     pub timeout_secs: Option<u64>,
-    /// `None` or empty: the CLI's default.
     pub model: Option<String>,
     pub connected: bool,
     pub unreachable: Option<crate::state::NoDaemon>,
@@ -75,16 +70,12 @@ pub struct Live {
     pub home: Option<String>,
     pub canvas: Option<ProjectId>,
     pub tz: when::Tz,
-    /// When the oldest running turn started, `None` once none runs. It beats [`Self::nodes`], which
-    /// is as old as the menu's opening; a workspace that is not in here reads them.
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub socket: String,
     pub data_dir: String,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<clerse_protocol::FolderAnswered>,
-    /// `None`: the daemon's default, yes.
     pub questions_wait: Option<bool>,
-    /// "continue" or "stop"; `None`: the daemon's default.
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,
@@ -104,7 +95,6 @@ pub enum HomeView {
 impl HomeView {
     pub const NAV: [HomeView; 2] = [HomeView::Recent, HomeView::Archive];
 
-    /// `Unknown`, a newer daemon's state, lists like active (`ItemState` in `clerse_protocol`).
     pub(super) fn passes(self, p: &Project) -> bool {
         match self {
             HomeView::Recent => p.state.is_active(),
@@ -277,8 +267,6 @@ impl MenuState {
 
 pub const HOLD_TICKS: u8 = 5;
 
-/// An answer that waits [`HOLD_TICKS`] before it is sent: the daemon cannot take a
-/// `permission.respond` back. Quitting drops it (docs/status/UNSETTLED.md).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub request: PermissionRequest,
@@ -312,7 +300,6 @@ fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a Pe
         .filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
 }
 
-/// The oldest agent of each workspace whose folder is asked about: one answer is for all of them.
 pub fn folders_asked(waits: &[Agent]) -> impl Iterator<Item = &Agent> {
     let first = |i: usize| (waits[..i].iter()).all(|b| b.project_id != waits[i].project_id);
     (0..waits.len())
@@ -336,7 +323,6 @@ pub enum Action {
     Redo,
     AddByPath,
     PickFolder,
-    /// The button that was pressed: another may stand there by now.
     RestartDaemon(Press),
     Copy(String),
     Close,

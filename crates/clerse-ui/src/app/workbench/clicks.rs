@@ -52,8 +52,6 @@ impl Workbench {
         }
     }
 
-    /// No Esc ([`Self::focus_canvas`]), which answers what waits: it declines a question, drops a
-    /// new name.
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         if let Some(l) = self.live_mut() {
@@ -195,7 +193,6 @@ impl Workbench {
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
-        // Every workspace's "New chat" is the same window: `drafts` can't tell whose it was.
         if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
             let text = self.input.update(cx, |i, cx| {
                 let text = i.text().to_string();
@@ -212,7 +209,6 @@ impl Workbench {
         }
     }
 
-    /// ADR 0004, "Who owns input".
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
@@ -508,8 +504,6 @@ impl Workbench {
         }
     }
 
-    /// The window can still draw a thread from before its turn ended or its tool lines folded, so
-    /// `row` is looked up in the one that is there now.
     fn row_event(
         &mut self,
         id: WinId,
@@ -519,7 +513,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let rows = self.rows_of(id);
-        // A folded tool line is a wrench in its reply.
         let of_tool = matches!(hit, RowHit::Tool(_)) && row.node > 0;
         let i = (rows.iter().position(|r| *r == row))
             .or_else(|| rows.iter().position(|r| of_tool && r.node == row.node));
@@ -843,7 +836,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The window no longer follows its end: that would take the user past what they opened.
     fn show_all_of_ask(&mut self, win: WinId, id: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -876,7 +868,6 @@ impl Workbench {
         });
     }
 
-    /// `false`: nothing waited there.
     pub(crate) fn folder_not_now(
         &mut self,
         win: WinId,

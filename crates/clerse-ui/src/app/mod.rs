@@ -1,5 +1,3 @@
-//! The app shell (ADR 0004, "UI layers", layer 3).
-
 pub mod allocs;
 pub mod chrome;
 pub mod client;

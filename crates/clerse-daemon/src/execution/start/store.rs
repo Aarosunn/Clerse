@@ -17,7 +17,6 @@ pub(super) struct Stored {
     pub(super) plan_note: Option<(AttachmentId, PlanNote)>,
 }
 
-/// Takes `plan.linked`.
 pub(super) fn store(
     app: &App,
     place: &mut Place,
@@ -25,10 +24,8 @@ pub(super) fn store(
     new: Vec<(AttachmentInput, u64)>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
-    // `node.delete` does not find a turn that starts a window before its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
-    // A `/clear` since `find` can have cut the branch loose.
     let target = app.store.get_node(place.target.id).map_err(internal)?;
     place.target = target.ok_or_else(|| not_found("that message is gone"))?;
     place.root = root_of(app, place.target.id)?;
@@ -40,7 +37,6 @@ pub(super) fn store(
     for (a, size) in new {
         with.add(app, project, a, size, None)?;
     }
-    // The reply whose owed deny note this turn carries. Notes are taken once the message is stored.
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
             let goes_on = !place.resend && !place.is_draft && place.head.is_some();
@@ -87,7 +83,6 @@ pub(super) fn store(
         store_message(app, place, plan, with.refs, reply, &told)
     };
     let (user, assistant) = stored?;
-    // The reply needs its turn from here on: nothing may fail any more.
     slot.writes(assistant.id);
     if let Some((_, n)) = &plan_note {
         crate::features::plan::take_note(app, n);
@@ -118,7 +113,6 @@ struct Attached {
 }
 
 impl Attached {
-    /// The same rows, on a new node.
     pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
         for r in &original.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
@@ -134,7 +128,6 @@ impl Attached {
         Ok(())
     }
 
-    /// `view`: the View it is a copy of.
     fn add(
         &mut self,
         app: &App,
@@ -179,12 +172,9 @@ fn send_draft(
     reports: &[AgentId],
 ) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
-    // Sent, it would rank by its id: a draft that does not continue its parent stays a window of
-    // its own.
     if place.head == Some(target.id) && target.parent_id.is_some() {
         mode::ensure_window_head(&app.store, target.id, plan.mode)?;
     }
-    // On the row as it is now: a `chat.update` since `target` was read keeps its fields.
     let sent = |n: &mut Node| {
         n.content.text = plan.prompt.clone();
         n.content.attachments = attachments;
@@ -260,7 +250,6 @@ fn store_message(
         && plan.last.is_none()
         && plan.shell.is_none()
     {
-        // The first message after `/clear` names the chat, unless the owner did.
         let mut meta_changed = false;
         let titled = app.store.patch_visible_node(head, |h| {
             let before = (h.content.title.clone(), h.content.description.clone());
@@ -274,7 +263,6 @@ fn store_message(
             Err(e) => eprintln!("clerse-daemon: could not name chat {head}: {e}"),
         }
     }
-    // The attempt that left first, so a client never sees two in one place.
     if let Some(id) = replaced {
         match app.store.get_node(id) {
             Ok(Some(node)) => app.emit(project, Event::NodeUpdated { node }),

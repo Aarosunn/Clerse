@@ -37,7 +37,6 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 pub(crate) const MAX_TURNS: u64 = 12;
 const DEFAULT_TURNS: u64 = 10;
 
-/// The default too (ADR 0031).
 pub(crate) const MAX_AGENTS: u64 = 3;
 
 /// Whatever the chat's own mode is (ADR 0031).
@@ -50,7 +49,6 @@ pub(crate) fn max_agents(app: &App) -> Result<usize, RpcError> {
     Ok(set.map_or(MAX_AGENTS, |n| n.min(MAX_AGENTS)) as usize)
 }
 
-/// `global/max_concurrent_turns` (ADR 0008).
 fn max_turns(app: &App) -> Result<usize, RpcError> {
     let set: Option<u64> = (app.store.global("max_concurrent_turns")).map_err(internal)?;
     Ok(set.unwrap_or(DEFAULT_TURNS).clamp(1, MAX_TURNS) as usize)
@@ -123,7 +121,6 @@ pub(crate) fn start_shell_turn(
     begin_turn(app, asked)
 }
 
-/// A new sibling that stands in the place of the sent message `node_id` (ADR 0024).
 pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -149,8 +146,6 @@ pub fn resend_turn(
     begin_turn(app, asked)
 }
 
-/// Puts attempt `node_id` back in its message's place (ADR 0024) once the turn that runs in its
-/// window is stopped.
 pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)

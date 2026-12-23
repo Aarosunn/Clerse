@@ -397,7 +397,6 @@ async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
     let turn_id = ask["turnId"].as_str().unwrap().to_owned();
     let end =
         json!({ "threadId": ask["threadId"], "turn": { "id": turn_id, "status": "interrupted" } });
-    // The list as in `interrupt-steer.jsonl`, with an older command of the user's.
     let listed = json!([
         { "itemId": "older", "processId": "11" },
         { "itemId": ask["itemId"], "processId": "49248" },

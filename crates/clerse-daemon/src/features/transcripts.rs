@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
+const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
 /// ADR 0015.
 pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -28,12 +28,8 @@ fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
         return PathBuf::from(p);
     }
     directories::BaseDirs::new()
-        .map(|d| d.home_dir().join(".claude").join("projects"))
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".claude").join("projects"))
-                .unwrap_or_else(|| PathBuf::from(".claude").join("projects"))
-        })
+        .map_or_else(PathBuf::new, |d| d.home_dir().to_owned())
+        .join(".claude/projects")
 }
 
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in

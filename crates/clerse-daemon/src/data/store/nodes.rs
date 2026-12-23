@@ -294,7 +294,7 @@ impl Store {
 }
 
 pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
-    claude_session_id, x, y, created_at, session_epoch,
+    claude_session_id, created_at, session_epoch,
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
     resend_of, replaced, agent_id FROM nodes";
 
@@ -371,8 +371,6 @@ pub(super) fn insert_node_on(
         content,
         account_id,
         claude_session_id: None,
-        x: 0.0,
-        y: 0.0,
         created_at: now,
     })
 }
@@ -447,11 +445,11 @@ pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
     let mut content: NodeContent = serde_json::from_str(r.get_ref(5)?.as_str()?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
-    content.session_epoch = r.get::<_, i64>(10)? as u32;
-    content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
-    content.resend_of = r.get(13)?;
-    content.replaced = r.get(14)?;
-    content.agent_id = r.get(15)?;
+    content.session_epoch = r.get::<_, i64>(8)? as u32;
+    content.window_session_epoch = r.get::<_, Option<i64>>(9)?.map(|v| v as u32);
+    content.resend_of = r.get(11)?;
+    content.replaced = r.get(12)?;
+    content.agent_id = r.get(13)?;
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,
@@ -459,11 +457,9 @@ pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
         role: enum_from_row(r, 3)?,
         status: enum_from_row(r, 4)?,
         content,
-        account_id: r.get(12)?,
+        account_id: r.get(10)?,
         claude_session_id: r.get(6)?,
-        x: r.get(7)?,
-        y: r.get(8)?,
-        created_at: r.get(9)?,
+        created_at: r.get(7)?,
     })
 }
 

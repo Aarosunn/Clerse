@@ -13,7 +13,6 @@ pub enum ToolKind {
     Web,
     Agent,
     Question,
-    /// Anything else, a user's MCP tools included, and a kind this build does not know.
     #[default]
     #[serde(other)]
     Other,
@@ -51,7 +50,6 @@ pub struct ToolCall {
     /// `None` too if the turn ended first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
-    /// `None` if it never asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<ToolPermission>,
     /// The files an edit changed, once it did. Empty for other tools, while it runs, for a failed
@@ -67,7 +65,6 @@ pub struct ToolCall {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolStop {
-    /// It never ran: it changed nothing.
     BeforeRun,
     /// It was cut off: what it had done by then stays done. Also a value this build does not know.
     #[serde(other)]
@@ -92,7 +89,6 @@ pub enum FileChange {
     Edited,
     Added,
     Deleted,
-    /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
 }

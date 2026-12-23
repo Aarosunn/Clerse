@@ -1,5 +1,3 @@
-//! Accounts (ADR 0025): list, add, update, and a turn that runs on another account's CLI.
-
 use crate::harness::*;
 use clerse_protocol::{Account, EndReason, Event, PermissionMode, Replayed};
 use serde_json::{Value, json};

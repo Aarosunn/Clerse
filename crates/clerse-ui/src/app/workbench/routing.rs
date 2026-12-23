@@ -9,7 +9,6 @@ fn menu_narrow(window: &Window) -> bool {
 }
 
 impl Workbench {
-    /// `false`: the key was dropped (ADR 0004, "Known limits").
     pub(crate) fn model_key(
         &mut self,
         key: &str,
@@ -303,7 +302,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// ADR 0004, "Who owns input".
     pub(crate) fn adopt_focus(&mut self, window: &Window, cx: &App) {
         let typing = self.input.read(cx).focus.is_focused(window);
         let on_canvas = self.focus.is_focused(window)
