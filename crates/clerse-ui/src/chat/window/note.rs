@@ -1,5 +1,3 @@
-//! A note View's editor: the window keeps it, so the caret and undo survive a redraw.
-
 use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window, div, prelude::*};
 
 use super::{ThreadWindow, WinEvent};
@@ -8,7 +6,6 @@ use crate::chat::note_editor::{NoteEditor, NoteEvent};
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
-    /// Edited here and not yet the daemon's copy: its echoes (older text) must not overwrite it.
     unsaved: bool,
     _sub: Subscription,
 }
@@ -55,8 +52,6 @@ impl ThreadWindow {
                 .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
     }
 
-    /// Shows the stored text (`Body::Note`) unless the user has edits on their way: also one with
-    /// the keyboard shows what another window wrote, or the next key would write over it.
     pub(super) fn ensure_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Body::Note { text } = &self.win.body else {
             return;
@@ -82,7 +77,6 @@ impl ThreadWindow {
                     NoteEvent::Blurred => WinEvent::NoteBlurred(win),
                     NoteEvent::Submitted | NoteEvent::Cancelled => return,
                 };
-                // The workbench reads this window's editor text: after this update ends.
                 let on = on.clone();
                 w.defer(cx, move |w, cx| on(event, w, cx));
             });

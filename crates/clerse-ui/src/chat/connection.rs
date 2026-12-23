@@ -23,9 +23,6 @@ fn is_delta(m: &Incoming) -> bool {
             | Event::ToolOutput { .. } | Event::AsideDelta { .. })))
 }
 
-/// How many of the messages that wait are applied for one derive. Pieces of text are gathered; any
-/// other message goes alone, after a derive of everything before it. A window that is behind takes
-/// all of them: with a derive for each it would never catch up.
 fn together(waiting: &VecDeque<Incoming>) -> usize {
     if waiting.iter().filter(|m| !is_delta(m)).count() >= BEHIND {
         return waiting.len();
@@ -33,7 +30,6 @@ fn together(waiting: &VecDeque<Incoming>) -> usize {
     waiting.iter().take_while(|m| is_delta(m)).count().max(1)
 }
 
-/// Until the connection is gone. False: the window is.
 pub(crate) async fn pump(
     this: &WeakEntity<Workbench>,
     cx: &mut AsyncWindowContext,
@@ -83,13 +79,10 @@ const LONGEST: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 struct Lost {
-    /// [`Finder::daemon`].
     daemon: i64,
     wait: Duration,
 }
 
-/// At once; but an app too slow for the daemon is let go of, reads everything again and is let go
-/// of again, so the wait grows with each connection to the same daemon that held only briefly.
 fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     match last {
         Some(last) if last.daemon == daemon && held < HELD => {
@@ -99,7 +92,6 @@ fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     }
 }
 
-/// On a thread of its own: it can take longer than the executor's few may be held.
 async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
     let (done, waited) = oneshot::channel();
     std::thread::spawn(move || {
@@ -109,8 +101,6 @@ async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
     waited.await.ok()
 }
 
-/// Connects ([`Finder`] starts the daemon, or replaces an older one), pumps messages into the
-/// model, and connects again when the connection is lost.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     let look = |executor: &BackgroundExecutor, mut finder: Finder, pressed| {
         executor.spawn(async move {

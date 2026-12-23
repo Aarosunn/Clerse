@@ -42,7 +42,6 @@ pub(crate) struct SlashRowsKey {
     driver: Driver,
 }
 
-/// Restores the unsent draft when walking back down past the newest sent message.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SentHistory {
     sent: Vec<String>,
@@ -466,9 +465,6 @@ impl Workbench {
         lacks(accounts, self.runs_on(line?), Lack::Images)
     }
 
-    /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
-    /// `chat_mode_updated` arrive. An empty project's window has no daemon window yet: its mode is
-    /// kept here for the first chat.
     pub(crate) fn step_mode(
         &mut self,
         win: WinId,
@@ -563,8 +559,6 @@ impl Workbench {
         }
     }
 
-    /// Never over the menu, a modal field or the key sheet. Over a waiting request they do open:
-    /// the popover takes the keys, and none of them reaches the card.
     pub(crate) fn can_open_popover(&self) -> bool {
         match self.live_ref() {
             Some(l) => {
@@ -691,8 +685,6 @@ impl Workbench {
         self.attach_for(self.box_now(), paths, images_only, window, cx);
     }
 
-    /// Files for box `to`: chips in it, or in its draft if another one is in use.
-    /// With `images_only`, anything that is not an image is refused.
     pub(crate) fn attach_for(
         &mut self,
         to: BoxAt,
@@ -783,7 +775,6 @@ impl Workbench {
         }
     }
 
-    /// Every key but its own is swallowed.
     pub(crate) fn popover_key(
         &mut self,
         e: &KeyDownEvent,

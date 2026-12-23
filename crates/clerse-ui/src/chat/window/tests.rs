@@ -659,8 +659,6 @@ impl gpui::Render for Ask {
     }
 }
 
-/// An "always" says how far it reaches where a line of the card has room for that, else its tooltip does.
-/// A tip of its own is there at any width.
 #[gpui::test]
 fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{PermOption, PermissionCard};
@@ -711,7 +709,6 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
     assert!(narrow < wide, "{narrow} {wide}");
 }
 
-/// Beside the title where both have room, else on a line of its own.
 #[gpui::test]
 fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::PermissionCard;
