@@ -43,8 +43,7 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
 
 /// The shown row's text (None: no row).
 fn row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let a = t.scene.windows[0]
             .about
@@ -103,8 +102,7 @@ fn shift_enter_is_a_newline_and_leaving_the_field_saves(cx: &mut TestAppContext)
     assert!(editing(&wb, cx), "Shift+Enter does not save");
     // A click away (on the empty canvas) saves.
     click(cx, point(px(5.), px(700.)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!editing(&wb, cx));
     assert_eq!(sent(&wb, cx), vec![update("one\ntwo")]);
 }
@@ -129,8 +127,7 @@ fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut Test
 fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
     describe(&wb, cx, "Daemon notes");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let focus = wb.read_with(cx, |t, cx| {
         t.windows[&1].read(cx).about_focus().expect("a row")
     });
@@ -198,8 +195,7 @@ fn a_daemon_event_in_insert_mode_leaves_the_field_open_and_focused(cx: &mut Test
     cx.simulate_input(" half");
     // Any event re-runs the model's focus rule; the open field keeps the keys.
     turn_ends(&wb, cx, described("it is", Author::Owner));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(editing(&wb, cx), "the field stays open");
     assert!(sent(&wb, cx).is_empty(), "nothing is saved half-typed");
     cx.simulate_input(" typed");
@@ -223,8 +219,7 @@ fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContex
     let at = point(body.center().x, body.bottom() - px(30.));
     assert!(!field.contains(&at) && body.contains(&at));
     click(cx, at);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!editing(&wb, cx));
     assert_eq!(sent(&wb, cx), vec![update("it is mine")]);
 }
@@ -235,8 +230,7 @@ fn shift_press_in_the_field_selects_and_does_not_pan(cx: &mut TestAppContext) {
     describe(&wb, cx, "some");
     click_on(cx, "about-text");
     cx.simulate_input(" words");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let field = wb.read_with(cx, |t, cx| {
         t.about_edit.as_ref().unwrap().editor.read(cx).bounds
     });
@@ -256,8 +250,7 @@ fn shift_press_in_the_field_selects_and_does_not_pan(cx: &mut TestAppContext) {
 fn a_description_with_newlines_shows_on_one_line(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
     let one_line = |cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         cx.debug_bounds("about-text").expect("the row").size.height
     };
     describe(&wb, cx, "one");
@@ -280,8 +273,7 @@ fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
         paste(cx, &"line\n".repeat(n - 1));
         cx.simulate_input("line");
         cx.simulate_keystrokes("shift-enter");
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         cx.debug_bounds("about-form").expect("the form").size.height
     };
     let short = lines(cx, 2);

@@ -2,10 +2,11 @@
 //! failed, one passed), live but without a daemon (`Workbench::show_shells`).
 
 use clerse_protocol::{
-    Call, PermissionMode, Role, Shell, ShellId, ShellOutput, ShellStatus, ToolCall, ToolKind,
+    Call, PermissionMode, Shell, ShellId, ShellOutput, ShellStatus, ToolCall, ToolKind,
 };
 
-use super::sides::{loaded, node};
+use super::derived::{agent, you};
+use super::sides::loaded;
 use crate::state::Model;
 
 /// Each shell's command and what it wrote.
@@ -56,11 +57,10 @@ pub fn model() -> Model {
         shell(4, ShellStatus::Done, 100, 7),
     ];
     let mut nodes = vec![
-        node(1, None, Role::User, "Start the site and check the build."),
-        node(
+        you(1, None, "Start the site and check the build."),
+        agent(
             2,
             Some(1),
-            Role::Assistant,
             "Starting the site and the test watcher, and checking the build. The build failed on an old import in `Row.tsx`. I fixed it and started the browser tests.",
         ),
     ];

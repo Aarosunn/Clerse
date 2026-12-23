@@ -25,8 +25,7 @@ fn expanded(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId>
 fn the_arrows_expand_a_chat_and_put_it_back_exactly_sending_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     sent(&wb, cx);
     let (cam0, own) = (camera(&wb, cx), rect_of(&wb, cx, 1));
@@ -92,8 +91,7 @@ fn a_branch_titled_main_does_not_expand(cx: &mut TestAppContext) {
         l.model.nodes.push(node(6, Some(5), Role::Assistant));
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let branch = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 5).unwrap();
         (w.branch.clone(), w.is_chat())
@@ -112,14 +110,12 @@ fn selecting_another_chat_puts_the_expanded_one_back_first(cx: &mut TestAppConte
         l.model.nodes.push(node(4, Some(3), Role::Assistant));
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let zoom0 = camera(&wb, cx).zoom;
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     assert_eq!(expanded(&wb, cx), Some(1));
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(3), w, cx));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
     assert_eq!(
         expanded(&wb, cx),
@@ -169,8 +165,7 @@ fn a_corner_hold_on_a_full_screen_chat_starts_nothing(cx: &mut TestAppContext) {
     });
     assert!(wb.read_with(cx, |t, _| t.win_hold.is_none()), "no hold");
     wb.update(cx, |t, _| t.end_hold());
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(expanded(&wb, cx), Some(1), "still full screen");
     assert_eq!(camera(&wb, cx), cam, "the camera stays");
     let now = wb.read_with(cx, |t, _| t.scene.expanded.unwrap().rect);
@@ -180,8 +175,7 @@ fn a_corner_hold_on_a_full_screen_chat_starts_nothing(cx: &mut TestAppContext) {
 
 /// Where the full-screen window is on the screen.
 fn on_screen(cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     cx.debug_bounds("win-1").expect("the chat is drawn")
 }
 

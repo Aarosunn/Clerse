@@ -4,7 +4,7 @@ use crate::harness::{
     Client, Env, assistant_text_line, delta_line, init_line, last_stdin, setting, sid_of,
     text_start_line, tool_use_line,
 };
-use clerse_protocol::{Event, NodeStatus};
+use clerse_protocol::{Event, Node, NodeStatus};
 use serde_json::json;
 
 /// ADR 0010's allowlist, spelled out here so a change to it shows up in review.
@@ -187,43 +187,18 @@ async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
 #[tokio::test]
 async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text() {
     // The CLI's transcript cache is disposable; a btw falls back like a turn does.
-    let gone = format!(
-        "{}/../../dev/fixtures/claude/gone.ndjson",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let env = Env::with_aside(
-        "allow",
-        "aside_A",
-        &format!("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE='{gone}'"),
-    )
-    .await;
-    let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let a = c
-        .call("aside.ask", json!({"node_id": a1, "prompt": "quick"}))
-        .await;
-    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
-    assert_eq!(done["status"], "done", "{done}");
-    assert!(done["content"].get("error").is_none());
-    let (first, second) = (env.argv(1), env.argv(2));
-    assert!(first.contains("--resume"), "{first}");
-    assert!(!second.contains("--resume"), "{second}");
-    assert!(second.contains("--permission-prompts none"), "{second}");
-    assert!(
-        last_stdin(&env).contains("replayed as text by Clerse"),
-        "{}",
-        last_stdin(&env)
-    );
-    let list = c.call("aside.list", json!({"project_id": pid})).await;
-    assert_eq!(list.as_array().unwrap().len(), 1);
+    a_missed_aside_is_rerun_once("gone").await;
 }
 
 #[tokio::test]
 async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_text() {
-    // Review-7 #1 (gone_uuid.ndjson is not a recording, see the turn test). Review-5 #5: the CLI's transcript cache is disposable; a btw falls back like a turn does.
+    // Not a recording, see the turn test.
+    a_missed_aside_is_rerun_once("gone_uuid").await;
+}
+
+async fn a_missed_aside_is_rerun_once(resumed: &str) {
     let gone = format!(
-        "{}/../../dev/fixtures/claude/gone_uuid.ndjson",
+        "{}/../../dev/fixtures/claude/{resumed}.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let env = Env::with_aside(
@@ -397,7 +372,7 @@ async fn aside_cancel_restart_and_the_running_limit() {
         (done["status"].as_str(), done["content"]["end"].as_str()),
         (Some("error"), Some("cancelled"))
     );
-    // Turning a running one into a branch is refused (review-p4 low: it re-asked the question
+    // Turning a running one into a branch is refused (it re-asked the question
     // as a turn, and the btw's own end event then cleared the branch link in clients).
     let early = c
         .try_call("aside.branch", json!({"aside_id": b["id"]}))
@@ -464,31 +439,51 @@ async fn an_aside_takes_the_model_of_the_turn_it_forks_not_an_older_one() {
 
 // ---------- branches from a btw ----------
 
+/// A btw asked on a first reply and turned into a branch.
+struct Branched {
+    project: i64,
+    /// The reply the btw was asked on.
+    asked_on: i64,
+    aside: i64,
+    /// The branch's two nodes: the question and its answer.
+    user: i64,
+    reply: Node,
+}
+
+async fn btw_branch(c: &mut Client, env: &Env, prompt: &str) -> Branched {
+    let (project, root) = c.setup(&env.proj()).await;
+    let asked_on = c.turn(root, "hi").await;
+    let ask = json!({"node_id": asked_on, "prompt": prompt});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    let user = c.call("aside.branch", json!({"aside_id": aside})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let nodes = c.nodes(project).await;
+    let reply = (nodes.into_iter())
+        .find(|n| n.parent_id == Some(user))
+        .unwrap();
+    Branched {
+        project,
+        asked_on,
+        aside,
+        user,
+        reply,
+    }
+}
+
 #[tokio::test]
 async fn a_branch_from_a_btw_with_denials_tells_its_first_turn_once() {
     // Recorded `aside_deny`: the CLI denied the btw's Write and Bash. Its branch resumes that
     // transcript, so the branch's first turn is told once that tools now go through approval.
     let env = Env::with_aside("allow", "aside_deny", "").await;
     let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let a = c
-        .call(
-            "aside.ask",
-            json!({"node_id": a1, "prompt": "write a file"}),
-        )
-        .await;
-    let id = a["id"].as_i64().unwrap();
-    c.aside_done(id).await;
-    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
-        .as_i64()
-        .unwrap();
-    let reply = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.parent_id == Some(user))
-        .unwrap();
+    let Branched {
+        project: pid,
+        asked_on: a1,
+        reply,
+        ..
+    } = btw_branch(&mut c, &env, "write a file").await;
     let (u3, a3) = c.turn_with(reply.id, "go on", json!({})).await;
     let stdin = last_stdin(&env);
     assert!(
@@ -514,31 +509,6 @@ async fn a_branch_from_a_btw_with_denials_tells_its_first_turn_once() {
     );
 }
 
-/// Asks the recorded `aside_deny` btw on a first reply, branches it, and returns
-/// `(project, btw id, the branch's user node, the branch's reply)`.
-async fn denied_btw_branch(c: &mut Client, env: &Env) -> (i64, i64, i64, i64) {
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let a = c
-        .call(
-            "aside.ask",
-            json!({"node_id": a1, "prompt": "write a file"}),
-        )
-        .await;
-    let id = a["id"].as_i64().unwrap();
-    c.aside_done(id).await;
-    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
-        .as_i64()
-        .unwrap();
-    let reply = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.parent_id == Some(user))
-        .unwrap();
-    (pid, id, user, reply.id)
-}
-
 const DENY_NOTE_TEXT: &str = "Earlier tool denials came from side-question mode";
 
 #[tokio::test]
@@ -548,7 +518,12 @@ async fn a_plain_branch_or_retry_off_the_btw_reply_leaves_the_deny_note_to_the_b
     // start windows of their own: they must not take (and so lose) the note.
     let env = Env::with_aside("allow", "aside_deny", "").await;
     let mut c = env.client().await;
-    let (pid, _, _, reply) = denied_btw_branch(&mut c, &env).await;
+    let Branched {
+        project: pid,
+        reply,
+        ..
+    } = btw_branch(&mut c, &env, "write a file").await;
+    let reply = reply.id;
     let draft = c
         .call(
             "branch.create",
@@ -586,7 +561,14 @@ async fn a_new_branch_from_the_btw_after_the_first_was_deleted_owes_the_deny_not
     // R-C5 minor: branch 2 resumes the same btw transcript, denials included.
     let env = Env::with_aside("allow", "aside_deny", "").await;
     let mut c = env.client().await;
-    let (pid, id, user, reply) = denied_btw_branch(&mut c, &env).await;
+    let Branched {
+        project: pid,
+        aside: id,
+        user,
+        reply,
+        ..
+    } = btw_branch(&mut c, &env, "write a file").await;
+    let reply = reply.id;
     c.turn(reply, "go on").await;
     assert!(
         last_stdin(&env).contains(DENY_NOTE_TEXT),
@@ -614,7 +596,7 @@ async fn a_new_branch_from_the_btw_after_the_first_was_deleted_owes_the_deny_not
 
 #[tokio::test]
 async fn a_btw_asked_mid_turn_branches_under_the_reply_its_session_forked() {
-    // review-p2: the btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
+    // The btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
     // branch must still hang under reply 1 (what the resumed session has seen), not reply 2.
     let env = Env::with_aside("deny", "aside_A", "").await;
     let mut c = env.client().await;
@@ -741,22 +723,11 @@ async fn a_btw_branch_whose_session_is_gone_replays_the_question_and_answer_as_t
     )
     .await;
     let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let a = c
-        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
-        .await;
-    let id = a["id"].as_i64().unwrap();
-    c.aside_done(id).await;
-    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
-        .as_i64()
-        .unwrap();
-    let reply = c
-        .nodes(pid)
-        .await
-        .into_iter()
-        .find(|n| n.parent_id == Some(user))
-        .unwrap();
+    let Branched {
+        project: pid,
+        reply,
+        ..
+    } = btw_branch(&mut c, &env, "quick one").await;
     let a3 = c.turn(reply.id, "go on").await;
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
     assert_eq!(n.status, NodeStatus::Done, "{:?}", n.content.error);
@@ -838,7 +809,7 @@ async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_
 
 #[tokio::test]
 async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
-    // review-p2 low: neither a soft-deleted btw nor one asked in a deleted branch may make
+    // Neither a soft-deleted btw nor one asked in a deleted branch may make
     // (hidden) nodes or re-announce itself.
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;

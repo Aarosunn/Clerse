@@ -801,8 +801,8 @@ fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keep
     assert_eq!(sessions(&store), set(&["s0"]));
 
     let transcripts = dir.path().join("transcripts");
-    let late = 1_000 + crate::features::clear::RETENTION_MS + 1;
-    let report = crate::features::clear::sweep_replaced_sessions(&store, &transcripts, late);
+    let late = 1_000 + crate::features::transcripts::RETENTION_MS + 1;
+    let report = crate::features::transcripts::sweep_replaced_sessions(&store, &transcripts, late);
     assert_eq!((report.protected_current, report.deleted), (1, 0));
     assert_eq!(
         store.list_replaced_sessions().unwrap().len(),

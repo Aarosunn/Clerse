@@ -4,39 +4,14 @@
 use super::*;
 use clerse_protocol::ProjectPatch;
 
-const WORK: CollectionId = 2;
-
 /// Five canvases, newest first: a, b (running), c (waiting), d, e. c and e are in Work, the
 /// rest in the Inbox.
-fn five() -> Live {
-    let mut l = live(
-        ["a", "b", "c", "d", "e"]
-            .into_iter()
-            .zip(1..)
-            .map(|(name, i)| {
-                (
-                    project(i, name, 0),
-                    turn(2 * i - 1, None, name, NOW - i * MIN),
-                )
-            })
-            .collect(),
-    );
-    l.collections.push(Collection {
-        id: WORK,
-        name: "Work".into(),
-        position: 1,
-    });
-    l.projects[2].collection_id = WORK;
-    l.projects[4].collection_id = WORK;
+fn busy_five() -> Live {
+    let mut l = five();
     l.activity.insert(2, Some(NOW - MIN));
     l.pending
         .push(req("r1", 3, 5, "Bash", json!({"command": "cargo test"})));
     l
-}
-
-/// The status bar's extras: "Range · 4 marked · 2 cut".
-fn extra(l: &Live, st: &MenuState) -> String {
-    screen_of(l, st).shell.status.extra
 }
 
 /// The rows drawn marked, and the ones drawn cut.
@@ -72,14 +47,6 @@ fn many(a: &Action) -> (&str, &[ProjectPatch], &[ProjectPatch]) {
     }
 }
 
-fn to(project_id: ProjectId, collection_id: CollectionId) -> ProjectPatch {
-    ProjectPatch {
-        project_id,
-        collection_id: Some(collection_id),
-        state: None,
-    }
-}
-
 fn state(project_id: ProjectId, s: ItemState) -> ProjectPatch {
     ProjectPatch {
         project_id,
@@ -92,7 +59,7 @@ fn state(project_id: ProjectId, s: ItemState) -> ProjectPatch {
 /// stays.
 #[test]
 fn space_toggles_the_cursor_rows_mark_and_moves_down_clamped() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     assert!(keys(&mut st, &l, &[" "]).is_empty());
     assert_eq!((looks(&l, &st).0, cursor(&l, &st)), (vec![s("a")], s("b")));
@@ -107,7 +74,7 @@ fn space_toggles_the_cursor_rows_mark_and_moves_down_clamped() {
 /// cursor moves, besides the marks. A second `v`, or Esc, keeps its rows as marks.
 #[test]
 fn v_picks_a_live_range_and_a_second_v_or_esc_keeps_it() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &[" ", "v"]);
     assert_eq!(extra(&l, &st), "Range · 2 marked");
@@ -133,7 +100,7 @@ fn v_picks_a_live_range_and_a_second_v_or_esc_keeps_it() {
 /// cut together, then the filter; then nothing, and it never leaves the Hub.
 #[test]
 fn esc_ends_the_range_then_clears_marks_and_cut_then_closes_the_filter() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["x", "j", " ", "v", "/", "enter"]);
     assert_eq!(extra(&l, &st), "Range · 2 marked · 1 cut");
@@ -152,7 +119,7 @@ fn esc_ends_the_range_then_clears_marks_and_cut_then_closes_the_filter() {
 /// end, and the cut rows fade until a paste.
 #[test]
 fn x_cuts_the_picked_canvases_else_the_cursor_row() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     assert!(keys(&mut st, &l, &["x"]).is_empty());
     assert_eq!(
@@ -178,7 +145,7 @@ fn x_cuts_the_picked_canvases_else_the_cursor_row() {
 /// paste goes; an empty cut and a cut already there say so.
 #[test]
 fn p_pastes_the_cut_into_the_collection_on_screen() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     assert!(keys(&mut st, &l, &["p"]).is_empty());
     assert_eq!(
@@ -222,7 +189,7 @@ fn p_pastes_the_cut_into_the_collection_on_screen() {
 /// rest; marks end and the archived leave the cut. Any key between the two d's cancels.
 #[test]
 fn dd_archives_the_targets_and_keeps_the_running_ones() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["j", "j", "j", "v", "j", "x"]);
     keys(&mut st, &l, &["k", "k", "k", " ", " "]);
@@ -249,7 +216,7 @@ fn dd_archives_the_targets_and_keeps_the_running_ones() {
 /// its own row was archived; Rust keeps the canvas.)
 #[test]
 fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
-    let mut l = five();
+    let mut l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["j", "j", "j", "v", "j"]);
     let a = keys(&mut st, &l, &["d", "d"]);
@@ -270,7 +237,7 @@ fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
 /// Archive takes no marking or moving: space, v, x, p and d d do nothing there.
 #[test]
 fn archive_takes_no_marks_cut_paste_or_archive() {
-    let mut l = five();
+    let mut l = busy_five();
     l.projects[3].state = ItemState::Archived;
     l.projects[4].state = ItemState::Archived;
     let mut st = MenuState::default();
@@ -287,7 +254,7 @@ fn archive_takes_no_marks_cut_paste_or_archive() {
 /// when the filter closes.
 #[test]
 fn marks_outlive_a_filter() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &[" ", " ", "/", "c"]);
     assert_eq!(names(&home_of(&l, &st)), ["c"]);
@@ -300,7 +267,7 @@ fn marks_outlive_a_filter() {
 /// count the status bar shows).
 #[test]
 fn x_cuts_marked_canvases_a_filter_hides() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &[" ", " ", "/", "c", "enter", "x"]);
     assert_eq!(names(&home_of(&l, &st)), ["c"]);
@@ -315,7 +282,7 @@ fn x_cuts_marked_canvases_a_filter_hides() {
 /// marks (builder call; menu.js keeps the range's row numbers over the new list).
 #[test]
 fn a_new_location_keeps_the_range_as_marks() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["v", "j"]);
     click(&mut st, &l, Click::Collection(1));
@@ -328,7 +295,7 @@ fn a_new_location_keeps_the_range_as_marks() {
 /// paste goes.
 #[test]
 fn p_on_a_sidebar_collection_pastes_there() {
-    let l = five();
+    let l = busy_five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["x", "ctrl-h"]);
     assert!(keys(&mut st, &l, &["p"]).is_empty());

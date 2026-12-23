@@ -17,8 +17,7 @@ fn double_clicking_a_viewer_title_renames_it(cx: &mut TestAppContext) {
     };
     let old = title(cx);
     let at = |cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         cx.debug_bounds("win-title")
             .expect("the title is drawn")
             .center()
@@ -67,8 +66,7 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
         state: None,
     };
     // Double click on the chat's title.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let p = cx.debug_bounds("win-title").expect("title").center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()), "field opens");
@@ -100,8 +98,7 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
         })
     };
     let before = state(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
@@ -133,8 +130,7 @@ fn open_field(
 ) {
     let (wb, cx) = open_with_viewer(cx);
     let id = crate::derive::pinned_win(0);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
@@ -196,8 +192,7 @@ fn losing_focus_saves_the_name(cx: &mut TestAppContext) {
         "activating the window keeps the field"
     );
     wb.update_in(cx, |t, w, _| w.focus(&t.focus));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
     assert_eq!(title_of(&wb, cx, id), "Blurred");
 }
@@ -241,8 +236,7 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     let (wb, cx) = open_with_viewer(cx);
     cx.simulate_keystrokes("i");
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode == Mode::Insert));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
@@ -263,8 +257,7 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
             .is_some_and(|f| f.input.read(cx).focus.is_focused(w))
     });
     assert!(field_focused, "the field keeps the focus");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "the field stays open"
@@ -301,8 +294,7 @@ fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, S
         let e = Event::NodeUpdated { node: n };
         incoming(wb, cx, Incoming::msg(ServerMsg::event(e)));
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     names
 }
 
@@ -328,8 +320,7 @@ fn tab_named(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
 
 /// Where the field is open, once it is drawn there.
 fn field_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<FieldAt> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let at = wb.read_with(cx, |t, _| t.renaming.as_ref().map(|f| f.at))?;
     let tag = match at {
         FieldAt::Window => "rename-1",
@@ -345,8 +336,7 @@ fn field_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<FieldA
 #[gpui::test]
 fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!tab_named(&wb, cx));
     let tab = cx.debug_bounds("win-title").expect("the tab's name");
     double_click(cx, tab.center());
@@ -354,8 +344,7 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     // As long as a name gets, it ends before the tab's slope and the window's buttons.
     paste(cx, &"long ".repeat(39));
     cx.simulate_input("long ");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let field = cx.debug_bounds("rename-1").unwrap();
     let buttons = cx.debug_bounds("win-max-frame-1").unwrap();
     assert!(field.right() < buttons.left(), "{field:?} {buttons:?}");
@@ -535,16 +524,14 @@ fn the_crumb_renames_the_chat_in_the_crumb(cx: &mut TestAppContext) {
         l.dirty = true;
         t.frozen_ms = Some(0.);
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(5));
     let at = cx.debug_bounds("crumb-title").unwrap().center();
     double_click(cx, at);
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Crumb));
     // A press in it places the caret; one beside it saves.
     cx.simulate_input("Whole chat");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let inside = cx.debug_bounds("crumb-rename").unwrap().center();
     click(cx, inside);
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Crumb));
@@ -561,7 +548,6 @@ fn a_name_kept_in_the_ui_is_undone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(title_of(&wb, cx, id), "Notes");
     cx.simulate_keystrokes("u");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(title_of(&wb, cx, id), old);
 }

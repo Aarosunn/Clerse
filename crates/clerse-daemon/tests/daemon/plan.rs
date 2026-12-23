@@ -156,7 +156,7 @@ async fn a_turn_that_cannot_start_gives_the_plan_note_back() {
 
 #[tokio::test]
 async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
-    // review-p2: the CLI task list is per chat, so a btw asked at reply 1 changes what the tip's
+    // The CLI task list is per chat, so a btw asked at reply 1 changes what the tip's
     // Plan card shows, and the next turn from the tip hears about it.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
     let mut c = env.client().await;
@@ -188,7 +188,7 @@ async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
 
 #[tokio::test]
 async fn a_btw_ticks_the_plan_of_its_own_branch_not_a_newer_sibling() {
-    // review-p4: reply 2 is the main line's tip; a branch from reply 1 has the newer reply 3. A
+    // Reply 2 is the main line's tip; a branch from reply 1 has the newer reply 3. A
     // btw asked at reply 2 ticks reply 2's plan (each branch its own plan, spec 10), not
     // the chat-wide newest reply.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;

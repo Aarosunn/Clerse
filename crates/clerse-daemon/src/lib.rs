@@ -64,7 +64,7 @@ pub fn find_codex() -> Option<PathBuf> {
 pub fn find_agy() -> Option<PathBuf> {
     drivers::acp::command::found()
 }
-pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
     pub socket: PathBuf,
@@ -611,9 +611,9 @@ impl App {
         tasks.spawn(fut);
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
-        Arc::new(Self {
+    /// An app over `store` with nothing running, no CLI and no folder of its own.
+    fn idle(store: data::store::Store) -> Self {
+        Self {
             store,
             _data_lock: None,
             program: None,
@@ -650,8 +650,16 @@ impl App {
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
-            data_dir: std::env::temp_dir(),
+            data_dir: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
+        Arc::new(Self {
+            data_dir: std::env::temp_dir(),
+            ..Self::idle(store)
         })
     }
 }
@@ -721,47 +729,18 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let (agent_server, agent_listener) = agents.unzip();
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
-        store,
         _data_lock: Some(data_lock),
         program: program::Program::this(),
-        perms: control::permissions::Permissions::default(),
-        events: broadcast::channel(EVENTS_KEPT).0,
-        workspace_changes: Mutex::new(()),
-        account_changes: Mutex::new(()),
-        commands_changes: Mutex::new(()),
-        mode_changes: Mutex::new(()),
-        clear_changes: Mutex::new(()),
-        canvases_stored: Default::default(),
-        undo_order: Default::default(),
-        activity: Mutex::new(Default::default()),
-        turns: Mutex::new(Default::default()),
-        turn_ended: Notify::new(),
-        asides: Mutex::new(Default::default()),
-        describing: Mutex::new(Default::default()),
-        stop: Notify::new(),
-        worked: Notify::new(),
-        stopping: AtomicBool::new(false),
-        live: Default::default(),
-        shells: Default::default(),
-        agents_running: Default::default(),
-        folder_files: Default::default(),
-        folder_answered: Notify::new(),
-        limits_asked: Default::default(),
-        models_asked: Default::default(),
-        contexts_asked: Default::default(),
         agent_server,
-        agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         agy_bin: config.agy_bin,
-        codex: Default::default(),
-        agy: Default::default(),
         transcripts_dir: config.transcripts_dir,
         data_dir,
-        tasks: Mutex::new(JoinSet::new()),
+        ..App::idle(store)
     });
-    features::clear::sweep_now(&app);
-    features::clear::spawn_hourly_sweep(&app);
+    features::transcripts::sweep_now(&app);
+    features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);

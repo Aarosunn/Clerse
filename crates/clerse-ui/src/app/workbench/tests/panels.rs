@@ -6,35 +6,9 @@ use super::*;
 fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde_json::Value)]) {
     for (i, (name, input)) in tools.iter().enumerate() {
         let id = format!("t{i}");
-        incoming(
-            wb,
-            cx,
-            Incoming::msg(ServerMsg::event(Event::ToolUse {
-                node_id: 2,
-                id: id.clone(),
-                name: (*name).into(),
-                kind: crate::fixtures::kind_of(name),
-                input: input.clone(),
-                started_at: None,
-                text_offset: None,
-            })),
-        );
-        incoming(
-            wb,
-            cx,
-            Incoming::msg(ServerMsg::event(Event::ToolResult {
-                files: vec![],
-                node_id: 2,
-                tool_use_id: id,
-                content: "ok".into(),
-                is_error: false,
-                stopped: None,
-                finished_at: None,
-            })),
-        );
+        tool_ran(wb, cx, &id, name, input.clone());
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// The debug selector of the line of the tool group right after reply 2's text.
@@ -173,8 +147,7 @@ fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut T
     cx.run_until_parked();
     assert_eq!(lit(cx), None);
     wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let line = group_line(&wb, cx);
     click_on(cx, line);
     let chat = cx.debug_bounds("win-1").expect("the expanded chat");
@@ -196,8 +169,7 @@ fn cut_off(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
         t.glide = None;
         t.camera.pan.x = rail + 10. - r.x * t.camera.zoom;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| t.camera)
 }
 

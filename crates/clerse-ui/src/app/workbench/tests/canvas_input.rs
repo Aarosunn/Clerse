@@ -193,8 +193,7 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         "a plain wheel leaves the sideways place"
     );
     assert!(offset(cx).y < px(0.), "it scrolls down");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
 }
 
@@ -320,8 +319,7 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
     // A press in the composer is a text press, not a pan.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let field = wb.read_with(cx, |t, cx| t.input.read(cx).bounds);
     assert!(field.size.width > px(0.), "composer was painted");
     drag(cx, field.center(), shift);
@@ -331,8 +329,7 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
 /// Shift is only a pan key on the canvas itself: a shift+click on the bar or the rail is
 /// still a click.
 fn shift_click(cx: &mut VisualTestContext, sel: &'static str) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let at = cx
         .debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel}"))
@@ -357,13 +354,11 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.simulate_keystrokes("ctrl-n");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let at = wb.read_with(cx, |t, cx| t.path_input.read(cx).bounds);
     assert!(at.size.width > px(0.), "the path field was painted");
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(
         wb.read_with(cx, |t, cx| t.path_input.read(cx).bounds.size.width),
         px(0.)
@@ -392,8 +387,7 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     // A frame at `d` on the clock (and it stays at `d`): the window draws again.
     let frame_at = |cx: &mut VisualTestContext, d: Duration| {
         wb.update(cx, |t, _| t.frozen_ms = Some(d.as_secs_f64() * 1e3));
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     };
     let seen = |cx: &mut VisualTestContext, at| cx.update(|w, cx| wb.read(cx).stream_point(at, w));
     hold_clock(cx);
@@ -446,8 +440,7 @@ fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let none = Modifiers::default();
     wb.update(cx, |t, _| t.frozen_ms = Some(0.));
     let a = point(px(100.), px(800.));
@@ -458,8 +451,7 @@ fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     wb.update(cx, |t, _| {
         t.frozen_ms = Some(Duration::from_millis(30).as_secs_f64() * 1e3)
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let lit = wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len());
     assert!(lit > 0, "dots are lit");
     // ...and the frame hands them to the painter: its layer stands in the tree. (A clock in the
@@ -740,8 +732,7 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     );
     // Stepping frames converges to the goal.
     for _ in 0..40 {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         if !wb.read_with(cx, |t, _| t.key_pan.active()) {
             break;
         }
@@ -754,8 +745,7 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("shift-j");
     for _ in 0..40 {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         if !wb.read_with(cx, |t, _| t.key_pan.active()) {
             break;
         }
@@ -1105,8 +1095,7 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
         cx.next_frame();
     }
     assert_eq!(views(cx), lit, "nothing changes while it holds");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(thumb(cx), after, "no second frame had to put it right");
     let lit = views(cx);
     let hold = Duration::from_millis(SCROLL_FADE_MS);
@@ -1137,8 +1126,7 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     }
     let (wb, cx) = open(scene, cx);
     // The pill is placed from the list as last laid out: one more frame.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let offset = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset().y)
     };
@@ -1464,8 +1452,7 @@ fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
 
     cx.simulate_mouse_up(up, MouseButton::Left, none);
     zoom_rests(cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let rested = boxes_in(&scroll, cx);
     for (x, y) in landed {
         assert!(

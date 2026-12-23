@@ -116,7 +116,7 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
     if head.is_none() {
         content.branch_head = true;
         content.branch_of = crate::features::chat::next_message(app, whose.tip)?;
-        content.title = crate::features::chat::auto_branch_title(&text);
+        content.title = crate::features::describe::auto_branch_title(&text);
         content.title_by = Some(clerse_protocol::Author::Agent);
     }
     let tip = app.store.get_node(whose.tip).map_err(internal)?;
