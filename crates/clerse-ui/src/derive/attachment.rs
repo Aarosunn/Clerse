@@ -1,5 +1,3 @@
-//! What a tool use opens as a window: an edit as diff rows, a command's output, a read's lines.
-
 use super::*;
 
 pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {

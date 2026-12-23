@@ -83,6 +83,8 @@ pub(super) fn new_turn(
         agents: TurnAgents::new(project, reply.id),
         calls: None,
         spawned: None,
+        changes: None,
+        found: None,
         app: app.clone(),
         project_id: project,
         chat_root,

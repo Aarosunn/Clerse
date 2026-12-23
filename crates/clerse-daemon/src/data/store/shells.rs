@@ -1,5 +1,3 @@
-//! ADR 0026.
-
 use super::{DbResult, Store, chat_of, enum_str};
 use clerse_protocol::{NodeId, Shell, ShellId, ShellStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};

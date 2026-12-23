@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
-/// Calls to the file system in one look (ADR 0032).
-const MAX_STEPS: u32 = 500_000;
-/// As many as the kernel follows.
+const MAX_FILE_CALLS: u32 = 500_000;
 const MAX_LINKS: usize = 40;
 const MAX_NAME: usize = 255;
 
@@ -27,7 +25,7 @@ pub(super) struct Steps {
 
 impl Steps {
     pub fn new(stop: Arc<AtomicBool>) -> Self {
-        let left = Cell::new(MAX_STEPS);
+        let left = Cell::new(MAX_FILE_CALLS);
         Self { left, stop }
     }
 
@@ -47,7 +45,7 @@ impl Steps {
 
     #[cfg(test)]
     pub fn taken(&self) -> u32 {
-        MAX_STEPS - self.left.get()
+        MAX_FILE_CALLS - self.left.get()
     }
 }
 

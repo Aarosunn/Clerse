@@ -1192,7 +1192,6 @@ async fn a_stop_ends_the_turn_and_keeps_the_thread() {
     assert_eq!(chat.codex.connection.ended(), None, "others live there");
 }
 
-/// Codex refuses a Stop until it says that the turn runs (ADR 0029).
 #[tokio::test]
 async fn a_stop_waits_until_the_turn_runs() {
     let mut chat = chat(Limits::default()).await;

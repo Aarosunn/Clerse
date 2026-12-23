@@ -1,6 +1,3 @@
-//! The mark at the end of a thread: still between turns, the working animation while a turn runs,
-//! and the way back once it ends.
-
 use clerse_theme::mark::{self, MarkPose, WorkEnd};
 
 #[derive(Clone, Copy, Debug, PartialEq)]

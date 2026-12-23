@@ -11,7 +11,7 @@ use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{folder, reports, views};
+use crate::features::{changed, folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
@@ -36,21 +36,18 @@ pub(crate) fn per_turn_cost(
     reported.or_else(|| Some(total? - base?).filter(|c| *c >= 0.0))
 }
 
-/// Takes a Stop that was asked for and not seen yet, without waiting.
 pub(crate) fn stop_pending(cancel: &Notify) -> bool {
     let stop = std::pin::pin!(cancel.notified());
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     stop.poll(&mut cx).is_ready()
 }
 
-/// The CLI has the message before reply `n`.
 pub(in crate::execution) fn has_begun(n: &Node) -> bool {
     let c = &n.content;
     n.claude_session_id.is_some()
         && !(c.text.is_empty() && c.thinking.is_empty() && c.tools.is_empty())
 }
 
-/// The cost of a turn the CLI started by itself goes to the last reply of its session.
 pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
     let Some(cost) = cost.filter(|c| *c > 0.0) else {
         return;
@@ -63,76 +60,55 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    /// That reply was stopped: the text for that session alone, and what it has cost so far.
     pub(in crate::execution) stopped: Option<(String, Option<f64>)>,
 }
 
 pub(in crate::execution) struct Turn {
     pub(in crate::execution) cost_base: Option<f64>,
-    /// Given back if the CLI never starts the turn ([`Turn::return_plan_note`]).
     pub(in crate::execution) plan_note: Option<(AttachmentId, PlanNote)>,
-    /// `mode` is the one in its purpose.
     pub(in crate::execution) setup: Setup,
     pub(in crate::execution) mode: PermissionMode,
     pub(in crate::execution) reuse: Option<Reuse>,
     pub(in crate::execution) own_cost: f64,
-    /// Until the process is parked or killed: `pool::Pool::take_wait` waits for it.
     pub(in crate::execution) settling: Option<pool::Settling>,
-    /// The node's resume point, once its turn is completed.
     pub(in crate::execution) resume_at: Option<String>,
     pub(in crate::execution) app: Arc<App>,
     pub(in crate::execution) project_id: ProjectId,
     pub(in crate::execution) chat_root: NodeId,
     pub(in crate::execution) node: Node,
-    /// Dropped at the turn's end, not the process's: a client that reacts to `Result` must not be
-    /// `busy`.
     pub(in crate::execution) slot: Option<TurnSlot>,
     pub(in crate::execution) cancel: Arc<Notify>,
     pub(in crate::execution) asks: Asks,
-    /// Set when the turn is over: how long its process still waits for the context answer.
     pub(in crate::execution) ctx_deadline: Option<Instant>,
-    /// What a new session is sent if the one it goes on from is gone.
     pub(in crate::execution) retry: Option<Retry>,
     pub(in crate::execution) resume_miss: bool,
-    /// Requests that came before their `tool_use`, by its id: (requested_at, answer).
     pub(in crate::execution) early: HashMap<String, (i64, Option<PermUpdate>)>,
-    /// Those still at work in its session too, with their own chats.
     pub(in crate::execution) agents: TurnAgents,
     pub(in crate::execution) running: Running,
     pub(in crate::execution) calls: Option<Arc<Calls>>,
     pub(in crate::execution) spawned: Option<Spawned>,
+    pub(in crate::execution) changes: Option<changed::Watch>,
+    pub(in crate::execution) found: Option<changed::Found>,
 }
 
 enum Then {
-    /// Reads on.
     Read,
-    /// The turn is over; the process still says something about it.
     Settle,
-    /// The turn is over, and nothing more is expected.
     Leave,
-    /// The turn is over, and the CLI has started one of its own that must end.
     Woken,
-    /// The turn is over, and the CLI has started one of its own that gets its own reply.
     Own(Woke),
 }
 
 #[derive(PartialEq)]
 enum Left {
-    /// The turn is over, and its session can take another.
     Free,
-    /// The turn is over, and its session must not go on.
     Spent,
-    /// The reply cannot be saved, and why.
     Unsaved(String),
-    /// The CLI could not be asked to stop, or did not in time.
     Stopped,
-    /// The session ended in the turn.
     Gone,
 }
 
 impl Turn {
-    /// An agent waits here for the user's answer about the folder's settings (ADR 0032). False: the
-    /// turn is over instead.
     async fn folder_answered(&mut self) -> bool {
         let (app, cancel) = (self.app.clone(), self.cancel.clone());
         let mut had_answer = false;
@@ -175,7 +151,18 @@ impl Turn {
         }
     }
 
-    pub(in crate::execution) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+    pub(in crate::execution) async fn run(mut self, origin: Origin, prompt: Prompt) {
+        self.run_turn(origin, prompt).await;
+        self.tell_changes().await;
+    }
+
+    async fn tell_changes(mut self) {
+        let (app, node, found) = (self.app.clone(), self.node.id, self.found.take());
+        drop(self);
+        changed::tell(&app, node, found).await;
+    }
+
+    async fn run_turn(&mut self, origin: Origin, mut prompt: Prompt) {
         let waits = self.spawned.as_ref().is_some_and(Spawned::asks_folder);
         if waits && !self.folder_answered().await {
             return;
@@ -209,8 +196,8 @@ impl Turn {
                 });
             }
         }
+        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
         self.run_once(idle, &origin, &prompt).await;
-        // The session is gone from the CLI's cache: once more, with the history as text.
         if self.resume_miss
             && let Some(retry) = self.retry.take()
         {
@@ -250,8 +237,6 @@ impl Turn {
         }
     }
 
-    /// The linked Views go with `prompt` again. All the Views that it has then, and those left out.
-    /// `None`: it is not known which are linked.
     fn link_again(&self, prompt: &mut Prompt) -> Option<(Vec<ViewId>, Vec<LeftOutView>)> {
         let Some(message) = self.node.parent_id else {
             return Some(Default::default());
@@ -287,7 +272,9 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
+        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
         self.attend(session, "is the CLI's own").await;
+        self.tell_changes().await;
     }
 
     fn take_over(&mut self, mut live: Live) -> AnySession {
@@ -355,10 +342,8 @@ impl Turn {
             session.pid()
         );
         let mut finished = false;
-        // It failed while it was being stopped.
         let mut failed = false;
         let mut woken = None;
-        // When the CLI, told of a Stop, must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let mut heard = Instant::now();
         let left = loop {
@@ -387,7 +372,6 @@ impl Turn {
                     eprintln!("clerse-daemon: node {}: no reaction to Stop; killed", self.node.id);
                     break Left::Stopped;
                 }
-                // Before the CLI, so a user's answer is on the node before the tool's result.
                 decided = self.asks.decided() => {
                     heard = Instant::now();
                     if let Some(u) = decided.update {
@@ -468,7 +452,6 @@ impl Turn {
             "turn ended"
         };
         self.settle_permissions(why);
-        // Before `fail` settles the agents. After a Stop nobody wants what they had to report.
         if !stopped && matches!(left, Left::Gone | Left::Unsaved(_)) {
             reports::owe(&self.app, &session, &self.agents);
         }
@@ -483,7 +466,6 @@ impl Turn {
         } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;
-            // Another save may have written the reply as one that still runs.
             self.fail(EndReason::NotSaved, why);
         } else if left == Left::Gone {
             let gone = self.ended(&mut session).await;
@@ -496,7 +478,6 @@ impl Turn {
                 || ((self.agents.any_works() || woken.is_some() || session.agents_open())
                     && !self.resume_miss))
         {
-            // A `/clear` may have landed since the slot was free.
             let epoch = (self.window_head()).and_then(|w| self.app.store.window_epoch(w).ok());
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
@@ -507,8 +488,6 @@ impl Turn {
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
-            // The branch was deleted after its turn was over and before its session was idle, or that
-            // cannot be read: without its session the next turn resumes from the store.
             if self.app.store.is_hidden(self.node.id).unwrap_or(true) {
                 self.app.live.end_resting(|tip| tip == self.node.id);
             }
@@ -535,7 +514,6 @@ impl Turn {
         self.settling = None;
     }
 
-    /// `None`: an agent of ours waits for what its own agents have to report.
     fn held_back(&mut self, end: TurnEnd, session: &AnySession) -> Option<TurnEnd> {
         let Some(agent) = &mut self.spawned else {
             return Some(end);
@@ -552,7 +530,6 @@ impl Turn {
         held.left_alone(session, stopped, self.cost_base)
     }
 
-    /// "Deny and stop": not while an agent works, for only the user's own Stop may end those.
     fn stops_at_deadline(&self, session: &AnySession) -> bool {
         let agents = self.spawned.is_some()
             || self.agents.any_runs()
@@ -561,13 +538,11 @@ impl Turn {
         !agents && self.slot.is_some() && self.app.cancel_turn_of(self.node.id)
     }
 
-    /// A `node.restore` can part the reply from the window the turn began in.
     fn window_head(&self) -> Option<NodeId> {
         let known = self.slot.as_ref().and_then(TurnSlot::window);
         known.or_else(|| self.app.store.window_head(self.node.id).ok().flatten())
     }
 
-    /// A yes that the CLI did not hear is still told as such.
     async fn ended(&mut self, session: &mut AnySession) -> Gone {
         loop {
             match session.next().await {

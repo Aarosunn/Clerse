@@ -97,7 +97,6 @@ impl Model {
             self.enter_mode(Mode::Normal);
             return vec![Call::AsideAsk { node_id, prompt }];
         }
-        // ADR 0024.
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
@@ -180,8 +179,6 @@ impl Model {
         }
     }
 
-    /// One undo step of `new`'s canvas, wherever the user is by now. Undo and redo choose which
-    /// attempt stands; nothing runs again (ADR 0024).
     pub(super) fn replaced_turn(&mut self, new: &Node, old: NodeId, edited: bool) {
         let label = if edited {
             "edit a message"
@@ -193,7 +190,6 @@ impl Model {
         (self.undo).push_doing(Surface::Canvas(new.project_id), entry, &[]);
     }
 
-    /// On what the text box of its window shows (ADR 0024).
     fn ask_again(&mut self, node_id: NodeId, prompt: Option<String>) -> Vec<Call> {
         let mut options = self.turn_options.clone();
         if options.account_id.is_none() {

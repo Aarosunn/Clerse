@@ -1,6 +1,3 @@
-//! Thread changes that play out before they show: `/clear` and the folding of tool lines. The
-//! window keeps drawing the old thread meanwhile, then swaps in the newest one it was handed.
-
 use super::*;
 use clerse_theme::motion::{self, ClearSchedule};
 use std::collections::HashMap;

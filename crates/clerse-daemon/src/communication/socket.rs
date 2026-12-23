@@ -1,5 +1,3 @@
-//! Unix-socket server: NDJSON requests in, responses + subscribed events out.
-
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
@@ -27,8 +25,6 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-/// Returns the lock file: the caller keeps it for the daemon's lifetime. Nothing answers on the
-/// path until [`listen`].
 pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         crate::create_private_dir(dir, 0o700)?;
@@ -181,7 +177,6 @@ async fn refuse_long(
     .await;
 }
 
-/// False: the client is gone, or missed events meanwhile.
 async fn write(wr: &mut OwnedWriteHalf, rx: Option<&Events>, out: &str) -> bool {
     tokio::select! {
         biased;
@@ -205,8 +200,6 @@ pub(super) enum Line {
     Eof,
 }
 
-/// One `\n`-terminated line, never buffering more than `max` bytes. `buf` keeps a partial line
-/// between calls, so a `select!` that drops this future loses nothing.
 pub(super) async fn read_line(
     rd: &mut BufReader<OwnedReadHalf>,
     buf: &mut Vec<u8>,
@@ -239,10 +232,8 @@ type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
 #[derive(Default)]
 struct Sub {
     project: Option<ProjectId>,
-    /// Of `App::canvases_stored`, what it has read or stored itself.
     canvases_seen: HashMap<ProjectId, u64>,
     stop: bool,
-    /// What a `turn.cancel` that waits behind them may be for.
     started: Vec<Started>,
 }
 
@@ -255,7 +246,6 @@ type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 enum Job {
     Call(Request),
-    /// `turn.cancel` in its place, after what it could do at once (PROTOCOL.md, Transport).
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
@@ -283,8 +273,6 @@ fn is_harmless(job: &Job) -> bool {
     }
 }
 
-/// A `permission.respond` means the same before and after `call`, and `call` starts no turn. Only what is
-/// known to be so: an approval that overtakes a refusal runs what was refused.
 fn changes_no_answer(call: &Call) -> bool {
     match call {
         Call::ProjectList {}
@@ -478,7 +466,7 @@ impl Calls {
         let mut sub = self.sub.take().expect("nothing is being done");
         let is_stop = |job: &Job| matches!(job, Job::StopStarted { .. });
         if !is_stop(&job) && !self.line.iter().any(|w| is_stop(&w.job)) {
-            sub.started.clear(); // one that comes from here on ends these at once
+            sub.started.clear();
         }
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
@@ -501,7 +489,6 @@ impl Calls {
         }));
     }
 
-    /// Cancel safe.
     async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {
         async fn result<T>(doing: &mut Doing<T>) -> Result<T, oneshot::error::RecvError> {
             match doing {
@@ -570,7 +557,6 @@ async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next
     }
 }
 
-/// Waits until `rx`, which nobody reads while a write is stuck, has missed events; how many.
 async fn missed(rx: Option<&Events>) -> u64 {
     let Some(rx) = rx else {
         return std::future::pending().await;
@@ -586,8 +572,6 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-/// The line that answers a request which was not answered at once. Made when it is written: events
-/// that came after what the request did are written before it, so it says what is so by then.
 type Late = Box<dyn FnOnce() -> String + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
@@ -597,7 +581,6 @@ where
     spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
 }
 
-/// `now` makes the answer from what `fut` gave, when it is written.
 fn spawn_late<T: Send + 'static>(
     app: &Arc<App>,
     id: u64,
@@ -616,8 +599,6 @@ fn spawn_late<T: Send + 'static>(
     });
 }
 
-/// Only a request that has to wait ([`App::undo_order`], a turn to stop) is answered later: else the
-/// connection's next request finds it done. `now`: from the nodes as they are when it is written.
 fn answer_or_spawn(
     app: &Arc<App>,
     id: u64,
@@ -698,7 +679,6 @@ fn no_request(line: &str, e: &serde_json::Error) -> Response {
     }
 }
 
-/// `None`: the answer comes later, through `late`.
 fn answer(
     app: &Arc<App>,
     request: Request,
@@ -797,7 +777,6 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
 
 const MAX_TILES: usize = 256;
 const MAX_CARDS: usize = 4096;
-/// Ids of Views windows: the client packs one with its chat's id into a window id, 16 bits wide.
 const WINDOW_IDS: std::ops::RangeInclusive<i64> = 1..=0xFFFF;
 const MAX_VIEWS_NAME: usize = 80;
 
@@ -981,7 +960,6 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
-    // First: a turn that tells a shell is there by then, or never comes.
     shells::untell(app, node_id, None)?;
     let Some(id) = node_id else {
         let replies = app.replies();
@@ -999,7 +977,6 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     Pool::stop_agents(app, id).and(if stopped { Ok(()) } else { found })
 }
 
-/// Not whatever runs there by now: that can be a later turn, of another client.
 fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
     if started.is_empty() {
         return Ok(());
@@ -1332,7 +1309,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // What reads these takes no other type for the default (`Store::global`).
             let typed = match (scope.as_str(), key.as_str()) {
                 ("global", permissions::TIMEOUT_KEY) => Some(("a number", value.is_number())),
                 ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {

@@ -17,15 +17,12 @@ use crate::tokens::{BRICK, CREAM, color};
 
 pub type Pt = [f32; 2];
 
-/// One frame of the mark: outlines that replace BODY and PANE (same units), the body's opacity
-/// (0..1), and more eye panes when the working eye has split.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkPose {
     pub body: Vec<Pt>,
     pub pane: Vec<Pt>,
     pub body_alpha: f32,
     pub panes: Vec<Vec<Pt>>,
-    /// 0..1.
     pub glow: f32,
 }
 
@@ -40,7 +37,6 @@ impl MarkPose {
         }
     }
 
-    /// `deg` clockwise, about its centre.
     pub fn turned(deg: f32, k: f32) -> Self {
         let at = |outline: &[Pt]| {
             outline
@@ -62,26 +58,21 @@ impl MarkPose {
 // from +x (y is down); lengths are mark units (SVG units / 218).
 
 const SVG: f32 = 218.;
-/// The middle of the C's opening; bud and growth angles count from here.
-const A0: f32 = 8.;
-/// Just inside the stem's outer edge: what sticks out past it is a bud and grows.
-const RO: f32 = 166. / SVG;
-/// The stem's centreline radius: a growing end closes down onto it.
-const RM: f32 = 140. / SVG;
-/// Bud centres (from A0; the last is the end bud) and how wide each one's growth reaches.
-const BUDS: [f32; 5] = [107., 149.5, 183., 218., 304.5];
-const HALF: [f32; 5] = [18., 18., 17., 18., 25.];
-/// Degrees over which a growing end swells from a round tip to the full shape.
-const CAP: f32 = 26.;
+const OPENING_DEG: f32 = 8.;
+const STEM_OUTER: f32 = 166. / SVG;
+const STEM_MIDDLE: f32 = 140. / SVG;
+const BUD_CENTRES_DEG: [f32; 5] = [107., 149.5, 183., 218., 304.5];
+const BUD_HALF_WIDTHS_DEG: [f32; 5] = [18., 18., 17., 18., 25.];
+const TIP_SWELL_DEG: f32 = 26.;
 const HEAD: (f32, f32) = (44., 350.);
 const TAIL: (f32, f32) = (10., 336.);
 const APPEAR: f32 = 1.4;
 const HOLD: f32 = 0.75;
 const VANISH: f32 = 1.15;
-/// Seconds.
 pub const LAUNCH_SECS: f32 = APPEAR + HOLD + VANISH + APPEAR + 0.9;
-/// Bud wave: share of a bud's height, period, and the share of a cycle between neighbours.
-const WAVE: (f32, f32, f32) = (0.04, 2.6, 0.17);
+const WAVE_HEIGHT_SHARE: f32 = 0.04;
+const WAVE_SECS: f32 = 2.6;
+const WAVE_CYCLES_BETWEEN_BUDS: f32 = 0.17;
 const DIP: f32 = 9. / SVG;
 const TURN: f32 = 2.6;
 const BUD_BOOST: f32 = 3.;
@@ -94,9 +85,8 @@ const EYE_C: Pt = [(320.1 - 256.) / SVG, (251.2 - 256.) / SVG];
 const SETTLED: f32 = LAUNCH_SECS - 0.5;
 const EYE_PER: f32 = 1.5;
 const EYE_MOVE: f32 = 1.25;
-/// A quarter turn winds up left this far first, over this share of the step.
-const WIND: f32 = 22.;
-const WIND_END: f32 = 0.30;
+const WIND_UP_DEG: f32 = 22.;
+const WIND_UP_SHARE: f32 = 0.30;
 
 fn clamp01(x: f32) -> f32 {
     x.clamp(0., 1.)
@@ -115,18 +105,16 @@ fn spring(p: f32, damp: f32, freq: f32) -> f32 {
     }
 }
 fn round_tip(x: f32) -> f32 {
-    if x >= CAP {
+    if x >= TIP_SWELL_DEG {
         1.
     } else {
-        (1. - (1. - x / CAP).powi(2)).max(0.).sqrt()
+        (1. - (1. - x / TIP_SWELL_DEG).powi(2)).max(0.).sqrt()
     }
 }
 fn head_at(t: f32) -> f32 {
     HEAD.0 + (HEAD.1 - HEAD.0) * glide(t / 1.15)
 }
 
-/// A body point as (angle from A0, radius) about the stem centre, and which buds' growth it
-/// follows: between two buds it blends, so that the outline never steps.
 struct Polar {
     u: f32,
     r: f32,
@@ -137,7 +125,6 @@ struct Polar {
 
 struct Geometry {
     polar: Vec<Polar>,
-    /// When each bud pops.
     bud_at: [f32; 5],
 }
 
@@ -146,25 +133,28 @@ fn geometry() -> &'static Geometry {
     G.get_or_init(|| {
         let span: Vec<(f32, f32)> = (0..5)
             .map(|i| {
-                let c = BUDS[i];
+                let c = BUD_CENTRES_DEG[i];
                 let left = if i > 0 {
-                    (c - BUDS[i - 1]) / 2. - 3.
+                    (c - BUD_CENTRES_DEG[i - 1]) / 2. - 3.
                 } else {
                     1e3
                 };
                 let right = if i < 4 {
-                    (BUDS[i + 1] - c) / 2. - 3.
+                    (BUD_CENTRES_DEG[i + 1] - c) / 2. - 3.
                 } else {
                     1e3
                 };
-                (c - HALF[i].min(left), c + HALF[i].min(right))
+                (
+                    c - BUD_HALF_WIDTHS_DEG[i].min(left),
+                    c + BUD_HALF_WIDTHS_DEG[i].min(right),
+                )
             })
             .collect();
         let polar = BODY
             .iter()
             .map(|p| {
                 let (dx, dy) = (p[0] - RING[0], p[1] - RING[1]);
-                let u = (dy.atan2(dx).to_degrees() - A0).rem_euclid(360.);
+                let u = (dy.atan2(dx).to_degrees() - OPENING_DEG).rem_euclid(360.);
                 let (mut lo, mut hi, mut mix) = (0, 0, 0.);
                 for i in 0..5 {
                     if u >= span[i].0 {
@@ -184,7 +174,7 @@ fn geometry() -> &'static Geometry {
                 }
             })
             .collect();
-        let bud_at = BUDS.map(|u| {
+        let bud_at = BUD_CENTRES_DEG.map(|u| {
             let mut t = 0.;
             while head_at(t) < u + 6. && t < APPEAR {
                 t += 0.005;
@@ -195,7 +185,6 @@ fn geometry() -> &'static Geometry {
     })
 }
 
-/// Growing head and closing tail (degrees from A0), turn, scale, each bud's growth, opacity.
 struct Frame {
     head: f32,
     tail: f32,
@@ -229,7 +218,7 @@ fn frame(t: f32) -> Frame {
             tail,
             rot: 170. * e,
             scale: 1. - 0.15 * e,
-            grow: BUDS.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
+            grow: BUD_CENTRES_DEG.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
             alpha: 1. - smooth(clamp01((e - 0.8) / 0.2)),
         };
     }
@@ -245,14 +234,13 @@ fn lively(t: f32) -> f32 {
     }
 }
 
-/// `x`: 0..1 through a step. Returns (degrees, size).
 fn quarter(x: f32) -> (f32, f32) {
-    if x < WIND_END {
-        let g = glide(x / WIND_END);
-        (-WIND * g, 1. - 0.06 * g)
+    if x < WIND_UP_SHARE {
+        let g = glide(x / WIND_UP_SHARE);
+        (-WIND_UP_DEG * g, 1. - 0.06 * g)
     } else if x < 0.86 {
-        let g = glide((x - WIND_END) / (0.86 - WIND_END));
-        (-WIND + (94. + WIND) * g, 0.94 + 0.08 * g)
+        let g = glide((x - WIND_UP_SHARE) / (0.86 - WIND_UP_SHARE));
+        (-WIND_UP_DEG + (94. + WIND_UP_DEG) * g, 0.94 + 0.08 * g)
     } else if x < 1. {
         let g = glide((x - 0.86) / 0.14);
         (94. - 4. * g, 1.02 - 0.02 * g)
@@ -261,7 +249,6 @@ fn quarter(x: f32) -> (f32, f32) {
     }
 }
 
-/// Returns (degrees, size).
 fn eye_spin(t: f32) -> (f32, f32) {
     if t <= 0. {
         return (0., 1.);
@@ -283,18 +270,19 @@ fn body_points(k: &Frame, grow: &[f32; 5], then: impl Fn(Pt) -> Pt) -> Vec<Pt> {
         .iter()
         .map(|pt| {
             let (mut u, mut r) = (pt.u, pt.r);
-            if r > RO {
-                r = RO + (r - RO) * (grow[pt.lo] * (1. - pt.mix) + grow[pt.hi] * pt.mix);
+            if r > STEM_OUTER {
+                r = STEM_OUTER
+                    + (r - STEM_OUTER) * (grow[pt.lo] * (1. - pt.mix) + grow[pt.hi] * pt.mix);
             }
             let (ahead, behind) = (k.head - u, u - k.tail);
             if ahead <= 0. {
-                (u, r) = (k.head, RM);
+                (u, r) = (k.head, STEM_MIDDLE);
             } else if behind <= 0. {
-                (u, r) = (k.tail, RM);
+                (u, r) = (k.tail, STEM_MIDDLE);
             } else {
-                r = RM + (r - RM) * round_tip(ahead) * round_tip(behind);
+                r = STEM_MIDDLE + (r - STEM_MIDDLE) * round_tip(ahead) * round_tip(behind);
             }
-            let a = (A0 + u + k.rot).to_radians();
+            let a = (OPENING_DEG + u + k.rot).to_radians();
             then([
                 RING[0] + r * k.scale * a.cos(),
                 RING[1] + r * k.scale * a.sin(),
@@ -310,8 +298,8 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
     let boost = 1. + BUD_BOOST * e;
     let grow: [f32; 5] = std::array::from_fn(|b| {
         let v = k.grow[b];
-        let phase = 2. * PI * (t / WAVE.1 - b as f32 * WAVE.2);
-        v * (1. + WAVE.0 * boost * phase.sin() * v.min(1.).powi(2))
+        let phase = 2. * PI * (t / WAVE_SECS - b as f32 * WAVE_CYCLES_BETWEEN_BUDS);
+        v * (1. + WAVE_HEIGHT_SHARE * boost * phase.sin() * v.min(1.).powi(2))
     });
     let c = if hover {
         (PI * t / HOVER_HALF).cos()
@@ -339,37 +327,25 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
     }
 }
 
-/// Past [`LAUNCH_SECS`] it keeps hovering and the eye keeps turning.
 pub fn launch_pose(seconds: f32) -> MarkPose {
     launch_frame(seconds, true)
 }
 
-/// The empty chat's mark `seconds` after it showed. It starts at a rest.
 pub fn idle_pose(seconds: f32) -> MarkPose {
     launch_frame(SETTLED + 2. * EYE_PER + seconds.max(0.), true)
 }
-
-// The working mark: it holds still, leans back, its body spins out of view and the eye turns in
-// quarter steps, splitting into panes and closing again. When the turn ends the eye settles and the
-// body grows back as in the launch.
 
 const W_STILL: f32 = 0.6;
 const W_BACK: f32 = 0.7;
 const W_OUT: f32 = 0.36;
 const W_WAIT: f32 = 0.25;
 const W_GROW: f32 = 0.9;
-/// The lean back: SVG units down, degrees against the spin; the grown eye's size.
 const BACK_DIP: f32 = 14.;
 const BACK_TURN: f32 = -10.;
 const EYE_BIG: f32 = 1.8;
-/// One round of quarter turns; the share of each turn spent moving.
 const TURN_SECS: [f32; 9] = [1.5, 1.5, 1., 2., 1.5, 1.5, 1., 2., 2.];
 const TURN_MOVE: f32 = 0.74;
-/// After which turn of the round each split opens and closes: side by side; the right pane top and
-/// bottom; the left pane top and bottom.
 const SPLIT_PLAN: [(usize, usize); 3] = [(1, 8), (2, 6), (3, 5)];
-/// The eye's square (x, y, side, SVG units), a pane's corner radius, the gap between panes, and how
-/// much two panes plus a gap overfill the square.
 const EYE_BOX: [f32; 3] = [283.6, 214.7, 73.];
 const PANE_R: f32 = 15.;
 const SPLIT_GAP: f32 = 15.;
@@ -379,18 +355,15 @@ const EYE_HOME: f32 = 0.5;
 const BODY_AFTER: f32 = 0.3;
 const GLOW_HOLD: f32 = 1.2;
 const GLOW_FADE: f32 = 0.5;
-/// A share of the mark's size.
 const GLOW_BLUR: f32 = 0.03;
 const GLOW_ALPHA: f32 = 0.4;
 const BODY_GROW: f32 = 1.6;
-/// Seconds from a turn's end until the mark is at rest again.
 pub const BACK_SECS: f32 = BODY_AFTER + BODY_GROW + 0.6;
 
 fn quint(p: f32) -> f32 {
     1. - (1. - clamp01(p)).powi(5)
 }
 
-/// `x`: 0..1 through a turn; 1, or anything that is not a number, is at rest.
 fn swell(x: f32) -> f32 {
     if x.is_nan() || x >= 1. || x < 0.12 {
         0.
@@ -399,17 +372,13 @@ fn swell(x: f32) -> f32 {
     }
 }
 
-/// Where the grown eye is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Turn {
     deg: f32,
     size: f32,
-    /// How far through the current turn's move (1 while it rests).
     step: f32,
     turn: usize,
-    /// 0 through most of the turn, then 0 -> 1 as it lands and rests (a split or a combine).
     change: f32,
-    /// Degrees.
     moved: f32,
 }
 
@@ -511,7 +480,6 @@ fn split_panes(splits: [f32; 3], bulge: f32, turn: f32) -> Vec<Vec<Pt>> {
     out
 }
 
-/// The way back starts from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkEnd {
     deg: f32,
@@ -539,7 +507,6 @@ fn work_eye(t: f32) -> (Turn, f32, f32) {
     (w, w.size * (1. + (EYE_BIG - 1.) * grown), grown)
 }
 
-/// Where the eye is `t` seconds into a turn.
 pub fn work_end(t: f32) -> WorkEnd {
     let (w, size, _) = work_eye(t.max(0.));
     WorkEnd {
@@ -549,7 +516,6 @@ pub fn work_end(t: f32) -> WorkEnd {
     }
 }
 
-/// Clockwise degrees, about the eye's centre.
 fn about_eye(outline: Vec<Pt>, deg: f32, k: f32) -> Vec<Pt> {
     outline
         .into_iter()
@@ -576,7 +542,6 @@ fn eye_pose(
     }
 }
 
-/// `t` seconds into a turn. It loops for as long as the turn runs.
 pub fn work_pose(t: f32) -> MarkPose {
     let t = t.max(0.);
     let (w, size, grown) = work_eye(t);
@@ -604,7 +569,7 @@ pub fn work_pose(t: f32) -> MarkPose {
         tail,
         rot: BACK_TURN + (170. - BACK_TURN) * e,
         scale: 1. - 0.15 * e,
-        grow: BUDS.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
+        grow: BUD_CENTRES_DEG.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
         alpha: 1. - smooth(clamp01((e - 0.8) / 0.2)),
     };
     let dy = BACK_DIP * (1. - smooth(clamp01(c / 0.35))) / SVG;
@@ -612,7 +577,6 @@ pub fn work_pose(t: f32) -> MarkPose {
     eye_pose(body, k.alpha, panes, w.deg, size * turning, grown)
 }
 
-/// `tb` seconds after a turn ended at `end`.
 pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
     let tb = tb.max(0.);
     let e = glide(tb / EYE_HOME);
@@ -641,7 +605,6 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
     )
 }
 
-/// Defaults: brick body, cream pane, at rest.
 #[derive(IntoElement, Clone)]
 pub struct Mark {
     size: Rems,
@@ -693,7 +656,6 @@ thread_local! {
     static RESTING: RefCell<Kept<Piece>> = const { RefCell::new(Kept::new()) };
 }
 
-/// All of the mark if it has one colour: paths in two draw orders cost the renderer a pass each.
 #[derive(Clone, Copy, PartialEq)]
 enum Piece {
     Body,
@@ -711,10 +673,8 @@ impl Piece {
     }
 }
 
-/// Half the size [`RESTING`] is cut at. Its outlines are straight lines, so any size is as sharp.
 const CUT_AT: f32 = 64.;
 
-/// `k`: px per unit, about `c`.
 fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     RESTING.with_borrow_mut(|kept| {
         let cut = || Some((piece, filled(piece.outlines(), CUT_AT, Point::default())?));
@@ -723,7 +683,6 @@ fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     })
 }
 
-/// `outline`, which goes round once, bulges out everywhere (or is as good as straight).
 fn bulges(outline: &[Pt]) -> bool {
     let n = outline.len();
     let turns = (0..n).map(|i| {
@@ -734,8 +693,6 @@ fn bulges(outline: &[Pt]) -> bool {
     least > -1e-6 || most < 1e-6
 }
 
-/// The body, `k` px per unit about `c`. `cut` has the triangles of the last frame's, which mostly fill this
-/// one's too.
 fn body(
     outline: &[Pt],
     k: f32,
@@ -754,8 +711,6 @@ fn body(
     }
 }
 
-/// A pane, `k` px per unit about `c`. The triangles of one that bulges all start at one corner: no need
-/// to look for them.
 fn pane(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     if !bulges(outline) {
         return filled(&[outline], k, c);
@@ -784,8 +739,6 @@ fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> 
 }
 
 impl Mark {
-    /// `pose` gives its outlines `t` seconds from now, and whether it moves on after that. The view
-    /// it is in is not rendered for its frames.
     pub fn moving(self, pose: impl Fn(f64) -> (Option<MarkPose>, bool) + 'static) -> Live {
         let size = self.size;
         let start = Instant::now();
@@ -801,7 +754,6 @@ impl Mark {
         .flex_none()
     }
 
-    /// `cut`: of the body in the last frame, if this one follows on it.
     fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
@@ -829,7 +781,6 @@ impl Mark {
             Some(p) => {
                 let mut colour = self.body;
                 colour.a *= p.body_alpha;
-                // Gone for most of a turn: only the eye works.
                 if colour.a > 0.
                     && let Some(path) = body(&p.body, k, c, cut)
                 {

@@ -4,8 +4,6 @@ use serde_json::json;
 use super::*;
 use crate::state::tests::{heads_branch, model, node};
 
-/// Chat 1 to 6, one account for each of its three turns, with the accounts of the fixtures (1:
-/// Claude, 2: Claude 2, 4: Codex).
 fn chat(accounts: [i64; 3]) -> Model {
     let mut m = model();
     m.on_response(

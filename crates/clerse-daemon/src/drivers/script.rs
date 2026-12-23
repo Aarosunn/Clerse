@@ -1,5 +1,3 @@
-//! A session that says what a test tells it to, for the turn runner and the pool.
-
 use super::event::{AskId, BackgroundLine};
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
