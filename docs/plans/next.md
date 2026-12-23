@@ -113,3 +113,10 @@ gap is not a bug. When it starts:
 - Focus a View window from the keyboard (`a` and `o` open lists only).
 - The `?` sheet lists only some keys; radials, drags and the rail have none.
 - Review the key remap and the help sheet as a whole.
+
+## Selecting text in chats with the mouse (deferred by the owner, 2026-12-22)
+Not in v0.2.0: the owner decides after using it for a while. v0.1.0 did not have it either; the design page has it from the browser.
+Today text is copied with a message's copy button. The small version, if wanted (about 900 lines with tests, four steps):
+- Drag inside one message; double click takes a word, triple click a paragraph.
+- Ctrl+C copies plain text; with nothing selected it stops the reply as before. A click or Esc clears.
+- Selecting over several messages is a second step.
