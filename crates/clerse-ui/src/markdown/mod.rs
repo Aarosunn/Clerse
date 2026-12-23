@@ -178,22 +178,37 @@ pub fn text_len<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
 }
 
+struct OpenList {
+    ordered: bool,
+    start: u64,
+    items: Vec<ListItem>,
+}
+
+struct OpenCode {
+    lang: Option<String>,
+    text: String,
+}
+
+#[derive(Default)]
+struct OpenTable {
+    in_head: bool,
+    header: Row,
+    rows: Vec<Row>,
+    row: Row,
+}
+
 #[derive(Default)]
 struct Builder {
     cols: Vec<Vec<Block>>,
-    /// (ordered, start, finished items). Parallel to the items being built in `cols`.
-    lists: Vec<(bool, u64, Vec<ListItem>)>,
+    lists: Vec<OpenList>,
     tasks: Vec<Option<bool>>,
     inl: Vec<Inline>,
     bold: u32,
     italic: u32,
     strike: u32,
     link: Vec<String>,
-    /// (language, text so far)
-    code: Option<(Option<String>, String)>,
-    /// (header, rows, row being read)
-    table: Option<(Row, Vec<Row>, Row)>,
-    in_head: bool,
+    code: Option<OpenCode>,
+    table: Option<OpenTable>,
 }
 
 impl Builder {
@@ -232,11 +247,11 @@ impl Builder {
     }
 
     fn event(&mut self, ev: Event) {
-        if let Some((_, buf)) = &mut self.code {
+        if let Some(code) = &mut self.code {
             match ev {
-                Event::Text(t) => buf.push_str(&t),
+                Event::Text(t) => code.text.push_str(&t),
                 Event::End(TagEnd::CodeBlock) => {
-                    if let Some((lang, text)) = self.code.take() {
+                    if let Some(OpenCode { lang, text }) = self.code.take() {
                         self.push_block(Block::CodeBlock { lang, text });
                     }
                 }
@@ -276,8 +291,11 @@ impl Builder {
             }
             Tag::List(start) => {
                 self.flush();
-                self.lists
-                    .push((start.is_some(), start.unwrap_or(1), vec![]));
+                self.lists.push(OpenList {
+                    ordered: start.is_some(),
+                    start: start.unwrap_or(1),
+                    items: vec![],
+                });
             }
             Tag::Item => {
                 self.flush();
@@ -294,14 +312,23 @@ impl Builder {
                         .map(str::to_string),
                     CodeBlockKind::Indented => None,
                 };
-                self.code = Some((lang, String::new()));
+                self.code = Some(OpenCode {
+                    lang,
+                    text: String::new(),
+                });
             }
             Tag::Table(_) => {
                 self.flush();
-                self.table = Some((vec![], vec![], vec![]));
+                self.table = Some(OpenTable::default());
             }
-            Tag::TableHead => self.in_head = true,
+            Tag::TableHead => self.in_head(true),
             _ => {}
+        }
+    }
+
+    fn in_head(&mut self, on: bool) {
+        if let Some(t) = &mut self.table {
+            t.in_head = on;
         }
     }
 
@@ -332,11 +359,16 @@ impl Builder {
                 let blocks = self.cols.pop().unwrap_or_default();
                 let task = self.tasks.pop().flatten();
                 if let Some(l) = self.lists.last_mut() {
-                    l.2.push(ListItem { task, blocks });
+                    l.items.push(ListItem { task, blocks });
                 }
             }
             TagEnd::List(_) => {
-                if let Some((ordered, start, items)) = self.lists.pop() {
+                if let Some(OpenList {
+                    ordered,
+                    start,
+                    items,
+                }) = self.lists.pop()
+                {
                     self.push_block(Block::List {
                         ordered,
                         start,
@@ -346,22 +378,19 @@ impl Builder {
             }
             TagEnd::TableCell => {
                 let cell = std::mem::take(&mut self.inl);
-                if let Some((head, _, row)) = &mut self.table {
-                    if self.in_head {
-                        head.push(cell);
-                    } else {
-                        row.push(cell);
-                    }
+                if let Some(t) = &mut self.table {
+                    let row = if t.in_head { &mut t.header } else { &mut t.row };
+                    row.push(cell);
                 }
             }
-            TagEnd::TableHead => self.in_head = false,
+            TagEnd::TableHead => self.in_head(false),
             TagEnd::TableRow => {
-                if let Some((_, rows, row)) = &mut self.table {
-                    rows.push(std::mem::take(row));
+                if let Some(t) = &mut self.table {
+                    t.rows.push(std::mem::take(&mut t.row));
                 }
             }
             TagEnd::Table => {
-                if let Some((header, rows, _)) = self.table.take() {
+                if let Some(OpenTable { header, rows, .. }) = self.table.take() {
                     self.push_block(Block::Table { header, rows });
                 }
             }
@@ -377,10 +406,7 @@ impl Builder {
 
     fn close(mut self) -> Vec<Block> {
         self.flush();
-        while self.cols.len() > 1 {
-            let inner = self.cols.pop().unwrap_or_default();
-            self.push_block(Block::Quote(inner));
-        }
+        debug_assert!(self.cols.len() <= 1, "each block that starts also ends");
         self.cols.pop().unwrap_or_default()
     }
 }
