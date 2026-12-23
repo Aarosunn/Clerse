@@ -670,6 +670,8 @@ pub(crate) struct Left {
     picks: crate::app::ui_state::Picks,
     /// Typed in the "New chat" of a workspace without a chat.
     new_chat: crate::chat::queue::Message,
+    /// The message being edited there.
+    edit: Option<attempts::MsgEdit>,
 }
 
 #[derive(Clone, Copy)]
@@ -708,6 +710,7 @@ impl Render for Workbench {
         .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
+        self.shown_edit_back(window, cx);
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);

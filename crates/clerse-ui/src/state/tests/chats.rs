@@ -1124,7 +1124,7 @@ fn a_lost_socket_makes_every_window_read_its_mode_again() {
     assert!(m.mode_request(2).is_some());
     m.on_disconnected("gone");
     assert_eq!(m.mode_request(2), None, "not while disconnected");
-    m.on_connected();
+    connect_again(&mut m);
     assert!(m.mode_request(2).is_some(), "read again on the new socket");
 }
 
@@ -1172,7 +1172,7 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
     // A lost socket: the stored list shows until the new socket's read answers.
     m.on_disconnected("gone");
     assert_eq!(m.commands_request(3, 1), None, "not while disconnected");
-    m.on_connected();
+    connect_again(&mut m);
     assert_eq!(m.slash_commands(2, 1), &[cmd("verify")]);
     assert_eq!(m.commands_request(3, 1), Some(ask(1)));
     assert_eq!(

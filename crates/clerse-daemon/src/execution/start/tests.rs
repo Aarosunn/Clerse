@@ -36,6 +36,7 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: None,
     };
     let send = |ends: Option<&Node>| {
         let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -59,6 +60,7 @@ fn send_from(node_id: NodeId) -> Request {
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: None,
     }
 }
 
@@ -180,6 +182,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             shell: None,
             options: TurnOptions::default(),
             attachments: vec![],
+            send_id: None,
         };
         let (plan, peak) = crate::memory::counted::peak(|| {
             let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -205,7 +208,7 @@ async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
     let (_dir, app, [_, first_reply, message, _]) = chat();
     app.store.refuse_replies();
     let mut events = app.events.subscribe();
-    assert!(resend_turn(&app, message, Some("again".into())).is_err());
+    assert!(resend_turn(&app, message, Some("again".into()), 1).is_err());
     assert_eq!(app.store.standing(message).unwrap(), message);
     assert_eq!(
         count(&app, first_reply),
@@ -240,6 +243,7 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
             shell: None,
             options: TurnOptions::default(),
             attachments: vec![],
+            send_id: None,
         };
         assert!(begin_turn(&app, asked).is_err());
     }
@@ -266,6 +270,7 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: None,
     };
     let (mut place, wrong) = find(&app, &asked).unwrap();
     assert!(place.head.is_none());

@@ -77,6 +77,7 @@ pub fn start_turn(
     prompt: String,
     options: TurnOptions,
     attachments: Vec<AttachmentInput>,
+    send_id: u64,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
@@ -91,6 +92,7 @@ pub fn start_turn(
         shell: None,
         options,
         attachments: attachments.into_iter().zip(sizes).collect(),
+        send_id: Some(send_id),
     };
     begin_turn(app, asked)
 }
@@ -116,6 +118,7 @@ pub(crate) fn start_branch_turn(
         shell: None,
         options,
         attachments: vec![],
+        send_id: None,
     };
     begin_turn(app, asked)
 }
@@ -136,6 +139,7 @@ pub(crate) fn start_shell_turn(
         shell: Some(shell),
         options,
         attachments: vec![],
+        send_id: None,
     };
     begin_turn(app, asked)
 }
@@ -146,6 +150,7 @@ pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
+    send_id: u64,
 ) -> Result<TurnStarted, RpcError> {
     if let Some(p) = &prompt {
         check_prompt(p)?;
@@ -159,6 +164,7 @@ pub fn resend_turn(
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: Some(send_id),
     };
     begin_turn(app, asked)
 }
@@ -233,6 +239,8 @@ struct Request {
     options: TurnOptions,
     /// New ones, with their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
+    /// The client's request, for `NodeContent::send_id`.
+    send_id: Option<u64>,
 }
 
 /// Every turn starts here. No node exists before all that can be refused has been: an error after
