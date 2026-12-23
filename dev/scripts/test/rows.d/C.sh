@@ -1187,7 +1187,14 @@ row_V18() { # Image card: checker backdrop, caption w x h, Replace
   reads "img-replace-$(c_card "$v1")" Replace 2>/dev/null || { fail "the button reads: $ui_read"; return 1; }
   txt=$(screen_text "$(printf '%.0fx%.0f+%.0f+%.0f' $((${x%.*} - ${bx%.*} - 10)) "$h" "$bx" "$y")")
   grep -qE "dot\.png.*1.1" <<<"$txt" || { fail "the image's caption reads: $txt"; return 1; }
-  row_msg="Image card shows its caption ($txt) and Replace (OCR)"
+  # The picture is one pixel: what stands round it is the checker, half in each colour (tokens.rs: IMAGE_CHECK_A, _B).
+  local colour
+  read -r bx y w _ < <(ui_box "win-$(c_card "$v1")")
+  w=$((${w%.*} - 60))
+  for colour in 1f1b1a 1c1817; do
+    a_colour_has "${w}x300+$((${bx%.*} + 30))+$((${y%.*} + 50))" "$colour" $((w * 300 * 45 / 100)) 1 || { fail "no checker behind the picture: $A_COUNT px of $colour in ${w}x300"; return 1; }
+  done
+  row_msg="Image card shows the checker, its caption ($txt) and Replace (OCR)"
 }
 
 row_V19() { # Empty image card shows "Drop an image" + Choose

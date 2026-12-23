@@ -606,7 +606,7 @@ row_S20() { # space marks, v a range, x cuts, Esc clears
   keys x -s 300; sleep 0.8
   wait_text 3 "cut" "$H_FOOT" || { fail "x cut nothing: footer $(screen_text "$H_FOOT")"; return 1; }
   keys -k Escape -s 300; sleep 0.8
-  wait_text 3 "3 of 3" "$H_FOOT" || true
+  wait_text 3 "Recent" "$H_FOOT" || { fail "the status line cannot be read: $(screen_text "$H_FOOT")"; return 1; }
   screen_has "marked" "$H_FOOT" && { fail "Esc left marks: $(screen_text "$H_FOOT")"; return 1; }
   row_msg="space showed 'marked', x showed 'cut', Esc cleared both from the status line (OCR)"
 }
