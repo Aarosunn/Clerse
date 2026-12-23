@@ -610,7 +610,7 @@ impl Workbench {
         let lit = matches!(mode, BtwMode::History { .. });
         let head = self.head_el(lit, Some(&this));
         let body = match mode {
-            BtwMode::Ask => self.ask_el(p, focused, &this),
+            BtwMode::Ask => self.ask_el(p, focused, &this, cx),
             BtwMode::History { open } => {
                 let (rows, empty) = self.history_of(p.win);
                 let ids: Vec<AsideId> = rows.iter().map(|r| r.id).collect();
@@ -696,12 +696,26 @@ impl Workbench {
     }
 
     /// The ask mode's body: the box, or the question and its answer with "Pin to View".
-    fn ask_el(&self, p: &Panel, focused: bool, this: &gpui::WeakEntity<Workbench>) -> AnyElement {
+    fn ask_el(
+        &self,
+        p: &Panel,
+        focused: bool,
+        this: &gpui::WeakEntity<Workbench>,
+        cx: &App,
+    ) -> AnyElement {
         let mut body = div().flex().flex_col().gap(u(10.));
         match (&p.asked, self.panel_aside()) {
             (None, _) => {
+                let focus = p.input.read(cx).focus.clone();
                 body = body.child(
                     div()
+                        .debug_selector(|| "btw-box".into())
+                        .cursor_text()
+                        // Beside its text too (the text itself takes its own clicks).
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+                            w.focus(&focus);
+                            cx.stop_propagation();
+                        })
                         // Page `.cside-in`: three 21 px lines in 11 px of padding.
                         .min_h(u(3. * 21. + 22.))
                         .max_h(u(180.))
