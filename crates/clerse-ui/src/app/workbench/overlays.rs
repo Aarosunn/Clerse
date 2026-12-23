@@ -51,6 +51,7 @@ impl Workbench {
             self.now_ms(),
             glide_ms,
         );
+        self.sections_move = shown.moving;
         if shown.moving {
             window.request_animation_frame();
         }

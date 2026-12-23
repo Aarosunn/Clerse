@@ -195,9 +195,10 @@ pub(super) fn card(
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
     }
     if is_question(req) {
-        // The model answers one question at a time; only the front request has a cursor.
+        // One question at a time, each card at its own; only the one with the keys has a cursor.
         let qs = questions(req);
-        let q = &qs[if front { model.question_index() } else { 0 }.min(qs.len() - 1)];
+        let (cursor, answers, ticks) = model.half_given(&req.request_id);
+        let q = &qs[answers.len().min(qs.len() - 1)];
         let decline = opt("n", "decline", false);
         if q.options.is_empty() && !q.typed || !req.allow.takes(clerse_protocol::Decision::Allow) {
             // Nothing to pick: the whole of it, with the reason, only to be declined.
@@ -205,6 +206,7 @@ pub(super) fn card(
             return PermissionCard {
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
+                active: front,
                 whole: true,
                 seconds_left,
                 options: vec![decline],
@@ -221,21 +223,20 @@ pub(super) fn card(
                 opt(
                     &(i + 1).to_string(),
                     &option_text(option),
-                    front && i == model.option_cursor,
+                    front && i == cursor,
                 )
             })
             .collect();
         let other = q.options.len();
-        let ticks = front.then_some(&model.ticked);
-        let words = ticks.and_then(|p| p.words.as_deref());
+        let words = ticks.words.as_deref();
         options.extend(q.typed.then(|| {
-            let at_cursor = front && other == model.option_cursor;
+            let at_cursor = front && other == cursor;
             let label = words.map_or("Other\u{2026}".into(), plain_text);
             opt(&(other + 1).to_string(), &label, at_cursor)
         }));
         if q.several {
             // "leave it empty" is no answer among others.
-            let ticked = |i: usize| ticks.is_some_and(|p| p.options.contains(&i));
+            let ticked = |i: usize| ticks.options.contains(&i);
             for (i, o) in options.iter_mut().enumerate() {
                 o.picked = match i {
                     i if i == other => Some(words.is_some()),
@@ -243,8 +244,8 @@ pub(super) fn card(
                     i => Some(ticked(i)),
                 };
             }
-            let at_cursor = front && options.len() == model.option_cursor;
-            let done = match ticks.is_some_and(|p| p.none) {
+            let at_cursor = front && options.len() == cursor;
+            let done = match ticks.none {
                 true => "done: nothing is picked yet",
                 false => "done",
             };
@@ -254,6 +255,7 @@ pub(super) fn card(
         return PermissionCard {
             title: plain_text(&q.question),
             command: plain_line(&q.header),
+            active: front,
             whole: false,
             seconds_left,
             options,
@@ -298,20 +300,20 @@ pub(super) fn card(
     let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
         ToolKind::Command => vec![
-            opt("y", "allow once", true),
+            opt("y", "allow once", front),
             opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
             opt("r", &deny_why, false),
         ],
         ToolKind::Edit => vec![
-            opt("y", "allow once", true),
+            opt("y", "allow once", front),
             opt("a", &always, false),
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
         _ => vec![
-            opt("y", "allow once", true),
+            opt("y", "allow once", front),
             opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
@@ -325,6 +327,7 @@ pub(super) fn card(
     PermissionCard {
         title,
         command,
+        active: front,
         whole,
         seconds_left,
         files: ask_files(req),

@@ -176,3 +176,32 @@ fn a_button_drops_no_new_name(cx: &mut TestAppContext) {
         assert!(kept, "{button}: {calls:?}, {open:?}");
     }
 }
+
+/// Esc closes what is open beside a waiting card, and the card stays as it is.
+#[gpui::test]
+fn esc_closes_what_is_open_and_answers_no_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let ask = Event::ControlRequest(half_answered());
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+    land_rows(&wb, cx);
+    let wait = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(wait);
+    cx.simulate_keystrokes("1");
+    wb.update_in(cx, |t, w, cx| {
+        t.open_btw_on(1, w, cx);
+        w.focus(&t.focus.clone());
+    });
+    draw(cx);
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
+    cx.executor().advance_clock(wait);
+    for _ in 0..3 {
+        cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(wait);
+        draw(cx);
+    }
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+    assert_eq!(responses(&sent(&wb, cx)), []);
+    let at = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index());
+    assert_eq!(at, 1, "half answered as before");
+}

@@ -275,6 +275,9 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.note_cards();
+        // The selection may have gone to another chat: its card has just become the one with keys.
+        l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
         l.docks = d.docks;
