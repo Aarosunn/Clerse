@@ -343,6 +343,135 @@ fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppCont
     assert_eq!(sent(&wb, cx), vec![], "a cleared message is never sent");
 }
 
+fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+}
+
+/// Two messages wait, the second with a file, and "half" stands in the box. Then the x.
+fn cleared(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    file: &clerse_protocol::AttachmentInput,
+) {
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("two");
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.attach(file.clone()));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half");
+    draw(cx);
+    click_on(cx, "queue-clear");
+    assert!(held(wb, cx).is_empty());
+}
+
+fn a_file() -> clerse_protocol::AttachmentInput {
+    clerse_protocol::AttachmentInput {
+        kind: clerse_protocol::AttachmentKind::File,
+        name: "a.txt".into(),
+        media_type: None,
+        data: "one".into(),
+    }
+}
+
+/// F52: the x of the queue is one click beside "edit". Undo brings all of it back, by ctrl-z in the
+/// box and by `u` on the canvas: in order, in front of what was queued since, with its files, and it
+/// goes out on what was picked.
+#[gpui::test]
+fn undo_brings_a_cleared_queue_back(cx: &mut TestAppContext) {
+    for on_canvas in [false, true] {
+        let (wb, cx) = busy_live(cx);
+        let picked = clerse_protocol::TurnOptions {
+            account_id: Some(2),
+            model: Some("opus".into()),
+            effort: None,
+        };
+        wb.update(cx, |t, _| t.controls.pick_again(1, picked.clone()));
+        cleared(&wb, cx, &a_file());
+        let said = "2 queued messages removed, ctrl-z brings them back";
+        assert_eq!(status(&wb, cx), said);
+        if on_canvas {
+            cx.simulate_keystrokes("ctrl-a backspace");
+            cx.simulate_input("three");
+            cx.simulate_keystrokes("enter escape u");
+            assert_eq!(held(&wb, cx), ["one", "two", "three"]);
+        } else {
+            cx.simulate_keystrokes("ctrl-z");
+            assert_eq!(held(&wb, cx), ["one", "two"]);
+            assert_eq!(box_text(&wb, cx), "half");
+        }
+        sent(&wb, cx);
+        turn_ends(&wb, cx, done());
+        let calls = sent(&wb, cx);
+        let turn = calls.iter().find_map(|c| match c {
+            Call::TurnSend {
+                prompt,
+                options,
+                attachments,
+                ..
+            } => Some((prompt.as_str(), options, &attachments[..])),
+            _ => None,
+        });
+        let all = match on_canvas {
+            true => "one\n\ntwo\n\nthree",
+            false => "one\n\ntwo",
+        };
+        assert_eq!(turn, Some((all, &picked, &[a_file()][..])));
+    }
+}
+
+/// The line names the key that does it where the keys are.
+#[gpui::test]
+fn a_queue_cleared_from_the_canvas_names_u(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter escape");
+    click_on(cx, "queue-clear");
+    let said = "1 queued message removed, u brings it back";
+    assert_eq!(status(&wb, cx), said);
+    cx.simulate_keystrokes("u");
+    assert_eq!(held(&wb, cx), ["one"]);
+}
+
+/// The reply ended, or was stopped, before the undo: nothing goes out by itself, the messages are in
+/// the text box.
+#[gpui::test]
+fn a_cleared_queue_whose_reply_is_over_comes_back_to_the_box(cx: &mut TestAppContext) {
+    for stopped in [false, true] {
+        let (wb, cx) = busy_live(cx);
+        cleared(&wb, cx, &a_file());
+        match stopped {
+            true => cx.simulate_keystrokes("ctrl-c"),
+            false => turn_ends(&wb, cx, done()),
+        }
+        sent(&wb, cx);
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(box_text(&wb, cx), "one\n\ntwo\n\nhalf");
+        assert!(status(&wb, cx).contains("in the text box"));
+        let files = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.attachments.len());
+        assert_eq!(files, 1);
+        assert!(held(&wb, cx).is_empty());
+        assert_eq!(sent(&wb, cx), vec![]);
+    }
+}
+
+/// Redo takes out what undo brought back, and nothing that was queued since. In the box ctrl-z is the
+/// text's own as soon as that changed.
+#[gpui::test]
+fn redo_clears_the_same_messages_again(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cleared(&wb, cx, &a_file());
+    cx.simulate_input("!");
+    cx.simulate_keystrokes("ctrl-z");
+    assert!(held(&wb, cx).is_empty());
+    cx.simulate_keystrokes("escape u");
+    assert_eq!(held(&wb, cx), ["one", "two"]);
+    cx.simulate_keystrokes("enter ctrl-a backspace");
+    cx.simulate_input("three");
+    cx.simulate_keystrokes("enter escape ctrl-r");
+    assert_eq!(held(&wb, cx), ["three"]);
+}
+
 /// M69: ctrl-c in the composer stops the running turn only when nothing is selected there; with a
 /// selection it copies.
 #[gpui::test]

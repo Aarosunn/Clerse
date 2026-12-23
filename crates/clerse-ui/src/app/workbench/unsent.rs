@@ -213,6 +213,23 @@ impl Workbench {
         for (project, message, options) in m.first_unsent() {
             new_chat(Some(project), message, options, &mut all);
         }
+        // What was picked, beside a text or alone.
+        let open = self.controls.unsent().map(|pick| (self.workspace, pick));
+        let away = (self.left.iter()).flat_map(|(&project, left)| {
+            left.picks.unsent().map(move |pick| (Some(project), pick))
+        });
+        for (project, (win, options, newest)) in open.chain(away) {
+            let what = What::Pick { options, newest };
+            if win != EMPTY_WIN {
+                at(win as NodeId, what, &mut all);
+            } else if let Some(p) = m.projects.iter().find(|p| Some(p.id) == project) {
+                all.push(Unsent {
+                    project: Some(p.into()),
+                    node: None,
+                    what,
+                });
+            }
+        }
         // The queues.
         for (win, held) in self.queue.all() {
             let known = m.made(held.node).or_else(|| was.get(&held.node).copied());
@@ -415,6 +432,16 @@ impl Workbench {
             }
             return;
         }
+        if let What::Pick { options, newest } = what {
+            let line = node.map(|n| m.own_line(n.id).map_or(n.id, |l| l.head));
+            let old = line.is_some_and(|line| m.spoken_since(line, newest));
+            if old || node.is_some_and(|n| !m.has(n)) {
+                return;
+            }
+            let win = line.map_or(EMPTY_WIN, |line| line as WinId);
+            self.controls.pick_again(win, options);
+            return self.pick_for_next(win, newest);
+        }
         let Some(node) = node else {
             let (
                 What::Draft {
@@ -475,7 +502,7 @@ impl Workbench {
                 l.send_all(calls);
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
-            What::Note { .. } | What::Step { .. } | What::Again { .. } => {} // above
+            What::Note { .. } | What::Step { .. } | What::Again { .. } | What::Pick { .. } => {} // above
             What::Sent {
                 call,
                 request,

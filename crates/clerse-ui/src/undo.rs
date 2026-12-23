@@ -22,6 +22,7 @@ use clerse_protocol::{
     WindowPlacement,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use crate::derive::TitleKey;
 
@@ -115,6 +116,29 @@ pub enum Local {
         step: crate::state::side_windows::Step,
         back: bool,
     },
+    /// The queue of a line taken away by its x, or (`back`) put back.
+    Queue { cleared: Cleared, back: bool },
+}
+
+/// What was in the queue of line `win`. Two are the same if they come from the same click.
+#[derive(Debug, Clone)]
+pub struct Cleared {
+    pub win: u64,
+    pub held: Arc<crate::chat::queue::Held>,
+}
+
+impl PartialEq for Cleared {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.held, &other.held)
+    }
+}
+
+impl Eq for Cleared {}
+
+impl std::hash::Hash for Cleared {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.held).hash(state);
+    }
 }
 
 impl Local {
@@ -139,6 +163,10 @@ impl Local {
             },
             Local::Side { step, back } => Local::Side {
                 step: step.clone(),
+                back: !back,
+            },
+            Local::Queue { cleared, back } => Local::Queue {
+                cleared: cleared.clone(),
                 back: !back,
             },
         }

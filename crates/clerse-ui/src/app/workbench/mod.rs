@@ -289,6 +289,8 @@ pub struct Workbench {
     _tasks: Vec<Task<()>>,
     /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
     pub(crate) note_saves: crate::viewer::NoteSaves,
+    /// What stood in the text box when its queue was cleared with the keys in it.
+    pub(crate) cleared_over: Option<String>,
     pub(crate) note_timer: Option<Task<()>>,
     /// The thumbnails of the composer's picture chips (`chat::thumbs`).
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
@@ -634,6 +636,7 @@ impl Workbench {
             splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
+            cleared_over: None,
             note_timer: None,
             thumbs: vec![],
             pictures,
@@ -923,6 +926,11 @@ impl Render for Workbench {
                 cx.listener(|t, _: &OpenContextPanel, w, cx| t.open_menu(Menu::Context, w, cx)),
             )
             .on_action(cx.listener(|t, _: &PasteAttach, w, cx| t.paste_attach(w, cx)))
+            .capture_action(cx.listener(|t, _: &crate::chat::note_editor::Undo, w, cx| {
+                if t.undo_queue_clear(w, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
                 t.attach_paths(p.paths(), false, w, cx)
             }))
