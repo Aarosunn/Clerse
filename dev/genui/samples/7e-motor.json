@@ -1,0 +1,312 @@
+{
+"prompt": "how do I wire an LED to 5V with a switch and drive a motor with an nmos from a gpio",
+"model": "claude-opus-5-6",
+"output_tokens": 460,
+"cost_usd": 0.0457316,
+"deltas": [
+[
+1548,
+"Put the switch and"
+],
+[
+2026,
+" a "
+],
+[
+2026,
+"330 Ω resistor"
+],
+[
+2026,
+" in series with the LED, and"
+],
+[
+2026,
+" use"
+],
+[
+2026,
+" the NMOS as a low"
+],
+[
+2026,
+"-side switch with the motor"
+],
+[
+2026,
+" between the sup"
+],
+[
+2026,
+"ply and the drain.\n\n```"
+],
+[
+2026,
+"ui\nroot = Col"
+],
+[
+2026,
+"([led, motor])\nled"
+],
+[
+2061,
+" = Circuit(\"LED"
+],
+[
+2110,
+" with switch\", [Down(["
+],
+[
+2566,
+"V"
+],
+[
+2566,
+"(\""
+],
+[
+2566,
+"Vcc\", \"5 V"
+],
+[
+2566,
+"\")]), SW(\"S1"
+],
+[
+2566,
+"\", \""
+],
+[
+2566,
+"on"
+],
+[
+2566,
+"/off\"), R(\"R1"
+],
+[
+2566,
+"\", \"330 Ω\""
+],
+[
+2566,
+"), Down([LED(\"D"
+],
+[
+2584,
+"1\", \"red\")])])"
+],
+[
+2633,
+"\nmotor = Circuit(\""
+],
+[
+2681,
+"Motor from"
+],
+[
+2924,
+" a GPIO\", ["
+],
+[
+2924,
+"Down([V(\"Vm\","
+],
+[
+2924,
+" \"motor supply\")]),"
+],
+[
+2924,
+" Down([In(\"GPI"
+],
+[
+2924,
+"O\", R(\"Rg\","
+],
+[
+2972,
+" \"100 Ω\")),"
+],
+[
+3019,
+" Tap(\"G\"), R"
+],
+[
+3068,
+"(\"Rpd\", \"10"
+],
+[
+3456,
+" kΩ\")"
+],
+[
+3456,
+"]), Down(["
+],
+[
+3456,
+"Par([Motor,"
+],
+[
+3456,
+" D2]), NM"
+],
+[
+3456,
+"OS(\"Q1"
+],
+[
+3456,
+"\", \"G\")])])"
+],
+[
+3456,
+"\nMotor = M"
+],
+[
+3456,
+"(\"M1\", \"D"
+],
+[
+3492,
+"C motor\")\nD"
+],
+[
+3539,
+"2 = DUp"
+],
+[
+3587,
+"(\"D2\", \"fl"
+],
+[
+3641,
+"yback\")\n```\n\nThe"
+],
+[
+3974,
+" LED gets about"
+],
+[
+3975,
+" 9 mA"
+],
+[
+3975,
+": (5 V"
+],
+[
+3975,
+" − 2 V"
+],
+[
+3975,
+") / 330 "
+],
+[
+3975,
+"Ω. For the mot"
+],
+[
+3975,
+"or, connect the G"
+],
+[
+4013,
+"PIO board's "
+],
+[
+4063,
+"ground to the motor sup"
+],
+[
+4114,
+"ply's ground, and"
+],
+[
+4164,
+" point the flyback di"
+],
+[
+4215,
+"ode's stripe ("
+],
+[
+4543,
+"cathode) at"
+],
+[
+4543,
+" motor +; without"
+],
+[
+4543,
+" it, the turn"
+],
+[
+4543,
+"-off spike can"
+],
+[
+4543,
+" kill the MO"
+],
+[
+4543,
+"SFET."
+],
+[
+4543,
+" Pick a logic"
+],
+[
+4587,
+"-level NMO"
+],
+[
+4632,
+"S with R_D"
+],
+[
+4678,
+"S(on) spec"
+],
+[
+4733,
+"ified at your GPI"
+],
+[
+4787,
+"O voltage (for"
+],
+[
+4935,
+" 3.3 V"
+],
+[
+4935,
+", something like an AO"
+],
+[
+4935,
+"3400 rather than"
+],
+[
+4968,
+" an IRF520),"
+],
+[
+5021,
+" and rate both it and the"
+],
+[
+5075,
+" diode for the motor's"
+],
+[
+5123,
+" stall current."
+]
+]
+}

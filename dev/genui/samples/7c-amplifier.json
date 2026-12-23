@@ -1,0 +1,248 @@
+{
+"prompt": "Draw a common-emitter amplifier with voltage divider bias.",
+"model": "claude-haiku-5-5",
+"output_tokens": 1177,
+"cost_usd": 0.0015676800000000001,
+"deltas": [
+[
+4450,
+"A common-emitter"
+],
+[
+4467,
+" stage with voltage"
+],
+[
+4486,
+"-divider bias s"
+],
+[
+4507,
+"ets the base voltage"
+],
+[
+4526,
+" with R1 and R"
+],
+[
+4547,
+"2, and the emit"
+],
+[
+4568,
+"ter resistor stab"
+],
+[
+4587,
+"ilises the operating point"
+],
+[
+4611,
+".\n\n```ui\nroot"
+],
+[
+4636,
+" = Col([stage])"
+],
+[
+4660,
+"\nstage = Circu"
+],
+[
+4685,
+"it(\"Common-emit"
+],
+[
+4704,
+"ter amplifier, vo"
+],
+[
+4723,
+"ltage-divider bias"
+],
+[
+4743,
+"\", [Down([V(\""
+],
+[
+4763,
+"Vcc\", \"12"
+],
+[
+4782,
+" V\")]), Down"
+],
+[
+4801,
+"([R(\"R1\", \""
+],
+[
+4826,
+"47 kΩ\"),"
+],
+[
+4849,
+" Tap(\"B\"), In"
+],
+[
+4872,
+"(\"vin\", C(\"C1"
+],
+[
+4895,
+"\", \"10 µF\")),"
+],
+[
+4920,
+" R(\"R2\", \"10 "
+],
+[
+4943,
+"kΩ\")]),"
+],
+[
+4961,
+" Down([R(\"Rc"
+],
+[
+4979,
+"\", \"2.2 k"
+],
+[
+5002,
+"Ω\"), Out(\""
+],
+[
+5026,
+"vout\", C(\"C2\","
+],
+[
+5046,
+" \"10 µF\")), N"
+],
+[
+5068,
+"PN(\"Q1\", \""
+],
+[
+5091,
+"B\"), Par([R(\""
+],
+[
+5113,
+"Re\", \"1 k"
+],
+[
+5135,
+"Ω\"), C(\""
+],
+[
+5158,
+"Ce\", \"100 µF\")"
+],
+[
+5179,
+"])])])\n```\n\nR1"
+],
+[
+5201,
+" and R2 form a div"
+],
+[
+5222,
+"ider that holds"
+],
+[
+5244,
+" the base near "
+],
+[
+5264,
+"2 V,"
+],
+[
+5286,
+" so the emit"
+],
+[
+5307,
+"ter sits about"
+],
+[
+5327,
+" 1.3"
+],
+[
+5350,
+" V and the"
+],
+[
+5370,
+" bypass cap"
+],
+[
+5390,
+"acitor"
+],
+[
+5412,
+" Ce kee"
+],
+[
+5433,
+"ps the AC"
+],
+[
+5459,
+" gain high. The"
+],
+[
+5477,
+" input and"
+],
+[
+5500,
+" output cap"
+],
+[
+5517,
+"acit"
+],
+[
+5537,
+"ors block"
+],
+[
+5556,
+" DC"
+],
+[
+5576,
+" so the"
+],
+[
+5599,
+" stage do"
+],
+[
+5622,
+"esn't"
+],
+[
+5646,
+" disturb"
+],
+[
+5670,
+" the signal"
+],
+[
+5693,
+" source or the"
+],
+[
+5714,
+" load."
+]
+]
+}

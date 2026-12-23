@@ -1,0 +1,364 @@
+{
+"prompt": "Write up this code review: src/auth.rs:42 compares tokens with == (timing attack), src/db.rs:118 builds SQL with format! from user input, src/api.rs:77 unwrap on a missing header, src/util.rs:9 unused import, src/cache.rs:203 lock held across an await.",
+"model": "claude-haiku-5-5",
+"output_tokens": 851,
+"cost_usd": 0.00142108,
+"deltas": [
+[
+2947,
+"Five"
+],
+[
+2964,
+" findings: two"
+],
+[
+2990,
+" high-severity"
+],
+[
+3006,
+" security issues,"
+],
+[
+3025,
+" two medium-"
+],
+[
+3046,
+"severity robust"
+],
+[
+3066,
+"ness issues,"
+],
+[
+3087,
+" and one low-"
+],
+[
+3106,
+"severity cle"
+],
+[
+3127,
+"anup. I"
+],
+[
+3151,
+" worked from your desc"
+],
+[
+3176,
+"riptions and did"
+],
+[
+3200,
+" not open the files,"
+],
+[
+3219,
+" so the line references"
+],
+[
+3236,
+" and fixes"
+],
+[
+3256,
+" are unverified"
+],
+[
+3277,
+".\n\n```ui"
+],
+[
+3303,
+"\nroot = Col"
+],
+[
+3323,
+"([summary, table"
+],
+[
+3346,
+"])\nsummary ="
+],
+[
+3369,
+" Row([St"
+],
+[
+3392,
+"at(\"Findings"
+],
+[
+3415,
+"\", 5),"
+],
+[
+3435,
+" Stat(\"High\","
+],
+[
+3458,
+" 2, \"f"
+],
+[
+3478,
+"ix first\"), St"
+],
+[
+3497,
+"at(\"Medium\","
+],
+[
+3517,
+" 2), Stat"
+],
+[
+3535,
+"(\"Low\", 1"
+],
+[
+3555,
+")])\ntable ="
+],
+[
+3575,
+" Table(\"Code review:"
+],
+[
+3598,
+" src/\", [\"Location"
+],
+[
+3622,
+"\", \"Issue\", \""
+],
+[
+3645,
+"Severity\", \"F"
+],
+[
+3671,
+"ix\"], [[\"src/"
+],
+[
+3693,
+"db.rs:118\","
+],
+[
+3721,
+" \"SQL built with format"
+],
+[
+3736,
+"! from user input\", \""
+],
+[
+3754,
+"high\", \"Use par"
+],
+[
+3773,
+"ameterized queries\""
+],
+[
+3794,
+"], [\"src/au"
+],
+[
+3815,
+"th.rs:42\","
+],
+[
+3837,
+" \"Token compared with =="
+],
+[
+3860,
+" (timing attack)\","
+],
+[
+3883,
+" \"high\", \"Use a"
+],
+[
+3906,
+" constant-time comparison"
+],
+[
+3929,
+"\"], [\"src/c"
+],
+[
+3952,
+"ache.rs:203\","
+],
+[
+3975,
+" \"Lock held across an"
+],
+[
+3994,
+" await\", \"medium"
+],
+[
+4012,
+"\", \"Drop"
+],
+[
+4032,
+" the guard before aw"
+],
+[
+4052,
+"aiting, or use"
+],
+[
+4076,
+" an async mutex\""
+],
+[
+4098,
+"], [\"src/api"
+],
+[
+4120,
+".rs:77\","
+],
+[
+4142,
+" \"unwrap()"
+],
+[
+4165,
+" on a missing header pan"
+],
+[
+4187,
+"ics\", \"medium\","
+],
+[
+4210,
+" \"Return a 400"
+],
+[
+4232,
+" error with ok_"
+],
+[
+4254,
+"or / ?\""
+],
+[
+4274,
+"], [\"src/"
+],
+[
+4295,
+"util.rs:"
+],
+[
+4316,
+"9\", \"Un"
+],
+[
+4339,
+"used import\", \"low"
+],
+[
+4357,
+"\", \"Delete"
+],
+[
+4377,
+" the import\"]])"
+],
+[
+4399,
+"\n```\n\nThe S"
+],
+[
+4420,
+"QL injection in"
+],
+[
+4441,
+" `db.rs"
+],
+[
+4465,
+"` is the most urg"
+],
+[
+4494,
+"ent, since user input re"
+],
+[
+4508,
+"aches the"
+],
+[
+4527,
+" query string direct"
+],
+[
+4549,
+"ly. The tim"
+],
+[
+4572,
+"ing leak in"
+],
+[
+4592,
+" `auth."
+],
+[
+4615,
+"rs` is"
+],
+[
+4636,
+" also exploit"
+],
+[
+4659,
+"able, so f"
+],
+[
+4680,
+"ix it along"
+],
+[
+4705,
+"side. The other"
+],
+[
+4726,
+" three are panics"
+],
+[
+4747,
+" or contention iss"
+],
+[
+4768,
+"ues that a malic"
+],
+[
+4789,
+"ious or malformed"
+],
+[
+4817,
+" request can trigger"
+],
+[
+4832,
+"."
+]
+]
+}

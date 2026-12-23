@@ -1,0 +1,148 @@
+{
+"prompt": "2 to 1 multiplexer out of basic gates",
+"model": "claude-sonnet-5-6",
+"output_tokens": 221,
+"cost_usd": 0.020927800000000003,
+"deltas": [
+[
+1386,
+"A"
+],
+[
+1734,
+" 2-to-1 mult"
+],
+[
+1735,
+"iplexer passes input A"
+],
+[
+1735,
+" when the"
+],
+[
+1735,
+" select line"
+],
+[
+1735,
+" S is 0, and input"
+],
+[
+1735,
+" B when S is 1:"
+],
+[
+1735,
+" **Y = (A A"
+],
+[
+1735,
+"ND NOT S) OR"
+],
+[
+1735,
+" (B AND S)**."
+],
+[
+1770,
+"\n\n```ui\nroot ="
+],
+[
+1807,
+" Col([circ"
+],
+[
+1841,
+", tt])\ncirc"
+],
+[
+2045,
+" = Logic(\"2-to"
+],
+[
+2046,
+"-1 multiplexer"
+],
+[
+2047,
+"\", [\"Y = OR"
+],
+[
+2047,
+"(AND(A, NO"
+],
+[
+2047,
+"T(S)), AND("
+],
+[
+2058,
+"B, S))\"])\nt"
+],
+[
+2096,
+"t = Table(\"Beh"
+],
+[
+2131,
+"aviour\", [\"S\","
+],
+[
+2170,
+" \"Y\"], [[\"0"
+],
+[
+2205,
+"\", \"A\"], [\"1"
+],
+[
+2239,
+"\", \"B\"]])\n```"
+],
+[
+2280,
+"\n\nIt tak"
+],
+[
+2313,
+"es one NOT, two A"
+],
+[
+2349,
+"ND and one OR gate."
+],
+[
+2385,
+" The inverter makes s"
+],
+[
+2424,
+"ure only one AND g"
+],
+[
+2458,
+"ate is enabled at a time"
+],
+[
+2494,
+", and the OR g"
+],
+[
+2529,
+"ate pass"
+],
+[
+2576,
+"es that one"
+],
+[
+2601,
+"'s output through"
+],
+[
+2639,
+"."
+]
+]
+}

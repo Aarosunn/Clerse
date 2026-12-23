@@ -1,0 +1,208 @@
+{
+"prompt": "Draw a small weighted graph with 6 nodes for practising Dijkstra and highlight the shortest path.",
+"model": "claude-haiku-5-5",
+"output_tokens": 903,
+"cost_usd": 0.0014338800000000002,
+"deltas": [
+[
+3999,
+"The"
+],
+[
+4016,
+" shortest path from"
+],
+[
+4035,
+" A to E is A"
+],
+[
+4055,
+" → C → F →"
+],
+[
+4075,
+" E, with total we"
+],
+[
+4093,
+"ight 20."
+],
+[
+4110,
+"\n\n```ui\nroot"
+],
+[
+4135,
+" = Col([g,"
+],
+[
+4160,
+" note])\ng ="
+],
+[
+4182,
+" Graph(\"Short"
+],
+[
+4206,
+"est path A to E ("
+],
+[
+4229,
+"highlighted)\","
+],
+[
+4254,
+" [\"A* - B"
+],
+[
+4274,
+": 7\", \"A"
+],
+[
+4295,
+"* - C*: "
+],
+[
+4313,
+"9\", \"B - C"
+],
+[
+4334,
+": 10\", \"B"
+],
+[
+4353,
+" - D: 15\","
+],
+[
+4374,
+" \"C* - D:"
+],
+[
+4394,
+" 11\", \"C*"
+],
+[
+4413,
+" - F*: 2"
+],
+[
+4438,
+"\", \"D - E*:"
+],
+[
+4461,
+" 6\", \"F* -"
+],
+[
+4487,
+" E*: 9\"])"
+],
+[
+4511,
+"\nnote = Text(\""
+],
+[
+4532,
+"Other routes cost"
+],
+[
+4552,
+" more: A-C"
+],
+[
+4571,
+"-D-E ="
+],
+[
+4592,
+" 26, A-"
+],
+[
+4615,
+"B-D-E"
+],
+[
+4634,
+" = 28.\")"
+],
+[
+4654,
+"\n```\n\nD"
+],
+[
+4673,
+"ijkstra from"
+],
+[
+4694,
+" A settles C at"
+],
+[
+4719,
+" 9, then F at"
+],
+[
+4744,
+" 11 through C,"
+],
+[
+4768,
+" then E at 20 "
+],
+[
+4788,
+"through F. The"
+],
+[
+4810,
+" route through D re"
+],
+[
+4830,
+"aches E only"
+],
+[
+4851,
+" at 26,"
+],
+[
+4872,
+" so it is never"
+],
+[
+4894,
+" chosen."
+],
+[
+4914,
+" Try starting"
+],
+[
+4935,
+" from another node to"
+],
+[
+4956,
+" practise, and"
+],
+[
+4976,
+" track each node's"
+],
+[
+5001,
+" distance and predec"
+],
+[
+5027,
+"essor as you go"
+],
+[
+5049,
+"."
+]
+]
+}

@@ -2,6 +2,19 @@ date,test,model,total_cost_usd
 2026-12-21,dirtest layout (cwd; add-dir; symlink; setting-sources; 2 runs x 5),haiku,0.0359
 2026-12-21,dirtest2 add-dir layout edge cases (31 runs),haiku,0.1446
 2026-12-21,dirtest3 layouts A/B/C/D edge cases (86 runs),haiku,0.4408
+2026-12-21T17:51:21,genui replies (haiku),haiku,0.020650
+2026-12-21T17:54:02,genui replies (haiku),haiku,0.019343
+2026-12-21T17:54:17,genui replies (haiku),haiku,0.017355
+2026-12-21T18:14:13,genui replies (haiku),haiku,0.031750
+2026-12-21T18:14:31,genui replies (sonnet),sonnet,0.521746
+2026-12-21T18:15:02,genui replies (opus),opus,1.005928
+2026-12-21T18:29:34,genui replies (haiku),haiku,0.006764
+2026-12-21T18:29:42,genui replies (opus),opus,0.183412
+2026-12-21T18:31:19,genui replies (haiku),haiku,0.036851
+2026-12-21T18:31:24,genui replies (sonnet),sonnet,0.141736
+2026-12-21T18:31:29,genui replies (opus),opus,0.088976
+2026-12-21T20:18:09,genui replies (haiku),haiku,0.009146
+2026-12-21T20:18:21,genui replies (sonnet),sonnet,0.145302
 2026-12-21,v0.2.0 run starts: the $50 cap counts from this row,none,0
 2026-12-21,v0.2.0 CAP: interrupt; set mode and model; mid-turn line; shells; thinking (6 processes),haiku,0.151781
 2026-12-22,v0.2.0 PROBE setting-sources user with appended CLAUDE.md (3 processes; account limit; nothing ran),haiku,0.000000

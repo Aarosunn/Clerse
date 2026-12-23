@@ -1,0 +1,236 @@
+{
+"prompt": "help me choose: redux, zustand or jotai? small team, medium app",
+"model": "claude-sonnet-5-6",
+"output_tokens": 344,
+"cost_usd": 0.0221938,
+"deltas": [
+[
+2353,
+"I"
+],
+[
+2628,
+"'d p"
+],
+[
+2628,
+"ick **Zustand**:"
+],
+[
+2628,
+" it's the simplest f"
+],
+[
+2629,
+"it for a small team on"
+],
+[
+2629,
+" a medium app.\n\n```"
+],
+[
+2629,
+"ui\nroot = Col"
+],
+[
+2629,
+"([op"
+],
+[
+2648,
+"ts])"
+],
+[
+2686,
+"\nopts = Row([z"
+],
+[
+2721,
+", r"
+],
+[
+2758,
+", j])\nz = Option"
+],
+[
+2795,
+"(\"Zustand\", \""
+],
+[
+2919,
+"Small store with"
+],
+[
+2919,
+" hooks\", [\"Very"
+],
+[
+2919,
+" little boilerplate\", \""
+],
+[
+2939,
+"Qu"
+],
+[
+2977,
+"ick to learn\", \"Sel"
+],
+[
+3013,
+"ectors lim"
+],
+[
+3048,
+"it re-renders\"], "
+],
+[
+3084,
+"[\"Few en"
+],
+[
+3120,
+"forced conventions\"], true"
+],
+[
+3158,
+")\nr = Option(\""
+],
+[
+3194,
+"Redux Toolkit\","
+],
+[
+3231,
+" \"Structured central"
+],
+[
+3266,
+" store\", [\"Strong con"
+],
+[
+3302,
+"ventions\", \"Great dev"
+],
+[
+3339,
+"tools\", \"RTK"
+],
+[
+3381,
+" Query for server"
+],
+[
+3412,
+" data\"], [\"More ce"
+],
+[
+3451,
+"remony\", \"More concepts"
+],
+[
+3483,
+" to learn\"])\nj ="
+],
+[
+3520,
+" Option(\"Jotai\","
+],
+[
+3557,
+" \"Bottom-"
+],
+[
+3591,
+"up atoms\", "
+],
+[
+3628,
+"[\"Fine-gr"
+],
+[
+3663,
+"ained updates\", \""
+],
+[
+3697,
+"Good for interdependent"
+],
+[
+3734,
+" state\"], [\""
+],
+[
+3766,
+"Atoms can spr"
+],
+[
+3802,
+"awl\", \"Different"
+],
+[
+3838,
+" mental model\"])"
+],
+[
+3874,
+"\n```\n\nChoose"
+],
+[
+3914,
+" Redux Toolkit"
+],
+[
+3957,
+" instead if you expect the"
+],
+[
+3989,
+" team to grow or"
+],
+[
+4020,
+" want strict patter"
+],
+[
+4051,
+"ns, and J"
+],
+[
+4084,
+"otai if your U"
+],
+[
+4135,
+"I is something like an edit"
+],
+[
+4161,
+"or or spreads"
+],
+[
+4198,
+"heet with lots of"
+],
+[
+4236,
+" derived state. If most"
+],
+[
+4275,
+" of your \"state\" is"
+],
+[
+4315,
+" really server data, pair"
+],
+[
+4352,
+" Zustand with T"
+],
+[
+4395,
+"anStack Query."
+]
+]
+}

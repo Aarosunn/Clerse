@@ -89,3 +89,7 @@ long name *args:
 # REAL QUOTA: the e2e flow on the real CLI, needs CLERSE_REAL=1: `CLERSE_REAL=1 just e2e-real <out-dir>`
 e2e-real *args:
     dev/scripts/real/e2e.sh "$@"
+
+# Watch Claude draw its answers (dev/genui, recorded replies, free): just genui [sample.json...]
+genui *samples:
+    cargo run -p clerse-genui -- {{samples}}
