@@ -10,12 +10,10 @@ use std::path::Path;
 use std::sync::MutexGuard;
 use tokio::sync::Notify;
 
-/// Btws and agents whose last save failed, as they should have been. Lock `conn` first.
 #[derive(Default)]
 pub(super) struct Late {
     pub(super) asides: HashMap<AsideId, Aside>,
     pub(super) agents: HashMap<AgentId, Agent>,
-    /// See [`Store::owe_report`].
     pub(super) reports: HashSet<AgentId>,
 }
 
@@ -25,12 +23,10 @@ pub(super) type Coming = HashMap<NodeId, Box<ToolCall>>;
 pub(super) struct LiveText {
     pub(super) unsaved: Option<Unsaved>,
     pub(super) text: Option<String>,
-    /// With its index in `NodeContent::thinking`.
     pub(super) thinking: Option<(usize, Thinking)>,
     pub(super) context_tokens: Option<u64>,
 }
 
-/// What should have been saved, and for the user why it was not.
 #[derive(Clone)]
 pub(super) struct Unsaved {
     pub(super) node: Node,
@@ -38,14 +34,12 @@ pub(super) struct Unsaved {
 }
 
 impl LiveText {
-    /// `older` could not be saved: what this has not of it.
     fn fill(&mut self, older: LiveText) {
         self.text = self.text.take().or(older.text);
         self.thinking = self.thinking.take().or(older.thinking);
         self.context_tokens = self.context_tokens.or(older.context_tokens);
     }
 
-    /// Puts it into the node.
     fn add_to(&self, n: &mut Node) {
         if let Some(t) = &self.text {
             n.content.text.clone_from(t);
@@ -87,7 +81,6 @@ impl Store {
         self.coming.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// For node reads alone: no save writes it, so nothing is left of it after a crash.
     pub fn set_coming(&self, id: NodeId, call: Option<Box<ToolCall>>) {
         let mut coming = self.coming();
         match call {
@@ -124,7 +117,6 @@ impl Store {
         reports.retain(|id| agents.contains_key(id) || reports::owe_on(db, *id).is_err());
     }
 
-    /// What came of node `id` since its last save, to add to. Rings if nothing had.
     fn grow(&self, id: NodeId, add: impl FnOnce(&mut LiveText)) {
         let mut live = self.live();
         let entry = live.entry(id);
@@ -134,7 +126,6 @@ impl Store {
         add(entry.or_default());
     }
 
-    /// Rings when memory has text that no row has: [`Self::save_live_text`] is due.
     pub fn text_waits(&self) -> &Notify {
         &self.text_waits
     }
@@ -148,7 +139,6 @@ impl Store {
         });
     }
 
-    /// `whole`: the `index`-th stretch of thinking with `delta`.
     pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
         self.grow(id, |live| match &mut live.thinking {
             Some((i, open)) if *i == index => open.text.push_str(delta),
@@ -170,18 +160,14 @@ impl Store {
         }
     }
 
-    /// Writes the text that runs into the rows, one write for each reply and btw that has some. What
-    /// fails stays in memory; the first error, after trying all.
     pub fn save_live_text(&self) -> DbResult<()> {
         let db = self.db();
         let mut done = Ok(());
-        // One that could not be saved whole waits for a save of all of it.
         let nodes: Vec<NodeId> = (self.live().iter())
             .filter(|(_, l)| l.unsaved.is_none())
             .map(|(id, _)| *id)
             .collect();
         for id in nodes {
-            // Taken out first: what comes from here on is news again.
             let Some(live) = self.live().remove(&id) else {
                 continue;
             };
@@ -196,7 +182,6 @@ impl Store {
             let Some(text) = self.live_asides().remove(&id) else {
                 continue;
             };
-            // One that could not be saved whole is, with the text since.
             let late = self.late().asides.get(&id).cloned();
             let saved = match late {
                 Some(mut a) => {
@@ -214,7 +199,6 @@ impl Store {
         done
     }
 
-    /// At a clean shutdown. The first error, after trying all.
     pub fn flush_live_text(&self) -> DbResult<()> {
         let ids: Vec<NodeId> = self.live().keys().copied().collect();
         let mut done = Ok(());
@@ -236,7 +220,6 @@ impl Store {
         done
     }
 
-    /// Why node `id` could not be saved, for the user; `None`: it was.
     pub fn unsaved(&self, id: NodeId) -> Option<String> {
         Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
     }
@@ -261,13 +244,11 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
-    /// Replies can be stored again.
     #[cfg(test)]
     pub(crate) fn take_replies(&self) {
         self.db().execute_batch("DROP TRIGGER no_replies").unwrap();
     }
 
-    /// `table` can be neither read nor written, or again.
     #[cfg(test)]
     pub(crate) fn hide_table(&self, table: &str, hidden: bool) {
         let (from, to) = match hidden {
@@ -292,13 +273,11 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
-    /// Call with `conn` held.
     pub(super) fn overlay(&self, n: Node) -> Node {
         overlaid(&self.live(), &self.coming(), n)
     }
 }
 
-/// `n` with what `live` has of it, if newer than the row.
 pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, coming: &Coming, mut n: Node) -> Node {
     let coming = coming.get(&n.id).cloned();
     let Some(live) = live.get(&n.id) else {
@@ -306,7 +285,6 @@ pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, coming: &Coming, mut n:
         return n;
     };
     if let Some(Unsaved { node, .. }) = &live.unsaved {
-        // What `save_node` writes.
         n.status = node.status;
         n.content.clone_from(&node.content);
         n.claude_session_id.clone_from(&node.claude_session_id);
@@ -340,7 +318,6 @@ mod tests {
     use super::*;
     use clerse_protocol::{AgentStatus, NodeStatus, Role};
 
-    /// Text that cannot be saved while it runs stays, with what comes after it, for the next time.
     #[test]
     fn running_text_that_could_not_be_saved_is_saved_the_next_time() {
         let dir = tempfile::tempdir().unwrap();
@@ -380,7 +357,6 @@ mod tests {
         assert_eq!(s.get_aside(btw).unwrap().unwrap().content.text, "because");
     }
 
-    /// A btw whose save at a block's end failed is saved while it runs on, with what that save had.
     #[test]
     fn a_btw_that_could_not_be_saved_whole_is_saved_with_the_text_since() {
         let dir = tempfile::tempdir().unwrap();
@@ -484,7 +460,6 @@ mod tests {
         assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
         assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);
 
-        // What was said of a running one before its end is not written over that.
         agent.status = AgentStatus::Running;
         for full_at_the_end in [false, true] {
             s.save_agent(&agent, None).unwrap();

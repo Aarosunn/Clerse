@@ -9,18 +9,13 @@ use tokio::sync::watch;
 
 pub(super) const NAME: &str = "Antigravity";
 
-/// The binary and the account's config folder.
 type Login = (PathBuf, Option<PathBuf>);
-/// Locked while a process starts, so that two chats never start two.
 type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Known {
     version: Option<String>,
-    /// Lowest level of effort first. Empty: it was not asked, or did not say.
     pub models: Vec<Model>,
-    /// Told to work in its mode `auto`, it stayed in the one that asks before each edit and
-    /// command.
     pub auto_asks: bool,
 }
 
@@ -30,7 +25,6 @@ impl Known {
     }
 }
 
-/// Holds none of them: the chats do, and the last chat to go ends its process.
 #[derive(Default)]
 pub(crate) struct Connections {
     places: Mutex<HashMap<Login, Place>>,
@@ -63,14 +57,11 @@ impl Connections {
         self.asked.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `None`: it is being asked already.
     pub(super) fn asks(&self, launch: &Launch) -> Option<Asking<'_>> {
         let new = self.asked().insert(login(launch));
         new.then(|| Asking(self, login(launch)))
     }
 
-    /// Starts one if none runs, or if it does not answer; the chats of that one keep it until they
-    /// end.
     pub(super) async fn get(&self, launch: &Launch) -> Result<Arc<Connection>, Error> {
         let place = {
             let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
@@ -94,7 +85,6 @@ impl Connections {
         if let Some(mode) = &settings.mode {
             self.learn(launch, |known| known.auto_asks = mode == ASK_MODE);
         }
-        // Not every reply lists them.
         if !settings.models.is_empty() {
             let models = settings.models.iter().map(named).collect();
             self.learn(launch, |known| known.models = models);
@@ -115,17 +105,14 @@ impl Connections {
         self.known.borrow().get(&login).cloned().unwrap_or_default()
     }
 
-    /// Changes when a login says something new.
     pub(crate) fn news(&self) -> watch::Receiver<impl Sized + use<>> {
         self.known.subscribe()
     }
 
-    /// With a version we have not tested it says so.
     pub(super) fn explain(&self, launch: &Launch, error: &Error) -> String {
         if let Error::Closed(exit) = error
             && exit.asked
         {
-            // While a chat holds the process, nothing else ends it.
             return format!("stopped, because {NAME} did not react to Stop in another chat");
         }
         let text = error.text(NAME);
@@ -137,7 +124,6 @@ impl Connections {
     }
 }
 
-/// Lowest first: agy lists them in no order.
 const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 fn named(model: &wire::Model) -> Model {

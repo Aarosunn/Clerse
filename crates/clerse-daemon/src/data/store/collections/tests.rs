@@ -388,7 +388,6 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
     let mut moved_by: HashMap<CollectionId, Vec<ProjectId>> = HashMap::new();
     let mut next_id = INBOX + 1;
     let mut done = [0; 5];
-    // xorshift: the same sequence on every run.
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = |n: u64| {
         x ^= x << 13;

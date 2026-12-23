@@ -5,7 +5,6 @@ use super::parser::call_row;
 use crate::drivers::event::ToolStart;
 use serde_json::{Map, Value};
 
-/// What a row says of a call. Of all else the input has, only the whole of it is told.
 const SHOWN: [&str; 9] = [
     "command",
     "description",
@@ -22,14 +21,11 @@ pub(super) struct Coming {
     id: String,
     name: String,
     known: Map<String, Value>,
-    /// The JSON from the string or the token on that is not closed yet.
     open: String,
-    /// How much of `open` was looked at.
     seen: usize,
     in_string: bool,
     escaped: bool,
     depth: usize,
-    /// Of the outermost object: the key whose value comes.
     key: Option<String>,
 }
 
@@ -58,7 +54,6 @@ impl Coming {
         }
     }
 
-    /// True: more of what is shown is known now. Text counts once its closing quote is there.
     pub(super) fn reads(&mut self, piece: &str) -> bool {
         self.open.push_str(piece);
         let (mut news, mut start) = (false, 0);
@@ -95,7 +90,6 @@ impl Coming {
         news
     }
 
-    /// The string from the quote at `start` to the one at `end`.
     fn closes(&mut self, start: usize, end: usize) -> bool {
         if self.depth != 1 {
             return false;

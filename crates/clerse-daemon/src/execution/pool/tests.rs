@@ -33,7 +33,6 @@ fn app(settings: &[(&str, u64)]) -> (tempfile::TempDir, Arc<App>) {
         store.set_setting("global", key, &(*n).into()).unwrap();
     }
     let mut app = App::for_test(store);
-    // The made-up ids of these tests can be those of real processes.
     Arc::get_mut(&mut app).unwrap().live.memory = Arc::new(|_| HashMap::new());
     (dir, app)
 }
@@ -312,7 +311,6 @@ async fn a_budget_of_nothing_keeps_none() {
     until(|| !app.live.kept.load(Ordering::Relaxed)).await;
 }
 
-/// The user allowed more than the default: that is not forgotten while the settings cannot be read.
 #[tokio::test(start_paused = true)]
 async fn settings_that_cannot_be_read_end_no_session() {
     let mb = |bytes: u64| bytes / 1024 / 1024;
@@ -389,7 +387,6 @@ async fn a_turn_waits_for_the_session_of_one_that_settles() {
     assert!(waits.await.unwrap());
 }
 
-/// Agent `task` wants to run a command.
 fn asks_for(task: &str) -> DriverEvent {
     DriverEvent::Ask(Ask {
         id: AskId::next(),
@@ -747,7 +744,6 @@ async fn the_budget_applies_when_the_last_task_ends() {
     assert!(tips(&app).is_empty());
 }
 
-/// Ours gets the session if it takes it, else the CLI's reply is a branch.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
     for (takes, stored) in [(true, false), (false, false), (true, true), (false, true)] {
@@ -797,8 +793,6 @@ async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session()
     }
 }
 
-/// The CLI has told that an agent ended, and its reply cannot be stored: the user hears it once, and the
-/// report is stored when that works again. A Stop meanwhile takes the turn back.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
     for stopped in [false, true] {
@@ -860,8 +854,6 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
     }
 }
 
-/// A Stop that comes when the report has its slot and is not stored yet counts, also when storing it
-/// fails then.
 #[tokio::test(start_paused = true)]
 async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
     let (_dir, app) = app(&[]);
@@ -886,8 +878,6 @@ async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
     assert!(nodes.iter().all(|n| !n.content.woken));
 }
 
-/// While a report cannot be stored, the CLI still hears that a command is to stop, and what the user
-/// answered an agent.
 #[tokio::test(start_paused = true)]
 async fn a_process_whose_report_waits_still_takes_a_stop_and_an_answer() {
     let (_dir, app) = app(&[]);
@@ -927,8 +917,6 @@ async fn a_process_whose_report_waits_still_takes_a_stop_and_an_answer() {
     assert_eq!(heard, ["Deny(TimedOut)", "stop b"]);
 }
 
-/// The CLI has written its report and ended, and the report waits to be stored: the window's next turn
-/// does not get that session, and the report still gets its reply.
 #[tokio::test(start_paused = true)]
 async fn a_report_of_a_cli_that_has_ended_outlives_the_next_turn() {
     let (_dir, app) = app(&[]);
@@ -953,7 +941,6 @@ async fn a_report_of_a_cli_that_has_ended_outlives_the_next_turn() {
     assert_eq!(reply.unwrap().content.text, "it is done");
 }
 
-/// It comes after the end of the stopped reply that it is about.
 #[tokio::test]
 async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
     let (_dir, app) = app(&[]);
@@ -1023,8 +1010,6 @@ async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
     }
 }
 
-/// Whether the user has taken Bypass or the folder's settings back cannot be read: the turn is ended at
-/// once. One that has neither waits until the database can be read.
 #[tokio::test(start_paused = true)]
 async fn a_turn_whose_rights_cannot_be_read_is_interrupted() {
     let auto = || setup(PermissionMode::Auto);

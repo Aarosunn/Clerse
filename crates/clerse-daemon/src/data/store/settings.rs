@@ -17,8 +17,6 @@ impl Store {
             .optional()
     }
 
-    /// What the user has set as `global/<key>`; `None`: nothing, or `null`. An error, in words for the user, if it
-    /// cannot be read or is no `T`: the default could be what the user has turned off.
     pub fn global<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, String> {
         let failed = |e: &dyn std::fmt::Display| format!("the setting {key} cannot be read: {e}");
         match self.raw_setting("global", key).map_err(|e| failed(&e))? {
@@ -27,7 +25,6 @@ impl Store {
         }
     }
 
-    /// Renames `key` to `<key>_unread:<at>`; false: there is none.
     pub fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
         let moved = self.db().execute(
             "UPDATE settings SET key = key || '_unread:' || ?3 WHERE scope = ?1 AND key = ?2",

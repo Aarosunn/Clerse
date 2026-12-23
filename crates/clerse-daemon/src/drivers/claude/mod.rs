@@ -20,7 +20,6 @@ pub(crate) use lines::answer_line;
 pub(crate) use parser::{kept_output, truncate};
 pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
 
-/// What `claude --effort` takes, lowest first.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub(crate) fn capabilities() -> Capabilities {
@@ -39,8 +38,6 @@ pub(crate) fn capabilities() -> Capabilities {
     }
 }
 
-/// The CLI's own aliases, for as long as it has not said its models. Without a version: which one
-/// an alias means differs between CLIs.
 pub(crate) fn aliases() -> ModelList {
     let model = |id: &str, name: &str| Model {
         id: id.into(),
@@ -58,7 +55,6 @@ pub(crate) fn aliases() -> ModelList {
     }
 }
 
-/// `list` with the models of [`aliases`] first, in that order: a picker shows one after the other.
 pub(crate) fn in_order(mut list: ModelList) -> ModelList {
     let known = aliases().offered;
     let place = |m: &Model| known.iter().position(|k| k.id == m.id);

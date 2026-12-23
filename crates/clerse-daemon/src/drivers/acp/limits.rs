@@ -10,7 +10,6 @@ use tokio::io::AsyncReadExt;
 
 const MAX_BYTES: u64 = 1024 * 1024;
 
-/// `None`: it did not say. Dropped before that, the process is killed.
 pub(super) async fn ask(launch: &Launch) -> Option<Vec<UsageWindow>> {
     let failed = |e| eprintln!("clerse-daemon: cannot run {}: {e}", launch.bin.display());
     let mut child = launch.usage().spawn().map_err(failed).ok()?;
@@ -32,7 +31,6 @@ struct Bucket {
     reset_time: Option<String>,
 }
 
-/// One that does not read is left out, never shown as 0 %. `None`: another shape.
 pub(super) fn windows(said: &Value) -> Option<Vec<UsageWindow>> {
     let groups = said["command"]["data"]["groups"].as_array()?;
     let all = groups.iter().flat_map(|group| {
