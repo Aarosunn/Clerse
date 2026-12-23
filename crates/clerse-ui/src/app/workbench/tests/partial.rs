@@ -314,7 +314,8 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
         node_id: if agent { INNER } else { reply },
         agent_id: agent.then_some(AGENT),
         tool_use_id: Some(call.clone()),
-        deadline_ms: now + 90_500,
+        deadline_ms: Some(now + 90_500),
+        counts_from: None,
         ..permission(&format!("r{}", k % 3), 1)
     };
     let from_json = |v: serde_json::Value| serde_json::from_value::<Event>(v).unwrap();

@@ -1147,6 +1147,7 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     for (sel, h) in [
         ("settings-row-timeout", 68.),
+        ("settings-row-questions", 68.),
         ("settings-row-when", 68.),
         ("settings-rule-3", 52.),
         ("settings-rule-1", 52.),
@@ -1157,7 +1158,11 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     let card = cx.debug_bounds("settings-rules").expect("rules");
     assert_eq!(card.size.height, px(3. * 52. + 2.));
     let got = clicks_of(&view, cx);
-    for sel in ["settings-when-button", "settings-rule-x-2"] {
+    for sel in [
+        "settings-questions-1",
+        "settings-when-button",
+        "settings-rule-x-2",
+    ] {
         let at = cx.debug_bounds(sel).expect(sel).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
@@ -1165,6 +1170,7 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     assert_eq!(
         *got.borrow(),
         [
+            Click::QuestionsWait(false),
             Click::PageRow(1),
             Click::When(true),
             Click::PageRow(3),
@@ -1439,10 +1445,12 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         input: json!({ "command": command }),
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: Some(now - 30_000),
-        deadline_ms: now + left,
+        deadline_ms: Some(now + left),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     };
@@ -1744,6 +1752,39 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     assert!(f32::from(drawn.size.height) >= 4. * line, "{drawn:?}");
     let h = f32::from(cx.debug_bounds("wait-open").expect("open row").size.height);
     assert!((h - waiting::open_h(&o, w, true)).abs() < 1., "{h}");
+}
+
+/// The name of a server's tool can be longer than the row: "open thread" stays in the sheet.
+#[gpui::test]
+fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let tool = format!("mcp__{}__search", "a_long_server".repeat(8));
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+        ask.unwrap().tool_name = tool.clone();
+        cx.notify();
+    });
+    // The sheet is in its place, and the row as long as its new name.
+    let settle = |cx: &mut gpui::VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    };
+    settle(cx);
+    let row = cx.debug_bounds("wait-open").expect("open row");
+    let always = cx.debug_bounds("wait-btn-a").expect("always");
+    let deny = cx.debug_bounds("wait-btn-n").expect("deny");
+    let thread = cx.debug_bounds("wait-btn-\u{21b5}").expect("open thread");
+    assert!(always.right() <= deny.left() && thread.right() <= row.right());
+    cx.simulate_mouse_move(always.center(), None, gpui::Modifiers::none());
+    settle(cx);
+    let tip = format!("text-tip: always allow {tool} in this project");
+    assert!(
+        cx.debug_bounds(Box::leak(tip.into_boxed_str())).is_some(),
+        "the whole"
+    );
 }
 
 /// The smallest window: a limit's share stands in its card, and the form that has the keys is in

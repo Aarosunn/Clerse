@@ -635,6 +635,8 @@ pub struct Model {
     /// Messages that were not sent, each for the text box of the line its node is on, whichever chat
     /// is selected by now: the workbench takes them.
     pub returned: Vec<(NodeId, Message)>,
+    /// `global/questions_wait`, read when the Hub opens; None = the daemon default.
+    pub questions_wait: Option<bool>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
@@ -650,8 +652,16 @@ pub struct Model {
 /// What a timed-out request does besides being denied ("continue" or "stop").
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
+/// Whether a question of a CLI waits until the user answers.
+const QUESTIONS_WAIT: &str = "questions_wait";
+
 /// The settings the menu may write; `global/claude_bin` never.
-const MENU_SETTINGS: [&str; 3] = ["permission_timeout_secs", "model", ON_TIMEOUT];
+const MENU_SETTINGS: [&str; 4] = [
+    "permission_timeout_secs",
+    "model",
+    ON_TIMEOUT,
+    QUESTIONS_WAIT,
+];
 
 impl Model {
     pub fn new(cwd: &str) -> Self {
@@ -789,6 +799,7 @@ impl Model {
             folders: vec![],
             folder_asks: HashMap::new(),
             returned: vec![],
+            questions_wait: None,
             on_timeout: None,
             accounts: vec![],
             usage: vec![],

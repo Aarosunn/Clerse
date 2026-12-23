@@ -826,10 +826,10 @@ fn typing_answers_no_permission_card_and_the_card_says_so(cx: &mut TestAppContex
     assert!(!in_box(cx));
     use clerse_theme::components::{CardKeys, perm_timeout_label as says};
     assert_eq!(
-        says(9, CardKeys::InBox),
+        says(Some(9), CardKeys::InBox),
         "Esc for keys \u{b7} times out in 9s"
     );
-    assert_eq!(says(9, CardKeys::Work), "times out in 9s");
+    assert_eq!(says(Some(9), CardKeys::Work), "times out in 9s");
 }
 
 /// A card that goes away while its field is typed in: the words are in the chat's box, in front of

@@ -3,6 +3,7 @@
 
 use super::super::Tx;
 use super::super::sh;
+use super::segments;
 use crate::hub::live::{Click, SheetAction, SheetUi};
 use crate::hub::model::*;
 use clerse_theme::components::*;
@@ -198,33 +199,8 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
                 })),
         );
 
-    let seg = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .p(u(2.))
-        .rounded(u(8.))
-        .border_1()
-        .border_color(color(STATUS_RULE))
-        .debug_selector(|| "settings-cost-seg".into())
-        .children(CostBy::ALL.iter().enumerate().map(|(i, &by)| {
-            let on = by == c.by;
-            // The label's colour is the segment's own, so hovering brightens it.
-            text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
-                .line_height(relative(HUB_LINE_HEIGHT))
-                .id(("settings-cost-by", i))
-                .debug_selector(move || format!("settings-cost-by-{i}"))
-                .h(u(COST_SEG_H))
-                .px(u(10.))
-                .rounded(u(6.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(on, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
-                .hover(|s| s.text_color(color(TEXT)))
-                .on_click(tx.on(Click::CostBy(by)))
-                .child(by.label())
-        }));
+    let by = CostBy::ALL.map(|by| (by.label(), by == c.by, Click::CostBy(by)));
+    let seg = segments("settings-cost-by", by, tx).debug_selector(|| "settings-cost-seg".into());
 
     let table_head = div()
         .mt(u(22.))

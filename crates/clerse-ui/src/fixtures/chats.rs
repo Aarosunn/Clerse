@@ -122,7 +122,7 @@ pub(super) fn canvas_l3b() -> Scene {
         }),
         Item::Permission(PermissionCard {
             active: true,
-            seconds_left: 9,
+            seconds_left: Some(9),
             ..request(
                 "Claude wants to run",
                 "rm -rf target/tmp-shots",

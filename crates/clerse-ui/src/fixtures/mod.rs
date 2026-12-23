@@ -171,6 +171,8 @@ pub const DEV: &[&str] = &[
     // the card) and to run a command longer than the card is wide.
     "canvas-claude-edit",
     "canvas-claude-run",
+    // It asks to run a command that an `ask` rule of the project's settings wants asked every time.
+    "canvas-claude-rule",
     // D2: it asks to run a command longer than the card is wide: all of it shows.
     "canvas-codex-run",
     // P11c: its folder has its own Claude settings: the card that asks whether to use them.
@@ -272,6 +274,7 @@ pub const MENU: &[&str] = &[
     // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
+    "hub-waiting-question",
     "hub-waiting-files",
     "hub-waiting-change",
     "hub-waiting-keys",
@@ -465,6 +468,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-codex-ask-open" => canvas_tiles(Tiles::AskOpen).0,
         "canvas-claude-edit" => canvas_tiles(Tiles::ClaudeEdit).0,
         "canvas-claude-run" => canvas_tiles(Tiles::ClaudeCommand).0,
+        "canvas-claude-rule" => canvas_tiles(Tiles::ClaudeRule).0,
         "canvas-folder-question" => canvas_tiles(Tiles::Folder).0,
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,

@@ -238,6 +238,7 @@ mod tests {
                 details: vec!["last".into()],
                 description: None,
                 reason: None,
+                ask_rule: None,
                 allow: clerse_protocol::Allow::Always,
             };
             look(&mut ask, folder.path()).await;

@@ -979,7 +979,8 @@ pub struct PermissionCard {
     /// `command` is shown on rows of its own. Claude's stands beside the title, and under it once it
     /// is too long for that.
     pub whole: bool,
-    pub seconds_left: u32,
+    /// Until its deadline; `None`: it waits for the user.
+    pub seconds_left: Option<u32>,
     pub options: Vec<PermOption>,
     /// The files an edit would change, every one with all of its change; empty for other tools.
     pub files: std::sync::Arc<[AskFile]>,
@@ -1017,6 +1018,8 @@ impl PermissionCard {
 pub struct PermOption {
     pub key: String,
     pub label: String,
+    /// Stands for `label` on a card too narrow for it, whose tooltip then has the whole.
+    pub short: Option<String>,
     /// The highlighted default.
     pub primary: bool,
     /// Whether it is ticked, where several can be.

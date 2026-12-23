@@ -94,6 +94,15 @@ pub enum Event {
         text: String,
     },
     ControlRequest(PermissionRequest),
+    /// The deadline of a pending request changed (`global/questions_wait`): its new `deadline_ms`
+    /// and `counts_from`, both absent when it waits for the user from now on.
+    PermissionDeadline {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deadline_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts_from: Option<i64>,
+    },
     /// A pending request was answered (by any client) or timed out.
     PermissionResolved {
         request_id: String,

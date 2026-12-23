@@ -175,6 +175,8 @@ pub(crate) struct App {
     pub transcripts_dir: PathBuf,
     /// The daemon's own folder: the database's.
     pub data_dir: PathBuf,
+    /// `DaemonVersion::started_at`.
+    pub(crate) started_at: i64,
     /// The file it was started from, if the system says.
     pub(crate) program: Option<program::Program>,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
@@ -617,6 +619,7 @@ impl App {
         Self {
             store,
             _data_lock: None,
+            started_at: data::store::now_ms(),
             program: None,
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,

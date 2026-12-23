@@ -250,7 +250,9 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
             pid == want
                 || matches!(
                     ev,
-                    Event::ControlRequest(_) | Event::PermissionResolved { .. }
+                    Event::ControlRequest(_)
+                        | Event::PermissionDeadline { .. }
+                        | Event::PermissionResolved { .. }
                 )
         })
 }
@@ -1072,6 +1074,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
+            if scope == "global"
+                && key == permissions::QUESTIONS_WAIT_KEY
+                && !(value.is_null() || value.is_boolean())
+            {
+                return Err(bad_request(format!("{key} must be true, false or null")));
+            }
             // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
             // chats start, at once (ADR 0031).
             let range = match (scope.as_str(), key.as_str()) {
@@ -1093,6 +1101,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
+            }
+            if scope == "global" && key == permissions::QUESTIONS_WAIT_KEY {
+                permissions::questions_wait_changed(app);
             }
             Ok(Value::Null)
         }
@@ -1125,6 +1136,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
+            started_at: app.started_at,
             work: app.work(),
             put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(|p| p.replaced()),

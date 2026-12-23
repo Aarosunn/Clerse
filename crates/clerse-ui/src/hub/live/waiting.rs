@@ -55,9 +55,9 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// What "always allow" covers, as the button and the toast say it: the exact tool, as the
-/// rule `allow_always` adds is the whole tool in that canvas. (menu.js `wtWhat` says "edits"
-/// for a file edit; Rust names the tool, so the words match the rule: `Edit` allows no `Write`.)
+/// What "always allow" covers, as the toast says it: the exact tool, as the rule `allow_always` adds
+/// is the whole tool in that project. (menu.js `wtWhat` says "edits" for a file edit; Rust names the
+/// tool, so the words match the rule: `Edit` allows no `Write`.)
 fn what(r: &PermissionRequest) -> String {
     plain_line(&r.tool_name)
 }
@@ -386,13 +386,14 @@ fn tag(r: &PermissionRequest) -> Option<String> {
 }
 
 /// The countdown at `now`: the share of the request's whole span still left. None when the
-/// request does not say when it was asked (an older daemon): its span is unknown.
+/// request waits for the user, or does not say when it was asked (an older daemon).
 pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
-    let span = r.deadline_ms - r.requested_at?;
+    let (from, to) = r.span()?;
+    let span = to - from;
     if span <= 0 {
         return None;
     }
-    let left = (r.deadline_ms - now).clamp(0, span);
+    let left = (to - now).clamp(0, span);
     Some(Countdown {
         request: r.request_id.clone(),
         fraction: left as f32 / span as f32,
@@ -424,13 +425,7 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
         v.push(btn("y", "allow once", BtnStyle::Raised));
     }
     if !limited(r) && r.allow.takes(Decision::AllowAlways) {
-        // Another CLI's rule is named by what it covers, which can name a place itself (as the
-        // canvas card says it).
-        let always = match r.driver {
-            Driver::Claude => format!("always allow {} here", what(r)),
-            _ => format!("always, in this project: {}", what(r)),
-        };
-        v.push(btn("a", &always, BtnStyle::Ghost));
+        v.push(btn("a", &always_label(r).0, BtnStyle::Ghost));
     }
     v.push(btn("n", "deny", BtnStyle::Ghost));
     v.push(btn("N", "deny, say why", BtnStyle::Ghost));
@@ -444,7 +439,7 @@ pub(super) fn waiting_keys() -> KeysSheet {
     let rows = [
         ("j k", "Move between requests"),
         ("y", "Allow once"),
-        ("a", "Always allow that tool in this canvas"),
+        ("a", "Always allow that tool in this project"),
         ("n", "Deny"),
         ("N", "Deny and say why"),
         ("e", "Show a change, or all of a long request"),
@@ -474,6 +469,7 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
         .map(|r| {
             let left = secs_left(r, live.now_ms);
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
+                request: r.request_id.clone(),
                 bar: countdown(r, live.now_ms),
                 agent: agent_name(r.driver),
                 details: details(r),
@@ -500,8 +496,9 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
                 text: summary(r, home),
                 tag: tag(r),
                 place: place(cx, r),
-                clock: when::clock(left),
-                soon: left < 60,
+                since: (r.requested_at).map(|at| when::since(at, live.now_ms, &live.tz)),
+                clock: left.map(when::clock),
+                soon: left.is_some_and(|left| left < 60),
                 open,
             }
         })
@@ -537,7 +534,7 @@ pub(super) fn close_waiting(st: &mut MenuState) {
     st.row = 0;
 }
 
-/// The daemon denied `r` at its deadline: over Waiting, the say line tells (menu.js 503).
+/// Nobody answered `r` before its deadline: over Waiting, the say line tells (menu.js 503).
 pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) {
     if st.layer == Layer::Waiting {
         let spills = if st.editing == Editing::Spill {
@@ -545,7 +542,11 @@ pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) 
         } else {
             ""
         };
-        st.say(format!("Timed out, denied: {}{spills}", name(r, home)));
+        let what = match limited(r) {
+            true => "No answer in time, the agent decides",
+            false => "Timed out, denied",
+        };
+        st.say(format!("{what}: {}{spills}", name(r, home)));
     }
 }
 

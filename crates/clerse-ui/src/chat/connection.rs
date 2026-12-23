@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use clerse_protocol::{Event, ServerMsg, socket_path};
 use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::{mpsc::UnboundedReceiver, oneshot};
 use gpui::{AsyncWindowContext, BackgroundExecutor, Context, Task, WeakEntity, Window};
 
 use super::live::unix_ms;
@@ -91,14 +91,36 @@ const HELD: Duration = Duration::from_secs(60);
 /// The longest wait before connecting again.
 const LONGEST: Duration = Duration::from_secs(30);
 
-/// How long to wait before connecting again, `last` being the wait before the connection that was
-/// just lost (`None`: the first), which held for `held`. At once; but an app too slow for the daemon
-/// is let go of, reads everything again and is let go of again, so it waits ever longer.
-fn pause(last: Option<Duration>, held: Duration) -> Duration {
+/// A connection that was lost.
+#[derive(Clone, Copy)]
+struct Lost {
+    /// [`Finder::daemon`].
+    daemon: i64,
+    /// The wait after it.
+    wait: Duration,
+}
+
+/// How long to wait before connecting again when the connection to `daemon` is lost, which held for
+/// `held`; `last` is the one lost before it. At once; but an app too slow for the daemon is let go
+/// of, reads everything again and is let go of again, so it waits ever longer. A daemon that ended
+/// says nothing about the app.
+fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     match last {
-        Some(last) if held < HELD => (last * 2).clamp(SECOND, LONGEST),
+        Some(last) if last.daemon == daemon && held < HELD => {
+            (last.wait * 2).clamp(SECOND, LONGEST)
+        }
         _ => Duration::ZERO,
     }
+}
+
+/// [`Finder::wait`], on a thread of its own: it can take longer than the executor's few may be held.
+async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
+    let (done, waited) = oneshot::channel();
+    std::thread::spawn(move || {
+        finder.wait(&socket_path(), wait);
+        done.send(finder).ok()
+    });
+    waited.await.ok()
 }
 
 /// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
@@ -114,12 +136,12 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
     // The first look begins here, beside the window's first frame: neither waits for the other.
     let mut looking = look(cx.background_executor(), Finder::default(), None);
     cx.spawn_in(window, async move |this, cx| {
-        let mut paused = None;
+        let mut last = None;
         // Tells the model when a lost connection is not made good within a second.
         let mut _late = Task::ready(());
         loop {
-            let (finder, result) = looking.await;
-            let wait = match result {
+            let (mut finder, result) = looking.await;
+            match result {
                 Ok((conn, rx)) => {
                     let since = Instant::now();
                     let ok = this.update_in(cx, |v, window, cx| {
@@ -143,7 +165,15 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                         };
                         this.update_in(cx, late).ok(); // no window, nobody to tell
                     });
-                    *paused.insert(pause(paused, since.elapsed()))
+                    let daemon = finder.daemon();
+                    let wait = pause(last, daemon, since.elapsed());
+                    last = Some(Lost { daemon, wait });
+                    if !wait.is_zero() {
+                        let Some(back) = wait_for(finder, wait).await else {
+                            return;
+                        };
+                        finder = back;
+                    }
                 }
                 Err(no) => {
                     let ok = this.update_in(cx, |v, window, cx| {
@@ -152,11 +182,8 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if ok.is_err() {
                         return;
                     }
-                    SECOND
+                    cx.background_executor().timer(SECOND).await;
                 }
-            };
-            if !wait.is_zero() {
-                cx.background_executor().timer(wait).await;
             }
             let pressed = this.update(cx, |v, _| v.live_mut().and_then(|l| l.model.pressed.take()));
             let Ok(pressed) = pressed else {
@@ -221,11 +248,27 @@ mod tests {
         let mut last = None;
         let mut waits = vec![];
         for _ in 0..8 {
-            let wait = *last.insert(pause(last, secs(5)));
+            let wait = pause(last, 1, secs(5));
+            last = Some(Lost { daemon: 1, wait });
             waits.push(wait.as_secs());
         }
         assert_eq!(waits, [0, 1, 2, 4, 8, 16, 30, 30]);
-        assert_eq!(pause(last, secs(60)), secs(0), "it kept up for a minute");
+        assert_eq!(pause(last, 1, secs(60)), secs(0), "it kept up for a minute");
+    }
+
+    #[test]
+    fn a_new_daemon_is_connected_to_at_once_and_counted_anew() {
+        let secs = Duration::from_secs;
+        let slow = Lost {
+            daemon: 1,
+            wait: secs(16),
+        };
+        assert_eq!(pause(Some(slow), 2, secs(5)), secs(0));
+        let first = Lost {
+            daemon: 2,
+            wait: secs(0),
+        };
+        assert_eq!(pause(Some(first), 2, secs(5)), secs(1));
     }
 
     #[test]

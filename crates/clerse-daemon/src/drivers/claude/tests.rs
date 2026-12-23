@@ -5,7 +5,7 @@ use super::parser::{AskLine, CliEvent, classify, parse_line};
 use super::translate::{Out, Translator};
 use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
 use crate::execution::turn::per_turn_cost;
-use clerse_protocol::{Allow, EndReason, ToolKind};
+use clerse_protocol::{Allow, EndReason, RuleSource, ToolKind};
 use serde_json::{Value, json};
 
 fn fixture_text(name: &str) -> String {
@@ -1156,7 +1156,7 @@ fn thinking_is_told_once_and_each_stretch_ends() {
 
 #[test]
 fn an_ask_says_what_may_be_answered() {
-    let allow = |kind, requires_user_interaction| {
+    let allow = |kind, requires_user_interaction, ask_rule| {
         let mut t = chat();
         t.begin();
         let ask = CliEvent::CanUseTool(AskLine {
@@ -1167,6 +1167,7 @@ fn an_ask_says_what_may_be_answered() {
             input: Value::Null,
             description: None,
             decision_reason: None,
+            ask_rule,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
             unknown: vec![
@@ -1184,15 +1185,20 @@ fn an_ask_says_what_may_be_answered() {
                     "Asks because of this path: /etc/x",
                     "Clerse does not know this part: later = \"x\"",
                 ];
-                assert_eq!(a.details, says);
+                assert_eq!(
+                    (a.details, a.ask_rule),
+                    (says.map(String::from).into(), ask_rule)
+                );
                 a.allow
             }
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(allow(ToolKind::Command, false), Allow::Always);
-    assert_eq!(allow(ToolKind::Command, true), Allow::Once);
-    assert_eq!(allow(ToolKind::Question, false), Allow::Once);
+    assert_eq!(allow(ToolKind::Command, false, None), Allow::Always);
+    assert_eq!(allow(ToolKind::Command, true, None), Allow::Once);
+    assert_eq!(allow(ToolKind::Question, false, None), Allow::Once);
+    let rule = Some(RuleSource::Project);
+    assert_eq!(allow(ToolKind::Command, false, rule), Allow::Once);
 }
 
 /// The `request_id` of the one line in `out`, which must be a `request`.

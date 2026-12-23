@@ -73,7 +73,7 @@ async fn an_answer_after_the_deadline_is_too_late() {
         on_request(&app, pid, asst, turn_tx, ask);
         let id = app.perms.pending()[0].request_id.clone();
         let mut open = app.perms.lock();
-        open.pending.get_mut(&id).unwrap().req.deadline_ms = now_ms();
+        open.pending.get_mut(&id).unwrap().req.deadline_ms = Some(now_ms());
         drop(open);
         let answer = respond(&app, &id, decision, None, None);
         assert_eq!(answer.unwrap_err().code, ErrorCode::NotFound);
@@ -107,6 +107,7 @@ fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         details: vec![],
         description: None,
         decision_reason: None,
+        ask_rule: None,
         allow: Allow::Always,
         mode,
         outlives: false,
@@ -132,8 +133,11 @@ async fn deny_and_stop_goes_to_who_has_the_session_with_the_no_to_say() {
             bash_ask("r1", PermissionMode::Auto),
         );
         let id = app.perms.pending()[0].request_id.clone();
-        on_timeout_expired(&app, &id);
-        on_timeout_expired(&app, &id); // answered by now
+        let deadline = app.perms.pending()[0].deadline_ms.unwrap();
+        on_timeout_expired(&app, &id, deadline - 1);
+        assert!(turn_rx.try_recv().is_err(), "not yet");
+        on_timeout_expired(&app, &id, deadline);
+        on_timeout_expired(&app, &id, deadline); // answered by now
         let decided = turn_rx.try_recv().expect("the turn is told");
         assert!(turn_rx.try_recv().is_err(), "once");
         assert_eq!(decided.stop, stops);
@@ -322,6 +326,10 @@ fn a_verdict_is_one_line_for_one_request() {
             "The user put this off: go on without it for now",
         ),
         (No::TimedOut, "Timed out waiting for approval in Clerse"),
+        (
+            No::Away,
+            "The user is away. Decide yourself and say what you assumed.",
+        ),
     ] {
         assert_eq!(
             read(Say::Deny(no)),
@@ -369,4 +377,112 @@ async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
     let decided = inbox(&app, 0).unwrap().decided;
     let ids: Vec<_> = decided.iter().map(|d| &d.request.request_id).collect();
     assert_eq!(ids, [&answered]);
+}
+
+fn question(request_id: &str) -> Ask {
+    Ask {
+        tool_name: "AskUserQuestion".into(),
+        kind: ToolKind::Question,
+        input: json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]}),
+        allow: Allow::Once,
+        ..bash_ask(request_id, PermissionMode::Auto)
+    }
+}
+
+fn set_wait(app: &Arc<App>, waits: bool) {
+    let key = QUESTIONS_WAIT_KEY;
+    app.store.set_setting("global", key, &json!(waits)).unwrap();
+    questions_wait_changed(app);
+}
+
+/// A question waits unless the user said otherwise. Not one of an agent the daemon runs: nobody may
+/// look there, and a reply waits for that agent. A request for a permission never waits.
+#[tokio::test]
+async fn only_a_question_of_a_chat_waits() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, _turn) = unbounded_channel();
+    let has_deadline = |ask: Ask| {
+        on_request(&app, pid, asst, tx.clone(), ask);
+        let asked = app.perms.pending().pop().unwrap(); // those without one are last
+        app.perms.lock().pending.clear();
+        asked.deadline_ms.is_some()
+    };
+    let of_an_agent = || Ask {
+        started_by: Some(asst),
+        ..question("a")
+    };
+    assert!(!has_deadline(question("q")));
+    assert!(has_deadline(of_an_agent()));
+    assert!(has_deadline(bash_ask("b", PermissionMode::Auto)));
+    set_wait(&app, false);
+    assert!(has_deadline(question("q")));
+    set_wait(&app, true);
+    assert!(!has_deadline(question("q")));
+}
+
+/// The setting reaches the questions that are open, and every client hears the new deadline.
+#[tokio::test]
+async fn an_open_question_follows_the_setting_at_once() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, mut turn) = unbounded_channel();
+    on_request(
+        &app,
+        pid,
+        asst,
+        tx.clone(),
+        bash_ask("b", PermissionMode::Auto),
+    );
+    let command = app.perms.pending().remove(0);
+    on_request(&app, pid, asst, tx, question("q"));
+    let mut events = app.events.subscribe();
+    let mut told = || {
+        let (_, event) = events.try_recv().ok()?;
+        match &*event {
+            Event::PermissionDeadline {
+                request_id,
+                deadline_ms,
+                counts_from,
+            } => Some((request_id.clone(), *deadline_ms, *counts_from)),
+            other => panic!("{other:?}"),
+        }
+    };
+    let asked = || app.perms.pending().pop().unwrap();
+    let id = asked().request_id;
+    let before = now_ms();
+    set_wait(&app, false);
+    let (from, to) = asked().span().unwrap();
+    assert!(from >= before && to - from == 60_000, "all of its time");
+    assert_eq!(told(), Some((id.clone(), Some(to), Some(from))));
+    set_wait(&app, false);
+    assert_eq!(
+        (told(), asked().span()),
+        (None, Some((from, to))),
+        "no news"
+    );
+    set_wait(&app, true);
+    assert_eq!(told(), Some((id.clone(), None, None)));
+    assert_eq!((asked().deadline_ms, asked().counts_from), (None, None));
+    // The timer of the deadline it had.
+    on_timeout_expired(&app, &id, to);
+    assert!(turn.try_recv().is_err());
+    assert_eq!(app.perms.pending()[0], command, "a permission is as it was");
+}
+
+/// Never a bare no, never an answer in the user's place, and never "deny and stop".
+#[tokio::test]
+async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let stop = json!("stop");
+    app.store
+        .set_setting("global", ON_TIMEOUT_KEY, &stop)
+        .unwrap();
+    set_wait(&app, false);
+    let (tx, mut turn) = unbounded_channel();
+    on_request(&app, pid, asst, tx, question("q"));
+    let id = app.perms.pending()[0].request_id.clone();
+    on_timeout_expired(&app, &id, i64::MAX);
+    let decided = turn.try_recv().unwrap();
+    assert!(!decided.stop);
+    assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
+    assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::Away));
 }

@@ -399,12 +399,13 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     };
     script.says.send(DriverEvent::Ask(ask)).unwrap();
     until(|| !app.perms.pending().is_empty()).await;
     let slot = app.claim_turn(Some(chat), 1).unwrap();
-    permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id);
+    permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id, i64::MAX);
     until(|| !script.stdin.is_empty()).await;
     assert_eq!(script.stdin.try_recv().unwrap(), "Deny(TimedOut)");
     let stopped = tokio::time::timeout(Duration::from_millis(20), slot.cancel.notified()).await;

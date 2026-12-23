@@ -10,19 +10,21 @@ use gpui::{
 };
 
 /// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
-pub fn perm_timeout_soon(seconds_left: u32) -> bool {
-    seconds_left <= 10
+pub fn perm_timeout_soon(seconds_left: Option<u32>) -> bool {
+    seconds_left.is_some_and(|left| left <= 10)
 }
 
 /// The permission card's countdown label (M34, artifact `times out in Ns`), after what answers it now
-/// when that is no key.
-pub fn perm_timeout_label(seconds_left: u32, keys: CardKeys) -> String {
+/// when that is no key. A card without a deadline (`None`) says only that.
+pub fn perm_timeout_label(seconds_left: Option<u32>, keys: CardKeys) -> String {
     let how = match keys {
-        CardKeys::Work => "",
-        CardKeys::InBox => "Esc for keys \u{b7} ",
-        CardKeys::Elsewhere => "click to answer \u{b7} ",
+        CardKeys::Work => None,
+        CardKeys::InBox => Some("Esc for keys".to_owned()),
+        CardKeys::Elsewhere => Some("click to answer".to_owned()),
     };
-    format!("{how}times out in {seconds_left}s")
+    let left = seconds_left.map(|left| format!("times out in {left}s"));
+    let parts: Vec<_> = how.into_iter().chain(left).collect();
+    parts.join(" \u{b7} ")
 }
 
 /// What the keys on a request card do now.
@@ -59,6 +61,19 @@ fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
             "enter" => icon(Icon::CornerDownLeft, u(11.), color(fg)).into_any_element(),
             _ => (mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(key)).into_any_element(),
         })
+}
+
+/// Padding of a card and its border, a side.
+const PERM_PAD_X: f32 = 13.;
+const PERM_BORDER: f32 = 1.;
+/// What an answer's button has beside its label: padding, keycap and gap.
+const PERM_KEY_BESIDE: f32 = 3. + 20. + 6. + 8.;
+
+/// Whether an answer named `label` stands on one line of a card in a text column `column` wide. By
+/// the count of its letters, half an em each: they differ in width.
+pub fn perm_key_fits(label: &str, column: f32) -> bool {
+    let row = column - PERM_INDENT - 2. * (PERM_PAD_X + PERM_BORDER);
+    PERM_KEY_BESIDE + label.chars().count() as f32 * TYPE_PERM_KEY * 0.5 <= row
 }
 
 /// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
@@ -219,7 +234,7 @@ fn perm_box() -> Div {
     div()
         .debug_selector(|| "perm-card".into())
         .w_full()
-        .px(u(13.))
+        .px(u(PERM_PAD_X))
         .py(u(11.))
         .flex()
         .flex_col()

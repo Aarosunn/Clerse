@@ -200,6 +200,7 @@ mod tests {
             age_of(Ok(DaemonVersion {
                 version: version.into(),
                 protocol,
+                started_at: 1,
                 work,
                 put_aside: None,
                 replaced: false,

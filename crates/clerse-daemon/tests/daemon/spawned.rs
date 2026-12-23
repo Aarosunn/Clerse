@@ -704,6 +704,35 @@ async fn a_childs_ask_that_nobody_answers_is_denied_and_stops_nothing() {
     assert_eq!(work["turns"], json!(1), "its chat's reply goes on");
 }
 
+/// Its chat is in no window, and the reply that started it waits for its answer: so its question does
+/// not wait, whatever the setting says.
+#[tokio::test]
+async fn a_childs_question_is_handed_back_when_its_time_is_over() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let set = json!({"scope": "global", "key": "permission_timeout_secs", "value": 1});
+    c.call("settings.set", set).await;
+    let asks = json!({"type": "control_request", "request_id": "r", "request": {
+        "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "tool_use_id": "q",
+        "input": {"questions": [{"question": "Which?", "options": [{"label": "A"}]}]}}});
+    let child = [
+        init_line(),
+        asks.to_string(),
+        assistant_text_line("I took A."),
+        result_line("I took A."),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    let ask = c.control_request().await;
+    assert_eq!((ask.node_id, ask.agent_id), (reply, Some(id)));
+    assert!(ask.deadline_ms.is_some());
+    assert!(c.resolved().await.1.contains("timed out"));
+    assert_eq!(ended(&mut c, id).await.status, AgentStatus::Done);
+}
+
 #[tokio::test]
 async fn children_are_no_chats_and_their_cost_is_their_chats() {
     let input = json!({"name": "n", "task": "t", "account": 2});

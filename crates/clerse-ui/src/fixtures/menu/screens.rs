@@ -158,6 +158,7 @@ pub(super) fn settings() -> Settings {
                 unit: s("s"),
                 focused: true,
             },
+            questions_wait: true,
             when_passes: DropdownSetting {
                 label: s("When the timeout passes"),
                 options: vec![

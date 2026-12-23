@@ -553,8 +553,12 @@ impl Translator {
                     id,
                     tool_id: a.tool_use_id,
                     agent: a.agent_id,
-                    // An answer to these is the user's input, not a policy.
-                    allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
+                    // An answer to the first two is the user's input, not a policy; by the third, the
+                    // settings want each one asked.
+                    allow: if a.requires_user_interaction
+                        || a.kind == ToolKind::Question
+                        || a.ask_rule.is_some()
+                    {
                         Allow::Once
                     } else {
                         Allow::Always
@@ -567,6 +571,7 @@ impl Translator {
                     details: ask_details(&a.unknown),
                     description: a.description,
                     reason: a.decision_reason,
+                    ask_rule: a.ask_rule,
                 }));
             }
             CliEvent::AskGone { request_id } => {

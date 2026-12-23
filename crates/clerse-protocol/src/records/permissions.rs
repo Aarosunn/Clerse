@@ -57,7 +57,7 @@ pub enum PermissionOutcome {
     Denied,
     /// `defer`: for the CLI a deny, for the user "not now".
     Deferred,
-    /// The deadline denied it.
+    /// The deadline denied it, or answered it as a question the user did not answer.
     TimedOut,
     /// The turn ended or was stopped first.
     Cancelled,
@@ -94,6 +94,14 @@ pub enum Allow {
     No,
 }
 
+impl PermissionRequest {
+    /// From when to when its time runs, for a client's countdown. `None`: it has no deadline, or its
+    /// begin is not known.
+    pub fn span(&self) -> Option<(i64, i64)> {
+        Some((self.counts_from.or(self.requested_at)?, self.deadline_ms?))
+    }
+}
+
 impl Allow {
     /// `true`: a client may offer `d`.
     pub fn takes(self, d: Decision) -> bool {
@@ -103,6 +111,23 @@ impl Allow {
             Decision::Deny | Decision::Defer => true,
         }
     }
+}
+
+/// Whose settings hold the `ask` rule that a request comes from.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleSource {
+    /// The project's own, which everyone who works on it has.
+    Project,
+    /// The user's own for this project.
+    Local,
+    /// The user's own for every project.
+    User,
+    /// The organization's.
+    Managed,
+    /// None of these. Also how a value this build does not know reads.
+    #[serde(other)]
+    Other,
 }
 
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
@@ -142,12 +167,20 @@ pub struct PermissionRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_reason: Option<String>,
-    /// Unix ms (daemon clock): when the CLI asked, so `deadline_ms - requested_at` is the
-    /// request's whole span (a client's countdown bar). `None` in rows stored before the field.
+    /// An `ask` rule of the CLI's settings wants this asked every time: no [`AllowRule`] answers it,
+    /// and `allow` is never `always`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_rule: Option<RuleSource>,
+    /// Unix ms (daemon clock): when the CLI asked. `None` in rows stored before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at: Option<i64>,
-    /// Unix milliseconds; the daemon denies automatically after this.
-    pub deadline_ms: i64,
+    /// Unix ms: the daemon answers by itself after this. `None`: it waits for the user (a question,
+    /// while `global/questions_wait` is on). [`Event::PermissionDeadline`](crate::Event) changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<i64>,
+    /// Unix ms: when the time to `deadline_ms` began, if not at `requested_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_from: Option<i64>,
     /// The permission mode of the turn that asks.
     #[serde(default, deserialize_with = "mode_or_auto")]
     pub mode: PermissionMode,
@@ -156,7 +189,7 @@ pub struct PermissionRequest {
 /// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Inbox {
-    /// Still waiting, soonest deadline first (the same list `events.subscribe` returns).
+    /// Still waiting, soonest deadline first, then those without one (the same list `events.subscribe` returns).
     pub pending: Vec<PermissionRequest>,
     /// Answered or timed out since `since`, newest first.
     pub decided: Vec<DecidedPermission>,
