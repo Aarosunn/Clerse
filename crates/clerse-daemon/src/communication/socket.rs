@@ -293,30 +293,93 @@ struct Waiting {
     size: usize,
 }
 
-/// What a call does to one that would go ahead of it.
-#[derive(Clone, Copy, PartialEq)]
-enum Effect {
-    None,
-    /// It can start the turn that a Stop behind it is for.
-    StartsTurn,
-    /// A `permission.respond` behind it means something else than one before it.
-    ChangesAnswers,
+/// Whether what comes after `job` can go ahead of it.
+fn is_harmless(job: &Job) -> bool {
+    match job {
+        Job::Call(request) => changes_no_answer(&request.call),
+        Job::StopAgain(..) => false,
+        Job::Late(_) | Job::Refuse(_) => true,
+    }
 }
 
-fn effect(job: &Job) -> Effect {
-    let Job::Call(request) = job else {
-        return Effect::None;
-    };
-    match request.call {
-        Call::TurnSend { .. }
+/// `call` changes nothing about turns, rights, rules, accounts, folders or settings: a
+/// `permission.respond` means the same before and after it, and it starts no turn that a Stop could be
+/// for. Only what is known to be so. Each call is named, so that a new one is decided here.
+fn changes_no_answer(call: &Call) -> bool {
+    match call {
+        // They read.
+        Call::ProjectList {}
+        | Call::CollectionList {}
+        | Call::NodeList { .. }
+        | Call::AsideList { .. }
+        | Call::CanvasGet { .. }
+        | Call::ViewList { .. }
+        | Call::AttachmentGet { .. }
+        | Call::ContextUsage { .. }
+        | Call::PlanGet { .. }
+        | Call::EventsSubscribe { .. }
+        | Call::InboxList { .. }
+        | Call::AllowRuleList {}
+        | Call::FolderGet { .. }
+        | Call::FolderList {}
+        | Call::SettingsGet { .. }
+        | Call::AccountList {}
+        | Call::UsageLimits {}
+        | Call::UsageCost { .. }
+        | Call::DaemonVersion {}
+        | Call::AgentList { .. }
+        | Call::AgentNodes { .. }
+        | Call::ShellList { .. }
+        | Call::ShellRunning {}
+        | Call::ShellOutput { .. }
+        | Call::ChatGetMode { .. }
+        | Call::ProjectFiles { .. } => true,
+        // They change where something stands, what it is called, or how it is shown.
+        Call::ProjectAdd { .. }
+        | Call::ProjectUpdate { .. }
+        | Call::ProjectUpdateMany { .. }
+        | Call::CollectionAdd { .. }
+        | Call::CollectionMove { .. }
+        | Call::CollectionDelete { .. }
+        | Call::CollectionRestore { .. }
+        | Call::ChatUpdate { .. }
+        | Call::ChatCanvas { .. }
+        | Call::ReplyUpdate { .. }
+        | Call::BranchDock { .. }
+        | Call::CanvasSet { .. }
+        | Call::ViewCreate { .. }
+        | Call::ViewUpdate { .. }
+        | Call::ViewDelete { .. }
+        | Call::ViewRestore { .. } => true,
+        Call::NodeDelete { .. }
+        | Call::NodeRestore { .. }
+        | Call::BranchCreate { .. }
+        | Call::TurnSend { .. }
         | Call::TurnResend { .. }
+        | Call::TurnRestore { .. }
+        | Call::TurnCancel { .. }
+        | Call::AsideAsk { .. }
+        | Call::AsideCancel { .. }
+        | Call::AsideDelete { .. }
+        | Call::AsideRestore { .. }
         | Call::AsideBranch { .. }
-        | Call::ShellTell { .. } => Effect::StartsTurn,
-        Call::ChatSetMode { .. }
+        | Call::ContextRefresh { .. }
+        | Call::PermissionRespond { .. }
         | Call::AllowRuleDelete { .. }
         | Call::AllowRuleRestore { .. }
-        | Call::SettingsSet { .. } => Effect::ChangesAnswers,
-        _ => Effect::None,
+        | Call::FolderAnswer { .. }
+        | Call::SettingsSet { .. }
+        | Call::AccountAdd { .. }
+        | Call::AccountUpdate { .. }
+        | Call::AccountModels { .. }
+        | Call::UsageRefresh { .. }
+        | Call::ChatCommands { .. }
+        | Call::ChatDescribe { .. }
+        | Call::ChatSetMode { .. }
+        | Call::ChatClear { .. }
+        | Call::ShellStop { .. }
+        | Call::ShellTell { .. }
+        | Call::DaemonStop { .. } => false,
     }
 }
 
@@ -333,8 +396,8 @@ struct Calls {
     /// `None` while the request that is being done has it.
     sub: Option<Sub>,
     doing: Doing<(Sub, Option<String>)>,
-    /// Of what is being done.
-    effect: Effect,
+    /// What is being done [`is_harmless`], or nothing is.
+    is_harmless: bool,
     ahead: VecDeque<Ahead>,
     doing_ahead: Doing<Option<String>>,
 }
@@ -350,7 +413,7 @@ impl Calls {
             line: VecDeque::new(),
             sub: Some(Sub::default()),
             doing: None,
-            effect: Effect::None,
+            is_harmless: true,
             ahead: VecDeque::new(),
             doing_ahead: None,
         }
@@ -390,15 +453,13 @@ impl Calls {
     /// it to do in its place in the line.
     fn go_ahead(&mut self, request: Request) -> Option<Job> {
         match &request.call {
-            Call::TurnCancel { node_id } if self.is_behind(Effect::StartsTurn) => {
+            Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let found = Arc::new(AtomicBool::new(false));
                 self.ahead.push_back(Ahead::Stop(*node_id, found.clone()));
                 self.begin_ahead();
                 Some(Job::StopAgain(request, found))
             }
-            Call::PermissionRespond { .. } if self.is_behind(Effect::ChangesAnswers) => {
-                Some(Job::Call(request))
-            }
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
             Call::TurnCancel { .. }
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
@@ -411,8 +472,9 @@ impl Calls {
         }
     }
 
-    fn is_behind(&self, what: Effect) -> bool {
-        self.effect == what || self.line.iter().any(|w| effect(&w.job) == what)
+    /// All that is before it is harmless.
+    fn can_go_ahead(&self) -> bool {
+        self.is_harmless && self.line.iter().all(|w| is_harmless(&w.job))
     }
 
     fn begin_ahead(&mut self) {
@@ -444,7 +506,7 @@ impl Calls {
 
     /// Called when nothing is being done.
     fn begin(&mut self, job: Job) {
-        self.effect = effect(&job);
+        self.is_harmless = is_harmless(&job);
         let mut sub = self.sub.take().expect("nothing is being done");
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
@@ -486,7 +548,7 @@ impl Calls {
                 out
             }
             done = result(&mut self.doing) => {
-                (self.doing, self.effect) = (None, Effect::None);
+                (self.doing, self.is_harmless) = (None, true);
                 let (sub, out) = done?;
                 self.sub = Some(sub);
                 Ok(out)

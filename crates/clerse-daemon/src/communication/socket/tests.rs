@@ -438,3 +438,45 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     let want = ["2", "assistant_delta", changed, "3", changed, "4", "5"];
     assert_eq!(said, want);
 }
+
+/// The user says no to the folder's settings, or changes the login, and then allows an agent: it had
+/// started with what was there before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, _, reply) = with_chat(&dir);
+    let mut client = Client::of(&app);
+    for (method, params) in [
+        (
+            "folder.answer",
+            json!({"project_id": project, "claude": "no"}),
+        ),
+        ("account.update", json!({"account_id": 1, "name": "other"})),
+    ] {
+        let mut session = permissions::Asks::new(&app);
+        let request = asks(&app, &mut session, project, reply);
+        let held = hold(&app);
+        let slow = json!({"project_id": project, "state": "active"});
+        client.ask(1, "project.update", slow).await;
+        client.ask(2, method, params).await;
+        let yes = json!({"request_id": request, "decision": "allow"});
+        client.ask(3, "permission.respond", yes).await;
+        client.ask(4, "aside.cancel", json!({"aside_id": 99})).await;
+        assert_eq!(client.next().await, "4", "{method}: all are read by now");
+        assert_eq!(app.perms.pending().len(), 1, "{method}");
+        drop(held);
+        let mut answers = vec![];
+        while answers.len() < 3 {
+            let said = client.next().await;
+            if let Some(id) = said
+                .split(' ')
+                .next_back()
+                .and_then(|id| id.parse::<u64>().ok())
+            {
+                answers.push(id);
+            }
+        }
+        assert_eq!(answers, [1, 2, 3], "{method}");
+        assert!(app.perms.pending().is_empty(), "{method}");
+    }
+}
