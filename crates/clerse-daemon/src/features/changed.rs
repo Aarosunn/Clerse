@@ -205,6 +205,10 @@ mod tests {
 
     const START: SystemTime = SystemTime::UNIX_EPOCH;
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a `Seen` beside the `None` of a gone file"
+    )]
     fn at(secs: u64) -> Seen {
         Some((1, START + Duration::from_secs(secs)))
     }

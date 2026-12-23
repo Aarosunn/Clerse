@@ -163,14 +163,14 @@ impl RenderOnce for Bulge {
 mod tests {
     use super::*;
 
-    fn row(i: usize, top: f32) -> Option<BulgeRow> {
-        Some(BulgeRow {
+    fn row(i: usize, top: f32) -> BulgeRow {
+        BulgeRow {
             item: SideItem::Nav(i),
             label: "Recent".into(),
             count: None,
             alert: false,
             top,
-        })
+        }
     }
 
     #[test]
@@ -180,7 +180,7 @@ mod tests {
         }
         let mut m = BulgeMotion::default();
         assert_eq!(m.frame(100., 0.), None);
-        m.aim(row(0, 0.), 0., 1000.);
+        m.aim(Some(row(0, 0.)), 0., 1000.);
         assert_eq!(m.frame(100., 1000.).unwrap().reveal, 0.);
         let half = m.frame(100., 1120.).unwrap();
         assert!(half.reveal > 0.5 && half.reveal < 1. && half.moving);
@@ -198,8 +198,8 @@ mod tests {
             return;
         }
         let mut m = BulgeMotion::default();
-        m.aim(row(0, 0.), 0., 0.);
-        m.aim(row(1, 38.), 100., 1000.);
+        m.aim(Some(row(0, 0.)), 0., 0.);
+        m.aim(Some(row(1, 38.)), 100., 1000.);
         let start = m.frame(160., 1000.).unwrap();
         assert_eq!((start.top, start.ink, start.width), (0., 0., Some(100.)));
         let mid = m.frame(160., 1110.).unwrap();
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(mid.reveal, 1.);
         let end = m.frame(160., 1220.).unwrap();
         assert_eq!((end.top, end.ink, end.width), (38., 1., None));
-        m.aim(row(1, 20.), 160., 2000.);
+        m.aim(Some(row(1, 20.)), 160., 2000.);
         assert_eq!(m.frame(160., 2000.).unwrap().top, 20.);
     }
 }

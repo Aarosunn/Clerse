@@ -400,7 +400,7 @@ impl Workbench {
             .scene
             .sections
             .first()
-            .map_or(0, |s| (s.tiled.as_ref()).map_or(0, |t| t.chat as NodeId));
+            .map_or(0, |s| (s.tiled.as_ref()).map_or(0, |t| t.chat));
         self.start_carry(held, chat, Point::default(), None, cx);
         if let Some(c) = &mut self.carrying {
             let mut on = Carry::new(c.let_go_at, c.let_go_at.w, TAB_GRAB, false, true, 0.);

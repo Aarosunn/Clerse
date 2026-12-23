@@ -135,8 +135,10 @@ pub(crate) mod counted {
         });
     }
 
-    // SAFETY: every call goes to `System` unchanged, which upholds the contract; only counters are
-    // added. `unsafe` because `GlobalAlloc` can be implemented no other way.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "every call goes to `System` unchanged, which upholds the contract of `GlobalAlloc`"
+    )]
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             add(layout.size() as isize);

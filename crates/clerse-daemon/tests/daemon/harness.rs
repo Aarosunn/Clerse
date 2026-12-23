@@ -552,3 +552,8 @@ pub(crate) async fn setting(c: &mut Client, key: &str, value: Value) {
 pub(crate) fn spawns(env: &Env) -> usize {
     env.log().matches("argv ").count()
 }
+
+pub(crate) fn send_signal(pid: i32, signal: i32) {
+    // SAFETY: `kill` takes two integers and touches no memory of this process.
+    unsafe { libc::kill(pid, signal) };
+}

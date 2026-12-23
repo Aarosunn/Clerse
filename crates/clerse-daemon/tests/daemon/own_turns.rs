@@ -2,7 +2,8 @@
 //! 0009): each is a reply of its own. It has the agent's answer, or an interrupt would end the agents.
 
 use crate::harness::{
-    Client, Env, ask_line, init_line, perm_of, result_line, spawns, tool_result_line, tool_use_line,
+    Client, Env, ask_line, init_line, perm_of, result_line, send_signal, spawns, tool_result_line,
+    tool_use_line,
 };
 use crate::sessions::fake_pids;
 use clerse_protocol::{
@@ -481,7 +482,7 @@ async fn a_report_that_was_not_told_goes_with_the_next_message() {
         let agent = ended("toolu_a1", AgentStatus::Done).await;
         assert_eq!(agent.answer.as_deref(), Some("Found by a1."));
         if dies {
-            unsafe { libc::kill(fake_pids(&env)[0] as i32, libc::SIGKILL) };
+            send_signal(fake_pids(&env)[0] as i32, libc::SIGKILL);
         }
         ended("toolu_a2", AgentStatus::Stopped).await;
 

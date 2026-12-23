@@ -369,7 +369,10 @@ pub(super) fn reply_pieces<'a>(
     }
 }
 
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "separate borrows of the caller's state"
+)]
 pub(super) fn reply_items<'a>(
     n: &Node,
     folder: &str,

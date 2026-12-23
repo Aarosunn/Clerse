@@ -576,7 +576,6 @@ impl RenderOnce for ContextPopup {
         let height = geo.read(cx).height.clone();
         let measured = height.get();
         let probe = {
-            let height = height;
             gpui::canvas(
                 move |b, _, _| {
                     if height.get() == Pixels::ZERO {

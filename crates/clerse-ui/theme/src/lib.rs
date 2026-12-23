@@ -12,7 +12,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod mark;
-#[expect(clippy::approx_constant)]
+#[expect(clippy::approx_constant, reason = "generated outline points")]
 pub mod mark_data;
 pub mod motion;
 pub mod shapes;
