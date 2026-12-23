@@ -155,7 +155,7 @@ impl ThreadWindow {
                     ui::ComposerHit::Press => WinEvent::Select(id),
                     h => WinEvent::Composer(h),
                 };
-                on(ev, w, cx)
+                on(ev, w, cx);
             },
         );
         let composer = if new_chat {
@@ -226,7 +226,7 @@ impl ThreadWindow {
                         .collect(),
                     open: self.plan_open,
                     on_toggle: Rc::new(move |_, cx| {
-                        if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                        if let Some(m) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
                             m.update(cx, |t, cx| {
                                 t.plan_open = !t.plan_open;
                                 cx.notify();
@@ -235,11 +235,11 @@ impl ThreadWindow {
                     }),
                     on_pin: Rc::new(move |w, cx| {
                         let hit = RowHit::Tool(ToolClick::PinPlan);
-                        on_pin(WinEvent::Row(id, row, hit), w, cx)
+                        on_pin(WinEvent::Row(id, row, hit), w, cx);
                     }),
                     on_dismiss: Rc::new(move |w, cx| {
                         let hit = RowHit::Tool(ToolClick::DismissPlan);
-                        on_x(WinEvent::Row(id, row, hit), w, cx)
+                        on_x(WinEvent::Row(id, row, hit), w, cx);
                     }),
                 },
             );

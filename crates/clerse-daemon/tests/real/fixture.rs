@@ -5,9 +5,9 @@ use serde_json::{Map, Number, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub const PROJECT: &str = "/tmp/clerse-fixture-proj";
-pub const PROJECT_KEY: &str = "-tmp-clerse-fixture-proj";
-pub const SOCKET: &str = "/run/user/1000/cc-socks/0.sock";
+pub(crate) const PROJECT: &str = "/tmp/clerse-fixture-proj";
+pub(crate) const PROJECT_KEY: &str = "-tmp-clerse-fixture-proj";
+pub(crate) const SOCKET: &str = "/run/user/1000/cc-socks/0.sock";
 const HOME_PLACEHOLDER: &str = "/home/user";
 const CREDENTIAL_PREFIXES: &[&str] = &[
     "sk-ant-",
@@ -19,7 +19,7 @@ const CREDENTIAL_PREFIXES: &[&str] = &[
     "ya29.",
 ];
 const TOKEN_RUN: usize = 40;
-pub const BUILTIN_LISTS: &[(&str, &str)] =
+pub(crate) const BUILTIN_LISTS: &[(&str, &str)] =
     &[("2.1.339", include_str!("claude-commands-2.1.339.txt"))];
 const KNOWN_UUID_KEYS: &[&str] = &[
     "uuid",
@@ -31,14 +31,14 @@ const RESETS_AT: &[(&str, i64)] = &[("five_hour", 1_800_000_000), ("seven_day", 
 const RESETS_SAID: &str = "resets 8am (UTC)";
 
 #[derive(Debug, Default)]
-pub struct Personal {
+pub(crate) struct Personal {
     home: Option<String>,
     user: Option<String>,
     host: Option<String>,
 }
 
 impl Personal {
-    pub fn of_this_machine() -> Personal {
+    pub(crate) fn of_this_machine() -> Personal {
         let host = ["/proc/sys/kernel/hostname", "/etc/hostname"]
             .iter()
             .find_map(|p| std::fs::read_to_string(p).ok())
@@ -46,7 +46,11 @@ impl Personal {
         Personal::new(std::env::var("HOME").ok(), std::env::var("USER").ok(), host)
     }
 
-    pub fn new(home: Option<String>, user: Option<String>, host: Option<String>) -> Personal {
+    pub(crate) fn new(
+        home: Option<String>,
+        user: Option<String>,
+        host: Option<String>,
+    ) -> Personal {
         Personal {
             home: home.filter(|h| !h.is_empty() && h != "/"),
             user: user.filter(|u| !u.is_empty() && u != "user"),
@@ -56,7 +60,7 @@ impl Personal {
 }
 
 #[derive(Debug)]
-pub struct BuiltinList {
+pub(crate) struct BuiltinList {
     pub version: &'static str,
     pub commands: HashSet<&'static str>,
     pub agents: HashSet<&'static str>,
@@ -88,7 +92,7 @@ impl BuiltinList {
     }
 }
 
-pub fn builtin_lists() -> Vec<BuiltinList> {
+pub(crate) fn builtin_lists() -> Vec<BuiltinList> {
     BUILTIN_LISTS
         .iter()
         .map(|(v, text)| BuiltinList::parse(v, text))
@@ -104,7 +108,7 @@ fn builtin_list(version: Option<&str>) -> BuiltinList {
     BuiltinList::parse(v, text)
 }
 
-pub fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
+pub(crate) fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
     let fixer = PathFixer::new(me, project);
     let names = Names::of(text);
     let mut out = String::with_capacity(text.len());
@@ -660,7 +664,7 @@ fn write_sorted(v: &Value, out: &mut String) {
     }
 }
 
-pub fn findings(text: &str, me: &Personal) -> Vec<String> {
+pub(crate) fn findings(text: &str, me: &Personal) -> Vec<String> {
     let names = Names::of(text);
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {

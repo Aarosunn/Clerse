@@ -19,8 +19,8 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 pub(crate) mod acp;
-pub mod claude;
-pub mod codex;
+pub(crate) mod claude;
+pub(crate) mod codex;
 pub(crate) mod event;
 #[cfg(test)]
 mod harm;

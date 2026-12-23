@@ -8,21 +8,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CAP: Usd = Usd::dollars(50);
-pub const PROCESS_CAP: Usd = Usd::dollars(1);
-pub const DEFAULT_MODEL: &str = "haiku";
+pub(crate) const CAP: Usd = Usd::dollars(50);
+pub(crate) const PROCESS_CAP: Usd = Usd::dollars(1);
+pub(crate) const DEFAULT_MODEL: &str = "haiku";
 const HEADER: &str = "date,test,model,total_cost_usd";
 
 /// Whole micro-dollars: ten f64 rows of 0.1 add up to 0.9999999999999999.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Usd(u64);
+pub(crate) struct Usd(u64);
 
 impl Usd {
-    pub const fn dollars(d: u64) -> Usd {
+    pub(crate) const fn dollars(d: u64) -> Usd {
         Usd(d * 1_000_000)
     }
 
-    pub fn from_f64(usd: f64) -> Result<Usd, String> {
+    pub(crate) fn from_f64(usd: f64) -> Result<Usd, String> {
         if usd.is_finite() && usd >= 0.0 {
             Ok(Usd((usd * 1e6).round() as u64))
         } else {
@@ -58,7 +58,7 @@ impl fmt::Display for Usd {
     }
 }
 
-pub fn reserve(max_processes: u32) -> Usd {
+pub(crate) fn reserve(max_processes: u32) -> Usd {
     Usd(PROCESS_CAP.0.saturating_mul(u64::from(max_processes)))
 }
 
@@ -70,7 +70,7 @@ fn capped_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/scripts/real/claude-capped.sh")
 }
 
-pub fn spent(ledger: &str) -> Result<Usd, String> {
+pub(crate) fn spent(ledger: &str) -> Result<Usd, String> {
     if ledger.is_empty() {
         return Err(format!(
             "the ledger is empty; its first line must be `{HEADER}`"
@@ -113,7 +113,7 @@ fn row_cost(line: &str) -> Result<Usd, String> {
     Usd::parse(cost)
 }
 
-pub fn check_budget(spent: Usd, reserve: Usd, cap: Usd) -> Result<(), String> {
+pub(crate) fn check_budget(spent: Usd, reserve: Usd, cap: Usd) -> Result<(), String> {
     if spent.saturating_add(reserve) <= cap {
         return Ok(());
     }
@@ -123,7 +123,7 @@ pub fn check_budget(spent: Usd, reserve: Usd, cap: Usd) -> Result<(), String> {
     ))
 }
 
-pub fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<String, String> {
+pub(crate) fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<String, String> {
     plain_field("date", date)?;
     plain_field("test", test)?;
     plain_field("model", model)?;
@@ -140,7 +140,7 @@ fn plain_field(name: &str, value: &str) -> Result<(), String> {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct ProcessCost {
+pub(crate) struct ProcessCost {
     pub usd: Usd,
     pub settled: bool,
 }
@@ -148,7 +148,7 @@ pub struct ProcessCost {
 /// The last `result`'s `total_cost_usd`, which counts up over a session. With a turn in flight or no result:
 /// `cap`, or the last total if that is higher. `/clear` (`conversation_reset`) starts a session whose totals
 /// begin at 0 (`session_clear.ndjson`), so the one before it is added.
-pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
+pub(crate) fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
     let mut banked = Usd(0);
     let mut last_total = None;
     let mut settled = false;
@@ -185,7 +185,7 @@ pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
 }
 
 #[derive(Debug, Default, PartialEq)]
-pub struct RunSpend {
+pub(crate) struct RunSpend {
     pub usd: Usd,
     pub processes: usize,
     pub unsettled: usize,
@@ -321,7 +321,7 @@ impl Ledger {
     }
 }
 
-pub struct RealRun {
+pub(crate) struct RealRun {
     test: String,
     model: String,
     ledger: Ledger,
@@ -332,12 +332,12 @@ pub struct RealRun {
 }
 
 impl RealRun {
-    pub fn start(test: &str, max_processes: u32) -> Option<RealRun> {
+    pub(crate) fn start(test: &str, max_processes: u32) -> Option<RealRun> {
         let model = model_from(std::env::var("CLERSE_REAL_MODEL").ok());
         RealRun::start_with(test, max_processes, &model)
     }
 
-    pub fn start_with(test: &str, max_processes: u32, model: &str) -> Option<RealRun> {
+    pub(crate) fn start_with(test: &str, max_processes: u32, model: &str) -> Option<RealRun> {
         if !enabled(std::env::var("CLERSE_REAL").ok().as_deref()) {
             eprintln!("skipped {test}: real tier, set CLERSE_REAL=1 to run it (spends quota)");
             return None;
@@ -348,7 +348,7 @@ impl RealRun {
         Some(run.unwrap_or_else(|e| panic!("{e}")))
     }
 
-    pub fn open(
+    pub(crate) fn open(
         test: &str,
         max_processes: u32,
         model: &str,
@@ -406,19 +406,19 @@ impl RealRun {
         })
     }
 
-    pub fn model(&self) -> &str {
+    pub(crate) fn model(&self) -> &str {
         &self.model
     }
 
-    pub fn dir(&self) -> &Path {
+    pub(crate) fn dir(&self) -> &Path {
         self.dir.path()
     }
 
-    pub fn claude_bin(&self) -> &Path {
+    pub(crate) fn claude_bin(&self) -> &Path {
         &self.claude_bin
     }
 
-    pub fn record(mut self) {
+    pub(crate) fn record(mut self) {
         self.finish().unwrap_or_else(|e| panic!("real tier: {e}"));
     }
 

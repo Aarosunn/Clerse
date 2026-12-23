@@ -161,7 +161,7 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    pub fn emit(&self, project_id: ProjectId, event: Event) {
+    pub(crate) fn emit(&self, project_id: ProjectId, event: Event) {
         // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
@@ -209,7 +209,10 @@ impl App {
     }
 
     fn note_activity(&self, project_id: ProjectId, goes_on: Option<i64>) {
-        let mut sent = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sent = self
+            .activity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let known = sent.get(&project_id).copied().flatten();
         if goes_on.is_some_and(|made| known.is_some_and(|since| since <= made)) {
             return;
@@ -230,7 +233,7 @@ impl App {
         }
     }
 
-    pub fn emit_to_all(&self, event: Event) {
+    pub(crate) fn emit_to_all(&self, event: Event) {
         self.emit(NO_PROJECT, event);
     }
 
@@ -373,7 +376,9 @@ impl App {
 
     fn turns(&self) -> InOrder<std::sync::MutexGuard<'_, Vec<ActiveTurn>>> {
         in_time::in_order(LockOrder::Turns, || {
-            self.turns.lock().unwrap_or_else(|e| e.into_inner())
+            self.turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         })
     }
 
@@ -397,13 +402,13 @@ impl App {
 
     fn work_beside(&self, turns: &[ActiveTurn]) -> Work {
         fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
-            len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
+            len(&m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) as u32
         }
         let agents = turns.iter().filter(|t| t.parent.is_some()).count();
         Work {
             turns: (turns.len() - agents) as u32,
-            asides: count(&self.asides, |a| a.len()),
-            descriptions: count(&self.describing, |d| d.len()),
+            asides: count(&self.asides, std::collections::HashMap::len),
+            descriptions: count(&self.describing, std::collections::HashSet::len),
             shells: self.shells.count(),
             agents: self.agents_running.load(Ordering::SeqCst) + agents as u32,
         }
@@ -509,8 +514,11 @@ impl App {
             .collect()
     }
 
-    pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
-        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    pub(crate) fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
+        let mut tasks = self
+            .tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while tasks.try_join_next().is_some() {}
         tasks.spawn(fut);
     }
@@ -588,8 +596,13 @@ impl Handle {
             accept.abort();
             let _ = accept.await;
         }
-        let mut tasks =
-            std::mem::take(&mut *self.app.tasks.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut tasks = std::mem::take(
+            &mut *self
+                .app
+                .tasks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         tasks.shutdown().await;
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");

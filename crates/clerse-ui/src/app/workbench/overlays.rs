@@ -128,7 +128,7 @@ impl Workbench {
                             cx.stop_propagation();
                         }
                     });
-                    let pinch = this.clone();
+                    let pinch = this;
                     window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
@@ -324,7 +324,7 @@ impl Workbench {
                     &v,
                     window,
                     |t, _, c: &crate::hub::live::Click, window, cx| {
-                        t.menu_click(c.clone(), window, cx)
+                        t.menu_click(c.clone(), window, cx);
                     },
                 )
                 .detach();
@@ -397,7 +397,7 @@ impl Workbench {
             &canvas_keys(),
             ui::KeysGrid::CANVAS,
             move |_, cx| {
-                me.update(cx, |t, cx| t.close_help(cx)).ok();
+                me.update(cx, super::Workbench::close_help).ok();
             },
         );
         div()

@@ -8,7 +8,7 @@ fn start(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     let mut m = Model::new(FOLDER);
     m.start_in_folder(FOLDER.into());
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
-    wb.update(cx, |t, cx| t.show_splash(cx));
+    wb.update(cx, super::super::Workbench::show_splash);
     draw(cx);
     (wb, cx)
 }
@@ -22,7 +22,7 @@ fn answer(
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&call, Ok(value));
-        })
+        });
     });
 }
 
@@ -52,7 +52,7 @@ fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut Te
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_connected();
-        })
+        });
     });
     for (call, value) in steps {
         play(cx);
@@ -80,8 +80,8 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("canvas-no-daemon").is_none());
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            l.model.on_unreachable(NoDaemon::Down("no room".into()))
-        })
+            l.model.on_unreachable(NoDaemon::Down("no room".into()));
+        });
     });
     play(cx);
     assert!(wb.read_with(cx, |t, _| t.splash.is_none() && t.view() == View::Canvas));
@@ -99,7 +99,7 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_connected();
-        })
+        });
     });
     assert!(!says(cx));
 }
@@ -122,7 +122,7 @@ fn start_with_chats(
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_connected();
-        })
+        });
     });
     let steps = [
         (Call::ProjectList {}, json!([])),
@@ -149,7 +149,7 @@ fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut Test
     change(cx, &|m| m.on_disconnected("gone"));
     assert!(cx.debug_bounds("canvas-restart").is_none(), "not tried yet");
     change(cx, &|m| {
-        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+        m.on_unreachable(NoDaemon::Down("it stopped".into()));
     });
     let notice = cx.debug_bounds("canvas-no-daemon").expect("why");
     let c = crate::app::chrome::canvas_rect(1600., 1000.);
@@ -177,13 +177,9 @@ fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut Test
     let instead = cx.debug_bounds("canvas-restart").unwrap();
     assert!(instead.contains(&button.center()), "in the same place");
     cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
-    assert_eq!(
-        model(cx),
-        (None, Some(old.clone())),
-        "pressed on another one"
-    );
+    assert_eq!(model(cx), (None, Some(old)), "pressed on another one");
     change(cx, &|m| {
-        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+        m.on_unreachable(NoDaemon::Down("it stopped".into()));
     });
     click(cx, button.center());
     draw(cx);

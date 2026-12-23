@@ -442,7 +442,7 @@ fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
         collection_id: None,
         state: Some(ItemState::Archived),
     };
-    let mixed = vec![update.clone(), Call::ViewDelete { view_id: 7 }];
+    let mixed = vec![update, Call::ViewDelete { view_id: 7 }];
     let calls = m.act("mixed", vec![], mixed);
     go_out(&mut m, 1, &calls);
     breaks(&mut m, 1, &calls);

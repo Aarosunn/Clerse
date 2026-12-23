@@ -12,14 +12,14 @@ use clerse_protocol::{Driver, UsageWindow};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-pub use crate::drivers::rpc::event::{
+pub(super) use crate::drivers::rpc::event::{
     Ask, AskKind, Event, Failure, FailureKind, InputQuestion, Status, Tokens, ToolEnd, ToolOutcome,
     ToolStart, TurnEnd, usage,
 };
-pub use clerse_protocol::ToolKind;
+pub(super) use clerse_protocol::ToolKind;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct LimitWindow {
+pub(crate) struct LimitWindow {
     pub limit_id: String,
     pub name: Option<String>,
     pub minutes: Option<u32>,
@@ -30,7 +30,7 @@ pub struct LimitWindow {
 pub(super) const DEFAULT_LIMIT: &str = "codex";
 const MAX_KEPT: usize = 64 * 1024;
 
-pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> + '_ {
+pub(super) fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> + '_ {
     [&limits.primary, &limits.secondary]
         .into_iter()
         .flatten()
@@ -65,14 +65,14 @@ pub(super) fn usage_window(w: LimitWindow) -> UsageWindow {
     }
 }
 
-pub struct Translator {
+pub(super) struct Translator {
     root: String,
     threads: HashMap<String, Thread>,
     sent: bool,
 }
 
 impl Translator {
-    pub fn new(thread_id: impl Into<String>) -> Self {
+    pub(super) fn new(thread_id: impl Into<String>) -> Self {
         Self {
             root: thread_id.into(),
             threads: HashMap::new(),
@@ -84,7 +84,7 @@ impl Translator {
         self.sent = sent;
     }
 
-    pub fn push(&mut self, routed: Routed, out: &mut VecDeque<Event>) {
+    pub(super) fn push(&mut self, routed: Routed, out: &mut VecDeque<Event>) {
         let Routed { thread_id, message } = routed;
         let from = out.len();
         if !self.threads.contains_key(&thread_id) {

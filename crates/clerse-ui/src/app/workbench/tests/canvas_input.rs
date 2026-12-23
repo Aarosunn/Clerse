@@ -39,7 +39,7 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
     );
     let c = chrome::canvas_rect(1600., 1000.);
     wb.update(cx, |t, cx| {
-        t.set_zoom(1.6, point(c.x + c.w / 2., c.y + c.h / 2.), cx)
+        t.set_zoom(1.6, point(c.x + c.w / 2., c.y + c.h / 2.), cx);
     });
     let before = cam(cx);
     resize(cx, 1000., 640.);
@@ -490,7 +490,7 @@ fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(a, None, none);
     cx.simulate_mouse_move(a + point(px(60.), px(-200.)), None, none);
     wb.update(cx, |t, _| {
-        t.frozen_ms = Some(Duration::from_millis(30).as_secs_f64() * 1e3)
+        t.frozen_ms = Some(Duration::from_millis(30).as_secs_f64() * 1e3);
     });
     draw(cx);
     let lit = wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len());
@@ -636,7 +636,7 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         map,
         "a key while it leaves reaches nothing under it"
     );
-    wb.update(cx, |t, cx| t.show_splash(cx));
+    wb.update(cx, super::super::Workbench::show_splash);
     cx.simulate_keystrokes("m");
     assert_eq!(
         wb.read_with(cx, |t, _| t.scene.minimap),
@@ -1062,7 +1062,7 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
             let up = items.len() - 20;
             w.scroll_to_item(up);
             cx.notify();
-        })
+        });
     });
     cx.run_until_parked();
     let after = thumb(cx);

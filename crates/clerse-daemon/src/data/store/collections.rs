@@ -3,7 +3,7 @@ use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     NoCollection(CollectionId),
     NoProject(ProjectId),
     InboxLocked,
@@ -11,10 +11,10 @@ pub enum Refusal {
     PastTheEnd,
 }
 
-pub type Outcome<T> = DbResult<Result<T, Refusal>>;
+pub(crate) type Outcome<T> = DbResult<Result<T, Refusal>>;
 
 impl Store {
-    pub fn list_collections(&self) -> DbResult<Vec<Collection>> {
+    pub(crate) fn list_collections(&self) -> DbResult<Vec<Collection>> {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, name FROM collections WHERE deleted_at IS NULL ORDER BY sort_order",
@@ -25,7 +25,7 @@ impl Store {
             .collect()
     }
 
-    pub fn add_collection(&self, name: &str) -> Outcome<Collection> {
+    pub(crate) fn add_collection(&self, name: &str) -> Outcome<Collection> {
         let db = self.db();
         if name_taken(&db, name)? {
             return Ok(Err(Refusal::NameTaken));
@@ -42,7 +42,7 @@ impl Store {
         }))
     }
 
-    pub fn move_collection(&self, id: CollectionId, to: u32) -> Outcome<(Collection, bool)> {
+    pub(crate) fn move_collection(&self, id: CollectionId, to: u32) -> Outcome<(Collection, bool)> {
         let mut db = self.db();
         let Some((c, from_order)) = live(&db, id)? else {
             return Ok(Err(Refusal::NoCollection(id)));
@@ -84,7 +84,7 @@ impl Store {
         Ok(Ok((Collection { position: to, ..c }, true)))
     }
 
-    pub fn delete_collection(&self, id: CollectionId) -> Outcome<Vec<Project>> {
+    pub(crate) fn delete_collection(&self, id: CollectionId) -> Outcome<Vec<Project>> {
         let mut db = self.db();
         if id == INBOX {
             return Ok(Err(Refusal::InboxLocked));
@@ -110,7 +110,7 @@ impl Store {
         Ok(Ok(moved))
     }
 
-    pub fn restore_collection(
+    pub(crate) fn restore_collection(
         &self,
         id: CollectionId,
         projects: &[ProjectId],
@@ -165,7 +165,12 @@ impl Store {
         Ok(Ok((c, Some(moved))))
     }
 
-    pub fn add_project_in(&self, path: &str, name: &str, id: CollectionId) -> Outcome<Project> {
+    pub(crate) fn add_project_in(
+        &self,
+        path: &str,
+        name: &str,
+        id: CollectionId,
+    ) -> Outcome<Project> {
         let db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
         if let Some(p) = db.query_row(&sql, [path], project_from_row).optional()? {

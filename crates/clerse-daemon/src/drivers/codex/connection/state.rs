@@ -376,7 +376,7 @@ impl State {
             return None;
         }
         let turn = self.turns.remove(thread_id);
-        let commands = self.runs_on(thread_id, turn.map(|t| t.commands).unwrap_or_default());
+        let commands = self.runs_on(thread_id, turn.map_or_default(|t| t.commands));
         let asks = self.take_asks(|ask| ask.from == thread_id);
         Some((commands, asks))
     }

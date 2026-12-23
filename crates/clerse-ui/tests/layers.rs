@@ -105,7 +105,7 @@ impl Render for Tile {
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
             .on_scroll_wheel(cx.listener(move |t, _, _, _| {
                 let _held = &of_layer;
-                t.wheels += 1
+                t.wheels += 1;
             }))
             .child(format!("{name} {}", self.label))
             .child(

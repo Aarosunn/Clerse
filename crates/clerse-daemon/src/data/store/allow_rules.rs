@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 impl Store {
-    pub fn allow_rules(&self) -> DbResult<Vec<AllowRule>> {
+    pub(crate) fn allow_rules(&self) -> DbResult<Vec<AllowRule>> {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, project_id, driver, tool, created_at, kind FROM allow_rules
@@ -23,7 +23,7 @@ impl Store {
         .collect()
     }
 
-    pub fn is_always_allowed(
+    pub(crate) fn is_always_allowed(
         &self,
         project: ProjectId,
         driver: Driver,
@@ -37,7 +37,7 @@ impl Store {
         )
     }
 
-    pub fn add_allow_rule(
+    pub(crate) fn add_allow_rule(
         &self,
         project: ProjectId,
         driver: Driver,
@@ -53,7 +53,7 @@ impl Store {
         Ok(n == 1)
     }
 
-    pub fn delete_allow_rule(&self, id: AllowRuleId, at: i64) -> DbResult<bool> {
+    pub(crate) fn delete_allow_rule(&self, id: AllowRuleId, at: i64) -> DbResult<bool> {
         let n = self.db().execute(
             "UPDATE allow_rules SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
             params![id, at],
@@ -61,7 +61,7 @@ impl Store {
         Ok(n == 1)
     }
 
-    pub fn restore_allow_rule(&self, id: AllowRuleId) -> DbResult<Option<bool>> {
+    pub(crate) fn restore_allow_rule(&self, id: AllowRuleId) -> DbResult<Option<bool>> {
         let db = self.db();
         let known: Option<i64> = db
             .query_row("SELECT id FROM allow_rules WHERE id = ?1", [id], |r| {

@@ -217,6 +217,27 @@ fn a_ring_still_opens_while_a_request_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_left_fan_comes_while_typing_and_its_buttons_leave_the_text(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update_in(cx, crate::app::workbench::Workbench::focus_composer);
+    redraw(cx);
+    cx.simulate_input("half a thought");
+    for button in ["radial-views", "radial-history"] {
+        open_left(&wb, cx);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Modifiers::none());
+        settle_popup(cx);
+        let typed = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+        assert_eq!(typed, "half a thought", "{button}");
+        assert_eq!(wb.read_with(cx, |t, _| t.left_popup_owner()), Some(1));
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.close_left_popup());
+        });
+        settle_popup(cx);
+    }
+}
+
+#[gpui::test]
 fn the_left_fans_history_button_opens_the_btw_history_and_the_fan_goes(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     open_left(&wb, cx);
@@ -406,12 +427,12 @@ fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
     };
     assert_eq!(fans(&wb, cx), [1, 5], "the chat and its branch");
     wb.update(cx, |t, cx| {
-        t.toggle(crate::app::workbench::Toggle::Focus, cx)
+        t.toggle(crate::app::workbench::Toggle::Focus, cx);
     });
     redraw(cx);
     assert_eq!(fans(&wb, cx), [1], "the dimmed branch has none");
     wb.update(cx, |t, cx| {
-        t.toggle(crate::app::workbench::Toggle::Focus, cx)
+        t.toggle(crate::app::workbench::Toggle::Focus, cx);
     });
     redraw(cx);
 
@@ -426,10 +447,10 @@ fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
         ("Add drawer", |t, on| t.add_open = on),
         ("switcher", |t, on| t.switcher = on.then_some(0)),
         ("controls popover", |t, on| {
-            t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
+            t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1));
         }),
         ("splash", |t, on| {
-            t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()))
+            t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()));
         }),
     ];
     for (what, set) in overlays {
@@ -838,7 +859,7 @@ fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
             from_item: 0,
             from_attachment: None,
             to_win: 42,
-        })
+        });
     });
     wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
     assert!(wb.read_with(cx, |t, _| t.radial.kids.contains_key(&1)));

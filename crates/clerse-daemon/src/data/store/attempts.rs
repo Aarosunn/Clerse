@@ -39,29 +39,29 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
 }
 
 #[derive(Default)]
-pub struct Along<'a> {
+pub(crate) struct Along<'a> {
     pub starts: Option<NewBranch>,
     pub reports: &'a [AgentId],
 }
 
 #[derive(Clone, Copy)]
-pub struct NewBranch {
+pub(crate) struct NewBranch {
     pub mode: PermissionMode,
     pub aside: Option<AsideId>,
 }
 
 impl Store {
-    pub fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
+    pub(crate) fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
         first_attempt(&self.db(), id)
     }
 
-    pub fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
+    pub(crate) fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
         let db = self.db();
         let mut stmt = db.prepare_cached(ATTEMPTS)?;
         stmt.query_map([id], |r| r.get(0))?.collect()
     }
 
-    pub fn standing(&self, id: NodeId) -> DbResult<NodeId> {
+    pub(crate) fn standing(&self, id: NodeId) -> DbResult<NodeId> {
         let standing = (self.db())
             .prepare_cached(STANDING)?
             .query_row([id], |r| r.get(0))
@@ -69,7 +69,7 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    pub fn insert_turn(
+    pub(crate) fn insert_turn(
         &self,
         account: AccountId,
         project_id: ProjectId,
@@ -106,7 +106,7 @@ impl Store {
         Ok((message, reply))
     }
 
-    pub fn send_draft(
+    pub(crate) fn send_draft(
         &self,
         id: NodeId,
         f: impl FnOnce(&mut Node),
@@ -129,7 +129,7 @@ impl Store {
         Ok(Some((message, reply)))
     }
 
-    pub fn stand(&self, id: NodeId) -> DbResult<Vec<Node>> {
+    pub(crate) fn stand(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let before = self.standing(id)?;
         if before == id {
             return Ok(vec![]);

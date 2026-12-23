@@ -4,7 +4,7 @@ use super::wire::{Answer, Granted, Open, Opened, ThreadEvent, ThreadOptions};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-pub struct Session {
+pub(super) struct Session {
     messages: ThreadEvents,
     granted: Granted,
     translator: Translator,
@@ -12,7 +12,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub async fn open(
+    pub(super) async fn open(
         connection: &Connection,
         open: &Open,
         options: &ThreadOptions,
@@ -34,11 +34,11 @@ impl Session {
         }
     }
 
-    pub fn thread_id(&self) -> &str {
+    pub(super) fn thread_id(&self) -> &str {
         self.messages.thread_id()
     }
 
-    pub fn answer(
+    pub(super) fn answer(
         &self,
         connection: &Arc<Connection>,
         ask: AskNumber,
@@ -56,15 +56,15 @@ impl Session {
         }
     }
 
-    pub fn sent(&mut self) {
+    pub(super) fn sent(&mut self) {
         self.translator.sent(true);
     }
 
-    pub fn not_sent(&mut self) {
+    pub(super) fn not_sent(&mut self) {
         self.translator.sent(false);
     }
 
-    pub async fn next(&mut self) -> Result<Event, ThreadEnd> {
+    pub(super) async fn next(&mut self) -> Result<Event, ThreadEnd> {
         loop {
             if let Some(event) = self.ready.pop_front() {
                 return Ok(event);

@@ -113,7 +113,7 @@ impl CodexSession {
             }
             Event::ResumeAt(turn) => DriverEvent::ResumeAt(turn),
             Event::TurnEnd { end, tokens, .. } => {
-                return self.turn_end(end, tokens.map(usage).unwrap_or_default());
+                return self.turn_end(end, tokens.map_or_default(usage));
             }
             Event::Plan(steps) => DriverEvent::Plan(steps.into_iter().map(step).collect()),
             Event::Context { max: None, .. } | Event::Mode(_) | Event::Commands(_) => return,

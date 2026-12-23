@@ -93,7 +93,7 @@ pub fn mode_pill(
         .keeps_press()
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .child(dot)
         .child(word);

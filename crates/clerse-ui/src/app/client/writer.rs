@@ -91,7 +91,7 @@ pub(super) struct Thread {
 }
 
 impl Writer {
-    pub fn start(
+    pub(super) fn start(
         stream: UnixStream,
         limits: Limits,
         stuck: impl Fn(bool) + Send + 'static,
@@ -138,7 +138,7 @@ impl Writer {
         Ok((writer, thread))
     }
 
-    pub fn push(&self, id: u64, line: String) -> io::Result<()> {
+    pub(super) fn push(&self, id: u64, line: String) -> io::Result<()> {
         let mut queue = self.shared.queue();
         if queue.ended {
             return Err(ErrorKind::BrokenPipe.into());
@@ -155,11 +155,11 @@ impl Writer {
         Ok(())
     }
 
-    pub fn written(&self) -> u64 {
+    pub(super) fn written(&self) -> u64 {
         self.shared.queue().written
     }
 
-    pub fn finish(&self, patience: Duration) {
+    pub(super) fn finish(&self, patience: Duration) {
         let busy = |q: &mut Queue| q.waiting > 0 && !q.ended;
         let changed = &self.shared.changed;
         drop(changed.wait_timeout_while(self.shared.queue(), patience, busy));
@@ -175,7 +175,7 @@ impl Drop for Writer {
 }
 
 impl Thread {
-    pub fn join(self) {
+    pub(super) fn join(self) {
         self.shared.end();
         self.stream.shutdown(Shutdown::Both).ok();
         self.thread.join().ok();

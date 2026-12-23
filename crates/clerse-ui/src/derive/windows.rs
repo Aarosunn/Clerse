@@ -53,7 +53,7 @@ pub(super) struct Ctx<'a> {
 impl Ctx<'_> {
     fn said_model(&self, account: AccountId) -> Option<String> {
         let said = self.said_model.get_or_init(|| said_models(self.model));
-        said.get(&account).map(|m| m.to_string())
+        said.get(&account).map(std::string::ToString::to_string)
     }
 
     pub(super) fn untouched(&self, n: &Node) -> bool {
@@ -97,7 +97,7 @@ pub(crate) struct Threads {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shape {
+pub(crate) struct Shape {
     id: NodeId,
     parent: Option<NodeId>,
     resend_of: Option<NodeId>,
@@ -824,7 +824,7 @@ fn composer(
         } else {
             "normal"
         },
-        context_tokens: tokens.map(format_tokens).unwrap_or_default(),
+        context_tokens: tokens.map_or_default(format_tokens),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
         context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: context.into(),

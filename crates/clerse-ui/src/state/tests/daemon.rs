@@ -562,7 +562,7 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
         m.apply(Event::ControlRequest(permission(
             "q",
             "AskUserQuestion",
-            input.clone(),
+            input,
         )));
         assert!(!is_question(&m.permissions[0]));
         assert!(matches!(
@@ -1647,7 +1647,7 @@ fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
         assert_eq!(input["answers"], json!({"one?": "other", "two?": "words"}));
     }
     let mut m = model();
-    m.apply(Event::ControlRequest(ask.clone()));
+    m.apply(Event::ControlRequest(ask));
     let calls = m.deny_with_reply("r1", "because");
     m.on_lost(9, &calls[0]);
     m.on_disconnected("gone");

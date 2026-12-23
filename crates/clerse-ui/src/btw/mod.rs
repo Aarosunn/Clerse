@@ -304,7 +304,7 @@ impl Workbench {
         }
         cx.observe(&input, |t, _, _| t.kept.changed = true).detach();
         let sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
-            t.ask_btw(e.0.clone(), w, cx)
+            t.ask_btw(e.0.clone(), w, cx);
         });
         self.btw.serial += 1;
         self.btw.leaving = None;
@@ -633,14 +633,14 @@ impl Workbench {
                         clerse_theme::Icon::History,
                         "btw history: past side questions of this chat",
                         history,
-                        go(|t, w, cx| t.toggle_btw_mode(w, cx)),
+                        go(super::app::workbench::Workbench::toggle_btw_mode),
                     )))
                     .child(ui::popout_glyph(
                         "btw-close",
                         clerse_theme::Icon::X,
                         "Close btw",
                         false,
-                        go(|t, w, cx| t.close_btw(w, cx)),
+                        go(super::app::workbench::Workbench::close_btw),
                     )),
             )
             .child(
@@ -680,7 +680,7 @@ impl Workbench {
                         .text_size(u(14.))
                         .text_color(color(TEXT))
                         .child(p.input.clone()),
-                )
+                );
             }
             (Some((_, q)), a) => {
                 let answer = match a {
@@ -722,6 +722,7 @@ impl Workbench {
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",
                         "Pin to View",
+                        true,
                         handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),
                     )));
                 }

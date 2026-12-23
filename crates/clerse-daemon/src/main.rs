@@ -54,8 +54,7 @@ async fn daemon() -> ExitCode {
         socket: clerse_protocol::socket_path(),
         db_path: clerse_protocol::data_dir().join(DB_FILE),
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "claude".into()),
+            .map_or_else(|| "claude".into(), PathBuf::from),
         codex_bin: clerse_daemon::find_codex(),
         find_agy: std::sync::Arc::new(clerse_daemon::find_agy),
         transcripts_dir: clerse_daemon::transcripts_dir(),

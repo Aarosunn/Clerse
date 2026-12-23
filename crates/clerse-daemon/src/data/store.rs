@@ -31,31 +31,31 @@ mod settings;
 mod shape;
 mod shells;
 mod views;
-pub use accounts::{AccountRow, ModelList, ModelsSaid};
+pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
-pub use attempts::{Along, NewBranch};
-pub use clear::ReplacedSession;
-pub use collections::{Outcome, Refusal};
+pub(crate) use attempts::{Along, NewBranch};
+pub(crate) use clear::ReplacedSession;
+pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
 use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
-pub use nodes::{cancel_pending, end_thinking};
-pub use path::Step;
+pub(crate) use nodes::{cancel_pending, end_thinking};
+pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate, refuse_foreign, refuse_newer};
 use settings::mark_head_on;
-pub use shells::ShellEnd;
+pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
 
-pub type DbResult<T> = rusqlite::Result<T>;
+pub(crate) type DbResult<T> = rusqlite::Result<T>;
 
 pub(crate) fn is_full(e: &rusqlite::Error) -> bool {
     e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
 }
 
-pub struct Store {
+pub(crate) struct Store {
     path: PathBuf,
     conn: Mutex<Connection>,
     live_text: Mutex<HashMap<NodeId, LiveText>>,
@@ -69,15 +69,14 @@ pub struct Store {
     put_aside: Mutex<Option<PathBuf>>,
 }
 
-pub fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 impl Store {
-    pub fn open(path: &Path) -> DbResult<Store> {
+    pub(crate) fn open(path: &Path) -> DbResult<Store> {
         Self::open_with(path, MIGRATIONS)
     }
 
@@ -98,7 +97,10 @@ impl Store {
                 kept.display()
             );
             let store = Self::open_with(path, migrations)?;
-            *store.put_aside.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
+            *store
+                .put_aside
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
             return Ok(store);
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -132,19 +134,19 @@ impl Store {
         })
     }
 
-    pub fn put_aside(&self) -> Option<PathBuf> {
+    pub(crate) fn put_aside(&self) -> Option<PathBuf> {
         (self.put_aside.lock())
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     }
 
-    pub fn to_disk(&self) -> &Notify {
+    pub(crate) fn to_disk(&self) -> &Notify {
         &self.to_disk
     }
 
     /// Where commits go first. SQLite locks the database file and the `-shm`, never this one, so closing
     /// it a second time frees no lock of SQLite's. https://sqlite.org/walformat.html#wal_locks
-    pub fn log_file(&self) -> PathBuf {
+    pub(crate) fn log_file(&self) -> PathBuf {
         let mut log = self.path.clone().into_os_string();
         log.push("-wal");
         log.into()
@@ -166,7 +168,7 @@ impl Store {
         Ok(Snapshot { db, live, coming })
     }
 
-    pub fn free_cache(&self) {
+    pub(crate) fn free_cache(&self) {
         let _ = self.db().release_memory();
     }
 

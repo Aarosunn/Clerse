@@ -34,7 +34,7 @@ pub fn popout_glyph(
         .hover(|st| st.bg(color(LEFT_POPUP_X_HOVER)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .group("popout-glyph")
         .tooltip(text_tip(tip))
@@ -49,22 +49,27 @@ pub fn popout_glyph(
 pub fn popout_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    primary: bool,
     on_click: RingHandler,
 ) -> impl IntoElement {
     let id: SharedString = id.into();
     let sel = id.clone();
-    text(TYPE_LABEL, BTW_PIN_TEXT)
+    let (bg, fg, over) = match primary {
+        true => (BTW_PIN, BTW_PIN_TEXT, SEND_HOVER),
+        false => (CONTROL_FILL, TEXT, hover_fill(CONTROL_FILL)),
+    };
+    text(TYPE_LABEL, fg)
         .id(ElementId::Name(id))
         .debug_selector(move || sel.to_string())
         .px(u(11.))
         .py(u(5.))
         .rounded(u(6.))
-        .bg(color(BTW_PIN))
+        .bg(color(bg))
         .cursor_pointer()
-        .hover(move |st| st.bg(color(SEND_HOVER)))
+        .hover(move |st| st.bg(color(over)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .child(label.into())
 }
@@ -242,7 +247,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                 .keeps_press()
                 .on_click(move |_: &ClickEvent, w, cx| {
                     cx.stop_propagation();
-                    on_click(w, cx)
+                    on_click(w, cx);
                 })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))

@@ -14,7 +14,7 @@ use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReplacedSession {
+pub(crate) struct ReplacedSession {
     pub id: i64,
     pub driver: Driver,
     pub config_dir: Option<String>,
@@ -31,7 +31,7 @@ const REPLACE_SESSION: &str =
          replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
 
 impl Store {
-    pub fn clear_window(
+    pub(crate) fn clear_window(
         &self,
         head: NodeId,
         new_epoch: u32,
@@ -122,7 +122,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub fn record_replaced_session(
+    pub(crate) fn record_replaced_session(
         &self,
         account: AccountId,
         session_id: &str,
@@ -141,7 +141,7 @@ impl Store {
         )
     }
 
-    pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
+    pub(crate) fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT s.id, s.session_id, s.cwd, s.replaced_at, s.config_dir, a.driver
@@ -161,7 +161,7 @@ impl Store {
         .collect()
     }
 
-    pub fn remove_replaced_session(&self, id: i64) -> DbResult<bool> {
+    pub(crate) fn remove_replaced_session(&self, id: i64) -> DbResult<bool> {
         Ok(self
             .db()
             .execute("DELETE FROM replaced_sessions WHERE id = ?1", [id])?
@@ -170,7 +170,7 @@ impl Store {
 
     /// What a next turn in any visible window could resume, a restored attempt's session and an
     /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
-    pub fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
+    pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
         struct MiniNode {
             id: NodeId,
             parent_id: Option<NodeId>,

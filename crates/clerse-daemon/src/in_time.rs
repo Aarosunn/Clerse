@@ -22,7 +22,9 @@ pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
     match on.try_lock() {
         Ok(locked) => locked,
         Err(TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(TryLockError::WouldBlock) => in_place(|| on.lock().unwrap_or_else(|e| e.into_inner())),
+        Err(TryLockError::WouldBlock) => {
+            in_place(|| on.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        }
     }
 }
 
@@ -101,7 +103,7 @@ struct AtWork {
 }
 
 impl Late {
-    pub fn run<T: Send + 'static>(
+    pub(crate) fn run<T: Send + 'static>(
         &self,
         folder: &Path,
         limit: Duration,
@@ -124,7 +126,7 @@ impl Late {
                 return None;
             }
             let news = self.0.news.wait_timeout(folders, left);
-            (folders, _) = news.unwrap_or_else(|e| e.into_inner());
+            (folders, _) = news.unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         folders.insert(folder.to_owned(), false);
         drop(folders);
@@ -157,12 +159,15 @@ impl Late {
     }
 
     #[cfg(test)]
-    pub fn is_at_work(&self, folder: &Path) -> bool {
+    pub(crate) fn is_at_work(&self, folder: &Path) -> bool {
         self.folders().contains_key(folder)
     }
 
     fn folders(&self) -> MutexGuard<'_, HashMap<PathBuf, bool>> {
-        self.0.folders.lock().unwrap_or_else(|e| e.into_inner())
+        self.0
+            .folders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -232,7 +237,7 @@ mod tests {
         let done = std::thread::scope(|all| {
             let run = || {
                 late.run(folder, LONG, |_| {
-                    std::thread::sleep(Duration::from_millis(5))
+                    std::thread::sleep(Duration::from_millis(5));
                 })
             };
             let all: Vec<_> = (0..8).map(|_| all.spawn(run)).collect();

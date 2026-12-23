@@ -132,7 +132,7 @@ fn a_send_in_a_branch_cut_loose_names_its_own_node(cx: &mut TestAppContext) {
         t.with_live(w, cx, |l| {
             l.model.select(Some(4));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     cx.simulate_keystrokes("enter");
@@ -316,7 +316,7 @@ pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     let (wb, cx) = open_family(cx);
     let title =
         |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).clear_title());
-    let held = |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.held_titles(cx));
+    let held = |cx: &mut VisualTestContext| wb.read_with(cx, super::super::Workbench::held_titles);
     let shown = |cx: &mut VisualTestContext| {
         ["win-from-frame-3", "win-cut-frame-3"].map(|s| cx.debug_bounds(s).is_some())
     };

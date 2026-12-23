@@ -26,7 +26,7 @@ const CLOCK_CHECK: Duration = Duration::from_secs(1);
 const MAX_OPEN: usize = 100;
 
 #[derive(Debug, PartialEq)]
-pub struct PermUpdate {
+pub(crate) struct PermUpdate {
     pub tool_use_id: String,
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
@@ -222,7 +222,7 @@ impl Drop for Asks {
 }
 
 #[derive(Default)]
-pub struct Permissions {
+pub(crate) struct Permissions {
     inner: Mutex<Inner>,
     rule_changes: Mutex<()>,
     deadline_changes: Mutex<()>,
@@ -244,7 +244,9 @@ struct Pending {
 
 impl Permissions {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn rule_changes(&self) -> in_time::InOrder<std::sync::MutexGuard<'_, ()>> {
@@ -265,7 +267,7 @@ impl Permissions {
         inner.pending.remove(id)
     }
 
-    pub fn pending(&self) -> Vec<PermissionRequest> {
+    pub(crate) fn pending(&self) -> Vec<PermissionRequest> {
         let mut out: Vec<_> = self
             .lock()
             .pending
@@ -277,7 +279,7 @@ impl Permissions {
     }
 }
 
-pub fn inbox(app: &App) -> Inbox {
+pub(crate) fn inbox(app: &App) -> Inbox {
     Inbox {
         pending: app.perms.pending(),
     }
@@ -359,9 +361,9 @@ enum OnTimeout {
     Stop,
 }
 
-pub const TIMEOUT_KEY: &str = "permission_timeout_secs";
+pub(crate) const TIMEOUT_KEY: &str = "permission_timeout_secs";
 
-pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
+pub(crate) const QUESTIONS_WAIT_KEY: &str = "questions_wait";
 
 fn questions_wait(app: &App) -> Result<bool, String> {
     Ok(app.store.global(QUESTIONS_WAIT_KEY)?.unwrap_or(true))
@@ -379,8 +381,8 @@ fn deadline(app: &App, can_wait: bool, now: i64) -> Result<Option<i64>, String> 
     Ok(Some(now + timeout_ms(app)?))
 }
 
-pub const ON_TIMEOUT_KEY: &str = "permission_on_timeout";
-pub const ON_TIMEOUT_VALUES: [&str; 2] = ["continue", "stop"];
+pub(crate) const ON_TIMEOUT_KEY: &str = "permission_on_timeout";
+pub(crate) const ON_TIMEOUT_VALUES: [&str; 2] = ["continue", "stop"];
 
 fn on_timeout(setting: Option<Value>) -> OnTimeout {
     match setting.as_ref().and_then(Value::as_str) {
@@ -511,7 +513,7 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     });
 }
 
-pub fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError> {
+pub(crate) fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
     let now = now_ms();
     let waits = value.as_bool().unwrap_or(true);
@@ -623,7 +625,7 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
-pub fn respond(
+pub(crate) fn respond(
     app: &Arc<App>,
     request_id: &str,
     decision: Decision,
@@ -771,11 +773,11 @@ fn rules_changed(app: &App) {
     }
 }
 
-pub fn allow_rules(app: &App) -> Result<Vec<AllowRule>, RpcError> {
+pub(crate) fn allow_rules(app: &App) -> Result<Vec<AllowRule>, RpcError> {
     app.store.allow_rules().map_err(internal)
 }
 
-pub fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
+pub(crate) fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     let removed = app
         .store
@@ -791,7 +793,7 @@ pub fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
+pub(crate) fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     match app.store.restore_allow_rule(id).map_err(internal)? {
         None => Err(RpcError::new(

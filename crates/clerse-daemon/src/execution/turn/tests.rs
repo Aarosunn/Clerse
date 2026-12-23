@@ -1409,7 +1409,7 @@ async fn a_call_that_is_still_written_is_shown_and_never_kept() {
     let row: String = raw.query_row(row, [id], |r| r.get(0)).unwrap();
     assert!(!row.contains("coming"), "a crash leaves none: {row}");
 
-    turn.handle(DriverEvent::ToolStart(tool(path.clone())));
+    turn.handle(DriverEvent::ToolStart(tool(path)));
     let now = read();
     assert_eq!((now.coming, now.tools.len()), (None, 1));
 

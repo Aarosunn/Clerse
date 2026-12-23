@@ -117,7 +117,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         WinKind::Terminal => {
             let cmd = shown(&str_of(&t.input, "command")).into_owned();
             let mut out = vec![format!("$ {cmd}")];
-            out.extend(t.result.as_deref().map(lines).unwrap_or_default());
+            out.extend(t.result.as_deref().map_or_default(lines));
             let footer = t
                 .result
                 .as_ref()
@@ -244,7 +244,7 @@ mod tests {
         let hunk = |old_start, new_start, lines: &[&str]| clerse_protocol::PatchHunk {
             old_start,
             new_start,
-            lines: lines.iter().map(|l| l.to_string()).collect(),
+            lines: lines.iter().map(std::string::ToString::to_string).collect(),
         };
         let mut next = Some(1);
         let patch = [
@@ -287,7 +287,7 @@ mod tests {
                 hunks: vec![clerse_protocol::PatchHunk {
                     old_start,
                     new_start,
-                    lines: lines.iter().map(|l| l.to_string()).collect(),
+                    lines: lines.iter().map(std::string::ToString::to_string).collect(),
                 }],
                 ..Default::default()
             }],

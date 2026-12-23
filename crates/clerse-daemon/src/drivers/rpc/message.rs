@@ -4,17 +4,17 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-pub const NOT_SERVED: i64 = -32601;
-pub const REFUSED: i64 = -32600;
+pub(crate) const NOT_SERVED: i64 = -32601;
+pub(crate) const REFUSED: i64 = -32600;
 
-pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+pub(crate) fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     d: D,
 ) -> Result<T, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Shown<T> {
+pub(crate) enum Shown<T> {
     #[default]
     Absent,
     Is(T),
@@ -22,11 +22,11 @@ pub enum Shown<T> {
 }
 
 impl<T> Shown<T> {
-    pub fn readable(&self) -> bool {
+    pub(crate) fn readable(&self) -> bool {
         !matches!(self, Self::Unreadable)
     }
 
-    pub fn get(self) -> Option<T> {
+    pub(crate) fn get(self) -> Option<T> {
         match self {
             Self::Is(value) => Some(value),
             Self::Absent | Self::Unreadable => None,
@@ -45,13 +45,13 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum RequestId {
+pub(crate) enum RequestId {
     Number(i64),
     Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-pub struct RpcError {
+pub(crate) struct RpcError {
     #[serde(default, deserialize_with = "lenient")]
     pub code: i64,
     #[serde(default, deserialize_with = "lenient")]
@@ -61,7 +61,7 @@ pub struct RpcError {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Line {
+pub(crate) enum Line {
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
@@ -94,7 +94,7 @@ struct Envelope {
     error: Option<RpcError>,
 }
 
-pub fn read(line: &[u8]) -> Line {
+pub(crate) fn read(line: &[u8]) -> Line {
     let m = match serde_json::from_slice::<Envelope>(line) {
         Ok(m) => m,
         Err(_) => match mend(line).and_then(|line| serde_json::from_str::<Envelope>(&line).ok()) {
@@ -120,7 +120,7 @@ pub fn read(line: &[u8]) -> Line {
     }
 }
 
-pub fn unread(start: &[u8], end: &[u8]) -> Line {
+pub(crate) fn unread(start: &[u8], end: &[u8]) -> Line {
     #[derive(Default)]
     struct Head {
         method: bool,
@@ -155,7 +155,7 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
     }
 }
 
-pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
+pub(crate) fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
     struct Find<'a> {
         path: &'a [&'a str],
         found: &'a mut Option<String>,

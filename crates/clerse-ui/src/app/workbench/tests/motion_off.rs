@@ -5,7 +5,7 @@ use clerse_theme::motion::desktop_asks;
 fn no_splash_stands_in_the_way(cx: &mut TestAppContext) {
     desktop_asks(true);
     let (wb, cx) = open_live(cx);
-    wb.update(cx, |t, cx| t.show_splash(cx));
+    wb.update(cx, super::super::Workbench::show_splash);
     draw(cx);
     assert!(wb.read_with(cx, |t, _| t.splash.is_none()));
     let map = wb.read_with(cx, |t, _| t.scene.minimap);

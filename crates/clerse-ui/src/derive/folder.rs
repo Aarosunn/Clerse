@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     fn texts(p: &FolderPart) -> Vec<&str> {
-        p.texts.iter().map(|t| t.as_ref()).collect()
+        p.texts.iter().map(std::convert::AsRef::as_ref).collect()
     }
 
     fn item(kind: FolderItemKind, name: &str, text: &str) -> FolderItem {
@@ -146,7 +146,10 @@ mod tests {
             named: vec![],
             files: vec![".claude/settings.json".into()],
             found,
-            problems: problems.iter().map(|p| p.to_string()).collect(),
+            problems: problems
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
         })
     }
 

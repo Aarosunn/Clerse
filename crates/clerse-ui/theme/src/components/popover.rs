@@ -218,31 +218,35 @@ pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> g
 }
 
 pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
-    let vp = window.viewport_size();
-    deferred(
-        anchored()
-            .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-            .child(
-                div()
-                    .id("popover-backdrop")
-                    .occlude()
-                    .flex_none()
-                    .w(vp.width)
-                    .h(vp.height)
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                        cx.stop_propagation();
-                        f(w, cx)
-                    }),
-            ),
+    under_popup(
+        cover(window).on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+            cx.stop_propagation();
+            f(w, cx);
+        }),
     )
-    .with_priority(1)
-    .into_any_element()
+}
+
+pub(super) fn cover(window: &Window) -> gpui::Stateful<gpui::Div> {
+    let vp = window.viewport_size();
+    div()
+        .id("popover-backdrop")
+        .occlude()
+        .flex_none()
+        .w(vp.width)
+        .h(vp.height)
+}
+
+pub(super) fn under_popup(cover: gpui::Stateful<gpui::Div>) -> AnyElement {
+    let whole = anchored().position(gpui::point(gpui::px(0.), gpui::px(0.)));
+    deferred(whole.child(cover))
+        .with_priority(1)
+        .into_any_element()
 }
 
 pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .when(open, |d| d.occlude())
+        .when(open, gpui::InteractiveElement::occlude)
         .flex()
         .rounded(u(10.))
         .bg(color(RAISED_CARD))

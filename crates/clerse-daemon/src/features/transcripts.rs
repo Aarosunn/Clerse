@@ -13,7 +13,7 @@ use std::time::Duration;
 const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
 /// ADR 0015.
-pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+pub(crate) const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 

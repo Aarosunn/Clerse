@@ -579,7 +579,7 @@ impl Model {
     pub(super) fn hub_refused(&mut self, call: &Call) {
         match call {
             Call::CollectionDelete { collection_id } => {
-                menu_live::collection_refused(&mut self.menu, *collection_id)
+                menu_live::collection_refused(&mut self.menu, *collection_id);
             }
             Call::ProjectUpdateMany { .. } => menu_live::update_refused(&mut self.menu, call),
             _ => {}

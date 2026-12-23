@@ -982,10 +982,10 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
     std::fs::write(&b, "two").unwrap();
     std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
     wb.update_in(cx, |t, w, cx| {
-        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx);
     });
     wb.update_in(cx, |t, w, cx| {
-        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx);
     });
     assert_eq!(chip_names(&wb, cx), ["a.txt"], "no second chip");
     wb.update_in(cx, |t, w, cx| t.attach_paths(&[png, b], true, w, cx));
@@ -1092,7 +1092,7 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
                     "a turn is running",
                 )),
             );
-        })
+        });
     });
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "hello");
     cx.simulate_keystrokes("escape");
@@ -1268,7 +1268,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
                 })),
             );
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
     assert_eq!(mode_of(&wb, cx), Some(P::Auto));
@@ -1297,7 +1297,7 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
         Some(Menu::Model)
     );
     wb.update_in(cx, |t, w, cx| {
-        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx)
+        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx);
     });
     assert_eq!(
         click_send("/vim", cx),
@@ -1524,7 +1524,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     let open = |t: &Workbench| t.controls.open.map(|(m, _)| m);
     assert_eq!(wb.read_with(cx, |t, _| open(t)), Some(Menu::Model));
     wb.update_in(cx, |t, w, cx| {
-        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx)
+        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx);
     });
     cx.simulate_keystrokes("enter");
     assert_eq!((text(cx), lit(cx)), (String::new(), None));
@@ -1584,7 +1584,7 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
             t.with_live(w, cx, |l| {
                 l.model.on_response(&call, Ok(value));
                 l.dirty = true;
-            })
+            });
         });
         cx.run_until_parked();
     };
@@ -1689,7 +1689,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     let clear = Call::ChatClear { node_id: 2 };
-    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear]);
     assert!(!is_empty(&wb, cx));
     incoming(
         &wb,
@@ -1722,7 +1722,7 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
             l.model
                 .on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
     wb.read_with(cx, |t, cx| {
@@ -1797,7 +1797,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
             t.with_live(w, cx, |l| {
                 l.model.on_response(&ask, Ok(json!({"files": files})));
                 l.dirty = true;
-            })
+            });
         });
         cx.run_until_parked();
     };
@@ -1981,7 +1981,7 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
         t.with_live(w, cx, |l| {
             l.model.on_response(&refresh, Ok(json!(answer)));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     assert!(
@@ -2002,7 +2002,7 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
             l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
                 node: next,
             })));
-        })
+        });
     });
     draw(cx);
     assert!(cx.debug_bounds("ctx-age").is_some());

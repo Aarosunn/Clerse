@@ -13,7 +13,7 @@ use crate::app::workbench::{Source, Workbench};
 use crate::state::Fetched;
 
 #[derive(Default)]
-pub struct SentPictures {
+pub(crate) struct SentPictures {
     list: HashMap<AttachmentId, Sent>,
     sizes: HashMap<AttachmentId, (f32, f32)>,
 }
