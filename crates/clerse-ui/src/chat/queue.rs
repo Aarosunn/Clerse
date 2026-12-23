@@ -14,6 +14,15 @@ pub struct Message {
     pub files: Vec<AttachmentInput>,
 }
 
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            files: vec![],
+        }
+    }
+}
+
 impl From<&str> for Message {
     fn from(text: &str) -> Self {
         Message {

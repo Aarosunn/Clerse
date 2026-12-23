@@ -120,7 +120,10 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        self.permissions.clear();
+        let front = self.front_request().map(str::to_string);
+        for req in std::mem::take(&mut self.permissions) {
+            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+        }
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
@@ -1041,7 +1044,12 @@ impl Model {
                         of.iter().map(|r| r.request_id.clone()).collect()
                     };
                     let there = ids(&waiting);
-                    self.lost_reasons.retain(|id, _| there.contains(id));
+                    // Their cards are gone: what was written for them goes to the chat's box.
+                    let shown = ids(&self.permissions);
+                    let gone = |id: &String| !there.contains(id) && !shown.contains(id);
+                    let lost = self.lost_reasons.extract_if(|id, _| gone(id));
+                    self.returned
+                        .extend(lost.map(|(_, (node, words))| (node, words.into())));
                     for id in ids(&self.permissions) {
                         if !there.contains(&id) {
                             self.drop_permission(&id);
@@ -1060,6 +1068,7 @@ impl Model {
                 if let Some(req) = self.drop_permission(request_id) {
                     self.answered.push(req);
                 }
+                self.sent_words.remove(request_id);
                 vec![]
             }
             Call::BranchCreate { message_id, .. } => {

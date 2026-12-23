@@ -108,6 +108,8 @@ pub(crate) struct RenameField {
 pub(crate) struct PermReply {
     pub win: WinId,
     pub request_id: String,
+    /// The message that asked.
+    pub node: clerse_protocol::NodeId,
     /// Which question of the request it answers; `None`: it says why not.
     pub question: Option<usize>,
     pub input: Entity<TextInput>,

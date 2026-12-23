@@ -188,6 +188,7 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     if l.model.connected || l.model.is_away() {
                         let pending = &l.model.permissions;
                         let due = crate::hub::live::due(&mut l.model.menu, pending, unix_ms());
+                        due.iter().for_each(|call| l.model.answer_sent(call));
                         if !due.is_empty() {
                             l.send_all(due);
                         }

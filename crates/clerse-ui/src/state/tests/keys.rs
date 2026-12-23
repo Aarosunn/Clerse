@@ -854,3 +854,113 @@ fn own_words_are_offered_where_the_cli_takes_them() {
     assert!(m.own_words);
     assert_eq!(m.answer_in_words("q", 1, "x").len(), 1);
 }
+
+fn gone(id: &str, outcome: PermissionOutcome) -> Event {
+    Event::PermissionResolved {
+        request_id: id.into(),
+        allowed: outcome == PermissionOutcome::Allowed,
+        reason: "gone".into(),
+        outcome: Some(outcome),
+        resolved_at: None,
+        message: None,
+        tool_use_id: None,
+    }
+}
+
+/// What the user wrote for a request goes to the box of its chat when nobody takes it any more,
+/// and only then.
+#[test]
+fn words_for_a_request_that_is_gone_go_to_the_chats_box() {
+    let input = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "And?", "options": [{"label": "B"}]},
+    ]});
+    let not_found = || Err(rpc(ErrorCode::NotFound));
+    let asked = || {
+        let mut m = model();
+        let ask = permission("q", "AskUserQuestion", input.clone());
+        m.apply(Event::ControlRequest(ask));
+        m
+    };
+    let words = |t: &str| vec![(2, crate::chat::queue::Message::from(t))];
+    // The first question was answered in words, then the time was up.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    m.apply(gone("q", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, words("neither"));
+    // An option is no text.
+    let mut m = asked();
+    m.key("1");
+    m.apply(gone("q", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, []);
+    // The answer was on its way, and came too late: whatever is heard first.
+    for event_first in [true, false] {
+        let mut m = asked();
+        m.answer_in_words("q", 0, "neither");
+        let calls = m.answer_in_words("q", 1, "both");
+        if event_first {
+            m.apply(gone("q", PermissionOutcome::TimedOut));
+            assert_eq!(m.returned, [], "not known yet");
+        }
+        m.on_response(&calls[0], not_found());
+        m.apply(gone("q", PermissionOutcome::TimedOut));
+        let all: Vec<_> = m.returned.iter().map(|r| r.1.text.as_str()).collect();
+        let all = all.join("\n\n");
+        assert!(all.contains("neither") && all.contains("both"), "{all}");
+        assert_eq!(all.matches("neither").count(), 1);
+    }
+    // It arrived.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    let calls = m.answer_in_words("q", 1, "both");
+    m.on_response(&calls[0], Ok(json!({})));
+    m.apply(gone("q", PermissionOutcome::Allowed));
+    assert_eq!(m.returned, []);
+    // The user declined after all.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    let calls = m.key("n");
+    m.on_response(&calls[0], Ok(json!({})));
+    assert_eq!(m.returned, []);
+    // No daemon.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    m.on_disconnected("gone");
+    assert_eq!(m.returned, words("neither"));
+}
+
+/// The Hub's reason: its request leaves, and so does one whose deny waits for `u`.
+#[test]
+fn a_reason_typed_in_the_hub_goes_to_the_chats_box_when_its_request_leaves() {
+    let ask = |id: &str| Event::ControlRequest(permission(id, "Bash", json!({"command": "ls"})));
+    let mut m = model();
+    press(&mut m, &["tab"]);
+    m.apply(ask("r1"));
+    m.apply(ask("r2"));
+    m.menu.layer = crate::hub::live::Layer::Waiting;
+    // The first key only picks the request that shows.
+    assert!(press(&mut m, &["y", "N", "n", "o"]).is_empty());
+    m.apply(gone("r1", PermissionOutcome::TimedOut));
+    let said = m.menu.toast_text().unwrap().to_string();
+    assert!(
+        said.starts_with("Timed out, denied") && said.contains("box"),
+        "{said}"
+    );
+    m.take_spill();
+    assert_eq!(m.returned, [], "still typed");
+    // What is typed on answers no other request.
+    assert!(press(&mut m, &["space", "y", "a", "y"]).is_empty());
+    assert!(m.menu.toast_text().unwrap().ends_with("no yay"));
+    assert!(m.menu.held.is_empty() && m.permissions.len() == 1);
+    press(&mut m, &["escape"]);
+    m.take_spill();
+    assert_eq!(m.returned, [(2, "no yay".into())]);
+    assert_eq!(m.menu.layer, crate::hub::live::Layer::Waiting);
+    // Denied with a reason, and taken back before it went out.
+    m.returned.clear();
+    press(&mut m, &["N", "x", "enter"]);
+    assert_eq!(m.menu.held.len(), 1, "{:?}", m.menu);
+    m.apply(gone("r2", PermissionOutcome::Cancelled));
+    assert_eq!(m.returned, [(2, "x".into())]);
+    assert!(m.menu.held.is_empty());
+}

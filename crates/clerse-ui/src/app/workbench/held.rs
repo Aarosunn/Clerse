@@ -75,6 +75,7 @@ impl Workbench {
         let Some(m) = self.live_mut().map(|l| &mut l.model) else {
             return;
         };
+        m.take_spill();
         if m.returned.is_empty() {
             return;
         }
@@ -113,9 +114,13 @@ impl Workbench {
     pub(crate) fn return_to_box(&mut self, win: WinId, message: Message, cx: &mut Context<Self>) {
         let Message { text, files } = message;
         if self.composer_win == Some(win) {
-            let typed = self.input.read(cx).text().to_string();
+            let input = self.input.read(cx);
+            let (typed, caret) = (input.text().to_string(), input.caret());
             self.input.update(cx, |i, cx| {
-                i.fill(Message::in_front(&text, &typed));
+                let all = Message::in_front(&text, &typed);
+                // The caret stays where it was in what is typed.
+                let at = all.len() - (typed.len() - caret).min(all.len());
+                i.fill_at(all, at);
                 cx.notify();
             });
             if let Some(l) = self.live_mut() {

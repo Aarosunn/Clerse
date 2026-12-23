@@ -32,6 +32,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             return None;
         }
     }
+    if st.editing == Editing::Spill {
+        waiting::spill_key(st, live, key);
+        return None;
+    }
     if st.editing != Editing::None {
         let out = edit_key(st, live, key);
         // Typing in a field leaves the page as drawn (menu.js does not redraw under a field);
@@ -393,26 +397,30 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                     st.editing = Editing::NewAccount(AccountField::Folder);
                     (on == AccountField::Folder).then(|| add_account(st))?
                 }
-                Editing::None => None,
+                Editing::None | Editing::Spill => None,
             }
         }
         k if !typed(k) => None,
         k => {
-            let text = field_text(st, field);
-            match k {
-                "backspace" => {
-                    text.pop();
-                }
-                "space" => text.push(' '),
-                k => text.push_str(k),
-            }
+            type_into(field_text(st, field), k);
             None
         }
     }
 }
 
+/// Key `key`, which is [`typed`], in `text`.
+pub(super) fn type_into(text: &mut String, key: &str) {
+    match key {
+        "backspace" => {
+            text.pop();
+        }
+        "space" => text.push(' '),
+        k => text.push_str(k),
+    }
+}
+
 /// A key a text field takes as typing: a character (a single char, or a multi-codepoint
 /// cluster: every key name is ASCII), space or backspace.
-fn typed(key: &str) -> bool {
+pub(super) fn typed(key: &str) -> bool {
     matches!(key, "backspace" | "space") || key.chars().count() == 1 || !key.is_ascii()
 }
