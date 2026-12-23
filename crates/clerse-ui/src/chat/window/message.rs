@@ -478,7 +478,7 @@ impl ThreadWindow {
             main = main.child(self.card_probe(i));
         }
         main = match column {
-            Some(c) => main.w(u(c)).flex_none(),
+            Some(c) => main.w(u(c)).flex_none().min_w_0(),
             None => main.flex_1().min_w_0(),
         };
         if self.anchored.contains(&i) {
