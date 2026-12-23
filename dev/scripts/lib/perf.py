@@ -11,6 +11,9 @@ import sys
 from pathlib import Path
 
 
+COUNTS = ("views", "layouts", "shapes", "glyphs", "primitives", "allocs")
+
+
 def _counts_per_frame(counts: dict | None) -> dict | None:
     if not counts or not counts["draws"]["total"]:
         return None

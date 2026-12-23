@@ -110,6 +110,38 @@ fn a_pinned_file_is_read_off_the_window_thread(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn a_file_pinned_just_before_another_workspace_opens_stays_in_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    std::fs::write(&file, "fn a() {}").unwrap();
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": file}));
+    draw(cx);
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
+        t.cursor = at.map(|(k, _)| *k).min_by_key(|k| k.1);
+        t.pin_file(cx);
+        let m = &mut t.live_mut().unwrap().model;
+        m.projects.push(crate::state::tests::project(2, "b"));
+        m.open_project(2);
+    });
+    cx.run_until_parked();
+    let made: Vec<_> = (sent(&wb, cx).into_iter())
+        .filter_map(|c| match c {
+            Call::ViewCreate {
+                project_id,
+                node_id,
+                ..
+            } => Some((project_id, node_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, [(1, Some(2))]);
+}
+
 fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, usize) {
     let ev = |e| Incoming::msg(ServerMsg::event(e));
     incoming(

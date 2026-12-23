@@ -716,6 +716,9 @@ impl Model {
             return self.read_cards_again(call);
         }
         let refused = self.undo.take_refused();
+        if let Some(calls) = self.card_refused(call, &result) {
+            return calls;
+        }
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
                 self.status = format!("cannot {what}: it is gone");

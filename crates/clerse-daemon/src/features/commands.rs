@@ -65,11 +65,11 @@ pub(crate) fn from_init(
             terminal_only: term_set.contains(name),
         });
     }
-    out.retain(|c| c.terminal_only || !CLAUDE_TERMINAL_ONLY.contains(&c.name.as_str()));
     with_terminal_only(out)
 }
 
 fn with_terminal_only(mut commands: Vec<SlashCommand>) -> Vec<SlashCommand> {
+    commands.retain(|c| c.terminal_only || !CLAUDE_TERMINAL_ONLY.contains(&c.name.as_str()));
     for name in CLAUDE_TERMINAL_ONLY {
         if !commands.iter().any(|c| c.name == name) {
             commands.push(SlashCommand::terminal_only(name));
@@ -112,9 +112,14 @@ pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<
 
 fn load(app: &App, whose: Whose) -> Result<Vec<SlashCommand>, rusqlite::Error> {
     let stored = app.store.get_setting(&whose.scope(), &whose.key())?;
-    Ok(stored
+    let stored = stored
         .and_then(|v| serde_json::from_value::<Vec<SlashCommand>>(v).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let account = app.store.account(whose.account)?;
+    Ok(match account.is_some_and(|a| a.driver == Driver::Claude) {
+        true => with_terminal_only(stored),
+        false => stored,
+    })
 }
 
 fn save_if_changed(
@@ -189,12 +194,7 @@ pub(crate) fn list(
         Some(id) => accounts::cli(app, id)?.account,
         None => own.account_id,
     };
-    let stored = load(app, Whose { chat_root, account }).map_err(internal)?;
-    let claude = accounts::cli(app, account).is_ok_and(|c| c.driver == Driver::Claude);
-    Ok(match stored.is_empty() && claude {
-        true => with_terminal_only(stored),
-        false => stored,
-    })
+    load(app, Whose { chat_root, account }).map_err(internal)
 }
 
 #[cfg(test)]

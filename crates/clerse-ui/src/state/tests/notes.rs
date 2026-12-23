@@ -209,6 +209,44 @@ fn a_text_refused_after_another_windows_goes_on_top_of_it_and_keeps_that_one_too
 }
 
 #[test]
+fn a_name_or_file_refused_after_another_windows_change_is_told_and_works_when_done_again() {
+    let image = |title: &str| View {
+        item: ViewItem {
+            text: None,
+            ..card(5, ViewKind::Image, title, "").item
+        },
+        ..card(5, ViewKind::Image, title, "")
+    };
+    type Change = fn(&mut Model) -> Vec<Call>;
+    let changes: [Change; 2] = [
+        |m| viewer::place::rename(m, 5, "Ideas"),
+        |m| {
+            let new = card(5, ViewKind::Image, "b.png", "").item;
+            viewer::fill_card_with(m, 5, new).unwrap()
+        },
+    ];
+    for change in changes {
+        let mut m = model();
+        lists(&mut m, vec![image("mine")]);
+        let calls = change(&mut m);
+        let conflict = Err(RpcError::new(ErrorCode::Conflict, ""));
+        assert_eq!(m.on_response(&calls[0], conflict), [LIST]);
+        assert!(lists(&mut m, vec![image("theirs")]).is_empty());
+        assert!(
+            m.status.contains("changed in another window"),
+            "{}",
+            m.status
+        );
+        assert!(m.undo().is_empty(), "nothing was done, nothing to undo");
+
+        let again = change(&mut m);
+        done(&mut m, &again);
+        let back = m.undo();
+        assert_eq!(stored(&back)[0].0, "theirs");
+    }
+}
+
+#[test]
 fn two_windows_that_change_one_list_make_one_list() {
     let mut m = model();
     lists(&mut m, vec![card(5, ViewKind::List, "l", "- [ ] one\n")]);
