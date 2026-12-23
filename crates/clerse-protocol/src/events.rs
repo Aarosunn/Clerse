@@ -122,7 +122,6 @@ pub enum Event {
         text: String,
         /// This turn's, not the session's.
         cost_usd: Option<f64>,
-        session_id: Option<String>,
         #[serde(default)]
         usage: Value,
         is_error: bool,

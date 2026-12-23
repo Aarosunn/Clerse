@@ -551,3 +551,25 @@ fn a_cli_is_only_started_in_a_mode_it_has() {
         assert_eq!(refused.code, ErrorCode::BadRequest);
     }
 }
+
+#[tokio::test]
+async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    app.store.set_coming(reply.id, Some(Default::default()));
+    let read = || app.store.get_node(reply.id).unwrap().unwrap();
+    assert!(read().content.coming.is_some());
+    in_task(&app, reply.project_id, reply.id, async {
+        panic!("a fault")
+    });
+    let failed = async {
+        while read().status != NodeStatus::Error {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(5), failed).await;
+    failed.expect("it is told as failed");
+    assert_eq!(read().content.coming, None);
+}

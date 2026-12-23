@@ -472,7 +472,7 @@ fn round_trip_over_a_real_socket() {
 fn a_list_of_nodes_is_read_as_nodes() {
     let node = serde_json::json!({
         "id": 7, "project_id": 1, "parent_id": null, "role": "user", "status": "done",
-        "content": {"text": "hi"}, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+        "content": {"text": "hi"}, "claude_session_id": null, "created_at": 0
     });
     let answer = |id, outcome| encode(&Response { id, outcome });
     let lists = Lists::default();

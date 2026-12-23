@@ -26,7 +26,7 @@ const ENV: EnvRules = EnvRules {
 
 const BIN_ENV: &str = "CLERSE_AGY_BIN";
 
-pub(crate) fn found() -> Option<PathBuf> {
+pub fn found() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let apart = set("CLERSE_SOCKET").is_some() || set("CLERSE_DATA_DIR").is_some();
     let bin = match place(set(BIN_ENV), cfg!(debug_assertions) && apart) {

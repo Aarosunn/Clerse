@@ -482,7 +482,6 @@ It reads the prompt line (requests before it are answered, as the real CLI does)
 
 - `FAKE_CODEX_FIXTURE`: a recording from `dev/fixtures/codex/`.
 - `FAKE_CODEX_LOG`: append argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line.
-- `FAKE_CODEX_DELAY_MS`: pause between lines.
 - `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
 - `FAKE_CODEX_REFUSE`: those that are always refused.
 - `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.

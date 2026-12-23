@@ -320,8 +320,6 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at,
     }
 }

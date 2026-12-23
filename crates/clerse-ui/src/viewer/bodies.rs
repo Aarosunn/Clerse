@@ -34,7 +34,7 @@ impl Bodies {
             return make();
         }
         self.asked.borrow_mut().insert(v.id);
-        let uses = uses_of(model, &v.item, v.call.as_ref()).unwrap_or_default();
+        let uses = uses_of(model, &v.item, &v.calls).unwrap_or_default();
         if let Some(k) = self.kept.borrow().get(&v.id)
             && k.item == v.item
             && k.uses.iter().eq(uses.iter().copied())

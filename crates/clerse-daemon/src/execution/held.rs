@@ -13,12 +13,13 @@ use std::time::Duration;
 pub(crate) const SILENT_FOR: Duration = Duration::from_secs(DEFAULT_IDLE_SECS);
 const NO_REPORT: &str = "An agent it had left work to in the background ended without a report, so \
                          this is not its whole answer.";
-const SILENT: &str = "An agent it had left work to in the background gave no sign for an hour and was \
-                      ended, so this is not its whole answer.";
+const SILENT: &str = "It and the agents it had left work to in the background gave no sign for an \
+                      hour, so it was ended and this is not its whole answer.";
 
 #[derive(Default)]
 pub(crate) struct Held {
     end: Option<TurnEnd>,
+    in_turn: bool,
     cost: Option<f64>,
     usage: Value,
     denied: usize,
@@ -27,11 +28,15 @@ pub(crate) struct Held {
 impl Held {
     pub(crate) fn turn_over(
         &mut self,
-        turn: TurnEnd,
+        mut turn: TurnEnd,
         session: &AnySession,
         base: &mut Option<f64>,
     ) -> Option<TurnEnd> {
+        self.in_turn = false;
         if turn.end != End::Completed || !session.agents_open() {
+            if turn.end == End::Completed && !session.untold().is_empty() {
+                turn.end = failed(NO_REPORT);
+            }
             return Some(self.whole(turn, *base));
         }
         self.add_cost(per_turn_cost(turn.cost_turn, turn.cost_session, *base));
@@ -48,11 +53,15 @@ impl Held {
     }
 
     pub(crate) fn next_turn(&mut self) {
-        self.end = None;
+        self.in_turn = true;
+    }
+
+    pub(crate) fn has_end(&self) -> bool {
+        self.end.is_some()
     }
 
     pub(crate) fn waits(&self) -> bool {
-        self.end.is_some()
+        self.has_end() && !self.in_turn
     }
 
     pub(crate) fn left_alone(
@@ -61,7 +70,7 @@ impl Held {
         stopped: bool,
         base: Option<f64>,
     ) -> Option<TurnEnd> {
-        if session.agents_open() {
+        if !self.waits() || session.agents_open() {
             return None;
         }
         let how = match stopped {

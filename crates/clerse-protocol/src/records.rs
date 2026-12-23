@@ -190,9 +190,6 @@ pub struct Node {
     pub account_id: AccountId,
     /// The CLI's, for this turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
-    /// Reserved, as `y`: clients ignore them.
-    pub x: f64,
-    pub y: f64,
     pub created_at: i64,
 }
 
@@ -726,6 +723,39 @@ pub struct Agent {
     pub ended_at: Option<i64>,
 }
 
+impl Agent {
+    pub fn started(
+        project_id: ProjectId,
+        parent_node_id: NodeId,
+        tool_call_id: impl Into<String>,
+        started_at: i64,
+    ) -> Self {
+        Self {
+            id: 0,
+            project_id,
+            chat_id: 0,
+            parent_node_id,
+            parent_agent_id: None,
+            tool_call_id: tool_call_id.into(),
+            child_node_id: None,
+            description: String::new(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at,
+            ended_at: None,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ShellStatus {
@@ -827,8 +857,6 @@ mod tests {
             content: NodeContent::default(),
             account_id: 1,
             claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
             created_at: 0,
         }
     }

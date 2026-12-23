@@ -49,7 +49,7 @@ async fn branches_resume_parent_session_with_fork() {
     assert_eq!(cross.unwrap_err().0, "not_found");
 }
 
-fn last_argv(env: &Env) -> String {
+pub fn last_argv(env: &Env) -> String {
     env.log()
         .lines()
         .rfind(|l| l.starts_with("argv "))

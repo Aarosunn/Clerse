@@ -25,14 +25,9 @@ const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
-        thinking: true,
         plan: true,
-        questions: true,
         images: true,
-        cost: true,
-        context_categories: true,
         asides: true,
-        live_output: false,
         agents: true,
         shells: true,
     }

@@ -931,12 +931,12 @@ fn view_calls_records_and_events_round_trip() {
         state: ViewState::Hidden,
         item,
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 5,
         updated_at: 6,
     };
     let v = serde_json::to_value(&view).unwrap();
-    assert!(v.get("call").is_none(), "{v}");
+    assert!(v.get("calls").is_none(), "{v}");
     assert_eq!(v["state"], "hidden");
     assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
     let t: ViewItem = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
@@ -1843,7 +1843,7 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
     let n: Node = serde_json::from_value(json!({
         "id": 1, "project_id": 1, "parent_id": null, "role": "tool", "status": "paused",
         "content": {"text": "x", "attachments": [{"id": 1, "kind": "audio", "name": "a", "size": 1}]},
-        "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 1
+        "account_id": 1, "claude_session_id": null, "created_at": 1
     }))
     .unwrap();
     assert_eq!((n.role, n.status), (Role::Unknown, NodeStatus::Unknown));
@@ -1892,26 +1892,9 @@ fn agent_call_event_and_record_round_trip() {
 
     let running = Agent {
         id: 3,
-        project_id: 1,
         chat_id: 10,
-        parent_node_id: 11,
-        parent_agent_id: None,
-        tool_call_id: "toolu_1".into(),
-        child_node_id: None,
         description: "Read files".into(),
-        agent_type: None,
-        model: None,
-        account_id: None,
-        effort: None,
-        status: AgentStatus::Running,
-        stuck: None,
-        asks_folder: false,
-        tool_call_count: 0,
-        recent_tools: vec![],
-        steps: vec![],
-        answer: None,
-        started_at: 1000,
-        ended_at: None,
+        ..Agent::started(1, 11, "toolu_1", 1000)
     };
     let rv = serde_json::to_value(&running).unwrap();
     assert_eq!(
