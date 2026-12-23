@@ -23,8 +23,6 @@ pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
                 text: f.clone(),
                 typing: cx.s.editing == Editing::Filter,
             }),
-            search_key: None,
-            live: 0,
         },
         sidebar: sidebar(cx),
         status,

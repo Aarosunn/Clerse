@@ -139,10 +139,6 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     assert_eq!(h.title, "Clerse");
     assert_eq!(sc.shell.status.location, "Clerse");
     assert_eq!(sc.shell.top.search_placeholder, "Search Clerse");
-    assert_eq!(
-        sc.shell.top.search_key, None,
-        "menu.js has no keycap in the box"
-    );
     assert!(sc.shell.sidebar.collections[1].current);
     assert!(!sc.shell.sidebar.nav[0].current);
     click(&mut st, &l, Click::List);

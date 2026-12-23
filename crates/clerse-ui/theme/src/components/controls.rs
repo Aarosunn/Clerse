@@ -157,21 +157,6 @@ impl RenderOnce for Button {
     }
 }
 
-pub fn live_count(n: u32) -> Div {
-    text(TYPE_LABEL, TEXT_SECONDARY)
-        .h(u(36.))
-        .px(u(13.))
-        .flex()
-        .items_center()
-        .gap(u(7.))
-        .rounded(u(10.))
-        .border_1()
-        .border_color(color(CONTROL_BORDER))
-        .flex_none()
-        .child(dot_sized(DotState::Running, 6.))
-        .child(SharedString::from(format!("{n} live")))
-}
-
 pub fn search_field_sized(placeholder: &str, key: Option<&str>, width: f32, size: f32) -> Div {
     let mut f = div()
         .w(u(width))

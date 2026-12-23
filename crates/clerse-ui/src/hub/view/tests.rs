@@ -1,4 +1,5 @@
 use super::*;
+use crate::fixtures::menu as menu_fixtures;
 use crate::hub::live::KeyBtn;
 use gpui::{Modifiers, TestAppContext, px, size};
 

@@ -1,6 +1,5 @@
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
-use crate::fixtures::menu as menu_fixtures;
 use crate::hub::live::{Click, SheetAction, SheetUi};
 use crate::hub::model::*;
 use clerse_theme::components::*;
@@ -409,7 +408,7 @@ impl MenuView {
     }
 
     pub fn bare(&self) -> bool {
-        self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live
+        self.scene.screen.is_none()
     }
 
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
@@ -730,27 +729,17 @@ impl Render for MenuView {
         });
         let local = self.local.clone();
         let wait = self.wait_ui(cx);
-        let back = match (&self.scene.screen, self.scene.backdrop) {
-            (Some(s), _) => Some(screen(s, size.0, &tx)),
-            (None, Backdrop::Menu1) => menu_fixtures::load("menu-1")
-                .and_then(|m| m.screen)
-                .map(|s| screen(&s, size.0, &tx)),
-            _ => None,
-        };
+        let back = (self.scene.screen.as_ref()).map(|s| screen(s, size.0, &tx));
         let overlay = self.scene.overlay.as_ref();
         let bare = self.bare();
         let scrim = overlay.map(|_| {
-            if self.scene.backdrop == Backdrop::Live {
-                let dismiss = tx.clone();
-                let scrim = menu_scrim(bare)
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                        dismiss.send(Click::Dismiss, w, cx)
-                    });
-                motion::play(scrim, "menu-scrim", motion::HUB_IN, |s, t| s.opacity(t))
-            } else {
-                menu_scrim(bare).into_any_element()
-            }
+            let dismiss = tx.clone();
+            let scrim = menu_scrim(bare)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    dismiss.send(Click::Dismiss, w, cx)
+                });
+            motion::play(scrim, "menu-scrim", motion::HUB_IN, |s, t| s.opacity(t))
         });
         let root = div().size_full().relative();
         let root = if bare { root } else { root.bg(color(MENU_APP)) };

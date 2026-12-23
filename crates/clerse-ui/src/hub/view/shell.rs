@@ -17,7 +17,7 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::Clock => Icon::Clock,
         Glyph::Alert => Icon::CircleAlert,
         Glyph::Archive => Icon::Archive,
-        Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
+        Glyph::Folder => Icon::FolderClosed,
         Glyph::Diff => Icon::Diff,
         Glyph::Terminal => Icon::TerminalWide,
         Glyph::Search => Icon::Search,
@@ -96,7 +96,7 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                 .child(
                     match &t.filter {
                         Some(f) => top_filter(&f.text, f.typing),
-                        None => top_search(&t.search_placeholder, t.search_key.as_deref()),
+                        None => top_search(&t.search_placeholder),
                     }
                     .id("menu-search")
                     .debug_selector(|| "menu-search".into())
@@ -109,9 +109,6 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                 .h(u(36.))
                 .flex()
                 .items_center()
-                .children(
-                    (t.live > 0).then(|| div().flex_none().mr(u(15.)).child(live_count(t.live))),
-                )
                 .child(
                     div()
                         .id("menu-settings")

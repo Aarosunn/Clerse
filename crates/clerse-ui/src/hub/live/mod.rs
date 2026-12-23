@@ -345,11 +345,6 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
     };
     let screen = (!s.alone).then(|| screen(&cx, overlay.is_none()));
     MenuScene {
-        backdrop: if overlay.is_some() {
-            Backdrop::Live
-        } else {
-            Backdrop::None
-        },
         screen,
         overlay,
         keys,
