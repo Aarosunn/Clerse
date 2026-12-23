@@ -44,8 +44,6 @@ pub struct Routed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Event(ThreadEvent),
-    /// A turn is over, by its end or by the start of the next one: of its commands, `running`
-    /// run on; Stop ends those and no others.
     TurnOver {
         end: Option<Turn>,
         running: Vec<String>,

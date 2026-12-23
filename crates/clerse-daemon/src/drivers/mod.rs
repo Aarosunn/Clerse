@@ -173,8 +173,6 @@ pub(crate) struct Gone {
     pub message: String,
 }
 
-/// Why no session opened. `SessionGone`: the CLI no longer has the conversation to go on with
-/// (as [`End::SessionGone`]), so it may be told again as text.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NotOpen {
     Failed(Gone),

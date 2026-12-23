@@ -37,8 +37,6 @@ impl OpenAsk {
     }
 }
 
-/// What one line of Codex changes: the asks to refuse, the turns to stop, the commands to end,
-/// and what the chat is told.
 #[derive(Default)]
 pub(super) struct Taken {
     pub(super) asks: Vec<RequestId>,
@@ -386,7 +384,6 @@ impl State {
 
 #[cfg(test)]
 impl State {
-    /// What a chat that has every thread open is handed for one line of Codex.
     pub(in crate::drivers::codex) fn route(
         &mut self,
         incoming: super::super::wire::Incoming,

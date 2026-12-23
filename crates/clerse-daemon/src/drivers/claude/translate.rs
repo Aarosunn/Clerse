@@ -44,22 +44,17 @@ impl Owed {
     }
 }
 
-/// Whose turn the CLI is in.
 #[derive(Default)]
 enum Turn {
     #[default]
     Idle,
-    /// `unsure` holds what came before the CLI showed whether it is this turn or one of its own.
     User {
         opened: bool,
         unsure: Option<Vec<CliEvent>>,
         sure: bool,
     },
-    /// A turn the CLI began itself, told to the user.
     Woken,
-    /// A turn the CLI began itself that nobody is told of: it is interrupted.
     Own,
-    /// The `init` of a turn the CLI may be beginning itself, held until it shows whose it is.
     Begun(CliEvent),
 }
 
