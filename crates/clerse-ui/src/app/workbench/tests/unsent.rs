@@ -57,6 +57,7 @@ fn draft(text: &str) -> What {
     What::Draft {
         message: text.into(),
         options: TurnOptions::default(),
+        newest: Some(3),
     }
 }
 
@@ -513,4 +514,77 @@ fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppCon
         Some(edit.editor.read(cx).text().to_string())
     });
     assert_eq!(typed.as_deref(), Some("about this"));
+}
+
+/// `E` puts the description into the text box, where only Enter saves it: a start does not.
+#[gpui::test]
+fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.arm_description())
+    });
+    draw(cx);
+    cx.simulate_input("half a sent");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all);
+    draw(cx);
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(box_text(&wb, cx), "half a sent");
+    let armed = |t: &Workbench| t.live_ref().unwrap().model.desc_armed;
+    assert_eq!(wb.read_with(cx, |t, _| armed(t)), Some(1));
+    assert_eq!(left(&wb, cx).len(), 1);
+}
+
+/// The app was killed right after Enter: what it had written down is the text of the box, up to a
+/// second old.
+#[gpui::test]
+fn a_text_that_was_sent_just_before_the_end_is_not_back_in_the_box(cx: &mut TestAppContext) {
+    for (typed, back) in [("go on", ""), ("go o", ""), ("stop", "stop")] {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        select(&wb, cx, 2);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input(typed);
+        let all = left(&wb, cx);
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(said(4, Some(2), Role::User, "go on"));
+        let (wb, cx) = app(cx, nodes);
+        finds(&wb, cx, all);
+        select(&wb, cx, 4);
+        assert_eq!(box_text(&wb, cx), back, "{typed}");
+    }
+}
+
+/// The daemon stood still, and stores the message of the app before only now.
+#[gpui::test]
+fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) {
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "go on".into(),
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    for (what, more, stays) in [
+        (went_out(send.clone()), "", ""),
+        (draft("go on"), "", ""),
+        (went_out(send), " and more", "go on and more"),
+    ] {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        select(&wb, cx, 2);
+        finds(&wb, cx, vec![at(2, what)]);
+        assert_eq!(box_text(&wb, cx), "go on");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input(more);
+        let mut arrived = said(4, Some(2), Role::User, "go on");
+        arrived.content.send_id = Some(77);
+        wb.update_in(cx, |t, w, cx| {
+            let made = Event::NodeCreated { node: arrived };
+            t.with_live(w, cx, |l| l.model.apply(made))
+        });
+        draw(cx);
+        assert_eq!(box_text(&wb, cx), stays);
+    }
 }

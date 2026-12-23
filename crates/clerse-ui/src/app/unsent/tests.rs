@@ -19,6 +19,7 @@ fn draft(text: &str, files: &[&str]) -> Unsent {
                 files: files.iter().map(file).collect(),
             },
             options: Default::default(),
+            newest: None,
         },
     }
 }
@@ -128,4 +129,41 @@ fn a_failed_write_is_made_good() {
     a.keep(&texts, 0).unwrap();
     drop(a);
     assert_eq!(Store::new(root).look(), [[draft("a", &["file"])]]);
+}
+
+/// One folder that nobody can open hides no other one, and is not looked at again.
+#[test]
+fn a_folder_that_cannot_be_opened_hides_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    keep(&mut new(), &[draft("a", &[])], 0);
+    std::fs::create_dir_all(dir.path().join("9-later").join(LOCK)).unwrap();
+    let mut b = new();
+    assert_eq!(b.look(), [[draft("a", &[])]]);
+    assert!(b.look().is_empty());
+}
+
+/// What was taken over is let go of only when its folder is gone.
+#[test]
+fn a_folder_that_could_not_be_removed_is_tried_again_and_not_handed_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    let old = [draft("old", &[])];
+    keep(&mut new(), &old, 0);
+    let stuck = folders(dir.path()).remove(0).join("stuck");
+    std::fs::create_dir(&stuck).unwrap();
+    std::fs::write(stuck.join("file"), "").unwrap();
+    let rights = |mode| std::fs::set_permissions(&stuck, PermissionsExt::from_mode(mode)).unwrap();
+    rights(0o500);
+    let mut b = new();
+    assert_eq!(b.look().len(), 1);
+    assert!(b.keep(&Texts::of(old.to_vec()), 1).is_err());
+    let mut c = new();
+    assert!(c.look().is_empty(), "it is b's");
+    rights(0o700);
+    keep(&mut b, &old, 1);
+    assert_eq!(folders(dir.path()).len(), 1, "only its own");
+    drop(b);
+    assert_eq!(c.look(), [old]);
 }

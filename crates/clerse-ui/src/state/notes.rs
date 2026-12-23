@@ -216,7 +216,8 @@ impl Model {
         if v.item.text.as_ref() == Some(&text) {
             return vec![];
         }
-        if self.unsaved.contains_key(&v.id) {
+        let more = self.unsaved.contains_key(&v.id);
+        if more {
             self.keep_both(&v, text);
             self.lay_over(&mut v);
         } else {

@@ -33,6 +33,10 @@ pub(crate) struct Kept {
     waiting: Vec<Unsent>,
     /// Editors that open again once their message is drawn and no other one is open.
     edits: Vec<Unsent>,
+    /// Descriptions for the text box, once it is free.
+    abouts: Vec<Unsent>,
+    /// What went back into a text box, while its message can still arrive.
+    late: Vec<Late>,
     /// Texts for the "Add a step" lines of cards that are not drawn yet.
     steps: Vec<Unsent>,
     /// The btw panel of this window was open.
@@ -41,6 +45,16 @@ pub(crate) struct Kept {
     look: bool,
     /// Where each text is whose chat may go away meanwhile (its workspace, its message).
     places: HashMap<NodeId, (Made, Made)>,
+}
+
+/// The text of a message that may have been sent: a daemon that stood still stores it when it goes
+/// on.
+struct Late {
+    line: WinId,
+    text: String,
+    files: usize,
+    newest: Option<NodeId>,
+    request: Option<u64>,
 }
 
 impl Workbench {
@@ -124,13 +138,18 @@ impl Workbench {
                 all.push(Unsent {
                     project: project.map(Made::from),
                     node: None,
-                    what: What::Draft { message, options },
+                    what: What::Draft {
+                        message,
+                        options,
+                        newest: None,
+                    },
                 });
             }
         };
         let draft = |win: WinId, message: Message| What::Draft {
             message,
             options: self.picked(win),
+            newest: m.newest_before(win as NodeId),
         };
 
         // The text box. What it holds can be for another place than its chat.
@@ -141,7 +160,7 @@ impl Workbench {
         let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
         let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
             (Some(node), ..) => Some((node, EDITED)),
-            (_, Some(chat), _) => Some((chat, ABOUT)),
+            (_, Some(chat), _) => Some((chat, ABOUT_IN_BOX)),
             (.., Some(line)) => Some((line as NodeId, ASKED)),
             _ => None,
         };
@@ -261,8 +280,12 @@ impl Workbench {
                     options,
                     attachments: files,
                 } => {
-                    let message = Message { text, files };
-                    at(node_id, What::Draft { message, options }, &mut all)
+                    let what = What::Draft {
+                        message: Message { text, files },
+                        options,
+                        newest: None,
+                    };
+                    at(node_id, what, &mut all)
                 }
                 Call::TurnResend {
                     node_id,
@@ -273,7 +296,15 @@ impl Workbench {
         }
         // What has not been put back yet.
         let kept = &self.kept;
-        all.extend((kept.waiting.iter().chain(&kept.edits).chain(&kept.steps)).cloned());
+        all.extend(
+            (kept
+                .waiting
+                .iter()
+                .chain(&kept.edits)
+                .chain(&kept.steps)
+                .chain(&kept.abouts))
+            .cloned(),
+        );
         // The maps have no order: the same texts are the same file.
         all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
         self.kept.places = places;
@@ -304,6 +335,7 @@ impl Workbench {
     /// Put back what was written in the workspace that is open now, once it is read.
     pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
         self.kept.look = true;
+        self.late_messages(cx);
         if self.kept.waiting.is_empty() {
             return;
         }
@@ -343,7 +375,13 @@ impl Workbench {
             return;
         }
         let Some(node) = node else {
-            let (What::Draft { message, options }, Some(project)) = (what, m.project) else {
+            let (
+                What::Draft {
+                    message, options, ..
+                },
+                Some(project),
+            ) = (what, m.project)
+            else {
                 return;
             };
             self.controls.pick_again(EMPTY_WIN, options);
@@ -356,8 +394,22 @@ impl Workbench {
         }
         let line = m.own_line(node.id).map_or(node.id, |l| l.head) as WinId;
         match what {
-            What::Draft { message, options } => {
+            What::Draft {
+                message,
+                options,
+                newest,
+            } => {
+                if m.sent_since(line as NodeId, &message.text, newest, None) {
+                    return;
+                }
                 self.controls.pick_again(line, options);
+                self.kept.late.push(Late {
+                    line,
+                    text: message.text.clone(),
+                    files: message.files.len(),
+                    newest,
+                    request: None,
+                });
                 self.return_to_box(line, message, cx);
             }
             What::Held {
@@ -370,6 +422,7 @@ impl Workbench {
                 self.place_held(line, reply, messages, after_stop, cx);
             }
             What::Edit { .. } => self.kept.edits.push(u),
+            What::AboutInBox { .. } => self.kept.abouts.push(u),
             What::Question { text, open } => {
                 let unsent = self.btw.unsent.entry(line).or_default();
                 *unsent = Message::in_front(&text, unsent);
@@ -388,8 +441,58 @@ impl Workbench {
                 stood,
                 newest,
             } => {
+                let mut late = None;
+                if let Call::TurnSend {
+                    prompt,
+                    attachments,
+                    ..
+                } = &call
+                {
+                    late = Some(Late {
+                        line,
+                        text: prompt.clone(),
+                        files: attachments.len(),
+                        newest: Some(newest),
+                        request: Some(request),
+                    });
+                }
                 m.sent_before(call, request, stood, newest);
+                self.kept.late.extend(late);
                 self.take_returned(cx);
+            }
+        }
+    }
+
+    /// Messages that arrived after their text went back into its box: it leaves that again, if
+    /// nobody has changed it.
+    fn late_messages(&mut self, cx: &mut Context<Self>) {
+        if self.kept.late.is_empty() {
+            return;
+        }
+        let late = std::mem::take(&mut self.kept.late);
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let (sent, late): (Vec<Late>, _) = (late.into_iter())
+            .partition(|t| m.sent_since(t.line as NodeId, &t.text, t.newest, t.request));
+        self.kept.late = late;
+        for t in sent {
+            let same = |text: &str, files: usize| text.trim() == t.text.trim() && files == t.files;
+            if self.composer_win != Some(t.line) {
+                if (self.drafts.get(&t.line)).is_some_and(|d| same(&d.text, d.files.len())) {
+                    self.drafts.remove(&t.line);
+                }
+                continue;
+            }
+            let input = self.input.clone();
+            if let Some(l) = self.live_mut()
+                && same(input.read(cx).text(), l.model.attachments.len())
+            {
+                l.model.attachments.clear();
+                input.update(cx, |i, cx| {
+                    i.fill(String::new());
+                    cx.notify();
+                });
             }
         }
     }
@@ -440,6 +543,7 @@ impl Workbench {
             self.edit_again(window, cx);
         }
         self.steps_again(window, cx);
+        self.about_in_box_again(window, cx);
         if let Some(win) = self.kept.btw
             && self.scene.windows.iter().any(|w| w.id == win)
             && self
@@ -453,6 +557,37 @@ impl Workbench {
                 window.focus(&keys);
             }
         }
+    }
+
+    /// The description that was being typed in the text box is there again. It takes the keys, as `E`
+    /// does, so only while nothing else is going on.
+    fn about_in_box_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(u) = self.kept.abouts.first() else {
+            return;
+        };
+        let (Some(node), What::AboutInBox { text }) = (u.node, u.what.clone()) else {
+            return;
+        };
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let line = m.own_line(node.id).map(|l| (l.head as WinId, l.tip));
+        let free = m.mode == Mode::Normal
+            && m.attachments.is_empty()
+            && self.input.read(cx).text().is_empty()
+            && self.renaming.is_none();
+        let (true, true, Some((win, tip))) = (free, m.has(node), line) else {
+            return;
+        };
+        if self.drafts.get(&win).is_some_and(|d| !d.is_empty()) {
+            return;
+        }
+        self.kept.abouts.remove(0);
+        self.with_live(window, cx, |l| {
+            l.model.select(Some(tip));
+            l.model.arm_description();
+            l.model.prompt.set(&text);
+        });
     }
 
     fn steps_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,4 +635,5 @@ impl Workbench {
 
 const EDITED: fn(String) -> What = |text| What::Edit { reply: false, text };
 const ABOUT: fn(String) -> What = |text| What::About { text };
+const ABOUT_IN_BOX: fn(String) -> What = |text| What::AboutInBox { text };
 const ASKED: fn(String) -> What = |text| What::Question { text, open: false };

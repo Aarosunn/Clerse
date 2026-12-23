@@ -56,6 +56,9 @@ pub enum What {
     Draft {
         message: Message,
         options: TurnOptions,
+        /// The newest message there was then ([`Model::sent_since`]).
+        #[serde(default)]
+        newest: Option<NodeId>,
     },
     /// In the queue of a line, until `reply` ends.
     Held {
@@ -70,6 +73,8 @@ pub enum What {
     Question { text: String, open: bool },
     /// In the description field of a chat, or saved there and not confirmed.
     About { text: String },
+    /// The same in the text box (`E`), where only Enter saves it.
+    AboutInBox { text: String },
     /// On a card, and not confirmed (`state::notes`).
     Note {
         view: Made,
@@ -191,6 +196,41 @@ impl Model {
                 Some((says_from(call)?, what))
             })
             .collect()
+    }
+
+    /// The newest message that is known, before the text in the box of `line` is sent.
+    pub(crate) fn newest_before(&self, line: NodeId) -> Option<NodeId> {
+        // A branch that has no message yet: its first one takes that node.
+        if (self.any_node(line)).is_some_and(|n| n.status == NodeStatus::Draft) {
+            return Some(line - 1);
+        }
+        let all = self.nodes.iter().chain(self.menu_nodes.values().flatten());
+        all.map(|n| n.id).max()
+    }
+
+    /// The box of `line` held `text` when an app ended. It was sent after all: by `request`, if that
+    /// is known, else a message came to the line since (after `newest`) that says this and what was
+    /// typed in the last second.
+    pub(crate) fn sent_since(
+        &self,
+        line: NodeId,
+        text: &str,
+        newest: Option<NodeId>,
+        request: Option<u64>,
+    ) -> bool {
+        let text = text.trim();
+        self.nodes.iter().any(|n| {
+            if n.role != Role::User || n.status == NodeStatus::Draft {
+                return false;
+            }
+            if let (Some(id), Some(request)) = (n.content.send_id, request) {
+                return id == request;
+            }
+            newest.is_some_and(|newest| n.id > newest)
+                && !text.is_empty()
+                && n.content.text.trim().starts_with(text)
+                && self.own_line(n.id).is_some_and(|l| l.head == line)
+        })
     }
 
     /// The app that sent `call` ended before the answer came: the daemon's lists tell whether it
