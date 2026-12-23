@@ -45,7 +45,8 @@ date,test,model,total_cost_usd
 2026-12-22T16:54:30,v0.2.0 D5 a chat moves between accounts (3 processes),haiku,0.011800
 2026-12-22T17:16:00,v0.2.0 MODELS initialize and get_usage in one process (no prompt),none,0.000000
 2026-12-22T23:30:00,v0.2.0 RC long chat 42 prompts,haiku,1.493000
-2026-12-22T23:30:00,v0.2.0 RC board queue orders port shopapp sheet,haiku,4.390000
+2026-12-22T23:30:00,v0.2.0 RC board queue orders shopapp sheet,haiku,3.137000
+2026-12-22T23:30:00,v0.2.0 RC port (two agents on Haiku),sonnet,1.253000
 2026-12-22T23:30:00,v0.2.0 RC many pictures permissions notes agents,haiku,1.061000
 2026-12-22T23:30:00,v0.2.0 RC day merge rebase bug hunt long replies,haiku,0.044000
 2026-12-22T23:30:00,v0.2.0 RC question and permission cards,haiku,0.018000
