@@ -79,7 +79,8 @@ enum Done {
         told_no: bool,
         why: String,
     },
-    Interrupted(Result<(), Error>),
+    /// Of the Stop of message number `n`.
+    Interrupted { n: u64, reply: Result<(), Error> },
 }
 
 struct Asked {
@@ -103,13 +104,15 @@ pub(crate) struct AcpSession {
     default: (Option<String>, Option<String>),
     effort_named: bool,
     phase: Phase,
+    /// How many messages were sent.
+    sent: u64,
     /// Nothing was sent since it was opened, or resumed (true).
     fresh: Option<bool>,
     /// The user stopped a message that is still on its way: it is stopped once it is there.
     stop_wanted: bool,
     /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
     stopping: bool,
-    /// agy did not answer a Stop in time.
+    /// agy did not answer the Stop of this turn in time.
     deaf: bool,
     /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
@@ -171,6 +174,7 @@ impl AcpSession {
             default: (None, None),
             effort_named: false,
             phase: Phase::Idle,
+            sent: 0,
             fresh: Some(matches!(origin, Origin::Fork { .. })),
             stop_wanted: false,
             stopping: false,
@@ -306,11 +310,11 @@ impl AcpSession {
             Done::NotSaid { ask, told_no, why } => {
                 (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
             }
-            Done::Interrupted(Err(e)) => {
+            Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
                 self.warn(format!("{NAME} did not take a Stop: {}", e.text(NAME)));
             }
-            Done::Answered(None) | Done::Interrupted(Ok(())) => {}
+            Done::Answered(None) | Done::Interrupted { .. } => {}
         }
     }
 
@@ -333,8 +337,12 @@ impl AcpSession {
         if self.phase != Phase::Running {
             return;
         }
-        let (connection, session) = (self.connection.clone(), self.session_id.clone());
-        (self.work).spawn(async move { Done::Interrupted(connection.interrupt(&session).await) });
+        let (n, session) = (self.sent, self.session_id.clone());
+        let connection = self.connection.clone();
+        self.work.spawn(async move {
+            let reply = connection.interrupt(&session).await;
+            Done::Interrupted { n, reply }
+        });
     }
 
     /// Ends a turn that agy did not run to its end.
@@ -691,6 +699,7 @@ impl Session for AcpSession {
         self.resume_at = None;
         (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         self.phase = Phase::Starting;
+        self.sent += 1;
         // The session keeps the last ones named, so a message that names none names the first ones.
         let (model, effort) = self.default.clone();
         self.effort_named |= setup.effort.is_some();
