@@ -77,15 +77,7 @@ impl SlashMenu {
         self.version = self.version.wrapping_add(1);
     }
 
-    pub fn update(&mut self, text: &str, caret: usize, rows: &[Row]) {
-        self.update_inner(text, caret, rows, None);
-    }
-
-    pub fn update_cached(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: u64) {
-        self.update_inner(text, caret, rows, Some(rows_rev));
-    }
-
-    fn update_inner(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: Option<u64>) {
+    pub fn update(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: u64) {
         let now = (text.to_string(), caret);
         if self.seen.as_ref() == Some(&now) {
             return;
@@ -130,34 +122,28 @@ impl SlashMenu {
         &mut self,
         rows: &[Row],
         q: &str,
-        rows_rev: Option<u64>,
+        rows_rev: u64,
     ) -> (Arc<[Shown]>, Arc<[SuggestRow]>) {
-        if let Some(rev) = rows_rev {
-            if self.cache_rev != Some(rev) {
-                self.query_cache.clear();
-                self.cache_rev = Some(rev);
-            }
-            if let Some(hit) = self.query_cache.get(q) {
-                return (hit.shown.clone(), hit.suggest.clone());
-            }
-            let shown: Arc<[Shown]> = rank(rows, q).into();
-            let suggest: Arc<[SuggestRow]> = shown.iter().map(suggest_row).collect();
-            if self.query_cache.len() >= QUERY_CACHE_CAP {
-                self.query_cache.clear();
-            }
-            self.query_cache.insert(
-                q.to_owned(),
-                CachedQuery {
-                    shown: shown.clone(),
-                    suggest: suggest.clone(),
-                },
-            );
-            (shown, suggest)
-        } else {
-            let shown: Arc<[Shown]> = rank(rows, q).into();
-            let suggest: Arc<[SuggestRow]> = shown.iter().map(suggest_row).collect();
-            (shown, suggest)
+        if self.cache_rev != Some(rows_rev) {
+            self.query_cache.clear();
+            self.cache_rev = Some(rows_rev);
         }
+        if let Some(hit) = self.query_cache.get(q) {
+            return (hit.shown.clone(), hit.suggest.clone());
+        }
+        let shown: Arc<[Shown]> = rank(rows, q).into();
+        let suggest: Arc<[SuggestRow]> = shown.iter().map(suggest_row).collect();
+        if self.query_cache.len() >= QUERY_CACHE_CAP {
+            self.query_cache.clear();
+        }
+        self.query_cache.insert(
+            q.to_owned(),
+            CachedQuery {
+                shown: shown.clone(),
+                suggest: suggest.clone(),
+            },
+        );
+        (shown, suggest)
     }
 
     fn follow_files(&mut self, q: Query) {
@@ -258,19 +244,7 @@ impl SlashMenu {
         self.shown.get(self.cursor).map(|s| s.label.clone())
     }
 
-    pub fn refresh(&mut self, rows: &[Row]) {
-        self.query_cache.clear();
-        self.cache_rev = None;
-        if self.kind == Some(Kind::Slash)
-            && let Some((text, caret)) = self.seen.take()
-        {
-            let lit = self.lit();
-            self.update(&text, caret, rows);
-            self.light(lit);
-        }
-    }
-
-    pub fn refresh_cached(&mut self, rows: &[Row], rows_rev: u64) -> bool {
+    pub fn refresh(&mut self, rows: &[Row], rows_rev: u64) -> bool {
         if self.cache_rev == Some(rows_rev) {
             return false;
         }
@@ -280,7 +254,7 @@ impl SlashMenu {
             && let Some((text, caret)) = self.seen.take()
         {
             let lit = self.lit();
-            self.update_cached(&text, caret, rows, rows_rev);
+            self.update(&text, caret, rows, rows_rev);
             self.light(lit);
             return true;
         }

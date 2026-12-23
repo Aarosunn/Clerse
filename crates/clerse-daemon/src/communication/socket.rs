@@ -233,6 +233,7 @@ type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
 struct Sub {
     project: Option<ProjectId>,
     canvases_seen: HashMap<ProjectId, u64>,
+    views_seen: crate::features::views::Seen,
     stop: bool,
     started: Vec<Started>,
 }
@@ -1144,7 +1145,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::ViewList { project_id } => {
             project_exists(project_id)?;
-            to_value(store.list_views(project_id).map_err(internal)?)
+            to_value(crate::features::views::list(
+                app,
+                project_id,
+                &mut sub.views_seen,
+            )?)
         }
         Call::ViewCreate {
             project_id,
@@ -1152,9 +1157,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => to_value(crate::features::views::create(
-            app, project_id, node_id, linked_id, state, item,
-        )?),
+        } => {
+            let made =
+                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
+            sub.views_seen.insert(made.id, 0);
+            to_value(made)
+        }
         Call::ViewUpdate {
             view_id,
             state,
@@ -1174,6 +1182,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 place,
                 tile,
             },
+            &mut sub.views_seen,
         )?),
         Call::ViewDelete { view_id } => {
             crate::features::views::delete(app, view_id)?;
@@ -1204,7 +1213,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
-        Call::InboxList { since } => to_value(permissions::inbox(app, since)?),
+        Call::InboxList {} => to_value(permissions::inbox(app)),
         Call::PermissionRespond {
             request_id,
             decision,
@@ -1237,13 +1246,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::FolderAnswer {
             project_id,
             driver,
-            claude,
+            answer,
             seen,
         } => to_value(folder::answer(
             app,
             project_id,
             driver,
-            claude,
+            answer,
             seen.as_deref(),
         )?),
         Call::FolderList {} => to_value(folder::list(app)?),

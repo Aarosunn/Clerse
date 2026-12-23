@@ -169,17 +169,6 @@ impl Queue {
         Some(last)
     }
 
-    pub fn remove(&mut self, win: WinId, i: usize) {
-        if let Some(h) = self.held.get_mut(&win) {
-            if i < h.paragraphs.len() {
-                h.paragraphs.remove(i);
-            }
-            if h.paragraphs.is_empty() {
-                self.held.remove(&win);
-            }
-        }
-    }
-
     pub fn ended(
         &mut self,
         status: impl Fn(NodeId) -> Option<NodeStatus>,
@@ -222,17 +211,6 @@ mod tests {
         assert_eq!(q.paragraphs(1), ["first", "second"]);
         assert_eq!(q.take(1), Some("first\n\nsecond".into()));
         assert!(q.paragraphs(1).is_empty());
-    }
-
-    #[test]
-    fn remove_drops_one_line_and_the_last_one_empties_the_window() {
-        let mut q = Queue::default();
-        q.hold(1, 1, 7, "a");
-        q.hold(1, 1, 7, "b");
-        q.remove(1, 0);
-        assert_eq!(q.paragraphs(1), ["b"]);
-        q.remove(1, 0);
-        assert!(q.take(1).is_none());
     }
 
     #[test]

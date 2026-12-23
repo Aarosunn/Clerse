@@ -88,15 +88,6 @@ impl Model {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
         }
-        if self.btw_armed {
-            let Some(node_id) = self.live_selected() else {
-                self.status = "select a message to ask about".into();
-                return vec![];
-            };
-            let prompt = self.prompt.take();
-            self.enter_mode(Mode::Normal);
-            return vec![Call::AsideAsk { node_id, prompt }];
-        }
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);

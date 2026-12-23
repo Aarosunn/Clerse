@@ -566,7 +566,7 @@ fn data() -> Live {
     let folder = |project: &str, claude| FolderAnswered {
         project_id: id_of(project),
         driver: clerse_protocol::Driver::Claude,
-        claude,
+        answer: claude,
     };
     let rule = |id, project: &str, tool: &str, ago| AllowRule {
         driver: clerse_protocol::Driver::Claude,

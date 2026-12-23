@@ -126,9 +126,6 @@ impl ui::Lines for TextRows {
 impl ThreadWindow {
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
-            Body::Diff { before, after } => {
-                ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
-            }
             Body::Unified {
                 path,
                 rows,
@@ -257,48 +254,6 @@ impl ThreadWindow {
                     .children(footer)
                     .into_any_element()
             }
-            Body::Summary {
-                spans,
-                streaming,
-                meta,
-                note,
-                added,
-                removed,
-            } => {
-                let mut footer =
-                    div().flex().items_center().gap(u(13.)).child(
-                        ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(meta.clone())),
-                    );
-                if let Some(n) = note {
-                    footer = footer
-                        .child(ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(n.clone())));
-                }
-                if let Some(a) = added {
-                    footer = footer
-                        .child(ui::mono(TYPE_META, SUCCESS).child(SharedString::from(a.clone())));
-                }
-                if let Some(r) = removed {
-                    footer = footer
-                        .child(ui::mono(TYPE_META, DANGER).child(SharedString::from(r.clone())));
-                }
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .px(u(15.))
-                    .pt(u(12.))
-                    .pb(u(12.))
-                    .gap(u(10.))
-                    .child(
-                        div().flex_1().min_h_0().overflow_hidden().child(
-                            prose(TYPE_LABEL, spans, *streaming)
-                                .plain_code()
-                                .color(TEXT_SECONDARY),
-                        ),
-                    )
-                    .child(footer)
-                    .into_any_element()
-            }
             Body::Progress { plan, mine } => {
                 let size = TYPE_LABEL;
                 let id = self.win.id;
@@ -393,7 +348,6 @@ mod tests {
         let change = crate::derive::unified("a", "b");
         assert!(diff_stacked(479., &change));
         assert!(!diff_stacked(480., &change));
-        assert!(!diff_stacked(clerse_theme::tokens::DIFF_WIN_W, &change));
     }
 
     #[test]

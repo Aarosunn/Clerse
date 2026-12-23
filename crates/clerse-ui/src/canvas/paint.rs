@@ -13,7 +13,6 @@ use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::canvas::branches::elbow;
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
-use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
 
@@ -265,21 +264,25 @@ pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
 pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+struct Probed {
+    anchors: Anchors,
+    last: LastOffsets,
+}
+
 fn paint_lines(
     bounds: Bounds<Pixels>,
     window: &mut Window,
     jobs: &[LineJob],
     obstacles: &[Rect],
-    anchors: &Anchors,
-    last: &LastOffsets,
+    probed: &Probed,
     cache: &RouteCache,
     stage: f32,
 ) {
     let z = scale_of(window);
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let a = anchors.borrow();
-    let mut last = last.borrow_mut();
+    let a = probed.anchors.borrow();
+    let mut last = probed.last.borrow_mut();
     let specs: Vec<LinkSpec> = jobs
         .iter()
         .map(|j| {
@@ -639,9 +642,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         ui::Lane {
                             label: s.label.clone().into(),
                             count: s.count,
-                            detail: s.detail.clone().map(Into::into),
-                            dot: dot_state(s.dot),
-                            inset: s.label_inset,
                             size: (r.w, r.h),
                         },
                     ))
@@ -706,22 +706,26 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
     let (under, jobs): (Vec<LineJob>, Vec<LineJob>) =
         jobs.into_iter().partition(|j| j.kind == LinkKind::Branch);
+    let probed = Probed {
+        anchors: anchors.clone(),
+        last: last.clone(),
+    };
     let lines_under = {
-        let (anchors, last) = (anchors.clone(), last.clone());
+        let probed = probed.clone();
         let cache: RouteCache = Rc::default();
         paint_canvas(
             |_, _, _| {},
-            move |b, _, w, _| paint_lines(b, w, &under, &[], &anchors, &last, &cache, stage),
+            move |b, _, w, _| paint_lines(b, w, &under, &[], &probed, &cache, stage),
         )
         .absolute()
         .top_0()
         .left_0()
         .size_full()
     };
-    let (anchors, last, routes) = (anchors.clone(), last.clone(), routes.clone());
+    let routes = routes.clone();
     let lines = paint_canvas(
         |_, _, _| {},
-        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last, &routes, stage),
+        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &probed, &routes, stage),
     )
     .absolute()
     .top_0()
@@ -798,7 +802,7 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::{Dot, Section};
+    use crate::canvas::scene::Section;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
@@ -854,9 +858,6 @@ mod tests {
             id: 1,
             label: "Tile".into(),
             count: None,
-            detail: None,
-            dot: Dot::None,
-            label_inset: 0.,
             rect: rect(1000., 1000., 400., 300.),
             tiled: None,
         };

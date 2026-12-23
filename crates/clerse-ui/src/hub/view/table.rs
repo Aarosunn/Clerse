@@ -5,7 +5,7 @@ use crate::derive::agent_look;
 use crate::hub::live::Click;
 use crate::hub::model::{Cell, Empty, WsRow, WsTable};
 use clerse_theme::Icon;
-use clerse_theme::components::{self as ui, ButtonKind, RowLook};
+use clerse_theme::components::{self as ui, RowLook};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     StatefulInteractiveElement, Styled, canvas, div, point, px,
@@ -81,7 +81,6 @@ fn cell(c: &Cell) -> ui::Cell {
         Cell::Text(t) => ui::cell_text(t.clone()),
         Cell::Mono(t) => ui::cell_mono(t.clone()),
         Cell::Status(d, t) => ui::Cell::Status(dot_state(*d), t.clone().into()),
-        Cell::TwoLine(a, b) => ui::cell_two_line(a.clone(), b.clone()),
         Cell::Empty => ui::Cell::Empty,
     }
 }
@@ -105,9 +104,7 @@ pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
         ),
         (None, None) => return None,
     };
-    let b = ui::button(label, ButtonKind::Primary)
-        .icon(icon)
-        .icon_size(14.);
+    let b = ui::button(label).icon(icon).icon_size(14.);
     let b = match tx {
         Some(tx) => b.on_click(id, tx.on(click)),
         None => b,
@@ -130,9 +127,7 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 Some(ColFit::Fixed(w)) => Some(*w),
                 _ => None,
             };
-            if i == 0 {
-                col = col.strong();
-            }
+            col.strong = i == 0;
             col
         })
         .collect();

@@ -115,7 +115,6 @@ impl Model {
     pub(super) fn disarm(&mut self) {
         self.coming.leave();
         self.resend = None;
-        self.btw_armed = false;
         if self.desc_armed.take().is_some() {
             self.prompt.take();
         }
@@ -149,7 +148,7 @@ impl Model {
     }
 
     pub fn keys_moved(&mut self, typing: bool) {
-        let armed = self.resend.is_some() || self.btw_armed || self.desc_armed.is_some();
+        let armed = self.resend.is_some() || self.desc_armed.is_some();
         match (self.mode, typing) {
             (Mode::Normal, true) => self.mode = Mode::Insert,
             (Mode::Insert, false) if !armed => self.box_left(),

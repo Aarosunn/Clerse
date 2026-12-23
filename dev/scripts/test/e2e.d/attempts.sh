@@ -24,9 +24,8 @@ until_ok 30 last_reply_done || fail "agents: the reply did not finish"
 reads() {
   local x y w h
   read -r x y w h < <(ui_box "$1") && capture "$live_work/reads.png" || return
-  magick "$live_work/reads.png" -crop "$(printf '%.0fx%.0f+%.0f+%.0f' "$w" "$h" "$x" "$y")" +repage -resize 400% \
-    -colorspace Gray -negate -sharpen 0x1 "$live_work/reads-c.png" || return
-  read_text=$(tesseract "$live_work/reads-c.png" - --psm 6 2>/dev/null)
+  read_text=$(OCR_SCALE=400% OCR_FINISH="-sharpen 0x1" ocr_text "$live_work/reads.png" \
+    "$(printf '%.0fx%.0f+%.0f+%.0f' "$w" "$h" "$x" "$y")") || return
   grep -qiE "$2" <<<"$read_text"
 }
 chip=agents-chip-$chat0

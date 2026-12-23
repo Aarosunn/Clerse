@@ -24,50 +24,6 @@ pub(super) struct HeadLook {
 }
 
 impl HeadLook {
-    pub(super) fn of(selected: bool, tile: bool) -> Self {
-        match (tile, selected) {
-            (true, _) => HeadLook {
-                tab: TILE_TAB,
-                pad_left: 14.,
-                glyph: 12.,
-                gap: 12.,
-                right: 8.,
-                keep: 44.,
-                ink: TEXT_HINT,
-                btn_pad: 0.,
-                btn_radius: 0.,
-                bottom: 0.,
-                hit: None,
-            },
-            (_, true) => HeadLook {
-                tab: TAB_SELECTED,
-                pad_left: 15.,
-                glyph: 14.,
-                gap: 14.,
-                right: 2.,
-                keep: 58.,
-                ink: TEXT_HINT,
-                btn_pad: 0.,
-                btn_radius: 0.,
-                bottom: 0.,
-                hit: None,
-            },
-            _ => HeadLook {
-                tab: TAB_WINDOW,
-                pad_left: 12.,
-                glyph: 11.,
-                gap: 10.,
-                right: 2.,
-                keep: 44.,
-                ink: TEXT_HINT,
-                btn_pad: 0.,
-                btn_radius: 0.,
-                bottom: 0.,
-                hit: None,
-            },
-        }
-    }
-
     pub(super) fn thread(tile: bool) -> Self {
         let (tab, pad_left, gap, right, bottom, keep) = if tile {
             (TILE_TAB, 14., 12., 8., 4., 82.)
@@ -210,11 +166,9 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
             .rounded(u(7.))
             .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG)));
     }
-    let b = div().flex_none();
-    if look.btn_pad == 0. {
-        return b;
-    }
-    b.p(u(look.btn_pad))
+    div()
+        .flex_none()
+        .p(u(look.btn_pad))
         .rounded(u(look.btn_radius))
         .hover(|s| s.bg(color(WIN_CTL_HOVER)))
 }
@@ -228,7 +182,6 @@ pub struct WindowFrame {
     meta: Option<SharedString>,
     pill: Option<Pill>,
     time: Option<SharedString>,
-    show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
     on_close: Option<(Icon, ClickHandler)>,
@@ -246,9 +199,7 @@ pub struct WindowFrame {
     label_opacity: f32,
     title_field: Option<NameField>,
     tab_row: Option<TabRow>,
-    scroll: Option<(f32, f32)>,
     floating_scroll_v: Option<AnyElement>,
-    floating_scroll_h: Option<AnyElement>,
     viewer: bool,
     picked: bool,
     tile: bool,
@@ -275,7 +226,6 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         meta: None,
         pill: None,
         time: None,
-        show_controls: true,
         on_min: None,
         on_max: None,
         on_close: None,
@@ -293,9 +243,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         label_opacity: 1.,
         title_field: None,
         tab_row: None,
-        scroll: None,
         floating_scroll_v: None,
-        floating_scroll_h: None,
         viewer: false,
         picked: false,
         tile: false,
@@ -372,10 +320,6 @@ impl WindowFrame {
         self.id = Some(id.into());
         self
     }
-    pub fn icon(mut self, i: Icon) -> Self {
-        self.lead = TabLead::Icon(i);
-        self
-    }
     pub fn meta(mut self, m: impl Into<SharedString>) -> Self {
         self.meta = Some(m.into());
         self
@@ -386,10 +330,6 @@ impl WindowFrame {
     }
     pub fn time(mut self, t: impl Into<SharedString>) -> Self {
         self.time = Some(t.into());
-        self
-    }
-    pub fn controls(mut self, c: bool) -> Self {
-        self.show_controls = c;
         self
     }
     pub fn on_minimize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -488,10 +428,6 @@ impl WindowFrame {
         self.on_tab_down = Some(Rc::new(f));
         self
     }
-    pub fn scrolled(mut self, top: f32, height: f32) -> Self {
-        self.scroll = Some((top, height));
-        self
-    }
     pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
         self.floating_scroll_v = Some(bar.into_any_element());
         self
@@ -502,11 +438,6 @@ impl WindowFrame {
     }
     pub fn lit(mut self, strength: f32) -> Self {
         self.lit = strength;
-        self
-    }
-
-    pub fn floating_scroll_h(mut self, bar: impl IntoElement) -> Self {
-        self.floating_scroll_h = Some(bar.into_any_element());
         self
     }
 }
@@ -589,7 +520,7 @@ pub(super) fn window_body(fill: u32, k: f32) -> Div {
 }
 
 impl RenderOnce for WindowFrame {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let full_tab = self.tile || self.expanded;
         let card = self.viewer;
@@ -621,7 +552,7 @@ impl RenderOnce for WindowFrame {
         } else {
             body.into_any_element()
         };
-        let named = self.show_controls && self.id.is_some();
+        let named = self.id.is_some();
         let pill = (self.mode_pill.as_ref().filter(|_| named)).map(|m| m.0.clone());
         let chips: Vec<_> = (std::mem::take(&mut self.side_chips).into_iter())
             .filter(|_| named)
@@ -659,35 +590,31 @@ impl RenderOnce for WindowFrame {
             },
             window,
         );
-        let ctl = self.show_controls.then(|| {
-            let buttons = Buttons {
-                id: self.id.clone(),
-                card,
-                full: full_tab,
-                clay: self.clay,
-                chips: chips.iter().map(|c| c.0.clone()).collect(),
-                pill,
-                owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
-                chain: self.chain.filter(|_| self.id.is_some()),
-                tiled_view: self.tiled_view,
-                close,
-                close_says: (self.head_tips).map_or(close_tip(view), |t| t.1),
-                shown: HeadButtons {
-                    fold,
-                    folded: self.folded,
-                    arrows,
-                    tips: match (self.head_tips, fold_expand_tips(view, self.folded)) {
-                        (Some((dash, _)), (_, max)) => (dash, max),
-                        (None, tips) => tips,
-                    },
+        let buttons = Buttons {
+            id: self.id.clone(),
+            card,
+            full: full_tab,
+            clay: self.clay,
+            chips: chips.iter().map(|c| c.0.clone()).collect(),
+            pill,
+            owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
+            chain: self.chain.filter(|_| self.id.is_some()),
+            tiled_view: self.tiled_view,
+            close,
+            close_says: (self.head_tips).map_or(close_tip(view), |t| t.1),
+            shown: HeadButtons {
+                fold,
+                folded: self.folded,
+                arrows,
+                tips: match (self.head_tips, fold_expand_tips(view, self.folded)) {
+                    (Some((dash, _)), (_, max)) => (dash, max),
+                    (None, tips) => tips,
                 },
-                acts: acts.clone(),
-            };
-            (div().absolute().top_0().left_0().right_0()).child(buttons.kept())
-        });
-        let controls_keep = if !self.show_controls {
-            0.
-        } else if card {
+            },
+            acts: acts.clone(),
+        };
+        let ctl = (div().absolute().top_0().left_0().right_0()).child(buttons.kept());
+        let controls_keep = if card {
             look.keep
         } else {
             look.keep
@@ -697,12 +624,11 @@ impl RenderOnce for WindowFrame {
         };
         let head = if let Some(row) = self.tab_row.take() {
             let shown = [fold, arrows, close.is_some(), has_link, has_owner];
-            let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
+            let n = shown.iter().filter(|&&b| b).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
             tab_slot(
                 row.into_any_element(),
                 keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
-                true,
             )
             .into_any_element()
         } else {
@@ -734,17 +660,6 @@ impl RenderOnce for WindowFrame {
                 .child(folder.kept(self.title_field))
                 .into_any_element()
         };
-        let scroll_v = self.floating_scroll_v.or_else(|| {
-            self.scroll.map(|(t, h)| {
-                let id = ElementId::Name(
-                    format!("cwsb-v-{}", self.id.clone().unwrap_or("win".into())).into(),
-                );
-                let opacity = scroll_pill_opacity(&id, (t, h), window, cx);
-                floating_scrollbar_frac(id, ScrollAxis::Vertical, t, h)
-                    .opacity(opacity)
-                    .into_any_element()
-            })
-        });
         let content = div()
             .relative()
             .size_full()
@@ -753,9 +668,8 @@ impl RenderOnce for WindowFrame {
             .children(flash_layers(self.lit, card, th))
             .child(head)
             .child(body)
-            .children(ctl)
-            .children(scroll_v)
-            .children(self.floating_scroll_h);
+            .child(ctl)
+            .children(self.floating_scroll_v);
         let content = if self.expanded {
             content.bg(color(CANVAS)).shadow(expanded_shadow())
         } else {

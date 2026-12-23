@@ -191,9 +191,9 @@ impl Workbench {
         if self.not_for_this_chat(&text, cx) {
             return;
         }
-        let resending = self.live_ref().is_some_and(|l| {
-            l.model.resend.is_some() || l.model.desc_armed.is_some() || l.model.btw_armed
-        });
+        let resending = self
+            .live_ref()
+            .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
         if !resending
             && let Some(win) = self.composer_win
             && let Some(node) = self.running_reply(win)

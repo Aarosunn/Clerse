@@ -57,6 +57,26 @@ impl Model {
         }
     }
 
+    pub(super) fn after_another_card(&self, call: &Call, result: &Result<Value, RpcError>) -> bool {
+        matches!(call, Call::ViewUpdate { item: Some(_), .. })
+            && matches!(result, Err(e) if e.code == ErrorCode::Conflict)
+    }
+
+    pub(super) fn read_cards_again(&mut self, call: &Call) -> Vec<Call> {
+        if let Call::ViewUpdate {
+            view_id,
+            item: Some(item),
+            ..
+        } = call
+        {
+            self.not_saved(*view_id, item.text.as_deref().unwrap_or_default());
+        }
+        self.project
+            .map(|project_id| Call::ViewList { project_id })
+            .into_iter()
+            .collect()
+    }
+
     pub(super) fn not_saved(&mut self, id: ViewId, text: &str) {
         if let Some(u) = self.unsaved.get_mut(&id)
             && u.known.contains(&mark(text))

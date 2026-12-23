@@ -114,7 +114,7 @@ fn folders(live: &Live) -> impl Iterator<Item = &clerse_protocol::FolderAnswered
 
 pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> {
     let now = folders(live).find(|f| f.project_id == project_id)?;
-    let claude = match now.claude {
+    let claude = match now.answer {
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
     };
@@ -122,7 +122,7 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
     Some(Action::Send(Call::FolderAnswer {
         project_id,
         driver: Driver::Claude,
-        claude,
+        answer: claude,
         seen,
     }))
 }
@@ -358,7 +358,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             .map(|f| FolderRow {
                 project_id: f.project_id,
                 project: project_name(live, f.project_id),
-                used: f.claude == FolderChoice::Yes,
+                used: f.answer == FolderChoice::Yes,
             })
             .collect(),
     }

@@ -270,7 +270,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let yes = Call::FolderAnswer {
         project_id: 1,
         driver: Driver::Antigravity,
-        claude: clerse_protocol::FolderChoice::Yes,
+        answer: clerse_protocol::FolderChoice::Yes,
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [yes]);

@@ -94,10 +94,6 @@ pub type MsgActionHandler = ActionHandler<MsgAction>;
 
 pub type ReplyActionHandler = ActionHandler<ReplyAction>;
 
-pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
-    message_actions_of(id, copied, &MsgAction::ALL, on)
-}
-
 pub fn message_actions_of(
     id: impl Into<SharedString>,
     copied: bool,

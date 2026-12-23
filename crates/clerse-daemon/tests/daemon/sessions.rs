@@ -149,7 +149,7 @@ async fn a_budget_of_nothing_kills_the_idle_processes_at_once() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.parked().await;
     setting(&mut c, "live_memory_mb", json!(0)).await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
@@ -263,7 +263,7 @@ async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.parked().await;
     let victim = fake_pids(&env)[0];
     let st = std::process::Command::new("kill")
         .args(["-9", &victim.to_string()])
@@ -299,7 +299,7 @@ async fn a_continued_process_still_asks_through_the_permission_bridge() {
     .await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.parked().await;
     let second = c
         .call("turn.send", json!({"node_id": a1, "prompt": "again"}))
         .await;
@@ -444,7 +444,7 @@ async fn shutdown_kills_a_parked_process() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     c.turn(root, "one").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.parked().await;
     let victim = fake_pids(&env)[0];
     assert!(!is_dead(victim));
     env.daemon.take().unwrap().shutdown().await;

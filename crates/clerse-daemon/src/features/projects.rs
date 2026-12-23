@@ -13,6 +13,9 @@ pub fn update_project(
     collection_id: Option<CollectionId>,
     state: Option<ItemState>,
 ) -> Result<Project, RpcError> {
+    if state == Some(ItemState::Unknown) {
+        return Err(bad_request(super::chat::UNKNOWN_STATE));
+    }
     let _order = app.workspace_changes();
     let (p, changed) = app
         .store
@@ -100,6 +103,9 @@ pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
 }
 
 pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<Project>, RpcError> {
+    if patches.iter().any(|p| p.state == Some(ItemState::Unknown)) {
+        return Err(bad_request(super::chat::UNKNOWN_STATE));
+    }
     let mut seen = std::collections::HashSet::new();
     if let Some(p) = patches.iter().find(|p| !seen.insert(p.project_id)) {
         return Err(bad_request(format!(

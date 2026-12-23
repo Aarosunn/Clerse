@@ -584,7 +584,7 @@ async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
     for (method, params) in [
         (
             "folder.answer",
-            json!({"project_id": project, "claude": "no"}),
+            json!({"project_id": project, "answer": "no"}),
         ),
         ("account.update", json!({"account_id": 1, "name": "other"})),
     ] {

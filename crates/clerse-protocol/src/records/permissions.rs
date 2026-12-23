@@ -173,17 +173,6 @@ pub struct PermissionRequest {
 pub struct Inbox {
     /// Soonest deadline first, then those without one.
     pub pending: Vec<PermissionRequest>,
-    /// Newest first.
-    pub decided: Vec<DecidedPermission>,
-}
-
-/// Never an auto-allow, or a request dropped because its turn ended.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct DecidedPermission {
-    pub request: PermissionRequest,
-    pub outcome: PermissionOutcome,
-    pub reason: String,
-    pub resolved_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

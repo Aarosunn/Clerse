@@ -40,7 +40,7 @@ start() {
 }
 again() { live_stop_ui; LIVE_ARGS=$live_work/project live_launch_ui; }
 reply() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "assistant")][-1] | {status, end: .content.end, length: (.content.text | length)}'; }
-slow() { python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"; export FAKE_CLAUDE_FIXTURE=$live_work/stream.ndjson FAKE_CLAUDE_DELAY_MS=${1:-25}; }
+slow() { python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/stream.ndjson"; export FAKE_CLAUDE_FIXTURE=$live_work/stream.ndjson FAKE_CLAUDE_DELAY_MS=${1:-25}; }
 says() { reads canvas-no-daemon "$1" || bad "the notice does not say: $1"; }
 
 run_idle() {

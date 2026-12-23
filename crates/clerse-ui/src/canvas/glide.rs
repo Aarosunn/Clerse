@@ -1,7 +1,7 @@
 use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
-use crate::app::workbench::{Workbench, glide_ms, stream_on};
+use crate::app::workbench::{Workbench, glide_ms};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
@@ -216,7 +216,7 @@ impl Workbench {
     }
 
     pub(crate) fn stream_point(&self, at: Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
-        if !stream_on() || !self.on_canvas() {
+        if clerse_theme::motion::disabled() || !self.on_canvas() {
             return None;
         }
         let inside =

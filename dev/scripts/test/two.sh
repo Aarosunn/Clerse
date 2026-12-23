@@ -99,7 +99,7 @@ card() {
   on A; wait_for perm-card 10 || return
   on B; wait_for perm-card 10 || return
 }
-ready() { on "$1"; live_card_takes_keys && sleep "$live_grace"; }
+ready() { on "$1"; live_card_takes_keys; }
 c_card() {
   local n; n=$(answers)
   card "ask me first" || bad "no card in both" || return

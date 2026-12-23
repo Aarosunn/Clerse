@@ -386,6 +386,42 @@ fn on_the_own_line_the_counter_gives_the_first_branch(cx: &mut TestAppContext) {
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
+#[gpui::test]
+fn a_refused_pull_does_not_place_what_another_window_does_later(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    land_rows(&wb, cx);
+    let ask = item_of(&wb, cx, 3);
+    let count = sel(format!("att-1-{ask}-count"));
+    let at = cx.debug_bounds(count).expect("the counter").center();
+    let by = under_chat(&wb, cx) - at;
+    drag(cx, at, by, Modifiers::default());
+    let calls = sent(&wb, cx);
+    let undock = (calls.iter())
+        .find(|c| matches!(c, Call::BranchDock { .. }))
+        .cloned()
+        .expect("the branch is undocked");
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let refused = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
+        l.model.on_response(&undock, Err(refused));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let ev = ServerMsg::event(Event::NodeUpdated {
+        node: branch_5(false),
+    });
+    incoming(&wb, cx, Incoming::msg(ev));
+    draw(cx);
+    assert_eq!(
+        saved(&sent(&wb, cx)),
+        0,
+        "the drop place went with the refusal"
+    );
+}
+
 fn saved(calls: &[Call]) -> usize {
     let set = |c: &&Call| matches!(c, Call::CanvasSet { .. });
     calls.iter().filter(set).count()

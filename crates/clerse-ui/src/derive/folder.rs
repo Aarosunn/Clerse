@@ -140,7 +140,7 @@ mod tests {
         folder_card(&FolderSettings {
             project_id: 1,
             driver: Driver::Claude,
-            claude: None,
+            answer: None,
             changed: vec![],
             seen: String::new(),
             named: vec![],
@@ -229,7 +229,7 @@ mod tests {
         let c = folder_card(&FolderSettings {
             project_id: 1,
             driver: Driver::Claude,
-            claude: None,
+            answer: None,
             changed: vec![
                 "ci/x\u{202e}.sh changed".into(),
                 "/r/.mcp.json is new".into(),
@@ -274,7 +274,7 @@ mod tests {
             let c = folder_card(&FolderSettings {
                 project_id: 1,
                 driver: Driver::Antigravity,
-                claude: None,
+                answer: None,
                 changed: vec![],
                 seen: String::new(),
                 named: vec![],

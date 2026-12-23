@@ -32,7 +32,7 @@ pub type ShellId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -87,7 +87,6 @@ pub enum Author {
 pub enum ItemState {
     #[default]
     Active,
-    #[serde(alias = "trashed")]
     Archived,
     #[serde(other)]
     Unknown,
@@ -568,8 +567,8 @@ pub struct FolderAnswered {
     pub project_id: ProjectId,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
-    /// The answer, whichever CLI it is for.
-    pub claude: FolderChoice,
+    #[serde(alias = "claude")]
+    pub answer: FolderChoice,
 }
 
 /// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
@@ -579,8 +578,8 @@ pub struct FolderSettings {
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claude: Option<FolderChoice>,
+    #[serde(default, alias = "claude", skip_serializing_if = "Option::is_none")]
+    pub answer: Option<FolderChoice>,
     /// Why it is asked again, a line each (`".mcp.json is new"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,

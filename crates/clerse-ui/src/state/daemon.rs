@@ -237,6 +237,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.never_written(req);
+        self.refused.push(call.clone());
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
@@ -510,14 +511,23 @@ impl Model {
         result: Result<Value, RpcError>,
     ) -> Vec<Call> {
         let result = readable(call, result);
-        let refused = result.is_err() && !self.after_another_window(call, &result);
+        let refused = result.is_err()
+            && !self.after_another_window(call, &result)
+            && !self.after_another_card(call, &result);
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
         self.answered_all(call, ok, next)
     }
 
+    pub fn take_refused(&mut self) -> Vec<Call> {
+        std::mem::take(&mut self.refused)
+    }
+
     fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
+        if !ok {
+            self.refused.push(call.clone());
+        }
         if ok {
             self.settle_lost_steps(call);
             self.tell_lost_clicks(call);
@@ -580,7 +590,9 @@ impl Model {
 
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let result = readable(call, result);
-        let refused = result.is_err() && !self.after_another_window(call, &result);
+        let refused = result.is_err()
+            && !self.after_another_window(call, &result)
+            && !self.after_another_card(call, &result);
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -699,6 +711,9 @@ impl Model {
         }
         if after_another {
             return self.read_layout_again();
+        }
+        if self.after_another_card(call, &result) {
+            return self.read_cards_again(call);
         }
         let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
@@ -1335,16 +1350,16 @@ impl Model {
             Call::FolderAnswer {
                 project_id,
                 driver,
-                claude,
+                answer,
                 ..
             } => match parse(value) {
-                Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
+                Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
                     self.folder_read(&record)
                 }
                 _ => self.folder_answered(FolderAnswered {
                     project_id: *project_id,
                     driver: *driver,
-                    claude: *claude,
+                    answer: *answer,
                 }),
             },
             Call::FolderList {} => {

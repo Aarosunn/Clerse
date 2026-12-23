@@ -1029,17 +1029,6 @@ impl Model {
         }
     }
 
-    pub fn arm_btw(&mut self) {
-        if self.project.is_none() || self.selected.is_none() {
-            self.status = "select a message to ask about".into();
-        } else {
-            self.set_mode(Mode::Insert);
-            self.keys_to_box = true;
-            self.btw_armed = true;
-            self.status = "side question: type it, Enter asks, Esc cancels".into();
-        }
-    }
-
     pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
         let nodes = &self.nodes;
         let mut at = self.index_of(id)?;

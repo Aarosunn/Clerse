@@ -4,25 +4,7 @@ if [ -n "$real" ]; then
   skipped "background shells: a file of the fake says when each of them ends (the real CLI: tests/real)"
   exit 0
 fi
-bash_turn() {
-  local to=$1 t
-  shift
-  {
-    jq -nc '{type: "system", subtype: "init", session_id: "s", model: "m"}'
-    for t in "$@"; do
-      printf 'said by %s\n' "$t" >"$live_work/tasks/$t.output"
-      jq -nc --arg t "$t" --arg out "$live_work/tasks/$t.output" '
-        {type: "assistant", parent_tool_use_id: null, session_id: "s", message: {content: [{type: "tool_use", id: "toolu_\($t)",
-          name: "Bash", input: {command: "run \($t)", run_in_background: true}}]}},
-        {type: "system", subtype: "task_started", task_id: $t, tool_use_id: "toolu_\($t)", description: "Wait",
-          is_backgrounded: true, task_type: "local_bash"},
-        {type: "user", parent_tool_use_id: null, session_id: "s", message: {role: "user", content: [{type: "tool_result",
-          tool_use_id: "toolu_\($t)", is_error: false, content: "Command running in background"}]},
-          tool_use_result: {backgroundTaskId: $t, backgroundOutputPath: $out}}'
-    done
-    jq -nc '{type: "result", subtype: "success", is_error: false, result: "started", session_id: "s", total_cost_usd: 0.01}'
-  } >"$to"
-}
+bash_turn() { python3 "$root/dev/scripts/lib/fixture.py" shells "$1" "$live_work/tasks" "${@:2}"; }
 bash_turn "$live_work/first.ndjson" b1 b2
 bash_turn "$live_work/branch.ndjson" b3
 export FAKE_CLAUDE_SHELLS=$live_work/tasks FAKE_CLAUDE_FIXTURE=$live_work/first.ndjson

@@ -185,7 +185,7 @@ impl FrameStats {
             .collect();
         let cpu_per_frame = match (self.frames.first(), self.frames.last()) {
             (Some(a), Some(b)) if self.frames.len() > 1 => {
-                (b.cpu - a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
+                b.cpu.saturating_sub(a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
             }
             _ => 0.,
         };
@@ -196,7 +196,7 @@ impl FrameStats {
                     .iter()
                     .filter(|f| f.at >= t0 && f.at <= t1)
                     .count();
-                let cpu_ms = (c1 - c0) as f64 / 1e6;
+                let cpu_ms = c1.saturating_sub(c0) as f64 / 1e6;
                 json!({
                     "span_ms": (t1 - t0).as_secs_f64() * 1e3,
                     "frames": n,
