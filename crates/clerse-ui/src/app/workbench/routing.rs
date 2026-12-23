@@ -213,6 +213,10 @@ impl Workbench {
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
         self.take_returned(cx);
+        // It is for the window that is selected now: the box is that one's before it goes in.
+        if (self.live_ref()).is_some_and(|l| !l.model.prompt.text.is_empty()) {
+            self.refresh(cx);
+        }
         // A window held when the canvas went away (Tab to the Hub mid-drag) is let go unsaved.
         if !self.on_canvas() {
             self.cancel_hold();
