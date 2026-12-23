@@ -5,7 +5,7 @@
 use super::command::Launch;
 use super::translate::LimitWindow;
 use super::wire::{
-    Answer, Input, Model, RateLimits, ServerRequest, ThreadEvent, TurnStart, same_turn,
+    Answer, Input, Model, RateLimits, ServerRequest, ThreadEvent, Turn, TurnStart, same_turn,
 };
 use crate::drivers::Users;
 pub use crate::drivers::rpc::AskNumber;
@@ -26,7 +26,8 @@ mod open;
 mod receive;
 mod state;
 mod stop;
-use state::{RunningCommand, State};
+use state::RunningCommand;
+pub(super) use state::State;
 
 const NAME: &str = "codex";
 
@@ -43,6 +44,10 @@ pub struct Routed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Event(ThreadEvent),
+    TurnOver {
+        end: Option<Turn>,
+        running: Vec<String>,
+    },
     Ask(AskNumber, ServerRequest),
     Answered(AskNumber, Answer),
     AskGone(AskNumber),

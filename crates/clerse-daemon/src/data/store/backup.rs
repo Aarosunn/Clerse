@@ -117,6 +117,15 @@ mod tests {
 
     const NEXT: &str = "CREATE TABLE later (x);";
     const BROKEN: &str = "CREATE TABLE later (x); SELECT * FROM nowhere;";
+    const NOW: usize = MIGRATIONS.len();
+
+    fn and(next: &'static str) -> Vec<&'static str> {
+        MIGRATIONS.iter().copied().chain([next]).collect()
+    }
+
+    fn copy(name: &str) -> String {
+        format!("canvas.db.v{NOW}{name}.bak")
+    }
 
     fn copies(dir: &Path) -> Vec<(String, i64, i64)> {
         let mut out: Vec<_> = fs::read_dir(dir)
@@ -148,13 +157,13 @@ mod tests {
         let wal = fs::metadata(beside(&path, "-wal")).unwrap().len();
         assert!(wal > 0, "the project is in the -wal");
 
-        let s = Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap();
-        assert_eq!(schema_version(&s.db()).unwrap(), 2);
-        assert_eq!(copies(dir.path()), [("canvas.db.v1.bak".to_owned(), 1, 1)]);
+        let s = Store::open_with(&path, &and(NEXT)).unwrap();
+        assert_eq!(schema_version(&s.db()).unwrap(), NOW as i64 + 1);
+        assert_eq!(copies(dir.path()), [(copy(""), NOW as i64, 1)]);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let bak = fs::metadata(dir.path().join("canvas.db.v1.bak")).unwrap();
+            let bak = fs::metadata(dir.path().join(copy(""))).unwrap();
             assert_eq!(bak.permissions().mode() & 0o777, 0o600);
         }
     }
@@ -164,7 +173,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         for _ in ["new", "up to date"] {
-            Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap();
+            Store::open_with(&path, &and(NEXT)).unwrap();
             assert_eq!(copies(dir.path()), []);
         }
     }
@@ -179,18 +188,15 @@ mod tests {
         };
         add("a");
         for _ in ["first try", "the same again"] {
-            assert!(Store::open_with(&path, &[MIGRATIONS[0], BROKEN]).is_err());
-            assert_eq!(version_of(&path), 1);
-            assert_eq!(copies(dir.path()), [("canvas.db.v1.bak".to_owned(), 1, 1)]);
+            assert!(Store::open_with(&path, &and(BROKEN)).is_err());
+            assert_eq!(version_of(&path), NOW as i64);
+            assert_eq!(copies(dir.path()), [(copy(""), NOW as i64, 1)]);
         }
         add("b");
-        Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap();
+        Store::open_with(&path, &and(NEXT)).unwrap();
         assert_eq!(
             copies(dir.path()),
-            [
-                ("canvas.db.v1.2.bak".to_owned(), 1, 2),
-                ("canvas.db.v1.bak".to_owned(), 1, 1),
-            ]
+            [(copy(".2"), NOW as i64, 2), (copy(""), NOW as i64, 1)]
         );
     }
 
@@ -198,20 +204,19 @@ mod tests {
     fn the_older_version_names_the_last_copy_it_can_read() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
-        drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap());
+        drop(Store::open_with(&path, &and(NEXT)).unwrap());
         let refused = || match Store::open(&path) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("newer data was opened"),
         };
         assert!(!refused().contains(".bak"), "{}", refused());
-        for copy in ["v1.bak", "v1.2.bak", "v2.bak"] {
-            fs::write(dir.path().join(format!("canvas.db.{copy}")), "").unwrap();
+        let newer = format!("canvas.db.v{}.bak", NOW + 1);
+        for name in [copy(""), copy(".2"), newer] {
+            fs::write(dir.path().join(name), "").unwrap();
         }
         let said = refused();
-        assert!(
-            said.contains("copy canvas.db.v1.2.bak to canvas.db."),
-            "{said}"
-        );
+        let last = format!("copy {} to canvas.db.", copy(".2"));
+        assert!(said.contains(&last), "{said}");
         assert!(said.contains(dir.path().to_str().unwrap()), "{said}");
     }
 
@@ -220,11 +225,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         drop(Store::open(&path).unwrap());
-        fs::create_dir(dir.path().join("canvas.db.v1.bak.tmp")).unwrap();
-        let Err(err) = Store::open_with(&path, &[MIGRATIONS[0], NEXT]) else {
+        fs::create_dir(dir.path().join(format!("{}.tmp", copy("")))).unwrap();
+        let Err(err) = Store::open_with(&path, &and(NEXT)) else {
             panic!("must not migrate without a copy");
         };
         assert!(err.to_string().contains("it was not upgraded"), "{err}");
-        assert_eq!(version_of(&path), 1);
+        assert_eq!(version_of(&path), NOW as i64);
     }
 }

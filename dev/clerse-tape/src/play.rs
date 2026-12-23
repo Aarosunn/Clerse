@@ -152,7 +152,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
     let mut reply = plan
         .responses
         .get_mut(method)
-        .and_then(|q| q.pop_front())
+        .and_then(VecDeque::pop_front)
         .unwrap_or_else(|| {
             let result = if method == "project.list" {
                 json!(plan.projects)

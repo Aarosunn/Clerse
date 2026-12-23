@@ -130,8 +130,6 @@ pub struct Workbench {
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
-    /// Set by the release that ended a moved drag: the click gpui makes of that press and release
-    /// is none.
     pub(crate) suppress_head_click: bool,
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,

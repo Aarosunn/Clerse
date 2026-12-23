@@ -36,7 +36,6 @@ impl Drop for DescribeSlot {
     }
 }
 
-/// ADR 0014. Not recorded in the btw history; its cost is.
 pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
     crate::execution::start::not_hidden(app, node_id)?;
     let chat_id = crate::execution::start::root_of(app, node_id)?;

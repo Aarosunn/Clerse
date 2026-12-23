@@ -117,6 +117,7 @@ const DEV: &[&str] = &[
     "canvas-modes",
     "canvas-expanded",
     "canvas-branches",
+    "canvas-changed",
     "canvas-slash",
     "canvas-cleared",
     "canvas-mention",
@@ -127,7 +128,6 @@ const DEV: &[&str] = &[
     "canvas-codex-ask-open",
     "canvas-claude-edit",
     "canvas-claude-run",
-    // It asks to run a command that an `ask` rule of the project's settings wants asked every time.
     "canvas-claude-rule",
     "canvas-codex-run",
     "canvas-folder-question",
@@ -345,6 +345,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
+        "canvas-changed" => canvas_changed(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
         "canvas-card-abroad" => canvas_card_abroad(),

@@ -14,8 +14,6 @@ impl Model {
         }
     }
 
-    /// Record an undoable action on the focused surface; returns `redo` to send. Offline nothing is
-    /// recorded or sent, but values that go out later ([`Self::waits_for_daemon`]).
     pub fn act(&mut self, label: &str, undo: Vec<Call>, redo: Vec<Call>) -> Vec<Call> {
         let mut calls = undo.iter().chain(&redo);
         if !self.connected && !(!redo.is_empty() && calls.all(|c| self.waits_for_daemon(c))) {
@@ -28,15 +26,12 @@ impl Model {
         redo
     }
 
-    /// `u` hands the reverse to the workbench through `local_steps`.
     pub fn act_local(&mut self, label: &str, l: crate::undo::Local) {
         if let Some(s) = self.surface() {
             self.undo.push(s, Entry::local(label, l));
         }
     }
 
-    /// `tab`: whether the head's own tab shows the name from then on (`None`: as before). Offline
-    /// too: the name goes out once the daemon is back (`state::lost`).
     pub fn name_thread(
         &mut self,
         label: &str,
@@ -93,7 +88,6 @@ impl Model {
         self.step_now(back)
     }
 
-    /// [`Self::undo_step`] without the question about running shells.
     pub(super) fn step_now(&mut self, back: bool) -> Vec<Call> {
         let Some(s) = self.surface() else {
             return vec![];
@@ -202,8 +196,6 @@ impl Model {
         calls
     }
 
-    /// The daemon refuses all of a `project.update_many` if one collection was deleted since, so a
-    /// canvas whose collection is not in the list goes to the Inbox.
     fn undo_into_live_collections(&self, calls: Vec<Call>) -> Vec<Call> {
         if self.collections.is_empty() {
             return calls;
@@ -243,8 +235,6 @@ impl Model {
             .count()
     }
 
-    /// It stays in the Hub and a running turn keeps running. The last chat on the canvas can't be
-    /// closed.
     pub fn close_chat(&mut self, root: NodeId) -> Vec<Call> {
         if self.open_root_chat_count() < 2 {
             return vec![];
@@ -259,8 +249,6 @@ impl Model {
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
     }
 
-    /// A selection in chat `root` goes to the chat whose section it stands in, else to the one
-    /// before it, else to the next.
     fn leave_chat(&mut self, root: NodeId) {
         if self.selected.and_then(|s| self.root_of(s)) != Some(root) {
             return;
@@ -286,7 +274,6 @@ impl Model {
         self.select(Some(tip));
     }
 
-    /// Undoable: the step is the opposite dock.
     pub fn dock_branch(&mut self, head: NodeId, docked: bool, name: &str) -> Vec<Call> {
         let (label, said) = if docked {
             (
@@ -310,7 +297,6 @@ impl Model {
         )
     }
 
-    /// Two calls, one undo step, taken once the note's id is known ([`Self::reply_note_made`]).
     pub fn reply_to_note(&mut self, reply: NodeId, text: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -355,8 +341,6 @@ impl Model {
         );
     }
 
-    /// `u` takes the empty View back. One with something in it can be a View that stood already
-    /// (`view.create`), so it is no step.
     pub(super) fn empty_view_made(
         &mut self,
         item: &clerse_protocol::ViewItem,
@@ -426,15 +410,12 @@ impl Model {
         )
     }
 
-    /// Whether it was the user's edit, not an undo step.
     pub(super) fn shown_edit_over(&mut self, node: NodeId, text: &str) -> bool {
         let out = &mut self.shown_edits_out;
         let i = out.iter().position(|(n, t)| *n == node && t == text);
         i.map(|i| out.remove(i)).is_some()
     }
 
-    /// `None` until the nodes were read on this connection: a save whose answer was lost may have
-    /// arrived.
     pub fn shown_edit_back(&mut self) -> Option<(NodeId, String)> {
         let project_id = self.project?;
         if self.shown_edits_back.is_empty()
@@ -460,8 +441,6 @@ impl Model {
         }]
     }
 
-    /// `None` until `canvas.get` has answered on this connection: a `canvas.set` before that would
-    /// put an older layout over the stored one.
     pub fn saved_layout(&self) -> Option<&CanvasLayout> {
         self.layout.as_ref().filter(|_| !self.layout_old)
     }
@@ -515,7 +494,6 @@ impl Model {
         }
     }
 
-    /// `call` was a `canvas.set` that came after another window's.
     pub(super) fn after_another_window(
         &self,
         call: &Call,
@@ -535,8 +513,6 @@ impl Model {
         }
     }
 
-    /// Shows at once; the caller debounces. With `label` it is undoable, and offline changes
-    /// nothing: it could be neither stored nor undone.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
@@ -556,8 +532,6 @@ impl Model {
         }
     }
 
-    /// One undo step. `drawn`: every section as drawn, so the undo of a section's first arrangement
-    /// puts it back where it stood.
     pub fn arrange(
         &mut self,
         drawn: &[SectionLayout],
@@ -574,8 +548,6 @@ impl Model {
         self.set_layout(after, label)
     }
 
-    /// [`Model::arrange`] in one undo step with what the UI did itself, `local`; that alone when no
-    /// section changes or none can be stored.
     pub fn arrange_local(
         &mut self,
         drawn: &[SectionLayout],
@@ -608,7 +580,6 @@ impl Model {
         !self.connected
     }
 
-    /// `None` when nothing changes, or before the layout has loaded.
     fn arranged(
         &self,
         drawn: &[SectionLayout],
@@ -625,8 +596,6 @@ impl Model {
         (after != before).then_some((before, after))
     }
 
-    /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back. The Views
-    /// change at once, else the section would be laid out anew for every answer.
     pub fn arrange_with(
         &mut self,
         drawn: &[SectionLayout],
@@ -662,8 +631,6 @@ impl Model {
             .is_some_and(|s| self.undo.takes_back(s, undo))
     }
 
-    /// [`Model::arrange`] as a part of the step that call `made_by` takes back; without such a step
-    /// it is not undoable.
     pub fn arrange_into(
         &mut self,
         drawn: &[SectionLayout],
@@ -681,8 +648,6 @@ impl Model {
         self.set_layout(after, None)
     }
 
-    /// The calls that open the cards again whose windows layout `next` no longer has, and those
-    /// that close them.
     fn cards_left_out(&self, next: &[Call]) -> (Vec<Call>, Vec<Call>) {
         let (Some(now), Some(Call::CanvasSet { layout, .. })) = (&self.layout, next.first()) else {
             return (vec![], vec![]);
@@ -698,7 +663,6 @@ impl Model {
             .unzip()
     }
 
-    /// `step` changes on a card only what it was about, which `from`, the other direction, tells.
     fn onto_cards_now(&self, step: &mut [Call], from: &[Call]) {
         let item_for = |id| {
             from.iter().find_map(|c| match c {
@@ -753,7 +717,6 @@ impl Model {
         }
     }
 
-    /// With no undo step: what is open in them changed.
     pub fn restore_sections(&mut self, new: Vec<SectionLayout>) -> Vec<Call> {
         let stored: Vec<SectionLayout> = (new.into_iter())
             .filter(|n| {
@@ -763,8 +726,6 @@ impl Model {
         self.arrange_itself(&stored)
     }
 
-    /// [`Model::arrange`] for what no step of the user changed. A section that has one on its way
-    /// counts as the user's still.
     fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
         let of = |l: &Option<CanvasLayout>, root| {
             let sections = l.iter().flat_map(|l| &l.sections);
@@ -786,9 +747,6 @@ impl Model {
         calls
     }
 
-    /// A View whose message was deleted belongs to a chat only by the stored section that has its
-    /// card, so sections `drawn` with such a card are stored, with no undo step. `owners`: the
-    /// Views whose message is there.
     pub fn keep_orphans(
         &mut self,
         drawn: &[section::Drawn],
@@ -823,7 +781,6 @@ impl Model {
         set
     }
 
-    /// `None` before the layout has loaded, or for another workspace's canvas.
     fn placements_step(&self, p: &Placements, back: bool) -> Vec<Call> {
         match self.saved_layout() {
             Some(now) if self.project == Some(p.project_id) => vec![Call::CanvasSet {
@@ -834,7 +791,6 @@ impl Model {
         }
     }
 
-    /// The branch resumes the btw's session. One that already has a branch jumps to it.
     pub fn aside_branch(&mut self, aside_id: AsideId) -> Vec<Call> {
         let existing = self
             .asides
@@ -912,7 +868,6 @@ impl Model {
         self.left_popup = None;
     }
 
-    /// Whichever attempt at the message `n` is.
     pub(super) fn heads_branch(&self, n: &Node) -> bool {
         let first = n.content.resend_of.and_then(|id| self.index_of(id));
         first.map_or(n, |i| &self.nodes[i]).is_branch()
@@ -957,7 +912,6 @@ impl Model {
         self.select(self.chat_newest(roots[at as usize]));
     }
 
-    /// Branches and the retries of its first message included.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
             .filter(|(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
@@ -973,7 +927,6 @@ impl Model {
             .max()
     }
 
-    /// Stored there or at the nearest ancestor, as `plan.get` answers.
     pub fn plan_at(&self, mut id: NodeId) -> Option<&[PlanTask]> {
         let epoch = self.nodes[self.index_of(id)?].content.session_epoch;
         loop {
@@ -988,8 +941,6 @@ impl Model {
         }
     }
 
-    /// `node` is about to take the place of the one we have. If a `/clear` cut its branch loose,
-    /// the plan it goes on with is above it no more, so it is kept at the branch's head.
     pub(super) fn keep_plan(&mut self, node: &Node) {
         let cut = node.parent_id.is_none() && node.content.detached_from.is_some();
         let had = (self.index_of(node.id)).and_then(|i| self.nodes[i].parent_id);
@@ -1001,8 +952,6 @@ impl Model {
         }
     }
 
-    /// `plan.get` for every thread tip that may have a plan, and for each branch that a `/clear`
-    /// cut loose: only the daemon knows what that was made from.
     pub(super) fn plan_calls(&self) -> Vec<Call> {
         let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
@@ -1047,8 +996,6 @@ impl Model {
         }
     }
 
-    /// `id`, every attempt at it (the daemon deletes them together) and all under them; a selection
-    /// inside moves to what it hung off.
     pub(super) fn drop_subtree(&mut self, id: NodeId) {
         let Some(i) = self.index_of(id) else {
             return;
@@ -1082,8 +1029,6 @@ impl Model {
         }
     }
 
-    /// The chat's window id in `derive`, and the root the daemon keys its commands and subagents
-    /// by. `None` when `id` or a parent is not loaded.
     pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
         let nodes = &self.nodes;
         let mut at = self.index_of(id)?;

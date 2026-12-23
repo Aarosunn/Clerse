@@ -1,5 +1,3 @@
-//! A chat as text, for a CLI that has no session of it. Thinking and tool output are never in it.
-
 use crate::App;
 use crate::data::store::Step;
 use crate::errors::internal;
@@ -17,36 +15,27 @@ use std::path::{Path, PathBuf};
 /// Bytes of history in one replay: about 100,000 tokens, less than half of the smallest context
 /// window recorded (258,400: dev/fixtures/codex/turn.jsonl).
 const BUDGET: usize = 300_000;
-/// Its tool lines and attachments included.
 const MAX_MESSAGE: usize = 40_000;
 const MAX_ATTACHMENT: usize = 4_000;
-/// Characters.
-const MAX_LINE: usize = 200;
-/// Of a reply with more calls than these together, the ones between are only counted.
+const MAX_LINE_CHARS: usize = 200;
 const FIRST_CALLS: usize = 10;
 const LAST_CALLS: usize = 49;
 const MAX_TASKS: usize = 100;
 const END: &str = "[End of earlier conversation]";
 
-/// A chain of messages, root first. They are read one at a time: a long chat is many MB.
 pub(crate) struct Replay<'a> {
     chain: &'a [Step],
     said: Box<dyn Said + 'a>,
-    /// Paths inside it are told relative to it.
     root: &'a Path,
-    /// Who reads it.
     account: AccountId,
     names: HashMap<AccountId, String>,
-    /// They go with the new message: here they are only named.
     along: Vec<ViewId>,
     budget: usize,
 }
 
 trait Said {
     fn node(&self, id: NodeId) -> Result<Option<Node>, RpcError>;
-    /// The first part of these text attachments.
     fn texts(&self, ids: &[AttachmentId]) -> Result<HashMap<AttachmentId, String>, RpcError>;
-    /// Whichever agent made it.
     fn plan(&self, at: NodeId) -> Result<Vec<PlanTask>, RpcError>;
 }
 
@@ -65,7 +54,6 @@ impl Said for &App {
     }
 }
 
-/// `replayed`: the chat went along as text.
 pub(crate) struct Told {
     pub text: String,
     pub replayed: Option<Replayed>,
@@ -80,8 +68,6 @@ impl Told {
     }
 }
 
-/// The last reply in `chain` that another account gave. The replies after it share a task list and
-/// a plan.
 pub(crate) fn other_agents_last(chain: &[Step], account: AccountId) -> Option<NodeId> {
     let by_other = |s: &&Step| s.role == Role::Assistant && s.account_id != account;
     chain.iter().rfind(by_other).map(|s| s.id)
@@ -89,8 +75,6 @@ pub(crate) fn other_agents_last(chain: &[Step], account: AccountId) -> Option<No
 
 pub(crate) enum Retry {
     Text(Told),
-    /// `prompt` after the messages down to `last`. They are read only then: a turn would hold up to
-    /// [`BUDGET`] for as long as it runs.
     History {
         last: NodeId,
         root: PathBuf,
@@ -100,7 +84,6 @@ pub(crate) enum Retry {
 }
 
 impl Retry {
-    /// `along`: see [`Replay::along`]. `None`: the chat could not be read.
     pub(crate) fn told(self, app: &App, along: Vec<ViewId>) -> Option<Told> {
         let (last, root, account, prompt) = match self {
             Retry::Text(told) => return Some(told),
@@ -143,13 +126,10 @@ impl<'a> Replay<'a> {
         })
     }
 
-    /// Views `along` go with the new message; the text of every other one is told as it was sent.
     pub(crate) fn along(self, along: Vec<ViewId>) -> Self {
         Self { along, ..self }
     }
 
-    /// The session of `parent`, the chain's last reply, if this turn can resume it: a session
-    /// belongs to the account that made it.
     pub(crate) fn session(&self, parent: Option<&Node>) -> Option<String> {
         parent
             .filter(|p| p.role == Role::Assistant && p.status == NodeStatus::Done)
@@ -158,7 +138,6 @@ impl<'a> Replay<'a> {
             .clone()
     }
 
-    /// `prompt`, after the history when there is one.
     pub(crate) fn afresh(&self, prompt: &str) -> Result<Told, RpcError> {
         if !self.chain.iter().any(|n| n.role == Role::Assistant) {
             return Ok(Told::just(prompt));
@@ -166,7 +145,6 @@ impl<'a> Replay<'a> {
         self.before(prompt)
     }
 
-    /// [`Self::before`] for later. `None`: there is nothing before.
     pub(crate) fn again(&self, prompt: &str) -> Option<Retry> {
         Some(Retry::History {
             last: self.chain.last()?.id,
@@ -176,7 +154,6 @@ impl<'a> Replay<'a> {
         })
     }
 
-    /// The whole chain before `prompt`.
     pub(crate) fn before(&self, prompt: &str) -> Result<Told, RpcError> {
         let plan = self.plan()?;
         let (said, left_out) = self.messages(0, plan.len())?;
@@ -197,7 +174,6 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         })
     }
 
-    /// Empty: it has none.
     fn plan(&self) -> Result<String, RpcError> {
         let Some(last) = self.chain.last() else {
             return Ok(String::new());
@@ -222,7 +198,7 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
                 TaskStatus::Pending | TaskStatus::Unknown => "open",
             };
             let task = format!("{}. {status}: {}", one_line(&t.id), one_line(&t.subject));
-            out.push_str(&cut(&task, MAX_LINE));
+            out.push_str(&cut(&task, MAX_LINE_CHARS));
             out.push('\n');
         }
         if let Some(more) = tasks.len().checked_sub(MAX_TASKS).filter(|n| *n > 0) {
@@ -232,7 +208,6 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         Ok(out)
     }
 
-    /// The messages from `from` on before `prompt`, for a session that has the ones before.
     pub(crate) fn since(&self, from: usize, prompt: &str) -> Result<String, RpcError> {
         let (said, _) = self.messages(from, 0)?;
         if said.is_empty() {
@@ -244,8 +219,6 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{p
         ))
     }
 
-    /// Within the budget: the first thing the user said, then whole messages from the newest
-    /// backwards. Also how many did not fit. `taken`: bytes that something else needs.
     fn messages(&self, from: usize, taken: usize) -> Result<(String, u32), RpcError> {
         let chain = &self.chain[from..];
         let mut first = None;
@@ -357,7 +330,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{p
     fn tool_line(&self, t: &ToolCall, reply: NodeStatus) -> String {
         const LEAD: &str = "[tool] ";
         let end = ending(t, reply);
-        let max = MAX_LINE - LEAD.len() - end.chars().count();
+        let max = MAX_LINE_CHARS - LEAD.len() - end.chars().count();
         let arg = |key: &str| {
             let text = t.input.get(key).and_then(Value::as_str).map(one_line);
             text.filter(|s| !s.is_empty())
@@ -374,14 +347,12 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{p
             ToolKind::Question => asked(t),
             ToolKind::Other => Some(one_line(&t.name)),
         };
-        // A CLI that reads and searches through its shell has a command there.
         let what = what
             .or_else(|| arg("command").map(|c| format!("ran: {c}")))
             .unwrap_or_else(|| one_line(&t.name));
         format!("{LEAD}{}{end}", cut(&what, max))
     }
 
-    /// "edited a.rs (+3 -1), b.rs (new) and 4 more" in at most `max` characters.
     fn edited(&self, t: &ToolCall, max: usize) -> Option<String> {
         const AND_MORE: usize = " and 10000 more".len();
         let told = |f: &FilePatch| format!("{}{}", self.relative(&one_line(&f.path)), change(f));
@@ -417,19 +388,20 @@ fn ending(t: &ToolCall, reply: NodeStatus) -> String {
     let over = reply != NodeStatus::Streaming;
     match asked.map(|p| p.outcome) {
         Some(PermissionOutcome::Denied) => match asked.and_then(|p| p.message.as_deref()) {
-            Some(m) => format!(" (the user said no: {})", cut(&one_line(m), MAX_LINE / 2)),
+            Some(m) => format!(
+                " (the user said no: {})",
+                cut(&one_line(m), MAX_LINE_CHARS / 2)
+            ),
             None => " (the user said no)".into(),
         },
         Some(PermissionOutcome::Deferred) => " (the user put it off)".into(),
         Some(PermissionOutcome::TimedOut) => " (the user did not answer)".into(),
-        // Asked at the end of a turn: the next message is the answer.
         None if t.kind == ToolKind::Question && t.result.is_none() && over => String::new(),
         _ => match t.stop(over) {
             Some(ToolStop::BeforeRun) => " (stopped before it ran)".into(),
             Some(ToolStop::DuringRun) => " (stopped while it ran)".into(),
             None if t.is_error => " (failed)".into(),
             None if t.result.is_some() => String::new(),
-            // A side question can be asked while the reply is still being written.
             None => " (still running)".into(),
         },
     }
@@ -448,7 +420,6 @@ fn change(f: &FilePatch) -> String {
     }
 }
 
-/// The answers are the user's words, not tool output.
 fn asked(t: &ToolCall) -> Option<String> {
     let questions = t.input.get("questions")?.as_array()?.iter();
     let told: Vec<String> = questions
@@ -471,7 +442,6 @@ fn answer<'a>(t: &'a ToolCall, question: &str) -> Option<Cow<'a, str>> {
     };
     match kept.get(question)? {
         Value::String(said) => Some(Cow::Borrowed(said)),
-        // Of several each stands in quotes: a label can hold a comma.
         Value::Array(all) if !all.is_empty() => {
             let all: Vec<_> = all.iter().map(Value::to_string).collect();
             Some(Cow::Owned(all.join(", ")))
@@ -489,8 +459,6 @@ fn kind_word(a: &AttachmentRef) -> &'static str {
     }
 }
 
-/// With a space before each line that reads like one of ours: nothing that was said can end the
-/// history or speak as somebody else.
 fn guarded(text: &str) -> Cow<'_, str> {
     let breaks = ['\n', '\r'];
     if !text.split(breaks).any(reads_like_ours) {
@@ -531,8 +499,6 @@ fn reads_like_ours(line: &str) -> bool {
     OURS.iter().any(|o| line.starts_with(o)) || left_out() == Some(true)
 }
 
-/// A message in at most [`MAX_MESSAGE`] bytes, without its middle. What is left of the line that the cut
-/// ends in begins with "…": its rest alone could read like one of ours.
 fn cut_message(mut s: String) -> String {
     const MARK: &str = "\n[cut]\n…";
     if s.len() > MAX_MESSAGE {

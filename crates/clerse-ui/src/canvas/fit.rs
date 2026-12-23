@@ -100,8 +100,6 @@ pub fn popouts(c: Rect, map: MapAsk) -> Popouts {
     }
 }
 
-/// Where a notice of width `most` stands, at the bottom: beside the bar, where the first view leaves
-/// the canvas free, or above it when that is too narrow.
 pub fn notice_room(c: Rect, most: f32) -> Rect {
     let beside_bar = popout_start(c, popouts(c, MapAsk::Hidden).bar_len) - 2. * MARGIN;
     let (w, x, depth) = match beside_bar >= NOTICE_MIN_W {

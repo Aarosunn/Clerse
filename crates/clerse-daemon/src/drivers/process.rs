@@ -33,7 +33,9 @@ const SCRUBBED_ENV_PREFIXES: &[&str] = &[
     "CLERSE_",
 ];
 
-pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
+/// Removes the login variables and `CLERSE_*` from `cmd` (CLAUDE.md, Hard rules). Not
+/// `CLAUDE_CONFIG_DIR`: each account sets or removes its own.
+pub fn scrub_inherited_env(cmd: &mut Command) {
     scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
 }
 

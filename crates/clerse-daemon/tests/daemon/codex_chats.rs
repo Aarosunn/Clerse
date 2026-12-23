@@ -1,8 +1,8 @@
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
-    Account, AgentStatus, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus,
-    PermissionMode, PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
+    Account, AgentStatus, Allow, AllowRule, ChangedFiles, Driver, EndReason, Event, Node,
+    NodeStatus, PermissionMode, PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -1556,4 +1556,132 @@ async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
         let output = json!({ "shell_id": shell.id });
         assert_eq!(chat.c.call("shell.output", output).await["text"], "");
     }
+}
+
+fn git_init(dir: &Path) {
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(dir)
+        .status();
+    assert!(made.unwrap().success());
+}
+
+async fn chat_writing(script: &[Value], writes: &str, git: bool) -> Chat {
+    let env = Env::new("allow").await;
+    let proj = env.proj();
+    if git {
+        git_init(&proj);
+    }
+    let here = |v: &Value| {
+        let text = v
+            .to_string()
+            .replace("/tmp/clerse-fixture/repo", proj.to_str().unwrap());
+        serde_json::from_str(&text).unwrap()
+    };
+    let script: Vec<Value> = script.iter().map(here).collect();
+    let bin = codex_bin(&env, &script, &format!("FAKE_CODEX_WRITES='{writes}'"));
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
+    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
+    let (project, root) = c.setup(&env.proj()).await;
+    Chat {
+        env,
+        c,
+        account,
+        project,
+        root,
+    }
+}
+
+impl Chat {
+    async fn changed(&mut self, ids: &[i64]) -> Vec<ChangedFiles> {
+        let mut found: Vec<Option<ChangedFiles>> = vec![None; ids.len()];
+        while found.iter().any(Option::is_none) {
+            let has = |e: &Event| {
+                matches!(e, Event::NodeUpdated { node }
+                    if ids.contains(&node.id) && node.content.changed_files.is_some())
+            };
+            let Event::NodeUpdated { node } = self.c.wait_event(has).await else {
+                unreachable!()
+            };
+            let at = ids.iter().position(|id| *id == node.id).unwrap();
+            found[at] = node.content.changed_files;
+        }
+        found.into_iter().flatten().collect()
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.env.proj().join(name).to_str().unwrap().to_owned()
+    }
+}
+
+#[tokio::test]
+async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_not() {
+    let parts = [
+        START,
+        LISTS_FILES,
+        EDITS_A_FILE,
+        EDITS_A_FILE,
+        SAYS_PINEAPPLE,
+    ];
+    let mut chat = chat_writing(&script(&parts), "x.txt;notes.txt;notes.txt;y.txt", true).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let found = chat.changed(&[first]).await;
+    let x = ChangedFiles {
+        paths: vec![chat.file("x.txt")],
+        shared: false,
+    };
+    assert_eq!(found, [x]);
+
+    let second = chat.c.turn(first, "edit").await;
+    let third = chat.c.turn(second, "edit again").await;
+    let fourth = chat.c.turn(third, "say it").await;
+    let found = chat.changed(&[fourth]).await;
+    assert_eq!(found[0].paths, [chat.file("y.txt")]);
+    for edits in [second, third] {
+        let node = chat.node(edits).await;
+        assert_eq!(node.content.tools[0].kind, ToolKind::Edit);
+        assert_eq!(node.content.changed_files, None, "notes.txt is its edit's");
+    }
+    let stored = chat.node(first).await.content.changed_files;
+    assert_eq!(stored.unwrap().paths, [chat.file("x.txt")]);
+}
+
+#[tokio::test]
+async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
+    let parts = [START, LISTS_FILES, SAYS_PINEAPPLE];
+    let mut chat = chat_writing(&script(&parts), "x.txt;y.txt", false).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let done = |e: &Event| matches!(e, Event::NodeUpdated { node } if node.id == first);
+    chat.c.wait_event(done).await;
+    assert!(chat.env.proj().join("x.txt").exists());
+
+    git_init(&chat.env.proj());
+    let second = chat.c.turn(first, "say it").await;
+    let found = chat.changed(&[second]).await;
+    assert_eq!(found[0].paths, [chat.file("y.txt")]);
+    assert_eq!(chat.node(first).await.content.changed_files, None);
+}
+
+#[tokio::test]
+async fn two_turns_at_once_in_one_repository_both_name_what_changed_meanwhile() {
+    let mut all = recorded("interrupt-steer", 0..=22);
+    all.extend(script(&[3..=4, ASKS_AND_IS_DENIED]));
+    let mut chat = chat_writing(&all, "a.txt;b.txt", true).await;
+    let first = chat.start().await;
+    chat.works(first).await;
+    let second = chat.start_another().await;
+    let asked = chat.c.control_request().await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    chat.deny(asked.request_id).await;
+    let found = chat.changed(&[first, second]).await;
+    let (a, b) = (chat.file("a.txt"), chat.file("b.txt"));
+    assert_eq!(found[0].paths, [a, b.clone()]);
+    assert_eq!(found[1].paths, [b]);
+    assert!(found.iter().all(|f| f.shared));
 }

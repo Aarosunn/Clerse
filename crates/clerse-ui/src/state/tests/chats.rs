@@ -80,7 +80,7 @@ fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
             data: None,
         },
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     }

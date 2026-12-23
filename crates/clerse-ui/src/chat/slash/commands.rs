@@ -99,7 +99,6 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         kind: RowKind::Pass,
     };
     let compact = match driver {
-        // ADR 0035.
         Driver::Antigravity => Row {
             name: COMPACT.into(),
             note: String::new(),

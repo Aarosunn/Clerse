@@ -4,7 +4,7 @@
 - `spec/PROTOCOL.md` -> socket wire contract between the daemon and any client
 - `spec/DECISIONS.md` -> ADRs: why each decision or change (one entry per number)
 - `spec/DRIVERS.md` -> how each CLI (Claude Code, Codex, Antigravity) can be driven: capabilities, differences, open tests
-- `status/` -> `UNSETTLED.md` (open questions for the owner), `live-progress.md` (side-chat inbox), `cost-ledger.csv` (real `claude`
+- `status/` -> `UNSETTLED.md` (open questions for the owner), `live-progress.md` (side-chat inbox), `release-v0.2.0.md` (draft release notes), `cost-ledger.csv` (real `claude`
   spend; the cap check reads it), `overnight-run-state.md` (state of the running v0.2.0 run), `speed-log.md` (its log of time and waste)
 - `plans/` -> what is next:
   - `next.md` -> what is left: before the release, open items, small open points, later work, deferred keyboard work

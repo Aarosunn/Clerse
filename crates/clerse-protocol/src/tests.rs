@@ -425,6 +425,28 @@ fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
 }
 
 #[test]
+fn files_changed_by_commands_are_kept_with_the_reply_and_say_when_another_turn_ran() {
+    let content = NodeContent {
+        changed_files: Some(ChangedFiles {
+            paths: vec!["/w/a.rs".into(), "/w/b.rs".into()],
+            shared: true,
+        }),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&content).unwrap();
+    assert_eq!(
+        v["changed_files"],
+        json!({"paths": ["/w/a.rs", "/w/b.rs"], "shared": true})
+    );
+    assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+    let alone = json!({"changed_files": {"paths": ["/w/a.rs"]}});
+    let alone: NodeContent = serde_json::from_value(alone).unwrap();
+    assert!(!alone.changed_files.unwrap().shared);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("changed_files").is_none());
+}
+
+#[test]
 fn a_compaction_is_told_whole_and_kept_with_its_place() {
     let running = Compaction {
         text_offset: 3,
@@ -895,12 +917,12 @@ fn view_calls_records_and_events_round_trip() {
         state: ViewState::Hidden,
         item,
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 5,
         updated_at: 6,
     };
     let v = serde_json::to_value(&view).unwrap();
-    assert!(v.get("call").is_none(), "{v}");
+    assert!(v.get("calls").is_none(), "{v}");
     assert_eq!(v["state"], "hidden");
     assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
     let t: ViewItem = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
@@ -1707,7 +1729,6 @@ fn shell_calls_event_and_record_round_trip() {
     assert_eq!(status, ShellStatus::Unknown);
 }
 
-/// A request that waits has no deadline on the wire, and one that began to count later says since when.
 #[test]
 fn a_deadline_can_be_absent_come_and_go() {
     let mut asked: PermissionRequest = serde_json::from_value(json!({
@@ -1766,7 +1787,6 @@ fn an_unknown_or_missing_allow_reads_as_no() {
     assert_eq!(offers(Allow::Always), [true; 4]);
 }
 
-/// A source that a newer daemon names is still a rule: read as none, the card would not say why it asks.
 #[test]
 fn a_request_says_whose_rule_asks() {
     let read = |rule: Value| -> PermissionRequest {
@@ -1804,7 +1824,7 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
     let n: Node = serde_json::from_value(json!({
         "id": 1, "project_id": 1, "parent_id": null, "role": "tool", "status": "paused",
         "content": {"text": "x", "attachments": [{"id": 1, "kind": "audio", "name": "a", "size": 1}]},
-        "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 1
+        "account_id": 1, "claude_session_id": null, "created_at": 1
     }))
     .unwrap();
     assert_eq!((n.role, n.status), (Role::Unknown, NodeStatus::Unknown));
@@ -1853,26 +1873,9 @@ fn agent_call_event_and_record_round_trip() {
 
     let running = Agent {
         id: 3,
-        project_id: 1,
         chat_id: 10,
-        parent_node_id: 11,
-        parent_agent_id: None,
-        tool_call_id: "toolu_1".into(),
-        child_node_id: None,
         description: "Read files".into(),
-        agent_type: None,
-        model: None,
-        account_id: None,
-        effort: None,
-        status: AgentStatus::Running,
-        stuck: None,
-        asks_folder: false,
-        tool_call_count: 0,
-        recent_tools: vec![],
-        steps: vec![],
-        answer: None,
-        started_at: 1000,
-        ended_at: None,
+        ..Agent::started(1, 11, "toolu_1", 1000)
     };
     let rv = serde_json::to_value(&running).unwrap();
     assert_eq!(

@@ -1,5 +1,3 @@
-//! A word that shows whole or not at all.
-
 use super::tab::META_SHRINK;
 use super::*;
 use gpui::{

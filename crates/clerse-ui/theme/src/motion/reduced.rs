@@ -37,7 +37,6 @@ pub fn dur(ms: u64) -> Duration {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn follow_desktop(cx: &mut App) {
     cx.spawn(async move |cx| {
-        // An error is a desktop without the portal: it has no preference to follow.
         let _ = portal::follow(cx).await;
     })
     .detach();

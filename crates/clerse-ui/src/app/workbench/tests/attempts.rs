@@ -1,5 +1,3 @@
-//! ADR 0024.
-
 use super::*;
 
 pub(super) fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {

@@ -1,6 +1,3 @@
-//! What is drawn while a section's tiles move by themselves. The scene always holds the end state,
-//! so keys and gestures act on it at once; only the drawing lags.
-
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 

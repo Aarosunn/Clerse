@@ -145,8 +145,6 @@ fn card(
     })
 }
 
-/// `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files that are not those
-/// any more is no answer: the record says what to ask now (ADR 0032).
 pub fn answer(
     app: &App,
     id: ProjectId,
@@ -1190,7 +1188,7 @@ mod tests {
             };
             match AnySession::open(&app, &setup, &Origin::New).await {
                 Ok(_) => assert!(starts),
-                Err(gone) => assert!(!starts && gone.message.contains("Send again")),
+                Err(not) => assert!(!starts && not.into_gone().message.contains("Send again")),
             }
         }
     }

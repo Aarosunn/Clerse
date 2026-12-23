@@ -23,7 +23,6 @@ fn done() -> Event {
         node_id: 2,
         text: "ok".into(),
         cost_usd: None,
-        session_id: None,
         usage: json!(null),
         is_error: false,
         reason: None,
@@ -148,7 +147,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         state: clerse_protocol::ViewState::Open,
         item: item.clone(),
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     };

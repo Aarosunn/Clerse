@@ -1,12 +1,13 @@
 use super::super::session::Session;
 use super::super::translate::{Event, Translator};
-use super::super::wire::{Access, Granted, Item, Open, ThreadOptions, Turn};
+use super::super::wire::{Access, Granted, Item, Open, ThreadOptions, Turn, parse_line};
 use super::*;
 use crate::drivers::rpc::inbox::Patience;
 use crate::drivers::rpc::inbox::inbox;
 use crate::drivers::rpc::link::{self, Lines, Peer};
 use crate::drivers::rpc::message::NOT_SERVED;
 use crate::drivers::rpc::message::REFUSED;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
@@ -35,8 +36,8 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
         Message::Event(ThreadEvent::TurnStarted { .. })
     ));
     let ended = timeout(SOON, events.next()).await.unwrap().unwrap();
-    let empty = ThreadEvent::TurnCompleted(Turn::default());
-    assert_eq!(ended.message, Message::Event(empty));
+    let (end, running) = (Some(Turn::default()), Vec::new());
+    assert_eq!(ended.message, Message::TurnOver { end, running });
     assert!(codex.connection.shared.state().turns.is_empty());
 }
 
@@ -62,13 +63,10 @@ fn the_connection_and_the_translator_have_the_same_turn() {
         for place in 0..5 {
             let event = &kinds[order / kinds.len().pow(place) % kinds.len()];
             told.push(event);
-            state.note("t", event);
-            if let ThreadEvent::TurnCompleted(turn) = event {
-                state.end_turn("t", turn);
+            for message in state.happened("t", event.clone()).messages {
+                let thread_id = "t".to_owned();
+                translator.push(Routed { thread_id, message }, &mut Default::default());
             }
-            let message = Message::Event(event.clone());
-            let thread_id = "t".to_owned();
-            translator.push(Routed { thread_id, message }, &mut Default::default());
             let turn = state.turns.get("t").map(|turn| turn.id.as_str());
             let known = translator.turn("t");
             assert_eq!(
@@ -79,6 +77,52 @@ fn the_connection_and_the_translator_have_the_same_turn() {
             assert!(turn.is_some() || known.is_none(), "{told:?}");
         }
     }
+}
+
+#[test]
+fn the_commands_said_to_run_on_are_the_ones_a_stop_would_end() {
+    let line = |method: &str, params: Value| {
+        let mut message = json!({ "method": method, "params": params });
+        message["params"]["threadId"] = json!("t");
+        if method.ends_with("requestApproval") {
+            message["id"] = json!(7);
+        }
+        parse_line(message.to_string().as_bytes())
+    };
+    let command = |id: &str| {
+        let item = json!({ "type": "commandExecution", "id": id, "command": "make" });
+        line("item/started", json!({ "item": item }))
+    };
+    let lines = [
+        line("turn/started", json!({ "turn": { "id": "x" } })),
+        command("runs"),
+        command("asks"),
+        line(
+            "item/commandExecution/requestApproval",
+            json!({ "itemId": "asks", "turnId": "x" }),
+        ),
+        line(
+            "turn/completed",
+            json!({ "turn": { "id": "x", "status": "completed" } }),
+        ),
+    ];
+    let (mut state, mut translator) = (State::default(), Translator::new("t"));
+    let mut events = VecDeque::new();
+    for routed in lines.into_iter().flat_map(|l| state.route(l)) {
+        translator.push(routed, &mut events);
+    }
+    let said: Vec<_> = (events.iter())
+        .filter_map(|e| match e {
+            Event::LeftRunning { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let left = &state.left_running["t"];
+    assert_eq!(said, ["runs"]);
+    assert_eq!(
+        left.iter().map(|c| &c.item_id).collect::<Vec<_>>(),
+        ["runs"]
+    );
 }
 
 pub(in super::super) struct Played {
@@ -262,7 +306,7 @@ async fn next_end(events: &mut ThreadEvents) -> Message {
     loop {
         let routed = timeout(SOON, events.next()).await.expect("a message");
         match routed.unwrap().message {
-            Message::Event(event) if !matches!(event, ThreadEvent::TurnCompleted(_)) => {}
+            Message::Event(_) => {}
             message => return message,
         }
     }
@@ -436,7 +480,7 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
         codex.serves(clean, json!({ "result": {} })).await;
         let told = loop {
             match next_end(&mut events).await {
-                Message::Event(_) => {}
+                Message::TurnOver { .. } => {}
                 message => break message,
             }
         };
@@ -511,7 +555,7 @@ async fn the_chat_hears_of_commands_that_a_stop_did_not_end() {
     codex.tells("item/completed", "t", over).await;
     codex.serves(terminate, refusal).await;
     let ended = next_end(&mut events).await;
-    assert!(matches!(ended, Message::Event(_)), "{ended:?}");
+    assert!(matches!(ended, Message::TurnOver { .. }), "{ended:?}");
     let ids = ["unlisted", "refused", "absent"].map(str::to_owned);
     let told = next_end(&mut events).await;
     assert_eq!(told, Message::StillRunning(ids.to_vec()));
