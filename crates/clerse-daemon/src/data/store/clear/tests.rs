@@ -423,6 +423,13 @@ fn window_boundary_functions_agree_on_random_dags() {
                 Some(store.standing(h).unwrap()),
                 "trial {trial}: window_line({h}) must start with the standing attempt at {h}"
             );
+            // The walk in SQL goes where the rule goes, message by message.
+            let (mut by_rule, mut next) = (vec![], Some(h));
+            while let Some(first) = next {
+                by_rule.push(store.standing(first).unwrap());
+                next = store.window_continuation(*by_rule.last().unwrap()).unwrap();
+            }
+            assert_eq!(store.window_line_ids(h).unwrap(), by_rule, "trial {trial}");
             let all = store.window_nodes(h).unwrap();
             assert!(
                 all.iter().any(|x| x.id == n.id),

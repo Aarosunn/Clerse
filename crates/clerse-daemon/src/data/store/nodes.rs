@@ -462,14 +462,14 @@ const RUNNING: &str = "SELECT id, created_at FROM nodes
 
 /// True when `id` or one of its ancestors is soft-deleted.
 pub(super) fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
-    db.query_row(
-        "WITH RECURSIVE up(id) AS (
-             SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
-             WHERE n.parent_id IS NOT NULL)
-         SELECT EXISTS(SELECT 1 FROM nodes WHERE id IN up AND deleted_at IS NOT NULL)",
-        [id],
-        |r| r.get(0),
-    )
+    db.prepare_cached(
+        "WITH RECURSIVE up(parent_id, gone) AS (
+             SELECT parent_id, deleted_at IS NOT NULL FROM nodes WHERE id = ?1
+             UNION ALL SELECT n.parent_id, n.deleted_at IS NOT NULL
+             FROM up JOIN nodes n ON n.id = up.parent_id)
+         SELECT EXISTS(SELECT 1 FROM up WHERE gone)",
+    )?
+    .query_row([id], |r| r.get(0))
 }
 
 pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
@@ -621,6 +621,8 @@ mod tests {
                 &1 as &dyn rusqlite::ToSql,
                 "nodes_by_parent",
             ),
+            (clear::WINDOW_UP, &1, "nodes_by_parent"),
+            (clear::WINDOW_DOWN, &1, "nodes_by_parent"),
             (attempts::ATTEMPTS, &1, "nodes_by_first_attempt"),
             (attempts::STANDING, &1, "nodes_standing"),
             (SESSION_COST_BASE, &"s", "nodes_by_session"),
@@ -630,10 +632,33 @@ mod tests {
                 plan.iter().any(|l| l.contains(&format!("INDEX {index} "))),
                 "{index} unused: {plan:?}\n{sql}"
             );
+            // A walk scans what it has queued, one row, and no table.
+            let queue = ["SCAN up", "SCAN line", "SCAN CONSTANT ROW"];
             assert!(
-                plan.iter().all(|l| !l.starts_with("SCAN ")),
+                (plan.iter()).all(|l| !l.starts_with("SCAN ") || queue.contains(&l.as_str())),
                 "unexpected scan: {plan:?}\n{sql}"
             );
+        }
+    }
+
+    /// SQLite may prepare a statement again because another value is bound to it: a walk that runs
+    /// one per message then parses SQL per message.
+    #[test]
+    fn a_kept_statement_is_prepared_once_whatever_is_bound_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("kept.db")).unwrap();
+        let db = s.db();
+        for sql in [
+            clear::WINDOW_CHILDREN,
+            attempts::ATTEMPTS,
+            attempts::STANDING,
+        ] {
+            let mut stmt = db.prepare(sql).unwrap();
+            for id in 1..=5 {
+                stmt.query([id]).unwrap().next().unwrap();
+            }
+            let again = stmt.get_status(rusqlite::StatementStatus::RePrepare);
+            assert_eq!(again, 0, "{sql}");
         }
     }
 

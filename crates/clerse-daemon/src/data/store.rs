@@ -2,7 +2,7 @@
 //! always-allowed tools. One file per table or job under `store/`.
 
 use clerse_protocol::{AsideId, NodeId};
-use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
 use rusqlite::{Connection, Row};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -101,6 +101,9 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Without it SQLite prepares a kept statement again for each new value, if the value could
+        // matter to its plan (a partial index is enough): a walk up a chat parsed SQL per message.
+        conn.set_db_config(SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         if (1..migrations.len()).contains(&version) {
             crate::log::tell_starter("Copying your canvases before an upgrade");
             backup::before_migration(&conn, path, version)?;
