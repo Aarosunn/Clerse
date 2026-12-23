@@ -1,4 +1,3 @@
-use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 use clerse_theme::tokens::ACCENT_TEXT;
 
@@ -734,14 +733,8 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
-            let call = (l.model.message(node)).and_then(|n| n.content.tools.get(t));
-            let shell = call.and_then(|c| l.model.shell_of_call(node, &c.id));
-            if let Some(id) = shell.map(|s| s.id) {
-                let (kind, owner) = (SideKind::Shells, win as NodeId);
-                return self.open_side(SideKey { kind, owner }, id, cx);
-            }
-            if let Some((key, agent)) = self.agent_of_tool(node, t) {
-                return self.open_side(key, agent, cx);
+            if let Some((key, id)) = self.side_of_tool(node, t) {
+                return self.open_side(key, id, cx);
             }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);

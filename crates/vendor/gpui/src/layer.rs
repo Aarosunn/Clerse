@@ -1118,6 +1118,28 @@ impl Frame {
         own(0..end, hovered)
     }
 
+    /// What shows a pointing hand, with its debug selector if it has one, and where it can be pressed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pressables(&self) -> Vec<(String, Bounds<Pixels>)> {
+        let own = (self.cursor_styles.iter())
+            .filter(|request| request.style == CursorStyle::PointingHand)
+            .filter_map(|request| {
+                let hitbox = (self.hitboxes.iter()).find(|h| Some(h.id) == request.hitbox_id)?;
+                let mut named = self.debug_bounds.iter();
+                let name = named.find(|(_, bounds)| **bounds == hitbox.bounds);
+                let name = name.map(|(name, _)| name.clone()).unwrap_or_default();
+                Some((name, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
+            });
+        let within = self.layers.iter().flat_map(|placed| {
+            let frame = placed.layer.frame.borrow();
+            (frame.pressables().into_iter())
+                .map(|(name, at)| (name, placed.place.bounds(at).intersect(&placed.clip)))
+                .collect::<Vec<_>>()
+        });
+        let shows = |at: &Bounds<Pixels>| !at.is_empty();
+        own.chain(within).filter(|(_, at)| shows(at)).collect()
+    }
+
     /// Where the element with this debug selector was painted.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn debug_bounds(&self, selector: &str) -> Option<Bounds<Pixels>> {

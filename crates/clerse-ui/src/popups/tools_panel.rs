@@ -108,8 +108,7 @@ impl Workbench {
         node: NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let reply =
-            (self.live_ref()).and_then(|l| Some(&l.model.nodes[l.model.index_of(node)?].content));
+        let reply = (self.live_ref()).and_then(|l| Some(&l.model.message(node)?.content));
         let open = self.group_at(win, item, first).and_then(|g| match reply {
             Some(c) => group_open(&g, c),
             None => group_open(&g, &NodeContent::default()),
@@ -231,7 +230,7 @@ impl Workbench {
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (top, max_h) = ui::left_popup_place(chat);
         let model = self.live_ref().map(|l| &l.model);
-        let reply = model.and_then(|m| Some((m, &m.nodes[m.index_of(p.node)?])));
+        let reply = model.and_then(|m| Some((m, m.message(p.node)?)));
         let open = |uses: &[usize]| {
             reply
                 .and_then(|(m, n)| crate::viewer::holder(m, n, uses))

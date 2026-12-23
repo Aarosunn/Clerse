@@ -866,6 +866,7 @@ impl Run {
             a.content.error = Some(self.app.store.why_unsaved(&e));
             save_running(&self.app, a); // so that it reads as ended until it can be written
         }
+        self.app.store.to_disk().notify_one();
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
@@ -874,6 +875,47 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::turn::stop_pending;
+
+    #[tokio::test]
+    async fn the_end_of_a_side_question_asks_for_the_disk() {
+        for end in [EndReason::Completed, EndReason::Cancelled] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+            let app = App::for_test(store);
+            let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+            let aside = app.store.insert_aside(p, None, None, "why?").unwrap();
+            let cli = accounts::Cli {
+                account: FIRST_ACCOUNT,
+                driver: Driver::Claude,
+                bin: "claude".into(),
+                config_dir: None,
+            };
+            let setup = Setup {
+                cli,
+                cwd: "/tmp/btw".into(),
+                model: None,
+                effort: None,
+                purpose: Purpose::Aside,
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            };
+            let mut run = Run {
+                app: app.clone(),
+                aside,
+                setup,
+                cost_base: None,
+                forked: None,
+                cancel: Arc::default(),
+                retry: None,
+            };
+            let asked = || stop_pending(app.store.to_disk());
+            assert!(!asked());
+            run.finish(end, None);
+            assert!(asked(), "{end:?}");
+        }
+    }
 
     #[tokio::test]
     async fn a_side_question_takes_no_model_of_another_account() {
