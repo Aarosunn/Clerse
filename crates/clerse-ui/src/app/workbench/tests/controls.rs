@@ -265,6 +265,7 @@ fn pressed(item: &Item) -> Option<&'static str> {
         Item::Assistant { .. } => Some("reply"),
         Item::Tool(_) => Some("tool"),
         Item::ToolGroup(_) => Some("tools"),
+        Item::Changed(_) => Some("changed"),
         Item::ToolsFolded(_) => Some("wrenches"),
         Item::Failed { .. } => Some("failed"),
         Item::Permission(_) => Some("permission"),

@@ -628,7 +628,46 @@ fn edits_file(r: &ToolRow) -> bool {
     matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
-/// Mark every edit row whose file another thread window also edited. Reads the rows already built,
+pub const CHANGED_BY_COMMANDS: &str = "Changed by commands";
+pub const MAYBE_CHANGED: &str = "Maybe changed by commands";
+const NAMES_SHOWN: usize = 3;
+
+/// The line under a reply that names what its commands changed, seen from `folder`.
+pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
+    let changed = n.content.changed_files.as_ref()?;
+    let paths: Vec<String> = (changed.paths.iter())
+        .map(|p| tool_rows::from_folder(p.clone(), folder))
+        .collect();
+    let mut names = paths
+        .iter()
+        .take(NAMES_SHOWN)
+        .map(|p| file_name(p))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > NAMES_SHOWN {
+        names.push_str(&format!(" and {} more", paths.len() - NAMES_SHOWN));
+    }
+    let verb = if changed.shared {
+        MAYBE_CHANGED
+    } else {
+        CHANGED_BY_COMMANDS
+    };
+    let row = ToolRow {
+        verb: verb.into(),
+        target: names,
+        stat: None,
+        time: None,
+        state: ToolState::Done,
+        index: 0,
+        opens: false,
+        also: None,
+        background: None,
+    };
+    Some(ChangedRow { row, paths })
+}
+
+/// Mark every edit row, and every list of files commands changed, whose file another thread window
+/// also edited. Reads the rows already built,
 /// so a branch holds its own edits only; the chat holds the ones before the fork too.
 pub(super) fn mark_shared_edits(windows: &mut [Win]) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
@@ -641,6 +680,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                         Item::Tool(r) if edits_file(r) => {
                             paths.insert(r.target.clone());
                         }
+                        Item::Changed(c) => paths.extend(c.paths.iter().cloned()),
                         Item::ToolGroup(g) => paths.extend(
                             g.rows
                                 .iter()
@@ -671,6 +711,9 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
         for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
+                Item::Changed(c) => {
+                    c.row.also = (c.paths.iter()).find_map(|p| also_edited_by(&edits, id, p));
+                }
                 Item::ToolGroup(g) => {
                     g.rows.iter_mut().for_each(mark);
                     g.warn = g.rows.iter().find_map(|r| {
@@ -723,6 +766,23 @@ mod tests {
         assert_eq!(restarted, "Daemon restarted mid-turn");
         let overloaded = text("overloaded", "try again later");
         assert_eq!(overloaded, "Overloaded \u{b7} try again later");
+    }
+
+    #[test]
+    fn many_changed_files_are_counted_and_another_turn_beside_makes_them_maybe() {
+        let n = serde_json::json!({
+            "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "done",
+            "content": {"text": "", "changed_files": {"shared": true,
+                "paths": ["/w/a.rs", "/w/src/b.rs", "/w/c.rs", "/w/d.rs", "/elsewhere/e.rs"]}},
+            "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+        });
+        let c = changed_row(&serde_json::from_value(n).unwrap(), "/w/").unwrap();
+        assert_eq!(c.row.verb, MAYBE_CHANGED);
+        assert_eq!(c.row.target, "a.rs, b.rs, c.rs and 2 more");
+        assert_eq!(
+            c.paths,
+            ["a.rs", "src/b.rs", "c.rs", "d.rs", "/elsewhere/e.rs"]
+        );
     }
 
     #[test]

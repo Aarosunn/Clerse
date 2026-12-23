@@ -70,14 +70,22 @@ pub(super) fn tool_row(
 /// The path of a file inside `folder`, the workspace's, from there on. A request's card shows it
 /// whole.
 pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
-    let folder = folder.trim_end_matches('/');
-    if folder.is_empty() || !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
+    if !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
         return target;
     }
-    let inside = target.strip_prefix(folder);
+    from_folder(target, folder)
+}
+
+/// `path` from `folder` on, when it is inside; else whole.
+pub(super) fn from_folder(path: String, folder: &str) -> String {
+    let folder = folder.trim_end_matches('/');
+    if folder.is_empty() {
+        return path;
+    }
+    let inside = path.strip_prefix(folder);
     match inside.and_then(|rest| rest.strip_prefix('/')) {
         Some(rest) if !rest.is_empty() => rest.to_string(),
-        _ => target,
+        _ => path,
     }
 }
 
