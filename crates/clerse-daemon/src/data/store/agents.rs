@@ -404,10 +404,6 @@ mod tests {
         };
         assert_eq!(s.save_agent(&linked, None).unwrap().id, id);
         assert_eq!(s.agents(chat).unwrap(), [Agent { id, ..linked }]);
-        s.soft_delete_node(chat).unwrap();
-        s.purge_deleted(i64::MAX).unwrap();
-        assert!(s.get_node(child).unwrap().is_none());
-        assert!(s.agents(chat).unwrap().is_empty());
     }
 
     #[test]
@@ -456,11 +452,6 @@ mod tests {
         let mut ended = ids(s.end_agents(Some(head), AgentStatus::Done, 5).unwrap());
         ended.sort_unstable();
         assert_eq!(ended, made);
-
-        s.soft_delete_node(branch.unwrap()).unwrap();
-        s.purge_deleted(i64::MAX).unwrap();
-        assert!(s.get_node(under).unwrap().is_none());
-        assert_eq!(ids(s.agents(chat).unwrap()), [other]);
     }
 
     #[test]

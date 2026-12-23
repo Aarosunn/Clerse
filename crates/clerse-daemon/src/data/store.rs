@@ -22,7 +22,6 @@ mod nodes;
 mod path;
 mod plans;
 mod projects;
-mod purge;
 mod reports;
 mod schema;
 mod settings;
