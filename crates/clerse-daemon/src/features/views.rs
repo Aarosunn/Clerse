@@ -7,7 +7,7 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, NodeId, NodeStatus, ProjectId, Role, RpcError,
+    AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
@@ -298,14 +298,17 @@ pub fn linked_context(
     }
     // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
     // first turn, the draft, which `chain` does not hold yet; after `/clear`, `chain` is empty).
-    let recv_window = windows
+    let recv = windows
         .last()
         .copied()
-        .or_else(|| chain.last().map(|n| n.id))
-        .and_then(|id| app.store.window_head(id).ok().flatten());
+        .or_else(|| chain.last().map(|n| n.id));
+    let recv_window = match recv {
+        Some(id) => app.store.window_head(id).map_err(internal)?,
+        None => None,
+    };
     let mut out = vec![];
     for v in views {
-        if let Some(a) = render(app, &v, chain, recv_window)
+        if let Some(a) = render(app, &v, chain, recv_window)?
             && sent.get(&v.id) != Some(&a)
         {
             out.push((v.id, a));
@@ -340,18 +343,18 @@ fn render(
     v: &View,
     chain: &[Step],
     recv_window: Option<NodeId>,
-) -> Option<AttachmentInput> {
+) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
-    if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
-        return None;
+    let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
+    if t.node_id.is_some_and(in_chain) {
+        return Ok(None);
     }
     if t.kind == ViewKind::Progress
-        && t.node_id.or(v.node_id).is_some_and(|n| {
-            chain.iter().any(|c| c.id == n)
-                || recv_window.is_some_and(|w| app.store.window_head(n).ok().flatten() == Some(w))
-        })
+        && let Some(n) = t.node_id.or(v.node_id)
+        && (in_chain(n)
+            || recv_window.is_some() && app.store.window_head(n).map_err(internal)? == recv_window)
     {
-        return None;
+        return Ok(None);
     }
     let name = if t.title.trim().is_empty() {
         format!("View {}", v.id)
@@ -364,13 +367,13 @@ fn render(
         media_type: None,
         data: truncate(data, MAX_TEXT_BYTES as usize),
     };
-    match t.kind {
+    Ok(match t.kind {
         ViewKind::Unknown => None,
         // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
         ViewKind::Note | ViewKind::List => {
             t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
-        ViewKind::Progress => progress_text(app, v).map(note),
+        ViewKind::Progress => progress_text(app, v)?.map(note),
         ViewKind::Image => {
             t.data
                 .as_deref()
@@ -382,13 +385,12 @@ fn render(
                     data: data.to_owned(),
                 })
         }
-        kind @ (ViewKind::Diff | ViewKind::File | ViewKind::Output) => t
-            .text
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| tool_text(app, t).filter(|s| !s.is_empty()))
-            .map(|text| AttachmentInput {
+        kind @ (ViewKind::Diff | ViewKind::File | ViewKind::Output) => {
+            let text = match t.text.as_deref().filter(|s| !s.is_empty()) {
+                Some(own) => Some(own.to_owned()),
+                None => tool_text(app, t)?.filter(|s| !s.is_empty()),
+            };
+            text.map(|text| AttachmentInput {
                 kind: if kind == ViewKind::Diff {
                     AttachmentKind::Diff
                 } else {
@@ -397,21 +399,22 @@ fn render(
                 name,
                 media_type: None,
                 data: truncate(text, MAX_TEXT_BYTES as usize),
-            }),
-    }
+            })
+        }
+    })
 }
 
 /// The progress card's content: the originating chat's current plan items (if any) plus the
 /// user's own checklist steps in its text. Returns `None` when neither has anything.
-fn progress_text(app: &App, v: &View) -> Option<String> {
+fn progress_text(app: &App, v: &View) -> Result<Option<String>, RpcError> {
     let t = &v.item;
     let mut parts = Vec::new();
     let plan_node = t.node_id.or(v.node_id);
     if let Some(node) = plan_node
-        && !app.store.is_hidden(node).ok().unwrap_or(true)
+        && !app.store.is_hidden(node).map_err(internal)?
     {
-        let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
-        if let Some((tasks, _)) = app.store.plan_at(tip).ok().flatten() {
+        let tip = app.store.line_tip(node).map_err(internal)?.unwrap_or(node);
+        if let Some((tasks, _)) = app.store.plan_at(tip).map_err(internal)? {
             for task in tasks {
                 let mark = match task.status {
                     TaskStatus::Completed => "x",
@@ -435,22 +438,24 @@ fn progress_text(app: &App, v: &View) -> Option<String> {
             parts.push(trimmed.to_owned());
         }
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("\n"))
-    }
+    Ok((!parts.is_empty()).then(|| parts.join("\n")))
 }
 
 /// A Claude-made item's content from its tool call in the DAG: the inputs of the edits its diff
 /// shows ([`clerse_protocol::NodeContent::diff_of`]), else the result (or the written `content`).
 /// Returns `None` when the node is missing or soft-deleted.
-fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
-    let node_id = t.node_id?;
-    if app.store.is_hidden(node_id).ok().unwrap_or(true) {
-        return None;
+fn tool_text(app: &App, t: &ViewItem) -> Result<Option<String>, RpcError> {
+    let Some(node_id) = t.node_id else {
+        return Ok(None);
+    };
+    if app.store.is_hidden(node_id).map_err(internal)? {
+        return Ok(None);
     }
-    let node = app.store.get_node(node_id).ok()??;
+    let node = app.store.get_node(node_id).map_err(internal)?;
+    Ok(node.and_then(|node| call_text(&node, t)))
+}
+
+fn call_text(node: &Node, t: &ViewItem) -> Option<String> {
     let tools = &node.content.tools;
     let at = (tools.iter()).position(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
     let tool = &tools[at];

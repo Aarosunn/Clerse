@@ -1115,7 +1115,7 @@ pub(crate) fn truncate(mut s: String, max: usize) -> String {
 
 /// `s` in at most `max` bytes, with `mark` on a line of its own in place of its middle: the start
 /// and the end say the most.
-pub(crate) fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
+fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
     if s.len() > max {
         let mark = format!("\n{mark}\n");
         let half = max.saturating_sub(mark.len()) / 2;

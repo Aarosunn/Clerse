@@ -18,6 +18,7 @@ use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
+use crate::in_time;
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
     FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
@@ -293,11 +294,11 @@ impl Permissions {
     }
 
     fn rule_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.rule_changes.lock().unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.rule_changes)
     }
 
     fn deadline_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        (self.deadline_changes.lock()).unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.deadline_changes)
     }
 
     /// Takes the request `id` out if it is open and `which`.
@@ -697,13 +698,18 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
         return;
     };
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let setting = setting.unwrap_or_else(|e| {
-        eprintln!("clerse-daemon: does the turn of {public_id} stop? {ON_TIMEOUT_KEY}: {e}");
-        None
-    });
-    let stop = p.req.kind != ToolKind::Question && on_timeout(setting) == OnTimeout::Stop;
+    // The user may have set that the turn stops.
+    let set = setting.map_or_else(
+        |e| {
+            eprintln!("clerse-daemon: the turn of {public_id} stops: {ON_TIMEOUT_KEY}: {e}");
+            OnTimeout::Stop
+        },
+        on_timeout,
+    );
+    let stop = p.req.kind != ToolKind::Question && set == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
-    resolve(app, p, Decision::Deny, None, None, timed_out, stop);
+    // Only an "always" can fail.
+    let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
 /// A client's `permission.respond`.
@@ -737,11 +743,11 @@ pub fn respond(
             format!("no pending permission request {request_id}"),
         ));
     };
-    resolve(app, p, decision, updated_input, message, outcome, false);
-    Ok(())
+    resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
-/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`].
+/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`]. Err: the answer went out, but not
+/// all that was wanted with it is done.
 fn resolve(
     app: &Arc<App>,
     p: Pending,
@@ -750,8 +756,15 @@ fn resolve(
     message: Option<String>,
     outcome: PermissionOutcome,
     stop: bool,
-) {
+) -> Result<(), RpcError> {
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
+    let always = decision == Decision::AllowAlways && p.req.allow == Allow::Always;
+    // Stored before the allow goes out, so the turn's next request already finds it. A request that
+    // takes no "always" is allowed this once.
+    let remembered = match always {
+        true => remember(app, &p.req),
+        false => Ok(()),
+    };
     let custom_deny = (decision == Decision::Deny)
         .then(|| {
             message
@@ -762,16 +775,9 @@ fn resolve(
         })
         .flatten();
     let say = match decision {
-        Decision::Allow | Decision::AllowAlways => {
-            // Stored before the allow goes out, so the turn's next request already finds it.
-            // A request that takes no "always" is allowed this once.
-            if decision == Decision::AllowAlways && p.req.allow == Allow::Always {
-                remember(app, &p.req);
-            }
-            Say::Allow {
-                input: updated_input,
-            }
-        }
+        Decision::Allow | Decision::AllowAlways => Say::Allow {
+            input: updated_input,
+        },
         Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
             (_, ToolKind::Question) if outcome == PermissionOutcome::TimedOut => No::Away,
             _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
@@ -784,7 +790,7 @@ fn resolve(
     let verdict = Verdict { ask: p.ask, say };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
-        (_, Decision::AllowAlways) if p.req.allow == Allow::Always => "allowed always".to_owned(),
+        _ if always && remembered.is_ok() => "allowed always".to_owned(),
         (_, Decision::Allow | Decision::AllowAlways) => "allowed".to_owned(),
         (_, Decision::Deny) => custom_deny.clone().unwrap_or_else(|| "denied".to_owned()),
         (_, Decision::Defer) => "deferred".to_owned(),
@@ -832,11 +838,12 @@ fn resolve(
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
     }
+    remembered
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
-/// covers it. A store error is logged: the answer itself (allow) still goes out.
-fn remember(app: &App, req: &PermissionRequest) {
+/// covers it.
+fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     let tool = &req.tool_name;
     match app
@@ -845,8 +852,13 @@ fn remember(app: &App, req: &PermissionRequest) {
     {
         Ok(true) => rules_changed(app),
         Ok(false) => {}
-        Err(e) => eprintln!("clerse-daemon: could not remember {tool} as always allowed: {e}"),
+        Err(e) => {
+            return Err(internal(format!(
+                "{tool} was allowed this once: that it always is could not be saved ({e})"
+            )));
+        }
     }
+    Ok(())
 }
 
 /// Send every client the whole rule list (`allow_rules_updated`). Called with

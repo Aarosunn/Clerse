@@ -4,9 +4,9 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, insert_node_on, mark_head_on, now_ms, save_node_on, shells};
+use super::{DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, save_node_on, shells};
 use clerse_protocol::{
-    AccountId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
+    AccountId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -45,6 +45,14 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
     insert_node_on(db, None, project, parent, role, runs, content)
 }
 
+/// A branch that a turn starts.
+#[derive(Clone, Copy)]
+pub struct NewBranch {
+    pub mode: PermissionMode,
+    /// The btw whose question it asks again: linked to it in the same step.
+    pub aside: Option<AsideId>,
+}
+
 impl Store {
     /// The first attempt at message `id`: `id` itself unless it is a retry or an edit.
     pub fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
@@ -68,8 +76,8 @@ impl Store {
     }
 
     /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
-    /// its reply, whose turn starts: both or none. `starts`: it starts a branch in that mode. If it
-    /// tells how a shell ended (`shell_id`), that one waits for it no longer.
+    /// its reply, whose turn starts: both or none. If it tells how a shell ended (`shell_id`), that one
+    /// waits for it no longer.
     pub fn insert_turn(
         &self,
         account: AccountId,
@@ -77,7 +85,7 @@ impl Store {
         parent_id: Option<NodeId>,
         message: NodeContent,
         reply: NodeContent,
-        starts: Option<PermissionMode>,
+        starts: Option<NewBranch>,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -91,8 +99,11 @@ impl Store {
             done,
             message,
         )?;
-        if let Some(mode) = starts {
-            mark_head_on(&tx, message.id, mode)?;
+        if let Some(branch) = starts {
+            mark_head_on(&tx, message.id, branch.mode)?;
+            if let Some(aside) = branch.aside {
+                asides::asked_again_on(&tx, aside, message.id)?;
+            }
         }
         if let Some(shell) = message.content.shell_id {
             shells::told_on(&tx, shell)?;

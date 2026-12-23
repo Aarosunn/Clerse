@@ -35,8 +35,8 @@ pub struct ShellEnd {
     pub status: ShellStatus,
     pub exit_code: Option<i32>,
     pub at: i64,
-    /// The end of its output.
-    pub tail: String,
+    /// The end of its output; `None`: it could not be read.
+    pub tail: Option<String>,
     /// [`Shell::waited`].
     pub waited: bool,
 }
@@ -104,7 +104,8 @@ impl Store {
         Ok(())
     }
 
-    /// Where the CLI writes the output of shell `id`, and the end of it that was kept.
+    /// Where the CLI writes the output of shell `id`, and the end of it that was kept. No place for one
+    /// that has ended: what it wrote could not be read ([`ShellEnd::tail`]).
     pub fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
         self.db().query_row(
             "SELECT CAST(output_file AS BLOB), tail FROM shells WHERE id = ?1",
@@ -123,7 +124,8 @@ impl Store {
             .query_row(
                 &format!(
                     "UPDATE shells SET status = ?2, exit_code = ?3, ended_at = MAX(?4, started_at),
-                                       tail = ?5, waited = ?6
+                                       tail = COALESCE(?5, ''), waited = ?6,
+                                       output_file = IIF(?5 IS NULL, NULL, output_file)
                      WHERE id = ?1 AND status = 'running' RETURNING {COLUMNS}"
                 ),
                 params![

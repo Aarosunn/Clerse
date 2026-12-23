@@ -369,7 +369,18 @@ fn a_huge_message_is_cut_on_a_character() {
         let told = replay(&chain).messages(0, 0).unwrap().0;
         assert!(told.len() <= MAX_MESSAGE + 2, "{}", told.len());
         assert!(told.contains("START") && told.ends_with(" END\n\n"));
-        assert_eq!(told.matches("🦀\n[cut]\n🦀").count(), 1);
+        assert_eq!(told.matches("🦀\n[cut]\n…🦀").count(), 1);
+    }
+}
+
+/// Wherever the cut falls: also right before words that stood within a line.
+#[test]
+fn a_cut_does_not_put_a_speaker_at_the_start_of_a_line() {
+    for pad in 0..7 {
+        let text = format!("{}{}", "a User:".repeat(20_000), "b".repeat(pad));
+        let told = replay(&[user(&text)]).messages(0, 0).unwrap().0;
+        assert_eq!(told.matches("\nUser:").count(), 0, "{pad}");
+        assert_eq!(told.matches("\n[cut]\n").count(), 1);
     }
 }
 

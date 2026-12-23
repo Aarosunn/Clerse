@@ -1,18 +1,40 @@
-//! Work on files that may never end: a call to a drive that does not answer cannot be taken back.
+//! Work that keeps its thread waiting. On files it may never end: a call to a drive that does not answer
+//! cannot be taken back.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError, sync_channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::{Handle, RuntimeFlavor};
 
+/// Does `work`, which waits for files or for the store. The daemon has two threads for all its tasks:
+/// another one takes over what this one would have done meanwhile. Not in a runtime of one thread (a
+/// test's), where nobody could.
+pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
+    let is_of_many = |h: Handle| h.runtime_flavor() == RuntimeFlavor::MultiThread;
+    match Handle::try_current().is_ok_and(is_of_many) {
+        true => tokio::task::block_in_place(work),
+        false => work(),
+    }
+}
+
+/// `on`, locked. Who has to wait for it does so [`in_place`].
+pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
+    match on.try_lock() {
+        Ok(locked) => locked,
+        // What a panic left behind is whole: each change under these locks is one step.
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => in_place(|| on.lock().unwrap_or_else(|e| e.into_inner())),
+    }
+}
+
 /// One work at a time for each folder. So a drive that is gone for good keeps one thread for each, and
 /// not one more with every message.
 #[derive(Default, Clone)]
-pub(super) struct Late(Arc<AtWork>);
+pub(crate) struct Late(Arc<AtWork>);
 
 #[derive(Default)]
 struct AtWork {
@@ -33,12 +55,7 @@ impl Late {
         limit: Duration,
         work: impl FnOnce(Arc<AtomicBool>) -> T + Send + 'static,
     ) -> Option<T> {
-        // The daemon has two threads for all its clients, so another one takes over the tasks of this one.
-        let is_of_many = |h: Handle| h.runtime_flavor() == RuntimeFlavor::MultiThread;
-        match Handle::try_current().is_ok_and(is_of_many) {
-            true => tokio::task::block_in_place(|| self.run_here(folder, limit, work)),
-            false => self.run_here(folder, limit, work),
-        }
+        in_place(|| self.run_here(folder, limit, work))
     }
 
     fn run_here<T: Send + 'static>(

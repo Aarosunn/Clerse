@@ -4,7 +4,6 @@
 
 use crate::App;
 use crate::data::store::Step;
-use crate::drivers::claude::cut_middle;
 use crate::errors::internal;
 use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
@@ -362,7 +361,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
                 }
             }
         }
-        let mut out = cut_middle(out, MAX_MESSAGE, "[cut]");
+        let mut out = cut_message(out);
         out.push_str("\n\n");
         Ok(Some(out))
     }
@@ -544,6 +543,21 @@ fn reads_like_ours(line: &str) -> bool {
         Some(rest.starts_with(" earlier messages left out]"))
     };
     OURS.iter().any(|o| line.starts_with(o)) || left_out() == Some(true)
+}
+
+/// A message in at most [`MAX_MESSAGE`] bytes, without its middle. What is left of the line that the cut
+/// ends in begins with "…": its rest alone could read like one of ours.
+fn cut_message(mut s: String) -> String {
+    const MARK: &str = "\n[cut]\n…";
+    if s.len() > MAX_MESSAGE {
+        let half = (MAX_MESSAGE - MARK.len()) / 2;
+        let (from, to) = (
+            s.floor_char_boundary(half),
+            s.ceil_char_boundary(s.len() - half),
+        );
+        s.replace_range(from..to, MARK);
+    }
+    s
 }
 
 /// `s` on one line: every run of spaces, line breaks and control characters is one space.

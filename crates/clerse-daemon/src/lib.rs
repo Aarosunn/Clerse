@@ -27,6 +27,7 @@ mod drivers;
 mod errors;
 mod execution;
 mod features;
+mod in_time;
 mod lock;
 #[doc(hidden)]
 pub mod log;
@@ -150,6 +151,9 @@ pub(crate) struct App {
     pub(crate) agents_running: Arc<AtomicU32>,
     /// The settings files of folders already read (ADR 0032).
     pub(crate) folder_files: features::folder::Known,
+    /// The folders that somebody looks into now, beside `folder_files`: where an edit leads, what a new
+    /// workspace is.
+    pub(crate) looking: in_time::Late,
     /// Rings at each answer about a folder: agents wait for it.
     pub(crate) folder_answered: Notify,
     /// Who was asked for its limits, and when.
@@ -342,38 +346,32 @@ impl App {
     /// go out in the order the changes were stored: a `project_updated` snapshot can never
     /// overtake a newer one. Taken before the store lock, never inside it.
     pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.workspace_changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.workspace_changes)
     }
 
     /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
     /// broadcast in one order. Taken before the store lock, never inside it.
     pub(crate) fn account_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.account_changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.account_changes)
     }
 
     /// Hold while updating and emitting a chat's CLI slash commands so updates stay ordered.
     /// Taken before the store lock, never inside it.
     pub(crate) fn commands_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.commands_changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.commands_changes)
     }
 
     /// Hold while updating and emitting a window's permission mode so `chat_mode_updated` events
     /// go out in store order. Taken before the store lock, never inside it.
     pub(crate) fn mode_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.mode_changes)
     }
 
     /// See the field.
     pub(crate) fn canvases_stored(
         &self,
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>> {
-        (self.canvases_stored.lock()).unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.canvases_stored)
     }
 
     /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
@@ -381,7 +379,7 @@ impl App {
     /// just changing; and while changing a message and telling it, so that nobody hears of it after
     /// its delete. Taken before `turns` and store locks, never inside them.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.clear_changes.lock().unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.clear_changes)
     }
 
     /// Claim a turn slot for window `head` (`None`: a window whose first node does not exist yet,
@@ -527,11 +525,21 @@ impl App {
     /// Returns `true` if at least one turn slot was found and notified. Always succeeds; the turn task
     /// does the cleanup. The slot stays taken until the turn drops its [`TurnSlot`].
     pub(crate) fn cancel_turns(&self, head: Option<NodeId>) -> bool {
+        self.cancel(|t| head.is_none() || t.window_head == head)
+    }
+
+    /// [`App::cancel_turns`] for the turn that writes the reply `id`, or runs in the window that begins
+    /// with it: found without the store and [`App::clear_changes`], which something slow can hold.
+    pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {
+        self.cancel(|t| t.reply == Some(id) || t.window_head == Some(id))
+    }
+
+    fn cancel(&self, which: impl Fn(&ActiveTurn) -> bool) -> bool {
         let mut turns = self.turns();
         let mut notified = false;
         let mut stopped = vec![];
         for t in turns.iter_mut() {
-            if head.is_none() || t.window_head == head {
+            if which(t) {
                 t.cancel.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
                 t.closed = true;
                 stopped.extend(t.starts);
@@ -642,6 +650,7 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             folder_files: Default::default(),
+            looking: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
             models_asked: Default::default(),

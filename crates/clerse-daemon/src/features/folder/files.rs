@@ -3,8 +3,6 @@
 //! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
 //! given for.
 
-#[path = "in_time.rs"]
-mod in_time;
 #[path = "pages.rs"]
 mod pages;
 #[path = "twice.rs"]
@@ -133,7 +131,7 @@ pub(super) struct Look {
 #[derive(Default, Clone)]
 pub(crate) struct Known {
     files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
-    late: in_time::Late,
+    late: crate::in_time::Late,
 }
 
 #[derive(Clone)]
