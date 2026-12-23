@@ -13,13 +13,13 @@
   - `autonomous-runs.md` -> rules, runners and lessons for hands-off runs
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
 - `artifact/map/` -> the feature map: every feature and plan on one canvas (Clerse Artifact > Workhub > Feature map); the data is
-  in `map-data.js`
+  in `map-data.js` (its head explains the fields), the still pictures in `pictures/` (made by `pictures/capture.cjs`)
 - `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
   source the app is ported from. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
   frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 
 Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
-(test and measuring scripts) and `dev/fixtures/` (recorded `claude` and `codex` output, the start of an `agy` session, and socket tapes; the tests replay them), and
+(test and measuring scripts) and `dev/fixtures/` (recorded output of `claude`, `codex` and `agy`, and socket tapes; the tests replay them), and
 the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
 they are in git history at tag `pre-restructure-2026-12-20`.

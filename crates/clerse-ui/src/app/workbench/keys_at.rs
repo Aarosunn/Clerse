@@ -41,7 +41,10 @@ impl Workbench {
                 .is_focused(window)
                 .then_some(e.win())
         };
-        let btw = || Some(self.btw.panel.as_ref()?.win).filter(|_| self.btw_focused(window, cx));
+        let btw = || {
+            let panel = self.btw.panel.as_ref()?;
+            self.btw_focused(window, cx).then_some(panel.win)
+        };
         let note = || {
             let mut windows = self.windows.iter();
             let (id, _) = windows.find(|(_, w)| w.read(cx).note_focused(window, cx))?;

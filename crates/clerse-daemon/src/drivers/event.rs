@@ -69,7 +69,8 @@ pub(crate) enum DriverEvent {
     Woken(Woke),
     /// The CLI does something nobody sent for, and its driver cannot hold it.
     SelfTurn,
-    /// The CLI had started a turn by itself, and its driver has ended it. What it cost, if known.
+    /// The CLI had started a turn by itself, and its driver has ended it; or there was nothing in it, or it
+    /// did not come though it was due. What it cost, if known.
     OwnTurn {
         cost: Option<f64>,
     },

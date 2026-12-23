@@ -426,11 +426,13 @@ pub struct ThreadWindow {
     unfolded: Option<(u64, std::time::Instant)>,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
-    /// Inline deny-reason input open inside a Bash permission card (M36).
     /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
     /// other tabs.
     pub(crate) tab_row: ui::TabRowPlace,
+    /// Inline deny-reason input open inside a Bash permission card (M36).
     pub perm_reply: Option<Entity<TextInput>>,
+    /// The caret is in this window's text box: a card says that its keys wait for Esc.
+    pub(crate) in_box: bool,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ are open).
@@ -725,6 +727,7 @@ impl ThreadWindow {
             unfolded: None,
             tab_row: Default::default(),
             perm_reply: None,
+            in_box: false,
             reply_meta: vec![],
             can_close_chat: false,
             lit_line: None,

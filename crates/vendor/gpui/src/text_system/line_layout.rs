@@ -1,5 +1,5 @@
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
-use collections::FxHashMap;
+use collections::{FxHashMap, FxHashSet};
 use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::SmallVec;
 use std::{
@@ -217,12 +217,14 @@ impl LineLayout {
 
 /// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser
 /// after a space, the indent of a line too, and after a slash in a path; before what no space
-/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`).
+/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`), nor, but for one after a
+/// space, before a no-break space.
 pub fn breaks_before(prev: char, ch: char) -> bool {
     match prev {
         '\0' => false,
         _ if ch == ' ' => false,
         ' ' => true,
+        _ if matches!(ch, '\u{a0}' | '\u{202f}') => false,
         '/' if ch.is_alphabetic() => true,
         _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }
@@ -548,10 +550,12 @@ impl WindowTextSystem {
     pub(crate) fn copy_noted_lines(&self, layouts: &mut LineLayouts) {
         let noted = self.line_layout_cache.noted.lock().take();
         let noted = noted.unwrap_or_default();
+        // A long block of code has thousands.
+        let noted: FxHashSet<_> = noted.iter().map(Arc::as_ptr).collect();
         let current = self.line_layout_cache.current_frame.read();
         let mut taken = self.line_layout_cache.taken.lock();
         for (key, line) in &current.wrapped_lines {
-            if noted.iter().any(|noted| Arc::ptr_eq(noted, line)) {
+            if noted.contains(&Arc::as_ptr(line)) {
                 layouts.current.insert_wrapped(key.clone(), line.clone());
                 // For another width.
                 let unwrapped = CacheKey {

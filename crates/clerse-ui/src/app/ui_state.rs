@@ -221,8 +221,8 @@ impl Controls {
         };
         let old = self.choice.get(&win);
         let chosen = match a {
-            UiAction::PickRow(at) => p.pick(at, &self.accounts, old),
-            UiAction::Choose => p.enter(&self.accounts, old),
+            UiAction::PickRow(at) => p.pick(at, old),
+            UiAction::Choose => p.enter(old),
             UiAction::Point(at) => return p.point(at),
             UiAction::Move(d) => return p.step(d),
             UiAction::Side(d) => return p.side(d),
@@ -245,12 +245,12 @@ impl Controls {
         if self.accounts == accounts {
             return;
         }
-        let old = std::mem::replace(&mut self.accounts, accounts.to_vec());
+        self.accounts = accounts.to_vec();
         if accounts.is_empty() && self.picker.is_some() {
             self.close();
         }
         if let (Some(p), Some((_, w))) = (&mut self.picker, self.open) {
-            p.follow(&old, accounts, self.choice.get(&w));
+            p.follow(accounts, self.choice.get(&w));
         }
     }
 

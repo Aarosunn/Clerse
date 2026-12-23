@@ -830,7 +830,7 @@ const TOLD: [(&str, &str); 43] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
-         background own turn",
+         background woken background opened model start text end completed own turn",
     ),
     (
         "agent_nested",
@@ -839,7 +839,7 @@ const TOLD: [(&str, &str); 43] = [
     (
         "agent_nested_ask",
         "opened model Agent agent background done agent start text end completed agent ask agent \
-         background own turn",
+         background woken background opened model start text end completed",
     ),
     ("allow", "opened model Bash done start text end completed"),
     ("api_error", "opened model error"),
@@ -920,7 +920,7 @@ const TOLD: [(&str, &str); 43] = [
     (
         "own_turn_interrupted",
         "opened model Agent agent background done agent start text end completed \
-         agent background own turn opened model start text end completed",
+         agent background woken background opened model stopped opened model start text end completed",
     ),
     (
         "plan",
@@ -995,17 +995,18 @@ fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
         }
         // The recorded whole blocks of the last turn: nothing twice, nothing missing.
         let mut lines = raw(name);
-        if [
-            "agent_background",
-            "agent_nested_ask",
-            "moved_to_background",
-        ]
-        .contains(name)
-        {
+        if *name == "moved_to_background" {
             let over = lines.iter().position(|v| v["type"] == "result").unwrap();
-            lines.truncate(over); // then the CLI wakes up by itself
+            lines.truncate(over); // then the CLI wakes up by itself, for a shell
         }
-        let last_init = lines.iter().rposition(|v| v["subtype"] == "init").unwrap();
+        let last_init = |lines: &[Value]| {
+            let init = lines.iter().rposition(|v| v["subtype"] == "init");
+            init.unwrap()
+        };
+        if *name == "agent_background" {
+            lines.truncate(last_init(&lines)); // the empty turn after the agent's report
+        }
+        let last_init = last_init(&lines);
         let replies: Vec<&Value> = lines[last_init..]
             .iter()
             .filter(|v| v["type"] == "assistant" && v["parent_tool_use_id"].is_null())

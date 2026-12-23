@@ -280,6 +280,24 @@ async fn an_answer_turned_round_unseen_is_for_the_files_of_the_last_one() {
     assert_eq!(send(&mut c, reply).await.unwrap_err().0, "folder_question");
 }
 
+/// The button in Settings, with a chat's process idle: that one has the folder's hooks, and takes no
+/// message any more.
+#[tokio::test]
+async fn a_yes_taken_back_in_settings_ends_the_idle_process() {
+    let env = Env::new("allow").await;
+    add_hook(&env.proj());
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    say(&mut c, pid, "yes").await;
+    let reply = c.turn(root, "go").await;
+    let no = json!({"project_id": pid, "claude": "no"});
+    assert_eq!(c.call("folder.answer", no).await["claude"], "no");
+    c.turn(reply, "again").await;
+    let all = processes(&env);
+    assert_eq!(all.len(), 2, "the idle process has the folder's settings");
+    assert!(!all[0].contains(NO_FLAGS) && all[1].contains(NO_FLAGS));
+}
+
 /// The CLI starts the servers of a repository's root for a folder inside it too.
 #[tokio::test]
 async fn a_folder_inside_a_repository_is_asked_about_the_files_above_it() {

@@ -22,6 +22,7 @@ mod left_popup;
 mod list;
 mod long_rows;
 mod markdown;
+mod md_table;
 mod menu;
 mod menu_shell;
 mod message_actions;
