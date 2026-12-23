@@ -22,6 +22,7 @@ impl Render for ThreadWindow {
     /// windows outside it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.cards_at.borrow_mut().clear();
+        self.drawn_at.borrow_mut().clear();
         let now = clerse_theme::components::now_ms();
         let folded = self.win.folded;
         let entry = self.look().map_or(Entry::Card, |l| l.entry);

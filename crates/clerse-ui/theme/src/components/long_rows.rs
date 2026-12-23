@@ -97,8 +97,8 @@ impl RowText<'_> {
             return shaped.clone();
         }
         let line = shape(text, self.window);
-        let glyphs = (line.runs.iter().flat_map(|run| &run.glyphs))
-            .filter_map(|g| Some((text[g.index..].chars().next()?, g.position.x / EM)))
+        let glyphs = (line.graphemes(text))
+            .map(|(_, c, x)| (c, x / EM))
             .collect();
         let shaped = Rc::new((glyphs, line.width / EM));
         self.shaped.insert(text.into(), shaped.clone());

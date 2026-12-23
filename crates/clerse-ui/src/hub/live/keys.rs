@@ -2,6 +2,7 @@
 //! own keys are in [`waiting`](super::waiting).
 
 use super::*;
+use crate::chat::text_pos::prev_boundary;
 
 pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) -> Option<T> {
     let last = ids.len().checked_sub(1)? as isize;
@@ -19,18 +20,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     if st.layer == Layer::Settings && !st.sheet.keys && matches!(key, "ctrl-h" | "ctrl-l") {
         focus_sheet(st, key == "ctrl-l");
         return None;
-    }
-    // A deny reason belongs to its request: if that request left (timed out, answered on the
-    // canvas) the box ends and its text is dropped. A key typed for the box (text, Enter) is
-    // spent on it, so it never answers the request that slid into the row; any other key acts
-    // on Waiting as shown.
-    if st.editing == Editing::Why && Ctx::new(live, st).exact().is_none() {
-        st.editing = Editing::None;
-        st.text.clear();
-        pin(st, live);
-        if typed(key) || key == "enter" {
-            return None;
-        }
     }
     if st.editing == Editing::Spill {
         waiting::spill_key(st, live, key);
@@ -413,7 +402,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
 pub(super) fn type_into(text: &mut String, key: &str) {
     match key {
         "backspace" => {
-            text.pop();
+            text.truncate(prev_boundary(text, text.len()));
         }
         "space" => text.push(' '),
         k => text.push_str(k),

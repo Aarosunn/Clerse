@@ -376,6 +376,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 03:28: **the first comparison is done** (02:00 to 03:26, `.runs/tmp/BENCH/results/1223-0200-night/summary.md`, valid): 9 of 31 goals met, 2 unclear, 20 not; v0.2.0 costs a half to an eighth of v0.1.0's CPU per frame, frames are 8.2 to 8.4 ms apart except zoom (9.29), first frame after a start 37 against 61 ms, message seen after Enter 52 against 93 ms, daemon idle 10.0 against 6.9 MB. In work until 05:50 (briefs `.runs/briefs/M-*.md`): ZOOM2 (L7), CONN (L12: reconnect, idle processes of deleted chats), ALWAYS (L4, xhigh), by claude2 QWAIT (L2) and FRAME (L13). Last merge 06:30, then the release build, second measurement 07:15.
 
+- 23 Dec 05:03: on main since the last note: ROBUST and ZOOM2 (79a0a72f), INPUT parts 1 and 2 (dc07a33e). In the merge check: INPUT part 3 and CONN's last commits together. Then in this order: GUARD (by 05:25), ALWAYS (05:40, merges GUARD itself), ZOOM2 with FRAME (05:35, one builder solves the conflict in gpui's scene), PROOF (05:50, test scripts). claude2 is at its limit until 08:22; its two jobs are done or handed over. Last merge 06:30, release build 06:45, everything stops 07:00-07:15, second measurement 07:15-08:45, the comment branches after it. Codex's review 5 (8 faults of tonight's changes): 1, 2, 3, 4, 5, 6 fixed, 7 with ALWAYS, 8 with ZOOM2.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

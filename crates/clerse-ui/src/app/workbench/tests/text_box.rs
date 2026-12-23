@@ -170,6 +170,30 @@ fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
     }
 }
 
+/// The same while another workspace is open: the words wait in the box of the old chat.
+#[gpui::test]
+fn a_branch_refused_from_another_workspace_gives_the_words_to_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" now");
+    let there = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    let open = |cx: &mut VisualTestContext, project_id, nodes| {
+        wb.update(cx, |t, _| {
+            drop(t.live_mut().unwrap().model.open_project(project_id))
+        });
+        answer(&wb, cx, &Call::NodeList { project_id }, Ok(nodes));
+    };
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open(cx, 2, json!([other]));
+    answer(&wb, cx, &made, no());
+    assert_eq!(boxed(&wb, cx).1, "");
+    open(cx, 1, json!(there));
+    super::unsent::select(&wb, cx, 2);
+    let (win, words, _) = boxed(&wb, cx);
+    assert_eq!((win, words), (Some(1), format!("{ASKED} now\n\nold")));
+}
+
 /// Nothing was typed: the message the branch would start with is not put in the old chat's box.
 #[gpui::test]
 fn a_refused_branch_without_words_leaves_the_old_box_alone(cx: &mut TestAppContext) {
@@ -388,6 +412,38 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
         let calls = sent(&wb, cx);
         let saved = |c: &Call| matches!(c, Call::ViewUpdate { item: Some(i), .. } if i.text.as_deref() == Some("one\ntwo"));
         assert!(calls.iter().any(saved), "{calls:?}");
+    }
+}
+
+/// Other Views come while a new note is on its way, before its answer and before its own event: the
+/// keys and the words go to the note that was made for the click.
+#[gpui::test]
+fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
+    for own_first in [false, true] {
+        let (wb, cx) = open_said(cx);
+        let row = crate::app::ui_state::AttachRow::Note;
+        wb.update_in(cx, |t, w, cx| t.attach_row(row, w, cx));
+        draw(cx);
+        let made = asks(&wb, cx);
+        let Call::ViewCreate { item, .. } = &made else {
+            panic!("{made:?}")
+        };
+        cx.simulate_input("on");
+        // One another window made, as empty as this one.
+        view_answer(&wb, cx, a_view(3, item.clone()));
+        cx.simulate_input("e ");
+        if own_first {
+            view_answer(&wb, cx, a_view(4, item.clone()));
+        }
+        cx.simulate_input("t");
+        answer(&wb, cx, &made, Ok(json!(a_view(4, item.clone()))));
+        cx.simulate_input("wo");
+        let text = |cx: &mut VisualTestContext, view| {
+            let win = crate::viewer::view_win(view);
+            wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx))
+        };
+        assert_eq!(text(cx, 4).as_deref(), Some("one two"), "{own_first}");
+        assert_eq!(text(cx, 3).as_deref(), Some(""), "{own_first}");
     }
 }
 

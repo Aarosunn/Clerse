@@ -133,6 +133,8 @@ impl ThreadWindow {
             return false;
         }
         if edit.is_some() {
+            // It stands in a row of the thread as it is now.
+            self.end_hold();
             self.hover.clear();
         }
         self.msg_edit = edit;
@@ -161,7 +163,7 @@ impl ThreadWindow {
     /// The counters left of user message `i`, centred on the first [`ATTEMPTS_ALIGN_H`] of its
     /// bubble, further ones below the first (UX `forkPlace`). `None` without one.
     pub(super) fn attempts_beside(&self, i: usize, attempts: &[Attempts]) -> Option<gpui::Div> {
-        let id = self.win.id;
+        let (id, row) = (self.win.id, self.row(i));
         let grabs = self.look().is_some_and(|l| l.gives_messages);
         let counter = |(k, a): (usize, &Attempts)| {
             let on = self.on_event.clone();
@@ -173,10 +175,12 @@ impl ThreadWindow {
             attempts_pill(
                 name,
                 a,
-                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, k, hit), w, cx)),
+                Rc::new(move |hit: AttemptsHit, w, cx| {
+                    on(WinEvent::Row(id, row, RowHit::Attempt(k, hit)), w, cx)
+                }),
                 grabs.then(|| {
                     Rc::new(move |at, w: &mut Window, cx: &mut App| {
-                        grab(WinEvent::VersionGrab(id, i, k, at), w, cx)
+                        grab(WinEvent::Row(id, row, RowHit::VersionGrab(k, at)), w, cx)
                     }) as _
                 }),
             )
@@ -215,23 +219,24 @@ impl ThreadWindow {
             let on = self.on_event.clone();
             let me = self.me.clone();
             let actions = self.look().map_or(&[][..], |l| l.message_actions);
+            let key = self.row(i);
             let row = message_actions_of(
                 format!("{id}-{i}"),
-                self.copied == Some(i),
+                self.copied == Some(key),
                 actions,
                 Rc::new(move |a: MsgAction, w, cx| {
-                    let ev = match a {
-                        MsgAction::Retry => WinEvent::Retry(id, i),
-                        MsgAction::Edit => WinEvent::Edit(id, i),
-                        MsgAction::Copy => WinEvent::Copy(id, i),
-                        MsgAction::Branch => WinEvent::Branch(id, i),
+                    let hit = match a {
+                        MsgAction::Retry => RowHit::Retry,
+                        MsgAction::Edit => RowHit::Edit,
+                        MsgAction::Copy => RowHit::Copy,
+                        MsgAction::Branch => RowHit::Branch,
                     };
                     if a == MsgAction::Copy
                         && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
                     {
-                        me.update(cx, |t, cx| t.flash_copied(i, cx));
+                        me.update(cx, |t, cx| t.flash_copied(key, cx));
                     }
-                    on(ev, w, cx)
+                    on(WinEvent::Row(id, key, hit), w, cx)
                 }),
             )
             .id(("msg-actions", i))
@@ -259,22 +264,23 @@ impl ThreadWindow {
         let id = self.win.id;
         let on = self.on_event.clone();
         let me = self.me.clone();
+        let key = self.row(i);
         let row = reply_actions(
             format!("{id}-{i}"),
-            self.copied == Some(i),
+            self.copied == Some(key),
             self.look().map_or(&[][..], |l| l.reply_actions),
             Rc::new(move |a: ReplyAction, w, cx| {
-                let ev = match a {
-                    ReplyAction::Copy => WinEvent::ReplyCopy(id, i),
-                    ReplyAction::Hide => WinEvent::ReplyHide(id, i),
-                    ReplyAction::Edit => WinEvent::ReplyEdit(id, i),
+                let hit = match a {
+                    ReplyAction::Copy => RowHit::ReplyCopy,
+                    ReplyAction::Hide => RowHit::ReplyHide,
+                    ReplyAction::Edit => RowHit::ReplyEdit,
                 };
                 if a == ReplyAction::Copy
                     && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
                 {
-                    me.update(cx, |t, cx| t.flash_copied(i, cx));
+                    me.update(cx, |t, cx| t.flash_copied(key, cx));
                 }
-                on(ev, w, cx)
+                on(WinEvent::Row(id, key, hit), w, cx)
             }),
         )
         .id(("reply-actions", i))
@@ -377,8 +383,8 @@ impl ThreadWindow {
     }
 
     /// The copy button shows its tick for `MSG_COPIED_MS`.
-    fn flash_copied(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.copied = Some(i);
+    fn flash_copied(&mut self, row: RowId, cx: &mut Context<Self>) {
+        self.copied = Some(row);
         self.copied_seq += 1;
         let ticket = self.copied_seq;
         cx.notify();

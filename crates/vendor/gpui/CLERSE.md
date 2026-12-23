@@ -100,6 +100,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   its indent too, not before each ASCII sign (`Context<Self>` | `) {`) nor a no-break space, and
   one space hangs over.
   Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
+- `Cargo.toml` (`unicode-segmentation`, which cosmic-text has too), `src/text_system/line_layout.rs`
+  (`LineLayout::graphemes`): a line never breaks inside a character made of several (a family, a flag, a
+  letter with its accent). 0.2.2 broke before each of its parts.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.

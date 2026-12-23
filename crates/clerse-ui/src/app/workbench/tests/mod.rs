@@ -17,6 +17,7 @@ mod attempts;
 mod bystanders;
 mod canvas_input;
 mod cards;
+mod changing;
 mod clear;
 mod composer;
 mod description;
@@ -417,6 +418,22 @@ fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_pro
         let l = t.live_mut().unwrap();
         l.model.apply(Event::ViewUpdated { view: v });
         l.dirty = true;
+    });
+    draw(cx);
+}
+
+/// The daemon made `v` for `call`, and says so.
+fn view_made(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    v: clerse_protocol::View,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, Ok(json!(v)));
+            l.send_all(next);
+        })
     });
     draw(cx);
 }

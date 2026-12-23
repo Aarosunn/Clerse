@@ -143,8 +143,9 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
-    /// Mouse down on message `item`: the message cursor goes there (j / k).
-    Message(WinId, usize),
+    /// What was done on a row of this window's thread, as it was drawn. The thread can be another by the
+    /// time the workbench hears of it, so the row goes by its id.
+    Row(WinId, RowId, RowHit),
     /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
@@ -157,57 +158,22 @@ pub enum WinEvent {
     Side(WinId, SideHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
     Expand(WinId),
-    /// Margin attachment icon `k` of message `item`: that one tool's View.
-    Attachment(WinId, usize, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
-    /// An option of a request's card at message `item`: the request, whatever stands there by now, and
-    /// the decision key (y / a / n / d).
-    Decide(WinId, usize, String, &'static str),
-    /// Show all of the change on the request card at (window, item).
-    AskMore(WinId, usize),
+    /// An option of this request's card, and the decision key (y / a / n / d).
+    Decide(WinId, String, &'static str),
+    /// Show all of the change on this request's card.
+    AskMore(WinId, String),
     /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
     Folder(
         WinId,
         clerse_protocol::Driver,
         Option<clerse_protocol::FolderChoice>,
     ),
-    /// Answer `k` of the question message `item` shows: the chat's next message.
-    Answer(WinId, usize, usize),
-    /// The copy button under the user's message `item`.
-    Copy(WinId, usize),
-    /// The edit button under the user's message `item`: the bubble becomes an editor whose
-    /// Save sends a `turn.resend` with the new text (it takes the message's place, ADR 0024).
-    Edit(WinId, usize),
-    /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
-    Retry(WinId, usize),
-    /// The branch button under the user's message `item`: a new branch window beside it.
-    Branch(WinId, usize),
-    /// The copy button under assistant reply `item`.
-    ReplyCopy(WinId, usize),
-    /// The hide button under assistant reply `item` (M24, M25).
-    ReplyHide(WinId, usize),
-    /// Click on a hidden reply's 2 px line to open it (M25).
-    ReplyUnhide(WinId, usize),
-    /// The edit button under assistant reply `item` (M24, M26).
-    ReplyEdit(WinId, usize),
-    /// The edit mark toggle under an edited reply: flip between edit and original (M26).
-    ReplyToggleOriginal(WinId, usize),
     /// Cancel or Save / Send of the message editor open in this window.
     EditEnd(WinId, clerse_theme::components::EditEnd),
-    /// An arrow of counter `k` (outer first) beside the user's message `item`: show the version next
-    /// to the shown one.
-    Attempt(WinId, usize, usize, clerse_theme::components::AttemptsHit),
-    /// Mouse down on the `n/N` of counter `k` beside the user's message `item`, at this screen
-    /// point: a drag of a branch out of it may start (M21).
-    VersionGrab(WinId, usize, usize, gpui::Point<gpui::Pixels>),
-    /// Ctrl + mouse down on message or reply `item`, at this screen point: a drag of it out of
-    /// the window may start (M22, M23).
-    MessageGrab(WinId, usize, gpui::Point<gpui::Pixels>),
     /// The branch point chip in a branch's tab: go to the message it forks (M51).
     BranchPoint(WinId),
-    /// A click on a tool line of message `item`.
-    Tool(WinId, usize, ToolClick),
     /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts. The count
     /// is the press's click count (a tiled card's double-click, released in place, fills its
     /// Views window).
@@ -253,6 +219,47 @@ pub enum WinEvent {
     PermReplyBack(WinId),
     /// "Send and deny" button in the permission card's deny-reason box (M36).
     PermReplySend(WinId),
+}
+
+/// What was done on a row of a thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowHit {
+    /// Mouse down on it: the message cursor goes there (j / k).
+    Press,
+    /// Its margin attachment icon `k`: that one tool's View.
+    Attachment(usize),
+    /// Answer `k` of the question it shows: the chat's next message.
+    Answer(usize),
+    /// The copy button under the user's message.
+    Copy,
+    /// The edit button under the user's message: the bubble becomes an editor whose Save sends a
+    /// `turn.resend` with the new text (it takes the message's place, ADR 0024).
+    Edit,
+    /// The retry button under the user's message: `turn.resend` of it, unchanged.
+    Retry,
+    /// The branch button under the user's message: a new branch window beside it.
+    Branch,
+    /// The copy button under a reply.
+    ReplyCopy,
+    /// The hide button under a reply (M24, M25).
+    ReplyHide,
+    /// Click on a hidden reply's 2 px line to open it (M25).
+    ReplyUnhide,
+    /// The edit button under a reply (M24, M26).
+    ReplyEdit,
+    /// The edit mark toggle under an edited reply: flip between edit and original (M26).
+    ReplyToggleOriginal,
+    /// An arrow of counter `k` (outer first) beside the user's message: show the version next to the
+    /// shown one.
+    Attempt(usize, clerse_theme::components::AttemptsHit),
+    /// Mouse down on the `n/N` of counter `k` beside the user's message, at this screen point: a drag of
+    /// a branch out of it may start (M21).
+    VersionGrab(usize, gpui::Point<gpui::Pixels>),
+    /// Ctrl + mouse down on a message or reply, at this screen point: a drag of it out of the window may
+    /// start (M22, M23).
+    Grab(gpui::Point<gpui::Pixels>),
+    /// A click on a tool line.
+    Tool(ToolClick),
 }
 
 /// What a press on an agents or shells window's head, or a chip, landed on.
@@ -324,7 +331,7 @@ pub struct ThreadWindow {
     /// Which message or reply shows its hover action row.
     hover: actions::HoverHold,
     /// The message whose copy button shows its tick, and the tick's ticket.
-    copied: Option<usize>,
+    copied: Option<RowId>,
     copied_seq: u64,
     /// This window's own entity, for the hover and copy timers its buttons start.
     me: Option<gpui::WeakEntity<ThreadWindow>>,
@@ -432,9 +439,6 @@ pub struct ThreadWindow {
     pub(super) sends: (u64, Option<SendMove>),
     /// A change the page plays out before showing it (`hold`), and how many there were.
     hold: Option<hold::Hold>,
-    /// Set while `hold` is on: the window's own clicks that name an item index are dropped then
-    /// (`hold::gate`), since the workbench already resolves them against the new thread.
-    held: Rc<Cell<bool>>,
     hold_serial: u64,
     /// The tool lines last came back from their chip (serial, when): they grow in.
     unfolded: Option<(u64, std::time::Instant)>,
@@ -465,10 +469,10 @@ pub struct ThreadWindow {
     /// Where each message and reply was drawn last (screen px), by item: what a miniature grows
     /// out of. Not `anchors`: those are emptied every frame, and a window drawn from its cache
     /// does not put them back.
-    drawn_at: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     /// Where each request card was drawn when the window last was, by item: one scrolled away is not
     /// in it.
-    cards_at: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
     /// It is the selected window, but the colour is at a Views window: its tab and send button
@@ -485,34 +489,6 @@ pub struct ThreadWindow {
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
-}
-
-impl WinEvent {
-    /// The thread item this event names by its index, if any: such an index means the thread
-    /// as drawn, so it is wrong while a held change still draws the old one (`hold`).
-    pub fn item(&self) -> Option<usize> {
-        use WinEvent as E;
-        match self {
-            E::Message(_, i)
-            | E::Attachment(_, i, _)
-            | E::Decide(_, i, ..)
-            | E::Answer(_, i, _)
-            | E::Copy(_, i)
-            | E::Edit(_, i)
-            | E::Retry(_, i)
-            | E::Branch(_, i)
-            | E::ReplyCopy(_, i)
-            | E::ReplyHide(_, i)
-            | E::ReplyUnhide(_, i)
-            | E::ReplyEdit(_, i)
-            | E::ReplyToggleOriginal(_, i)
-            | E::Attempt(_, i, _, _)
-            | E::VersionGrab(_, i, _, _)
-            | E::MessageGrab(_, i, _)
-            | E::Tool(_, i, _) => Some(*i),
-            _ => None,
-        }
-    }
 }
 
 /// Where a window's clicks go (the workbench), with the window for focus changes.
@@ -672,8 +648,6 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
-        let held = Rc::new(Cell::new(false));
-        let on_event = hold::gate(on_event, held.clone());
         ThreadWindow {
             nodes: vec![],
             rows: Default::default(),
@@ -740,7 +714,6 @@ impl ThreadWindow {
             box_empty: true,
             queue_slide: 0,
             hold: None,
-            held,
             hold_serial: 0,
             unfolded: None,
             tab_row: Default::default(),
@@ -767,17 +740,17 @@ impl ThreadWindow {
 
     /// Records where item `i` is drawn; fills its parent.
     fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {
-        Self::probe_into(&self.drawn_at, i)
+        Self::probe_into(&self.drawn_at, self.row(i))
     }
 
     fn card_probe(&self, i: usize) -> impl IntoElement + use<> {
-        Self::probe_into(&self.cards_at, i)
+        Self::probe_into(&self.cards_at, self.row(i))
     }
 
-    /// The part of the request card at item `i` that shows (px, where the window was drawn), when that
+    /// The part of the request card in row `row` that shows (px, where the window was drawn), when that
     /// is all of it; of one with no room for that ([`shows_enough`]) half of what can.
-    pub(crate) fn card_shows(&self, i: usize) -> Option<Bounds<Pixels>> {
-        let card = *self.cards_at.borrow().get(&i)?;
+    pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
+        let card = *self.cards_at.borrow().get(&row)?;
         let body = self.scroll.bounds();
         let seen = card.intersect(&body);
         let [len, seen_len, room] =
@@ -794,14 +767,19 @@ impl ThreadWindow {
         }
     }
 
+    /// Row `i` as it is drawn, for the events of what is on it.
+    fn row(&self, i: usize) -> RowId {
+        self.rows.ids()[i]
+    }
+
     fn probe_into(
-        at: &Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
-        i: usize,
+        at: &Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
+        row: RowId,
     ) -> impl IntoElement + use<> {
         let at = at.clone();
         canvas(
             move |b, _, _| {
-                at.borrow_mut().insert(i, b);
+                at.borrow_mut().insert(row, b);
             },
             |_, _, _, _| {},
         )
@@ -811,9 +789,9 @@ impl ThreadWindow {
         .size_full()
     }
 
-    /// The part of message or reply `i` that shows (screen px).
-    pub(crate) fn message_bounds(&self, i: usize) -> Option<Bounds<Pixels>> {
-        let b = *self.drawn_at.borrow().get(&i)?;
+    /// The part of message or reply `row` that shows (screen px).
+    pub(crate) fn message_bounds(&self, row: RowId) -> Option<Bounds<Pixels>> {
+        let b = *self.drawn_at.borrow().get(&row)?;
         let shown = b.intersect(&self.scroll.bounds());
         Some(if shown.size.height > gpui::px(0.) {
             shown
@@ -1175,7 +1153,8 @@ mod note;
 mod picture;
 mod rows;
 mod side;
-use rows::RowId;
+pub use rows::RowId;
+pub(crate) use rows::row_ids;
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, message_field};

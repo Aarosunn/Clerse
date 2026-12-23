@@ -142,11 +142,8 @@ impl Prose {
         let mut widest = TextWidth::default();
         for line in lines.unwrap_or_default() {
             let shaped = &line.unwrapped_layout;
-            let glyphs = shaped.runs.iter().flat_map(|run| &run.glyphs);
             let (mut before, mut from, mut to) = ('\0', gpui::px(0.), gpui::px(0.));
-            for glyph in glyphs {
-                let x = glyph.position.x;
-                let c = line.text[glyph.index..].chars().next().unwrap_or_default();
+            for (_, c, x) in shaped.graphemes(&line.text) {
                 // The space after a word hangs over the edge.
                 if before != ' ' {
                     to = x;

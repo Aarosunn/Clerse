@@ -1009,6 +1009,12 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let indented = broken("    SendMode::Continue =>", 18., cx);
     assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
     assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    // Nor inside a character made of several, also where it alone is wider than the line.
+    let accent = broken("abcde\u{301}fgh", 5., cx);
+    assert_eq!(accent, ["abcd", "e\u{301}fgh"]);
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let line = "ab\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}cd";
+    assert_eq!(broken(line, 5., cx), ["ab", family, "cd"]);
     // The room at the end of a piece of inline code stays with it.
     assert_eq!(
         broken("ab \u{202f}cdefg\u{202f}", 9., cx),

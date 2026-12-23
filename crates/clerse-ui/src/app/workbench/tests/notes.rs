@@ -92,11 +92,10 @@ fn a_new_empty_note_from_a_menu_takes_the_keyboard(cx: &mut TestAppContext) {
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     cx.update(|w, app| wb.update(app, |t, cx| t.add_view(w, cx, crate::viewer::note_view)));
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
+    let Some(made @ Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    view_answer(&wb, cx, a_view(3, item.clone()));
-    draw(cx);
+    view_made(&wb, cx, made, a_view(3, item.clone()));
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
@@ -306,14 +305,14 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
     cx.simulate_input("last words");
     drop(wb);
     cx.update(|w, _| w.remove_window());
     cx.run_until_parked();
 
     let (wb, cx) = open_live(cx);
-    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
     list_views(&wb, cx, vec![a_view(3, note_item(""))]);
     let text = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -341,7 +340,7 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
     cx.simulate_input("abcd");
     wb.update(cx, |t, _| t.frozen_ms = Some(1600.));
     cx.executor()

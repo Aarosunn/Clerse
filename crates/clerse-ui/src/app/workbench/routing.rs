@@ -159,8 +159,7 @@ impl Workbench {
         let moves = self.glide.is_some()
             || self.key_pan.active()
             || self.zooming.is_some()
-            || self.sections_move
-            || self.selected_in_hold(cx);
+            || self.sections_move;
         let (w, h) = crate::canvas::paint::size_f(window.viewport_size());
         let canvas = chrome::canvas_rect(w, h);
         let shows = |(win, item): &(WinId, usize)| {
@@ -170,7 +169,9 @@ impl Workbench {
             if !self.on_screen(view.read(cx).rect(), canvas) {
                 return false;
             }
-            let Some(seen) = view.read(cx).card_shows(*item) else {
+            let rows = self.rows_of(*win);
+            let Some(seen) = (rows.get(*item)).and_then(|row| view.read(cx).card_shows(*row))
+            else {
                 return false;
             };
             let seen = window.cached_view_place(view.entity_id()).bounds(seen);
@@ -248,7 +249,7 @@ impl Workbench {
             if !self.on_screen(view.read(cx).rect(), canvas) {
                 return None;
             }
-            let at = view.read(cx).card_shows(item)?;
+            let at = view.read(cx).card_shows(*self.rows_of(win).get(item)?)?;
             Some(window.cached_view_place(view.entity_id()).bounds(at))
         });
         if let Some(at) = card.filter(|_| !fits) {
@@ -648,11 +649,7 @@ impl Workbench {
         let Some(key) = live::key_name(&e.keystroke) else {
             return;
         };
-        // While the selected window plays a /clear or a fold it still draws the old thread, but
-        // the keys would act on the new one: they are dropped for that moment (at most ~0.4 s).
-        if self.selected_in_hold(cx) {
-            return cx.stop_propagation();
-        }
+        self.land_change(cx);
         // M36: `r` on a front Bash permission card opens the inline deny-reason textarea.
         if key == "r"
             && self.on_canvas()
@@ -716,12 +713,12 @@ impl Workbench {
         }
     }
 
-    /// The selected window is playing out a held change (`ThreadWindow::in_hold`).
-    fn selected_in_hold(&self, cx: &App) -> bool {
-        self.scene
-            .selected
-            .and_then(|id| self.windows.get(&id))
-            .is_some_and(|t| t.read(cx).in_hold())
+    /// A key acts on the thread as it is now: a `/clear` or a fold that the selected window still plays
+    /// out ends with it. No key is dropped for that, as it may be the first of a word.
+    fn land_change(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.scene.selected.and_then(|id| self.windows.get(&id)) {
+            w.update(cx, |w, cx| w.land_change(cx));
+        }
     }
 
     /// yazi in `$TERMINAL` first; when that cannot run, the system folder dialog (desktop portal);

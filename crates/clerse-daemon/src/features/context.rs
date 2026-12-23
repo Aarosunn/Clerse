@@ -224,8 +224,9 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     if app.live.ask(&cli, Some(node.id), Question::Context(tell)) {
         return Some((timeout(IDLE_LIMIT, answer).await.ok()?.ok()?, None));
     }
-    let by_resume = app.store.get_setting("global", BY_RESUME).ok().flatten();
-    if by_resume == Some(Value::Bool(false)) {
+    let unread = |e: &dyn std::fmt::Display| eprintln!("clerse-daemon: node {}: {e}", node.id);
+    let by_resume = app.store.global(BY_RESUME).inspect_err(|e| unread(e));
+    if by_resume.ok()? == Some(false) {
         return None;
     }
     let (setup, origin) = resumed(app, node)
@@ -235,12 +236,15 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     // of the chat's own process, which has all that the chat has.
     let resumed = resumed_as(&setup, &origin);
     let scope = setting_scope(node.id);
-    let known = |key| app.store.get_setting(&scope, key).ok().flatten();
-    let number = known(SETTING_KEY).filter(|s| normalise(s, node.id).is_some());
+    let known = |key| {
+        let stored = app.store.get_setting(&scope, key);
+        stored.inspect_err(|e| unread(e)).ok()
+    };
+    let number = known(SETTING_KEY)?.filter(|s| normalise(s, node.id).is_some());
     if number.is_some_and(|s| s[RESUMED].is_null() || s[RESUMED] == resumed) {
         return None;
     }
-    let failed = known(FAILED_KEY).and_then(|at| at.as_i64());
+    let failed = known(FAILED_KEY)?.and_then(|at| at.as_i64());
     if failed.is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now_ms() - at))) {
         return None;
     }

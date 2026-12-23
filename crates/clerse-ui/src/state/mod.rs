@@ -21,9 +21,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
+use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::undo::{Entry, Placements, Surface, Token, Undo};
+use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
 /// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
 /// small whole numbers of our own, so the quick hash does.
@@ -94,7 +95,7 @@ pub enum Mode {
     AddProject,
 }
 
-/// A one-line text field: the text and a cursor (a byte offset on a char boundary).
+/// A one-line text field: the text and a cursor (a byte offset between two characters, `text_pos`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
     pub text: String,
@@ -117,37 +118,24 @@ impl Input {
         // need a real editor element.
         let s = s.replace(['\n', '\r'], " ");
         self.text.insert_str(self.cursor, &s);
-        self.cursor += s.len();
-    }
-
-    fn prev_boundary(&self) -> usize {
-        self.text[..self.cursor]
-            .char_indices()
-            .last()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn next_boundary(&self) -> usize {
-        self.text[self.cursor..]
-            .chars()
-            .next()
-            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
+        self.cursor = ceil_boundary(&self.text, self.cursor + s.len());
     }
 
     /// Handles an editing key; returns false if the key is not an editing key.
     fn edit(&mut self, key: &str) -> bool {
         match key {
             "backspace" => {
-                let at = self.prev_boundary();
+                let at = prev_boundary(&self.text, self.cursor);
                 self.text.replace_range(at..self.cursor, "");
-                self.cursor = at;
+                self.cursor = ceil_boundary(&self.text, at);
             }
             "delete" => {
-                let end = self.next_boundary();
+                let end = next_boundary(&self.text, self.cursor);
                 self.text.replace_range(self.cursor..end, "");
+                self.cursor = ceil_boundary(&self.text, self.cursor);
             }
-            "left" => self.cursor = self.prev_boundary(),
-            "right" => self.cursor = self.next_boundary(),
+            "left" => self.cursor = prev_boundary(&self.text, self.cursor),
+            "right" => self.cursor = next_boundary(&self.text, self.cursor),
             "home" | "ctrl-a" => self.cursor = 0,
             "end" | "ctrl-e" => self.cursor = self.text.len(),
             "ctrl-u" => {
@@ -600,9 +588,6 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
-    /// `view.create` calls the daemon refused since the view last took this count: each one's
-    /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
-    pub views_refused: usize,
     /// The Views that answered `view.create` calls since the view last took them. The daemon may
     /// have handed back one that stood already, out of sight (`views::window::reveal`).
     pub views_made: Vec<clerse_protocol::ViewId>,
@@ -787,7 +772,6 @@ impl Model {
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
-            views_refused: 0,
             views_made: vec![],
             first_texts: vec![],
             reply_notes: Vec::new(),
