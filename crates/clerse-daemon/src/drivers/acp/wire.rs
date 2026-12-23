@@ -2,7 +2,6 @@
 //! default, so that a new agent can never make us lose the end of a turn. What the user must see
 //! before allowing is [`Shown`]: an ask that could not be read can only be denied.
 
-use crate::drivers::rpc::command::version_in;
 use crate::drivers::rpc::link::Error;
 use crate::drivers::rpc::message::{self, Line, lenient, text_at};
 use serde::de::DeserializeOwned;
@@ -730,15 +729,7 @@ pub struct SessionOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
     New,
-    Resume {
-        session_id: String,
-    },
-    #[allow(dead_code)]
-    /// Ends after the turn with `message_id` (`None`: the whole session).
-    Fork {
-        session_id: String,
-        message_id: Option<String>,
-    },
+    Resume { session_id: String },
 }
 
 impl Open {
@@ -753,17 +744,6 @@ impl Open {
             Self::Resume { session_id } => {
                 params["sessionId"] = json!(session_id);
                 "session/resume"
-            }
-            Self::Fork {
-                session_id,
-                message_id,
-            } => {
-                params["sessionId"] = json!(session_id);
-                if let Some(message) = message_id {
-                    params["_meta"] =
-                        json!({ "jetbrains": { "air": { "fork": { "messageId": message } } } });
-                }
-                "session/fork"
             }
         };
         (method, params)
@@ -790,11 +770,7 @@ pub struct Opened {
 pub struct Agent {
     pub name: String,
     pub version: String,
-    pub images: bool,
-    /// Files with their content in the message.
-    pub embedded: bool,
     pub resume: bool,
-    pub fork: bool,
     pub close: bool,
     /// It counts the tokens of each turn that a model has answered (agy's own addition).
     pub counts_turns: bool,
@@ -813,60 +789,15 @@ impl Agent {
         Some(Self {
             name: text(&reply["agentInfo"]["name"]),
             version: text(&reply["agentInfo"]["version"]),
-            images: is(&can["promptCapabilities"]["image"]),
-            embedded: is(&can["promptCapabilities"]["embeddedContext"]),
             resume: has("resume"),
-            fork: has("fork"),
             close: has("close"),
             counts_turns: is(&can["_meta"]["antigravity"]["turnUsage"]),
         })
     }
-
-    /// agy's own addition: an agent that does not know it would ignore the field and copy the whole
-    /// conversation.
-    pub fn forks_at_message(&self) -> bool {
-        self.fork
-            && self.name.starts_with("Antigravity")
-            && version_in(&self.version).is_some_and(|(numbers, _)| numbers >= (1, 5, 28))
-    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Input {
-    Text(String),
-    #[allow(dead_code)]
-    /// Base64.
-    Image {
-        mime: String,
-        data: String,
-    },
-    #[allow(dead_code)]
-    /// Base64, e.g. a PDF.
-    File {
-        uri: String,
-        mime: String,
-        data: String,
-    },
-}
-
-impl Input {
-    fn block(&self) -> Value {
-        match self {
-            Self::Text(text) => json!({ "type": "text", "text": text }),
-            Self::Image { mime, data } => {
-                json!({ "type": "image", "mimeType": mime, "data": data })
-            }
-            Self::File { uri, mime, data } => json!({
-                "type": "resource",
-                "resource": { "uri": uri, "mimeType": mime, "blob": data },
-            }),
-        }
-    }
-}
-
-pub(super) fn prompt(session_id: &str, input: &[Input]) -> Value {
-    let blocks: Vec<Value> = input.iter().map(Input::block).collect();
-    json!({ "sessionId": session_id, "prompt": blocks })
+pub(super) fn prompt(session_id: &str, text: &str) -> Value {
+    json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

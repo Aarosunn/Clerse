@@ -23,4 +23,4 @@ where agy cut it between two pieces of text, and in the tool title `File ../proj
 id was replaced. The recorder of `startup.jsonl` announced `subagents` too, which our driver does not.
 
 **Not recorded**: an answer after `session/resume`, a stopped turn, a card, a form, thinking, a plan,
-subagents. `drivers/acp/mod.rs` lists what is proven.
+subagents. `docs/spec/DRIVERS.md` §9 lists what is proven.

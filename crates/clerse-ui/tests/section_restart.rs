@@ -1,12 +1,9 @@
-//! C33: a chat's section comes back after a daemon restart: the layout the UI stores when the
-//! owner arranges it (size, chat width, tree, folds, the Views window's name, the flip) goes to a
-//! real daemon over its socket, the daemon restarts, and a fresh UI model fed what `canvas.get`
-//! returns draws the same section.
+//! A chat's section comes back after a daemon restart: the layout the UI stores when the owner
+//! arranges it goes to a real daemon over its socket, the daemon restarts, and a fresh UI model fed
+//! what `canvas.get` returns draws the same section.
 //!
-//! This keeps the guardrail that the UI reaches the daemon only through the socket. `clerse-daemon`
-//! is a dev-dependency, so no shipped UI code can link it; the test uses it to start and stop a
-//! server ([`start`], [`Handle::shutdown`]) and for nothing else. Everything the UI side reads or
-//! writes goes over that server's socket as `clerse-protocol` messages, as in the app.
+//! `clerse-daemon` is a dev-dependency, to start and stop a server ([`start`], [`Handle::shutdown`])
+//! and for nothing else: all that the UI side reads or writes goes over that server's socket.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

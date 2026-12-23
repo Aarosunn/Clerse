@@ -365,10 +365,9 @@ pub(super) fn card(
     }
 }
 
-/// What a reply says, cut where its tool calls fell: each piece and the index in `content.tools` of
-/// the call it stands before (`tools.len()`: after the last). Never empty: a reply with no words
-/// yet has one empty piece where its next words will land. `instead` is one text shown for the
-/// whole reply.
+/// What a reply says, cut where its tool calls fell: each piece, and the index of the call it stands
+/// before (`tools.len()`: after the last). A reply without words has one empty piece, where its next
+/// ones will land. `instead`: one text for the whole reply.
 pub(super) fn reply_pieces<'a>(
     c: &'a clerse_protocol::NodeContent,
     instead: Option<&'a str>,
@@ -740,7 +739,7 @@ mod tests {
         let until = |s: &str| format!("Rate limited until {s}");
         let codex = "You\u{2019}ve hit your usage limit. Upgrade to Pro \
                      (https://chatgpt.com/explore/pro) or try again at 11:41 PM.";
-        let claude = "You've hit your session limit \u{b7} resets 3am (Europe/Berlin)";
+        let claude = "You've hit your 5-hour limit \u{b7} resets 3am (Europe/Berlin) \u{b7} out of usage credits";
         let agy = "Individual quota reached. Please upgrade. Resets in 80h23m11s.";
         for (end, said, says) in [
             ("rate_limited", codex, "23:41"),

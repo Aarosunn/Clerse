@@ -34,6 +34,8 @@ const KNOWN_UUID_KEYS: &[&str] = &[
 ];
 /// `resetsAt` placeholders per rate-limit window (unix seconds); any other window gets the first.
 const RESETS_AT: &[(&str, i64)] = &[("five_hour", 1_800_000_000), ("seven_day", 1_800_604_800)];
+/// The first of [`RESETS_AT`] as the CLI writes it.
+const RESETS_SAID: &str = "resets 8am (UTC)";
 
 #[derive(Debug, Default)]
 pub struct Personal {
@@ -174,6 +176,7 @@ fn line_rules(v: &mut Value, names: &Names) -> bool {
     }
     match kind(v).0 {
         "rate_limit_event" => placeholder_rate_limit(&mut v["rate_limit_info"]),
+        "assistant" | "result" if v["api_error"] == "usage_limit_reached" => reached_limit(v),
         "control_response" => {
             if let Some(answer) = v.pointer_mut("/response/response") {
                 context_sizes(answer);
@@ -451,6 +454,24 @@ fn context_sizes(answer: &mut Value) {
     }
 }
 
+/// Its text names the time zone of the machine and what else the account can spend: "You've hit your 5-hour
+/// limit · resets 3pm (Area/City) · …".
+fn reached_limit(v: &mut Value) {
+    if let Some(info) = v.pointer_mut("/api_error_params/rate_limit_info") {
+        placeholder_rate_limit(info);
+    }
+    for at in ["/result", "/message/content/0/text"] {
+        if let Some(Value::String(text)) = v.pointer_mut(at) {
+            let mut parts = text.split(" \u{b7} ");
+            let what = parts.next().unwrap_or_default();
+            *text = match parts.any(|p| p.starts_with("resets ")) {
+                true => format!("{what} \u{b7} {RESETS_SAID}"),
+                false => what.to_owned(),
+            };
+        }
+    }
+}
+
 fn placeholder_rate_limit(info: &mut Value) {
     let Some(obj) = info.as_object_mut() else {
         return;
@@ -685,6 +706,9 @@ fn scan_line(v: &Value, names: &Names, me: &Personal, out: &mut Vec<String>) {
     match kind(v).0 {
         "rate_limit_event" if differs("/rate_limit_info") => {
             out.push("`rate_limit_event` holds the account's values".into());
+        }
+        "assistant" | "result" if after_config != clean => {
+            out.push("a reached limit names the account's time zone and credits".into());
         }
         "control_response" if differs("/response/response") => {
             out.push("context sizes count the user's config".into());

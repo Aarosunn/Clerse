@@ -88,7 +88,7 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) slot: Option<TurnSlot>,
     pub(in crate::execution) cancel: Arc<Notify>,
     pub(in crate::execution) asks: Asks,
-    /// The turn is over; until then its process is kept for the context answer.
+    /// Set when the turn is over: how long its process still waits for the context answer.
     pub(in crate::execution) ctx_deadline: Option<Instant>,
     /// What a new session is sent if the one it goes on from is gone.
     pub(in crate::execution) retry: Option<Retry>,

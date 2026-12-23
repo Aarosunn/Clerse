@@ -19,7 +19,7 @@ impl Connection {
     ) -> Result<(Opened, ThreadEvents), Error> {
         let trusted = match open {
             Open::New { .. } => self.trusted_folders(options).await?,
-            Open::Resume { .. } | Open::Fork { .. } => None,
+            Open::Fork { .. } => None,
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {

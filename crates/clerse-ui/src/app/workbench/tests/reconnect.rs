@@ -192,10 +192,8 @@ fn asked_nodes(outcome: PermissionOutcome, message: Option<&str>) -> Vec<Node> {
     nodes
 }
 
-/// `r`, a reason and Enter, and the connection breaks: nobody knows whether the daemon has it. The
-/// request still waits: its card has the reason in its field, and nothing goes out by itself. The
-/// daemon had it: the reason is nowhere. The request ended otherwise: the reason is in the chat's
-/// box, a paragraph of its own. It is all the same how long the connection was away.
+/// If the request still waits, its card has the reason in its field, not sent. If the daemon had it, it
+/// is nowhere. If the request ended otherwise, it is in the chat's box, a paragraph of its own.
 #[gpui::test]
 fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestAppContext) {
     use PermissionOutcome::{Denied, Pending, TimedOut};

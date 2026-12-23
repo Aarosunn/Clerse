@@ -21,7 +21,6 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
       )"#;
 
 impl Store {
-    #[allow(dead_code)]
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -68,7 +67,6 @@ impl Store {
     }
 }
 
-#[cfg(test)]
 mod tests {
     use super::super::now_ms;
     use super::*;

@@ -654,6 +654,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
+    app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -718,7 +719,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     }
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
-    store.settle_shells(now).map_err(failed)?;
+    features::shells::settle(&store, now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");

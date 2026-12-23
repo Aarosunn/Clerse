@@ -27,7 +27,7 @@ const FAR_TOO_MANY: &str = "holds far more files than are looked at: some can ru
                             change of the last ones does not ask again";
 /// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts,
 /// also one that a later CLI adds.
-const HARMLESS: [&str; 29] = [
+const WITHOUT_RIGHTS: [&str; 29] = [
     "name",
     "description",
     "title",
@@ -548,7 +548,7 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
         }
         None => front = "",
     }
-    // A harmless front matter too: for the CLI it can end earlier.
+    // Also in a front matter without rights: for the CLI it can end earlier.
     for at in (commands(raw).into_iter()).filter(|at| at.end > front.len()) {
         let command = &raw[at];
         let of_it = command.replace("```!", " ");
@@ -603,7 +603,7 @@ fn front_matter(raw: &str) -> &str {
     &raw[..end]
 }
 
-/// `None`: plainly harmless. That is nothing but keys of [`HARMLESS`] at the left edge, between two lines
+/// `None`: plainly none. That is nothing but keys of [`WITHOUT_RIGHTS`] at the left edge, between two lines
 /// `---` with no other: only a line at the left edge can set something, in any YAML.
 fn rights(front: &str) -> Option<Acts> {
     if front.is_empty() {
@@ -647,7 +647,7 @@ fn rights(front: &str) -> Option<Acts> {
         }
         match now.as_deref() {
             None => return all(),
-            Some(key) if HARMLESS.contains(&key) => continue,
+            Some(key) if WITHOUT_RIGHTS.contains(&key) => continue,
             Some("allowedtools") => words.extend(rules(said)),
             Some(_) => words.push(said.to_owned()),
         }

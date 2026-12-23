@@ -1547,9 +1547,6 @@ fn requests_match_the_pinned_schema() {
     };
     let thread_id = || "t".to_owned();
     let new = Open::New { ephemeral: false };
-    let resume = Open::Resume {
-        thread_id: thread_id(),
-    };
     let fork = Open::Fork {
         thread_id: thread_id(),
         last_turn_id: Some("x".into()),
@@ -1571,7 +1568,6 @@ fn requests_match_the_pinned_schema() {
             "ThreadSettingsUpdateParams",
             new.widen(Access::Auto, "t").unwrap(),
         ),
-        ("ThreadResumeParams", resume.request(&options).1),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
         ("ConfigReadParams", json!({ "cwd": "/p" })),
@@ -1610,9 +1606,6 @@ fn every_open_pins_network_and_roots() {
     let opens = [
         Open::New { ephemeral: false },
         Open::New { ephemeral: true },
-        Open::Resume {
-            thread_id: thread_id(),
-        },
         Open::Fork {
             thread_id: thread_id(),
             last_turn_id: None,

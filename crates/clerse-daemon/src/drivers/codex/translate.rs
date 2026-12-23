@@ -8,7 +8,7 @@ use super::connection::{AskNumber, Message, Routed};
 use super::diff::{asked_patches, file_patches};
 use super::wire::{
     AgentActivity, Answer, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item,
-    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
+    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, goes_on,
 };
 use crate::drivers::claude::{kept_output, truncate};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
@@ -135,6 +135,11 @@ impl Translator {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn turn(&self, thread: &str) -> Option<&str> {
+        self.threads.get(thread)?.turn.as_deref()
+    }
+
     /// `None`: it is not open.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
@@ -234,19 +239,13 @@ impl Thread {
         }
     }
 
-    /// Kept in step with `State::note` of the connection.
     fn turn_start(&mut self, turn_id: String, out: &mut VecDeque<Event>) {
-        match &self.turn {
-            Some(now) if same_turn(now, &turn_id) => {
-                if !turn_id.is_empty() {
-                    self.turn = Some(turn_id);
-                }
+        // Without a turn, what came just before belongs to the new one.
+        if let Some(now) = &mut self.turn {
+            if goes_on(now, &turn_id) {
                 return;
             }
-            // The end of the turn before was lost.
-            Some(_) => self.close(false, out),
-            // What came just before belongs to it.
-            None => {}
+            self.close(false, out);
         }
         self.base = self.total;
         self.turn = Some(turn_id.clone());

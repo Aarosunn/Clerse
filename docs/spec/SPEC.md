@@ -83,7 +83,7 @@ Do not build until asked; keep the seam.
 - Worktree per branch: the driver takes a cwd per spawn; needs an ADR (§4.3) and a bridge guard for edits outside the folder.
 - Memory backends: the prompt-assembly step in `execution/history.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
-- Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in the doc of `drivers/mod.rs`.
+- Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in DRIVERS.md §8.
 - Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
@@ -112,6 +112,6 @@ Not allowed:
 
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" holds for the workspace, so it also covers its other chats.
 - Background commands keep their CLI process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
-- A crash loses at most the last 5 s of streaming text; soft-deleted branches and btws are never purged.
+- A crash loses at most the last 5 s of streaming text, a power cut also what came since the last send or end of a reply (ADR 0021); soft-deleted branches and btws are never purged.
 - Cost in dollars is Claude only (Codex and Antigravity tell tokens at most).
 - Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

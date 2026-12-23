@@ -1,7 +1,7 @@
 //! Commands a reply leaves running in the background (ADR 0026).
 
 use crate::App;
-use crate::data::store::{ShellEnd, now_ms};
+use crate::data::store::{DbResult, ShellEnd, Store, now_ms};
 use crate::drivers::event::BackgroundLine;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
@@ -362,14 +362,36 @@ fn piece(bytes: &[u8], start: u64, cut: bool, grows: bool) -> ShellOutput {
     }
 }
 
+/// At the start: those that ran when the last daemon died are over.
+pub(crate) fn settle(store: &Store, now: i64) -> DbResult<()> {
+    for shell in store.running_shells()? {
+        let (file, _) = store.shell_output(shell.id)?;
+        let end = ShellEnd {
+            status: ShellStatus::Stopped,
+            exit_code: None,
+            at: now,
+            tail: tail(shell.id, file.as_deref()),
+            waited: false,
+        };
+        store.end_shell(shell.id, &end)?;
+    }
+    store.untell_waiting()
+}
+
 pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, RpcError> {
     let shell = get(app, id)?;
     let (file, kept) = app.store.shell_output(id).map_err(internal)?;
-    let grows = shell.status == ShellStatus::Running;
-    if let Some(file) = file
-        && let Ok(piece) = read(&file, from, MAX_PIECE, grows)
-    {
-        return Ok(piece);
+    let runs = shell.status == ShellStatus::Running;
+    let Some(file) = file else {
+        return Err(internal(match runs {
+            true => "the CLI has not said where the command writes",
+            false => "the output could not be read when the command ended",
+        }));
+    };
+    match read(&file, from, MAX_PIECE, runs) {
+        Ok(piece) => return Ok(piece),
+        Err(e) if runs => return Err(internal(format!("the output could not be read: {e}"))),
+        Err(_) => {}
     }
     // `kept` counts from its own start: who has read some of the file begins again, unless that was all.
     let from = match kept.len() as u64 == from {
@@ -555,7 +577,6 @@ pub(crate) fn turn_over(app: &Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::store::Store;
     use clerse_protocol::{NodeContent, Role};
 
     fn chat() -> (tempfile::TempDir, Arc<App>, NodeId, NodeId) {
@@ -689,9 +710,33 @@ mod tests {
         let shells = list(&app, reply).unwrap();
         let told = |shell| report_of(&app, shell).unwrap();
         assert!(told(&shells[0]).ends_with("It wrote nothing."));
+        assert_eq!(output(&app, shells[0].id, 0).unwrap().text, "");
         for shell in &shells[1..] {
             assert!(told(shell).contains("could not be read"), "{shell:?}");
+            let e = output(&app, shell.id, 0).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Internal);
+            assert!(e.message.contains("could not be read"), "{}", e.message);
         }
+    }
+
+    #[test]
+    fn output_of_a_running_command_that_cannot_be_read_is_an_error_until_it_can() {
+        let (dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        let why = || output(&app, id, 0).unwrap_err().message;
+        assert_eq!(why(), "the CLI has not said where the command writes");
+        let path = dir.path().join("b1.output");
+        let named = BackgroundLine::Output {
+            task: "b1".into(),
+            path: path.clone(),
+            ours: false,
+        };
+        running.on_line(named, reply, &[], true);
+        assert!(why().starts_with("the output could not be read: "));
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(output(&app, id, 0).unwrap().text, "", "it wrote nothing");
     }
 
     #[test]
@@ -788,16 +833,21 @@ mod tests {
 
     #[test]
     fn running_shells_are_stopped_after_a_restart() {
-        let (_dir, app, _root, reply) = chat();
+        let (dir, app, _root, reply) = chat();
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
         start(&mut running, "b2", reply);
-        let id = list(&app, reply).unwrap()[1].id;
+        let [kept, id] = [0, 1].map(|i| list(&app, reply).unwrap()[i].id);
+        let file = dir.path().join("b1.output");
+        std::fs::write(&file, "half").unwrap();
+        app.store.set_shell_output(kept, &file).unwrap();
         app.store.end_shell(id, &finished()).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
-        app.store.settle_shells(now_ms()).unwrap();
+        settle(&app.store, now_ms()).unwrap();
         let shells = list(&app, reply).unwrap();
         assert_eq!(shells[0].status, ShellStatus::Stopped);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(output(&app, kept, 0).unwrap().text, "half");
         assert_eq!(
             (shells[1].status, shells[1].told),
             (ShellStatus::Done, false),
@@ -842,7 +892,7 @@ mod tests {
         app.store.end_shell(id, &finished()).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         start_turn(&app, id).unwrap();
-        app.store.settle_shells(now_ms()).unwrap();
+        settle(&app.store, now_ms()).unwrap();
         assert!(get(&app, id).unwrap().told);
         assert!(app.store.tell_shell(id).unwrap().is_none());
     }

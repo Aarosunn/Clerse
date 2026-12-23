@@ -44,6 +44,23 @@ pub(crate) async fn save_running(app: Arc<App>) {
     }
 }
 
+/// Syncs the log of the store when [`crate::data::store::Store::to_disk`] rings. Nobody waits for it,
+/// and what rings while it writes is one more round.
+pub(crate) async fn keep_on_disk(app: Arc<App>) {
+    loop {
+        app.store.to_disk().notified().await;
+        let log = app.store.log_file();
+        let sync = move || std::fs::File::open(log)?.sync_data();
+        let synced = tokio::task::spawn_blocking(sync).await;
+        let synced = synced.unwrap_or_else(|e| Err(e.into()));
+        if let Err(e) = &synced {
+            eprintln!("clerse-daemon: a power cut now could lose the last messages: {e}");
+        }
+        #[cfg(test)]
+        app.store.synced.lock().unwrap().push(synced.is_ok());
+    }
+}
+
 /// The store keeps the piece in memory, for reads and for [`save_running`].
 pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
@@ -321,5 +338,34 @@ mod tests {
         let before = writes();
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!(writes(), before);
+    }
+
+    #[tokio::test]
+    async fn the_log_is_synced_once_for_two_that_come_together_and_again_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());
+        app.spawn(keep_on_disk(app.clone()));
+        let (log, away) = (app.store.log_file(), dir.path().join("away"));
+        let ring = || app.store.to_disk().notify_one();
+        let went = async |want: &[bool]| {
+            let there = async {
+                while app.store.synced.lock().unwrap().len() < want.len() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            };
+            let in_time = tokio::time::timeout(Duration::from_secs(10), there).await;
+            in_time.expect("it was synced");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(*app.store.synced.lock().unwrap(), want);
+        };
+        ring();
+        ring();
+        went(&[true]).await;
+        std::fs::rename(&log, &away).unwrap();
+        ring();
+        went(&[true, false]).await;
+        std::fs::rename(&away, &log).unwrap();
+        ring();
+        went(&[true, false, true]).await;
     }
 }

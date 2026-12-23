@@ -380,7 +380,8 @@ pub enum Call {
     #[serde(rename = "shell.running")]
     ShellRunning {},
     /// → [`ShellOutput`](crate::ShellOutput) after byte `from` (0, or the `end` of the last answer). No
-    /// event tells of output: ask while somebody looks.
+    /// event tells of output: ask while somebody looks. `internal`: it cannot be read; an empty text means
+    /// that the shell wrote nothing.
     #[serde(rename = "shell.output")]
     ShellOutput {
         shell_id: ShellId,
