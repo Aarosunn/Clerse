@@ -470,6 +470,8 @@ fn menu_sends_only_answers_and_the_two_settings() {
         m.perform(Action::Send(Call::TurnCancel { node_id: None }))
             .is_empty()
     );
+    // Not without a word.
+    assert_eq!(m.menu.toast_text(), Some("Not sent: turn.cancel"));
 }
 
 /// H2a: the Hub names each workspace's collection, so the model keeps the daemon's list: asked
