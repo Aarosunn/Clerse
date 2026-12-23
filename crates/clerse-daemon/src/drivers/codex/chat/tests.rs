@@ -921,6 +921,35 @@ async fn a_deny_with_words_steers_them_in() {
 }
 
 #[tokio::test]
+async fn words_with_a_no_wait_until_codex_has_named_the_turn() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    let start = chat.codex.sent().await;
+    assert_eq!(start["method"], "turn/start");
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await.id;
+    chat.deny(ask, No::Because("use pnpm".into()));
+    assert!(
+        timeout(Duration::from_millis(20), chat.session.next())
+            .await
+            .is_err()
+    );
+    assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+    chat.codex.is_quiet().await;
+    let named = json!({ "id": start["id"], "result": { "turn": { "id": "x" } } });
+    chat.codex.says(named).await;
+    let session_id = "t".to_owned();
+    assert_eq!(chat.next().await, DriverEvent::Opened { session_id });
+    let reply = json!({ "result": { "turnId": "x" } });
+    let steer = chat.codex.serves("turn/steer", reply).await;
+    assert_eq!(steer["expectedTurnId"], "x");
+    assert_eq!(
+        steer["input"][0]["text"],
+        "The user said no to that: use pnpm"
+    );
+}
+
+#[tokio::test]
 async fn a_plain_deny_sends_no_steer() {
     let mut chat = chat(Limits::default()).await;
     chat.runs("x").await;

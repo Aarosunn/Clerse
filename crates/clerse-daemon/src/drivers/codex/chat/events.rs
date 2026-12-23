@@ -132,7 +132,7 @@ impl CodexSession {
             reason: EndReason::CliError,
             message,
         });
-        self.phase = Phase::Lost;
+        self.leave_turn(Phase::Lost);
     }
 
     pub(super) fn ask(&mut self, mut ask: translate::Ask, child: Option<&str>) {
@@ -207,7 +207,7 @@ impl CodexSession {
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
             return;
         }
-        self.phase = Phase::Idle;
+        self.leave_turn(Phase::Idle);
         self.images = Images::default();
         self.our_calls.clear();
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
@@ -246,20 +246,24 @@ impl CodexSession {
         words: Option<String>,
         is_yes: bool,
     ) {
-        let (Some(asked), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
+        let Some(asked) = self.asks.remove(&ask) else {
             return;
         };
-        let words = words.map(|text| {
-            let turn = match &self.phase {
-                Phase::Running { turn_id } => turn_id.clone(),
-                Phase::Idle | Phase::Starting | Phase::Lost => String::new(),
-            };
+        let words = words.map(|text| (text, self.turn_id()));
+        let Some(thread) = &self.thread else {
+            return;
+        };
+        let words = words.map(|(text, turn)| {
             let (connection, thread) = (self.connection.clone(), self.thread_id.clone());
             async move {
+                let not_heard = "Codex did not hear why the user said no";
+                let Ok(turn) = turn.await else {
+                    return Some(format!("{not_heard}: its turn ended before Codex named it"));
+                };
                 let steered = connection
                     .steer(&thread, &turn, &[Input::Text { text }])
                     .await;
-                (steered.err()).map(|e| format!("Codex did not hear why the user said no: {e}"))
+                (steered.err()).map(|e| format!("{not_heard}: {e}"))
             }
         });
         let say = |answer| thread.answer(&self.connection, asked.number, answer);

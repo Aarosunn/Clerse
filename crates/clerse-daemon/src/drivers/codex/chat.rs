@@ -24,6 +24,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
@@ -109,6 +110,7 @@ pub(crate) struct CodexSession {
     folder: String,
     model: Option<String>,
     phase: Phase,
+    wait_for_turn_id: Vec<oneshot::Sender<String>>,
     sent: u64,
     /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
     /// message has named the turn already (ADR 0029).
@@ -168,14 +170,14 @@ impl CodexSession {
             Err(Error::BadReply { .. }) => {}
             Err(Error::TimedOut { .. }) if self.stopping => {}
             Err(Error::TimedOut { .. }) => {
-                self.phase = Phase::Lost;
+                self.leave_turn(Phase::Lost);
                 self.fail(
                     EndReason::CliError,
                     "Codex did not confirm the message in time; it may still run it".into(),
                 );
             }
             Err(e) => {
-                self.phase = Phase::Idle;
+                self.leave_turn(Phase::Idle);
                 if let Some(thread) = &mut self.thread {
                     thread.not_sent();
                 }
@@ -183,6 +185,23 @@ impl CodexSession {
                 self.fail(EndReason::CliError, why);
             }
         }
+    }
+
+    fn leave_turn(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.wait_for_turn_id.clear();
+    }
+
+    fn turn_id(&mut self) -> oneshot::Receiver<String> {
+        let (named, name) = oneshot::channel();
+        match &self.phase {
+            Phase::Running { turn_id } if !turn_id.is_empty() => {
+                let _ = named.send(turn_id.clone());
+            }
+            Phase::Starting | Phase::Running { .. } => self.wait_for_turn_id.push(named),
+            Phase::Idle | Phase::Lost => {}
+        }
+        name
     }
 
     fn started(&mut self, id: String) {
@@ -196,6 +215,11 @@ impl CodexSession {
             }
             Phase::Running { turn_id } if turn_id.is_empty() => *turn_id = id,
             Phase::Running { .. } | Phase::Idle | Phase::Lost => {}
+        }
+        if let Phase::Running { turn_id } = &self.phase {
+            for waits in self.wait_for_turn_id.drain(..) {
+                let _ = waits.send(turn_id.clone());
+            }
         }
         if self.stop_wanted {
             self.stop();
@@ -362,7 +386,6 @@ impl Session for CodexSession {
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
-            access: None,
         };
         self.work.spawn(async move {
             Done::Started {
@@ -469,7 +492,7 @@ impl Session for CodexSession {
         let runs = matches!(self.phase, Phase::Starting | Phase::Running { .. });
         let alone = self.user.sessions(1) == 0;
         if self.gone.is_none() && runs && (self.deaf || alone) {
-            self.phase = Phase::Lost;
+            self.leave_turn(Phase::Lost);
             self.connection.kill();
             return;
         }

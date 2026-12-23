@@ -83,11 +83,6 @@ impl CodexSession {
             }
             Err(e) => return Err(failed(e)),
         };
-        if opened.access != Some(options.access) {
-            return Err(failed(Error::OtherRights(vec![
-                "they are not known".into(),
-            ])));
-        }
         Ok(Self::new(
             app,
             setup,
@@ -123,6 +118,7 @@ impl CodexSession {
             thread,
             model,
             phase: Phase::Idle,
+            wait_for_turn_id: Vec::new(),
             sent: 0,
             begun: false,
             stop_wanted: false,
