@@ -97,6 +97,8 @@ pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]>
 
 /// Min height of the text area (artifact `min-height: 120px`), design px.
 const MIN_H: f32 = 120.;
+/// Its padding (artifact `.tv-note` 14px 16px): a press there is a press on the text.
+const PAGE_PAD: (f32, f32) = (16., 14.);
 
 /// What Enter does in a [`Field`].
 /// Text brought back from history rising in (UX page `recall .22s ease-out`).
@@ -715,8 +717,14 @@ impl Render for NoteEditor {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            // A drag that began in it can end anywhere.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .w_full()
             .min_h(u(min_h))
+            .when(self.field.is_none(), |d| {
+                let (x, y) = PAGE_PAD;
+                d.flex_grow().flex_shrink_0().px(u(x)).py(u(y))
+            })
             .whitespace_normal()
             .cursor_text()
             .child(NoteText(cx.entity()));
