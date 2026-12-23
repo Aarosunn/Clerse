@@ -44,7 +44,7 @@ pub(crate) fn per_turn_cost(
 
 /// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
 /// no loop is waiting): take it, without waiting.
-fn stop_pending(cancel: &Notify) -> bool {
+pub(in crate::execution) fn stop_pending(cancel: &Notify) -> bool {
     let stop = std::pin::pin!(cancel.notified());
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     stop.poll(&mut cx).is_ready()

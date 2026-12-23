@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 /// Where the reply goes that a CLI writes in a turn it started by itself.
 pub(in crate::execution) struct OwnPlace {
-    pub(super) slot: TurnSlot,
+    pub(in crate::execution) slot: TurnSlot,
     /// The window it goes on in; `None`: it starts a branch.
     pub(super) head: Option<NodeId>,
     pub(super) epoch: u32,

@@ -947,7 +947,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             let head = node_id
                 .map(|id| mode::window_head(&app.store, id))
                 .transpose()?;
-            app.cancel_turns(head);
+            if !app.cancel_turns(head)
+                && let Some(head) = head
+            {
+                execution::pool::Pool::stop_agents(app, head);
+            }
             Ok(Value::Null)
         }
         Call::EventsSubscribe { project_id } => {

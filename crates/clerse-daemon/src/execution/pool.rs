@@ -25,7 +25,7 @@ use crate::drivers::event::{DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::execution::reply;
 use crate::execution::start::{NoPlace, own_place, start_own_turn};
-use crate::execution::turn::add_own_turn;
+use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
@@ -77,6 +77,8 @@ struct Idle {
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
     /// For the session ([`Pool::ask`]).
     questions: mpsc::UnboundedSender<Question>,
+    /// The user stops its agents ([`Pool::stop_agents`]).
+    stop: Arc<Notify>,
 }
 
 impl Idle {
@@ -208,6 +210,36 @@ impl Pool {
         let mut coming = Coming(app, rx);
         entry.give_back.send(tx).ok()?;
         (&mut coming.1).await.ok() // Err: it ended just now
+    }
+
+    /// The user's Stop in the window `head`, where no turn runs: ends the agents that work in its idle
+    /// sessions, and what these would still have woken the CLI for.
+    pub(crate) fn stop_agents(app: &Arc<App>, head: NodeId) {
+        let here = |tip: NodeId| mode::window_head(&app.store, tip).is_ok_and(|h| h == head);
+        let settling: Vec<NodeId> = {
+            let tips = app.live.settling.lock();
+            let tips = tips.unwrap_or_else(|e| e.into_inner());
+            tips.iter().copied().filter(|t| here(*t)).collect()
+        };
+        app.live.stop_in(here);
+        if !settling.is_empty() {
+            // The reply is over, and its session is parked in a moment.
+            let app = app.clone();
+            app.clone().spawn(async move {
+                app.live.settled().await;
+                app.live.stop_in(|tip| settling.contains(&tip));
+            });
+        }
+    }
+
+    /// Stops the agents of the idle sessions whose tip is `here`.
+    fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
+        // With the lock held under which a session is taken away: see `watch`.
+        for p in self.idle().iter() {
+            if p.agents.load(Ordering::Relaxed) && here(p.tip) {
+                p.stop.notify_one();
+            }
+        }
     }
 
     /// Puts `question` to an idle session of `cli`: to the one that produced `tip` if that is given,
@@ -436,6 +468,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
+    let stop = Arc::new(Notify::new());
     {
         let mut idle = app.live.idle();
         idle.push(Idle {
@@ -449,6 +482,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
             retired: false,
             give_back,
             questions,
+            stop: stop.clone(),
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
         app.spawn(watch(
@@ -456,7 +490,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
             id,
             whose,
             live,
-            (asked, to_ask),
+            (asked, to_ask, stop),
             agents,
             app.live.idle_for.subscribe(),
         ));
@@ -489,9 +523,10 @@ async fn watch(
     id: u64,
     whose: Parked,
     mut live: Live,
-    (mut asked, mut to_ask): (
+    (mut asked, mut to_ask, stop): (
         oneshot::Receiver<oneshot::Sender<Live>>,
         mpsc::UnboundedReceiver<Question>,
+        Arc<Notify>,
     ),
     has_agents: Arc<AtomicBool>,
     mut limit: tokio::sync::watch::Receiver<Duration>,
@@ -504,8 +539,11 @@ async fn watch(
     let mut apart = false;
     // A turn of the CLI's own was interrupted here: when it must have ended.
     let mut ends_by = None;
+    // The user stopped the agents: when they must be over.
+    let mut agents_by = None;
     let mut worked = false;
     loop {
+        agents_by = agents_by.filter(|_| agents_need(&live));
         has_agents.store(agents_need(&live), Ordering::Relaxed);
         let works = busy.is() || has_agents.load(Ordering::Relaxed);
         if worked && !works {
@@ -523,6 +561,9 @@ async fn watch(
             match own_place(&app, &whose, apart) {
                 // No longer here: somebody asked for it.
                 Ok(place) if app.live.remove(id) => {
+                    if stop_pending(&stop) {
+                        place.slot.cancel.notify_one(); // that turn is what there is to stop now
+                    }
                     let Err((e, back)) = start_own_turn(&app, whose, place, &woke, live) else {
                         return;
                     };
@@ -564,6 +605,22 @@ async fn watch(
             }
             _ = tokio::time::sleep_until(ends_by.unwrap_or_else(tokio::time::Instant::now)),
                 if ends_by.is_some() => break,
+            _ = tokio::time::sleep_until(agents_by.unwrap_or_else(tokio::time::Instant::now)),
+                if agents_by.is_some() =>
+            {
+                eprintln!("clerse-daemon: process {:?}: its agents do not stop; killed", session.pid());
+                break;
+            }
+            _ = stop.notified(), if agents_by.is_none() => {
+                if woken.is_some() || session.agents_open() {
+                    match session.interrupt() {
+                        Stop::Asked(limit) => {
+                            agents_by = Some(tokio::time::Instant::now() + limit);
+                        }
+                        Stop::MustKill => break,
+                    }
+                }
+            }
             Ok(()) = limit.changed() => {
                 timer.as_mut().reset(idle_since + *limit.borrow_and_update());
             }

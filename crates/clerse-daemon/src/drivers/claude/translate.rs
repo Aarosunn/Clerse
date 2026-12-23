@@ -198,6 +198,11 @@ impl Translator {
         line
     }
 
+    /// No turn of ours runs, and none that is told.
+    pub(crate) fn idle(&self) -> bool {
+        !self.in_turn && !self.woken
+    }
+
     /// The CLI runs a turn by itself.
     pub(crate) fn own_turn(&self) -> bool {
         self.own || self.woken || self.begun.is_some()

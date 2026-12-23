@@ -331,7 +331,7 @@ impl Session for ClaudeSession {
     }
 
     fn interrupt(&mut self) -> Stop {
-        let stop = self.talk.interrupt();
+        let stop = self.talk.interrupt(Instant::now());
         self.write();
         stop
     }

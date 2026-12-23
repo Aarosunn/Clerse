@@ -39,7 +39,7 @@
 //! `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is
 //! `aborted_streaming`; the process then takes the next message. While it waits for an answer
 //! (recorded: `interrupt_ask.ndjson`, `interrupt_agent_ask.ndjson`): it takes the request back first
-//! and fails the call, or ends the agent that asked.
+//! and fails the call, or ends the agent that asked. Between turns it ends the agents, and no turn follows.
 //! Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI
 //! always writes one; a fork resumes at it with `--resume-session-at`).
 
@@ -357,6 +357,28 @@ fn replay(
     Over::NoResult
 }
 
+/// The `interrupt` `id` came while no turn runs: it ends the agents, without a turn (recorded
+/// 2026-12-22, CLI 2.1.356).
+fn stopped_between_turns(id: &Value, input: &mut Input<impl Fn(&str)>, out: &mut impl Write) {
+    use serde_json::json;
+    for ask in std::mem::take(&mut input.asks) {
+        let gone = json!({"type": "control_cancel_request", "request_id": ask["request_id"]});
+        say(out, &gone);
+    }
+    for task in input.shells.end_agents() {
+        let killed = json!({"type": "system", "subtype": "task_updated", "task_id": task,
+            "patch": {"status": "killed"}});
+        let over = json!({"type": "system", "subtype": "task_notification", "task_id": task,
+            "status": "stopped", "summary": "Job"});
+        say(out, &killed);
+        say(out, &over);
+    }
+    input.shells.list(out);
+    let done = json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": id, "response": {"still_queued": []}}});
+    say(out, &done);
+}
+
 /// The answer to `request` as the variable `var` says; `None`: none comes. `wrap` makes the whole
 /// answer from what the file holds.
 fn told(var: &str, request: &Value, wrap: impl Fn(Value) -> Value) -> Option<Value> {
@@ -396,6 +418,10 @@ fn next_message(
         let r: Value = serde_json::from_str(&line).unwrap_or_default();
         if r["type"] == "user" {
             return true;
+        }
+        if let Some(id) = input.interrupt(&line) {
+            stopped_between_turns(&id, input, out);
+            continue;
         }
         if r["request"]["subtype"] == "stop_task" {
             let task = r["request"]["task_id"].as_str().unwrap_or_default();

@@ -508,6 +508,35 @@ async fn an_agent_only_the_driver_knows_of_keeps_its_process() {
     assert!(script.open() && tips(&app) == [1]);
 }
 
+/// A Stop where no turn runs: agents that do not end in time end with their process. One in another
+/// window, or that only runs a shell, goes on.
+#[tokio::test(start_paused = true)]
+async fn agents_that_do_not_stop_end_with_their_process() {
+    let (_dir, app) = app(&[]);
+    let mut scripts = vec![];
+    let mut heads = vec![];
+    for (pid, agents_open) in [(1, true), (2, true), (3, false)] {
+        let (head, tip) = chat(&app);
+        let (mut session, script) = script::session(pid);
+        session.agents_open = agents_open;
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: head,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(&app, whose, live(&app, session));
+        scripts.push(script);
+        heads.push(head);
+    }
+    Pool::stop_agents(&app, heads[0]);
+    Pool::stop_agents(&app, heads[2]);
+    until(|| !scripts[0].open()).await;
+    assert_eq!(scripts[0].stdin.try_recv().as_deref(), Ok("interrupt"));
+    assert!(scripts[1].open() && scripts[2].open());
+    assert!(scripts[1].stdin.try_recv().is_err() && scripts[2].stdin.try_recv().is_err());
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_budget_applies_when_the_last_task_ends() {
     let (_dir, app) = app(&[("live_memory_mb", 0)]);

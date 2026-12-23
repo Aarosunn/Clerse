@@ -177,7 +177,9 @@ impl Talk {
         self.translator.agents_open() || self.translator.report_comes()
     }
 
-    pub(super) fn interrupt(&mut self) -> Stop {
+    /// Between turns it ends the agents that work, and the CLI says that at once, without a turn (recorded
+    /// 2026-12-22, CLI 2.1.356).
+    pub(super) fn interrupt(&mut self, now: Instant) -> Stop {
         if self.waiting.take().is_some() {
             // The CLI never heard of it.
             if self.translator.told_own_turn() || self.translator.own_turn_begun() {
@@ -193,6 +195,12 @@ impl Talk {
             self.interrupt_line();
             self.translator.stopped(true);
             self.stopped = Some(false);
+        } else if self.translator.idle() && self.agents_open() {
+            self.interrupt_line();
+            self.translator.stopped(true);
+            if self.translator.own_turn() {
+                self.own_ends_by = Some(now + STOP_LIMIT); // one had just begun
+            }
         } else {
             return Stop::MustKill;
         }

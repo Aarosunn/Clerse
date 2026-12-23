@@ -199,7 +199,7 @@ fn a_stop_takes_a_waiting_message_back() {
     c.ends("a");
     c.told();
     c.send("two");
-    assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
     assert!(matches!(&c.told()[..],
         [.., DriverEvent::TurnEnd(t)] if t.end == End::Interrupted));
     c.says(init());
@@ -238,10 +238,13 @@ fn a_stop_while_nobody_knows_whose_turn_began_interrupts_and_does_not_kill() {
     for own_first in [true, false] {
         let mut c = Chat::new(&["a", "b"]);
         c.send("two");
-        assert!(matches!(c.talk.interrupt(), Stop::MustKill), "not begun");
+        assert!(
+            matches!(c.talk.interrupt(c.now), Stop::MustKill),
+            "not begun"
+        );
         c.ends("a");
         c.says(init());
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["user", "interrupt"]);
         if own_first {
             c.says(own_result("a"));
@@ -506,7 +509,7 @@ fn a_stop_takes_back_what_is_asked() {
                 c.told();
                 assert_eq!(c.wrote(), ["user"]);
             }
-            assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+            assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
             assert_eq!(c.wrote(), ["interrupt"]);
             if crossing {
                 assert!(c.talk.close_ask(ask, true).is_some());
@@ -773,7 +776,7 @@ fn after_a_stop_no_report_is_told() {
         }
         c.says(init());
         c.says(says("report"));
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["interrupt"]);
         if crosses {
             c.ends("b");
@@ -1007,7 +1010,7 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
         if waits {
             c.send("two");
         }
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["interrupt"]);
         assert!(ends_of_turns(&c.told()).is_empty(), "the CLI still talks");
         let mut end = own_result("shell");
@@ -1023,6 +1026,61 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
     }
 }
 
+/// As recorded with CLI 2.1.356: an interrupt between turns ends the agents without a turn. What comes
+/// after it wakes nobody until the next message.
+#[test]
+fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
+    let killed = |task: &str| {
+        json!({"type": "system", "subtype": "task_notification", "task_id": task,
+            "status": "stopped", "summary": "x"})
+    };
+    let mut c = Chat::new(&["shell"]);
+    assert!(matches!(c.talk.interrupt(c.now), Stop::MustKill), "a shell");
+    for task in ["a", "b", "c"] {
+        c.says(started(task));
+    }
+    c.ends("a"); // its report is due
+    c.told();
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(c.wrote(), ["interrupt"]);
+    c.says(killed("b"));
+    assert!(c.talk.agents_open(), "until the CLI says that all are over");
+    c.says(killed("c"));
+    assert!(!c.talk.agents_open());
+    for task in ["a", "shell"] {
+        if task == "shell" {
+            c.ends(task);
+        }
+        c.says(init());
+        c.says(requesting());
+        assert_eq!(c.wrote(), ["interrupt"], "{task}");
+        c.says(own_result(task));
+        let told = c.told();
+        assert!(woken(&told).is_empty() && ends_of_turns(&told).is_empty());
+    }
+    c.send("two");
+    assert_eq!(c.wrote(), ["user"]);
+    c.says(init());
+    c.says(started("d"));
+    c.says(result(None));
+    c.ends("d");
+    c.says(init());
+    c.says(requesting());
+    assert_eq!(woken(&c.told()).len(), 1, "told again");
+}
+
+/// It lands on a turn that has just begun: that one must end too.
+#[test]
+fn a_stop_between_turns_ends_the_one_that_has_begun() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.ends("a");
+    c.says(init());
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(c.wrote(), ["interrupt"]);
+    assert!(!c.wake(), "it does not end: killed");
+}
+
 /// The message was written as the turn began: the Stop hits that one, and then the message's.
 #[test]
 fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
@@ -1032,7 +1090,7 @@ fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
     c.ends("shell");
     c.says(init());
     assert_eq!(c.wrote(), ["user"]);
-    assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
     assert_eq!(c.wrote(), ["interrupt"]);
     c.says(own_result("shell"));
     assert!(c.wrote().is_empty(), "ours has not begun");
