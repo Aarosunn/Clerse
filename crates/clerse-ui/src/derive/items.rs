@@ -874,6 +874,7 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            ask_rule: None,
             requested_at: None,
             deadline_ms: 0,
             mode: Default::default(),

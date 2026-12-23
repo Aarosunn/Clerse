@@ -126,6 +126,7 @@ pub(crate) fn permission(id: &str, tool: &str, input: Value) -> PermissionReques
         input,
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: None,

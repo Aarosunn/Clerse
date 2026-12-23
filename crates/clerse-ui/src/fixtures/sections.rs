@@ -137,6 +137,7 @@ pub(crate) fn several_files_ask(node_id: NodeId, now: i64) -> PermissionRequest 
         tool_use_id: None,
         description: None,
         decision_reason: None,
+        ask_rule: None,
         requested_at: Some(now - 19_000),
         deadline_ms: now + 41_000,
         mode: Default::default(),
@@ -263,6 +264,7 @@ pub(super) enum Tiles {
     Command,
     ClaudeEdit,
     ClaudeCommand,
+    ClaudeRule,
     Secret,
     Column,
     Drag,
@@ -307,7 +309,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     first.x += match variant {
         Tiles::Views => -400.,
         Tiles::Waiting | Tiles::Column => 120.,
-        Tiles::Ask | Tiles::AskOpen | Tiles::ClaudeEdit | Tiles::Folder => 560.,
+        Tiles::Ask | Tiles::AskOpen | Tiles::ClaudeEdit | Tiles::ClaudeRule | Tiles::Folder => 560.,
         _ => 0.,
     };
     let saved = CanvasLayout {
@@ -336,6 +338,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
             input: json!({"command": "cargo test"}),
             description: None,
             decision_reason: None,
+            ask_rule: None,
             files: vec![],
             details: vec![],
             requested_at: None,
@@ -363,6 +366,15 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
                 "shell": "bash",
             }),
             decision_reason: Some("this command is not in the allowed list".into()),
+            details: vec![],
+            ..command_ask(4, NOW)
+        }),
+        Tiles::ClaudeRule => Some(PermissionRequest {
+            driver: Driver::Claude,
+            tool_name: "Bash".into(),
+            input: json!({ "command": "python3 -c print(6*7)" }),
+            allow: Allow::Once,
+            ask_rule: Some(clerse_protocol::RuleSource::Project),
             details: vec![],
             ..command_ask(4, NOW)
         }),

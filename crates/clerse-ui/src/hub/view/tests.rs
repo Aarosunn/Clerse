@@ -1439,6 +1439,7 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         input: json!({ "command": command }),
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: Some(now - 30_000),

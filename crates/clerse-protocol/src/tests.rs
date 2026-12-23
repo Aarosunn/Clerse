@@ -167,6 +167,7 @@ fn control_request_event_is_flat() {
         input: json!({"file_path": "a"}),
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -198,6 +199,7 @@ fn a_permission_request_carries_when_it_was_asked() {
         tool_use_id: None,
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: Some(1_000),
@@ -1029,6 +1031,7 @@ fn inbox_list_and_its_result_round_trip() {
         tool_use_id: None,
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -1750,6 +1753,38 @@ fn an_unknown_or_missing_allow_reads_as_no() {
     assert_eq!(offers(Allow::No), [false, false, true, true]);
     assert_eq!(offers(Allow::Once), [true, false, true, true]);
     assert_eq!(offers(Allow::Always), [true; 4]);
+}
+
+/// A source that a newer daemon names is still a rule: read as none, the card would not say why it asks.
+#[test]
+fn a_request_says_whose_rule_asks() {
+    let read = |rule: Value| -> PermissionRequest {
+        serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
+            "input": {}, "deadline_ms": 61_000, "ask_rule": rule
+        }))
+        .unwrap()
+    };
+    for (word, source) in [
+        ("project", RuleSource::Project),
+        ("local", RuleSource::Local),
+        ("user", RuleSource::User),
+        ("managed", RuleSource::Managed),
+        ("other", RuleSource::Other),
+    ] {
+        let req = read(json!(word));
+        assert_eq!(req.ask_rule, Some(source));
+        assert_eq!(serde_json::to_value(&req).unwrap()["ask_rule"], word);
+    }
+    assert_eq!(read(json!("someday")).ask_rule, Some(RuleSource::Other));
+    let none = read(Value::Null);
+    assert_eq!(none.ask_rule, None);
+    assert!(
+        serde_json::to_value(&none)
+            .unwrap()
+            .get("ask_rule")
+            .is_none()
+    );
 }
 
 /// One value of a newer daemon must not cost a client the whole `node.list`.

@@ -123,6 +123,7 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
             details: vec![],
             description: None,
             reason: None,
+            ask_rule: None,
             allow: Allow::Always,
         }));
         id
@@ -189,6 +190,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     }));
     assert!(
@@ -217,6 +219,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     }));
     turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
@@ -306,6 +309,7 @@ fn bash_ask() -> DriverEvent {
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     })
 }

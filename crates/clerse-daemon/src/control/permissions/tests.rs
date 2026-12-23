@@ -107,6 +107,7 @@ fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         details: vec![],
         description: None,
         decision_reason: None,
+        ask_rule: None,
         allow: Allow::Always,
         mode,
         outlives: false,

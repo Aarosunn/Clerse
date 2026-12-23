@@ -316,6 +316,34 @@ fn a_claude_card_says_what_its_edit_does() {
     );
 }
 
+/// An "always" would not keep it from asking again: the card has none, and says whose rule asks.
+#[test]
+fn a_card_that_a_rule_raised_says_whose_and_offers_no_always() {
+    use clerse_protocol::RuleSource::{Local, Managed, Other, Project, User};
+    for (whose, rule) in [
+        (
+            Project,
+            "a rule in the project's settings (.claude/settings.json)",
+        ),
+        (
+            Local,
+            "a rule in your settings for this project (.claude/settings.local.json)",
+        ),
+        (User, "a rule in your own Claude settings"),
+        (Managed, "a rule in your organization's settings"),
+        (Other, "one of Claude's rules"),
+    ] {
+        let mut req = request("r1", 1, 4, "Bash", json!({"command": "python3 x.py"}));
+        req.allow = clerse_protocol::Allow::Once;
+        req.ask_rule = Some(whose);
+        let card = ask_card(req);
+        let says = "wants this asked every time, even if Bash is always allowed";
+        assert_eq!(card.details, [format!("asks because: {rule} {says}")]);
+        let keys: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, "yndr");
+    }
+}
+
 #[test]
 fn an_answered_question_shows_the_choice() {
     let ask = ToolCall {

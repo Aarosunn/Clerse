@@ -5,7 +5,9 @@
 //! else in the daemon can say yes to a CLI.
 //!
 //! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
-//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking.
+//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking,
+//! unless it takes no "always" ([`Allow`]): a question, or one that an `ask` rule of the CLI's settings
+//! raises.
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn that asked also stops, through the same path as `turn.cancel`.
 
@@ -16,7 +18,7 @@ use crate::errors::{bad_request, internal};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
     FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
-    RpcError, ToolKind,
+    RpcError, RuleSource, ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -353,6 +355,8 @@ pub(crate) struct Ask {
     pub details: Vec<String>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    /// As in [`PermissionRequest`].
+    pub ask_rule: Option<RuleSource>,
     /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
     /// not a policy, so no rule answers it and none is made from it.
     pub allow: Allow,
@@ -383,6 +387,7 @@ impl Ask {
             details: a.details,
             description: a.description,
             decision_reason: a.reason,
+            ask_rule: a.ask_rule,
             allow: a.allow,
             mode,
             outlives: agent.is_some_and(|(_, works_on)| works_on),
@@ -504,6 +509,7 @@ pub(crate) fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
+        ask_rule: ask.ask_rule,
         files: ask.files,
         details: ask.details,
         requested_at: Some(asked),

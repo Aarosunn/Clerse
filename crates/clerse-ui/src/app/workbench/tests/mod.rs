@@ -204,6 +204,7 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
+        ask_rule: None,
         files: vec![],
         details: vec![],
         requested_at: None,

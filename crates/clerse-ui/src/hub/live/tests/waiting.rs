@@ -717,6 +717,26 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
     assert_eq!(always, "always, in this project: ma\u{fffd}il");
 }
 
+/// As the card on the canvas says it.
+#[test]
+fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
+    let mut l = asks();
+    let mut r = req("f", 1, 2, "Bash", json!({ "command": "python3 x.py" }));
+    r.deadline_ms = NOW + 1_000;
+    r.allow = clerse_protocol::Allow::Once;
+    r.ask_rule = Some(clerse_protocol::RuleSource::Project);
+    l.pending = vec![r];
+    let mut st = opened(&l);
+    let (_, o) = open_row(&waiting_of(&l, &st));
+    let [why] = &o.details[..] else {
+        panic!("{:?}", o.details)
+    };
+    assert!(why.contains("the project's settings"), "{why}");
+    assert!(o.buttons.iter().all(|b| b.key != "a"));
+    key(&mut st, &l, "a");
+    assert_eq!(sent(&mut st, &l), []);
+}
+
 #[test]
 fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
     let mut l = asks();

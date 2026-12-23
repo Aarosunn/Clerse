@@ -105,6 +105,23 @@ impl Allow {
     }
 }
 
+/// Whose settings hold the `ask` rule that a request comes from.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleSource {
+    /// The project's own, which everyone who works on it has.
+    Project,
+    /// The user's own for this project.
+    Local,
+    /// The user's own for every project.
+    User,
+    /// The organization's.
+    Managed,
+    /// None of these. Also how a value this build does not know reads.
+    #[serde(other)]
+    Other,
+}
+
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -142,6 +159,10 @@ pub struct PermissionRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_reason: Option<String>,
+    /// An `ask` rule of the CLI's settings wants this asked every time: no [`AllowRule`] answers it,
+    /// and `allow` is never `always`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_rule: Option<RuleSource>,
     /// Unix ms (daemon clock): when the CLI asked, so `deadline_ms - requested_at` is the
     /// request's whole span (a client's countdown bar). `None` in rows stored before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
