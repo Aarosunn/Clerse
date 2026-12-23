@@ -161,8 +161,9 @@ pub enum WinEvent {
     Attachment(WinId, usize, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
-    /// An option of the request card at message `item`: its decision key (y / a / n / d).
-    Decide(WinId, usize, &'static str),
+    /// An option of a request's card at message `item`: the request, whatever stands there by now, and
+    /// the decision key (y / a / n / d).
+    Decide(WinId, usize, String, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
     /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
@@ -492,7 +493,7 @@ impl WinEvent {
         match self {
             E::Message(_, i)
             | E::Attachment(_, i, _)
-            | E::Decide(_, i, _)
+            | E::Decide(_, i, ..)
             | E::Answer(_, i, _)
             | E::Copy(_, i)
             | E::Edit(_, i)

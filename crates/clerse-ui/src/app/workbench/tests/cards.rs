@@ -167,3 +167,32 @@ fn a_card_larger_than_the_screen_still_takes_keys(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Q8: all that stands on a card which can only be denied does something.
+#[gpui::test]
+fn every_button_of_a_card_that_can_only_be_denied_works(cx: &mut TestAppContext) {
+    for key in ["n", "d", "r"] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let mut r = permission("r", 1);
+        r.allow = clerse_protocol::Allow::No;
+        tell(&wb, cx, Event::ControlRequest(r));
+        pause(&wb, cx);
+        let button = decision_of(&wb, cx, "r", key);
+        let at = cx
+            .debug_bounds(button)
+            .unwrap_or_else(|| panic!("`{key}` has no click"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        draw(cx);
+        if key == "r" {
+            assert!(wb.read_with(cx, |t, _| t.perm_reply.is_some()), "its field");
+            continue;
+        }
+        let want = if key == "n" {
+            Decision::Deny
+        } else {
+            Decision::Defer
+        };
+        assert_eq!(responses(&sent(&wb, cx)), [("r".to_string(), want)]);
+    }
+}

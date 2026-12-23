@@ -204,6 +204,7 @@ pub(super) fn card(
             // Nothing to pick: the whole of it, with the reason, only to be declined.
             let texts: Vec<_> = qs.iter().map(|q| plain_text(&q.question)).collect();
             return PermissionCard {
+                request_id: req.request_id.clone(),
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
                 active: front,
@@ -253,6 +254,7 @@ pub(super) fn card(
         }
         options.push(decline);
         return PermissionCard {
+            request_id: req.request_id.clone(),
             title: plain_text(&q.question),
             command: plain_line(&q.header),
             active: front,
@@ -325,6 +327,7 @@ pub(super) fn card(
         _ => true,
     });
     PermissionCard {
+        request_id: req.request_id.clone(),
         title,
         command,
         active: front,

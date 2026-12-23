@@ -965,6 +965,8 @@ pub struct FolderPart {
 /// The "Allow Claude to run this command?" card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermissionCard {
+    /// Which request a click on it answers.
+    pub request_id: String,
     pub title: String,
     pub command: String,
     /// The keys answer this one ([`crate::state::Model::front`]); the others wait for a click.

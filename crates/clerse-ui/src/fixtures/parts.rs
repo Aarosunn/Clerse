@@ -201,6 +201,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         picked: None,
     };
     PermissionCard {
+        request_id: String::new(),
         active: true,
         title: title.into(),
         command: command.into(),
