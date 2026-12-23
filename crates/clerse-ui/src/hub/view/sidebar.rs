@@ -34,6 +34,8 @@ const DIVIDER_H: f32 = 25.;
 const NEW_PRESSED: f32 = 0.97;
 /// The name field's placeholder.
 const FIELD_HINT: &str = "Collection name";
+/// A name of more characters may be cut in the labels layout: the pointer over the row says it whole.
+const LONG_LABEL: usize = 18;
 
 /// A row's name, for its element id and debug selector: `menu-<name>` (labels) and
 /// `menu-icon-<name>` (icons).
@@ -232,14 +234,18 @@ fn row(item: SideItem, tx: &Tx) -> Stateful<Div> {
 /// the name field while it is open, and "New collection".
 fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
     let nav_row = |item: SideItem, r: &NavRow| {
-        row(item, tx).child(menu_side_row(
-            icon_of(r.glyph),
-            &r.label,
-            r.count,
-            r.alert,
-            lit(s, tx, item, r.current),
-            tx.row_fx(item),
-        ))
+        row(item, tx)
+            .when(r.label.chars().count() > LONG_LABEL, |d| {
+                d.tooltip(text_tip(r.label.clone()))
+            })
+            .child(menu_side_row(
+                icon_of(r.glyph),
+                &r.label,
+                r.count,
+                r.alert,
+                lit(s, tx, item, r.current),
+                tx.row_fx(item),
+            ))
     };
     div()
         .id("menu-sidebar-rows")
