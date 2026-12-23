@@ -1,26 +1,14 @@
 #!/usr/bin/env bash
-# Fails when drawing costs more work than before. Runs the six scenarios of perf.sh, two with
-# 5,000 lines in a card, and two with motion on, for a fixed number of frames in the debug test build
-# (crates/clerse-ui/src/app/workbench/tests/work.rs) and compares counts (views rendered, element
-# layouts, text shapes, glyph pictures, primitives, the batches they are drawn in, those of paths among
-# them, allocations), not times: a loaded machine gives the same answer as an idle one. The tests draw no
-# glyphs, so the real batches are more.
+# Fails when drawing costs more work than the baseline. Counts, not times (views rendered, element layouts, text shapes,
+# glyph pictures, primitives, batches, path batches, allocations), so the load of the machine does not matter: the scenarios
+# of crates/clerse-ui/src/app/workbench/tests/work.rs in the debug test build, a fixed number of frames each.
 #
-# Usage:
-#   dev/scripts/tools/perf-gate.sh            compare with the baseline
-#   dev/scripts/tools/perf-gate.sh --update   write the counts of this tree as the new baseline
+#   dev/scripts/tools/perf-gate.sh            compare with the baseline, dev/scripts/lib/perf-gate.json
+#   dev/scripts/tools/perf-gate.sh --update   write the counts of this tree as the new baseline, in the commit that changes them
 #
-# Exit 1 if a count rose by more than 2%, or if a scenario drew another number of frames than in
-# the baseline, more or fewer: fewer can mean that it no longer does what it is there to count.
-#
-# Baseline: dev/scripts/lib/perf-gate.json, totals over all frames of a scenario. Update it in the
-# commit that changes the counts, and say in its message why they rose.
-#
-# Environment:
-#   CARGO_TARGET_DIR          Target directory (default: <repo>/.target).
-#   PERF_PACKAGES             Package flags of the build (default: -p clerse-ui). With the flags of a test run just
-#                             before, that build is used again; other flags mean other features and a new build.
-#   PERF_CAP_BUILD, PERF_CAP_RUN  Wrappers to build and to run through (found under .runs/bin).
+# Exit 1: a count rose by more than 2 %, or a scenario drew another number of frames.
+# Env: CARGO_TARGET_DIR (default <repo>/.target); PERF_PACKAGES, the package flags of the build (-p clerse-ui): those of a test
+# run just before use its build again; PERF_CAP_BUILD, PERF_CAP_RUN: wrappers to build and to run through (.runs/bin).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)

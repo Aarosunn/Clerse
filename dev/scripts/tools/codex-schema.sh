@@ -14,7 +14,6 @@ pinned=$(cd "$(dirname "$0")/../../fixtures/codex/schema" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 
-# An own, empty config folder: the export needs nothing of the user's.
 mkdir "$tmp/home" "$tmp/out"
 CODEX_HOME=$tmp/home "$codex" app-server generate-json-schema --out "$tmp/out" --experimental
 
