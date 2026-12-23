@@ -48,7 +48,8 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
 pub(crate) const MAX_WAIT_SECS: u64 = 100;
 pub(crate) const MAX_NAME: usize = 40;
 
-const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-11-25", "2025-06-18"];
+const OFFERED_VERSION: &str = "2025-06-18";
+const ALSO_KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-11-25"];
 
 const NO_SUCH_METHOD: i64 = -32601;
 const BAD_PARAMS: i64 = -32602;
@@ -84,9 +85,9 @@ pub(crate) async fn answer(line: &str, tools: &impl Tools) -> Option<String> {
 
 fn hello(params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or_default();
-    let version = (VERSIONS.iter())
-        .find(|v| **v == asked)
-        .unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
+    let version = (ALSO_KNOWN_VERSIONS.into_iter())
+        .find(|v| *v == asked)
+        .unwrap_or(OFFERED_VERSION);
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {}},

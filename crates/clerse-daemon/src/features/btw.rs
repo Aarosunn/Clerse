@@ -386,8 +386,6 @@ pub(crate) fn compose_prompt(
 pub(crate) struct OneShotResult {
     pub text: String,
     pub content: NodeContent,
-    pub end: EndReason,
-    pub error: Option<String>,
 }
 
 pub(crate) async fn run_one_shot(
@@ -440,14 +438,12 @@ pub(crate) async fn run_one_shot(
         api_status: data.api_status,
         end: Some(data.end),
         finished_at: Some(now_ms().max(started)),
-        error: data.error.clone(),
+        error: data.error,
         ..Default::default()
     };
     OneShotResult {
         text: data.text,
         content,
-        end: data.end,
-        error: data.error,
     }
 }
 

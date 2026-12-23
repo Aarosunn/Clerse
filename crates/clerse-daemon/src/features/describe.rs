@@ -19,8 +19,6 @@ pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
 
 pub(crate) const MAX_AUTO_CHAT_TITLE: usize = 46;
 
-pub(crate) const DESCRIBE_MAX: usize = 200;
-
 const MAX_DESCRIBING: usize = 2;
 
 pub(crate) const DESCRIBE_PROMPT: &str = "Write one plain sentence (at most 200 characters) \
@@ -113,15 +111,14 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         eprintln!("clerse-daemon: could not record chat.describe cost for {chat_id}: {e}");
     }
 
-    if out.end != EndReason::Completed {
+    if out.content.end != Some(EndReason::Completed) {
         return Err(RpcError::new(
             ErrorCode::Internal,
-            out.error
-                .unwrap_or_else(|| "claude failed to describe the chat".into()),
+            (out.content.error).unwrap_or_else(|| "claude failed to describe the chat".into()),
         ));
     }
 
-    let Some(description) = clean_description(&out.text, DESCRIBE_MAX) else {
+    let Some(description) = clean_description(&out.text, MAX_DESCRIPTION) else {
         return Err(RpcError::new(
             ErrorCode::Internal,
             "claude returned an empty description",
