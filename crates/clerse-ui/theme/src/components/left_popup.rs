@@ -2,8 +2,8 @@ use super::*;
 use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Styled, canvas, div, fill, point, px, size,
+    AnyElement, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, Styled, canvas, div, fill, point, px, size,
 };
 
 pub const LEFT_POPUP_ROOM: (f32, f32, f32) = (60., 22., 60.);
