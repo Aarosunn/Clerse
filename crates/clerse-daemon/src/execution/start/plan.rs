@@ -11,7 +11,7 @@ use crate::features::plan::PlanNote;
 use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
-    AccountId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
+    AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
     PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
 };
 use std::path::{Path, PathBuf};
@@ -109,6 +109,8 @@ pub(super) struct Plan {
     pub(super) options: TurnOptions,
     /// See [`Request`]; a resend has the original's.
     pub(super) shell: Option<ShellId>,
+    /// The btw whose question it asks again in a branch.
+    pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
     /// Who runs it: this turn's choice, else the account the chat last used.
     pub(super) account: AccountId,
@@ -166,7 +168,7 @@ pub(super) fn plan(
     }
     let account = options.account_id.unwrap_or(target.account_id);
     let mode = match asked.new_window {
-        Some(mode) => mode,
+        Some(branch) => branch.mode,
         None => match place.head {
             Some(head) => mode::for_window(&app.store, head, account)?,
             None => mode::for_account(&app.store, target.id, account)?,
@@ -310,6 +312,7 @@ pub(super) fn plan(
         options,
         account,
         send_id: asked.send_id,
+        aside: asked.new_window.and_then(|branch| branch.aside),
         shell: if place.resend {
             target.content.shell_id
         } else {

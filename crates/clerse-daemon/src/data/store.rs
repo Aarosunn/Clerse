@@ -33,6 +33,7 @@ mod shells;
 mod views;
 pub use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
+pub use attempts::NewBranch;
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 use live::{Late, LiveText, Unsaved, overlaid, why_unsaved};
@@ -52,8 +53,8 @@ pub type DbResult<T> = rusqlite::Result<T>;
 /// One connection, for what is short: every turn saves through it. What reads much has one of its own
 /// ([`Store::snapshot`]).
 pub struct Store {
-    conn: Mutex<Connection>,
     path: PathBuf,
+    conn: Mutex<Connection>,
     /// What of a node is newer than its row: the text of a streaming one (deltas since the last
     /// save; backend item 11), all of one whose save failed. Node reads overlay it, `save_node`
     /// drops it. Only touched while `conn` is held by
@@ -112,8 +113,8 @@ impl Store {
         migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
-            conn: Mutex::new(conn),
             path: path.to_owned(),
+            conn: Mutex::new(conn),
             live_text: Mutex::default(),
             live_asides: Mutex::default(),
             late: Mutex::default(),
@@ -164,13 +165,13 @@ impl Store {
     }
 }
 
-/// Column `i`, the wire name of a unit enum ([`enum_str`]).
 /// See [`Store::snapshot`].
 struct Snapshot {
     db: Connection,
     live: HashMap<NodeId, LiveText>,
 }
 
+/// Column `i`, the wire name of a unit enum ([`enum_str`]).
 fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
     use serde::de::IntoDeserializer;
     let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =

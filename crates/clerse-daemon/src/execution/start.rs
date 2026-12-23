@@ -1,7 +1,7 @@
 //! Starting a turn (`turn.send`, `turn.resend`, `turn.restore`): check the request, claim the
 //! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
 
-use crate::data::store::Step;
+use crate::data::store::{NewBranch, Step};
 use crate::drivers;
 use crate::drivers::Origin;
 use crate::errors::{bad_request, internal, not_found};
@@ -99,14 +99,14 @@ pub fn start_turn(
     begin_turn(app, asked)
 }
 
-/// Start a turn as a brand-new branch window in `mode` under `parent_id` (used by `aside.branch`'s
+/// Start a turn as a brand-new window `branch` under `parent_id` (used by `aside.branch`'s
 /// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
-    mode: PermissionMode,
+    branch: NewBranch,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
@@ -116,7 +116,7 @@ pub(crate) fn start_branch_turn(
         node_id: parent_id,
         prompt: Some(prompt),
         resend: false,
-        new_window: Some(mode),
+        new_window: Some(branch),
         shell: None,
         options,
         attachments: vec![],
@@ -237,8 +237,8 @@ struct Request {
     /// Missing only in a resend: then it is the original's text.
     prompt: Option<String>,
     resend: bool,
-    /// The turn starts a branch of its own in this mode, whatever follows `node_id`.
-    new_window: Option<PermissionMode>,
+    /// The turn starts this branch of its own, whatever follows `node_id`.
+    new_window: Option<NewBranch>,
     /// Nobody wrote the message: it says how this shell ended.
     shell: Option<ShellId>,
     /// In a resend without any: the original's.

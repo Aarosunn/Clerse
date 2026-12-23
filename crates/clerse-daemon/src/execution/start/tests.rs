@@ -239,11 +239,11 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
     let before = app.store.list_visible_nodes(project).unwrap();
     let mut events = app.events.subscribe();
     // On in the chat, a new branch, and a branch that was made before.
-    for (node_id, new_window) in [
-        (answer, None),
-        (answer, Some(PermissionMode::Bypass)),
-        (draft.id, None),
-    ] {
+    let branch = NewBranch {
+        mode: PermissionMode::Bypass,
+        aside: None,
+    };
+    for (node_id, new_window) in [(answer, None), (answer, Some(branch)), (draft.id, None)] {
         let asked = Request {
             node_id,
             prompt: Some("go on".into()),

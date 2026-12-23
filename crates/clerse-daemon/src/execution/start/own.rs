@@ -4,7 +4,7 @@ use super::{
     AGENT_MODE, AGENT_NOTE, check_effort, check_mode, check_model, check_prompt, in_task,
     max_agents, new_turn, not_hidden, run, task_list_of,
 };
-use crate::data::store::now_ms;
+use crate::data::store::{NewBranch, now_ms};
 use crate::drivers::event::Woke;
 use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{internal, not_found};
@@ -132,7 +132,10 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
         session_epoch: epoch,
         ..Default::default()
     };
-    let (account, starts) = (whose.setup.cli.account, head.is_none().then_some(mode));
+    let (account, starts) = (
+        whose.setup.cli.account,
+        head.is_none().then_some(NewBranch { mode, aside: None }),
+    );
     let (message, reply) = (app.store)
         .insert_turn(account, project, Some(whose.tip), content, reply, starts)
         .map_err(internal)?;
