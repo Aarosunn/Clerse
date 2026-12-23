@@ -894,6 +894,30 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert!(told);
 }
 
+#[tokio::test]
+async fn the_model_of_a_reply_is_told_while_it_runs() {
+    let (_dir, app, mut turn) = new_turn();
+    let mut events = app.events.subscribe();
+    let (session, script) = script::session(1);
+    let (running, id) = (app.clone(), turn.node.id);
+    stopped(&mut turn, session, script, async |cli| {
+        for _ in 0..2 {
+            cli.says.send(DriverEvent::Model("m".into())).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let stored = running.store.get_node(id).unwrap().unwrap();
+        assert_eq!(stored.status, NodeStatus::Streaming);
+        assert_eq!(stored.content.model.as_deref(), Some("m"));
+        cli.says.send(ended(End::Interrupted)).unwrap();
+    })
+    .await;
+    let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
+        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+            && node.content.model.as_deref() == Some("m") && node.content.text == "half")
+    });
+    assert_eq!(told.count(), 1);
+}
+
 fn ended(end: End) -> DriverEvent {
     let DriverEvent::TurnEnd(t) = completed(false) else {
         unreachable!()
@@ -1078,6 +1102,25 @@ async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cance
         assert!(script.open(), "and what it runs goes on");
         assert_eq!(app.shells.count(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_stop_that_lands_after_the_result_still_ends_the_agents() {
+    let (_dir, _app, mut turn) = new_turn();
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let (idle, cancel, prompt) = (parked(&turn, session), turn.cancel.clone(), prompt());
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        script.says.send(completed(true)).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        cancel.notify_one();
+        script.says.send(DriverEvent::Context(None)).unwrap();
+    };
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    let heard = tokio::time::timeout(Duration::from_secs(5), script.stdin.recv()).await;
+    assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
 }
 
 #[tokio::test]

@@ -1411,11 +1411,13 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     let mut ask = permission("r1", "AskUserQuestion", input);
     ask.tool_use_id = Some("t1".into());
     let list = Call::NodeList { project_id: 1 };
+    let ours = r#"The user answered: "one?"="mine", "two?"="too". Read the answers carefully"#;
     let nodes = |outcome: PermissionOutcome, status| {
         let mut reply = node(2, Some(1), Role::Assistant);
         reply.status = status;
         reply.content.tools = vec![clerse_protocol::ToolCall {
             id: "t1".into(),
+            result: (outcome == Allowed).then(|| ours.into()),
             permission: Some(clerse_protocol::ToolPermission {
                 outcome,
                 requested_at: 1,
@@ -1469,6 +1471,48 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         m.apply(Event::NodeUpdated { node });
         assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
     }
+    // Another window's answer won, or nothing says whose did.
+    let two = json!([question("one?"), question("two?")]);
+    let kept = |answers: Value| (json!({"questions": two, "answers": answers}), None);
+    let result = |r: &str| (json!({"questions": two}), Some(r.to_string()));
+    for ((input, result), back) in [
+        (result(r#""one?"="mine", "two?"="too""#), vec![]),
+        (result(r#""one?"="mine", "two?"="theirs""#), both()),
+        (result(r#""one?"="mine", "two?"="too" late""#), both()),
+        (result("something else"), both()),
+        ((json!({"questions": two}), None), both()),
+        (kept(json!({"one?": "mine", "two?": ["too"]})), vec![]),
+        (kept(json!({"one?": "mine", "two?": "A"})), both()),
+    ] {
+        let (mut m, _) = lost(true);
+        read_again(&mut m, json!([]));
+        let mut now = nodes(Allowed, NodeStatus::Streaming);
+        (
+            now[1].content.tools[0].input,
+            now[1].content.tools[0].result,
+        ) = (input, None);
+        m.on_response(&list, Ok(json!(now)));
+        let told = now[1].content.tools[0].input.get("answers").is_some();
+        assert_eq!(m.lost_answers.len(), usize::from(!told), "until it is said");
+        if let Some(content) = result.clone() {
+            m.apply(Event::ToolResult {
+                node_id: 2,
+                tool_use_id: "t1".into(),
+                content,
+                is_error: false,
+                stopped: None,
+                finished_at: None,
+                files: vec![],
+            });
+            assert_eq!(m.lost_answers.len(), 0, "with the result");
+        }
+        now[1].status = NodeStatus::Done;
+        now[1].content.tools[0].result = result;
+        m.apply(Event::NodeUpdated {
+            node: now.remove(1),
+        });
+        assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
+    }
     // It was listed as waiting, and the daemon came to the lost answer after that.
     let (mut m, _) = lost(true);
     read_again(&mut m, json!([ask]));
@@ -1485,6 +1529,69 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         tool_use_id: Some("t1".into()),
     });
     assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
+}
+
+/// A new database counts from 1 again: the request there has the id of the one that was answered, and
+/// neither its card nor its chat gets a word that was for that one.
+#[test]
+fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
+    let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
+    let input = json!({"questions": [question("one?"), question("two?")]});
+    let mut ask = permission("r1", "AskUserQuestion", input);
+    (ask.tool_use_id, ask.requested_at) = (Some("t1".into()), Some(1));
+    let mut new = ask.clone();
+    (new.tool_use_id, new.requested_at) = (Some("t2".into()), Some(9));
+    for (away, written) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(ask.clone()));
+        m.answer_in_words("r1", 0, "mine");
+        let calls = m.answer_in_words("r1", 1, "too");
+        match written {
+            true => m.on_lost(9, &calls[0]),
+            false => m.on_never_written(9, &calls[0]),
+        }
+        m.on_closed("socket closed");
+        if away {
+            m.on_late();
+        }
+        read_again(&mut m, json!([new]));
+        assert_eq!(m.permissions, [new.clone()], "{away} {written}");
+        assert_eq!((m.front_request(), m.question_index()), (Some("r1"), 0));
+        assert_eq!(m.take_lost_reason("r1"), None);
+        let mut nodes = m.nodes.clone();
+        nodes.iter_mut().for_each(|n| n.created_at = 7);
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        assert_eq!((&m.returned[..], m.lost_answers.len()), (&[][..], 0));
+        let [aside] = &m.set_aside[..] else {
+            panic!("{:?}", m.set_aside)
+        };
+        assert_eq!(aside.node.map(|n| (n.id, n.at)), Some((2, 0)));
+        let answers = match &m.answer_in_words("r1", 0, "other")[..] {
+            [] => m.answer_in_words("r1", 1, "words"),
+            early => panic!("{early:?}"),
+        };
+        let [
+            Call::PermissionRespond {
+                updated_input: Some(input),
+                ..
+            },
+        ] = &answers[..]
+        else {
+            panic!("{answers:?}")
+        };
+        assert_eq!(input["answers"], json!({"one?": "other", "two?": "words"}));
+    }
+    // Nothing waits there, and the message with the same id is another one.
+    let mut m = model();
+    m.apply(Event::ControlRequest(ask.clone()));
+    let calls = m.deny_with_reply("r1", "because");
+    m.on_lost(9, &calls[0]);
+    m.on_disconnected("gone");
+    read_again(&mut m, json!([]));
+    let mut nodes = m.nodes.clone();
+    nodes.iter_mut().for_each(|n| n.created_at = 7);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert_eq!((m.returned.len(), m.set_aside.len()), (0, 1));
 }
 
 /// The request of an agent whose window is not open is gone: its own chat tells whether the answer

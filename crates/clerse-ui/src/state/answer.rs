@@ -2,6 +2,7 @@
 //! chat's next message is the answer.
 
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Left {
@@ -18,6 +19,35 @@ pub fn leaves_question(t: &ToolCall) -> bool {
         && t.permission.is_none()
         && t.result.as_deref().unwrap_or_default().is_empty()
         && t.input.get("answers").is_none()
+}
+
+/// Whether the daemon has `ours` as the answer to call `t`. `None`: it does not say yet. The answers
+/// stand in the input, or in the result as `"<question>"="<answer>"` (recorded: `ask.ndjson`).
+pub(super) fn answered_so(t: &ToolCall, ours: &Map<String, Value>) -> Option<bool> {
+    let words = |said: &Value| -> Vec<String> {
+        let all = said.as_array().map_or(std::slice::from_ref(said), |a| a);
+        (all.iter().filter_map(Value::as_str).map(str::to_owned)).collect()
+    };
+    if let Some(theirs) = t.input.get("answers").and_then(Value::as_object) {
+        let given = |of: &Map<String, Value>| -> BTreeMap<String, Vec<String>> {
+            let all = of.iter().map(|(q, said)| (q.clone(), words(said)));
+            all.filter(|(_, said)| !said.is_empty()).collect()
+        };
+        return Some(given(theirs) == given(ours));
+    }
+    let result = t.result.as_deref()?;
+    Some(ours.iter().all(|(question, said)| {
+        let said = words(said);
+        let start = format!("\"{question}\"=\"");
+        if said.is_empty() {
+            return !result.contains(&start);
+        }
+        [", ", ","].iter().any(|comma| {
+            let whole = format!("{start}{}\"", said.join(comma));
+            let after = result.split_once(&whole).map(|(_, after)| after);
+            after.is_some_and(|a| a.is_empty() || a.starts_with(", \"") || a.starts_with(". "))
+        })
+    }))
 }
 
 fn left_questions(n: &Node) -> Vec<Question> {

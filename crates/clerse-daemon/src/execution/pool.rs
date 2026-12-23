@@ -190,12 +190,13 @@ impl Pool {
         (&mut coming.1).await.ok()
     }
 
-    /// The user's Stop in the window `head`, where no turn runs. Err: the window of some agents
-    /// cannot be read, and they run on; those known to be in `head` are stopped all the same.
-    pub(crate) fn stop_agents(app: &Arc<App>, head: NodeId) -> Result<(), RpcError> {
+    /// The user's Stop in the window of `node`, for the sessions there that no turn has. Err: it cannot
+    /// be read whether some agents work there, and they run on; those known to are stopped all the same.
+    pub(crate) fn stop_agents(app: &App, node: NodeId) -> Result<(), RpcError> {
         let unread = Cell::new(None);
-        let here = |tip: NodeId| match app.store.window_head(tip) {
-            Ok(of_tip) => of_tip == Some(head),
+        let head = |id| app.store.window_head(id);
+        let here = |tip| match head(node).and_then(|of_node| Ok(of_node == head(tip)?)) {
+            Ok(here) => here,
             Err(e) => {
                 let why =
                     format!("agents may still run in this chat, its messages cannot be read: {e}");
@@ -433,7 +434,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
 }
 
 /// `store_at`: when the turn that its CLI has started is stored again. `stopped`: by the user, before that.
-fn park_until(
+pub(super) fn park_until(
     app: &Arc<App>,
     whose: Parked,
     live: Live,
@@ -502,8 +503,8 @@ fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Liv
         return;
     }
     if let Err(live) = back.send(live) {
-        // The turn that asked was stopped meanwhile.
-        park(app, whose, live);
+        // The turn that asked was stopped meanwhile, and a Stop ends the agents of the window.
+        park_until(app, whose, live, None, true);
     }
 }
 

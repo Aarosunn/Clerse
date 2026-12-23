@@ -598,6 +598,27 @@ async fn a_process_told_to_stop_takes_no_turn_until_that_is_over() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn agents_end_when_the_message_that_was_to_get_their_process_is_stopped() {
+    let (_dir, app) = app(&[]);
+    let auto = setup(PermissionMode::Auto);
+    let (head, tip) = chat(&app);
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: head,
+        setup: auto.clone(),
+    };
+    park(&app, whose, live(&app, session));
+    let take = Pool::take_wait(&app, tip, Some(head), &auto);
+    let taken = tokio::time::timeout(Duration::ZERO, take).await;
+    assert!(taken.is_err(), "it was asked for, and has not come");
+    until(|| !script.open()).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stop_while_a_reply_settles_reaches_its_agents_before_the_next_message() {
     let (_dir, app) = app(&[]);
     let auto = setup(PermissionMode::Auto);

@@ -435,6 +435,11 @@ impl App {
         turns.iter().find(|t| t.window_head == Some(head))?.reply
     }
 
+    /// Of every running turn.
+    pub(crate) fn replies(&self) -> Vec<NodeId> {
+        self.turns().iter().filter_map(|t| t.reply).collect()
+    }
+
     pub(crate) fn work(&self) -> Work {
         self.work_beside(&self.turns())
     }
@@ -515,8 +520,7 @@ impl App {
 
     /// Each running turn moves with its reply. Call with [`App::clear_changes`] held, after the change.
     pub(crate) fn windows_changed(&self) {
-        let replies: Vec<_> = self.turns().iter().filter_map(|t| t.reply).collect();
-        for reply in replies {
+        for reply in self.replies() {
             let head = self.window_of(reply);
             let mut turns = self.turns();
             if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {

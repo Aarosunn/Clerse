@@ -3,11 +3,13 @@
 //! daemon had them.
 
 use clerse_protocol::{
-    AgentId, Call, Decision, Node, NodeId, NodeStatus, PermissionOutcome, ProjectId,
+    AgentId, Call, Decision, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    ProjectId,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use super::unsent::What;
+use super::unsent::{Made, Unsent, What};
 use super::{HalfGiven, Model, Ticks};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,8 +18,16 @@ pub struct LostAnswer {
     node_id: NodeId,
     agent_id: Option<AgentId>,
     tool_use_id: Option<String>,
+    #[serde(default)]
+    requested_at: Option<i64>,
+    /// Its project and its message.
+    #[serde(default)]
+    made: Option<(Made, Made)>,
     decision: Decision,
     reason: Option<String>,
+    /// To questions, by their text.
+    #[serde(default)]
+    answers: Option<Map<String, Value>>,
     /// All the user wrote in it, also in answers to questions.
     words: String,
     /// It went out whole, so the daemon can have it.
@@ -40,11 +50,12 @@ impl Model {
             request_id: id,
             decision,
             message,
-            ..
+            updated_input,
         } = call
         else {
             return;
         };
+        let answers = updated_input.as_ref().and_then(|i| i.get("answers"));
         let words = self.sent_words.get(id).map(|(_, words)| words);
         let request = self.permissions.iter().find(|p| p.request_id == *id);
         if let (Some(words), Some(request)) = (words.filter(|w| !w.is_empty()), request) {
@@ -53,8 +64,11 @@ impl Model {
                 node_id: request.node_id,
                 agent_id: request.agent_id,
                 tool_use_id: request.tool_use_id.clone(),
+                requested_at: request.requested_at,
+                made: self.made(request.node_id),
                 decision: *decision,
                 reason: message.clone(),
+                answers: answers.and_then(Value::as_object).cloned(),
                 words: words.clone(),
                 written: false,
                 agent_asked: false,
@@ -81,6 +95,10 @@ impl Model {
             return;
         }
         for (id, mut lost) in std::mem::take(&mut self.lost_answers) {
+            if self.of_another_database(&lost) {
+                self.set_aside(id, lost);
+                continue;
+            }
             let project_id = lost.project_id;
             let open = self.waits(&id) || !self.listed.contains(&Call::NodeList { project_id });
             let others = self.menu_nodes.values().flatten();
@@ -115,16 +133,64 @@ impl Model {
     }
 
     pub(crate) fn answers_unsaved(&self) -> impl Iterator<Item = (NodeId, What)> {
-        self.lost_answers.iter().map(|(id, lost)| {
-            let (cursor, answers, ticked) = self.half_given(id);
-            let what = What::Answer {
-                request: id.clone(),
-                lost: lost.clone(),
-                field: self.lost_reasons.get(id).map(|w| w.1.clone()),
-                so_far: (cursor, answers.clone(), ticked.clone()),
-            };
-            (lost.node_id, what)
+        (self.lost_answers.iter()).map(|(id, lost)| (lost.node_id, self.unsaved(id, lost)))
+    }
+
+    fn unsaved(&self, id: &str, lost: &LostAnswer) -> What {
+        let (cursor, answers, ticked) = self.half_given(id);
+        What::Answer {
+            request: id.into(),
+            lost: lost.clone(),
+            field: self.lost_reasons.get(id).map(|w| w.1.clone()),
+            so_far: (cursor, answers.clone(), ticked.clone()),
+        }
+    }
+
+    fn of_another_database(&self, lost: &LostAnswer) -> bool {
+        lost.made.is_some_and(|(project, node)| {
+            let other = |now: Made, was: Made| now.id == was.id && now.at != was.at;
+            (self.projects.iter()).any(|p| other(p.into(), project))
+                || self
+                    .any_node(node.id)
+                    .is_some_and(|n| other(n.into(), node))
         })
+    }
+
+    /// Until the database it is of is there again, in this app or a later one.
+    fn set_aside(&mut self, id: String, lost: LostAnswer) {
+        let what = self.unsaved(&id, &lost);
+        self.lost_reasons.remove(&id);
+        self.answers_kept.remove(&id);
+        match lost.made {
+            Some((project, node)) => self.set_aside.push(Unsent {
+                project: Some(project),
+                node: Some(node),
+                what,
+            }),
+            None => (self.returned).push((lost.node_id, lost.words.into())),
+        }
+    }
+
+    /// `req` waits. A new database counts from 1 again, so what is here under its id can be another
+    /// request's: that one is gone.
+    pub(super) fn drop_namesake(&mut self, req: &PermissionRequest) {
+        let id = &req.request_id;
+        if let Some((id, lost)) = self.lost_answers.remove_entry(id) {
+            if lost.is_to(req) {
+                self.lost_answers.insert(id, lost);
+            } else {
+                let at_hand = self.answers_of.as_ref() == Some(&id);
+                self.set_aside(id, lost);
+                if at_hand {
+                    self.reset_question();
+                }
+            }
+        }
+        let shown = self.permissions.iter().find(|p| p.request_id == *id);
+        if shown.is_some_and(|p| !same_request(p, req)) {
+            self.drop_permission(id);
+            self.card_replaced = true;
+        }
     }
 
     /// The app that gave the answer to request `id` ended before anybody knew whether it arrived.
@@ -135,7 +201,11 @@ impl Model {
         field: Option<String>,
         so_far: HalfGiven,
     ) {
-        if self.sent_words.contains_key(&id) || self.lost_answers.contains_key(&id) {
+        let mut waiting = self.permissions.iter().filter(|p| p.request_id == id);
+        if self.sent_words.contains_key(&id)
+            || self.lost_answers.contains_key(&id)
+            || waiting.any(|p| !lost.is_to(p))
+        {
             (self.returned).push((lost.node_id, lost.words.into()));
             return;
         }
@@ -168,26 +238,43 @@ impl Model {
     }
 }
 
+fn same_request(a: &PermissionRequest, b: &PermissionRequest) -> bool {
+    let of = |r: &PermissionRequest| (r.project_id, r.node_id, r.agent_id, r.requested_at);
+    of(a) == of(b) && a.tool_use_id == b.tool_use_id
+}
+
 impl LostAnswer {
+    fn is_to(&self, r: &PermissionRequest) -> bool {
+        (self.project_id, self.node_id, self.agent_id) == (r.project_id, r.node_id, r.agent_id)
+            && (self.requested_at, &self.tool_use_id) == (r.requested_at, &r.tool_use_id)
+    }
+
     /// `None`: `nodes` do not have the call it is about.
     fn fate<'a>(&self, mut nodes: impl Iterator<Item = &'a Node>) -> Option<Fate> {
         if !self.written {
             return Some(Fate::NotThere);
         }
-        let (status, permission) = nodes.find_map(|n| {
+        let (status, tool, permission) = nodes.find_map(|n| {
             let its = match self.agent_id {
                 Some(_) => n.content.agent_id == self.agent_id,
                 None => n.id == self.node_id,
             };
             let mut tools = n.content.tools.iter().filter(|_| its);
             let tool = tools.find(|t| Some(&t.id) == self.tool_use_id.as_ref())?;
-            Some((n.status, tool.permission.as_ref()?))
+            Some((n.status, tool, tool.permission.as_ref()?))
         })?;
         let there = match permission.outcome {
             PermissionOutcome::Pending if status == NodeStatus::Streaming => {
                 return Some(Fate::Open);
             }
-            PermissionOutcome::Allowed => self.decision != Decision::Deny,
+            // Another window's answer can have won.
+            PermissionOutcome::Allowed => {
+                let ours = self.answers.as_ref();
+                match ours.map(|ours| super::answer::answered_so(tool, ours)) {
+                    Some(None) if status == NodeStatus::Streaming => return Some(Fate::Open),
+                    same => same.flatten() == Some(true),
+                }
+            }
             PermissionOutcome::Denied => {
                 self.decision == Decision::Deny && permission.message == self.reason
             }
