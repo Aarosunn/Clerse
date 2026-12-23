@@ -382,6 +382,12 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         let nodes = line.iter().flat_map(chain);
         let nodes: Vec<&Node> = nodes.map(|&i| &model.nodes[i]).collect();
         news.extend(shells::old_rights(model, head, &nodes, &visible_nodes));
+        news.extend(shells::agents_old_rights(
+            model,
+            head,
+            &nodes,
+            &visible_nodes,
+        ));
     }
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
@@ -805,7 +811,7 @@ fn composer(
 /// How many agents end when the turn that `nodes` end with is stopped: those that work in its process.
 /// One in an older process, by the reply that started it, goes on. Once that turn is over: all that work
 /// for this window, if their CLI can be told so.
-fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
+pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
         return 0;
     };

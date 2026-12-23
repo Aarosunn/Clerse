@@ -277,7 +277,8 @@ impl ThreadWindow {
             | Item::Woken(_)
             | Item::NowOn(_)
             | Item::ShellEnded { .. }
-            | Item::ShellRights { .. } => {
+            | Item::ShellRights { .. }
+            | Item::AgentRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));

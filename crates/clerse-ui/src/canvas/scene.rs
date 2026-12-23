@@ -736,6 +736,11 @@ pub enum Item {
         shell: clerse_protocol::ShellId,
         text: String,
     },
+    /// The same of an agent. `stop`: a Stop in the chat of this reply ends that many agents, all of its.
+    AgentRights {
+        text: String,
+        stop: Option<(clerse_protocol::NodeId, usize)>,
+    },
     /// Line `n` of a background command's output, counted from its start.
     Output { n: u64, line: std::sync::Arc<str> },
 }
