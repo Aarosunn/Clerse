@@ -40,9 +40,12 @@ impl Model {
         let from = self.waits_at(call)?;
         let n = self.any_node(from)?;
         let (project_id, account) = (n.project_id, n.account_id);
-        // As the daemon does: the account picked for the message, else the chat's.
+        // As the daemon does: the account picked for the message, new or asked again, else
+        // the one of the node it names.
         let account = match call {
-            Call::TurnSend { options, .. } => options.account_id.unwrap_or(account),
+            Call::TurnSend { options, .. } | Call::TurnResend { options, .. } => {
+                options.account_id.unwrap_or(account)
+            }
             _ => account,
         };
         let on = self.accounts.iter().find(|a| a.id == account);
