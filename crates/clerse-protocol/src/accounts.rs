@@ -1,4 +1,4 @@
-//! Accounts: one login of one CLI, what that CLI can do, its models and its usage limits (ADR 0025).
+//! Accounts (ADR 0025): one login of one CLI.
 
 use crate::{AccountId, PermissionMode};
 use serde::{Deserialize, Serialize};
@@ -6,13 +6,11 @@ use serde::{Deserialize, Serialize};
 /// The user's own `claude`: always there, and what anything without an account means.
 pub const FIRST_ACCOUNT: AccountId = 1;
 
-/// The account of a record or request that names none ([`FIRST_ACCOUNT`]).
 pub fn first_account() -> AccountId {
     FIRST_ACCOUNT
 }
 
-/// The CLI an account runs. A driver a newer side knows reads as `Unknown`: shown by the
-/// account's name, never sent to.
+/// A value of a newer side reads as `Unknown`: shown by the account's name, never sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Driver {
@@ -26,7 +24,7 @@ pub enum Driver {
 }
 
 impl Driver {
-    /// For fields that are left out when it is Claude, as before there were others.
+    /// For fields that are left out when it is Claude.
     pub(crate) fn is_claude(&self) -> bool {
         *self == Driver::Claude
     }
@@ -45,13 +43,12 @@ pub struct Account {
     /// The CLI's own settings folder for this login; absent = the CLI's default folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
-    /// What the CLI calls its version, when it matters: not for Claude, once it has been started, with
-    /// ", not tested with this Clerse" behind it if so. Only for showing.
+    /// To show. ", not tested with this Clerse" stands behind it when that is so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_version: Option<String>,
     pub capabilities: Capabilities,
     /// With this login the CLI has no Auto of its own: told to work in it, it stayed in the mode that
-    /// asks before each edit and command. False until it was asked.
+    /// asks before each edit and command.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_asks: bool,
     /// In the order a picker shows them. Empty = not known: the CLI picks its default.
@@ -64,79 +61,63 @@ pub struct Account {
 }
 
 impl Account {
-    /// The offered ones, then the older ones.
     pub fn every_model(&self) -> impl Iterator<Item = &Model> {
         self.models.iter().chain(&self.older_models)
     }
 }
 
-/// What a CLI can do, so a client hides what it cannot. A field a side does not know reads as
-/// "cannot".
+/// A field a side does not know reads as "cannot".
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Capabilities {
-    /// Permission modes a window of it may be in.
     #[serde(deserialize_with = "crate::records::known_modes")]
     pub modes: Vec<PermissionMode>,
-    /// Sends its thinking (`thinking_delta`).
     pub thinking: bool,
-    /// Keeps a task list (`plan_updated`).
     pub plan: bool,
-    /// Asks the user questions.
     pub questions: bool,
-    /// Takes images.
     pub images: bool,
-    /// Reports what a turn cost.
     pub cost: bool,
     /// Says what fills the context window, not only how full it is.
     pub context_categories: bool,
-    /// Sends a command's output while it runs (`tool_output`).
     pub live_output: bool,
-    /// Starts agents of its own (`agent_updated`).
     pub agents: bool,
-    /// Leaves commands running in the background, and we keep track of them (`shell_updated`).
     pub shells: bool,
-    /// Answers side questions (`aside.ask`) and describes chats (`chat.describe`).
+    /// `aside.ask` and `chat.describe`.
     pub asides: bool,
 }
 
-/// One model of an account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
     /// What `turn.send`'s `model` takes.
     pub id: String,
-    /// What a picker shows.
     pub name: String,
     /// What `effort` may be with this model, lowest first; empty = it has no levels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
 }
 
-/// One limit of an account, as its CLI last reported it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageWindow {
     /// Stable name within the account, e.g. `five_hour`.
     pub id: String,
-    /// What a client shows, e.g. `5 hours`.
+    /// To show, e.g. `5 hours`.
     pub label: String,
     /// The models it counts, when it is not all of them (e.g. `Gemini Models`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// Fraction used, 0 to 1 (can pass 1).
     pub used: f64,
-    /// Unix milliseconds, UTC; absent when the CLI does not say.
+    /// Absent when the CLI does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
 }
 
-/// The limits of one account. An account that never reported any has no `AccountUsage`: "no data",
-/// never 0 %.
+/// An account that never reported any has none: "no data", never 0 %.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountUsage {
     pub account_id: AccountId,
     /// In the order the CLI first named them.
     pub windows: Vec<UsageWindow>,
-    /// When the newest report came in. Unix milliseconds, UTC.
     pub received_at: i64,
     /// Its CLI was asked again since, and did not say: the windows are the last known ones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -144,7 +125,6 @@ pub struct AccountUsage {
 }
 
 impl AccountUsage {
-    /// The window with stable name `id`.
     pub fn window(&self, id: &str) -> Option<&UsageWindow> {
         self.windows.iter().find(|w| w.id == id)
     }
@@ -208,7 +188,6 @@ mod tests {
         assert_eq!(names, ["Haiku 5.5", "Haiku 4.5"]);
         assert_eq!(wire(&older)["older_models"][0]["id"], "claude-haiku-4-5");
 
-        // A driver, a mode and a capability this build does not know.
         let newer: Account = serde_json::from_value(json!({
             "id": 3, "driver": "some_cli", "name": "X",
             "capabilities": {"modes": ["auto", "careful"], "telepathy": true, "cost": true}

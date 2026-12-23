@@ -61,7 +61,6 @@ fn project_files_request_and_response_round_trip() {
     );
     assert_eq!(serde_json::from_value::<ProjectFiles>(v).unwrap(), out);
 
-    // `truncated` defaults to false if omitted by an older or hand-written payload.
     let bare: ProjectFiles = serde_json::from_value(json!({"files": ["a.rs"]})).unwrap();
     assert_eq!(
         bare,
@@ -127,7 +126,6 @@ fn chat_mode_rpc_and_event_round_trip() {
     assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
     assert_eq!(serde_json::from_value::<ChatMode>(v).unwrap(), resp);
 
-    // Read from a newer daemon, an unknown mode is `auto`, never `bypass`; sent, it is refused.
     for unknown in ["ask", "bypassPermissions"] {
         let said = json!({"node_id": 42, "mode": unknown});
         let read: ChatMode = serde_json::from_value(said).unwrap();

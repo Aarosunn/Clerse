@@ -1,8 +1,6 @@
-//! Records of what a turn used and cost, and of what fills the context.
-
 use super::*;
 
-/// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
+/// From the CLI's `result.usage`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TurnUsage {
     #[serde(default)]
@@ -16,8 +14,7 @@ pub struct TurnUsage {
 }
 
 impl TurnUsage {
-    /// Extract token counts from a CLI `result.usage` JSON object. Returns `None` when the value
-    /// is not an object or reports zero tokens across all fields (e.g. failed turns).
+    /// `None`: not an object, or all zero (a failed turn).
     pub fn from_cli_usage(v: &Value) -> Option<Self> {
         let obj = v.as_object()?;
         let get = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -38,25 +35,21 @@ impl TurnUsage {
     }
 }
 
-/// One local calendar day in a [`CostReport`] (`usage.cost`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CostDay {
-    /// Local calendar date, `YYYY-MM-DD`.
+    /// `YYYY-MM-DD`, local.
     pub day: String,
-    /// Sum of per-turn `cost_usd` for assistant turns created on this local day.
     pub usd: f64,
 }
 
-/// Token totals across turns with recorded [`TurnUsage`] in a [`CostReport`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct CostTokens {
-    /// Non-cache-read input tokens (`input_tokens + cache_creation_input_tokens`).
+    /// Those written to the cache included.
     pub input_uncached: u64,
-    /// Prompt-cache read tokens (`cache_read_input_tokens`).
     pub input_cached: u64,
     pub output: u64,
-    /// Conservative estimate of USD saved by prompt caching (from per-turn cost and Claude's 10%
-    /// cache-read / 5x output pricing ratios); absent when zero or not computable.
+    /// What the cache saved, estimated from Claude's price ratios (a cache read 10 %, output 5 times the
+    /// input); absent when it cannot be computed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_saved_usd: Option<f64>,
 }
@@ -69,7 +62,7 @@ impl CostTokens {
     }
 }
 
-/// Per-canvas spend in a [`CostReport`] (archived canvases included).
+/// Archived ones too.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CostCanvas {
     pub project_id: ProjectId,
@@ -77,12 +70,11 @@ pub struct CostCanvas {
     pub chats: u32,
     pub branches: u32,
     pub usd: f64,
-    /// Sum of recorded tokens in this canvas; `None` when no turn in it recorded usage.
+    /// `None`: no turn in it recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
 }
 
-/// Per-chat ("Section") spend in a [`CostReport`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CostChat {
     pub root_node: NodeId,
@@ -91,22 +83,20 @@ pub struct CostChat {
     pub project_name: String,
     pub branches: u32,
     pub usd: f64,
-    /// Sum of recorded tokens in this chat; `None` when no turn in it recorded usage.
+    /// `None`: no turn in it recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
 }
 
-/// Per-model spend in a [`CostReport`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CostModel {
     pub model: String,
     pub usd: f64,
-    /// Sum of recorded tokens for this model; `None` when no turn for it recorded usage.
+    /// `None`: no turn for it recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
 }
 
-/// Aggregated API-equivalent spend returned by `usage.cost` over the requested local-day window.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct CostReport {
     /// What the turns with a known cost add up to.
@@ -115,10 +105,10 @@ pub struct CostReport {
     /// gives none, or the turn ended before it said. `total_usd` is short by them.
     #[serde(default)]
     pub turns_without_cost: u32,
-    /// One entry per local day in the window, oldest first (`days.len() == requested days`).
+    /// One per local day of the window, oldest first.
     #[serde(default)]
     pub days: Vec<CostDay>,
-    /// Token totals across turns with recorded usage; `None` when no turn in the window has usage.
+    /// Of the turns that recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<CostTokens>,
     /// Canvases with spend or recorded tokens, sorted by `usd`, then `tokens`, descending. `usd` is
@@ -133,14 +123,11 @@ pub struct CostReport {
     pub by_model: Vec<CostModel>,
 }
 
-/// What fills a thread's context window at the end of a turn, as the CLI reported it
-/// (`get_context_usage`, asked of the turn's own process; see ADR 0006). The daemon normalises the
-/// CLI's answer into this so a client never depends on CLI field names.
+/// What fills the context window at the end of a turn, as the CLI reported it (ADR 0006). A client never
+/// depends on the CLI's field names.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ContextUsage {
-    /// The assistant node whose turn end this describes.
     pub node_id: NodeId,
-    /// Unix ms (daemon clock).
     pub captured_at: i64,
     pub model: String,
     pub total_tokens: u64,
