@@ -1026,6 +1026,10 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
 
 /// Rough text lines of an item: the height guess of a message not laid out yet.
 fn text_rows(it: &Item, chars_per_line: usize) -> usize {
+    let rows = |t: &str| -> usize {
+        let lines = t.lines();
+        lines.map(|l| l.chars().count() / chars_per_line + 1).sum()
+    };
     match it {
         Item::User { blocks, files, .. } => {
             text_len(blocks) / chars_per_line + 1 + usize::from(!files.is_empty())
@@ -1038,22 +1042,17 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Quiet(_)
-        | Item::Failed(_)
         | Item::Woken(_)
         | Item::NowOn(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
+        Item::Failed(why) => rows(why),
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Folder(f, _) => {
-            let rows = |t: &gpui::SharedString| {
-                t.lines()
-                    .map(|l| l.chars().count() / chars_per_line + 1)
-                    .sum()
-            };
             f.parts
                 .iter()
-                .map(|p| 1 + p.text.as_ref().map_or(0, rows))
+                .map(|p| 1 + p.texts.iter().map(|t| rows(t)).sum::<usize>())
                 .sum::<usize>()
                 + 6
         }

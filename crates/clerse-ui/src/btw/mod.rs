@@ -245,6 +245,7 @@ impl Workbench {
         let Some(win) = self.scene.selected.filter(|w| self.is_thread(*w)) else {
             if let Some(l) = self.live_mut() {
                 l.model.status = "select a chat to ask about".into();
+                l.dirty = true;
             }
             return cx.notify();
         };
@@ -261,6 +262,7 @@ impl Workbench {
         }
         if let Some(l) = self.live_mut() {
             l.model.status = "btw: answered now, not added to the chat".into();
+            l.dirty = true;
         }
     }
 
@@ -274,6 +276,7 @@ impl Workbench {
         let refuses = why.is_some();
         if let Some(why) = why {
             l.model.notice(why);
+            l.dirty = true;
             cx.notify();
         }
         refuses
