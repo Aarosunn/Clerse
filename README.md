@@ -5,7 +5,7 @@
 
 Clerse is a local desktop app for coding agents: Claude Code, Codex and, basics only, Antigravity (Gemini). It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude`, `codex` and `agy` CLIs** under your own login.
 
-*Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.1.0*
+*Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.2.0*
 
 ## What it does
 
