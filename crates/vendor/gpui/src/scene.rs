@@ -869,6 +869,26 @@ impl Path<Pixels> {
         }
     }
 
+    /// Clerse: filled by these triangles. `None` if one of them is.
+    pub(crate) fn of_triangles(triangles: impl Iterator<Item = Option<[Point<Pixels>; 3]>>) -> Option<Self> {
+        let mut vertices = Vec::with_capacity(3 * triangles.size_hint().0);
+        for triangle in triangles {
+            vertices.extend(triangle?.map(|corner| PathVertex {
+                xy_position: corner.map(f32::from),
+                st_position: point(0., 1.),
+            }));
+        }
+        let first = vertices.first()?.xy_position;
+        let (from, to) = (vertices.iter()).fold((first, first), |(from, to), v| {
+            (from.min(&v.xy_position), to.max(&v.xy_position))
+        });
+        Some(Path {
+            bounds: Bounds::from_corners(from.map(px), to.map(px)),
+            vertices: Arc::new(vertices),
+            ..Path::new(first.map(px))
+        })
+    }
+
     /// Clerse: the corners of its triangles, where they stand.
     pub fn corners(&self) -> impl Iterator<Item = Point<Pixels>> {
         let (scale, shift) = (self.scale, self.shift);

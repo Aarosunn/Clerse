@@ -3,7 +3,7 @@
 
 use gpui::{
     App, Bounds, Hsla, IntoElement, Live, Path, PathBuilder, Pixels, Point, Rems, RenderOnce,
-    Styled, Window, canvas, live, point, px,
+    Styled, Triangles, Window, canvas, live, point, px,
 };
 
 use std::cell::RefCell;
@@ -682,7 +682,7 @@ impl RenderOnce for Mark {
         let size = self.size;
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| self.paint(bounds, window),
+            move |bounds, _, window, _| self.paint(bounds, &mut None, window),
         )
         .size(size)
         .flex_none()
@@ -734,6 +734,26 @@ fn bulges(outline: &[Pt]) -> bool {
     least > -1e-6 || most < 1e-6
 }
 
+/// The body, `k` px per unit about `c`. `cut` has the triangles of the last frame's, which mostly fill this
+/// one's too.
+fn body(
+    outline: &[Pt],
+    k: f32,
+    c: Point<Pixels>,
+    cut: &mut Option<Triangles>,
+) -> Option<Path<Pixels>> {
+    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
+    let points: Vec<_> = outline.iter().map(at).collect();
+    if let Some(path) = cut.as_ref().and_then(|cut| cut.fill(&points)) {
+        return Some(path);
+    }
+    *cut = Triangles::of(&points);
+    match cut {
+        Some(cut) => cut.fill(&points),
+        None => filled(&[outline], k, c),
+    }
+}
+
 /// A pane, `k` px per unit about `c`. The triangles of one that bulges all start at one corner: no need
 /// to look for them.
 fn pane(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
@@ -769,9 +789,10 @@ impl Mark {
     pub fn moving(self, pose: impl Fn(f64) -> (Option<MarkPose>, bool) + 'static) -> Live {
         let size = self.size;
         let start = Instant::now();
+        let cut = RefCell::new(None);
         live(move |bounds, window, _| {
             let (pose, moves) = pose(start.elapsed().as_secs_f64());
-            self.clone().pose(pose).paint(bounds, window);
+            (self.clone().pose(pose)).paint(bounds, &mut cut.borrow_mut(), window);
             if moves {
                 window.request_animation_frame();
             }
@@ -780,7 +801,8 @@ impl Mark {
         .flex_none()
     }
 
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+    /// `cut`: of the body in the last frame, if this one follows on it.
+    fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
@@ -805,13 +827,13 @@ impl Mark {
         };
         match &self.pose {
             Some(p) => {
-                let mut body = self.body;
-                body.a *= p.body_alpha;
+                let mut colour = self.body;
+                colour.a *= p.body_alpha;
                 // Gone for most of a turn: only the eye works.
-                if body.a > 0.
-                    && let Some(path) = filled(&[&p.body], k, c)
+                if colour.a > 0.
+                    && let Some(path) = body(&p.body, k, c, cut)
                 {
-                    window.paint_path(path, body);
+                    window.paint_path(path, colour);
                 }
                 for outline in std::iter::once(&p.pane).chain(&p.panes) {
                     halo(outline, p.glow, window);
@@ -870,6 +892,39 @@ mod tests {
             }
         }
         assert_eq!(RESTING.with_borrow(Kept::len), 3);
+    }
+
+    #[test]
+    fn the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last() {
+        let c = point(px(823.), px(386.));
+        let area = |path: Path<Pixels>| -> f32 {
+            let corners: Vec<_> = path.corners().collect();
+            let twice = |[a, b, c]: [Point<Pixels>; 3]| {
+                let ([ab, ac], f) = ([b - a, c - a], |v: Pixels| f32::from(v));
+                f(ab.x) * f(ac.y) - f(ab.y) * f(ac.x)
+            };
+            let areas = (corners.chunks_exact(3)).map(|t| twice([t[0], t[1], t[2]]).abs());
+            areas.sum::<f32>() / 2.
+        };
+        let back = |t| back_pose(t, &WorkEnd::rest());
+        let poses: [(&dyn Fn(f32) -> MarkPose, f32); 4] = [
+            (&idle_pose, 10.),
+            (&launch_pose, LAUNCH_SECS),
+            (&work_pose, 2.),
+            (&back, BACK_SECS),
+        ];
+        let cuts = poses.map(|(pose, secs)| {
+            let (mut cut, mut cuts) = (None, 0);
+            for t in (0..(secs * 60.) as usize).map(|i| i as f32 / 60.) {
+                let (outline, last) = (pose(t).body, cut.clone());
+                let filled = area(filled(&[&outline], 23., c).unwrap());
+                let kept = area(body(&outline, 23., c, &mut cut).unwrap());
+                assert!((kept - filled).abs() < 0.1, "at {t}: {kept}, not {filled}");
+                cuts += usize::from(cut != last);
+            }
+            cuts
+        });
+        assert!(cuts[0] < 10, "cut {} times in 600 frames", cuts[0]);
     }
 
     #[test]

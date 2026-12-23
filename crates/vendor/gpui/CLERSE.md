@@ -158,6 +158,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`), and all of them share its triangles (`Arc`, with a scale and a shift applied when they go to the GPU).
   `Path::corners`: where they stand, for the theme's tests.
+- `src/path_builder.rs` (`Triangles`), `src/scene.rs` (`Path::of_triangles`): the triangles of an outline by the numbers of its
+  points, which fill it again after the points have moved, until one turns over. The theme's moving mark was cut by lyon in
+  every frame, a third of the CPU of an app at rest; now about once a second.
 - `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
