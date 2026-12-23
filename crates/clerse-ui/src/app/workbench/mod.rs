@@ -728,8 +728,10 @@ impl Render for Workbench {
                     && !e.keystroke.modifiers.platform
                     && t.on_canvas()
                     && !t.typing_or_modal(w, cx)
-                    && !(t.live_ref())
-                        .is_some_and(|l| l.model.mode == Mode::Modal && l.model.takes_several())
+                    && !(t.live_ref()).is_some_and(|l| {
+                        // Space ticks a row of the card that has the keys.
+                        l.model.mode == Mode::Modal && l.model.takes_several()
+                    })
                 {
                     t.space_held = true;
                     cx.stop_propagation();
