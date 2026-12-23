@@ -3,11 +3,9 @@ use clerse_protocol::{NodeContent, NodeStatus, Role};
 use std::ffi::OsString;
 use std::sync::{Mutex, MutexGuard};
 
-/// Serializes tests in this module that mutate `CLERSE_TRANSCRIPTS_DIR`.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Verifies `CLERSE_TRANSCRIPTS_DIR` is set to a directory inside `std::env::temp_dir()` and
-/// never points into `~/.claude`. Every `/clear` and sweep test refuses to run without this.
+/// Never `~/.claude`: every `/clear` and sweep test refuses to run without this.
 fn require_temp_transcripts_dir() -> Result<PathBuf, String> {
     let raw = std::env::var_os(TRANSCRIPTS_DIR_ENV)
         .filter(|v| !v.is_empty())
@@ -104,26 +102,21 @@ fn test_helper_refuses_missing_or_non_temp_transcripts_dir() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let prev = std::env::var_os(TRANSCRIPTS_DIR_ENV);
 
-    // Unset -> refused.
     unsafe { std::env::remove_var(TRANSCRIPTS_DIR_ENV) };
     assert!(require_temp_transcripts_dir().is_err());
 
-    // Empty -> refused.
     unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, "") };
     assert!(require_temp_transcripts_dir().is_err());
 
-    // Outside temp dir (e.g. repo root) -> refused.
     unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, env!("CARGO_MANIFEST_DIR")) };
     assert!(require_temp_transcripts_dir().is_err());
 
-    // Path containing `.claude` even inside temp dir -> refused.
     let tmp = tempfile::tempdir().unwrap();
     let dot_claude = tmp.path().join(".claude").join("projects");
     std::fs::create_dir_all(&dot_claude).unwrap();
     unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, &dot_claude) };
     assert!(require_temp_transcripts_dir().is_err());
 
-    // Valid temp dir -> accepted and matches `transcripts_dir()`.
     let ok_dir = tmp.path().join("ok");
     std::fs::create_dir_all(&ok_dir).unwrap();
     unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, &ok_dir) };
@@ -140,8 +133,7 @@ fn test_helper_refuses_missing_or_non_temp_transcripts_dir() {
 
 #[test]
 fn cwd_key_matches_recorded_fixture_rule() {
-    // Matches dev/fixtures/claude/session_clear.ndjson & session_fresh.ndjson line 1:
-    // cwd "/tmp/clerse-fixture-proj" -> memory_paths.auto ".../-tmp-clerse-fixture-proj/memory/".
+    // dev/fixtures/claude/session_clear.ndjson, line 1.
     assert_eq!(
         cwd_key("/tmp/clerse-fixture-proj"),
         "-tmp-clerse-fixture-proj"
@@ -210,7 +202,6 @@ fn deletion_refuses_wrong_file_name() {
 fn deletion_refuses_wrong_parent_traversal() {
     let guard = TranscriptsEnvGuard::new();
     let root = guard.root();
-    // Place a real target file outside `root` (sibling dir `escape`) so `../escape` would reach it!
     let outer = tempfile::tempdir().unwrap();
     let sub_root = outer.path().join("transcripts");
     let escape = outer.path().join("escape");
@@ -310,7 +301,6 @@ fn sweep_keeps_transcript_when_retention_not_elapsed() {
         .record_replaced_session(1, UUID_A, cwd, replaced_at)
         .unwrap();
 
-    // 1 millisecond before 7 days elapse -> must be kept.
     let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS - 1);
     assert_eq!(report.skipped_retention, 1);
     assert_eq!(report.deleted, 0);
@@ -326,7 +316,6 @@ fn sweep_protects_current_session_of_any_window() {
     let cwd = "/tmp/clerse-fixture-proj";
     let p = store.add_project(cwd, "proj").unwrap();
 
-    // Active window R currently at session UUID_A.
     let r = store
         .insert_node(
             p.id,
@@ -354,7 +343,6 @@ fn sweep_protects_current_session_of_any_window() {
         .record_replaced_session(1, UUID_A, cwd, replaced_at)
         .unwrap();
 
-    // Even past 7 days, UUID_A is still the current session of R -> must NOT be deleted.
     let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS + 1000);
     assert_eq!(report.protected_current, 1);
     assert_eq!(report.deleted, 0);
@@ -363,8 +351,6 @@ fn sweep_protects_current_session_of_any_window() {
         "current window session must never be deleted"
     );
 
-    // Now clear R, AND create an unsent draft branch from A1 -> UUID_A is STILL protected by
-    // the draft branch; meanwhile another replaced session UUID_B (not current anywhere) IS deleted.
     store
         .clear_window(r.id, 1, cwd, &[(1, UUID_A.into())], &[], replaced_at)
         .unwrap();
@@ -422,7 +408,6 @@ fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
     store
         .record_replaced_session(second, UUID_A, cwd, 1_000)
         .unwrap();
-    // The account has another folder since then: the transcript is still in the first one.
     let moved = guard.temp_path().join("moved");
     std::fs::create_dir_all(moved.join("projects").join(cwd_key(cwd))).unwrap();
     let mut account = store.account(second).unwrap().unwrap();
@@ -450,7 +435,6 @@ fn the_sweep_ignores_codex_sessions() {
         store.add_account(&row).unwrap()
     };
     let cwd = "/tmp/proj";
-    // The same ids as files where a Claude session would be.
     let files = [
         write_transcript(&guard.root(), cwd, UUID_A),
         write_transcript(&own.join("projects"), cwd, UUID_B),
@@ -472,12 +456,10 @@ fn sweep_removes_row_without_error_when_file_already_gone() {
     let store = test_store(guard.temp_path());
     let cwd = "/tmp/clerse-fixture-proj";
     let replaced_at = 1_000;
-    // Case 1: project dir exists, file missing.
     std::fs::create_dir_all(root.join(cwd_key(cwd))).unwrap();
     store
         .record_replaced_session(1, UUID_A, cwd, replaced_at)
         .unwrap();
-    // Case 2: project dir itself missing.
     store
         .record_replaced_session(1, UUID_B, "/tmp/never-created", replaced_at)
         .unwrap();
@@ -497,13 +479,11 @@ fn delete_transcript_distinguishes_missing_parent_dir_from_missing_file() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    // Parent dir missing (e.g. shortened hash-suffix cwd_key mismatch) -> ParentMissing.
     assert_eq!(
         delete_transcript_in(root, "-tmp-shortened-hash-mismatch", UUID_A),
         DeleteOutcome::ParentMissing
     );
 
-    // Parent dir exists, transcript file missing -> AlreadyGone.
     std::fs::create_dir_all(root.join("-tmp-existing-dir")).unwrap();
     assert_eq!(
         delete_transcript_in(root, "-tmp-existing-dir", UUID_A),

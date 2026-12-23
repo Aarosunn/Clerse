@@ -26,14 +26,12 @@ fn clean_description_trims_collapses_and_rejects_empty() {
 
 #[test]
 fn clean_description_cuts_to_max_at_word_boundary() {
-    // Exact boundary stays untouched without ellipsis.
     let exact = "a".repeat(DESCRIBE_MAX);
     assert_eq!(
         clean_description(&exact, DESCRIBE_MAX).as_deref(),
         Some(exact.as_str())
     );
 
-    // Over MAX cuts at a word boundary, strips trailing punctuation, and fits within MAX.
     let long = "Investigating why the daemon socket reconnects twice after waking from suspend \
                 when multiple chats are streaming concurrently and a linked View has pending \
                 changes waiting to be flushed to disk right now.";
@@ -41,7 +39,6 @@ fn clean_description_cuts_to_max_at_word_boundary() {
     let out = clean_description(long, DESCRIBE_MAX).unwrap();
     assert!(out.ends_with('…'), "{out}");
     assert!(out.chars().count() <= DESCRIBE_MAX, "{out}");
-    // Must not end mid-word: the text before '…' is a prefix ending on a word boundary.
     let body = out.trim_end_matches('…');
     assert!(long.starts_with(body), "{out}");
     assert!(
@@ -52,19 +49,16 @@ fn clean_description_cuts_to_max_at_word_boundary() {
         "cut mid-word: {out}"
     );
 
-    // Exact word boundary right before the ellipsis keeps the complete word.
     assert_eq!(
         clean_description("one two three four five", 19).as_deref(),
         Some("one two three four…")
     );
 
-    // Single overlong token with no spaces hard-cuts cleanly.
     let token = "x".repeat(30);
     let cut = clean_description(&token, 10).unwrap();
     assert_eq!(cut.chars().count(), 10);
     assert!(cut.ends_with('…'));
 
-    // Multi-byte UTF-8 characters are counted by char, never panicking.
     let utf8 = "Café résumé naïve — debugging Unicode handling across multiple workspaces";
     let cut = clean_description(utf8, 25).unwrap();
     assert!(cut.chars().count() <= 25, "{cut}");
@@ -131,7 +125,6 @@ fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
         )
         .unwrap();
 
-    // Owner types a description while `chat.describe` is in flight (started with None/None).
     update_chat(
         &app,
         root.id,
@@ -156,8 +149,6 @@ fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
     );
     assert_eq!(stored.content.described_by, Some(Author::Owner));
 
-    // If the owner had already written that text BEFORE `chat.describe` started and did not
-    // change it while running, the explicit describe replaces it.
     let updated = store_agent_description(
         &app,
         root.id,
@@ -172,8 +163,6 @@ fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
     );
     assert_eq!(updated.content.described_by, Some(Author::Agent));
 
-    // If the chat was soft-deleted while `chat.describe` was running, storing refuses with
-    // NotFound and does not overwrite.
     app.store.soft_delete_node(root.id).unwrap();
     let err_deleted = store_agent_description(
         &app,

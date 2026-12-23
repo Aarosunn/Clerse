@@ -9,24 +9,21 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-/// One work at a time for each folder. So a drive that is gone for good keeps one thread for each, and
-/// not one more with every message.
+/// One work at a time for each folder: a drive that is gone for good keeps one thread, not one more with
+/// every message.
 #[derive(Default, Clone)]
 pub(super) struct Late(Arc<AtWork>);
 
 #[derive(Default)]
 struct AtWork {
-    /// The folders that somebody works for. True: it takes too long, and nobody waits for it any more.
+    /// True: nobody waits for its work any more.
     folders: Mutex<HashMap<PathBuf, bool>>,
-    /// One of them is done, or late.
     news: Condvar,
 }
 
 impl Late {
-    /// Does `work` for `folder` on a thread of its own and waits for `limit` at most, and before that as
-    /// long for other work there. `None`: that was not enough, or is known not to be since the last time.
-    /// `work` gets a flag that says when to stop. The thread is none of tokio's for blocking work: those
-    /// are waited for when the daemon ends.
+    /// `None`: `limit` was not enough, or is known not to be since the last time. `work` gets a flag that says
+    /// when to stop. Not on tokio's threads for blocking work: those are waited for when the daemon ends.
     pub fn run<T: Send + 'static>(
         &self,
         folder: &Path,
@@ -66,7 +63,7 @@ impl Late {
         let thread = std::thread::Builder::new().name("folder".into());
         thread
             .spawn(move || {
-                // Goes after `tx`, also when the work panics: while that is there, this is too.
+                // Goes after `tx`, also when the work panics.
                 let _one = one;
                 let tx = tx;
                 let _ = tx.send(work(its));
@@ -99,7 +96,6 @@ impl Late {
     }
 }
 
-/// One work, until it is done.
 struct One(Late, PathBuf);
 
 impl Drop for One {
@@ -138,7 +134,6 @@ mod tests {
         assert_eq!(late.run(folder, LONG, |_| 3), Some(3));
     }
 
-    /// Each send, agent and card looks. On a drive that is gone for good each would leave a thread.
     #[test]
     fn many_who_come_at_once_leave_one_thread_that_hangs() {
         let (late, folder) = (Late::default(), Path::new("/a"));
@@ -183,7 +178,6 @@ mod tests {
         assert_eq!(late.run(folder, LONG, |_| 1), Some(1));
     }
 
-    /// With one thread for all tasks: the other one goes on while this one waits.
     #[test]
     fn the_other_tasks_go_on_meanwhile() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
