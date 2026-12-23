@@ -98,10 +98,20 @@ impl Model {
             Some(_) => vec![id],
             None => self.waiting_for_agents(),
         };
-        // An agent's request stops the replies above it too, all in its chat.
-        let asked = |req: &PermissionRequest| match req.agent_id {
-            None => Some(vec![req.node_id]),
-            Some(id) => Some(vec![self.agents.find(id)?.chat_id]),
+        // What an agent does is heard in each reply above it. They are named beside its chat: when
+        // that one's first message is gone, they stand in a chat of another name.
+        let agent = |a: &clerse_protocol::Agent| -> Vec<NodeId> {
+            let chat = std::iter::once(a.chat_id);
+            chat.chain(self.replies_above(a)).collect()
+        };
+        // An agent's request stops the replies above it too.
+        let asked = |req: &PermissionRequest| {
+            let mut of = match req.agent_id {
+                None => vec![],
+                Some(id) => agent(self.agents.find(id)?),
+            };
+            of.push(req.node_id);
+            Some(of)
         };
         match ev {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -124,7 +134,7 @@ impl Model {
                 let mut known = self.permissions.iter().chain(&self.answered);
                 asked(known.find(|r| r.request_id == *request_id)?)
             }
-            Event::AgentUpdated { agent } => Some(vec![agent.chat_id]),
+            Event::AgentUpdated { agent: a } => Some(agent(a)),
             Event::ShellUpdated { shell } => {
                 let mut of = of(shell.parent_node_id);
                 of.push(shell.chat_id);
@@ -156,8 +166,7 @@ impl Model {
     /// for it.
     fn hear_agent(&mut self, agent: clerse_protocol::Agent, now_ms: i64) {
         let own = self.agent_chat(agent.id).iter().map(|n| n.id);
-        let above = self.up_from(&agent).map(|a| a.parent_node_id);
-        let ids: Vec<NodeId> = own.chain(above).collect();
+        let ids: Vec<NodeId> = own.chain(self.replies_above(&agent)).collect();
         for id in ids {
             self.heard.again(id, now_ms);
         }
@@ -190,6 +199,14 @@ impl Model {
         };
         let own = |a: &clerse_protocol::Agent| Some(a.id) == n.content.agent_id;
         (self.up_from(agent)).any(|a| own(a) || a.parent_node_id == n.id)
+    }
+
+    /// The replies that wait for `agent`: the one that started it, up to the chat's.
+    fn replies_above<'a>(
+        &'a self,
+        agent: &'a clerse_protocol::Agent,
+    ) -> impl Iterator<Item = NodeId> + 'a {
+        self.up_from(agent).map(|a| a.parent_node_id)
     }
 
     /// `agent`, then each of the agents it hangs under, the outermost last.
