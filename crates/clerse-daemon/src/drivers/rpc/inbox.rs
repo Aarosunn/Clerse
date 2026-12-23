@@ -154,12 +154,16 @@ impl<M> Slot<M> {
         }
     }
 
-    /// Queues `message` from beside the reader, so it may wait: for `limit`, and then it is lost.
-    pub async fn queue(&self, message: M, limit: Duration) {
+    /// Queues `message` from beside the reader, so it may wait: for `limit`.
+    /// `false`: nobody gets it, and the slot should be forgotten.
+    pub async fn queue(&self, message: M, limit: Duration) -> bool {
         self.waiting.send_modify(|n| *n += 1);
-        if (self.queue.send_timeout((message, None), limit).await).is_err() {
+        let sent = (self.queue.send_timeout((message, None), limit).await).is_ok();
+        if !sent {
             self.waiting.send_modify(|n| *n -= 1);
+            self.end(End::TooSlow);
         }
+        sent
     }
 
     /// Queues `message` from the reader, waiting for at most `Limits::stall` in all since the chat

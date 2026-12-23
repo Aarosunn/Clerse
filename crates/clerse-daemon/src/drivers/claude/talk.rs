@@ -124,6 +124,7 @@ impl Talk {
                     | DriverEvent::AskGone(_)
                     | DriverEvent::Agent(_)
                     | DriverEvent::Warning(_)
+                    | DriverEvent::Notice(_)
             );
             of_none || own && !matches!(e, DriverEvent::Context(_))
         });

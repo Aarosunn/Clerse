@@ -81,6 +81,8 @@ pub(crate) enum No {
     Away,
     /// Not asked: [`MAX_OPEN`] others wait.
     TooMany,
+    /// Not asked: how long the request may wait cannot be read.
+    Unasked,
 }
 
 /// What a CLI reads when the user did not answer its question in time (ADR 0037).
@@ -421,11 +423,9 @@ impl Ask {
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
 
-/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing or non-numeric → default.
-fn timeout_secs(setting: Option<Value>) -> f64 {
-    setting
-        .and_then(|v| v.as_f64())
-        .map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
+/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing → default.
+fn timeout_secs(setting: Option<f64>) -> f64 {
+    setting.map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
 }
 
 /// What a timed-out request does besides being denied (`global/permission_on_timeout`).
@@ -441,15 +441,22 @@ enum OnTimeout {
 /// checked by `settings.set`; missing: yes.
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
 
-fn questions_wait(app: &App) -> bool {
-    let setting = app.store.get_setting("global", QUESTIONS_WAIT_KEY);
-    (setting.ok().flatten().and_then(|v| v.as_bool())).unwrap_or(true)
+fn questions_wait(app: &App) -> Result<bool, String> {
+    Ok(app.store.global(QUESTIONS_WAIT_KEY)?.unwrap_or(true))
 }
 
 /// The time a request has, in ms.
-fn timeout_ms(app: &App) -> i64 {
-    let setting = app.store.get_setting("global", "permission_timeout_secs");
-    (timeout_secs(setting.ok().flatten()) * 1000.0) as i64
+fn timeout_ms(app: &App) -> Result<i64, String> {
+    let setting = app.store.global("permission_timeout_secs")?;
+    Ok((timeout_secs(setting) * 1000.0) as i64)
+}
+
+/// The deadline of a request that comes at `now`; `None`: it `can_wait`, and so it does.
+fn deadline(app: &App, can_wait: bool, now: i64) -> Result<Option<i64>, String> {
+    if can_wait && questions_wait(app)? {
+        return Ok(None);
+    }
+    Ok(Some(now + timeout_ms(app)?))
 }
 
 /// The setting key and its two values, checked by `settings.set`.
@@ -524,7 +531,8 @@ pub(crate) fn on_request(
 
     let of_this = |p: &&Pending| p.turn.same_channel(&turn);
     if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
-        return refuse(app, project_id, node_id, &turn, ask);
+        let why = format!("{MAX_OPEN} requests of this chat already wait");
+        return refuse(app, project_id, node_id, &turn, ask, No::TooMany, why);
     }
 
     // The chat of an agent that the daemon runs is in no window, and the reply that started it waits
@@ -532,7 +540,10 @@ pub(crate) fn on_request(
     let can_wait = ask.kind == ToolKind::Question && ask.started_by.is_none();
     let _order = app.perms.deadline_changes();
     let asked = now_ms();
-    let deadline_ms = (!can_wait || !questions_wait(app)).then(|| asked + timeout_ms(app));
+    let deadline_ms = match deadline(app, can_wait, asked) {
+        Ok(at) => at,
+        Err(why) => return refuse(app, project_id, node_id, &turn, ask, No::Unasked, why),
+    };
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
@@ -588,11 +599,11 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
 
 /// `global/questions_wait` was set: the questions that are open follow it. One that waited gets its
 /// whole time from now on, one that counted loses its deadline.
-pub fn questions_wait_changed(app: &Arc<App>) {
+pub fn questions_wait_changed(app: &Arc<App>) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
-    let waits = questions_wait(app);
     let now = now_ms();
-    let deadline_ms = (!waits).then(|| now + timeout_ms(app));
+    let deadline_ms = deadline(app, true, now).map_err(internal)?;
+    let waits = deadline_ms.is_none();
     let counts_from = deadline_ms.map(|_| now);
     let mut changed = vec![];
     for p in app.perms.lock().pending.values_mut() {
@@ -614,6 +625,7 @@ pub fn questions_wait_changed(app: &Arc<App>) {
             arm(app, request_id, deadline_ms);
         }
     }
+    Ok(())
 }
 
 /// No to a request that gets no card: too many of its session wait.
@@ -623,6 +635,8 @@ fn refuse(
     node_id: NodeId,
     turn: &UnboundedSender<Decided>,
     ask: Ask,
+    no: No,
+    why: String,
 ) {
     let now = now_ms();
     let outcome = PermissionOutcome::Denied;
@@ -637,7 +651,7 @@ fn refuse(
         Event::PermissionResolved {
             request_id: public_id(node_id, ask.id),
             allowed: false,
-            reason: format!("{MAX_OPEN} requests of this chat already wait"),
+            reason: why,
             tool_use_id: ask.tool_use_id,
             node_id: Some(ask.started_by.unwrap_or(node_id)),
             agent_id: ask.agent_id,
@@ -648,7 +662,7 @@ fn refuse(
     );
     let verdict = Verdict {
         ask: ask.id,
-        say: Say::Deny(No::TooMany),
+        say: Say::Deny(no),
     };
     let _ = turn.send(Decided {
         update,
@@ -683,8 +697,11 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
         return;
     };
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let stop =
-        p.req.kind != ToolKind::Question && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
+    let setting = setting.unwrap_or_else(|e| {
+        eprintln!("clerse-daemon: does the turn of {public_id} stop? {ON_TIMEOUT_KEY}: {e}");
+        None
+    });
+    let stop = p.req.kind != ToolKind::Question && on_timeout(setting) == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
     resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
