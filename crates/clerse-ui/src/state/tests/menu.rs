@@ -878,6 +878,8 @@ fn waiting_c_leaves_text_for_the_clipboard_and_a_timeout_is_said() {
     assert_eq!(m.clipboard.as_deref(), Some("cargo test"));
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: false,
         reason: "timed out".into(),
         outcome: Some(clerse_protocol::PermissionOutcome::TimedOut),

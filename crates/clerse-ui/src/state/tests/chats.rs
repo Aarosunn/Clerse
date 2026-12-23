@@ -515,6 +515,8 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     assert_eq!(m.permissions.len(), 1);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: "allowed".into(),
         tool_use_id: None,
@@ -532,6 +534,8 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     m.on_response(&calls[0], Ok(json!({})));
     m.apply(Event::PermissionResolved {
         request_id: "r2".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: "allowed".into(),
         tool_use_id: None,

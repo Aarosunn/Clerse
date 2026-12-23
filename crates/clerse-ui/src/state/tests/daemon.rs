@@ -391,6 +391,8 @@ fn branch_reply_during_modal_takes_the_keys_for_its_composer() {
     assert_eq!(m.mode, Mode::Modal);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: String::new(),
         outcome: None,
@@ -525,6 +527,8 @@ fn a_request_selects_its_thread_unless_typing() {
     m.key("escape");
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: String::new(),
         outcome: None,
@@ -627,18 +631,25 @@ fn an_answer_marks_the_call_that_asked_and_no_other_with_its_id() {
         let mut req = permission("r1", "Bash", json!({}));
         (req.node_id, req.agent_id) = (asks, agent);
         m.apply(Event::ControlRequest(req));
-        m.apply(Event::PermissionResolved {
-            request_id: "r1".into(),
-            allowed: true,
-            reason: String::new(),
-            tool_use_id: Some("call_1".into()),
-            outcome: Some(PermissionOutcome::Allowed),
-            resolved_at: Some(5),
-            message: None,
-        });
-        let answered = |n: &&Node| n.content.tools.iter().any(|t| t.permission.is_some());
-        let marked: Vec<_> = m.messages().filter(answered).map(|n| n.id).collect();
-        assert_eq!(marked, [has]);
+        // The second one: the CLI never heard the yes. The request is forgotten by then.
+        for outcome in [PermissionOutcome::Allowed, PermissionOutcome::Cancelled] {
+            m.apply(Event::PermissionResolved {
+                request_id: "r1".into(),
+                node_id: Some(asks),
+                agent_id: agent,
+                allowed: outcome == PermissionOutcome::Allowed,
+                reason: String::new(),
+                tool_use_id: Some("call_1".into()),
+                outcome: Some(outcome),
+                resolved_at: Some(5),
+                message: None,
+            });
+            let said = |n: &Node| n.content.tools.first()?.permission.clone();
+            let marked: Vec<_> = (m.messages())
+                .filter_map(|n| Some((n.id, said(n)?.outcome)))
+                .collect();
+            assert_eq!(marked, [(has, outcome)]);
+        }
     }
 }
 
@@ -1628,6 +1639,8 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
         m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
         m.apply(Event::PermissionResolved {
             request_id: "r1".into(),
+            node_id: None,
+            agent_id: None,
             allowed: outcome == Allowed,
             reason: reason.into(),
             tool_use_id: None,

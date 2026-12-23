@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage, first_account};
 use crate::records::{
-    AccountId, Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered,
-    Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
-    ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch,
+    FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask,
+    Project, ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,6 +90,11 @@ pub enum Event {
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
+        /// Whose call `tool_use_id` is, as in the [`PermissionRequest`]: call ids are not unique.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<AgentId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<PermissionOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -868,6 +868,14 @@ async fn a_yes_that_codex_was_not_told_is_stored_as_a_no() {
     let other = json!({ "request_id": asked.request_id, "decision": "allow",
         "updated_input": { "command": "pwd" } });
     chat.c.call("permission.respond", other).await;
+    // Said twice; each time with the reply, because call ids are not unique.
+    for yes in [true, false] {
+        let said = |e: &Event| {
+            matches!(e, Event::PermissionResolved { allowed, node_id, .. }
+            if *allowed == yes && *node_id == Some(reply))
+        };
+        chat.c.wait_event(said).await;
+    }
     chat.c.finished(reply).await;
     assert_eq!(chat.decisions(), ["decline"]);
     let tool = &chat.node(reply).await.content.tools[0];
@@ -1221,14 +1229,6 @@ async fn an_unanswered_stop_ends_the_process_and_says_so_in_the_other_chat() {
     assert_eq!(permission.outcome, PermissionOutcome::Cancelled);
 }
 
-#[tokio::test]
-async fn a_dead_process_ends_every_chat_of_it() {
-    // The fake exits when it hears a no.
-    let mut all = script(&[START, ASKS_AND_IS_ALLOWED]);
-    all.extend(recorded("interrupt-steer", 3..=12));
-    let mut chat = chat(&all).await;
-    let first = chat.start().await;
-    let asked = chat.c.control_request().await;
 /// The turn may go on, so its reply does not say "stopped"; the other chat works on.
 #[tokio::test]
 async fn a_turn_that_codex_does_not_stop_is_not_called_stopped() {
@@ -1265,6 +1265,14 @@ async fn a_codex_that_does_not_stop_ends_with_its_only_chat() {
     assert_eq!(chat.processes(), 2);
 }
 
+#[tokio::test]
+async fn a_dead_process_ends_every_chat_of_it() {
+    // The fake exits when it hears a no.
+    let mut all = script(&[START, ASKS_AND_IS_ALLOWED]);
+    all.extend(recorded("interrupt-steer", 3..=12));
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    let asked = chat.c.control_request().await;
     let second = chat.start_another().await;
     chat.works(second).await;
     chat.deny(asked.request_id).await;
