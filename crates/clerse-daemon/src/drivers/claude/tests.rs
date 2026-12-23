@@ -1201,6 +1201,11 @@ fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
             json!({"decision_reason_type": "other", "suppress_always_allow_rule": true}),
             vec![lasting],
         ),
+        (
+            json!({"suppress_always_allow_rule": "for this command"}),
+            vec![lasting],
+        ),
+        (json!({"suppress_always_allow_rule": 1}), vec![lasting]),
     ] {
         assert_eq!(
             ask(&why),
@@ -1213,6 +1218,7 @@ fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
         json!({"decision_reason_type": "safetyCheck", "classifier_approvable": true}),
         json!({"decision_reason_type": "mode"}),
         json!({"decision_reason_type": "other", "suppress_always_allow_rule": false}),
+        json!({"decision_reason_type": "other", "suppress_always_allow_rule": null}),
         json!({"decision_reason_type": "someday"}),
     ] {
         assert_eq!(ask(&why), (Allow::Always, vec![]), "{why}");
