@@ -345,6 +345,8 @@ pub struct ThreadWindow {
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
+    /// The model and the effort picked for the next message, while the box is not the one in use.
+    pub picked: Option<(String, String)>,
     /// Finished turns this UI clocked, by the item they are drawn under (live mode).
     pub turn_times: Vec<TurnTime>,
     /// Messages held while this window's turn runs (the tray on the full composer).
@@ -690,6 +692,7 @@ impl ThreadWindow {
             open_h: 0.,
             status: None,
             composer_ui: None,
+            picked: None,
             turn_times: vec![],
             queue: vec![],
             on_event,
@@ -1067,7 +1070,8 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         | TabStatus::Reading
         | TabStatus::Editing
         | TabStatus::Running
-        | TabStatus::Writing => Some(Pill::Live),
+        | TabStatus::Writing
+        | TabStatus::Compacting => Some(Pill::Live),
     }
 }
 
@@ -1116,6 +1120,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Quiet(_)
         | Item::Woken(_)
         | Item::NowOn(_)
+        | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Failed { why, .. } => rows(why),

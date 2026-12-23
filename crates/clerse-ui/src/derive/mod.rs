@@ -99,8 +99,8 @@ pub struct UiState {
     /// The line whose context panel is open: only its numbers say how old they are, so no other
     /// window changes with the minute.
     pub context_open: Option<WinId>,
-    /// The Views window with the colour.
-    pub views_sel: Option<views_window::Selected>,
+    /// What has the colour instead of the selected chat's or branch's window.
+    pub lit: Option<Lit>,
     /// Whose each View is, as last known: the message it was made at may be deleted while the
     /// View stands.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
@@ -114,8 +114,33 @@ pub struct UiState {
     /// The open agents and shells windows and their tabs. In memory only: after a restart all are
     /// closed.
     pub sides: crate::state::side_windows::SideWindows,
-    /// The one of them with the colour.
-    pub side_sel: Option<SideSel>,
+}
+
+/// The one window with the colour when that is not the selected chat's or branch's: its tab is
+/// brick, and that one's is not (`C.selW`). Its text field, if it has one, has the keys
+/// (`Workbench::follow_keys`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lit {
+    pub on: LitOn,
+    /// The chat or branch window selected then: it takes the colour back when another is.
+    pub over: Option<WinId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LitOn {
+    /// This Views window of this chat (root node).
+    Views(NodeId, clerse_protocol::ViewsWindowId),
+    /// This agents or shells window.
+    Side(crate::state::side_windows::SideKey),
+    /// This View, which stands free: only while its text has the keys.
+    Card(clerse_protocol::ViewId),
+}
+
+impl UiState {
+    /// What has the colour while window `selected` is the selected one.
+    fn lit_over(&self, selected: Option<WinId>) -> Option<LitOn> {
+        self.lit.filter(|l| l.over == selected).map(|l| l.on)
+    }
 }
 
 /// Whose a View is: the chat (root node) and, when it was made in a branch in its section, that
@@ -728,9 +753,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let solved = section::solve(&drawn.layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         // The window with the colour; in a stack the tab that shows has it.
-        let sel = (ui.views_sel)
-            .filter(|s| s.chat == *root && s.over == selected_win)
-            .map(|s| views_window::top(&drawn.layout, &drawn.open, s.id));
+        let sel = match ui.lit_over(selected_win) {
+            Some(LitOn::Views(chat, id)) if chat == *root => {
+                Some(views_window::top(&drawn.layout, &drawn.open, id))
+            }
+            _ => None,
+        };
         for w in views_wins.iter_mut().filter(|w| Some(w.id) == sel) {
             w.sel = true;
             d.scene.views_lit = true;
@@ -826,6 +854,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());
     d.scene.sections.extend(pinned.map(|c| c.section));
 
+    if let Some(LitOn::Card(id)) = ui.lit_over(selected_win) {
+        d.scene.views_lit |= (model.views.iter()).any(|v| v.id == id && viewer::drawn(v));
+    }
     // The cards of the selected window, wherever they are: none while a Views window has the
     // colour.
     let own: HashSet<clerse_protocol::ViewId> = (model.views.iter())
@@ -1187,6 +1218,8 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
 mod ask;
 mod attachment;
 mod attempts;
+#[cfg(test)]
+mod compacted_tests;
 mod context;
 mod docked;
 mod folder;
@@ -1224,8 +1257,8 @@ pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
+pub use sides::Sides;
 pub(crate) use sides::agent_text;
-pub use sides::{SideSel, Sides};
 use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
 pub use windows::KeptThreads;

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::WinId;
-use crate::derive::{Scope, UiState};
+use crate::derive::{Lit, LitOn, Scope, UiState};
 use crate::state::{ModalGuard, Model};
 
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
@@ -417,6 +417,13 @@ fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
 }
 
 impl Live {
+    /// `on` takes the colour from the selected window.
+    pub(crate) fn light(&mut self, on: LitOn) {
+        let over = (self.model.selected).and_then(|n| self.win_of_node.get(&n).copied());
+        self.ui.lit = Some(Lit { on, over });
+        self.dirty = true;
+    }
+
     /// The finished turns shown in each window, each under the last item of its reply (after
     /// its tool lines). The time is the daemon's (`finished_at - created_at`), so it exists for
     /// every turn whose end the daemon recorded, not only the ones this UI watched. Uses the

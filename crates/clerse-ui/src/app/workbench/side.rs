@@ -12,7 +12,7 @@ use crate::canvas::scene::Rect;
 use crate::canvas::section;
 use crate::chat::side::{side_win, words};
 use crate::chat::window::SideHit;
-use crate::derive::SideSel;
+use crate::derive::{Lit, LitOn};
 use crate::state::side_windows::{Opened, SideId, SideKey, SideKind, Step};
 use crate::undo::Local;
 
@@ -171,9 +171,8 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        l.ui.views_sel = None;
-        l.ui.side_sel = Some(SideSel {
-            key,
+        l.ui.lit = Some(Lit {
+            on: LitOn::Side(key),
             over: Some(owner),
         });
         l.dirty = true;
@@ -330,9 +329,7 @@ impl Workbench {
         let forget = !step.folds();
         let local = Local::Side { step, back: false };
         if l.ui.sides.get(key).is_none() {
-            if l.ui.side_sel.is_some_and(|s| s.key == key) {
-                l.ui.side_sel = None;
-            }
+            l.ui.lit.take_if(|s| s.on == LitOn::Side(key));
             let (drawn, new) = without(&l.sections, key, forget);
             let calls = l.model.arrange_local(&drawn, &new, &label, local);
             l.send_all(calls);
@@ -399,9 +396,7 @@ impl Workbench {
             return;
         };
         l.ui.sides.retain_owners(|o| o != owner);
-        if l.ui.side_sel.is_some_and(|s| s.key.owner == owner) {
-            l.ui.side_sel = None;
-        }
+        (l.ui.lit).take_if(|s| matches!(s.on, LitOn::Side(key) if key.owner == owner));
         for kind in [SideKind::Agents, SideKind::Shells] {
             let (_, new) = without(&l.sections, SideKey { kind, owner }, true);
             let calls = l.model.arrange(&[], &new, None);

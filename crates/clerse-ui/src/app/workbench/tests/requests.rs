@@ -903,8 +903,8 @@ fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) 
     }
 }
 
-/// The same while a request of another chat waits, which has the box by then: the words go on in the
-/// chat of their own card, and the other chat gets none of them.
+/// The same while a request of another chat waits: the words go on in the chat of their own card, and
+/// the other chat, which is next, gets none of them.
 #[gpui::test]
 fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -932,7 +932,7 @@ fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppConte
         Incoming::msg(ServerMsg::event(Event::ControlRequest(other))),
     );
     let win = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.composer_win);
-    assert_eq!(win(cx), Some(4), "the other chat has the box");
+    assert_eq!(win(cx), Some(1), "a card that is being written on keeps the view");
     resolved(&wb, cx, "q1", false);
     cx.simulate_input("answer");
     assert_eq!(box_text(&wb, cx), "my long answer");

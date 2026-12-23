@@ -276,6 +276,7 @@ impl ThreadWindow {
             | Item::Failed { .. }
             | Item::Woken(_)
             | Item::NowOn(_)
+            | Item::Compacted(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();

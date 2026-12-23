@@ -3,8 +3,6 @@
 
 use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window, div, prelude::*};
 
-use clerse_theme::tokens::u;
-
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::scene::Body;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
@@ -112,15 +110,15 @@ impl ThreadWindow {
         }
     }
 
-    /// The note card's body: the editor in a scrolling page with the artifact's padding.
+    /// The note card's body: the editor, all of it (its padding and the room below the text too).
     pub(super) fn note_body(&self) -> AnyElement {
         div()
             .id(("note", self.win.id as usize))
             .size_full()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(u(16.))
-            .py(u(14.))
             .children(self.note.as_ref().map(|s| s.editor.clone()))
             .into_any_element()
     }

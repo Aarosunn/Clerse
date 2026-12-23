@@ -10,26 +10,8 @@ impl Model {
     /// a chat nobody chose for sends nothing. Never the permission mode: that is the chat's own
     /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
-        let mut out = TurnOptions::default();
-        let mut account = None;
-        let mut cur = Some(from);
-        // (Asked on each frame of a reply: not a search per message, and no further than it takes.)
-        while let Some(id) = cur.filter(|_| out.model.is_none() || out.effort.is_none()) {
-            let Some(n) = self.index_of(id).map(|i| &self.nodes[i]) else {
-                break;
-            };
-            if n.role == Role::User {
-                if *account.get_or_insert(n.account_id) != n.account_id {
-                    break;
-                }
-                let c = &n.content;
-                out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or_else(|| c.effort.clone());
-            }
-            cur = n.parent_id;
-        }
-        out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
-        out
+        // (Asked on each frame of a reply: not a search of the whole chat per message.)
+        inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
     /// Put one more chip above the text box; the next turn carries it. A copy of one already
@@ -368,4 +350,30 @@ impl Model {
         };
         self.go_to_new(call, String::new())
     }
+}
+
+/// [`Model::inherited_options`] with the caller's way to a message.
+pub(crate) fn inherited_options<'a>(
+    from: NodeId,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+) -> TurnOptions {
+    let mut out = TurnOptions::default();
+    let mut account = None;
+    let mut cur = node(from);
+    while let Some(n) = cur {
+        if n.role == Role::User {
+            if *account.get_or_insert(n.account_id) != n.account_id {
+                break;
+            }
+            let c = &n.content;
+            out.model = out.model.or_else(|| c.model.clone());
+            out.effort = out.effort.or_else(|| c.effort.clone());
+            if out.model.is_some() && out.effort.is_some() {
+                break;
+            }
+        }
+        cur = n.parent_id.and_then(&node);
+    }
+    out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
+    out
 }

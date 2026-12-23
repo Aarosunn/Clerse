@@ -4,8 +4,8 @@ use super::*;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    AgentStatus, AllowRule, Aside, EndReason, FolderAnswered, FolderChoice, Node, NodeStatus,
-    PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
+    AgentStatus, AllowRule, Aside, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
+    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
 };
 use proptest::prelude::*;
 
@@ -75,8 +75,9 @@ fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     }
 }
 
-/// However long the chat is, a word more of a reply reads that reply only: the other messages are
-/// neither parsed again nor compared with what was parsed of them.
+/// However long the chat is, a word more of a reply reads that reply only, and so does what comes
+/// with each call to the model: the other messages are neither parsed again nor compared with what was
+/// parsed of them.
 #[gpui::test]
 fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -99,10 +100,30 @@ fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
         for _ in 0..3 {
             draw(cx);
         }
-        for word in ["more", " words"] {
-            let did = work(&wb, cx, delta(last, word));
-            assert_eq!(did.derives, 1);
-            assert!(did.read < said + 20, "{turns} turns: {did:?}");
+        let fill = |tokens| Event::ContextFill {
+            node_id: last,
+            tokens,
+        };
+        let compaction = Event::Compaction {
+            node_id: last,
+            index: 0,
+            compaction: Compaction {
+                finished_at: Some(1),
+                ..Default::default()
+            },
+        };
+        let changes = [
+            delta(last, "more"),
+            fill(1000),
+            delta(last, " words"),
+            compaction,
+            fill(500),
+        ];
+        for ev in changes {
+            let what = format!("{turns} turns, {ev:?}");
+            let did = work(&wb, cx, ev);
+            assert_eq!((did.derives, did.windows), (1, 1), "{what}");
+            assert!(did.read < said + 20, "{what}: {did:?}");
         }
     }
 }
@@ -114,7 +135,7 @@ const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 /// A message of the first agent's own chat.
 const INNER: i64 = 900;
-const KINDS: usize = 31;
+const KINDS: usize = 33;
 
 /// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
 /// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
@@ -383,6 +404,22 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
             (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
             Event::ShellUpdated { shell: s }
         }
+        30 => Event::ContextFill {
+            node_id: reply,
+            tokens: 1000 * (1 + k as u64),
+        },
+        31 => Event::Compaction {
+            node_id: reply,
+            index: k as u32 % 2,
+            compaction: Compaction {
+                started_at: now,
+                finished_at: (k > 3).then_some(now),
+                failed: k == 9,
+                before_tokens: Some(9000),
+                after_tokens: (k > 5).then_some(2000),
+                ..Default::default()
+            },
+        },
         _ => Event::Error {
             node_id: (k > 2).then_some(reply),
             message: words,

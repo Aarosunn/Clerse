@@ -48,15 +48,28 @@ fn each_history_recall_replays_the_rise(cx: &mut TestAppContext) {
 fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
     let (e, cx) = drawn("ab\ncd", cx);
     let b = cx.debug_bounds("note-editor").expect("drawn");
-    let lh = e.read_with(cx, |e, _| e.layout.as_ref().unwrap().line_height);
+    let (text, lh) = e.read_with(cx, |e, _| {
+        let l = e.layout.as_ref().unwrap();
+        (l.origin, l.line_height)
+    });
     // The right end of the second row is past its text: the caret goes to the end.
     cx.simulate_click(
-        b.origin + point(b.size.width - px(2.), lh * 1.5),
+        point(b.right() - px(2.), text.y + lh * 1.5),
         Default::default(),
     );
     assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 5);
-    cx.simulate_click(b.origin + point(px(1.), lh * 0.5), Default::default());
-    assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 0);
+    // Beside and above the text too: the page's padding is its own.
+    for at in [
+        text + point(px(1.), lh * 0.5),
+        b.origin + point(px(1.), px(1.)),
+    ] {
+        cx.simulate_click(
+            point(b.right() - px(2.), text.y + lh * 1.5),
+            Default::default(),
+        );
+        cx.simulate_click(at, Default::default());
+        assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 0);
+    }
 }
 
 #[test]
