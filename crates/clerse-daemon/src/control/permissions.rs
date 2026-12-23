@@ -438,6 +438,9 @@ enum OnTimeout {
     Stop,
 }
 
+/// How long a request waits, in seconds; its type is checked by `settings.set`.
+pub const TIMEOUT_KEY: &str = "permission_timeout_secs";
+
 /// `global/questions_wait`: whether a question of the CLI waits until the user answers. A boolean,
 /// checked by `settings.set`; missing: yes.
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
@@ -448,7 +451,7 @@ fn questions_wait(app: &App) -> Result<bool, String> {
 
 /// The time a request has, in ms.
 fn timeout_ms(app: &App) -> Result<i64, String> {
-    let setting = app.store.global("permission_timeout_secs")?;
+    let setting = app.store.global(TIMEOUT_KEY)?;
     Ok((timeout_secs(setting) * 1000.0) as i64)
 }
 
@@ -600,13 +603,18 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     });
 }
 
-/// `global/questions_wait` was set: the questions that are open follow it. One that waited gets its
-/// whole time from now on, one that counted loses its deadline.
-pub fn questions_wait_changed(app: &Arc<App>) -> Result<(), RpcError> {
+/// Sets `global/questions_wait` to `value`, a boolean or null, and the questions that are open follow it.
+/// One that waited gets its whole time from now on, one that counted loses its deadline. An error if that
+/// time cannot be read: then nothing is set.
+pub fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
     let now = now_ms();
-    let deadline_ms = deadline(app, true, now).map_err(internal)?;
-    let waits = deadline_ms.is_none();
+    let waits = value.as_bool().unwrap_or(true);
+    let deadline_ms = match waits {
+        true => None,
+        false => Some(now + timeout_ms(app).map_err(internal)?),
+    };
+    (app.store.set_setting("global", QUESTIONS_WAIT_KEY, value)).map_err(internal)?;
     let counts_from = deadline_ms.map(|_| now);
     let mut changed = vec![];
     for p in app.perms.lock().pending.values_mut() {

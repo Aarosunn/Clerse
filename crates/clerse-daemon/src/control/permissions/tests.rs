@@ -182,6 +182,30 @@ async fn a_flood_of_requests_is_refused_past_a_limit() {
     assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
 }
 
+/// How long the user has then cannot be read: the setting stays as it was, and so does the question.
+#[tokio::test]
+async fn a_setting_that_cannot_reach_the_open_questions_is_not_stored() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, _turn) = unbounded_channel();
+    on_request(&app, pid, asst, tx, question("q"));
+    let mut events = app.events.subscribe();
+    let deadline = || app.perms.pending()[0].deadline_ms;
+    let stored = || app.store.get_setting("global", QUESTIONS_WAIT_KEY).unwrap();
+    app.store
+        .set_setting("global", TIMEOUT_KEY, &json!("60"))
+        .unwrap();
+    let refused = set_questions_wait(&app, &json!(false)).unwrap_err();
+    assert!(refused.message.contains(TIMEOUT_KEY), "{refused:?}");
+    assert_eq!((stored(), deadline()), (None, None));
+    assert!(events.try_recv().is_err());
+    app.store
+        .set_setting("global", TIMEOUT_KEY, &json!(60))
+        .unwrap();
+    set_questions_wait(&app, &json!(false)).unwrap();
+    assert_eq!(stored(), Some(json!(false)));
+    assert!(deadline().is_some());
+}
+
 /// How long the user has cannot be read: nobody is asked, and the request is denied.
 #[tokio::test]
 async fn a_request_whose_time_cannot_be_read_is_denied() {
@@ -193,7 +217,7 @@ async fn a_request_whose_time_cannot_be_read_is_denied() {
         assert!(app.perms.pending().is_empty());
         turn.try_recv().unwrap().verdict.unwrap().into_say()
     };
-    let key = "permission_timeout_secs";
+    let key = TIMEOUT_KEY;
     app.store
         .set_setting("global", key, &json!("soon"))
         .unwrap();
@@ -422,9 +446,7 @@ fn only_to_decline(request_id: &str) -> Ask {
 }
 
 fn set_wait(app: &Arc<App>, waits: bool) {
-    let key = QUESTIONS_WAIT_KEY;
-    app.store.set_setting("global", key, &json!(waits)).unwrap();
-    questions_wait_changed(app).unwrap();
+    set_questions_wait(app, &json!(waits)).unwrap();
 }
 
 /// A question waits unless the user said otherwise. Not one of an agent the daemon runs: nobody may

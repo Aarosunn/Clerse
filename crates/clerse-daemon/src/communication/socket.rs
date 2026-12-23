@@ -1074,11 +1074,19 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            if scope == "global"
-                && key == permissions::QUESTIONS_WAIT_KEY
-                && !(value.is_null() || value.is_boolean())
+            // What reads these takes no other type for the default (`Store::global`).
+            let typed = match (scope.as_str(), key.as_str()) {
+                ("global", permissions::TIMEOUT_KEY) => Some(("a number", value.is_number())),
+                ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
+                    Some(("true, false", value.is_boolean()))
+                }
+                ("global", "claude_bin") => Some(("a string", value.is_string())),
+                _ => None,
+            };
+            if let Some((what, false)) = typed
+                && !value.is_null()
             {
-                return Err(bad_request(format!("{key} must be true, false or null")));
+                return Err(bad_request(format!("{key} must be {what} or null")));
             }
             // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
             // chats start, at once (ADR 0031).
@@ -1098,12 +1106,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     range.end()
                 )));
             }
+            if scope == "global" && key == permissions::QUESTIONS_WAIT_KEY {
+                permissions::set_questions_wait(app, &value)?;
+                return Ok(Value::Null);
+            }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
-            }
-            if scope == "global" && key == permissions::QUESTIONS_WAIT_KEY {
-                permissions::questions_wait_changed(app)?;
             }
             Ok(Value::Null)
         }

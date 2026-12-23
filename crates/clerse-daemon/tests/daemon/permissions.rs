@@ -467,6 +467,39 @@ async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
     );
 }
 
+/// What reads a setting would stop at a value of another type, so it is refused with what it must be.
+#[tokio::test]
+async fn a_setting_of_the_wrong_type_is_refused() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let boolean = ("true, false or null", json!(false));
+    for (key, (must_be, right), wrong) in [
+        (
+            "permission_timeout_secs",
+            ("a number or null", json!(30)),
+            json!("60"),
+        ),
+        (
+            "permission_on_timeout",
+            (r#""continue", "stop" or null"#, json!("stop")),
+            json!(1),
+        ),
+        ("questions_wait", boolean.clone(), json!("no")),
+        ("context_by_resume", boolean, json!(0)),
+        ("claude_bin", ("a string or null", json!("/x")), json!(1)),
+    ] {
+        let set = |value: Value| json!({"scope": "global", "key": key, "value": value});
+        let (code, why) = c.try_call("settings.set", set(wrong)).await.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::BadRequest));
+        assert_eq!(why, format!("{key} must be {must_be}"));
+        for value in [right, Value::Null] {
+            c.call("settings.set", set(value.clone())).await;
+            let get = json!({"scope": "global", "key": key});
+            assert_eq!(c.call("settings.get", get).await, value);
+        }
+    }
+}
+
 /// A question waits; a client that comes back sees it so. Turned to "Don't wait" by another client,
 /// everybody hears its deadline, then the CLI that the user is away, and the reply ends well.
 #[tokio::test]
@@ -475,8 +508,6 @@ async fn a_question_waits_until_another_client_says_it_should_not() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let set = |key: &str, value: Value| json!({"scope": "global", "key": key, "value": value});
-    let bad = c.try_call("settings.set", set("questions_wait", json!("no")));
-    assert_eq!(bad.await.unwrap_err().0, wire_code(ErrorCode::BadRequest));
     for (key, value) in [
         ("permission_timeout_secs", json!(1)),
         ("permission_on_timeout", json!("stop")),
