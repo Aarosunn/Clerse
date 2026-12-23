@@ -5,11 +5,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
+
+mod git;
 
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const MOST_PATHS: usize = 5000;
@@ -128,29 +129,10 @@ pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
 }
 
 async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
-    let mut git = tokio::process::Command::new("git");
-    git.arg("-C").arg(&root);
-    git.args(["-c", "core.fsmonitor=false"]);
-    git.args([
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-        "--no-renames",
-    ]);
-    git.env("GIT_OPTIONAL_LOCKS", "0");
-    git.stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(GIT_LIMIT, git.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
+    let status = tokio::time::timeout(GIT_LIMIT, git::status(&root));
+    let out = status.await.ok()??;
     let stat = move || {
-        let listed: Vec<&[u8]> = (out.stdout.split(|b| *b == 0))
+        let listed: Vec<&[u8]> = (out.split(|b| *b == 0))
             .filter_map(|entry| entry.get(3..).filter(|p| !p.is_empty()))
             .collect();
         if listed.len() > MOST_PATHS {
