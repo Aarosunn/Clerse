@@ -389,6 +389,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 23 Dec 08:52: on main since the measurement: picked and pinned files, daemon faults (power cut, unread output), the check against excuse comments and the one for the layers, daemon tidy-up, the feature map (NOT published yet: evening). In the merge check: a Stop that could not read the database says so. Real Claude: ask rules 16 of 16, Stop with two agents, report after Bypass to Auto 4 of 4 (all passed; ledger 12.09 for v0.2.0, most of it caps; 15 processes left in `real-claude`). Rough handling: debug build 189 of 190 (long_thread, debug only), release build 135 of 135. At work: L14 UI tidy-up, L15 Retry in side windows, L13 speed of a frame, claude2 (L12, `M-SMALL`) small faults. Next: Codex review of the day's changes after 09:42.
 
+- 09:51 (23 Dec): **the owner is happy with the speed (the 10x goals were only there to keep the work going): no more speed work. The whole run is paused** until they give their updates; helpers stop at the next good spot, nothing new starts, no merge. The hourly speed review is off (cron e42780fa deleted). Main is e225d5ef, version 0.2.0. claude2: 5-hour limit used up until 13:20.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
