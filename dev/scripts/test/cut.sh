@@ -33,7 +33,8 @@ printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/cle
 chmod +x "$live_work/claude.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh
 cut_pid=
-trap '[ -z "$cut_pid" ] || kill "$cut_pid"; live_stop' EXIT
+end() { local rc=$?; [ -z "$cut_pid" ] || kill "$cut_pid"; (exit "$rc"); live_end; }
+trap end EXIT
 # A card for a command (only that one takes a reason), then the end of the turn.
 cat >"$live_work/ask.ndjson" <<'JSON'
 {"type":"system","subtype":"init","session_id":"s","model":"m"}
@@ -76,7 +77,7 @@ settled() {
   sleep 1; live_shot "$when-back.png"
 }
 back() { tac "$live_work/cut.log" | sed "/ \(after\|before\)$/q" | grep -q "^canvas.get"; }
-empty() { ! box composer-box "$1"; }
+empty() { ! box composer-box "$1" && [ -n "$ui_read" ]; } # read, and something else is in it: its placeholder
 
 c_send() {
   local t="$when plum"

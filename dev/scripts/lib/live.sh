@@ -5,7 +5,8 @@
 #   live_init <out-dir> [--real]      # paths, env, private work dir; nothing started yet
 #   live_start                        # private sway + daemon + app + sampler; the splash is skipped
 #   ... keys / pointer_* / capture (dev/scripts/lib/drive.sh) , q / until_ok / live_* helpers below ...
-#   live_stop                         # stops what live_start started, by pid; writes soak.md
+#   live_stop                         # stops what live_start started, by pid; writes soak.md; 1 when something was wrong
+# `trap live_end EXIT` does the last for a script that exits with a status of its own.
 #
 # One session = one private sway, one daemon, one app, one sampler, one work dir, one output dir; each has
 # its own CLERSE_SOCKET / CLERSE_DATA_DIR, so any number of fake sessions run at the same time.
@@ -21,7 +22,7 @@
 # Under cap-run (which passes only CARGO_*/CLERSE_*/... through) set it after `env`: cap-run <n> <s> env LIVE_PROFILE=release ...
 #
 # The sampler (dev/scripts/lib/live-sampler.py) appends <out>/samples.csv every 10 s: time, UI RSS, daemon RSS,
-# UI CPU %, live claude processes, state; it captures the screen each time and, when the UI or the daemon
+# UI CPU %, processes of the CLIs, state; it captures the screen each time and, when the UI or the daemon
 # dies, saves the last two shots and the logs to <out>/crash/ and writes <out>/FAILED.
 
 live_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -52,7 +53,7 @@ live_init() {
   for b in clerse clerse-daemon clerse-fake-claude; do
     [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build${LIVE_PROFILE:+ --profile $LIVE_PROFILE} -p clerse-ui -p clerse-daemon)" >&2; return 1; }
   done
-  mkdir -p "$live_out" || return
+  mkdir -p "$live_out" && rm -f "$live_out/FAILED" "$live_out/FAILED.before" || return # an earlier session's
   live_work=$(mktemp -d /tmp/live.XXXXXX) || return
   mkdir -p "$live_work/project" "$live_work/data" "$live_work/transcripts" "$live_work/tasks" || return
   export CLERSE_SOCKET=$live_work/clerse.sock
@@ -85,7 +86,7 @@ live_init() {
 # live_start_daemon: the daemon on the private socket (also after a kill, for a restart).
 live_start_daemon() {
   [ -S "$CLERSE_SOCKET" ] && mv "$CLERSE_SOCKET" "$CLERSE_SOCKET.old" 2>/dev/null
-  "$live_bin/clerse-daemon" >>"$live_work/daemon.log" 2>&1 &
+  LIVE_SESSION=$live_work "$live_bin/clerse-daemon" >>"$live_work/daemon.log" 2>&1 &
   live_daemon_pid=$!
   echo "$live_daemon_pid" >"$live_work/daemon.pid"
   local i
@@ -107,6 +108,7 @@ live_start_daemon() {
 # sampler does not call it a crash.
 live_stop_daemon() {
   local sig=${1:-kill}
+  live_sampler note "$live_work" || echo "live: what stands under the daemon was not noted" >&2
   : >"$live_work/daemon.pid"
   if [ -n "$live_daemon_pid" ]; then
     kill "-${sig^^}" "$live_daemon_pid" 2>/dev/null || true
@@ -125,10 +127,11 @@ live_start() {
   live_launch_ui || return
   live_started_at=$(date +%s)
   live_frames & live_frames_pid=$!
-  python3 "$live_root/dev/scripts/lib/live-sampler.py" run "$live_out" "$live_work" "$CLERSE_SOCKET" 10 \
-    >"$live_work/sampler.log" 2>&1 &
+  live_sampler run "$live_out" "$live_work" 10 >"$live_work/sampler.log" 2>&1 &
   live_sampler_pid=$!
 }
+
+live_sampler() { python3 "$live_root/dev/scripts/lib/live-sampler.py" "$@"; }
 
 # live_frames: a display that is looked at. A headless output with nothing new to show may keep the app's next frame
 # waiting until some input comes, so what the app does by itself (a glide, the answer to an event) is drawn late or not at
@@ -154,7 +157,7 @@ cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none
-export CLERSE_UI_MAP="$CLERSE_UI_MAP"
+export CLERSE_UI_MAP="$CLERSE_UI_MAP" LIVE_SESSION="$live_work"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
@@ -185,29 +188,45 @@ live_stop_ui() {
   sleep 0.5
 }
 
-# live_stop: stop the app, the daemon, sway and the sampler by their pids; count `claude` processes that
-# outlived the session (leftovers go into <out>/leftover.txt and are then stopped); soak.md; logs copied.
+# live_stop: stop the app, the daemon, sway and the sampler by their pids; count the processes that outlived the
+# session (leftovers go into <out>/leftover.txt and are then stopped); soak.md; logs copied. 1 when the app or the daemon
+# died on its own, the sampler did not live to the end, or a process was left.
 live_stop() {
   [ -n "$live_work" ] || return 0
-  [ -z "$live_sampler_pid" ] || : >"$live_work/sampler.stop"
+  local rc=0 pid i
+  if [ -n "$live_sampler_pid" ]; then # first: its last look is at an app and a daemon nobody stopped
+    : >"$live_work/sampler.stop"
+    wait "$live_sampler_pid" 2>/dev/null ||
+      echo "$(date +%H:%M:%S) the sampler ended early: a death after that was not seen; logs/sampler.log" >>"$live_out/FAILED"
+    live_sampler_pid=
+  fi
   [ -z "$live_frames_pid" ] || kill "$live_frames_pid" 2>/dev/null || true
   live_stop_ui
   live_stop_daemon term
-  local pid i
-  for i in $(seq 10); do # the daemon's claude processes get 2 s to end
-    python3 "$live_root/dev/scripts/lib/live-sampler.py" claude-pids "$CLERSE_SOCKET" >"$live_out/leftover.txt" 2>/dev/null || true
+  stop_daemon_at "$CLERSE_SOCKET" # one the app started
+  for i in $(seq 15); do # 3 s: the guard gives the CLIs 2 s to end
+    live_sampler left "$live_work" >"$live_out/leftover.txt" || { echo "? they could not be counted" >"$live_out/leftover.txt"; break; }
     [ -s "$live_out/leftover.txt" ] || break
     sleep 0.2
   done
-  while read -r pid _; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
+  while read -r pid _; do [ "$pid" = '?' ] || kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
   [ -z "$live_sway_pid" ] || { kill "$live_sway_pid" 2>/dev/null || true; wait "$live_sway_pid" 2>/dev/null || true; }
-  [ -z "$live_sampler_pid" ] || wait "$live_sampler_pid" 2>/dev/null || true
   mkdir -p "$live_out/logs"
   cp "$live_work"/*.log "$live_out/logs/" 2>/dev/null || true
   live_soak
+  if live_failed; then sed 's/^/live: /' "$live_out/FAILED" >&2; rc=1; fi
+  if [ -s "$live_out/leftover.txt" ]; then sed 's/^/live: left after the session: /' "$live_out/leftover.txt" >&2; rc=1; fi
   # the work dir is scratch (sockets, data): removed with the session
   rm -rf "$live_work"
   live_work=
+  return $rc
+}
+# live_end: for `trap live_end EXIT`: the script's own status, or 1 when live_stop found something.
+live_end() {
+  local rc=$?
+  live_stop || rc=1
+  trap - EXIT
+  exit "$rc"
 }
 
 # ---- socket
@@ -257,6 +276,8 @@ live_pids_alive() {
   [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null &&
     { [ -z "$live_daemon_pid" ] || kill -0 "$live_daemon_pid" 2>/dev/null; }
 }
+# live_forget: a crash that was reported and recovered from no longer counts against what comes after it (soak.md has it).
+live_forget() { [ ! -e "$live_out/FAILED" ] || { cat "$live_out/FAILED" >>"$live_out/FAILED.before"; rm "$live_out/FAILED"; }; }
 # live_failed: 0 once the sampler wrote FAILED (the UI or the daemon died on its own).
 live_failed() { [ -s "$live_out/FAILED" ]; }
 
@@ -268,18 +289,19 @@ live_shot() {
 }
 
 # ui_responsive [seconds]: the app draws a frame in answer to input within the time (default 10). The pointer
-# leaves a dot stream on bare canvas (C7); a wiggle there changes the screen if a frame is drawn. Compares a shot
-# at rest with shots after a wiggle until they differ; on the canvas only (Hub/Settings may not react).
+# leaves a dot stream on bare canvas (C7). Compares the strip under it at rest with the strip after a wiggle until they
+# differ: a stream, a caret or a glide elsewhere is no answer. On the canvas only, and with the motion on.
 ui_responsive() {
-  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x x0 y
-  read -r x0 y < <(live_bare_canvas) || { x0=150 y=500; }
+  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x x0 y rest
+  read -r x0 y < <(live_bare_canvas) || { echo "live: no bare canvas for the pointer" >&2; return 1; }
   end=$(($(date +%s) + t))
   pointer_start >/dev/null 2>&1 || true
-  capture "$a" || return 1
+  strip() { magick "$1" -crop "140x20+$((x0 - 5))+$((y - 10))" +repage -depth 8 rgb:- | sha256sum; }
+  capture "$a" && rest=$(strip "$a") || return 1
   while [ "$(date +%s)" -lt "$end" ]; do
     for x in 0 40 80 120; do pointer_move $((x0 + x)) "$y" || true; done
     capture "$b" || return 1
-    [ "$(sha256sum <"$a")" != "$(sha256sum <"$b")" ] && return 0
+    [ "$(strip "$b")" = "$rest" ] || return 0
   done
   return 1
 }
@@ -343,6 +365,14 @@ live_card_takes_keys() {
   ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
 }
 
+# live_clipboard: the text on the clipboard of the session's own sway, never the desktop's.
+live_clipboard() {
+  local display
+  display=$(cat "$live_work/wayland-display" 2>/dev/null)
+  case $display in '' | wayland-1) echo "live: the session's sway has no display of its own" >&2; return 1 ;; esac
+  WAYLAND_DISPLAY=$display timeout 5 wl-paste --no-newline 2>/dev/null
+}
+
 # live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }
 
@@ -352,7 +382,7 @@ live_stuck() { echo "$(date +%H:%M:%S) $*" >>"$live_out/stuck.log"; }
 # ---- reports
 
 # live_soak: <out>/soak.md from samples.csv: RSS at start / end / peak for the app and the daemon, growth per
-# hour, crashes, stuck turns, leftover claude processes, peak claude processes.
+# hour, crashes, stuck turns, leftover processes, peak of the CLIs' processes.
 live_soak() {
   local csv=$live_out/samples.csv f=$live_out/soak.md
   {
@@ -373,14 +403,14 @@ live_soak() {
           printf "- app RSS: start %d kB, end %d kB, peak %d kB, growth %s kB/h\n", u0, u1, up, (h > 0.05 ? sprintf("%d", (u1 - u0) / h) : "n/a (under 3 min)")
           printf "- daemon RSS: start %d kB, end %d kB, peak %d kB, growth %s kB/h\n", d0, d1, dp, (h > 0.05 ? sprintf("%d", (d1 - d0) / h) : "n/a (under 3 min)")
           printf "- app CPU: mean %.1f %%\n", (cn ? cs / cn : 0)
-          printf "- live claude processes: peak %d\n", cp
+          printf "- processes of the CLIs: peak %d\n", cp
           printf "- samples that saw a death: %d\n", bad
         }' "$csv"
     else
       echo "- no samples (the session was shorter than one sampling interval)"
     fi
-    if [ -s "$live_out/FAILED" ]; then echo "- crashes:"; sed 's/^/  - /' "$live_out/FAILED"; else echo "- crashes: none"; fi
+    if live_failed || [ -s "$live_out/FAILED.before" ]; then echo "- crashes:"; cat "$live_out"/FAILED* | sed 's/^/  - /'; else echo "- crashes: none"; fi
     if [ -s "$live_out/stuck.log" ]; then echo "- stuck turns:"; sed 's/^/  - /' "$live_out/stuck.log"; else echo "- stuck turns: none"; fi
-    if [ -s "$live_out/leftover.txt" ]; then echo "- leftover claude processes after the session (stopped by pid):"; sed 's/^/  - /' "$live_out/leftover.txt"; else echo "- leftover claude processes after the session: none"; fi
+    if [ -s "$live_out/leftover.txt" ]; then echo "- leftover processes after the session (stopped by pid):"; sed 's/^/  - /' "$live_out/leftover.txt"; else echo "- leftover processes after the session: none"; fi
   } >"$f"
 }

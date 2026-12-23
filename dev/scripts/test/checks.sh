@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# The checks, checked: each one here is given the fault it is there for and has to see it.
+#
+#   dev/scripts/test/checks.sh <out-dir>
+#
+# Sessions of lib/live.sh with a daemon and no window (fake claude, no quota); half a minute. Build first (`cargo build`).
+#   count      a CLI that works is counted, and the daemon's guard is not
+#   none       a session that leaves nothing: live_stop says 0
+#   left       a process that a CLI put out of the daemon's reach is found after the session and stopped; live_stop says 1
+#   died       a daemon that is gone though nobody stopped it is seen by the sampler's last look
+#   sampler    a sampler that ended early is a fault of the session
+#   map        an element that is not drawn is gone; without a map, or with a dead app, nothing is
+#   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
+# Exits 1 when a check did not see its fault.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+top=${1:?usage: checks.sh <out-dir>}
+source "$root/dev/scripts/lib/live.sh"
+failed=0
+is() { # <what> <got> <want>
+  if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; failed=1; fi
+}
+session() { # <name> [a line of sh each CLI runs first]
+  live_init "$top/$1" || exit 1
+  python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
+  printf '#!/bin/sh\n%s\nexec "%s" "$@"\n' "${2:-}" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
+  chmod +x "$live_work/claude.sh"
+  export CLERSE_CLAUDE_BIN=$live_work/claude.sh FAKE_CLAUDE_FIXTURE=$live_work/stream.ndjson FAKE_CLAUDE_DELAY_MS=20
+  live_start_daemon || exit 1
+  q project.add "{\"path\":\"$live_work/project\"}" >/dev/null
+}
+turn() {
+  q turn.send "{\"node_id\":$(q branch.create '{"project_id":1}' | jq .id),\"prompt\":\"go\"}" >/dev/null
+  until_ok 10 nodes_ok 'any(.[]; .status == "streaming" and (.content.text | length) > 0)' || { echo "FAIL no reply runs"; exit 1; }
+}
+trap live_end EXIT
+
+session count
+is "count: none before a turn" "$(live_sampler count "$live_work")" 0
+turn
+is "count: the one that works" "$(live_sampler count "$live_work")" 1
+is "count: with the guard" "$(live_sampler left "$live_work" | wc -l)" 2
+live_stop
+is "none: live_stop" $? 0
+
+session left '(setsid sleep 300 >/dev/null 2>&1 </dev/null &)'
+turn
+live_stop 2>/dev/null
+is "left: live_stop" $? 1
+is "left: named" "$(cut -d' ' -f2- "$live_out/leftover.txt")" "sleep 300"
+sleep 0.2
+is "left: stopped" "$([ -e "/proc/$(cut -d' ' -f1 "$live_out/leftover.txt")" ]; echo $?)" 1
+
+# ended: the pid of a process that is no more.
+true & ended=$!
+wait "$ended"
+session died
+daemon=$(<"$live_work/daemon.pid")
+echo "$ended" >"$live_work/daemon.pid"
+: >"$live_work/sampler.stop"
+live_sampler run "$live_out" "$live_work"
+echo "$daemon" >"$live_work/daemon.pid"
+live_stop 2>/dev/null
+is "died: live_stop" $? 1
+is "died: named" "$(grep -c "daemon (pid $ended) died" "$live_out/FAILED")" 1
+
+session sampler
+false & live_sampler_pid=$!
+live_stop 2>/dev/null
+is "sampler: live_stop" $? 1
+
+session map
+live_ui_pid=$BASHPID # a process that lives
+is "map: none yet" "$(is_gone win-1; echo $?)" 1
+echo '{"marks":[{"name":"win-1","path":"win-1","x":1,"y":1,"w":5,"h":5}]}' >"$CLERSE_UI_MAP"
+is "map: drawn" "$(is_gone win-1; echo $?)" 1
+is "map: not drawn" "$(is_gone win-2; echo $?)" 0
+live_ui_pid=$ended
+is "map: a dead app" "$(is_gone win-2; echo $?)" 1
+live_ui_pid=
+live_stop
+
+python3 - "$root/dev/scripts/lib" "$top" <<'PY' || failed=1
+import contextlib
+import io
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from soak import Soak
+
+
+def growth(files=0, failed=0, memory=0):
+    soak = Soak.__new__(Soak)
+    soak.out, soak.behind, soak.failed = Path(sys.argv[2]), {"text": 0}, {"text": failed}
+    soak.rows = [{"phase": "text", "s": n, "rounds": 5 * n, "daemon_kb": 5000 + memory * n, "daemon_files": 20 + files * n}
+                 for n in range(40)]
+    with contextlib.redirect_stdout(io.StringIO()):
+        return len(soak.growth(["text"], soak.rows, "growth-checked.md"))
+
+
+seen = [growth(), growth(memory=1), growth(files=1), growth(failed=3), growth(memory=900)]
+if seen != [0, 0, 1, 1, 1]:
+    sys.exit(f"FAIL growth: faults named {seen}, not [0, 0, 1, 1, 1]")
+print("PASS growth")
+PY
+exit "$failed"

@@ -7,14 +7,18 @@
 #   views-win-tab#2                   the second of several, in paint order
 # `ui_names` lists them. A name that is not there, or is there twice, fails with the names there are.
 
-# ui_jq [jq options] <filter>: jq over the map.
-ui_jq() { jq "$@" "${CLERSE_UI_MAP:?drive: the app runs without CLERSE_UI_MAP}"; }
+# ui_jq [jq options] <filter>: jq over the map. 3: the app does not live (lib/live.sh knows its pid), so the map is an old one.
+ui_jq() {
+  [ -z "${live_ui_pid+known}" ] || kill -0 "$live_ui_pid" 2>/dev/null || return 3
+  jq "$@" "${CLERSE_UI_MAP:?drive: the app runs without CLERSE_UI_MAP}"
+}
 # ui_is [jq options] <filter>: the filter holds for the map now.
 ui_is() { ui_jq -e "$@" >/dev/null 2>&1; }
 # ui_names [regex]: the paths of what shows, one per line.
 ui_names() { ui_jq -r --arg re "${1:-.}" '.marks[] | select(.w > 0 and .h > 0) | .path | select(test($re))'; }
 
-# ui_box NAME: "X Y W H" of the part of it that shows. 1: not there; 2: there more than once.
+# ui_box NAME: "X Y W H" of the part of it that shows. 1: not there; 2: there more than once; 3: no map to look
+# at, or a dead app's.
 ui_box() {
   local found
   found=$(ui_jq -r --arg name "${1:?ui_box NAME}" '
@@ -25,7 +29,7 @@ ui_box() {
     | [.marks[] | select(.w > 0 and .h > 0 and .name == $want[-1])
         | select(inside(.path | split("/") | .[:-1]; $want[:-1])) | [.x, .y, .w, .h]]
     | if $q.nth then .[($q.nth | tonumber) - 1:($q.nth | tonumber)] else unique end
-    | .[] | map(tostring) | join(" ")' 2>/dev/null)
+    | .[] | map(tostring) | join(" ")' 2>/dev/null) || return 3
   case $found in
     '') return 1 ;;
     *$'\n'*) return 2 ;;
@@ -33,11 +37,15 @@ ui_box() {
   esac
 }
 
+# is_gone NAME: the app lives, and it does not draw it.
+is_gone() { local rc=0; ui_box "$1" >/dev/null || rc=$?; [ "$rc" = 1 ]; }
+
 # ui_unknown NAME: say on stderr why ui_box did not find NAME, with the names there are.
 ui_unknown() {
   local why="is not on the screen" rc=0
   ui_box "$1" >/dev/null || rc=$?
   [ "$rc" != 2 ] || why="is on the screen more than once: say inside what (outer/name) or which (name#2)"
+  [ "$rc" != 3 ] || why="cannot be looked for: the app is dead or has written no map"
   { echo "drive: \"$1\" $why; the names there are:"; ui_names | sed 's/^/  /'; } >&2
 }
 
@@ -51,13 +59,9 @@ wait_for() {
 
 # wait_gone NAME [seconds (DRIVE_WAIT, 5)]: until it does not show any more.
 wait_gone() {
-  local i rc
-  for i in $(seq $((${2:-${DRIVE_WAIT:-5}} * 20))); do
-    rc=0; ui_box "$1" >/dev/null || rc=$?
-    [ "$rc" != 1 ] || return 0
-    sleep 0.05
-  done
-  echo "drive: \"$1\" still shows after ${2:-${DRIVE_WAIT:-5}} s" >&2
+  local i
+  for i in $(seq $((${2:-${DRIVE_WAIT:-5}} * 20))); do is_gone "$1" && return 0; sleep 0.05; done
+  echo "drive: \"$1\" still shows, or the app is dead, after ${2:-${DRIVE_WAIT:-5}} s" >&2
   return 1
 }
 
@@ -141,12 +145,13 @@ hold_to() {
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
 
 # reads NAME REGEX: what is drawn in NAME's box, read by tesseract, matches REGEX (any case). UI text is light on dark:
-# negated and enlarged for it.
+# negated and enlarged for it (reads_level: the greys to spread, for text that is dim). 1: ui_read holds what it reads instead; 2: it could not be read, and ui_read is empty.
 reads() {
   local box
-  box=$(ui_box "${1:?reads NAME REGEX}") || { ui_unknown "$1"; return 1; }
-  capture "$drive_dir/reads.png" || return
+  ui_read=
+  box=$(ui_box "${1:?reads NAME REGEX}") || { ui_unknown "$1"; return 2; }
+  capture "$drive_dir/reads.png" || return 2
   ui_read=$(magick "$drive_dir/reads.png" -crop "$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")" +repage \
-    -resize 300% -colorspace Gray -level "20%,80%" -negate png:- | tesseract - - --psm 6 2>/dev/null)
+    -resize 300% -colorspace Gray -level "${reads_level:-20%,80%}" -negate png:- | tesseract - - --psm 6 2>/dev/null) || return 2
   grep -qiE -- "$2" <<<"$ui_read" || { echo "drive: \"$1\" reads: $ui_read" >&2; return 1; }
 }
