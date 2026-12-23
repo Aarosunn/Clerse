@@ -464,6 +464,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_base: None,
         context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
+        effort: String::new(),
     }
 }
 

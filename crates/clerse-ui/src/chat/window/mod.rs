@@ -345,6 +345,8 @@ pub struct ThreadWindow {
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
+    /// The model and the effort picked for the next message, while the box is not the one in use.
+    pub picked: Option<(String, String)>,
     /// Finished turns this UI clocked, by the item they are drawn under (live mode).
     pub turn_times: Vec<TurnTime>,
     /// Messages held while this window's turn runs (the tray on the full composer).
@@ -685,6 +687,7 @@ impl ThreadWindow {
             open_h: 0.,
             status: None,
             composer_ui: None,
+            picked: None,
             turn_times: vec![],
             queue: vec![],
             on_event,

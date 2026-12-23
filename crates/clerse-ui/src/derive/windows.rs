@@ -225,11 +225,11 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 }
 
 /// The name the composer's model button shows when the user has not picked a model, as the page
-/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model
-/// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
-/// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
+/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model its
+/// messages were sent with (`sent`), else the model setting (it is Claude's), else the model of the
+/// account's newest reply on this thread, else of its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
 /// a CLI that is not Claude. A later account of the same CLI is named too.
-fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
+fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> String {
     let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
@@ -239,7 +239,8 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
             .then(|| n.content.model.clone())
             .flatten()
     };
-    let raw = (model.model_name.clone().filter(|_| claude))
+    let raw = sent
+        .or_else(|| model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
@@ -836,7 +837,11 @@ fn composer(
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(ctx, nodes);
+    let sent = nodes.last().map_or_else(Default::default, |tip| {
+        let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
+        crate::state::inherited_options(tip.id, node)
+    });
+    let label = thread_model_label(ctx, nodes, sent.model);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
     // Only what came after it makes a snapshot old, not the time.
     let passed =
@@ -868,6 +873,7 @@ fn composer(
         context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: context.into(),
         model: label,
+        effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
     }
 }

@@ -295,6 +295,7 @@ pub(crate) fn main_composer() -> Composer {
         context_base: None,
         context: sample_context().into(),
         model: "Opus 5.5".into(),
+        effort: String::new(),
     }
 }
 

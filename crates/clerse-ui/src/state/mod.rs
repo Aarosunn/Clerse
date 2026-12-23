@@ -1129,6 +1129,7 @@ pub mod no_daemon;
 mod notes;
 mod picked_mode;
 mod send;
+pub(crate) use send::inherited_options;
 pub mod shells;
 pub mod side_windows;
 mod start;

@@ -1029,6 +1029,8 @@ pub enum Composer {
         /// totals only when the daemon has no breakdown.
         context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
+        /// The effort level that goes with it, as the box names it. Empty: nobody picked one.
+        effort: String,
         /// Agents that a Stop in this window ends too.
         agents: usize,
     },

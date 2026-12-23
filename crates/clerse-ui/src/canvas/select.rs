@@ -61,6 +61,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         context_base: None,
         context: Default::default(),
         model: String::new(),
+        effort: String::new(),
     });
     if scene.crumb.len() >= 3 {
         scene.crumb[1].text = title;

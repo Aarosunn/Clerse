@@ -10,25 +10,7 @@ impl Model {
     /// a chat nobody chose for sends nothing. Never the permission mode: that is the chat's own
     /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
-        let mut out = TurnOptions::default();
-        let mut account = None;
-        let mut cur = Some(from);
-        while let Some(id) = cur {
-            let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
-                break;
-            };
-            if n.role == Role::User {
-                if *account.get_or_insert(n.account_id) != n.account_id {
-                    break;
-                }
-                let c = &n.content;
-                out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or_else(|| c.effort.clone());
-            }
-            cur = n.parent_id;
-        }
-        out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
-        out
+        inherited_options(from, |id| self.nodes.iter().find(|n| n.id == id))
     }
 
     /// Put one more chip above the text box; the next turn carries it. A copy of one already
@@ -347,4 +329,30 @@ impl Model {
             options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
         }]
     }
+}
+
+/// [`Model::inherited_options`] with the caller's way to a message.
+pub(crate) fn inherited_options<'a>(
+    from: NodeId,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+) -> TurnOptions {
+    let mut out = TurnOptions::default();
+    let mut account = None;
+    let mut cur = node(from);
+    while let Some(n) = cur {
+        if n.role == Role::User {
+            if *account.get_or_insert(n.account_id) != n.account_id {
+                break;
+            }
+            let c = &n.content;
+            out.model = out.model.or_else(|| c.model.clone());
+            out.effort = out.effort.or_else(|| c.effort.clone());
+            if out.model.is_some() && out.effort.is_some() {
+                break;
+            }
+        }
+        cur = n.parent_id.and_then(&node);
+    }
+    out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
+    out
 }
