@@ -1616,13 +1616,7 @@ impl Chat {
 
 #[tokio::test]
 async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_not() {
-    let parts = [
-        START,
-        LISTS_FILES,
-        EDITS_A_FILE,
-        EDITS_A_FILE,
-        SAYS_PINEAPPLE,
-    ];
+    let parts = [START, LISTS_FILES, EDITS_A_FILE, EDITS_A_FILE, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "x.txt;notes.txt;notes.txt;y.txt", true).await;
     let first = chat.start().await;
     chat.c.finished(first).await;
@@ -1635,7 +1629,7 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
 
     let second = chat.c.turn(first, "edit").await;
     let third = chat.c.turn(second, "edit again").await;
-    let fourth = chat.c.turn(third, "say it").await;
+    let fourth = chat.c.turn(third, "list again").await;
     let found = chat.changed(&[fourth]).await;
     assert_eq!(found[0].paths, [chat.file("y.txt")]);
     for edits in [second, third] {
@@ -1648,8 +1642,21 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
 }
 
 #[tokio::test]
+async fn a_reply_that_ran_nothing_names_no_file_that_changed_meanwhile() {
+    let parts = [START, SAYS_PINEAPPLE, LISTS_FILES];
+    let mut chat = chat_writing(&script(&parts), "mine.txt;x.txt", true).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    assert!(chat.env.proj().join("mine.txt").exists());
+    let second = chat.c.turn(first, "list").await;
+    let found = chat.changed(&[second]).await;
+    assert_eq!(found[0].paths, [chat.file("x.txt")]);
+    assert_eq!(chat.node(first).await.content.changed_files, None);
+}
+
+#[tokio::test]
 async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
-    let parts = [START, LISTS_FILES, SAYS_PINEAPPLE];
+    let parts = [START, LISTS_FILES, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "x.txt;y.txt", false).await;
     let first = chat.start().await;
     chat.c.finished(first).await;
@@ -1658,7 +1665,7 @@ async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
     assert!(chat.env.proj().join("x.txt").exists());
 
     git_init(&chat.env.proj());
-    let second = chat.c.turn(first, "say it").await;
+    let second = chat.c.turn(first, "list again").await;
     let found = chat.changed(&[second]).await;
     assert_eq!(found[0].paths, [chat.file("y.txt")]);
     assert_eq!(chat.node(first).await.content.changed_files, None);

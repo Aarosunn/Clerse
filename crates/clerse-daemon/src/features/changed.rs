@@ -102,6 +102,15 @@ impl Watch {
     }
 }
 
+pub(crate) fn may_write_unnamed(tool: &ToolCall) -> bool {
+    let is_command = tool.input.get("command").is_some();
+    is_command
+        || matches!(
+            tool.kind,
+            ToolKind::Command | ToolKind::Agent | ToolKind::Other
+        )
+}
+
 pub(crate) fn edited<'a>(
     tools: impl Iterator<Item = &'a ToolCall>,
     cwd: &Path,
