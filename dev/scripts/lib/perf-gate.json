@@ -55,13 +55,13 @@
     "draws": 120,
     "views": 120,
     "reused_views": 1956,
-    "layouts": 19419,
+    "layouts": 18579,
     "shapes": 103,
     "glyphs": 0,
     "primitives": 5522,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 291772,
+    "allocs": 281781,
     "most_views": 1
   },
   "stream": {
@@ -74,7 +74,7 @@
     "primitives": 5727,
     "batches": 1290,
     "path_batches": 525,
-    "allocs": 161836,
+    "allocs": 151349,
     "most_views": 1
   },
   "tiles-20": {
