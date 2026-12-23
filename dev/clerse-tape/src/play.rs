@@ -13,13 +13,11 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Opens no gate, on the tape or live.
 const VERSION: &str = "daemon.version";
 
 #[derive(Clone)]
 struct Event {
     gate: usize,
-    /// Since the previous event or the triggering request, whichever was later.
     delay: Duration,
     msg: Value,
 }
@@ -28,7 +26,6 @@ struct Event {
 struct Plan {
     responses: HashMap<String, VecDeque<Value>>,
     events: Vec<Event>,
-    /// For a `project.list` that the tape has no answer to: tapes made by `drive` begin with `project.add`.
     projects: Vec<Value>,
     started_at: i64,
 }
@@ -70,7 +67,6 @@ fn plan(tape: &Tape) -> Plan {
     plan
 }
 
-/// Each connection restarts the tape from the top.
 pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     if !(speed > 0.0 && speed.is_finite()) {
         return Err(io::Error::new(
@@ -91,7 +87,6 @@ pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     Ok(())
 }
 
-/// (requests seen, client gone)
 type Progress = Arc<(Mutex<(usize, bool)>, Condvar)>;
 
 fn connection(mut plan: Plan, stream: UnixStream, speed: f32) -> io::Result<()> {
@@ -124,7 +119,6 @@ fn answer_requests(
             continue;
         };
         let reply = reply_for(&mut plan, method, req["id"].clone());
-        // Response first, then open the gate: events triggered by this request follow it.
         write_line(writer, &reply)?;
         if method == VERSION {
             continue;

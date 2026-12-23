@@ -12,7 +12,6 @@ use std::{
     time::Instant,
 };
 
-/// The clock starts at the first message.
 struct Log {
     file: File,
     start: Option<Instant>,
@@ -30,7 +29,6 @@ impl Log {
     }
 }
 
-/// One client at a time. Runs until killed.
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(listen);
     let listener = UnixListener::bind(listen)?;
@@ -52,12 +50,10 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
         std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, &log))
     };
     pump(client, server_w, Dir::ClientToDaemon, log);
-    // The c2d pump half-closed the daemon's socket: the daemon then closes, which ends d2c.
     let _ = d2c.join();
     Ok(())
 }
 
-/// `found` of a `FolderSettings` holds the values of variables, keys among them, and tapes get committed.
 fn leave_out_values(msg: &mut Value) {
     let found = msg
         .pointer_mut("/result/found")
