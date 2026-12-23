@@ -11,7 +11,13 @@ use crate::drivers::rpc::AskNumber;
 use crate::drivers::rpc::inbox::{End as ThreadEnd, Slot};
 use crate::drivers::rpc::link::{Exit, Link, Peer};
 use crate::drivers::rpc::message::REFUSED;
+use serde_json::Value;
 use std::sync::Arc;
+
+/// The thread that the reply to its opening names.
+pub(super) fn thread_of(reply: &Value) -> Option<&str> {
+    reply["thread"]["id"].as_str()
+}
 
 impl Peer for Shared {
     fn link(&self) -> &Link {
@@ -49,7 +55,13 @@ impl Shared {
     async fn take_in(self: &Arc<Self>, incoming: Incoming) {
         match incoming {
             Incoming::Reply { id, result } => {
-                self.link.replied(&id, result);
+                // Only the reply that opens a thread names one.
+                let opened = result.as_ref().ok().and_then(thread_of).map(str::to_owned);
+                if !self.link.replied(&id, result)
+                    && let Some(thread) = opened
+                {
+                    self.opened_for_nobody(thread);
+                }
             }
             Incoming::Request { id, request } => match (request.thread_id(), &request) {
                 (Some(thread_id), _) => self.asked(id, thread_id.to_owned(), request).await,
@@ -64,6 +76,16 @@ impl Shared {
             Incoming::UnreadReply(id) => self.link.replied_unread(&id),
             Incoming::Ignored => {}
         }
+    }
+
+    /// A thread was opened, and whoever wanted it has given up (a Stop): Codex may unload it again.
+    fn opened_for_nobody(self: &Arc<Self>, thread: String) {
+        let mut state = self.state();
+        if !state.threads.contains_key(&thread) {
+            state.left.insert(thread.clone());
+        }
+        drop(state);
+        self.leave(&thread); // not one that a chat has
     }
 
     /// Gives a thread to a chat; an earlier owner loses it.

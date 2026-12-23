@@ -101,7 +101,11 @@ enum Done {
         told_no: bool,
         why: String,
     },
-    Interrupted(Result<(), Error>),
+    /// Of the Stop of message number `n`.
+    Interrupted {
+        n: u64,
+        reply: Result<(), Error>,
+    },
     /// Codex was asked to end the command of this call.
     EndAsked {
         id: String,
@@ -146,7 +150,7 @@ pub(crate) struct CodexSession {
     /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
     /// Codex could act on an answer before it hears of the Stop.
     stopping: bool,
-    /// Codex did not answer a Stop in time.
+    /// Codex did not answer the Stop of this turn in time.
     deaf: bool,
     /// The asks without an answer.
     asks: HashMap<AskId, Asked>,
@@ -187,7 +191,7 @@ impl CodexSession {
             Done::NotSaid { ask, told_no, why } => {
                 (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
             }
-            Done::Interrupted(Err(e)) => {
+            Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
                 self.warn(format!("Codex did not take a Stop: {e}"));
             }
@@ -199,7 +203,7 @@ impl CodexSession {
             } => self.looked(&thread, &asked, runs),
             Done::Started { .. }
             | Done::Answered(None)
-            | Done::Interrupted(Ok(()))
+            | Done::Interrupted { .. }
             | Done::Asked => {}
         }
     }
@@ -261,9 +265,12 @@ impl CodexSession {
             Phase::Idle | Phase::Lost => return, // its end is in `ready`
         };
         self.stop_wanted = false;
-        let (thread, connection) = (self.thread_id.clone(), self.connection.clone());
-        self.work
-            .spawn(async move { Done::Interrupted(connection.interrupt(&thread, &turn).await) });
+        let (n, thread) = (self.sent, self.thread_id.clone());
+        let connection = self.connection.clone();
+        self.work.spawn(async move {
+            let reply = connection.interrupt(&thread, &turn).await;
+            Done::Interrupted { n, reply }
+        });
     }
 
     /// Ends a turn that Codex did not run.

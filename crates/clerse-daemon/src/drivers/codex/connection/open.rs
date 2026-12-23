@@ -3,6 +3,7 @@
 
 use super::super::command::path_text;
 use super::super::wire::{Access, Open, Opened, Rights, ThreadOptions};
+use super::receive::thread_of;
 use super::{Connection, STOPPED, ThreadEvents, take, warn};
 use crate::drivers::rpc::inbox::inbox;
 use crate::drivers::rpc::link::Error;
@@ -41,7 +42,7 @@ impl Connection {
         let shared = self.shared.clone();
         let narrow = open.widen(options.access, "").is_some();
         let opens = move |result: &Value| {
-            if let Some(thread_id) = result["thread"]["id"].as_str() {
+            if let Some(thread_id) = thread_of(result) {
                 if narrow {
                     shared.state().narrow.insert(thread_id.to_owned());
                 }

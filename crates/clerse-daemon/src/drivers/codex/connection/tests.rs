@@ -735,6 +735,52 @@ async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
     assert!(codex.refusals().is_empty());
 }
 
+/// A Stop while the thread opens: nobody waits for the reply any more, and Codex has the thread.
+#[tokio::test]
+async fn a_thread_that_opens_after_its_chat_gave_up_is_unloaded() {
+    let options = ThreadOptions {
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        access: Access::Auto,
+        config: Default::default(),
+    };
+    let fork = Open::Fork {
+        thread_id: "old".into(),
+        last_turn_id: None,
+        ephemeral: false,
+    };
+    let new = Open::New { ephemeral: false };
+    for (open, method) in [(new, "thread/start"), (fork, "thread/fork")] {
+        let mut codex = play(Limits::default(), 8);
+        let _other = codex.opens("other").await;
+        let connection = codex.connection.clone();
+        let mut opening = Box::pin(connection.open_thread(&open, &options));
+        let sent = loop {
+            let sent = tokio::select! {
+                _ = &mut opening => panic!("it has no reply"),
+                sent = codex.sent() => sent,
+            };
+            if sent["method"] == method {
+                break sent;
+            }
+            assert_eq!(sent["method"], "config/read");
+            codex.says(json!({ "id": sent["id"], "result": {} })).await;
+        };
+        drop(opening);
+        let thread = json!({ "thread": { "id": "t" } });
+        codex
+            .says(json!({ "id": sent["id"], "result": thread }))
+            .await;
+        let left = codex.serves("thread/unsubscribe", done()).await;
+        assert_eq!(left, json!({ "threadId": "t" }));
+        // A late reply about a thread that a chat has takes it from nobody.
+        let other = json!({ "thread": { "id": "other" } });
+        codex.says(json!({ "id": 999, "result": other })).await;
+        codex.is_quiet().await;
+    }
+}
+
 #[tokio::test]
 async fn a_closed_chats_turn_is_interrupted() {
     let mut codex = play(Limits::default(), 8);
