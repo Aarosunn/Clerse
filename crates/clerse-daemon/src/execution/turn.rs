@@ -454,7 +454,7 @@ impl Turn {
                         }
                     }
                     if let DriverEvent::Ask(ask) = &mut ev {
-                        paths::look(ask, &self.setup.cwd).await;
+                        paths::look(&self.app.looking, ask, &self.setup.cwd);
                     }
                     match self.handle(ev) {
                         Then::Read => {}

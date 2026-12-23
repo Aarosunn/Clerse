@@ -108,7 +108,7 @@ impl Store {
         let start_ms = start_day * DAY_MS - tz_ms;
         let end_ms = (today_day + 1) * DAY_MS - tz_ms;
 
-        let db = self.db();
+        let db = self.snapshot()?.db;
         let spend = spend_cte();
 
         // 1. Daily totals: since created_at >= start_ms, (created_at - start_ms) / DAY_MS is the

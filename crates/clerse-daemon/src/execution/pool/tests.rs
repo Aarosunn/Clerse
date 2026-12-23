@@ -998,3 +998,33 @@ async fn a_report_that_comes_while_the_limits_are_asked_for_is_newer_than_the_an
         .collect();
     assert_eq!(used, [0.9, 0.2]);
 }
+
+/// It went on in the old session, or in Bypass, without a word.
+#[tokio::test]
+async fn a_process_whose_window_cannot_be_read_does_not_stay_behind_a_clear_or_a_new_mode() {
+    let (dir, app) = app(&[]);
+    let (message, reply) = chat(&app);
+    let (_, other) = chat(&app);
+    let script = parked(&app, reply, 1);
+    let _other = parked(&app, other, 2);
+    let db = rusqlite::Connection::open(dir.path().join("pool.db")).unwrap();
+    let parent = |of: NodeId, to: &str| {
+        db.execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; UPDATE nodes SET parent_id = {to} WHERE id = {of}"
+        ))
+        .unwrap();
+    };
+    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    parent(other, "'x'");
+    assert!(app.store.window_head(other).is_err());
+    let bypass = || mode::set_mode(&app, message, PermissionMode::Bypass, None);
+    assert!(bypass().is_err());
+    let mode = mode::get_mode(&app, message).unwrap().mode;
+    assert_eq!(mode, PermissionMode::default(), "nothing has changed");
+    assert!(crate::features::clear::clear_window(&app, message).is_err());
+    assert_eq!(app.store.window_epoch(message).unwrap(), 0);
+
+    parent(other, "NULL");
+    bypass().unwrap();
+    until(|| !script.open()).await;
+}

@@ -89,6 +89,7 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
         set_aside_branch_on(&self.db(), id, node)
     }
@@ -334,6 +335,14 @@ fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<(
         "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
         params![id, node],
     )?;
+    Ok(())
+}
+
+/// The branch that begins with `node` asks the question of btw `id` again. What was denied in the btw is
+/// not in it, so it owes no note of that.
+pub(super) fn asked_again_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
+    set_aside_branch_on(db, id, node)?;
+    db.execute("UPDATE asides SET deny_note = 0 WHERE id = ?1", [id])?;
     Ok(())
 }
 
