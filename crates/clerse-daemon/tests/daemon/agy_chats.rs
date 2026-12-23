@@ -898,6 +898,11 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     let mut script = start();
     script.extend(turn(ONE, 3, "done"));
     let mut chat = chat(&script).await;
+    // No session of its login was opened yet, so it is not asked for limits (the log is read at the
+    // end: a question would be in it by then), and nothing says it failed.
+    let account = json!({ "account_id": chat.account });
+    let limits = chat.c.call("usage.refresh", account).await;
+    assert_eq!(limits, json!([]));
     let id = chat.start().await;
     chat.reply(id).await;
     let before = chat.c.nodes(chat.project).await.len();
@@ -931,11 +936,6 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     let (_, message) = chat.c.try_call("turn.send", send).await.unwrap_err();
     assert!(message.contains("no images"), "{message}");
     assert_eq!(chat.c.nodes(chat.project).await.len(), before);
-
-    // No session of its login was opened, so it is not asked for limits, and nothing says it failed.
-    let account = json!({ "account_id": chat.account });
-    let limits = chat.c.call("usage.refresh", account).await;
-    assert_eq!(limits, json!([]));
     assert!(!chat.log().contains("argv usage"));
 }
 
