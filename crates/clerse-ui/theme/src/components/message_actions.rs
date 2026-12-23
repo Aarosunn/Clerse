@@ -154,7 +154,7 @@ fn action_row<A: Copy + 'static>(
                 icon(glyph, u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
                     .group_hover(group, |s| s.text_color(color(TEXT))),
             )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .keeps_press()
             .on_click(move |_: &ClickEvent, w, cx| {
                 cx.stop_propagation();
                 on(a, w, cx)

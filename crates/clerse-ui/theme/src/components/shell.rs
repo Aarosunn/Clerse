@@ -24,7 +24,7 @@ pub fn quiet_button(
         .items_center()
         .cursor_pointer()
         .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)).text_color(color(TEXT)))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(label.into())
 }
 
@@ -146,7 +146,7 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
             spread_radius: px(0.),
         }])
         .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(label.into())
 }
 

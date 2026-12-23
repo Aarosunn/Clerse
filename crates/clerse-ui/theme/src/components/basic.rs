@@ -6,6 +6,14 @@ use gpui::{
     SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
+pub trait KeepsPress: InteractiveElement + Sized {
+    fn keeps_press(self) -> Self {
+        self.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+}
+
+impl<E: InteractiveElement> KeepsPress for E {}
+
 pub(super) fn newest<T: Default + 'static>(
     key: ElementId,
     now: T,

@@ -10,6 +10,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         parent_agent_id: None,
         tool_call_id: id.into(),
         child_node_id: None,
+        reply_node_id: None,
         description: format!("task {id}"),
         agent_type: None,
         model: None,

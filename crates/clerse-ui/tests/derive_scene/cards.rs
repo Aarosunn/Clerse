@@ -109,6 +109,7 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             parent_agent_id: None,
             tool_call_id: "t".into(),
             child_node_id: None,
+            reply_node_id: None,
             description: "scan".into(),
             agent_type: None,
             model: None,

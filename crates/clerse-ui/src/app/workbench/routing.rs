@@ -232,7 +232,7 @@ impl Workbench {
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {
             let to = (pan.0 + by.0, pan.1 + by.1);
-            self.glide_to(to, cam.zoom, clerse_theme::motion::BASE_MS);
+            self.glide_to(to, cam.zoom, clerse_theme::motion::CAMERA_REVEAL_MS);
         }
     }
 

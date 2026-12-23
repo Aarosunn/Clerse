@@ -238,6 +238,7 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
     assert_eq!(agent.answer.as_deref(), Some("Three files."));
     let [task, run] = chat_of(&mut c, id).await;
     assert_eq!(agent.child_node_id, Some(task.id));
+    assert_eq!(agent.reply_node_id, Some(run.id));
     assert_eq!(
         task.content.text, "How many files are here?",
         "without our note"

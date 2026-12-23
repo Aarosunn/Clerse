@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
-    AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 const H: f32 = 20.;
@@ -120,8 +120,7 @@ impl RenderOnce for NameField {
             .child(ring)
             .cursor_text()
             .when(!self.idle, |d| {
-                d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
+                d.keeps_press().on_click(|_, _, cx| cx.stop_propagation())
             })
             .child(div().w_full().min_w_0().overflow_hidden().child(self.input))
     }

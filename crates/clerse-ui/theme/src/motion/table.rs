@@ -81,6 +81,7 @@ macro_rules! waits {
 
 motions! {
     HOVER: 120, ease_css, PAGE, "transition: background-color .12s, color .12s";
+    MESSAGE_ACTIONS: 120, ease_css, PAGE, ".mact { position: absolute; z-index: 2; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }";
     HINT: 120, ease_css, PAGE, "pointer-events: none; transition: opacity .12s; }";
     CARET_TURN: 150, ease_css, PAGE, "transition: transform .15s; } .pcrumb .car";
     PILL_SWAP: 260, ease_lift, PAGE, "animation: pillSwap .26s cubic-bezier(.2, .8, .3, 1)";

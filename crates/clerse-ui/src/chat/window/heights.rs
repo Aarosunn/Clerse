@@ -345,6 +345,7 @@ impl Heights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::window::RowKind;
 
     const BASIS: Basis = Basis {
         scale: 1.,
@@ -360,7 +361,7 @@ mod tests {
     };
 
     fn keys(n: i64) -> Vec<RowId> {
-        (0..n).map(|i| (i, 0, 0)).collect()
+        (0..n).map(|i| RowId::new(i, RowKind::User, 0)).collect()
     }
 
     fn measured(n: i64) -> Heights {
@@ -413,7 +414,12 @@ mod tests {
                 "nearest the view first"
             );
             for i in b.iter().chain(&p.measure) {
-                h.laid(BASIS, (*i as i64, 0, 0), 120., b.contains(i));
+                h.laid(
+                    BASIS,
+                    RowId::new(*i as i64, RowKind::User, 0),
+                    120.,
+                    b.contains(i),
+                );
             }
             frames += 1;
             assert!(frames < 20, "it ends");
@@ -461,8 +467,8 @@ mod tests {
         h.in_parts(0);
         let p = h.plan(FRAME, at, None, |_| 1);
         assert!(built(&p).contains(&0) && p.measure.is_empty());
-        h.grow(half, (0, 0, 0), 3.);
-        assert_eq!(h.px_of((0, 0, 0)), Some(50.5));
+        h.grow(half, RowId::new(0, RowKind::User, 0), 3.);
+        assert_eq!(h.px_of(RowId::new(0, RowKind::User, 0)), Some(50.5));
         assert_eq!(h.shift(FRAME, at), 0., "the list corrects for it by itself");
         let p = h.plan(FRAME, at, None, |_| 1);
         assert!(!p.measure.is_empty() && !built(&p).contains(&p.measure[0]));
@@ -473,11 +479,11 @@ mod tests {
         let mut h = measured(100);
         h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(h.shift(FRAME, -2010.), 0.);
-        h.laid(BASIS, (3, 0, 0), 125., false);
-        h.laid(BASIS, (60, 0, 0), 195., false);
+        h.laid(BASIS, RowId::new(3, RowKind::User, 0), 125., false);
+        h.laid(BASIS, RowId::new(60, RowKind::User, 0), 195., false);
         assert_eq!(h.shift(FRAME, -2010.), 30.);
         h.plan(FRAME, -2040., None, |_| 1);
-        h.laid(BASIS, (4, 0, 0), 145., true);
+        h.laid(BASIS, RowId::new(4, RowKind::User, 0), 145., true);
         assert_eq!(h.shift(FRAME, -2040.), 0.);
     }
 
@@ -491,7 +497,12 @@ mod tests {
                 let p = h.plan(FRAME, at, None, |_| 60);
                 let list = built(&p);
                 for i in list.iter().chain(&p.measure) {
-                    h.laid(BASIS, (*i as i64, 0, 0), real, list.contains(i));
+                    h.laid(
+                        BASIS,
+                        RowId::new(*i as i64, RowKind::User, 0),
+                        real,
+                        list.contains(i),
+                    );
                 }
                 h.shift(FRAME, at) + h.take_pushed()
             };
@@ -533,14 +544,14 @@ mod tests {
         h.update(half, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[7], Height::Scaled(47.5));
         assert_eq!(guesses(&h), vec![99, 100], "only what never was laid out");
-        h.laid(BASIS, (7, 0, 0), 95., false);
+        h.laid(BASIS, RowId::new(7, RowKind::User, 0), 95., false);
         assert_eq!(h.rows[7], Height::Scaled(47.5));
         let half_frame = Frame {
             view: 200.,
             ..FRAME
         };
         assert!(built(&h.plan(half_frame, -350., None, |_| 1)).contains(&7));
-        h.laid(half, (7, 0, 0), 48., true);
+        h.laid(half, RowId::new(7, RowKind::User, 0), 48., true);
         assert_eq!(h.rows[7], Height::Laid(48.));
         h.update(half, &keys(102), |_| false, |_| 50.);
         assert_eq!(
