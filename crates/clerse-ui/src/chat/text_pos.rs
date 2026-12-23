@@ -1,8 +1,6 @@
-//! Places in a text, for every field one types in. gpui's input handler speaks UTF-16 offsets; the
-//! fields keep UTF-8 byte offsets.
-//!
-//! A caret stands between two characters as a reader counts them (graphemes: a flag, a family, a letter
-//! with its accent). Each function here that finds such a place reads only the text beside it.
+//! Places in the text of a field. gpui's input handler speaks UTF-16 offsets; the fields keep UTF-8
+//! byte offsets. A caret stands between two characters as a reader counts them (graphemes: a flag,
+//! a family, a letter with its accent).
 
 use std::ops::Range;
 

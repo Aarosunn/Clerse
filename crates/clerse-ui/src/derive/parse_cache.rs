@@ -135,8 +135,6 @@ impl ParseCache {
         }
     }
 
-    /// Drop every entry not asked for since the last sweep (cleared epochs, closed chats, deleted
-    /// nodes, switched projects).
     fn sweep(&mut self) {
         let now = self.derives;
         self.derives += 1;

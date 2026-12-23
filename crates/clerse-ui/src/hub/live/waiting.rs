@@ -39,9 +39,8 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// What "always allow" covers, as the toast says it: the exact tool, as the rule `allow_always` adds
-/// is the whole tool in that project. (menu.js `wtWhat` says "edits" for a file edit; Rust names the
-/// tool, so the words match the rule: `Edit` allows no `Write`.)
+/// "Always allow" is a rule for the whole tool in that project (PROTOCOL.md, `permission.respond`):
+/// `Edit` allows no `Write`, so the words name the tool.
 fn what(r: &PermissionRequest) -> String {
     plain_line(&r.tool_name)
 }
@@ -315,8 +314,7 @@ fn tag(r: &PermissionRequest) -> Option<String> {
     })
 }
 
-/// The countdown at `now`: the share of the request's whole span still left. None when the
-/// request waits for the user, or does not say when it was asked (an older daemon).
+/// `None`: the request waits for the user, or does not say when it was asked (an older daemon).
 pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     let (from, to) = r.span()?;
     let span = to - from;
@@ -456,7 +454,6 @@ pub(super) fn close_waiting(st: &mut MenuState) {
     st.row = 0;
 }
 
-/// Nobody answered `r` before its deadline: over Waiting, the say line tells (menu.js 503).
 pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) {
     if st.layer == Layer::Waiting {
         let spills = if st.editing == Editing::Spill {

@@ -1,6 +1,5 @@
-//! The text, caret, selection and undo history of a note editor. Pure: no gpui, so every
-//! editing rule is unit-tested here (`note_editor` draws it and feeds it keys).
-//! Offsets are UTF-8 bytes; the caret and the anchor stand between two characters (`text_pos`).
+//! The text, caret, selection and undo history of a note editor. Offsets are UTF-8 bytes; the
+//! caret and the anchor stand between two characters (`text_pos`).
 
 use std::ops::Range;
 

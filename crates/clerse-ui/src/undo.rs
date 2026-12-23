@@ -377,7 +377,7 @@ pub struct Undo {
     refused: Option<String>,
 }
 
-/// A thing that a list of the daemon's holds for as long as it is not deleted.
+/// What the daemon's lists leave out once it is deleted: they tell whether a call happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listed {
     Node(NodeId),
@@ -387,8 +387,7 @@ pub enum Listed {
 }
 
 impl Listed {
-    /// What `c` deletes or brings back, and whether it is there once `c` is done. A list then tells
-    /// whether that happened: for a step of undo and for a click whose answer got lost.
+    /// What `c` deletes or brings back, and whether it is there once `c` is done.
     pub fn after(c: &Call) -> Option<(Listed, bool)> {
         Some(match c {
             Call::NodeDelete { node_id } => (Listed::Node(*node_id), false),
@@ -405,7 +404,6 @@ impl Listed {
         })
     }
 
-    /// The list that holds it, if it is of workspace `project_id`.
     pub fn list(self, project_id: ProjectId) -> Call {
         match self {
             Listed::Node(_) => Call::NodeList { project_id },
@@ -662,9 +660,8 @@ impl Undo {
         self.lost.iter().any(|(of, _)| *of == s)
     }
 
-    /// The daemon listed what there is: entries of steps no answer came for go back to the side
-    /// they belong to. `there`: whether a thing is there as far as the lists tell (`None`: not listed
-    /// yet). One that is done in part counts as done, so `u` brings back all of it.
+    /// `there`: whether a thing is there as far as the lists tell (`None`: not listed yet). A step
+    /// done in part counts as done, so `u` brings back all of it.
     pub fn settle_lost(&mut self, there: impl Fn(Surface, Listed) -> Option<bool>) {
         for (s, e) in std::mem::take(&mut self.lost) {
             let told: Option<Vec<bool>> = (e.redo.iter().filter_map(Listed::after))

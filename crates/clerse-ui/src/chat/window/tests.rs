@@ -441,8 +441,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     assert!(t.hold.is_none());
 }
 
-/// A click names the row it was on, which is the same one after a `/clear` made the thread another;
-/// the hold ends on its timer from the state change alone, without any draw.
 #[gpui::test]
 fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppContext) {
     clerse_theme::motion::force_on();

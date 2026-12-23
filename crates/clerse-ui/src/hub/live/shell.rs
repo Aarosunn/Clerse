@@ -1,30 +1,23 @@
-//! Waiting's shell colouring (docs/artifact/menu.js `wtHl`, 371-394): comments, strings, `$vars`,
-//! operators, flags, keywords and the command word (the first word of each step).
-//!
-//! One pass over the whole command, which knows what it is in: a quote, a heredoc, a `$( )`, a `${ }`,
-//! arithmetic. So what runs never looks like a comment or a string, however the lines are broken.
+//! Waiting's shell colouring: what runs never looks like a comment or a string.
 
 use std::collections::VecDeque;
 use std::ops::Range;
 
 use crate::hub::model::{Tok, Tone};
 
-/// menu.js `WT_KW`.
 const KEYWORDS: [&str; 16] = [
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case",
     "esac", "function", "return", "exit",
 ];
 
-/// Operators, longest first where one starts another.
+/// The first that fits is taken, so a longer one stands before its own beginning.
 const OPS: [&str; 19] = [
     "&&", "||", "2>&1", "&>>", "&>", ">>", ">&", ">(", "<&", "<<<", "<<-", "<<", "<(", "|&", "|",
     ";", ">", "<", "&",
 ];
 
-/// Operators that end a step: a command comes next.
 const ENDS: [&str; 6] = ["&&", "||", "|&", "|", ";", "&"];
 
-/// A command as coloured lines, one for each of its own.
 pub(super) fn script(cmd: &str) -> Vec<Vec<Tok>> {
     let mut lines = vec![vec![]];
     for p in pieces(cmd) {
@@ -33,8 +26,6 @@ pub(super) fn script(cmd: &str) -> Vec<Vec<Tok>> {
     lines
 }
 
-/// A command as coloured lines, one step per line (menu.js `/ (?=&&|\|\||\||;)/`): the steps after the
-/// first indented two spaces.
 pub(super) fn steps(cmd: &str) -> Vec<Vec<Tok>> {
     let mut lines = vec![vec![]];
     let mut parts = pieces(cmd).into_iter().peekable();
@@ -53,7 +44,6 @@ pub(super) fn steps(cmd: &str) -> Vec<Vec<Tok>> {
     lines
 }
 
-/// `text` goes on at the end of `lines`. Runs of one tone join, so a plain stretch is one run.
 fn push_lines(lines: &mut Vec<Vec<Tok>>, text: &str, tone: Tone) {
     for (n, part) in text.split('\n').enumerate() {
         if n > 0 {
@@ -74,46 +64,36 @@ fn push_lines(lines: &mut Vec<Vec<Tok>>, text: &str, tone: Tone) {
 struct Piece {
     at: Range<usize>,
     tone: Tone,
-    /// An operator that a line may break before.
     new_step: bool,
 }
 
-/// What a place in a command is in, inside of what is around it.
 #[derive(Clone, Copy, PartialEq)]
 enum In {
     /// `( )`, or as part of a word: `$( )`, `<( )`.
-    Sub { word: bool },
-    /// `case` to `esac`, where a `)` ends a pattern.
+    Sub {
+        word: bool,
+    },
     Case,
-    /// `" "`.
     Quote,
-    /// Backticks.
     Tick,
-    /// `${ }`.
     Brace,
-    /// `(( ))`, with this many `(` open in it.
+    /// How many `(` are open in it.
     Math(u32),
-    /// The text of a heredoc.
     Doc,
 }
 
-/// A heredoc whose text starts at the next line.
+/// Its text starts at the next line.
 struct Heredoc {
     end: String,
-    /// `<<-`: its last line may be indented with tabs.
     tabs: bool,
     /// Its delimiter is quoted: nothing in it runs.
     literal: bool,
 }
 
-/// A heredoc's text that is being read.
 struct Doc {
     text_end: usize,
-    /// Where its last line, the delimiter, ends.
     end: usize,
-    /// What is around it: this many of [`Scan::stack`].
     depth: usize,
-    /// The heredocs of the same line that come after it.
     rest: VecDeque<Heredoc>,
 }
 
@@ -124,7 +104,6 @@ struct Scan<'a> {
     stack: Vec<In>,
     docs: Vec<Doc>,
     pending: VecDeque<Heredoc>,
-    /// How many quotes and heredocs, and how many backticks, are in `stack`.
     quotes: usize,
     ticks: usize,
     /// The next word is a command.
@@ -133,7 +112,6 @@ struct Scan<'a> {
     fresh: bool,
 }
 
-/// `text` in coloured pieces, without a gap.
 fn pieces(text: &str) -> Vec<Piece> {
     let mut s = Scan {
         text,
@@ -187,17 +165,14 @@ impl<'a> Scan<'a> {
         self.ticks -= usize::from(old == Some(In::Tick));
     }
 
-    /// What is taken next is a part of a word, which is no command any more.
     fn word_goes_on(&mut self) {
         (self.expect, self.fresh) = (false, false);
     }
 
-    /// What is taken next is where a command starts.
     fn command_starts(&mut self) {
         (self.expect, self.fresh) = (true, true);
     }
 
-    /// `$(`, `$((`, `${` or a backtick, which stand for the same in a quote as outside.
     fn substitution(&mut self) -> bool {
         let rest = self.rest();
         let (new, len) = if rest.starts_with("$((") {
@@ -213,7 +188,6 @@ impl<'a> Scan<'a> {
         };
         self.take(len, Tone::Var);
         if new == In::Tick && self.ticks > 0 {
-            // It closes the open one, and what was left open in it.
             while self.stack.last() != Some(&In::Tick) && self.stack.last() != Some(&In::Doc) {
                 self.pop();
             }
@@ -231,7 +205,6 @@ impl<'a> Scan<'a> {
         true
     }
 
-    /// In a quote, a heredoc or a `${ }`: text, but for what is run in it.
     fn in_text(&mut self) {
         let inside = *self.stack.last().expect("it is in one");
         let tone = match inside {
@@ -412,7 +385,6 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The line with a `<<` is over: the text of its heredoc starts here.
     fn start_doc(&mut self) {
         let Some(new) = self.pending.pop_front() else {
             return;
@@ -450,7 +422,6 @@ impl<'a> Scan<'a> {
         self.push(In::Doc);
     }
 
-    /// All that was left open in the heredoc ends with it.
     fn end_doc(&mut self) {
         let doc = self.docs.pop().expect("one ends");
         while self.stack.len() > doc.depth {
@@ -468,12 +439,10 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// `'...'` from its first quote to its last, or the end.
 fn literal(rest: &str) -> usize {
     rest[1..].find('\'').map_or(rest.len(), |j| j + 2)
 }
 
-/// The same with backslash escapes, as in `$'...'`.
 fn escaped(rest: &str) -> usize {
     let mut chars = rest.char_indices().skip(1);
     while let Some((j, c)) = chars.next() {
@@ -486,7 +455,6 @@ fn escaped(rest: &str) -> usize {
     rest.len()
 }
 
-/// `$name` at the start of `rest`.
 fn var(rest: &str) -> Option<usize> {
     let after = rest.strip_prefix('$')?;
     let n = after
@@ -495,7 +463,6 @@ fn var(rest: &str) -> Option<usize> {
     (n > 0).then_some(n + 1)
 }
 
-/// The heredoc whose delimiter is the first word of `after`.
 fn delimiter(after: &str, tabs: bool) -> Option<Heredoc> {
     let mut end = String::new();
     let mut literal = false;
@@ -517,8 +484,6 @@ fn delimiter(after: &str, tabs: bool) -> Option<Heredoc> {
     (literal || !end.is_empty()).then_some(Heredoc { end, tabs, literal })
 }
 
-/// A word: up to a space, the end, or where an operator, a quote or a substitution starts (at least one
-/// character). A backslash takes the next character with it.
 fn word(rest: &str) -> usize {
     let mut chars = rest.char_indices();
     let mut first = true;
@@ -574,7 +539,6 @@ mod tests {
                 ("$LOG".into(), Var),
                 (";".into(), Op),
                 ("echo".into(), Command),
-                // A `$` inside a word stays in it (menu.js: only `$(` and `${` end a word).
                 ("exit=$?".into(), Plain),
                 ("# done".into(), Comment),
             ]
@@ -604,7 +568,6 @@ mod tests {
         );
     }
 
-    /// In each of these `rm` runs, whatever stands before it.
     #[test]
     fn what_runs_is_never_a_comment_or_a_string() {
         for cmd in [
@@ -664,7 +627,6 @@ mod tests {
     }
 
     proptest! {
-        /// Nothing of a command is left out or doubled, however broken it is.
         #[test]
         fn the_text_comes_back_whole(parts in proptest::collection::vec(
             prop::sample::select(vec![

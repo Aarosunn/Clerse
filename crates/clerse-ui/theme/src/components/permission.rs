@@ -11,8 +11,8 @@ pub fn perm_timeout_soon(seconds_left: Option<u32>) -> bool {
     seconds_left.is_some_and(|left| left <= 10)
 }
 
-/// The permission card's countdown label (M34, artifact `times out in Ns`), after what answers it now
-/// when that is no key. A card without a deadline (`None`) says only that.
+/// What answers the card, when that is no key, stands before the countdown. A card without a
+/// deadline (`None`) says only that.
 pub fn perm_timeout_label(seconds_left: Option<u32>, keys: CardKeys) -> String {
     let how = match keys {
         CardKeys::Work => None,
