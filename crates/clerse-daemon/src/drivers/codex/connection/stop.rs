@@ -2,6 +2,7 @@
 
 use super::super::wire::same_turn;
 use super::{Message, Routed, RunningCommand, Shared, warn};
+use crate::drivers::rpc::inbox::Slot;
 use crate::drivers::rpc::link::Error;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -106,7 +107,7 @@ impl Shared {
 
     /// Ends what an interrupted turn or a closed chat left running, and nothing else. Tells the chat
     /// what may run on: it has already heard that the turn is stopped.
-    async fn end_commands(&self, thread: String, commands: Vec<RunningCommand>) {
+    async fn end_commands(self: &Arc<Self>, thread: String, commands: Vec<RunningCommand>) {
         let ended = self.end_each(&thread, &commands).await;
         let item = |id: &str| (thread.clone(), id.to_owned());
         let (left, slot) = {
@@ -131,13 +132,8 @@ impl Shared {
         eprintln!("clerse-daemon: warn: codex: ended commands may run on: {left:?}");
         let told = slot.is_some();
         if let Some(slot) = slot {
-            let routed = Routed {
-                thread_id: thread.clone(),
-                message: Message::StillRunning(left.clone()),
-            };
-            // Not the reader: this may wait, and holds nobody back. A chat that does not read for
-            // so long loses its place anyway.
-            slot.queue(routed, self.link.limits.request).await;
+            self.tell(slot, &thread, Message::StillRunning(left.clone()))
+                .await;
         }
         // Only now: who waits for the end of this finds the word about it in the queue
         // ([`Connection::commands_ended`]). A chat that was closed meanwhile has them ended again.
@@ -150,9 +146,21 @@ impl Shared {
         }
     }
 
+    /// Tells the chat of `slot` something of `thread`, from beside the reader: this may wait, and holds
+    /// nobody back. A chat that does not hear it loses the thread, and what still runs is ended.
+    async fn tell(self: &Arc<Self>, slot: Slot<Routed>, thread: &str, message: Message) {
+        let routed = Routed {
+            thread_id: thread.to_owned(),
+            message,
+        };
+        if !slot.queue(routed, self.link.limits.request).await {
+            self.forget_thread(|s| s.same(&slot));
+        }
+    }
+
     /// Returns the items of the commands that are over for sure. One failure does not keep the
     /// others alive.
-    async fn end_each(&self, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
+    async fn end_each(self: &Arc<Self>, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
         let mut named = Vec::new();
         let mut unnamed = Vec::new();
         for RunningCommand { item_id, terminal } in commands {
