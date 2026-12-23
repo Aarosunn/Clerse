@@ -5,8 +5,9 @@
 #
 # All cases run once, then the quick ones (LIVE_QUICK) in rounds while time is left. --cases (or LIVE_CASES="a b c"): only
 # those, once. --jobs: the cases dealt over N sessions side by side, each in <out>/job<i>/, not with --real.
-# After each case, or it FAILs: the app and the daemon live; the canvas under the pointer answers within 10 s; every message
-# sent is stored; no reply is stuck streaming. <name>_kill is <name> with the daemon killed at that moment and started again.
+# After each case, or it FAILs: the app and the daemon live; the app draws within 10 s of a move of the pointer (a PASS row
+# names the longest wait); every message sent is stored; no reply is stuck streaming. <name>_kill is <name> with the daemon
+# killed at that moment and started again.
 # At the end a process the daemon started that still runs is a FAIL ("leftover").
 # <out>/break.csv: case,round,status,detail,shot; summary.md, soak.md, samples.csv.
 # The fake replays the deny fixture (a Write card a turn), an 800-chunk stream or a text. --real: the real claude (haiku,
@@ -756,7 +757,7 @@ recover() {
 }
 run_case() {
   local name=$1 fn=c_$1 rc shot="break/$1-$round.png" lost why died=
-  detail=
+  detail= ui_slowest=0
   ensure_window || echo "break: no window before $name" >&2
   ui_idle 30 || echo "break: the app was still busy 30 s before $name" >&2
   wait_still || echo "break: the canvas was not at rest before $name" >&2
@@ -778,7 +779,7 @@ run_case() {
     sleep 20
     [ "$(streaming_count)" = 0 ] || { why="a turn is stuck streaming 20 s after the case"; live_stuck "$name round $round: $why"; }
   fi
-  if [ $rc = 0 ] && [ -z "$why" ]; then record "$name" PASS "$detail" "$shot"; else record "$name" FAIL "${detail:+$detail; }$why" "$shot"; fi
+  if [ $rc = 0 ] && [ -z "$why" ]; then record "$name" PASS "$detail; drawn within $ui_slowest ms of the pointer" "$shot"; else record "$name" FAIL "${detail:+$detail; }$why" "$shot"; fi
   if [ -n "$died" ]; then recover; fi
 }
 
