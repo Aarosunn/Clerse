@@ -102,7 +102,6 @@ impl Workbench {
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;
         };
-        self.win_drag = None;
         self.carry_home(cx);
         self.cancel_hold();
         let there = opening(own, c);

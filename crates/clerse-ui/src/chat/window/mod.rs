@@ -295,7 +295,7 @@ pub struct ThreadWindow {
     pub tile: bool,
     pub staged: bool,
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
+    /// How it last came onto the canvas or unfolded: (folded, entry, when).
     pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
     swapped: Option<f64>,
     unfold: clerse_theme::motion::Tween,

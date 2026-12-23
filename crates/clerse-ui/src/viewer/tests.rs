@@ -65,10 +65,9 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
 }
 
 #[test]
-fn ids_round_trip_and_never_meet_node_or_pinned_ids() {
+fn ids_round_trip_and_never_meet_node_ids() {
     assert_eq!(view_of_win(view_win(7)), Some(7));
     assert_eq!(view_of_win(7), None, "a node id");
-    assert_eq!(view_of_win(crate::derive::pinned_win(0)), None);
     assert_eq!(view_of_win((1 << 62) | (2 << 16)), None);
 }
 

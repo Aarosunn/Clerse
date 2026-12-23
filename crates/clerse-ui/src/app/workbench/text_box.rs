@@ -1,6 +1,8 @@
 //! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
 //! are for.
 
+use std::cell::Cell;
+
 use super::*;
 use crate::chat::queue::Message;
 use crate::state::MODAL_GRACE_MS;
@@ -57,6 +59,43 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn box_now(&self) -> BoxAt {
+        BoxAt {
+            line: self.composer_win,
+            project: self.workspace,
+        }
+    }
+
+    /// A file picker opens for the box in use. Until [`Self::files_come`] the answer follows that box
+    /// to the line it becomes.
+    pub(crate) fn files_asked(&mut self) -> Rc<Cell<BoxAt>> {
+        let to = Rc::new(Cell::new(self.box_now()));
+        self.pickers.push(to.clone());
+        to
+    }
+
+    pub(crate) fn files_come(&mut self, to: Rc<Cell<BoxAt>>) -> BoxAt {
+        self.pickers.retain(|p| !Rc::ptr_eq(p, &to));
+        to.get()
+    }
+
+    /// The box of `line` in workspace `project` is that of `now` from here on.
+    pub(super) fn box_becomes(
+        &self,
+        line: WinId,
+        project: Option<clerse_protocol::ProjectId>,
+        now: BoxAt,
+    ) {
+        let line = Some(line);
+        for p in self
+            .pickers
+            .iter()
+            .filter(|p| p.get() == BoxAt { line, project })
+        {
+            p.set(now);
+        }
+    }
+
     pub(crate) fn settle_coming(&mut self, cx: &mut Context<Self>) {
         let settled = (self.live_mut()).map(|l| std::mem::take(&mut l.model.coming.settled));
         for (c, made) in settled.unwrap_or_default() {
@@ -75,6 +114,11 @@ impl Workbench {
         let (win, tip) = line.map_or((node, node), |l| (l.head, l.tip));
         let win = win as WinId;
         let chat = m.inherited_options(tip);
+        let now = BoxAt {
+            line: Some(win),
+            project: c.project,
+        };
+        self.box_becomes(c.line, c.project, now);
         self.controls.follow(win, tip, || chat);
         let mut words = self.drafts.remove(&c.line);
         if self.composer_win == Some(c.line) {
@@ -109,6 +153,11 @@ impl Workbench {
 
     fn new_line_refused(&mut self, c: Coming, cx: &mut Context<Self>) {
         let home = self.home_of(&c);
+        let now = BoxAt {
+            line: Some(home),
+            project: c.project,
+        };
+        self.box_becomes(c.line, c.project, now);
         let typing = self.composer_win == Some(c.line);
         let caret = self.input.read(cx).caret();
         let mut words = self.take_words(&c, Some(home), cx);

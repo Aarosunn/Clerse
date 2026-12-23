@@ -106,7 +106,7 @@ fn a_box_names_what_its_thread_was_sent_with() {
     m.nodes.push(head);
     assert_eq!(boxed(&m, 7), says("Sonnet 5.5", "Low"));
     m.nodes[6].content.model = Some("opus".into());
-    assert_eq!(boxed(&m, 7), says("Opus 5.5", "Low"));
+    assert_eq!(boxed(&m, 7), says("Opus 5.5", ""), "sent without a level");
     assert_eq!(boxed(&m, 1), says("Sonnet 5.5", "Low"));
     m.nodes[4].account_id = 4;
     m.nodes[5].account_id = 4;

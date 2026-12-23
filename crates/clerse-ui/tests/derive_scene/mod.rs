@@ -7,9 +7,7 @@ use clerse_protocol::{
 use clerse_ui::canvas::scene::DiffBanner;
 use clerse_ui::canvas::scene::*;
 use clerse_ui::canvas::section;
-use clerse_ui::derive::{
-    Derived, PinnedFile, UiState, derive, format_duration, pinned_win, relative_time,
-};
+use clerse_ui::derive::{Derived, UiState, derive, format_duration, relative_time};
 use clerse_ui::state::Model;
 use serde_json::{Value, json};
 
