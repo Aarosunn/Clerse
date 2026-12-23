@@ -353,7 +353,9 @@ fn a_verdict_is_one_line_for_one_request() {
         (No::Unanswered, "The user declined to answer"),
         (
             No::Because("not\nnow".into()),
-            "The user refused this call and said: not\nnow",
+            "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it \
+             was a file edit, the new_string was NOT written to the file). To tell you how to proceed, \
+             the user said:\nnot\nnow",
         ),
         (
             No::PutOff,
