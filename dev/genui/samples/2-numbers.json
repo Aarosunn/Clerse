@@ -1,0 +1,352 @@
+{
+"prompt": "My Rust build takes 74 s: codegen 31, type checking 17, linking 14, build scripts 8, proc macros 4. Last month it was 96 s. Where should I look first?",
+"model": "claude-haiku-5-5",
+"output_tokens": 663,
+"cost_usd": 0.0013190800000000003,
+"deltas": [
+[
+2536,
+"Start with codeg"
+],
+[
+2550,
+"en, which tak"
+],
+[
+2571,
+"es 31 "
+],
+[
+2590,
+"of the 74"
+],
+[
+2609,
+" seconds"
+],
+[
+2628,
+" (42%)."
+],
+[
+2650,
+" Linking is"
+],
+[
+2672,
+" the next cheap"
+],
+[
+2696,
+"est win at 14"
+],
+[
+2721,
+" seconds."
+],
+[
+2745,
+"\n\n```ui"
+],
+[
+2771,
+"\nroot = Col(["
+],
+[
+2792,
+"chart, not"
+],
+[
+2813,
+"es])\nch"
+],
+[
+2834,
+"art = B"
+],
+[
+2859,
+"ar(\"Build"
+],
+[
+2878,
+" phases, now"
+],
+[
+2899,
+" (s)\","
+],
+[
+2920,
+" [\"codeg"
+],
+[
+2941,
+"en\", \"typ"
+],
+[
+2963,
+"eck\", \""
+],
+[
+2985,
+"link\", \"build"
+],
+[
+3006,
+" scripts\","
+],
+[
+3027,
+" \"proc mac"
+],
+[
+3049,
+"ros\"], [31,"
+],
+[
+3069,
+" 17, 14,"
+],
+[
+3092,
+" 8, 4],"
+],
+[
+3114,
+" \"s\")\nnotes"
+],
+[
+3134,
+" = Row([a,"
+],
+[
+3157,
+" b])\na ="
+],
+[
+3177,
+" Stat(\"Total now"
+],
+[
+3199,
+"\", \"74 s\","
+],
+[
+3221,
+" \"was 96 s"
+],
+[
+3242,
+"\")\nb = St"
+],
+[
+3265,
+"at(\"Codegen"
+],
+[
+3287,
+" share\", \"42%\","
+],
+[
+3307,
+" \"31 of"
+],
+[
+3326,
+" 74 s"
+],
+[
+3347,
+"\")\n```"
+],
+[
+3367,
+"\n\nFor codegen"
+],
+[
+3387,
+", check whether"
+],
+[
+3407,
+" you're building with"
+],
+[
+3427,
+" `opt-"
+],
+[
+3447,
+"level` above "
+],
+[
+3468,
+"0 in d"
+],
+[
+3493,
+"ev, and whether"
+],
+[
+3517,
+" incremental compil"
+],
+[
+3543,
+"ation is on."
+],
+[
+3562,
+" Splitting"
+],
+[
+3583,
+" large crates"
+],
+[
+3602,
+" or trim"
+],
+[
+3623,
+"ming heav"
+],
+[
+3643,
+"y generics"
+],
+[
+3663,
+" also cu"
+],
+[
+3681,
+"ts it."
+],
+[
+3701,
+" For linking"
+],
+[
+3725,
+", try `m"
+],
+[
+3750,
+"old` or `"
+],
+[
+3777,
+"lld`,"
+],
+[
+3799,
+" which often cu"
+],
+[
+3820,
+"ts link time s"
+],
+[
+3841,
+"harply."
+],
+[
+3862,
+" Build scripts"
+],
+[
+3884,
+" and proc mac"
+],
+[
+3904,
+"ros are small,"
+],
+[
+3926,
+" so leave them"
+],
+[
+3945,
+" for later."
+],
+[
+3964,
+"\n\nI can't see"
+],
+[
+3985,
+" your project from here"
+],
+[
+4006,
+", so I don"
+],
+[
+4033,
+"'t know what changed"
+],
+[
+4057,
+" between 96 s"
+],
+[
+4076,
+" and 74 "
+],
+[
+4093,
+"s. If you"
+],
+[
+4112,
+" share your `"
+],
+[
+4131,
+"Cargo."
+],
+[
+4153,
+"toml` and `"
+],
+[
+4178,
+".cargo/"
+],
+[
+4200,
+"config.toml`"
+],
+[
+4224,
+", I can point to"
+],
+[
+4246,
+" the specific settings"
+],
+[
+4270,
+". Running `c"
+],
+[
+4293,
+"argo build --tim"
+],
+[
+4314,
+"ings` will also show"
+],
+[
+4340,
+" which crates dominate cod"
+],
+[
+4357,
+"egen."
+]
+]
+}

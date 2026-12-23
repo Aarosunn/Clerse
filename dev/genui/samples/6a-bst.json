@@ -1,0 +1,240 @@
+{
+"prompt": "Show me how inserting 5 into a binary search tree with 8, 3, 10, 1, 6, 14 works.",
+"model": "claude-haiku-5-5",
+"output_tokens": 704,
+"cost_usd": 0.00133558,
+"deltas": [
+[
+2920,
+"Inserting 5"
+],
+[
+2946,
+" walks down from"
+],
+[
+2976,
+" the root, going left"
+],
+[
+2981,
+" at 8, right"
+],
+[
+2997,
+" at 3, and"
+],
+[
+3013,
+" left at 6,"
+],
+[
+3038,
+" where the empty spot"
+],
+[
+3065,
+" becomes 5's"
+],
+[
+3086,
+" home.\n\n```ui"
+],
+[
+3108,
+"\nroot = Col(["
+],
+[
+3133,
+"steps, tree])"
+],
+[
+3157,
+"\nsteps = Ste"
+],
+[
+3173,
+"ps(\"Insert"
+],
+[
+3192,
+" 5\", ["
+],
+[
+3215,
+"Step(\"At 8\","
+],
+[
+3236,
+" \"done\", \"5 "
+],
+[
+3259,
+"< 8, go left"
+],
+[
+3281,
+"\"), Step(\"At"
+],
+[
+3304,
+" 3\", \"done\","
+],
+[
+3326,
+" \"5 > 3"
+],
+[
+3348,
+", go right\"),"
+],
+[
+3371,
+" Step(\"At 6\","
+],
+[
+3393,
+" \"done\", \"5 "
+],
+[
+3415,
+"< 6, left child"
+],
+[
+3433,
+" is empty\"),"
+],
+[
+3452,
+" Step(\"Place\", \""
+],
+[
+3474,
+"done\", \"5 bec"
+],
+[
+3490,
+"omes left child of "
+],
+[
+3510,
+"6\")])\ntree"
+],
+[
+3533,
+" = Tree(\"BST"
+],
+[
+3556,
+" after inserting 5\","
+],
+[
+3580,
+" [\"8\", [\"3"
+],
+[
+3603,
+"\", \"1\", [\"6"
+],
+[
+3626,
+"\", \"5*\", null]"
+],
+[
+3649,
+"], [\"10\", null,"
+],
+[
+3673,
+" \"14\"]])\n```"
+],
+[
+3694,
+"\n\nEach"
+],
+[
+3714,
+" comparison"
+],
+[
+3735,
+" discards one"
+],
+[
+3755,
+" whole sub"
+],
+[
+3776,
+"tree,"
+],
+[
+3797,
+" so the search"
+],
+[
+3817,
+" takes one"
+],
+[
+3838,
+" step per level"
+],
+[
+3858,
+", here "
+],
+[
+3879,
+"3 com"
+],
+[
+3905,
+"parisons."
+],
+[
+3929,
+" The tree st"
+],
+[
+3951,
+"ays valid"
+],
+[
+3972,
+" because 5"
+],
+[
+3994,
+" is gre"
+],
+[
+4014,
+"ater than "
+],
+[
+4037,
+"3 and"
+],
+[
+4058,
+" less than "
+],
+[
+4080,
+"6, "
+],
+[
+4100,
+"8, and"
+],
+[
+4123,
+" the other ke"
+],
+[
+4144,
+"ys on its path."
+]
+]
+}

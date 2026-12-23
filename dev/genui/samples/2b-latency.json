@@ -1,0 +1,320 @@
+{
+"prompt": "p50 latency went 120, 118, 131, 160, 210, 205 ms from March to August while p99 went 400, 410, 520, 900, 1500, 1450. whats going on",
+"model": "claude-sonnet-5-6",
+"output_tokens": 416,
+"cost_usd": 0.0230618,
+"deltas": [
+[
+1938,
+"The"
+],
+[
+2254,
+" t"
+],
+[
+2255,
+"ail degraded far"
+],
+[
+2255,
+" more than the median: p99 "
+],
+[
+2255,
+"grew about 3.75"
+],
+[
+2255,
+"x"
+],
+[
+2255,
+" from"
+],
+[
+2255,
+" March to July"
+],
+[
+2256,
+" while p50 grew 1"
+],
+[
+2287,
+".75x, which"
+],
+[
+2323,
+" su"
+],
+[
+2359,
+"ggests a slow"
+],
+[
+2394,
+" path"
+],
+[
+2524,
+" that a grow"
+],
+[
+2524,
+"ing share of requests hit,"
+],
+[
+2525,
+" or que"
+],
+[
+2540,
+"ue"
+],
+[
+2580,
+"ing as something"
+],
+[
+2612,
+" nears saturation.\n\n```"
+],
+[
+2650,
+"ui\nroot = Col"
+],
+[
+2685,
+"([n"
+],
+[
+2723,
+"ums, ch"
+],
+[
+2759,
+"art])\nnums = Row"
+],
+[
+2795,
+"([a, b, c])"
+],
+[
+2834,
+"\na = Stat(\"p50"
+],
+[
+2868,
+","
+],
+[
+2906,
+" Mar → Aug\","
+],
+[
+2940,
+" \"120 → 205 "
+],
+[
+2977,
+"ms\", \"1.7x\")"
+],
+[
+3013,
+"\nb = Stat(\"p"
+],
+[
+3050,
+"99, Mar → A"
+],
+[
+3085,
+"ug\", \"400 → 1"
+],
+[
+3123,
+"450 ms\", \"3."
+],
+[
+3160,
+"6x\")\nc ="
+],
+[
+3193,
+" Stat(\"p99 /"
+],
+[
+3229,
+" p50\", \"3.3"
+],
+[
+3263,
+" → 7.1\","
+],
+[
+3299,
+" \"peaked in July\")"
+],
+[
+3334,
+"\nchart = Line(\""
+],
+[
+3368,
+"Latency by month\", "
+],
+[
+3403,
+"[\"Mar\", \""
+],
+[
+3440,
+"Apr\", \"May\", \""
+],
+[
+3473,
+"Jun\", \"J"
+],
+[
+3515,
+"ul\", \"Aug\"],"
+],
+[
+3559,
+" [Series(\"p50\", ["
+],
+[
+3593,
+"120, 118, "
+],
+[
+3631,
+"131, 160, "
+],
+[
+3665,
+"210, 205]),"
+],
+[
+3700,
+" Series(\"p99\","
+],
+[
+3737,
+" [400, 410,"
+],
+[
+3772,
+" 520, 900,"
+],
+[
+3807,
+" 1500, 1"
+],
+[
+3844,
+"450])], \"ms"
+],
+[
+3879,
+"\")\n```\n\np99"
+],
+[
+3915,
+" moved first in a"
+],
+[
+3951,
+" clear way (May),"
+],
+[
+3992,
+" and the August plateau could"
+],
+[
+4029,
+" mean load st"
+],
+[
+4059,
+"opped growing"
+],
+[
+4095,
+" or something was part"
+],
+[
+4126,
+"ly fixed"
+],
+[
+4161,
+", but these num"
+],
+[
+4194,
+"bers can't"
+],
+[
+4227,
+" tell those ap"
+],
+[
+4267,
+"art. Overl"
+],
+[
+4307,
+"ay monthly request"
+],
+[
+4348,
+" rate, DB"
+],
+[
+4387,
+" and connection-p"
+],
+[
+4428,
+"ool wait, G"
+],
+[
+4466,
+"C pauses"
+],
+[
+4504,
+" and deploy"
+],
+[
+4545,
+" dates from May"
+],
+[
+4582,
+", and compare"
+],
+[
+4622,
+" traces of a"
+],
+[
+4662,
+" slow request with"
+],
+[
+4708,
+" a typical one."
+],
+[
+4753,
+" Do you have any"
+],
+[
+4791,
+" of those?"
+]
+]
+}
