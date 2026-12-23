@@ -25,10 +25,8 @@ pub fn update_project(
     Ok(p)
 }
 
-/// How long a folder may take to say what it is: one on the network can hang.
 const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
-/// The folder a user names as `path`: its canonical path, and its name.
 pub fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
     let named = PathBuf::from(path);
     let looked = app.looking.run(Path::new(path), FOLDER_WAIT, move |_| {
@@ -88,8 +86,6 @@ pub fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError
     Ok(())
 }
 
-/// Stamped `restored_at`, so Recent shows it on top. Not an archive's undo: that is
-/// `project.update`, which keeps the canvas's old place.
 pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
     let _order = app.workspace_changes();
     let (p, changed) = app

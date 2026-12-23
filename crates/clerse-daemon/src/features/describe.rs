@@ -138,8 +138,6 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     Ok(ChatDescribed { description })
 }
 
-/// Up to a node that reaches a finished session: on the chat's main line, else the newest finished
-/// reply in its subtree (the first branch failed and a retry did not).
 fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
     let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
     if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
@@ -166,8 +164,6 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, 
     Ok(None)
 }
 
-/// Replaces a description the owner wrote, since the owner asked for one; `busy` if the owner
-/// changed it while the CLI wrote.
 fn store_agent_description(
     app: &Arc<App>,
     chat_id: NodeId,
@@ -204,7 +200,6 @@ fn store_agent_description(
     Ok(node)
 }
 
-/// Cut at a word, ended with "…". `None` when nothing is left.
 pub(crate) fn clean_description(raw: &str, max: usize) -> Option<String> {
     if max == 0 {
         return None;

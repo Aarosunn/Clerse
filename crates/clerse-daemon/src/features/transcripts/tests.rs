@@ -5,7 +5,6 @@ use std::sync::{Mutex, MutexGuard};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Never `~/.claude`: every `/clear` and sweep test refuses to run without this.
 fn require_temp_transcripts_dir() -> Result<PathBuf, String> {
     let raw = std::env::var_os(TRANSCRIPTS_DIR_ENV)
         .filter(|v| !v.is_empty())

@@ -31,7 +31,6 @@ const STOP_WAIT: Duration = Duration::from_secs(20);
 #[derive(Default)]
 pub(crate) struct Shells {
     running: Mutex<HashMap<ShellId, Ends>>,
-    /// How many run, those that could not be stored too.
     count: AtomicU32,
     telling: Mutex<()>,
 }
@@ -39,7 +38,6 @@ pub(crate) struct Shells {
 struct Ends {
     stop: mpsc::UnboundedSender<String>,
     task: String,
-    /// The `shell.stop` calls that wait: each hears why it goes on, or is dropped when it is over.
     waiting: Vec<oneshot::Sender<String>>,
 }
 
@@ -62,11 +60,9 @@ impl Busy {
     }
 }
 
-/// Dropped after its session, which kills the process: then its shells are over.
 pub(crate) struct Running {
     app: Arc<App>,
     project_id: ProjectId,
-    /// By the CLI's id. Those that ended stay: the model can hear of it later in the same turn.
     tasks: HashMap<String, Task>,
     busy: Busy,
     due: agents::Counted,
@@ -76,11 +72,9 @@ pub(crate) struct Running {
 
 struct Task {
     is_shell: bool,
-    /// `None`: an agent, or a shell that could not be stored.
     shell: Option<ShellId>,
     parent: NodeId,
     output: Option<PathBuf>,
-    /// The file is ours: it goes when the shell is over.
     ours: bool,
     over: bool,
 }
@@ -103,19 +97,14 @@ impl Running {
         &self.busy
     }
 
-    /// An agent has ended, and the CLI is about to tell what it found: that counts as work
-    /// ([`App::work`]), or an update could stop the daemon before the report.
     pub(crate) fn report_due(&mut self, due: bool) {
         self.due.set(&self.app.agents_running, u32::from(due));
     }
 
-    /// Cancel safe.
     pub(crate) async fn stop_asked(&mut self) -> String {
         self.stops.recv().await.expect("we hold a sender")
     }
 
-    /// `reply`: the last one in this session. `tools`: its calls and those of its agents. `turn`: it
-    /// is still being written.
     pub(crate) fn on_line<'a>(
         &mut self,
         line: BackgroundLine,
@@ -273,7 +262,6 @@ impl Drop for Running {
     fn drop(&mut self) {
         for t in self.tasks.values_mut().filter(|t| !t.over) {
             t.end(&self.app, ShellStatus::Stopped, None, false);
-            // The turn's task died, and with it what it knew of the agents (`TurnAgents`).
             if std::thread::panicking() {
                 agents::settle(&self.app, t.parent, AgentStatus::Stopped);
             }
@@ -289,7 +277,6 @@ fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
     }
 }
 
-/// Only a plain file: a link there would show another file's content, a pipe would block.
 fn open(path: &Path) -> io::Result<File> {
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -301,7 +288,6 @@ fn open(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// The end of what shell `id` wrote to `file`; `None`, and why in the log, if that cannot be read.
 fn tail(id: ShellId, file: Option<&Path>) -> Option<String> {
     let Some(file) = file else {
         eprintln!("clerse-daemon: the CLI did not say where shell {id} writes");
@@ -334,8 +320,6 @@ fn read(path: &Path, from: u64, most: u64, grows: bool) -> io::Result<ShellOutpu
     Ok(piece(&bytes, start, start > from, grows))
 }
 
-/// `bytes` from `start` on as text of whole characters. `cut`: there is more before them. `grows`: a
-/// character may be written half.
 fn piece(bytes: &[u8], start: u64, cut: bool, grows: bool) -> ShellOutput {
     let inside = |b: &&u8| **b & 0b1100_0000 == 0b1000_0000;
     let skip = if cut {
@@ -362,7 +346,6 @@ fn piece(bytes: &[u8], start: u64, cut: bool, grows: bool) -> ShellOutput {
     }
 }
 
-/// At the start: those that ran when the last daemon died are over.
 pub(crate) fn settle(store: &Store, now: i64) -> DbResult<()> {
     for shell in store.running_shells()? {
         let (file, _) = store.shell_output(shell.id)?;
@@ -393,7 +376,6 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
         Err(e) if runs => return Err(internal(format!("the output could not be read: {e}"))),
         Err(_) => {}
     }
-    // `kept` counts from its own start: who has read some of the file begins again, unless that was all.
     let from = match kept.len() as u64 == from {
         true => kept.len(),
         false => 0,
@@ -450,7 +432,7 @@ fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
     }
     match start_turn(app, id) {
         Ok(_) => Ok(()),
-        Err(e) if e.code == ErrorCode::Busy => Ok(()), // `turn_over` tries again
+        Err(e) if e.code == ErrorCode::Busy => Ok(()),
         Err(e) => {
             announce(app, id, app.store.untell_shell(id));
             Err(e)
@@ -458,8 +440,6 @@ fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
     }
 }
 
-/// Those that wait to be told in the window of `node_id` (`None`: in any) wait no more; `only`: if it is
-/// that one. The user can ask for it again.
 pub(crate) fn untell(
     app: &App,
     node_id: Option<NodeId>,
@@ -469,7 +449,6 @@ pub(crate) fn untell(
     if waiting()?.is_empty() {
         return Ok(());
     }
-    // None of them starts its turn meanwhile.
     let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
@@ -500,7 +479,6 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     start_shell_turn(app, tip.id, report_of(app, &shell)?, options, id)
 }
 
-/// The reply to the message that tells how shell `id` ended; `None`: there is none yet.
 pub(crate) fn reply_telling(app: &App, id: ShellId) -> Result<Option<NodeId>, RpcError> {
     let shell = get(app, id)?;
     let head = mode::window_head(&app.store, shell.parent_node_id)?;
@@ -514,15 +492,12 @@ fn report_of(app: &App, shell: &Shell) -> Result<String, RpcError> {
     Ok(report(shell, file.is_some().then_some(&*kept)))
 }
 
-/// `text` in a block that it cannot end itself: the fence is longer than any in it.
 pub(crate) fn fenced(text: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}\n{text}\n{fence}")
 }
 
-/// What the model reads: whose words are whose must be plain, the output can say anything. `None`: it
-/// could not be read.
 fn report(shell: &Shell, output: Option<&str>) -> String {
     let how = match (shell.status, shell.exit_code) {
         (ShellStatus::Done, Some(code)) => format!("finished, exit code {code}"),
@@ -542,7 +517,6 @@ fn report(shell: &Shell, output: Option<&str>) -> String {
     )
 }
 
-/// The end of `output`, and whose words it is.
 fn what_it_wrote(output: &str) -> String {
     let last = &output[output.ceil_char_boundary(output.len().saturating_sub(MAX_TOLD))..];
     let what = match last.len() < output.len() {
@@ -688,7 +662,6 @@ mod tests {
         assert!(!get(&app, id).unwrap().waited, "its turn was over");
     }
 
-    /// The model went on from "It wrote nothing." of a build whose log was gone.
     #[test]
     fn output_that_cannot_be_read_is_not_told_as_none() {
         let (dir, app, _root, reply) = chat();

@@ -20,12 +20,9 @@ pub(crate) struct Cli {
     pub account: AccountId,
     pub driver: Driver,
     pub bin: PathBuf,
-    /// Its own settings folder; `None` = the CLI's default, whatever the daemon inherited.
     pub config_dir: Option<PathBuf>,
 }
 
-/// How to start account `id`: its own `bin`, else the `global/claude_bin` setting, else the one
-/// the daemon was started with, else the installed one ([`claude::claude_bin`]).
 pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     let a = row(app, id)?;
     let bin = match a.driver {
@@ -70,7 +67,6 @@ pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
     }
 }
 
-/// The command that signs in the login of `cli`, and no other: for the user to run, Clerse never does.
 pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
     let own = row(app, cli.account).ok().and_then(|a| a.bin);
     sign_in(cli.driver, cli.config_dir.as_deref(), own.as_deref())
@@ -95,8 +91,6 @@ fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> Stri
     format!("{folder} {bin} {login}")
 }
 
-/// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
-/// Claude model, so no other CLI gets it.
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
     Ok(match row(app, id)?.driver {
         Driver::Claude => start::setting_str(app, "model")?,
@@ -194,7 +188,6 @@ fn tidy_folder(dir: &str) -> Result<String, RpcError> {
     Ok(tidy.to_string_lossy().into_owned())
 }
 
-/// Where it really is: a link to a login is that login.
 fn login_folder(a: &AccountRow) -> Option<PathBuf> {
     let folder = named_folder(a)?;
     Some(paths::real(&folder).unwrap_or(folder))
@@ -253,7 +246,6 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     Ok(a)
 }
 
-/// The caller holds [`App::account_changes`].
 pub(crate) fn changed(app: &App) -> Result<(), RpcError> {
     app.emit_to_all(Event::AccountsUpdated {
         accounts: list(app)?,

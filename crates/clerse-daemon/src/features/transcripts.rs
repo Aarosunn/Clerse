@@ -10,7 +10,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Default: `<home>/.claude/projects`.
 pub const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
 /// ADR 0015.
@@ -265,8 +264,6 @@ pub(crate) struct SweepReport {
     pub refused: usize,
 }
 
-/// `root`: the transcripts of Claude's default folder; an account with its own folder has them in
-/// `projects` there. The files of other CLIs are left alone.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
     let rows: Vec<ReplacedSession> = match store.list_replaced_sessions() {

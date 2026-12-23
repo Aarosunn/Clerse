@@ -77,7 +77,6 @@ impl PreparedQuery {
     }
 }
 
-/// Lower ranks first; ties break by path.
 fn rank_prepared(path: &str, q: &PreparedQuery) -> Option<(u8, usize)> {
     if q.lower.is_empty() {
         return Some((0, 0));
@@ -111,8 +110,6 @@ fn rank_prepared(path: &str, q: &PreparedQuery) -> Option<(u8, usize)> {
     subsequence_span(&lower, &q.chars).map(|span| (7, span))
 }
 
-/// If every char in `needle` appears in `haystack` in order, returns the char span
-/// (`end_char_idx - start_char_idx`) of the tightest window ending at the earliest full match.
 fn subsequence_span(haystack: &str, needle: &[char]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);

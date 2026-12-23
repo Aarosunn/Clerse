@@ -133,9 +133,6 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     })
 }
 
-/// The tick goes to the plan at the tip of the branch the btw was asked in. `forked`: the reply whose
-/// session answers. When another agent went on after it, or a `/clear` came, the tip has another list:
-/// then it stays before that.
 pub(crate) fn on_btw_result(
     app: &App,
     project_id: ProjectId,
@@ -211,7 +208,6 @@ pub(crate) fn take_note(app: &App, note: &PlanNote) {
     }
 }
 
-/// It is about `account`'s task list: another agent hears the plan with the history.
 pub(crate) fn note_owed(app: &App, node: NodeId, account: AccountId) -> Option<PlanNote> {
     match app.store.plan_note(node, account) {
         Ok(n) => n.map(|(owner, lines)| PlanNote { owner, lines }),

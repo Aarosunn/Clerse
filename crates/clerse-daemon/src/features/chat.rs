@@ -203,8 +203,6 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             let attempts = app.store.attempts(node_id).map_err(internal)?;
             let under = nodes_under(app, &attempts)?;
             let ids: HashSet<NodeId> = under.iter().map(|n| n.id).collect();
-            // Its windows (a turn that has no node yet too), and, when `node_id` is a message in
-            // the middle of a window, that one if its reply is among them.
             let mut running = app.busy_windows(&ids);
             for n in under.iter().filter(|n| n.status == NodeStatus::Streaming) {
                 let head = mode::window_head(&app.store, n.id)?;
@@ -235,7 +233,6 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
     Ok(under)
 }
 
-/// A deeper branch deleted on its own stays deleted.
 pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
@@ -263,8 +260,6 @@ pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, Rpc
     Ok(back)
 }
 
-/// Under the reply `parent_id`, or beside the message `message_id` with the context that one has (none
-/// for a chat's first, so that branch is a root), or, with neither, a new chat.
 pub fn create_branch(
     app: &App,
     project_id: ProjectId,
@@ -329,13 +324,10 @@ pub fn create_branch(
     Ok(node)
 }
 
-/// The message a new branch at reply `parent` stands beside (`content.branch_of`): the one that
-/// continues its window, if any does.
 pub(crate) fn next_message(app: &App, parent: NodeId) -> Result<Option<NodeId>, RpcError> {
     app.store.window_continuation(parent).map_err(internal)
 }
 
-/// Owner beats agent; `""` clears. An agent's overlong text is cut, an owner's is refused.
 fn set_text(
     slot: &mut Option<String>,
     who: &mut Option<Author>,
