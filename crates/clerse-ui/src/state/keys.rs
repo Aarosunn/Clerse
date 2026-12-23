@@ -596,9 +596,9 @@ impl Model {
             self.show_front();
             return vec![];
         }
-        if key == "enter" && !is_question(&req) {
-            // Enter is the composer's key here too: what follows is text for the queue, never
-            // the card's y / a / n / d.
+        if key == "i" || key == "enter" && !is_question(&req) {
+            // The composer's keys here too: what follows is text for the queue, never the card's
+            // y / a / n / d. (A question takes Enter for the row of its cursor.)
             self.focus_composer_over_card();
             return vec![];
         }

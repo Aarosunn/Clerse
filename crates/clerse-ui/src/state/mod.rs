@@ -302,14 +302,15 @@ pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
 pub struct ModalGuard {
-    front: Option<String>,
+    /// The request, and how many of its questions have an answer: the next one is as new as a card.
+    front: Option<(String, usize)>,
     since_ms: u64,
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<&str>, now_ms: u64) {
-        if self.front.as_deref() != front {
-            self.front = front.map(str::to_string);
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
+        if self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front {
+            self.front = front.map(|(id, n)| (id.to_string(), n));
             self.since_ms = now_ms;
         }
     }
@@ -1045,6 +1046,11 @@ impl Model {
 
     pub fn front_request(&self) -> Option<&str> {
         self.front().map(|p| p.request_id.as_str())
+    }
+
+    /// How many questions of request `id` have an answer: which one its card shows.
+    pub fn given(&self, id: &str) -> usize {
+        self.half_given(id).1.len()
     }
 
     /// The request the keys answer, whose card is drawn so: of the selected chat, the one whose card

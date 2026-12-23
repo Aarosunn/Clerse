@@ -29,13 +29,15 @@ fn modal_guard_blocks_only_briefly_after_the_front_changes() {
     let mut g = ModalGuard::default();
     g.sync(None, 0);
     assert!(!g.blocks(10));
-    g.sync(Some("a"), 1000);
+    g.sync(Some(("a", 0)), 1000);
     assert!(g.blocks(1100));
     assert!(!g.blocks(1000 + MODAL_GRACE_MS));
-    g.sync(Some("a"), 5000); // same front: clock not restarted
+    g.sync(Some(("a", 0)), 5000); // same front: clock not restarted
     assert!(!g.blocks(5000));
-    g.sync(Some("b"), 6000); // queue advanced
+    g.sync(Some(("b", 0)), 6000); // queue advanced
     assert!(g.blocks(6100));
+    g.sync(Some(("b", 1)), 6900); // its next question
+    assert!(g.blocks(6950));
     g.sync(None, 7000);
     assert!(!g.blocks(7001));
 }

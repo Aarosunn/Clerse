@@ -1,0 +1,157 @@
+//! A question card is answered on purpose: what a stray key, a second click or a held key does.
+
+use super::requests::{click_decision_of, decision_of};
+use super::*;
+use std::time::Duration;
+
+const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+
+/// Request "q" in the open chat with `n` questions, two options each (none: whether a command may
+/// run), drawn and read.
+fn asked(cx: &mut TestAppContext, n: usize) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("q", 1);
+    if n > 0 {
+        ask.tool_name = "AskUserQuestion".into();
+        ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+        let options = json!([{"label": "A"}, {"label": "B"}]);
+        let q = |i| json!({"question": format!("{i}?"), "options": options});
+        ask.input = json!({"questions": (0..n).map(q).collect::<Vec<_>>()});
+    }
+    let msg = Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)));
+    incoming(&wb, cx, msg);
+    pause(&wb, cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn pause(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    land_rows(wb, cx);
+    opened(cx);
+    cx.executor().advance_clock(PAUSE);
+    draw(cx);
+}
+
+/// How many questions have an answer.
+fn given(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index())
+}
+
+/// One press of `key` as the keyboard sends it, or a repeat of it while it is `held`.
+fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
+    let mut keystroke = gpui::Keystroke::parse(key).unwrap();
+    if key.len() == 1 {
+        keystroke.key_char = Some(key.into());
+    }
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke,
+        is_held: held,
+    });
+    draw(cx);
+}
+
+/// Q1: `i` came as Enter and sent the first option.
+#[gpui::test]
+fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
+    for questions in [1, 2, 0] {
+        let (wb, cx) = asked(cx, questions);
+        cx.simulate_keystrokes("i");
+        draw(cx);
+        assert_eq!(responses(&sent(&wb, cx)), [], "{questions}");
+        assert_eq!(given(&wb, cx), 0);
+        assert!(wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w)));
+        cx.simulate_input("1 y");
+        let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+        assert_eq!(text, "1 y", "all of it, and no `i`");
+        assert_eq!(responses(&sent(&wb, cx)), []);
+    }
+}
+
+/// Q2: the next question stands where the last one did, and had the second click unread.
+#[gpui::test]
+fn a_double_click_or_a_quick_second_key_answers_one_question(cx: &mut TestAppContext) {
+    for click in [true, false] {
+        let (wb, cx) = asked(cx, 3);
+        let one = |cx: &mut VisualTestContext| {
+            if click {
+                let button = decision_of(&wb, cx, "q", "1");
+                let at = cx.debug_bounds(button).unwrap().center();
+                cx.simulate_click(at, Modifiers::none());
+                draw(cx);
+            } else {
+                press_key(cx, "1", false);
+            }
+        };
+        one(cx);
+        assert_eq!(given(&wb, cx), 1);
+        one(cx);
+        one(cx);
+        assert_eq!(given(&wb, cx), 1, "not read yet (click: {click})");
+        let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert!(said.starts_with("nothing answered"), "{said}");
+        for n in [2, 3] {
+            pause(&wb, cx);
+            one(cx);
+            if n < 3 {
+                assert_eq!(given(&wb, cx), n);
+            }
+        }
+        assert_eq!(responses(&sent(&wb, cx)).len(), 1);
+    }
+}
+
+/// The click may come before the next question is even drawn.
+#[gpui::test]
+fn two_clicks_in_one_frame_answer_one_question(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx, 2);
+    click_decision_of(&wb, cx, "q", "1");
+    click_decision_of(&wb, cx, "q", "1");
+    assert_eq!(given(&wb, cx), 1);
+    assert_eq!(responses(&sent(&wb, cx)), []);
+}
+
+/// Q4: a held Enter went on to the next question, and to the next card.
+#[gpui::test]
+fn a_held_enter_answers_one_question(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx, 3);
+    press_key(cx, "enter", false);
+    assert_eq!(given(&wb, cx), 1, "the row of the cursor");
+    for _ in 0..4 {
+        cx.executor().advance_clock(PAUSE);
+        press_key(cx, "enter", true);
+        assert_eq!(given(&wb, cx), 1);
+    }
+    // Let go: Enter counts again once the question has stood there for a moment.
+    press_key(cx, "enter", false);
+    assert_eq!(given(&wb, cx), 1, "the pause began again");
+    cx.executor().advance_clock(PAUSE);
+    press_key(cx, "enter", false);
+    assert_eq!(given(&wb, cx), 2);
+    assert_eq!(responses(&sent(&wb, cx)), []);
+}
+
+/// Ticks change nothing under the pointer: they stay as quick as one likes.
+#[gpui::test]
+fn ticks_wait_for_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx, 1);
+    let mut ask = permission("s", 1);
+    ask.tool_name = "AskUserQuestion".into();
+    ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+    ask.input = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    cx.simulate_keystrokes("1");
+    assert_eq!(responses(&sent(&wb, cx)).len(), 1);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.permissions.clear());
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    pause(&wb, cx);
+    cx.simulate_keystrokes("1 2 1 1");
+    let ticked = wb.read_with(cx, |t, _| {
+        t.live_ref().unwrap().model.ticked.options.clone()
+    });
+    assert_eq!(ticked.into_iter().collect::<Vec<_>>(), [0, 1]);
+}
