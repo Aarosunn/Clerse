@@ -9,10 +9,9 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)
-    AND (a.deny_note = 1
-      OR (a.deny_note = 2 AND NOT EXISTS (
-            SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
+const DENY_NOTE_OWED: &str = "aside_id IN (
+    SELECT a.id FROM asides a WHERE a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1))
+    AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
 
 impl Store {
     /// The cost of a call of the daemon's own (ADR 0014), as an `internal` btw that no list shows.
@@ -116,7 +115,7 @@ impl Store {
         reply.claude_session_id = Some(session);
         save_node_on(&tx, &reply)?;
         tx.execute(
-            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            "UPDATE deny_notes SET taken_by = NULL WHERE aside_id = ?1",
             [a.id],
         )?;
         set_aside_branch_on(&tx, a.id, message.id)?;
@@ -133,16 +132,20 @@ impl Store {
     }
 
     pub fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
-            params![id, i64::from(denied)],
-        )?;
+        let sql = match denied {
+            true => {
+                "INSERT INTO deny_notes (aside_id) VALUES (?1)
+                     ON CONFLICT (aside_id) DO UPDATE SET taken_by = NULL"
+            }
+            false => "DELETE FROM deny_notes WHERE aside_id = ?1",
+        };
+        self.db().execute(sql, [id])?;
         Ok(())
     }
 
     pub fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
         self.db().query_row(
-            &format!("SELECT EXISTS (SELECT 1 FROM asides a WHERE {DENY_NOTE_OWED})"),
+            &format!("SELECT EXISTS (SELECT 1 FROM deny_notes WHERE {DENY_NOTE_OWED})"),
             [reply],
             |r| r.get(0),
         )
@@ -150,9 +153,7 @@ impl Store {
 
     pub fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
-            &format!(
-                "UPDATE asides AS a SET deny_note = 2, deny_note_node = ?2 WHERE {DENY_NOTE_OWED}"
-            ),
+            &format!("UPDATE deny_notes SET taken_by = ?2 WHERE {DENY_NOTE_OWED}"),
             params![reply, user],
         )?;
         Ok(n > 0)
@@ -310,7 +311,7 @@ fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<(
 
 pub(super) fn asked_again_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
     set_aside_branch_on(db, id, node)?;
-    db.execute("UPDATE asides SET deny_note = 0 WHERE id = ?1", [id])?;
+    db.execute("DELETE FROM deny_notes WHERE aside_id = ?1", [id])?;
     Ok(())
 }
 
