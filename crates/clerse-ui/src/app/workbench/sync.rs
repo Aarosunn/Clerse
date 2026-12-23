@@ -339,6 +339,10 @@ impl Workbench {
         if followed {
             l.model.followed = None;
         }
+        // Another window than before: it stands where it was left, unless a message in it was asked for.
+        let named = l.model.named.take();
+        let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
+            && (named.is_none() || named != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
@@ -384,7 +388,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else if !clicked {
+            } else if !clicked && !came {
                 self.scroll_to(w, i, cx);
             }
         }

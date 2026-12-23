@@ -24,7 +24,7 @@ impl Model {
             .position(|&i| Some(i) == sel)
             .map_or(-1, |p| p as i64);
         let next = (at + delta).clamp(0, shown.len() as i64 - 1) as usize;
-        self.select(Some(self.nodes[shown[next]].id));
+        self.select_named(self.nodes[shown[next]].id);
     }
 
     /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder. Not the
@@ -56,7 +56,7 @@ impl Model {
     /// Opening `id` (Hub, inbox): select it and, if its chat was closed, put the
     /// chat back on the canvas.
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
-        self.select(Some(id));
+        self.select_named(id);
         match self.root_of(id) {
             Some(root) if self.is_off_canvas(id) => self.reopen_chat(root),
             _ => vec![],
@@ -75,7 +75,14 @@ impl Model {
             }
             self.selected = Some(id);
             self.followed = None;
+            self.named = None;
         }
+    }
+
+    /// [`Self::select`] for what names message `id`: its window scrolls to it.
+    pub(super) fn select_named(&mut self, id: NodeId) {
+        self.select(Some(id));
+        self.named = Some(id);
     }
 
     /// The selection follows a turn that just started onto its streaming reply `id`; the view
@@ -232,7 +239,7 @@ impl Model {
         // Put the card on screen: select the thread that owns it, unless the user is typing
         // (the composer must not jump to another thread under their cursor).
         if !matches!(self.mode, Mode::Insert | Mode::AddProject) && self.index_of(owner).is_some() {
-            self.select(Some(owner));
+            self.select_named(owner);
         }
         self.enter_modal();
     }
@@ -241,8 +248,10 @@ impl Model {
     /// on screen when the keys answer it.
     pub(super) fn show_front(&mut self) {
         let owner = self.front().map(|p| p.node_id);
-        if self.mode == Mode::Modal && owner.is_some_and(|o| self.index_of(o).is_some()) {
-            self.select(owner);
+        if self.mode == Mode::Modal
+            && let Some(o) = owner.filter(|&o| self.index_of(o).is_some())
+        {
+            self.select_named(o);
         }
     }
 
