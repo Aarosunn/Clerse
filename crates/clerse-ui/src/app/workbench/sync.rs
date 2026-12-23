@@ -114,7 +114,8 @@ impl Workbench {
             self.cancel_hold();
             self.drop_carry(cx);
         }
-        self.place_new_view();
+        self.settle_coming(cx);
+        self.place_new_view(cx);
         self.place_arrived();
         self.return_refused_asks(cx);
         self.say_clear_refused(cx);
@@ -538,10 +539,15 @@ impl Workbench {
             self.drafts
                 .extend(texts.map(|(n, t)| (n as WinId, t.as_str().into())));
         }
-        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
-        self.move_draft(box_at.map(line), cx);
-        self.new_chat_back(cx);
-        self.input_win = box_at;
+        let coming = self.live_ref().and_then(|l| l.model.coming.typing());
+        if coming.is_some() {
+            self.move_draft(coming, cx);
+        } else {
+            let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
+            self.move_draft(box_at.map(line), cx);
+            self.new_chat_back(cx);
+        }
+        self.input_win = box_at.filter(|_| coming.is_none());
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
@@ -589,7 +595,8 @@ impl Workbench {
                 .cursor
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
-            let input = full.then(|| self.input.clone());
+            let has_box = self.input_win == Some(id);
+            let input = has_box.then(|| self.input.clone());
             // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
@@ -663,7 +670,7 @@ impl Workbench {
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
             // A box that is left keeps showing its words, as each window's own field does on the page.
-            let draft = (self.drafts.get(&line).filter(|_| !full))
+            let draft = (self.drafts.get(&line).filter(|_| !has_box))
                 .map(|d| d.text.as_str())
                 .filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));

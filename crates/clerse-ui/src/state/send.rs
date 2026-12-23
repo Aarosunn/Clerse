@@ -92,6 +92,9 @@ impl Model {
             self.status = "not connected — prompt kept".into();
             return vec![];
         }
+        if !self.prompt.text.trim().is_empty() && self.send_when_there() {
+            return vec![];
+        }
         // A description: the composer text, possibly empty (clears it), saved as the owner's.
         if let Some(node_id) = self.desc_armed.take() {
             if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
@@ -285,13 +288,16 @@ impl Model {
         let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
             return vec![];
         };
-        self.status.clear();
-        vec![Call::BranchCreate {
+        let text = self
+            .index_of(id)
+            .map(|i| self.nodes[i].content.text.clone());
+        let call = Call::BranchCreate {
             project_id,
             parent_id: None,
             message_id: Some(id),
             options,
-        }]
+        };
+        self.go_to_new(call, text.unwrap_or_default())
     }
 
     /// The daemon made branch `head`: one undo step of its canvas, wherever the user is by now.
@@ -312,12 +318,13 @@ impl Model {
             self.status = "add a project first: ctrl-n".into();
             return vec![];
         };
-        vec![Call::BranchCreate {
+        let call = Call::BranchCreate {
             project_id,
             parent_id: None,
             message_id: None,
             options: Default::default(),
-        }]
+        };
+        self.go_to_new(call, String::new())
     }
 
     /// `b`: a new branch from the selected message (or back into an empty draft there).
@@ -340,11 +347,12 @@ impl Model {
             self.focus_composer_over_card();
             return vec![];
         }
-        vec![Call::BranchCreate {
+        let call = Call::BranchCreate {
             project_id,
             parent_id: sel,
             message_id: None,
             options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
-        }]
+        };
+        self.go_to_new(call, String::new())
     }
 }

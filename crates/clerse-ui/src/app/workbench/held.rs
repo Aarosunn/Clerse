@@ -117,6 +117,9 @@ impl Workbench {
     /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
     /// back into the input instead); the same prompt twice in a row is kept once.
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.not_for_this_chat(&text, cx) {
+            return;
+        }
         // A turn is running in this window: hold the message instead of sending (an edit-and-resend
         // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
         // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never

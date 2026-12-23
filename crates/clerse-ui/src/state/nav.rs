@@ -75,6 +75,7 @@ impl Model {
             }
             self.selected = Some(id);
             self.followed = None;
+            self.left_new();
         }
     }
 
@@ -133,6 +134,7 @@ impl Model {
     /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared
     /// from the box too, so Esc does not leave it behind as a draft prompt (review-6 #3).
     pub(super) fn disarm(&mut self) {
+        self.coming.leave();
         self.resend = None;
         self.btw_armed = false;
         if self.desc_armed.take().is_some() {
@@ -241,7 +243,9 @@ impl Model {
     /// on screen when the keys answer it.
     pub(super) fn show_front(&mut self) {
         let owner = self.front().map(|p| p.node_id);
-        if self.mode == Mode::Modal && owner.is_some_and(|o| self.index_of(o).is_some()) {
+        let typing = self.coming.typing().is_some();
+        if self.mode == Mode::Modal && !typing && owner.is_some_and(|o| self.index_of(o).is_some())
+        {
             self.select(owner);
         }
     }

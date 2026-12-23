@@ -5,7 +5,7 @@ use super::*;
 
 /// A live canvas whose message 1 says something (an empty message draws no bubble), in a
 /// 1600 x 1000 active window.
-fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     m.nodes[0].content.text = "Make the timeout configurable".into();
@@ -33,7 +33,11 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
 }
 
 /// Move the pointer onto user message `n`.
-fn hover(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
+pub(super) fn hover(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    n: NodeId,
+) -> (WinId, usize) {
     let (w, i) = at(wb, cx, n);
     let b = cx
         .debug_bounds(sel(format!("msg-{w}-{i}")))

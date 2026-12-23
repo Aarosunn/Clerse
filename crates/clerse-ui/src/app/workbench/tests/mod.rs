@@ -44,6 +44,7 @@ mod side;
 mod start;
 mod stream;
 mod tab_row;
+mod text_box;
 mod tips;
 mod unsent;
 mod unsent_branch;
