@@ -1,10 +1,7 @@
-//! canvas-1 with another conversation in its main chat: one scene for each look of a thread.
-
 use super::*;
 use crate::canvas::scene::{After, PlanState, PlanStep, ToolGroup, ToolRow, ToolState};
 use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef};
 
-/// The main chat of canvas-1 with `items` in it, at its end or at its first message.
 fn chat_of(items: Vec<Item>, scroll_end: bool) -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();
@@ -20,14 +17,11 @@ const MD_ASK: &str = "Make the timeout configurable and keep `permission.respond
 
 const MD_REPLY: &str = "## Plan\n\nEach request gets a **deadline**; if it passes, the *daemon* writes `deny` back. See [the notes](https://example.com), and ~~drop~~ the old poller.\n\n- the `respond` call\n  - takes an optional `reason`\n- expiry after **60 s**\n\n1. read the config\n2. start the countdown\n\n- [x] daemon\n- [ ] reader\n\n```rust\nfn decide(r: &Request, now: u64) -> Decision {\n    if now > r.deadline { return Decision::Deny; } // long lines scroll inside the block\n    Decision::Wait\n}\n```\n\n> A request nobody answers is a denied request.\n\n---\n\n| Setting | Default |\n|---|---|\n| `timeout` | 60 s |\n| on expiry | deny |";
 
-/// `canvas-1` with its main thread replaced by messages that use every Markdown construct,
-/// parsed like live ones. (Streaming is in `gallery-md`; a streaming last item would make the window follow the tail.)
 pub(super) fn canvas_md() -> Scene {
     let items = vec![said_by_you(MD_ASK), reply(MD_REPLY)];
-    chat_of(items, false) // your bubble shows at the top
+    chat_of(items, false)
 }
 
-/// A message of yours, as written.
 fn said_by_you(text: &str) -> Item {
     Item::user(markdown::written(text))
 }
@@ -41,7 +35,6 @@ fn reply(text: &str) -> Item {
     }
 }
 
-/// `canvas-1` with the description row on its three chats.
 pub(super) fn canvas_description() -> Scene {
     let mut scene = canvas_1();
     let about = |text: &str, by_agent| About {
@@ -75,7 +68,6 @@ pub(super) fn canvas_description() -> Scene {
     scene
 }
 
-/// canvas-1 whose first message went out with two pictures, one that cannot be read, and a file.
 pub(super) fn sent_files() -> Scene {
     let file = |id: AttachmentId, kind, name: &str| AttachmentRef {
         id,
@@ -95,14 +87,11 @@ pub(super) fn sent_files() -> Scene {
             file(3, AttachmentKind::Image, "broken.png"),
             file(4, AttachmentKind::File, "notes.md"),
         ];
-        // The view stands at the chat's end: the message is all there is.
         items.truncate(1);
     }
     s
 }
 
-/// L3b fixture: hidden reply (item 1), edited reply (item 3), denied-with-reply tool row (item 4),
-/// answered question row (item 5), and a Bash permission card (item 6) with the reason box open.
 pub(super) fn canvas_l3b() -> Scene {
     let denied = "denied with a reply\nyou: \u{201c}use rg instead\u{201d}";
     let items = vec![
@@ -133,8 +122,6 @@ pub(super) fn canvas_l3b() -> Scene {
     chat_of(items, true)
 }
 
-/// M20: the main chat of canvas-1 with the first of the two branches at its last message shown in
-/// place. `docked`: with a branch of its own there, so two counters; else nothing sent in it yet.
 pub(super) fn canvas_attempts(docked: bool) -> Scene {
     let counter = |index, names: &[&'static str]| clerse_theme::components::Attempts {
         index,
@@ -170,9 +157,6 @@ pub(super) fn canvas_attempts(docked: bool) -> Scene {
     }
 }
 
-/// Dev fixture: the main chat of canvas-1 as the UX page's chat looks in its demos: your
-/// message, a reply, tool lines (done, running, failed), a stopped and a failed turn, and Claude
-/// asking a question.
 pub(super) fn canvas_look() -> Scene {
     let tool = |verb: &str, target: &str, stat, index, state| {
         Item::Tool(ToolRow {
@@ -207,10 +191,6 @@ pub(super) fn canvas_look() -> Scene {
     chat_of(items, true)
 }
 
-/// Dev fixture: the UX page's sample conversation in its playground chat, as it shows with the
-/// tool lines minimised, plus a line of wrenches of its own and an edit's
-/// permission card, and one finished line left full for its mark. Item 2 ends turn 1 (18s),
-/// item 5 turn 2 (41s, edited by you).
 pub(super) fn canvas_look_full() -> Scene {
     let row = |verb: &str, target: &str, time: &str, index| ToolRow {
         time: Some(time.into()),
@@ -293,8 +273,6 @@ pub(super) fn canvas_look_full() -> Scene {
             "Done. A typo in settings now clamps instead of stopping the daemon, and an expired request is denied and logged. The permission tests are next.",
         ),
         user("Should Bash get a different timeout from Edit?"),
-        // A full line beside the minimised ones, for its mark (a picture, not a state the
-        // app reaches: minimising takes every finished line).
         reads,
         Item::Tool(ToolRow {
             time: None,
@@ -307,7 +285,6 @@ pub(super) fn canvas_look_full() -> Scene {
     as_live(chat_of(items, false))
 }
 
-/// Dev fixture: the main chat of canvas-1 holding the turn endings and the edit/plan lines.
 pub(super) fn canvas_turns() -> Scene {
     let items = vec![
         user("Rewrite the retry loop"),
@@ -332,7 +309,6 @@ pub(super) fn canvas_turns() -> Scene {
     chat_of(items, true)
 }
 
-/// Dev fixture: Claude's task list as a card in the main chat (a done, a running, a todo step).
 pub(super) fn canvas_plan() -> Scene {
     use PlanState as P;
     let items = vec![
@@ -358,8 +334,6 @@ fn step(text: &str, state: PlanState) -> PlanStep {
     }
 }
 
-/// C25u: a chat with a pinned Progress View (3 plan steps in Done / Doing / Todo + 2 own items,
-/// one ticked; tab title `progress 2/5`, chat shows the quiet Progress note instead of the card).
 pub(super) fn canvas_progress() -> Scene {
     use PlanState as P;
     let items = vec![

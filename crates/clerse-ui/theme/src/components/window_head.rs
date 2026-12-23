@@ -1,6 +1,5 @@
-//! A window's head: its folder tab, and the buttons at its other end. Each is kept
-//! ([`gpui::kept`]) for as long as it shows the same, so a reply that grows or a list that scrolls
-//! under them does not lay them out again.
+//! A window's head: its folder tab, and the buttons at its other end. Each is kept ([`gpui::kept`])
+//! for as long as it shows the same.
 
 use super::name_field::NAME_FIELD_PAD;
 use super::window::{HeadButtons, HeadLook, controls, ctl_box, keep_press};
@@ -14,7 +13,6 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// What the parts of a head do.
 #[derive(Default)]
 pub(super) struct Does {
     pub tab: Option<ClickHandler>,
@@ -30,9 +28,8 @@ pub(super) struct Does {
     pub chips: Vec<RingHandler>,
 }
 
-/// The handlers of a head. They stand in a cell that is filled in every frame, and a part looks
-/// there when it is pressed: one that is kept does what the last frame said, not what the frame
-/// did that drew it. Two are equal when they are one cell and the same parts do something.
+/// A kept part looks here when it is pressed, so it does what the last frame said and not the frame
+/// that drew it. Two are equal when they are one cell and the same parts do something.
 #[derive(Clone)]
 pub(super) struct Acts {
     does: Rc<RefCell<Does>>,
@@ -46,7 +43,7 @@ impl PartialEq for Acts {
 }
 
 impl Acts {
-    /// `does`, in the cell of the window `id`. Without an id nothing is kept, nor needs a cell.
+    /// Without an id nothing is kept, nor needs a cell.
     pub(super) fn of(id: &Option<ElementId>, does: Does, window: &mut Window) -> Self {
         let has = [
             does.tab.is_some(),
@@ -76,7 +73,6 @@ impl Acts {
         Acts { does: cell, has }
     }
 
-    /// The click of the part `of` names, if it has one.
     fn click(
         &self,
         of: fn(&Does) -> &Option<ClickHandler>,
@@ -91,7 +87,6 @@ impl Acts {
         })
     }
 
-    /// The press of the part `of` names, if it has one.
     fn down(
         &self,
         of: fn(&Does) -> &Option<DownHandler>,
@@ -106,7 +101,6 @@ impl Acts {
         })
     }
 
-    /// The click of a pill or a chip.
     fn ring(&self, of: impl Fn(&Does) -> Option<RingHandler> + 'static) -> RingHandler {
         let does = self.does.clone();
         Rc::new(move |w, cx| {
@@ -118,7 +112,6 @@ impl Acts {
     }
 }
 
-/// How a head looks, by the kind of its window.
 fn look(card: bool, full: bool, clay: bool) -> HeadLook {
     if card {
         HeadLook::card()
@@ -127,12 +120,10 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
     }
 }
 
-/// The folder tab a window's head is, and the free head behind it.
 #[derive(Clone, PartialEq)]
 pub(super) struct Head {
     pub id: Option<ElementId>,
     pub selected: bool,
-    /// A View card's.
     pub card: bool,
     /// The low tab of a tile, or of a chat in full screen.
     pub full: bool,
@@ -145,7 +136,6 @@ pub(super) struct Head {
     pub meta: Option<SharedString>,
     pub pill: Option<Pill>,
     pub time: Option<SharedString>,
-    /// The tooltip of the chip that leads to the message it branches from.
     pub from: Option<SharedString>,
     pub cut_from: Option<(SharedString, SharedString)>,
     pub label_opacity: f32,
@@ -153,7 +143,6 @@ pub(super) struct Head {
 }
 
 impl Head {
-    /// The head across what it is in; `field`: its name is being edited.
     pub(super) fn kept(self, field: Option<NameField>) -> AnyElement {
         if self.id.is_none() {
             return self.draw(field);
@@ -179,10 +168,8 @@ impl Head {
         let named = self.id.is_some();
         let head_down = self.acts.down(|a| &a.head_down).filter(|_| named);
         let drags = head_down.is_some();
-        // Never wider than the head; a tile's or a card's fills it.
         let tab = (div().min_w_0().child(self.folder(field)))
             .when(self.full || self.card, |d| d.flex_1());
-        // A press on the tab itself, when it has its own handler, does not reach the head.
         let tab = match self.acts.down(|a| &a.tab_down).filter(|_| drags) {
             Some(down) => tab
                 .debug_selector(sel("win-tab"))
@@ -202,11 +189,8 @@ impl Head {
         }
     }
 
-    /// The tab: the title with what stands around it.
     fn folder(&self, field: Option<NameField>) -> impl IntoElement + use<> {
         let (full_tab, card, look) = (self.full, self.card, self.look());
-        // A tile's (or expanded chat's) label is the same size selected or not; a chat's or
-        // branch's full tab is the big one selected or not (UX page `.play .ctab`).
         let big = !full_tab && (self.selected || !card);
         let tab = folder_tab(look.tab, self.selected)
             .waiting(self.waiting)
@@ -226,7 +210,6 @@ impl Head {
             });
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = if card {
-            // A card's head is its file name alone, quiet mono.
             let ink = if self.own {
                 VIEW_CARD_OWN_TEXT
             } else {
@@ -248,7 +231,6 @@ impl Head {
         if self.clay {
             label = label.text_color(color(CLAY_INK));
         } else if !card {
-            // Cream on the brick tab and on the grey one (UX page `.ctab { color: var(--cream) }`).
             label = label.text_color(color(CREAM));
         }
         let editing = field.is_some();
@@ -273,7 +255,6 @@ impl Head {
                 label.debug_selector(move || sel.clone()).into_any_element()
             }
         };
-        // A chat's or branch's age: quiet mono on the tab (UX page `.ctab span`, `.bw-meta[idle]`).
         let age = (!card && self.pill.is_none())
             .then(|| self.meta.clone())
             .flatten();
@@ -283,8 +264,6 @@ impl Head {
             self.meta.as_ref()
         };
         if card {
-            // The curve takes the right end of the tab: the name stops before it.
-            // Whose card it is gives way first.
             tab.pad_right(30.)
                 .gap(5.)
                 .child(title)
@@ -344,7 +323,6 @@ impl Head {
                             .flex_none()
                             .h(u(18.))
                             .px(u(6.))
-                            // 3 px after the title, whichever gap the tab has.
                             .ml(u(if big { -7. } else { -4. }))
                             .flex()
                             .items_center()
@@ -373,7 +351,6 @@ impl Head {
                             .h(u(18.))
                             .line_height(u(18.))
                             .px(u(6.))
-                            // 4 px after the title, whichever gap the tab has.
                             .ml(u(if big { -7. } else { -3. }))
                             .rounded(u(6.))
                             .bg(color_a(BRANCH_CHIP_FILL_A))
@@ -388,21 +365,16 @@ impl Head {
     }
 }
 
-/// The buttons at the right end of a head.
 #[derive(Clone, PartialEq)]
 pub(super) struct Buttons {
     pub id: Option<ElementId>,
-    /// These three as in [`Head`].
     pub card: bool,
     pub full: bool,
     pub clay: bool,
     pub chips: Vec<SideChip>,
     pub pill: Option<ModePill>,
-    /// The tooltip of the arrow to the window this one belongs to.
     pub owner: Option<SharedString>,
-    /// A View's chain, and whether it is linked.
     pub chain: Option<bool>,
-    /// A View card in its Views window: the chain stands first.
     pub tiled_view: bool,
     pub close: Option<Icon>,
     pub close_says: &'static str,
@@ -411,7 +383,6 @@ pub(super) struct Buttons {
 }
 
 impl Buttons {
-    /// The buttons at the right end of what they are in.
     pub(super) fn kept(self) -> AnyElement {
         if self.id.is_none() {
             return self.draw();
@@ -422,7 +393,6 @@ impl Buttons {
     fn draw(&self) -> AnyElement {
         let look = look(self.card, self.full, self.clay);
         let id = self.id.clone().unwrap_or("frame".into());
-        // A button with the glyph `i`, which brightens under the pointer unless it is lit.
         let button = |name: &'static str, i: Icon, ink: u32, lit: bool| {
             ctl_box(look)
                 .id(name)

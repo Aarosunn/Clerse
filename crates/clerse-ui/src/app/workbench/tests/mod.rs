@@ -1,5 +1,3 @@
-//! Pointer and keyboard routing through gpui's real hit-testing and key dispatch (test
-//! platform; headless sway has no pointer device).
 use super::*;
 use crate::app::client::Incoming;
 use crate::canvas::camera::reveal;
@@ -69,7 +67,6 @@ fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Visua
     (wb, cx)
 }
 
-/// Windows whose entity carries the full composer (and with it the live input).
 fn full_windows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
     wb.read_with(cx, |t, cx| {
         let mut v: Vec<WinId> = t
@@ -100,8 +97,6 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// Let `secs` of chat time pass: the clock (the paced reveal of a streamed reply, the mark) moves on by
-/// 0.1 s a frame, each followed by a draw.
 fn advance_chats(cx: &mut VisualTestContext, secs: f64) {
     for _ in 0..(secs * 10.).ceil() as usize {
         cx.executor()
@@ -110,8 +105,6 @@ fn advance_chats(cx: &mut VisualTestContext, secs: f64) {
     }
 }
 
-/// Put every chat's rows in their places and draw. A row that just arrived rises
-/// first.
 fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
@@ -124,10 +117,7 @@ fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Let what has just come or gone finish and draw it: a menu unrolls, the drawer and the panels at
-/// the edges slide, and their rows take no press until they stand.
 fn opened(cx: &mut VisualTestContext) {
-    // A frame first: a motion starts when it is first drawn.
     draw(cx);
     let longest = [
         motion::MENU_IN,
@@ -142,13 +132,11 @@ fn opened(cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Puts `text` in the focused field in one edit (typing draws the window once per key).
 fn paste(cx: &mut VisualTestContext, text: &str) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
     cx.simulate_keystrokes("ctrl-v");
 }
 
-/// Click the centre of the element with debug selector `sel`, once what opens stands.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     opened(cx);
     let b = cx
@@ -157,9 +145,6 @@ fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     click(cx, b.center());
 }
 
-// ------------------------------------------------------------ live mode
-
-/// A connected model with project 1 open: user 1 → assistant 2.
 fn live_model() -> Model {
     let mut m = Model::new("/w");
     m.on_connected();
@@ -174,7 +159,6 @@ fn live_model() -> Model {
     m.on_response(&Call::AccountList {}, Ok(json!(fixtures::accounts())));
     let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    // The saved canvas has loaded (a fresh workspace's is empty): saves wait for it.
     let layout = clerse_protocol::CanvasLayout::default();
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
     m
@@ -221,14 +205,10 @@ fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
     cx.run_until_parked();
 }
 
-/// Everything sent since the last call, including the mode reads a window's first sight makes.
 fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
 }
 
-/// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `agent.list` reads a window makes when it first shows, the `usage.refresh` after a reply and the
-/// `account.models` of a picker that opens (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
     calls.retain(|c| {
@@ -244,8 +224,6 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     calls
 }
 
-/// The camera moved (the window got its size, a panel made room): let its own save go out and
-/// forget it, so what is sent after this is the owner's.
 fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
@@ -258,7 +236,6 @@ fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// A debug selector made at run time.
 fn sel(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
@@ -272,7 +249,6 @@ fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// The sections of each layout saved in `calls`.
 fn sections_saved(calls: &[Call]) -> Vec<Vec<clerse_protocol::SectionLayout>> {
     (calls.iter())
         .filter_map(|c| match c {
@@ -288,7 +264,6 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_pr
     n
 }
 
-/// The daemon made branch 3 at reply 2.
 fn branch_3_made(m: &mut Model) {
     let made = Call::BranchCreate {
         project_id: 1,
@@ -300,7 +275,6 @@ fn branch_3_made(m: &mut Model) {
     m.on_response(&made, Ok(json!(head)));
 }
 
-/// Zoom 1, the canvas 300 px to the left, drawn; nothing sent for it.
 fn seen_from_300(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, _| {
         t.glide = None;
@@ -312,7 +286,6 @@ fn seen_from_300(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     sent(wb, cx);
 }
 
-/// Reply 2 runs tool `id`.
 fn tool_runs(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -332,7 +305,6 @@ fn tool_runs(
     incoming(wb, cx, Incoming::msg(ServerMsg::event(run)));
 }
 
-/// Reply 2 ran tool `id`.
 fn tool_ran(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -353,7 +325,6 @@ fn tool_ran(
     incoming(wb, cx, Incoming::msg(ServerMsg::event(result)));
 }
 
-/// The daemon has the answer to request `id`.
 fn resolved(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, allowed: bool) {
     let ev = Event::PermissionResolved {
         request_id: id.into(),
@@ -383,7 +354,6 @@ fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
         .collect()
 }
 
-/// A live chat with one pinned file (a Viewer window), drawn.
 fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -412,7 +382,6 @@ fn view_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
     wb.read_with(cx, |t, _| t.view())
 }
 
-/// The daemon's answer to a View call, as the model applies it.
 fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_protocol::View) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -462,7 +431,6 @@ fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     input.read_with(cx, |i, _| i.text().to_string())
 }
 
-/// The user opens workspace `project_id`, which has `nodes`; the list takes a moment.
 fn open_workspace(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -494,18 +462,14 @@ fn open_workspace(
     draw(cx);
 }
 
-/// Feeds a recorded daemon session straight into the model (no socket).
 fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
     play_tape_to(wb, cx, name, usize::MAX);
 }
 
-/// The first `lines` lines of a tape.
 fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, lines: usize) {
     play_tape_lines(wb, cx, name, 0..lines);
 }
 
-/// Lines `range` of a tape (a later range carries on from an earlier one on the same window; a
-/// response needs only its request to be somewhere before it on the tape).
 fn play_tape_lines(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -515,7 +479,6 @@ fn play_tape_lines(
     play_tape_drawn(wb, cx, name, range, 1);
 }
 
-/// [`play_tape_lines`], the window drawn after every `every` lines instead of after each.
 fn play_tape_drawn(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -541,7 +504,6 @@ fn play_tape_drawn(
         |t: &mut Workbench, v: &serde_json::Value, w: &mut Window, cx: &mut Context<Workbench>| {
             if v["dir"] == "c2d" {
                 let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
-                // The recording client sent its prompt from its selection: be there too.
                 if let Call::TurnSend { node_id, .. } = r.call {
                     t.with_live(w, cx, |l| l.model.select(Some(node_id)));
                 }
@@ -570,7 +532,6 @@ fn play_tape_drawn(
     }
 }
 
-/// A live chat whose node 2 has two tools (a Read and a Bash), the Read in a View (id 1).
 fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -596,7 +557,6 @@ fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
     (wb, cx)
 }
 
-/// [`open_with_view`] and the Bash in a View of its own (id 2).
 fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_view(cx);
     let item = tool_item(&wb, cx, 1);
@@ -604,7 +564,6 @@ fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
     (wb, cx)
 }
 
-/// Two presses at `at`, the second counted as the second click.
 fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     draw(cx);
     let m = Modifiers::default();
@@ -627,7 +586,6 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// The item for tool `t` of node 2.
 fn tool_item(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -639,8 +597,6 @@ fn tool_item(
     })
 }
 
-/// The camera's target fits the section of window `id` (`camera::cam_fit` on what it takes), as a
-/// section that grew (a new tile) refits it (UX page `refit`).
 fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
     draw(cx);
     let (got, want) = wb.read_with(cx, |t, _| {

@@ -4,7 +4,6 @@ use std::io::{BufRead, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 
-/// `script` run as the daemon; `$NOTE` is where it says what it does.
 fn script(dir: &Path, script: &str) -> Started {
     let note = dir.join("note");
     let log = dir.join("daemon.log");
@@ -23,7 +22,6 @@ fn script(dir: &Path, script: &str) -> Started {
     }
 }
 
-/// `finder`'s tries until `is` says that what it finds is what the test waits for.
 fn until(
     finder: &mut Finder,
     socket: &Path,
@@ -47,13 +45,11 @@ fn work(turns: u32) -> Work {
     }
 }
 
-/// A daemon of protocol `protocol` (None: v0.1.0's, which knows neither call) with `turns`
-/// running, served until it is told to stop. Every call it gets goes to `calls`.
+/// `protocol`: `None` is v0.1.0's daemon, which knows neither call.
 fn fake_daemon(socket: &Path, protocol: Option<u32>, turns: u32, calls: mpsc::Sender<Call>) {
     fake_daemon_then(socket, protocol, turns, calls, || {});
 }
 
-/// `then`: what happens once it no longer listens, before it is over.
 fn fake_daemon_then(
     socket: &Path,
     protocol: Option<u32>,
@@ -64,7 +60,6 @@ fn fake_daemon_then(
     fake_daemon_with(socket, protocol, turns, calls, then, None, false);
 }
 
-/// `aside`: what it put aside, for its first answer. `replaced`: its program was.
 fn fake_daemon_with(
     socket: &Path,
     protocol: Option<u32>,
@@ -117,8 +112,6 @@ fn fake_daemon_with(
     });
 }
 
-/// Look for a daemon where `fake_daemon(protocol, turns)` runs; `started` is the protocol of
-/// the one the app starts. Returns what was found and every call the daemons got.
 fn found(
     protocol: Option<u32>,
     turns: u32,
@@ -173,7 +166,6 @@ fn only_an_older_daemon_is_stopped_and_only_when_idle_or_told_to() {
     }
 }
 
-/// The daemon says it once; the app until the user goes on.
 #[test]
 fn data_that_was_put_aside_is_told_until_the_user_goes_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -202,8 +194,6 @@ fn data_that_was_put_aside_is_told_until_the_user_goes_on() {
     assert_eq!(find(Some(Press::GoOn)), Ok(()));
 }
 
-/// Two builds of one release: the new app does not go on with the old daemon. A window that
-/// worked with it does, or a lost connection would end what runs.
 #[test]
 fn a_daemon_whose_program_was_replaced_is_stopped_by_an_app_that_starts() {
     for connected in [false, true] {
@@ -226,7 +216,6 @@ fn a_daemon_whose_program_was_replaced_is_stopped_by_an_app_that_starts() {
     }
 }
 
-/// An installation whose daemon is older than its app: said, not restarted forever.
 #[test]
 fn an_older_daemon_of_our_own_is_not_stopped_again() {
     let (found, calls) = found(OLD, 0, false, PROTOCOL - 1);
@@ -237,7 +226,7 @@ fn an_older_daemon_of_our_own_is_not_stopped_again() {
 #[test]
 fn a_daemon_that_refuses_to_start_gives_its_reason() {
     let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path().join("data"); // made by `open_log`
+    let dir = dir.path().join("data");
     let start_error = |run: &str| {
         let find =
             Finder::default().find_with(&dir.join("s.sock"), None, |_| Ok(script(&dir, run)));
@@ -248,7 +237,6 @@ fn a_daemon_that_refuses_to_start_gives_its_reason() {
     };
     let refused = "echo 'this data was upgraded' >$NOTE; exit 1";
     assert_eq!(start_error(refused), "this data was upgraded");
-    // Not its own decision: what it was doing is no reason. Where to look.
     let said = start_error("echo 'Copying' >$NOTE; exit 101");
     assert!(said.contains("exit status: 101"), "{said}");
     assert!(said.contains("daemon.log"), "{said}");
@@ -261,8 +249,6 @@ fn a_daemon_that_refuses_to_start_gives_its_reason() {
     assert_eq!(mode(&dir.join("daemon.log")), 0o600);
 }
 
-/// A start that copies a large database: said while it lasts, then its reason, which stays until
-/// the user has it tried again.
 #[test]
 fn a_slow_start_is_told_then_its_failure_and_the_next_one_only_when_asked_for() {
     let dir = tempfile::tempdir().unwrap();
@@ -300,7 +286,6 @@ fn a_slow_start_is_told_then_its_failure_and_the_next_one_only_when_asked_for() 
     assert_eq!(again.map(|_| ()), Ok(()));
 }
 
-/// "Try again" was pressed for another reason than an old daemon's work: that goes on.
 #[test]
 fn only_restart_now_ends_what_runs() {
     let dir = tempfile::tempdir().unwrap();
@@ -312,7 +297,6 @@ fn only_restart_now_ends_what_runs() {
         let found = finder.find_with(&socket, Some(button), |_| Err("no".into()));
         found.map(|_| ())
     };
-    // Also right after a try that found the old one: the press may be older than that.
     for _ in 0..2 {
         assert!(matches!(press(Press::TryAgain), Err(NoDaemon::Old { .. })));
     }
@@ -332,7 +316,6 @@ fn only_restart_now_ends_what_runs() {
     );
 }
 
-/// Another updated app was faster: its daemon listens before the old one is over.
 #[test]
 fn the_daemon_that_took_over_is_not_taken_for_the_old_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -348,8 +331,6 @@ fn the_daemon_that_took_over_is_not_taken_for_the_old_one() {
     assert_eq!(calls, [VERSION, stop(false), VERSION]);
 }
 
-/// Found by an app that has worked with a daemon, a newer one means that its window is old;
-/// else that an older version was installed.
 #[test]
 fn a_newer_daemon_means_an_old_window_or_an_old_installation() {
     let dir = tempfile::tempdir().unwrap();
@@ -367,7 +348,6 @@ fn a_newer_daemon_means_an_old_window_or_an_old_installation() {
     assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: true }));
 }
 
-/// A daemon that says it started at `started_at` and goes on until what is returned is dropped.
 fn runs(socket: &Path, started_at: i64, put_aside: Option<String>) -> mpsc::Sender<()> {
     let listener = UnixListener::bind(socket).unwrap();
     let (runs, over) = mpsc::channel();
@@ -443,7 +423,6 @@ fn round_trip_over_a_real_socket() {
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
 
-    // Fake daemon: answer one request, push one event, hang up.
     let server = std::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
         let mut line = String::new();
@@ -457,7 +436,7 @@ fn round_trip_over_a_real_socket() {
             outcome: Outcome::Result(serde_json::json!([])),
         };
         s.write_all(encode(&resp).as_bytes()).unwrap();
-        s.write_all(b"not json\n").unwrap(); // must be skipped
+        s.write_all(b"not json\n").unwrap();
         let ev = Event::AssistantDelta {
             node_id: 1,
             text: "hi".into(),
@@ -490,8 +469,6 @@ fn round_trip_over_a_real_socket() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The answer to `node.list` is never a tree of values (see [`Incoming::Nodes`]); any other
-/// answer is, also a refusal of that call and a list that is empty of something else.
 #[test]
 fn a_list_of_nodes_is_read_as_nodes() {
     let node = serde_json::json!({
@@ -512,7 +489,6 @@ fn a_list_of_nodes_is_read_as_nodes() {
     assert!(lists.lock().unwrap().is_empty());
 }
 
-/// A connection to a daemon that is there and reads nothing: its end of it, for the test to read.
 fn standing(
     limits: Limits,
 ) -> (
@@ -535,7 +511,6 @@ fn soon(most: usize) -> Limits {
     }
 }
 
-/// A message of `size` bytes, more than a socket holds from a few 100 KB on.
 fn message(node_id: i64, size: usize) -> Call {
     Call::TurnSend {
         node_id,
@@ -551,7 +526,6 @@ fn next(rx: &mut UnboundedReceiver<Incoming>) -> Option<Incoming> {
 
 const MB: usize = 1024 * 1024;
 
-/// The window goes on at once, whatever waits. The daemon gets all of it in order when it goes on.
 #[test]
 fn a_daemon_that_stands_still_does_not_hold_the_window() {
     let (mut conn, mut rx, daemon, _dir) = standing(soon(100 * MB));
@@ -571,7 +545,6 @@ fn a_daemon_that_stands_still_does_not_hold_the_window() {
     assert!(matches!(next(&mut rx), Some(Incoming::Stuck(false))));
 }
 
-/// A call that the socket has room for is not read either.
 #[test]
 fn a_small_call_that_nobody_reads_is_said_too() {
     let (mut conn, mut rx, mut daemon, _dir) = standing(soon(MB));
@@ -581,7 +554,6 @@ fn a_small_call_that_nobody_reads_is_said_too() {
     assert!(matches!(next(&mut rx), Some(Incoming::Stuck(false))));
 }
 
-/// A daemon that reads now and then is slow, not gone.
 #[test]
 fn a_daemon_that_reads_late_is_not_said_to_stand() {
     let (mut conn, mut rx, mut daemon, _dir) = standing(Limits {
@@ -597,7 +569,6 @@ fn a_daemon_that_reads_late_is_not_said_to_stand() {
     assert!(rx.try_recv().is_err());
 }
 
-/// What is known about each call when the daemon goes away: a line it got in part it did not get.
 #[test]
 fn a_call_that_still_waited_is_known_not_to_have_arrived() {
     let (mut conn, mut rx, daemon, _dir) = standing(soon(100 * MB));
@@ -619,8 +590,6 @@ fn a_call_that_still_waited_is_known_not_to_have_arrived() {
     assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
 }
 
-/// Too much waits: the app hangs up. The daemon still reads what it has, then closes, and only then
-/// is the connection gone for the app.
 #[test]
 fn the_app_hangs_up_when_too_much_waits() {
     let (mut conn, mut rx, daemon, _dir) = standing(soon(4 * MB));
@@ -642,7 +611,6 @@ fn the_app_hangs_up_when_too_much_waits() {
     assert!(conn.drain().iter().map(|o| o.written).eq([true, false]));
 }
 
-/// One call is taken whatever its size: the daemon is the one to refuse it.
 #[test]
 fn a_single_call_is_never_too_much() {
     let (mut conn, _rx, _daemon, _dir) = standing(soon(MB));

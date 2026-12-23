@@ -1,5 +1,3 @@
-//! One Codex process per login, shared by its chats.
-
 use super::command::{Launch, Version};
 use super::connection::{Connection, Error, Limits};
 use super::wire;
@@ -10,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// For `codex --version`. No answer in time is not an error: the version stays unknown.
+/// No answer in time is not an error: the version stays unknown.
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 /// The binary and the account's config folder.
@@ -18,8 +16,7 @@ type Login = (PathBuf, Option<PathBuf>);
 /// Locked while a process starts, so that two chats never start two.
 type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 
-/// The running processes. Holds none of them: the chats do, and the last chat to go ends its
-/// process. Anything else that kept an `Arc<Connection>` would keep an idle process alive.
+/// Holds none of them: the chats do, and the last chat to go ends its process.
 #[derive(Default)]
 pub struct Connections {
     places: Mutex<HashMap<Login, Place>>,
@@ -28,7 +25,6 @@ pub struct Connections {
 }
 
 impl Connections {
-    /// The process of this login; starts it if none runs.
     pub async fn get(&self, launch: &Launch, limits: Limits) -> Result<Arc<Connection>, Error> {
         let login = (launch.bin.clone(), launch.home.clone());
         let place = {
@@ -66,17 +62,16 @@ impl Connections {
         });
     }
 
-    /// The version of `bin` when it was last started; `None`: not started yet, or it did not say.
+    /// When it was last started; `None`: not started yet, or it did not say.
     pub fn version(&self, bin: &Path) -> Option<Version> {
         self.versions.borrow().get(bin).cloned()
     }
 
-    /// Changes when a start finds another version than was known.
     pub fn versions(&self) -> watch::Receiver<HashMap<PathBuf, Version>> {
         self.versions.subscribe()
     }
 
-    /// The models of an account, lowest level of effort first. Empty until one of its chats has asked.
+    /// Lowest level of effort first. Empty until one of its chats has asked.
     pub(crate) fn models(&self, bin: &Path, home: Option<&Path>) -> Vec<Model> {
         let login = (bin.to_owned(), home.map(Path::to_owned));
         self.models
@@ -86,12 +81,10 @@ impl Connections {
             .unwrap_or_default()
     }
 
-    /// Changes when a list of models gets known.
     pub(crate) fn all_models(&self) -> watch::Receiver<HashMap<Login, Vec<Model>>> {
         self.models.subscribe()
     }
 
-    /// Asks `connection`, which `launch` started, for the account's models, unless they are known.
     pub(super) async fn learn_models(&self, launch: &Launch, connection: &Connection) {
         let login = (launch.bin.clone(), launch.home.clone());
         if self.models.borrow().contains_key(&login) {
@@ -110,8 +103,7 @@ impl Connections {
         }
     }
 
-    /// `error` in words, for the chat. With a version we have not tested it says so: that is then
-    /// the likely reason.
+    /// With a version we have not tested it says so.
     pub fn explain(&self, bin: &Path, error: &Error) -> String {
         if let Error::Closed(exit) = error
             && exit.asked

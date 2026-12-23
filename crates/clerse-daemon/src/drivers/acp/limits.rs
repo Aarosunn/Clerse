@@ -1,4 +1,4 @@
-//! The usage limits of a login, from `agy usage --json`: a process of its own that runs no turn.
+//! `agy usage --json`: a process of its own that runs no turn.
 
 use super::command::Launch;
 use crate::drivers::process::KillTree;
@@ -31,7 +31,7 @@ struct Bucket {
     reset_time: Option<String>,
 }
 
-/// A window that does not read is left out, never shown as 0 %. `None`: another shape.
+/// One that does not read is left out, never shown as 0 %. `None`: another shape.
 pub(super) fn windows(said: &Value) -> Option<Vec<UsageWindow>> {
     let groups = said["command"]["data"]["groups"].as_array()?;
     let all = groups.iter().flat_map(|group| {
@@ -44,7 +44,6 @@ pub(super) fn windows(said: &Value) -> Option<Vec<UsageWindow>> {
 fn window(group: &Value, b: Bucket) -> UsageWindow {
     let resets = b.reset_time.and_then(|t| t.parse::<jiff::Timestamp>().ok());
     UsageWindow {
-        // In the words of Claude's two, as with Codex.
         label: match &b.window[..] {
             "5h" => "Current session".into(),
             "weekly" => "This week".into(),

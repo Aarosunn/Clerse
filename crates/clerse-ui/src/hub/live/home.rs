@@ -1,14 +1,8 @@
-//! Home: the shell and the canvas rows.
-
 use super::*;
 use clerse_protocol::FIRST_ACCOUNT;
 
-/// The Hub screen: the list of one location. `cur`: no sheet is up, so the list has the
-/// cursor.
 pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
     let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
-    // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut), and the one
-    // `?` hint.
     let status = StatusLine {
         location: location_label(cx.live, cx.view),
         position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
@@ -24,7 +18,6 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
 pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
     Shell {
         top: TopBar {
-            // "Search {location}" (menu.js `searchHint`) while no filter is open.
             search_placeholder: format!("Search {}", location_label(cx.live, cx.view)),
             filter: cx.s.filter.as_ref().map(|f| Filter {
                 text: f.clone(),
@@ -59,8 +52,6 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     }
 }
 
-/// The agents a workspace's replies came from, the newest reply's first, each once however many
-/// accounts it has. A reply of an account not in the list names no agent.
 pub fn agents_of(nodes: &[Node], accounts: &[Account]) -> Vec<Driver> {
     let mut newest: Vec<(Driver, (i64, NodeId))> = vec![];
     for n in nodes.iter().filter(|n| n.role == Role::Assistant) {
@@ -77,14 +68,12 @@ pub fn agents_of(nodes: &[Node], accounts: &[Account]) -> Vec<Driver> {
     newest.into_iter().map(|(d, _)| d).collect()
 }
 
-/// The agent of a workspace without a reply: the first account's.
 fn first_agent(live: &Live) -> Driver {
     (live.accounts.iter())
         .find(|a| a.id == FIRST_ACCOUNT)
         .map_or(Driver::Claude, |a| a.driver)
 }
 
-/// The row of canvas `w`. `marked`: picked (a mark or the live range); `cut`: waiting for `p`.
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
     let agents = cx.live.agents.get(&w.p.id).map_or(&[][..], Vec::as_slice);
     WsRow {
@@ -92,7 +81,6 @@ pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) ->
         name: w.p.name.clone(),
         agent: (agents.first().copied()).unwrap_or_else(|| first_agent(cx.live)),
         others: agents.iter().skip(1).copied().collect(),
-        // Named by the daemon's list; "—" until it has come (or for an id it does not have).
         collection: cx
             .live
             .collections
@@ -130,8 +118,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         HomeView::Collection(id) => cx.live.collections.iter().find(|c| c.id == id),
         _ => None,
     };
-    // Day groups only on Recent itself with no filter open, even an empty one (menu.js
-    // `grouped`). The rows come newest first, so each group is one run of them.
     let grouped = cx.view == HomeView::Recent && cx.s.filter.is_none();
     let mut groups: Vec<WsGroup> = vec![];
     let mut last = None;
@@ -162,7 +148,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
     Home {
         title: location_label(cx.live, cx.view),
         folder: collection.is_some(),
-        // menu.js `homeScreen`: the rows shown, after the filter.
         table_head: head(
             match cx.view {
                 HomeView::Recent => "All canvases",
@@ -174,7 +159,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         table: WsTable {
             columns: COLUMNS.iter().map(|n| Column { name: s(n) }).collect(),
             collection: collection.is_none(),
-            // The sidebar has the keyboard: the list's cursor goes quiet.
             quiet: focus_item(cx.live, cx.s).is_some(),
             draggable: drag::draggable(cx),
             picked: picked.len(),
@@ -185,7 +169,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
     }
 }
 
-/// Why there is no daemon to list the canvases.
 fn no_daemon(cx: &Ctx) -> Option<Empty> {
     cx.live.unreachable.as_ref().map(|no| Empty {
         message: s(no.title()),
@@ -195,9 +178,6 @@ fn no_daemon(cx: &Ctx) -> Option<Empty> {
     })
 }
 
-/// Why the list is empty: no daemon to list the canvases; else (menu.js `homeScreen`, first match)
-/// a collection with no canvas in it; no canvas at all (with the button that starts one); a filter that matches none; an empty
-/// Recent or Archive.
 fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
     let says = |message: String, sub: Option<&str>| Empty {
         message,

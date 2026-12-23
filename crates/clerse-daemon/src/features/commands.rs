@@ -1,10 +1,5 @@
-//! CLI slash commands and skills per chat and account (`chat.commands`, `chat_commands_updated`):
-//! they live in a login's settings folder, so two accounts in one chat have different ones.
-//!
-//! Captured from Claude's `system:init` (`slash_commands`, `skills`, `terminal_slash_commands`)
-//! and enriched by `system:commands_changed` (`menuDescription`, `description`, `argumentHint`).
-//! Stored in the existing `settings` table under
-//! `chat:<root>/slash_commands:<account>` so the list survives both UI reconnects and daemon restarts with no schema migration.
+//! CLI slash commands and skills per chat and account: they live in a login's settings folder, so two
+//! accounts in one chat have different ones.
 
 use crate::App;
 use crate::drivers::event::{CommandMeta, CommandsLine};
@@ -14,7 +9,6 @@ use crate::features::accounts;
 use clerse_protocol::{AccountId, Event, NodeId, ProjectId, RpcError, SlashCommand};
 use std::collections::{HashMap, HashSet};
 
-/// The chat and the account a list belongs to.
 #[derive(Clone, Copy)]
 pub(crate) struct Whose {
     pub chat_root: NodeId,
@@ -37,10 +31,7 @@ fn clean_name(raw: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Build a chat's normalised command list from `system:init` arrays. Preserves order, deduplicates,
-/// includes any `skills` not already in `slash_commands`, marks `is_skill` and `terminal_only`,
-/// and retains descriptions/argument hints already known from `prev` so a respawned process's
-/// `init` does not erase metadata before `commands_changed` arrives.
+/// Descriptions known from `prev` stay: `init` has only names, `commands_changed` brings the rest.
 pub(crate) fn from_init(
     slash_commands: &[String],
     skills: &[String],
@@ -76,8 +67,6 @@ pub(crate) fn from_init(
     out
 }
 
-/// Enrich `prev` with metadata from `system:commands_changed`. Updates matching commands in place
-/// and appends any commands reported by `commands_changed` that were not in `prev`.
 pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<SlashCommand> {
     let mut out: Vec<SlashCommand> = prev.to_vec();
     let mut index: HashMap<String, usize> = out
@@ -145,8 +134,6 @@ fn save_if_changed(
     );
 }
 
-/// Keep what a CLI said about its commands. A line without a name (e.g. older reduced fixtures) is
-/// ignored, so it neither wipes the stored commands nor sends an update.
 pub(crate) fn record(app: &App, project_id: ProjectId, whose: Whose, line: &CommandsLine) {
     let empty = match line {
         CommandsLine::Names {
@@ -179,8 +166,7 @@ pub(crate) fn record(app: &App, project_id: ProjectId, whose: Whose, line: &Comm
     save_if_changed(app, project_id, whose, &prev, next);
 }
 
-/// `chat.commands`: the latest commands of `account` (`None`: `node_id`'s own) in `node_id`'s chat
-/// (`[]` before any process of it has run there).
+/// `account`: `None` is `node_id`'s own.
 pub(crate) fn list(
     app: &App,
     node_id: NodeId,
@@ -275,7 +261,6 @@ mod tests {
         assert_eq!(enriched[1].description.as_deref(), Some("Try your change"));
         assert_eq!(enriched[2].name, "new-plugin:run");
         assert_eq!(enriched[2].argument_hint.as_deref(), Some("<arg>"));
-        // Applying the exact same metadata again produces an identical list (no duplicate event).
         assert_eq!(apply_changed(&enriched, &meta), enriched);
     }
 }

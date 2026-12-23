@@ -1,5 +1,3 @@
-//! Small atoms: keycap, dot, badge, checkbox, toggle, slider, context meter.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -8,9 +6,8 @@ use gpui::{
     RenderOnce, SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
-/// A ring `w` wide, `gap` outside the box of the positioned element it is put in, whose corners
-/// have `radius` (design px). A border: gpui draws nothing for a shadow without blur, which is
-/// how the page draws its rings.
+/// A ring `w` wide, `gap` outside the box of the positioned element it is put in (design px). A
+/// border: gpui draws nothing for a shadow without blur.
 pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
     let out = gap + w;
     div()
@@ -23,8 +20,6 @@ pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
         .border(u(w))
 }
 
-/// The x that closes a list or a panel: a character of the UI face, as on the page
-/// (`.cside-x`, `.tp-x`, `.cx-x`: `&times;` at 15 px), thinner than the icon. It lights with `group`.
 pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
     text(TYPE_CLOSE_X, ink)
         .line_height(relative(1.))
@@ -32,7 +27,6 @@ pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
         .child("\u{d7}")
 }
 
-/// A keycap: 18 x 18 minimum, hairline outline, Geist Mono.
 #[derive(IntoElement)]
 pub struct Kbd {
     label: SharedString,
@@ -49,13 +43,10 @@ pub fn kbd(label: impl Into<SharedString>) -> Kbd {
 }
 
 impl Kbd {
-    /// The soft keycap of the Hub's status bar (`? keys`): 20 x 20 minimum, no outline, a raised
-    /// fill, the text colour.
     pub fn soft(mut self) -> Self {
         self.soft = true;
         self
     }
-    /// The soft keycap at the size of a keys sheet's (`.cm-keys .cm-kbd`): 24 high, 12 px label.
     pub fn large(mut self) -> Self {
         self.soft = true;
         self.large = true;
@@ -65,7 +56,6 @@ impl Kbd {
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // The return key is drawn, not typed (menu.js `kbd`).
         let cap = |c: u32| match self.label.as_ref() {
             "\u{21b5}" => icon(Icon::CornerDownLeft, u(11.), color(c)).into_any_element(),
             _ => self.label.clone().into_any_element(),
@@ -103,25 +93,16 @@ impl RenderOnce for Kbd {
     }
 }
 
-/// State of a thread: the small dot beside its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DotState {
-    /// Nothing is drawn (the slot keeps no width).
     None,
-    /// Waiting on you: warm orange.
     Waiting,
-    /// Running: a grey dot in a halo.
     Running,
-    /// Idle: faint grey.
     Idle,
-    /// Done: hint grey.
     Done,
-    /// On the selected tab: near-white on the accent fill.
     OnAccent,
 }
 
-/// A status dot at its natural size: waiting, idle and done 6.5, running a 13 px ring round the
-/// core (canvas-1 Parked dots, canvas-2/3 running dots).
 pub fn dot(state: DotState) -> Div {
     let core = match state {
         DotState::OnAccent => 8.,
@@ -130,7 +111,7 @@ pub fn dot(state: DotState) -> Div {
     dot_sized(state, core)
 }
 
-/// A status dot whose core is `core` design px wide (a running dot's ring is twice that).
+/// `core`: design px. A running dot's ring is twice as wide.
 pub fn dot_sized(state: DotState, core: f32) -> Div {
     let d = div().flex_none().size(u(core)).rounded_full();
     match state {
@@ -138,7 +119,6 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
         DotState::Waiting => d.bg(color(PRIMARY_WARM)),
         DotState::Idle | DotState::Done => d.bg(color(TEXT_FAINT)),
         DotState::OnAccent => d.bg(color(TEXT)),
-        // The ring overhangs the core without taking layout width (canvas-1 title x).
         DotState::Running => div()
             .relative()
             .flex_none()
@@ -156,7 +136,6 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
     }
 }
 
-/// Count badge on the rail's inbox: warm orange disc, grows for two digits.
 pub fn badge(n: u32) -> Div {
     text_w(10., TEXT, WEIGHT_SEMIBOLD)
         .h(u(16.))
@@ -171,7 +150,6 @@ pub fn badge(n: u32) -> Div {
         .child(SharedString::from(n.to_string()))
 }
 
-/// 36 x 21 toggle. On: light track, dark knob at the right. Off: dark track, grey knob at the left.
 pub fn toggle(on: bool) -> Div {
     let knob = div()
         .size(u(15.))
@@ -193,8 +171,7 @@ pub fn toggle(on: bool) -> Div {
     }
 }
 
-/// Slider: 4 px track, filled up to `fraction` (0..1), 16 px thumb. `width` in design px. The
-/// fill and thumb are the accent's outline and text tones (menu.css `.slider`).
+/// `fraction`: 0..1. `width`: design px.
 pub fn slider(fraction: f32, width: f32) -> Div {
     let f = fraction.clamp(0., 1.);
     let thumb = 16.;
@@ -231,28 +208,21 @@ pub fn slider(fraction: f32, width: f32) -> Div {
         )
 }
 
-/// The context meter in the text box (index.html `.cmeter`, `.cnum`): how much of the model's
-/// window the chat fills, and the number beside it.
 #[derive(IntoElement, Clone, Debug, Default, PartialEq)]
 pub struct ContextMeter {
-    /// The filled share, 0 to 1. `None`: not known, nothing is filled.
+    /// 0..1. `None`: not known.
     pub share: Option<f32>,
-    /// A branch: the share that was there before its first message, drawn grey.
+    /// What a branch had from its parent before its first message, 0..1.
     pub inherited: Option<f32>,
-    /// The CLI is about to compact: amber.
+    /// The CLI is about to compact.
     pub warn: bool,
-    /// "11.8k"; empty while not known.
     pub label: SharedString,
-    /// Its panel is open: the number is bright, as under the pointer ([`METER_GROUP`]).
     pub open: bool,
 }
 
-/// The hover group a [`ContextMeter`] brightens its number with.
 pub const METER_GROUP: &str = "context-meter";
 
 impl ContextMeter {
-    /// The colour of the number, with the pointer (`hovered`) on the meter or not. Amber stays: on
-    /// the page `.cctx.warn .cnum` comes after the rule for the open and the hovered one.
     fn number_ink(&self, hovered: bool) -> u32 {
         if self.warn {
             WARN_AMBER
@@ -272,7 +242,6 @@ impl RenderOnce for ContextMeter {
         let base = self.inherited.map(|s| s.clamp(0., 1.));
         let lit = if self.warn { WARN_AMBER } else { TEXT };
         let (number, hovered) = (self.number_ink(false), self.number_ink(true));
-        // One element, not a box per bar: it is laid out in every frame of the chat it is in.
         let bars = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
@@ -282,8 +251,6 @@ impl RenderOnce for ContextMeter {
                     let at = b.origin + point(k * x, px(0.));
                     window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
                 };
-                // Whole device pixels, the same for each: rounded on its own, one bar in eight
-                // came out half as wide as the others in a small chat.
                 let wide = (METER_BAR * dot).round().max(1.) / dot;
                 for i in 0..(METER_W / METER_STEP).ceil() as usize {
                     let x = (i as f32 * METER_STEP * dot).round() / dot;
@@ -308,7 +275,6 @@ impl RenderOnce for ContextMeter {
     }
 }
 
-/// Overlay shown over a chat window while dragging files onto it (M60, artifact `.play .cdrop`).
 pub fn drop_overlay() -> Div {
     div()
         .debug_selector(|| "chat-drop-overlay".into())
@@ -329,13 +295,11 @@ pub fn drop_overlay() -> Div {
         )
 }
 
-/// Anything that can sit in a row: lets callers pass `AnyElement`s without ceremony.
 pub fn any(e: impl IntoElement) -> AnyElement {
     e.into_any_element()
 }
 
-/// A pill whose word changes slides the new one up into place (UX page `pillSwap`). The first
-/// draw is still: only a change plays, every time.
+/// Slides a new value up into place. The first draw is still: only a change plays.
 #[derive(IntoElement)]
 pub struct Swap {
     key: ElementId,
@@ -358,7 +322,6 @@ pub fn swap(
     }
 }
 
-/// The value last drawn and how many times it has changed.
 #[derive(Default)]
 struct Swaps {
     value: SharedString,
@@ -366,7 +329,6 @@ struct Swaps {
 }
 
 impl Swaps {
-    /// Draw `value`; the number of the swap to play (0: none yet).
     fn see(&mut self, value: &SharedString) -> usize {
         if self.value != *value {
             self.value = value.clone();

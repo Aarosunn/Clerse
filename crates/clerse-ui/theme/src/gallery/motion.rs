@@ -1,6 +1,3 @@
-//! Gallery page 4: every motion of the table, its curve drawn and a dot running it in a loop.
-//! Open with `clerse --fixture gallery-motion`.
-
 use super::*;
 use crate::motion::{MOTIONS, Motion, Row, linear, paint_dot, pulse_live};
 use gpui::{Bounds, PathBuilder, canvas, point, px, size};
@@ -10,10 +7,8 @@ const CELL: (f32, f32) = (384., 30.);
 const PLOT: f32 = 22.;
 const TRACK: f32 = 90.;
 const DOT: f32 = 6.;
-/// The dot rests at the end this long before it runs again, so each run is seen to land.
 const REST_MS: u64 = 600;
 
-/// The curve in a `PLOT` square: time to the right, progress up.
 fn curve(m: Motion) -> impl IntoElement {
     canvas(
         |_, _, _| {},

@@ -1,10 +1,5 @@
-//! Child chats: the agents a reply starts (`agent.list`, `agent.nodes`, `agent_updated`; ADR 0026).
-//!
-//! A turn owns a [`TurnAgents`]: what its CLI's lines said so far about the agents it started (the
-//! `Agent` tool call, `system:task_*` lines, the agent's own tool calls, the summary in the tool's
-//! result). Every change is stored (table `agents`), then announced; lists are read from the store.
-//! An agent's tool calls never become items of the reply and never touch the chat's `plan.get`: they
-//! and its words are written into its own [`Chat`], made of ordinary nodes, as they arrive.
+//! The agents a reply starts inside its CLI (ADR 0026). Each has a chat of its own, made of ordinary
+//! nodes: its calls never become items of the reply.
 
 use crate::App;
 use crate::control::permissions::PermUpdate;
@@ -33,7 +28,6 @@ const MAX_LINE_CHARS: usize = 120;
 /// It goes with the session: while that is parked, the pool has it.
 pub(crate) struct TurnAgents {
     project_id: ProjectId,
-    /// The reply being written.
     node_id: NodeId,
     /// By the tool call that started it.
     by_call: HashMap<String, Entry>,
@@ -44,8 +38,7 @@ pub(crate) struct TurnAgents {
     counted: Counted,
 }
 
-/// How many of a process's agents run, as counted in [`App::agents_running`]. Taken out of it when
-/// dropped: nobody waits for what no process runs.
+/// Counted in [`App::agents_running`] until dropped.
 #[derive(Default)]
 pub(crate) struct Counted {
     all: Arc<AtomicU32>,
@@ -54,7 +47,7 @@ pub(crate) struct Counted {
 
 impl Counted {
     pub(crate) fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
-        all.fetch_add(n, Ordering::SeqCst); // first, so that nobody sees too few
+        all.fetch_add(n, Ordering::SeqCst);
         let was = std::mem::replace(
             self,
             Self {
@@ -80,18 +73,15 @@ struct Entry {
     model_resolved: bool,
     /// It works on after its call was answered and after its turn.
     background: bool,
-    /// What it was told to do, word for word.
     prompt: Option<String>,
-    /// What its failed call says.
     error: Option<String>,
     /// The reply the store has it under.
     filed_under: NodeId,
-    /// Its own chat, from when the agent is stored.
     chat: Option<Chat>,
 }
 
 impl Entry {
-    /// What a line of the CLI says it does and is, where that is not known yet. True: something was new.
+    /// True: something was new.
     fn fill_in(&mut self, description: Option<&str>, agent_type: Option<&str>) -> bool {
         let said = |s: Option<&str>| Some(s?.trim().to_owned()).filter(|s| !s.is_empty());
         let mut new = false;
@@ -110,7 +100,6 @@ impl Entry {
         new
     }
 
-    /// It does something: if it was over, it is not.
     fn revive(&mut self) -> bool {
         let over = self.agent.status != AgentStatus::Running;
         if over {
@@ -122,16 +111,13 @@ impl Entry {
     }
 }
 
-/// An agent's own chat: its task, and all it does in one reply.
 struct Chat {
     task: Node,
     reply: Node,
 }
 
 impl Chat {
-    /// Stores the chat of `agent`, which has its id.
     fn open(app: &App, agent: &Agent, task: &str) -> DbResult<Self> {
-        // The account of the reply that started it: that is who pays.
         let parent = app.store.get_node(agent.parent_node_id)?;
         let node = |parent_id, role, status, content| {
             let content = NodeContent {
@@ -157,7 +143,6 @@ impl Chat {
         Ok(Self { task, reply })
     }
 
-    /// Brings the chat in line with what is known of its agent now.
     fn follow(&mut self, app: &App, agent: &Agent, task: &str, error: Option<&str>) {
         if self.task.content.text != task {
             self.task.content.text = task.to_owned();
@@ -196,7 +181,6 @@ fn store(app: &App, node: &Node) {
     app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
 }
 
-/// Ends an agent's reply like its agent. `error`: why it failed.
 fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
     reply::thought_over(reply);
     let c = &mut reply.content;
@@ -220,7 +204,6 @@ fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
 }
 
 impl Entry {
-    /// Stores `agent`, the entry's as it is now, and its chat.
     fn write(&mut self, app: &App, mut agent: Agent) -> DbResult<Agent> {
         let said = self.chat.as_ref().map(|chat| &chat.reply.content);
         agent.answer = in_short(agent.status, said, self.error.as_deref());
@@ -274,10 +257,8 @@ fn parse_status(s: &str) -> Option<AgentStatus> {
     }
 }
 
-/// How a call ended, for the agent it may have started.
 pub(crate) enum CallOver {
     Done,
-    /// With this error.
     Failed(String),
     Stopped,
 }
@@ -320,7 +301,6 @@ fn rel_path(raw: &str, project_root: Option<&Path>) -> String {
     raw.to_owned()
 }
 
-/// Concise one-line label for a subagent's tool call (e.g. `"Read a.txt"`, `"Glob *"`).
 pub(crate) fn format_tool_label(name: &str, input: &Value, project_root: Option<&Path>) -> String {
     let arg = match name {
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => str_field(input, "file_path")
@@ -375,7 +355,6 @@ pub(crate) fn format_tool_label(name: &str, input: &Value, project_root: Option<
     short_line(&raw)
 }
 
-/// `s` on one line, cut to [`MAX_LINE_CHARS`].
 fn short_line(s: &str) -> String {
     let single_line: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = single_line.chars();
@@ -409,7 +388,6 @@ pub(crate) fn in_short(
     }
 }
 
-/// The first line of the last an agent said.
 fn last_words(reply: &NodeContent) -> Option<String> {
     let line = last_said(reply)?.lines().next()?;
     Some(short_line(line))
@@ -557,7 +535,6 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    /// The agent of the call `by` made the call `tool_use_id`, which starts another one.
     fn on_nested_spawn(
         &mut self,
         by: &str,
@@ -575,8 +552,7 @@ impl TurnAgents {
         Some(e.agent.clone())
     }
 
-    /// Takes in what a CLI says about an agent, or what the agent does itself. `asked`: the request
-    /// that came before the call `line` is about.
+    /// `asked`: the request that came before the call `line` is about.
     pub(crate) fn on_event(
         &mut self,
         app: &App,
@@ -611,7 +587,7 @@ impl TurnAgents {
                     return;
                 };
                 match said {
-                    Said::Prompt(_) => {} // `publish` has written it
+                    Said::Prompt(_) => {}
                     Said::TextStart => reply::start_text(app, reply),
                     Said::Text(t) => reply::push_text(app, reply, t),
                     Said::Thinking(t) => reply::push_thinking(app, reply, t),
@@ -672,7 +648,6 @@ impl TurnAgents {
         }
     }
 
-    /// The call `tool_use_id` ended. If it started an agent, that one is over.
     pub(crate) fn on_result(&mut self, app: &App, tool_use_id: &str, over: CallOver) {
         let mut changed = self.on_spawn_tool_result(tool_use_id, &over, now_ms());
         if let (CallOver::Failed(why), Some(e)) = (over, self.by_call.get_mut(tool_use_id)) {
@@ -682,7 +657,7 @@ impl TurnAgents {
         self.publish(app, changed);
     }
 
-    /// What `line` says, applied. `Some`: the agent it changed, for [`Self::publish`].
+    /// `Some`: the agent it changed, for [`Self::publish`].
     fn on_line(&mut self, line: &AgentLine, project_root: &Path, now_ms: i64) -> Option<Agent> {
         match line {
             AgentLine::Started(l) => self.on_task_started(l, now_ms),
@@ -737,7 +712,6 @@ impl TurnAgents {
     }
 
     fn on_task_progress(&mut self, line: &TaskProgressLine) -> Option<Agent> {
-        // Never create a subagent from task_progress alone (guards against non-agent tasks).
         let key = self.resolve_key(line.tool_use_id.as_deref(), line.task_id.as_deref())?;
         let mut changed = self.link_native(&key, line.task_id.as_deref());
         let e = self.by_call.get_mut(&key)?;
@@ -840,7 +814,6 @@ impl TurnAgents {
     }
 
     fn on_task_notification(&mut self, line: &TaskNotificationLine, now_ms: i64) -> Option<Agent> {
-        // Only updates tracked subagents (ignores background shell notifications like bg_idle).
         let key = self.resolve_key(line.tool_use_id.as_deref(), line.task_id.as_deref())?;
         let mut changed = self.link_native(&key, line.task_id.as_deref());
         let e = self.by_call.get_mut(&key)?;
@@ -863,9 +836,6 @@ impl TurnAgents {
         now_ms: i64,
     ) -> Option<Agent> {
         let e = self.by_call.get_mut(tool_use_id)?;
-        // Not known: an agent that is moved to the background later. Should the result of its call come
-        // before the line that says so, it is `Done` here too early and stays so. No recording has a
-        // moved agent; make one before changing this.
         let next = match over {
             CallOver::Failed(_) => AgentStatus::Failed,
             CallOver::Stopped => AgentStatus::Stopped,
@@ -906,7 +876,7 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    /// The agent that made the tool call `tool_use_id`, or that the CLI calls `native_id`.
+    /// The agent, and whether it works on after the turn.
     pub(crate) fn asking(
         &self,
         tool_use_id: Option<&str>,
@@ -926,18 +896,16 @@ impl TurnAgents {
         id.filter(|id| *id != 0)
     }
 
-    /// `true`: the tool call `tool_use_id` is an agent's, not the reply's own.
     pub(crate) fn made(&self, tool_use_id: &str) -> bool {
         (self.by_call.values()).any(|e| e.seen_tools.contains(tool_use_id))
     }
 
-    /// The calls of all of them, as their own chats have them.
     pub(crate) fn tools(&self) -> impl Iterator<Item = &ToolCall> {
         let chats = self.by_call.values().filter_map(|e| e.chat.as_ref());
         chats.flat_map(|chat| &chat.reply.content.tools)
     }
 
-    /// The user is asked about the call `tool_use_id`. False: no agent made it.
+    /// False: no agent made it.
     pub(crate) fn ask_tool(&mut self, app: &App, tool_use_id: &str) -> bool {
         let made = (self.by_call.values_mut()).find(|e| e.seen_tools.contains(tool_use_id));
         if let Some(chat) = made.and_then(|e| e.chat.as_mut()) {
@@ -947,7 +915,7 @@ impl TurnAgents {
         self.made(tool_use_id)
     }
 
-    /// The bridge answered a request for a call. False: no agent made it.
+    /// False: no agent made it.
     pub(crate) fn answer_tool(&mut self, app: &App, u: &PermUpdate) -> bool {
         (self.by_call.values_mut())
             .filter(|e| e.seen_tools.contains(&u.tool_use_id))
@@ -955,7 +923,6 @@ impl TurnAgents {
             .any(|chat| reply::answer_tool(app, &mut chat.reply, u))
     }
 
-    /// Stores and announces an agent a line changed, and brings its own chat in line.
     pub(crate) fn publish(&mut self, app: &App, changed: Option<Agent>) {
         let Some(agent) = changed else {
             return;
@@ -976,13 +943,12 @@ impl TurnAgents {
         }
     }
 
-    /// The session goes on with the reply `node_id`.
     pub(crate) fn go_on(&mut self, node_id: NodeId) {
         self.node_id = node_id;
     }
 
-    /// The turn ended, and its session goes on: an agent it left running is over with it, but for
-    /// those in the background and what they started.
+    /// Its session goes on: an agent it left running is over with it, but for those in the background and
+    /// what they started.
     pub(crate) fn turn_over(&mut self, app: &App, status: AgentStatus) {
         let stay = (self.by_call.iter())
             .filter(|(_, e)| self.works_on(e))
@@ -991,12 +957,10 @@ impl TurnAgents {
         self.end(app, status, &stay);
     }
 
-    /// The session is over, and with it every agent.
     pub(crate) fn settle(&mut self, app: &App, status: AgentStatus) {
         self.end(app, status, &HashSet::new());
     }
 
-    /// An agent works, in the background or not.
     pub(crate) fn any_runs(&self) -> bool {
         (self.by_call.values()).any(|e| e.agent.status == AgentStatus::Running)
     }
@@ -1068,14 +1032,12 @@ pub(crate) fn refuse_agents_chat(node: &Node) -> Result<(), RpcError> {
     }
 }
 
-/// `agent.list`: every agent of `node_id`'s chat, oldest first.
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Agent>, RpcError> {
     let root = root_of(app, node_id)?;
     let chat = app.store.agents_chat(root).map_err(internal)?;
     app.store.agents(chat).map_err(internal)
 }
 
-/// `agent.nodes`: the own chat of agent `id`, in tree preorder.
 pub(crate) fn nodes(app: &App, id: AgentId) -> Result<Vec<Node>, RpcError> {
     (app.store.agent_parent(id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no agent {id}")))?;

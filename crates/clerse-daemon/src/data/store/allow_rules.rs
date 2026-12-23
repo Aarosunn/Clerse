@@ -1,10 +1,4 @@
-//! Always-allowed tools (ADR 0012): one live row per (workspace, CLI, tool).
-//!
-//! Removal is soft: a removed row keeps its id and `created_at`, so [`Store::restore_allow_rule`]
-//! (the Hub's `u`) brings it back at its old place in the newest-first list, and an undo entry
-//! that names the id stays valid however often it is undone and redone. Only live rows are
-//! unique, so a tool can be always-allowed again while an older removed row exists; restoring
-//! that older one is then a no-op.
+//! ADR 0012.
 
 use super::{DbResult, Store, enum_str};
 use clerse_protocol::{AllowRule, AllowRuleId, Driver, ProjectId, ToolKind};
@@ -12,7 +6,6 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 impl Store {
-    /// Every live rule, newest first (the id breaks a tie in the same millisecond).
     pub fn allow_rules(&self) -> DbResult<Vec<AllowRule>> {
         let db = self.db();
         let mut stmt = db.prepare(
@@ -32,8 +25,6 @@ impl Store {
         .collect()
     }
 
-    /// Whether a live rule allows `driver`'s `tool` in `project`. The same name in another CLI is
-    /// another tool.
     pub fn is_always_allowed(
         &self,
         project: ProjectId,
@@ -48,8 +39,6 @@ impl Store {
         )
     }
 
-    /// Always allow `driver`'s `tool` in `project` from `at` (unix ms). False when a live rule already
-    /// does (that one keeps its time).
     pub fn add_allow_rule(
         &self,
         project: ProjectId,
@@ -66,7 +55,6 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Remove a live rule (soft). False when it is unknown or already removed.
     pub fn delete_allow_rule(&self, id: AllowRuleId, at: i64) -> DbResult<bool> {
         let n = self.db().execute(
             "UPDATE allow_rules SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
@@ -75,9 +63,7 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Undo [`Self::delete_allow_rule`]. `None` for an unknown rule; `Some(true)` when it came
-    /// back; `Some(false)` when it was not removed, or when a newer live rule allows the same
-    /// tool in the same workspace (it stays removed: one live rule per pair).
+    /// `None`: unknown. `Some(false)`: it was not removed, or a newer rule allows the same tool.
     pub fn restore_allow_rule(&self, id: AllowRuleId) -> DbResult<Option<bool>> {
         let db = self.db();
         let known: Option<i64> = db
@@ -113,7 +99,6 @@ mod tests {
         (dir, s, a, b)
     }
 
-    /// (project, tool) of the live rules, in list order.
     fn live(s: &Store) -> Vec<(ProjectId, String)> {
         let rules = s.allow_rules().unwrap();
         rules.into_iter().map(|r| (r.project_id, r.tool)).collect()
@@ -134,7 +119,6 @@ mod tests {
             s.add_allow_rule(a, Driver::Claude, "Edit", ToolKind::Command, 30)
                 .unwrap()
         );
-        // The same pair again changes nothing: the first answer keeps its time.
         assert!(
             !s.add_allow_rule(a, Driver::Claude, "Bash", ToolKind::Command, 40)
                 .unwrap()
@@ -176,14 +160,11 @@ mod tests {
         assert!(s.delete_allow_rule(bash.id, 50).unwrap());
         assert!(!s.is_always_allowed(a, Driver::Claude, "Bash").unwrap());
         assert_eq!(live(&s), [(a, "Edit".into())]);
-        // Twice, or an unknown id: nothing to remove.
         assert!(!s.delete_allow_rule(bash.id, 60).unwrap());
         assert!(!s.delete_allow_rule(999, 60).unwrap());
-        // Back at its old place, as it was.
         assert_eq!(s.restore_allow_rule(bash.id).unwrap(), Some(true));
         assert_eq!(s.allow_rules().unwrap()[1], bash);
         assert!(s.is_always_allowed(a, Driver::Claude, "Bash").unwrap());
-        // Restoring a live rule is a no-op; an unknown one is not found.
         assert_eq!(s.restore_allow_rule(bash.id).unwrap(), Some(false));
         assert_eq!(s.restore_allow_rule(999).unwrap(), None);
     }

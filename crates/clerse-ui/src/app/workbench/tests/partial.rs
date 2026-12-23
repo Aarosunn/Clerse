@@ -1,5 +1,3 @@
-//! One change from the daemon makes only the windows of its own chat anew (`derive::kept`).
-
 use super::*;
 use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
@@ -11,7 +9,6 @@ use clerse_protocol::{
 };
 use proptest::prelude::*;
 
-/// `chats` chats of three turns each, the last reply of the first one on its way.
 pub(super) fn many(chats: i64) -> Model {
     let mut nodes = vec![];
     for c in 0..chats {
@@ -44,8 +41,6 @@ fn delta(node_id: i64, text: &str) -> Event {
     }
 }
 
-/// However many chats there are, a change makes the rows of one; a second with nothing new, those of
-/// the chat whose turn says its time.
 #[gpui::test]
 fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -77,9 +72,6 @@ fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     }
 }
 
-/// However long the chat is, a word more of a reply reads that reply only, and so does what comes
-/// with each call to the model: the other messages are neither parsed again nor compared with what was
-/// parsed of them.
 #[gpui::test]
 fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -130,7 +122,6 @@ fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
     }
 }
 
-/// The daemon answers how full the chat of reply `node_id` is.
 fn context_answered(l: &mut Live, node_id: NodeId, model: &str, max_tokens: u64, now: i64) {
     let call = Call::ContextUsage { node_id };
     let usage = json!({"node_id": node_id, "captured_at": now, "model": model,
@@ -140,7 +131,6 @@ fn context_answered(l: &mut Live, node_id: NodeId, model: &str, max_tokens: u64,
     l.touch(answer_touches(&call).expect("of one chat"));
 }
 
-/// What was made for the changes since the last derive, which is what a whole one makes.
 fn made(l: &mut Live, now: i64) -> usize {
     let scope = l.take_change().expect("something changed");
     WORK.take();
@@ -150,8 +140,6 @@ fn made(l: &mut Live, now: i64) -> usize {
     made
 }
 
-/// The first reply of a chat says its tokens, not of how many: that is what the newest answer about
-/// its model says, of any chat. Only another size makes the windows anew.
 #[test]
 fn the_size_another_chat_was_told_is_seen() {
     let mut l = Live::new("/w");
@@ -172,8 +160,6 @@ fn the_size_another_chat_was_told_is_seen() {
     }
 }
 
-/// A View of a call in one chat, linked to another, counts in the other's next turn: that one is
-/// made with it, and with nothing else that the first one says.
 #[test]
 fn the_result_of_a_call_is_seen_in_the_chat_its_view_is_linked_to() {
     let mut l = Live::new("/w");
@@ -215,7 +201,6 @@ fn the_result_of_a_call_is_seen_in_the_chat_its_view_is_linked_to() {
     }
 }
 
-/// View `id` of call `tool` of a message, linked to chat `chat`.
 fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event {
     let view = json!({"event": "view_updated", "view": {
         "id": id, "project_id": 1, "node_id": node_id, "state": "open", "linked_id": chat,
@@ -224,19 +209,11 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
     serde_json::from_value(view).unwrap()
 }
 
-// ---------------------------------------------------------------- random events
-
 const CHATS: i64 = 4;
-/// The agent of the first chat, and that of the second.
 const AGENT: i64 = 10;
-/// A message of the first agent's own chat.
 const INNER: i64 = 900;
 const KINDS: usize = 33;
 
-/// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
-/// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
-/// run in the first two, whose last replies are on their way. The first one's has a call, whose View
-/// is linked to the second chat; the reply in its branch says its tokens and its model.
 fn chats() -> Live {
     let mut nodes = vec![];
     for c in 0..CHATS {
@@ -297,15 +274,11 @@ fn chats() -> Live {
     l
 }
 
-/// Kind `kind` of event about message `i` of chat `c`; `k` picks among the changes it can bring. `new`:
-/// the id of a message that it creates, which the daemon gives only once.
 fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) -> Event {
     let (id, node_id) = (c * 100 + i, c * 100 + i);
-    // A reply on its way, else that of the agent.
     let reply = [4, 104, INNER, id][k as usize % 4];
     let words = ["and ", "more\n\n", "- text\n", "```\n"][k as usize % 4].to_string();
     let call = format!("t{}", k % 3);
-    // One that was deleted comes back as it was: an undo.
     let known = || {
         let there = l.model.nodes.iter().find(|n| n.id == id).cloned();
         there.unwrap_or_else(|| (chats().model.nodes.into_iter().find(|n| n.id == id)).unwrap())
@@ -510,7 +483,6 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 1 + 2 * c + k % 2,
                 [ShellStatus::Running, ShellStatus::Done][k as usize / 5],
             );
-            // One that an agent started names a message of that agent's.
             let from = if k == 3 { INNER } else { id };
             (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
             Event::ShellUpdated { shell: s }
@@ -539,7 +511,6 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
     }
 }
 
-/// The kinds are every kind there is: as many as `Model::touches` names.
 #[test]
 fn the_random_events_are_of_every_kind() {
     let l = chats();
@@ -547,8 +518,6 @@ fn the_random_events_are_of_every_kind() {
     assert_eq!(all.collect::<std::collections::HashSet<_>>().len(), KINDS);
 }
 
-/// What an agent asks or starts is seen in the chat it works for, though the message it names is
-/// none of that chat's.
 #[test]
 fn what_an_agent_does_touches_its_chat() {
     let mut l = chats();
@@ -562,7 +531,6 @@ fn what_an_agent_does_touches_its_chat() {
         ..permission("r", 1)
     };
     let asked = Event::ControlRequest(asks);
-    // Its chat, the reply that waits for it, and its own.
     let touches = Some(vec![1, 4, INNER]);
     assert_eq!(m.touches(&asked), touches);
     m.apply(asked);
@@ -590,8 +558,6 @@ fn what_an_agent_does_touches_its_chat() {
     assert_eq!(m.touches(&Event::ShellUpdated { shell }), Some(vec![4, 1]));
 }
 
-/// A chat whose replies name no model says that of its account's newest reply, which is in another
-/// chat.
 #[test]
 fn the_model_another_chat_was_answered_by_is_seen() {
     let mut l = chats();
@@ -624,7 +590,6 @@ fn the_model_another_chat_was_answered_by_is_seen() {
     assert_ne!(said[0], said[1]);
 }
 
-/// The threads are kept between derives: a chat that is closed or opened again is told by them.
 #[test]
 fn a_chat_closed_and_opened_again_goes_and_comes_back() {
     let mut l = chats();
@@ -645,12 +610,8 @@ fn a_chat_closed_and_opened_again_goes_and_comes_back() {
     }
 }
 
-/// A step: the kind of event (or what else happens), what it is about and what it brings (`event`),
-/// and how much later than the one before it comes, in ms.
 type Step = (usize, (i64, i64, i64), i64);
 
-/// `ev` comes. Each reply it is heard in is among the messages it touches: else its window would be
-/// kept, and go on saying that nothing comes.
 fn comes(l: &mut Live, ev: Event, now: i64) {
     let heard = |l: &Live| -> HashMap<NodeId, Option<i64>> {
         let nodes = l.model.nodes.iter();
@@ -668,7 +629,6 @@ fn comes(l: &mut Live, ev: Event, now: i64) {
     }
 }
 
-/// Takes the steps, and compares what is made after each with a whole derive.
 fn play(steps: Vec<Step>) {
     let mut l = chats();
     let mut now = 1_000_000;
@@ -683,12 +643,10 @@ fn play(steps: Vec<Step>) {
                 let ev = event(&l, kind, what, now, new);
                 comes(&mut l, ev, now);
             }
-            // More text: most of what comes.
             KINDS => {
                 let ev = event(&l, 3, what, now, new);
                 comes(&mut l, ev, now);
             }
-            // The user does something.
             n if n == KINDS + 1 => {
                 l.model.select(Some(c * 100 + i));
                 l.model.mode =
@@ -706,7 +664,6 @@ fn play(steps: Vec<Step>) {
                 let size = [200_000, 1_000_000][k as usize / 2 % 2];
                 context_answered(&mut l, c * 100 + i, &model, size, now);
             }
-            // Time goes by.
             _ => l.touch([]),
         }
         let Some(scope) = l.take_change() else {
@@ -718,9 +675,6 @@ fn play(steps: Vec<Step>) {
     }
 }
 
-/// An agent of reply 104 does something. The first message of its chat was deleted, so 104 stands in
-/// a chat of another name; its window says all the same no more that nothing came for five minutes.
-/// The random test below found it.
 #[test]
 fn an_agent_is_heard_in_a_chat_whose_first_message_is_gone() {
     let deleted = (2, (1, 1, 0), 833);
@@ -738,7 +692,6 @@ fn an_agent_is_heard_in_a_chat_whose_first_message_is_gone() {
     ]);
 }
 
-/// What an agent under another one asks stops the replies above both.
 #[test]
 fn an_agents_request_touches_the_replies_above_it() {
     let mut l = chats();
@@ -757,8 +710,6 @@ fn an_agents_request_touches_the_replies_above_it() {
 }
 
 proptest! {
-    /// Whatever the daemon says and whenever: what is made of the changed chats and the kept windows
-    /// is what is made of everything.
     #[test]
     fn kept_windows_are_what_a_whole_derive_makes(
         steps in proptest::collection::vec(

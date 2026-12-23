@@ -1,5 +1,3 @@
-//! The `asides` table: the btws, and the cost rows of internal one-shot ones.
-
 use super::{
     DbResult, Store, account_of, enum_str, insert_node_on, mark_head_on, now_ms, save_node_on,
     to_json,
@@ -11,19 +9,13 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-/// Btw `a` owes the turn continuing from reply `?1` the deny note: `?1` hangs off `a`'s branch,
-/// and the note is pending, or was taken by a user node that is deleted or gone.
 const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)
     AND (a.deny_note = 1
       OR (a.deny_note = 2 AND NOT EXISTS (
             SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
 
 impl Store {
-    // ---------- asides ----------
-
-    /// Record cost and token usage of an internal one-shot aside (e.g. `chat.describe`, ADR 0014).
-    /// Stored in `asides` with `status = 'internal'` so `usage.cost` counts it alongside btws
-    /// while `list_asides` / `get_aside` / `aside.*` never expose it in btw history.
+    /// The cost of a call of the daemon's own (ADR 0014), as an `internal` btw that no list shows.
     pub fn record_internal_aside_cost(
         &self,
         project_id: ProjectId,
@@ -42,7 +34,6 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// A new btw, on the account of `fork_node_id`, else of `node_id`.
     #[cfg(test)]
     pub fn insert_aside(
         &self,
@@ -54,7 +45,7 @@ impl Store {
         self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
     }
 
-    /// The same on `account`. `fork_node_id`: the reply its branch will hang under.
+    /// `fork_node_id`: the reply its branch will hang under.
     pub fn insert_aside_as(
         &self,
         account: Option<AccountId>,
@@ -94,10 +85,8 @@ impl Store {
         set_aside_branch_on(&self.db(), id, node)
     }
 
-    /// The branch made of btw `a`, in `mode` under `parent`: its question as `message`, and as the
-    /// answer `reply` with the btw's `session`. All of it or nothing, the btw's link to it too. A
-    /// deny note that was already taken is owed again: the same transcript, denials included, is
-    /// resumed afresh.
+    /// The btw's question and answer as a branch under `parent`. It resumes the same transcript, so a
+    /// deny note that was told is owed again (ADR 0007).
     pub fn insert_aside_branch(
         &self,
         a: &Aside,
@@ -111,7 +100,6 @@ impl Store {
         let tx = db.transaction()?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
-            // Its session is that account's, whoever's the reply above it is.
             let account = Some(a.account_id);
             insert_node_on(
                 &tx,
@@ -137,7 +125,6 @@ impl Store {
         Ok((message, reply))
     }
 
-    /// The btw's own session (from its init), for `aside.branch`.
     pub fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
@@ -146,8 +133,6 @@ impl Store {
         Ok(())
     }
 
-    /// Records whether the btw had tool calls denied (migration 0022's `deny_note`:
-    /// 0 = no denials, 1 = its current branch owes the note, 2 = that branch's first turn took it).
     pub fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
@@ -156,10 +141,7 @@ impl Store {
         Ok(())
     }
 
-    /// True when a turn continuing from `reply` owes the deny note: `reply` is the reply of a btw
-    /// branch whose btw had tool calls denied, and no live turn has taken the note (never, or the
-    /// user node that took it was deleted since: migration 0026). Reads only; the turn takes it
-    /// with [`Store::take_deny_note`] once its user node exists.
+    /// `reply` ends a btw branch whose denied tool calls no live turn was told of yet.
     pub fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
         self.db().query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM asides a WHERE {DENY_NOTE_OWED})"),
@@ -168,8 +150,7 @@ impl Store {
         )
     }
 
-    /// The turn of user node `user`, continuing from `reply`, carried the deny note
-    /// ([`Store::deny_note_owed`]): it is taken, by `user`. False when nothing was owed.
+    /// `user`'s turn told it. False: nothing was owed.
     pub fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
             &format!(
@@ -192,7 +173,6 @@ impl Store {
             .flatten())
     }
 
-    /// The last finished reply when the btw was asked: `aside.branch` hangs there.
     pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
         Ok(self
             .db()
@@ -203,7 +183,6 @@ impl Store {
             .flatten())
     }
 
-    /// True when the btw is soft-deleted (`get_aside` still returns it, for restore).
     pub fn aside_deleted(&self, id: AsideId) -> DbResult<bool> {
         Ok(self
             .db()
@@ -216,8 +195,7 @@ impl Store {
             .unwrap_or(false))
     }
 
-    /// Writes the mutable fields (status, content) of `a`. If that fails it is kept in memory and
-    /// written with the next save that works, like a node.
+    /// If this fails the btw is kept in memory and written with the next save that works.
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
         let db = self.db();
         let saved = save_aside_on(&db, a);
@@ -231,7 +209,7 @@ impl Store {
         saved
     }
 
-    /// `a` as it should have been saved last, with the text since. Call with `conn` held.
+    /// Call with `conn` held.
     fn overlay_aside(&self, mut a: Aside) -> Aside {
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
@@ -255,7 +233,6 @@ impl Store {
         Ok(a.map(|a| self.overlay_aside(a)))
     }
 
-    /// Newest first, deleted and internal ones left out.
     pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -266,7 +243,6 @@ impl Store {
             .collect()
     }
 
-    /// Stamps `deleted_at`; false when it already was.
     pub fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL AND status != 'internal'",
@@ -281,7 +257,6 @@ impl Store {
         )? > 0)
     }
 
-    /// Startup recovery, like nodes: an aside still `streaming` lost its process with the daemon.
     pub fn fail_streaming_asides(&self) -> DbResult<usize> {
         let stuck: Vec<Aside> = {
             let db = self.db();
@@ -383,8 +358,6 @@ mod tests {
         );
         assert!(s.take_deny_note(branch_reply, next).unwrap());
         assert!(!s.take_deny_note(branch_reply, next).unwrap(), "sent once");
-        // A restarted btw with no denials, or `aside.branch` re-asking instead of resuming,
-        // clears a pending note.
         s.set_aside_deny_note(aside.id, true).unwrap();
         s.set_aside_deny_note(aside.id, false).unwrap();
         assert!(
@@ -393,8 +366,6 @@ mod tests {
         );
     }
 
-    /// R-F2d: the note is owed again while the user node that took it is deleted, and taken again
-    /// by a restore.
     #[test]
     fn a_deny_note_whose_turn_is_deleted_is_owed_again() {
         let dir = tempfile::tempdir().unwrap();

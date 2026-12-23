@@ -1,11 +1,8 @@
-//! Lines of a CLI that are no JSON as they stand. Pure.
-
 use serde::de::IgnoredAny;
 use std::borrow::Cow;
 
-/// `line` as JSON takes it, if it can be mended: bytes that are no UTF-8, and halves of a surrogate
-/// pair, are replaced. JavaScript writes such a half when it cuts a text inside an emoji. `None`:
-/// there is nothing of the kind in it.
+/// `line` with foreign bytes and halves of a surrogate pair replaced: JavaScript writes such a half
+/// when it cuts a text inside an emoji. `None`: it has neither.
 pub(crate) fn mend(line: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(line);
     whole_pairs(&text).or(match text {
@@ -14,9 +11,7 @@ pub(crate) fn mend(line: &[u8]) -> Option<String> {
     })
 }
 
-/// `text` without halves of surrogate pairs; `None`: it has none.
 fn whole_pairs(text: &str) -> Option<String> {
-    // The UTF-16 unit that is escaped at `at`.
     let unit = |at: usize| {
         let hex = text.get(at..at + 6)?.strip_prefix("\\u")?;
         u16::from_str_radix(hex, 16).ok()
@@ -33,21 +28,18 @@ fn whole_pairs(text: &str) -> Option<String> {
                 done = at;
             }
             (Some(_), _) => at += 6,
-            (None, _) => at += 2, // e.g. an escaped backslash
+            (None, _) => at += 2,
         }
     }
     (done > 0).then(|| mended + &text[done..])
 }
 
-/// Is it one message and nothing else?
 pub(crate) fn is_whole(line: &[u8]) -> bool {
     serde_json::from_slice::<IgnoredAny>(line).is_ok()
 }
 
-/// Where the whole message begins that follows the first part of another one in `line`, which was cut
-/// before its line end.
+/// Where a whole message begins behind one that was cut before its line end.
 pub(crate) fn second_message(line: &str) -> Option<usize> {
-    // What stands inside a message does not reach to its end.
     (line.match_indices("{\"").map(|(at, _)| at))
         .filter(|at| *at > 0)
         .find(|at| is_whole(&line.as_bytes()[*at..]))
@@ -65,7 +57,6 @@ mod tests {
             read(br#"["a\ud83d", "\ude00b"]"#),
             json!(["a\u{fffd}", "\u{fffd}b"])
         );
-        // A whole pair stays, also beside a half; an escaped backslash begins no escape.
         assert_eq!(
             read(br#"["\ud83d\ude00\ud83d", "\\ud83d"]"#),
             json!(["\u{1f600}\u{fffd}", "\\ud83d"])

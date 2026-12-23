@@ -1,37 +1,23 @@
-//! Collections: the Hub's named, ordered groups of workspaces.
-//!
-//! The Inbox ([`INBOX`]) is row 1: always first, never deleted or moved. `sort_order` orders
-//! every row, deleted ones too, as 0, 1, 2 ... with no gaps; a collection's `position` (its list
-//! index on the wire) is its rank among the live rows. Delete is soft and leaves `sort_order`
-//! alone, so [`Store::restore_collection`] puts a collection back between the neighbours it had,
-//! in whatever order deletes are undone; only a move renumbers. Deleted rows are never purged: a
-//! restore needs them. Every change here runs under one hold of the store lock, in one
-//! transaction.
+//! `sort_order` numbers every row, deleted ones too, 0, 1, 2 ...; `position` is the rank among the live
+//! ones. So a restored collection comes back between its old neighbours.
 
 use super::{DbResult, PROJECT_COLS, Store, now_ms, project_from_row};
 use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// Why the store refused a change; the daemon answers each with a typed error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// The collection is unknown or deleted.
     NoCollection(CollectionId),
-    /// The workspace is unknown.
     NoProject(ProjectId),
-    /// The Inbox cannot be deleted or moved, and nothing moves before it.
+    /// The Inbox is first and stays: it is not deleted or moved, nothing goes before it.
     InboxLocked,
-    /// A live collection already has that name.
     NameTaken,
-    /// A move past the end of the list.
     PastTheEnd,
 }
 
-/// A store answer that the rules may refuse.
 pub type Outcome<T> = DbResult<Result<T, Refusal>>;
 
 impl Store {
-    /// Every live collection, in list order (the Inbox first).
     pub fn list_collections(&self) -> DbResult<Vec<Collection>> {
         let db = self.db();
         let mut stmt = db.prepare(
@@ -43,13 +29,11 @@ impl Store {
             .collect()
     }
 
-    /// A new collection named `name` (trimmed and checked by the caller), last in the list.
     pub fn add_collection(&self, name: &str) -> Outcome<Collection> {
         let db = self.db();
         if name_taken(&db, name)? {
             return Ok(Err(Refusal::NameTaken));
         }
-        // Last of every row, so after a deleted one at the end too.
         db.execute(
             "INSERT INTO collections (name, sort_order)
              SELECT ?1, MAX(sort_order) + 1 FROM collections",
@@ -62,8 +46,7 @@ impl Store {
         }))
     }
 
-    /// Move collection `id` to list index `to`; the ones in between shift one place toward where
-    /// it was. The `bool` says it moved (false: it already was at `to`).
+    /// False: it already was at `to`.
     pub fn move_collection(&self, id: CollectionId, to: u32) -> Outcome<(Collection, bool)> {
         let mut db = self.db();
         let Some((c, from_order)) = live(&db, id)? else {
@@ -78,9 +61,6 @@ impl Store {
         if c.position == to {
             return Ok(Ok((c, false)));
         }
-        // It takes the order key of the live collection now at `to`, and every row between the
-        // two (deleted ones too) shifts one step toward where it was: it lands just before that
-        // one when moving up, just after it when moving down.
         let to_order: i64 = db.query_row(
             "SELECT sort_order FROM collections WHERE deleted_at IS NULL
               ORDER BY sort_order LIMIT 1 OFFSET ?1",
@@ -109,9 +89,7 @@ impl Store {
         Ok(Ok((Collection { position: to, ..c }, true)))
     }
 
-    /// Soft-delete collection `id`: every workspace in it (archived ones too) moves to the Inbox,
-    /// and the collections after it move up one place in the list. Returns those workspaces as
-    /// they are now, by id.
+    /// The workspaces that moved to the Inbox.
     pub fn delete_collection(&self, id: CollectionId) -> Outcome<Vec<Project>> {
         let mut db = self.db();
         if id == INBOX {
@@ -138,11 +116,8 @@ impl Store {
         Ok(Ok(moved))
     }
 
-    /// Undo [`Self::delete_collection`]: collection `id` comes back with its id, between the
-    /// neighbours it had (those not moved since), and the workspaces of `projects` that are still
-    /// in the Inbox move back into it; one filed elsewhere since stays there. Returns it and the
-    /// workspaces that moved (as they are now, by id); `None` for them when it was not deleted, in
-    /// which case nothing changed.
+    /// `projects` still in the Inbox move back into it. The workspaces that moved; `None`: it was not
+    /// deleted.
     pub fn restore_collection(
         &self,
         id: CollectionId,
@@ -183,7 +158,6 @@ impl Store {
         )?;
         let mut ids = Vec::new();
         for &p in projects {
-            // Only from the Inbox, where the delete put it (and once, if listed twice).
             let n = tx.execute(
                 "UPDATE projects SET collection_id = ?2 WHERE id = ?1 AND collection_id = ?3",
                 params![p, id, INBOX],
@@ -199,9 +173,7 @@ impl Store {
         Ok(Ok((c, Some(moved))))
     }
 
-    /// [`Store::add_project`] that files a NEW workspace in collection `id` (H8a: the Hub's New
-    /// adds to the viewed collection). A path that is a workspace already returns it as it is,
-    /// in its own collection, whatever `id` is; only a new one needs `id` to be live.
+    /// A `path` that is a workspace already comes back as it is, in its own collection.
     pub fn add_project_in(&self, path: &str, name: &str, id: CollectionId) -> Outcome<Project> {
         let db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
@@ -219,12 +191,11 @@ impl Store {
     }
 }
 
-/// True when `id` is a collection that is not deleted.
 pub(super) fn is_live(db: &Connection, id: CollectionId) -> DbResult<bool> {
     Ok(live(db, id)?.is_some())
 }
 
-/// Live collection `id` with its list index, and its order key.
+/// With its `sort_order`.
 fn live(db: &Connection, id: CollectionId) -> DbResult<Option<(Collection, i64)>> {
     db.query_row(
         "SELECT c.id, c.name, c.sort_order,
@@ -252,7 +223,6 @@ fn live_count(db: &Connection) -> DbResult<u32> {
     )
 }
 
-/// Exact, case-sensitive match among live collections (the `collections_live_name` index).
 fn name_taken(db: &Connection, name: &str) -> DbResult<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM collections WHERE name = ?1 AND deleted_at IS NULL)",

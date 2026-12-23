@@ -18,7 +18,6 @@ async fn owner_text_beats_the_agent_and_the_agent_never_fails() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    // Agent writes first; the owner replaces it; a later agent write changes nothing.
     let n = c
         .call(
             "chat.update",
@@ -47,7 +46,6 @@ async fn owner_text_beats_the_agent_and_the_agent_never_fails() {
     assert_eq!(n["content"]["title"], "Mine");
     assert_eq!(n["content"]["description"], "My text");
     assert_eq!(n["content"]["described_by"], "owner");
-    // The owner clearing the title hands it back: the agent may write again.
     c.call("chat.update", chat(root, json!({"title": ""})))
         .await;
     let n = c
@@ -63,7 +61,6 @@ async fn owner_text_beats_the_agent_and_the_agent_never_fails() {
         ),
         (Some("Later"), Some("agent"))
     );
-    // It is stored on the root node: node.list shows it.
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes[0].content.description.as_deref(), Some("My text"));
 }
@@ -94,7 +91,6 @@ async fn chat_update_checks_its_input_and_announces_changes() {
         )
         .await;
     assert_eq!(agent_collection.unwrap_err().0, "bad_request");
-    // A change emits node_updated; the same change again emits nothing.
     c.call("chat.update", chat(root, json!({"collection": " Work "})))
         .await;
     let e = c
@@ -136,7 +132,6 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
         .text;
     assert!(!orig_text.is_empty());
 
-    // User node is refused.
     assert_eq!(
         c.try_call("reply.update", json!({"node_id": root, "hidden": true}))
             .await
@@ -145,7 +140,6 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
         "bad_request"
     );
 
-    // Hide the reply: returns updated node, emits node_updated, appears in node.list.
     let updated = c
         .call("reply.update", json!({"node_id": a1, "hidden": true}))
         .await;
@@ -156,7 +150,6 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
     )
     .await;
 
-    // Persists across daemon restart.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -165,7 +158,6 @@ async fn reply_hidden_flag_persists_emits_and_keeps_claude_history_unchanged() {
     assert!(a1_node.content.hidden);
     assert_eq!(a1_node.content.text, orig_text);
 
-    // Unhide clears the flag and omits it on the wire.
     let unhidden = c
         .call("reply.update", json!({"node_id": a1, "hidden": false}))
         .await;
@@ -191,7 +183,6 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
         .content
         .text;
 
-    // Set display_text: original text stays untouched.
     let edited = c
         .call(
             "reply.update",
@@ -205,7 +196,6 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     })
     .await;
 
-    // Persists across restart.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -217,7 +207,6 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     );
     assert_eq!(a1_node.content.text, orig_text);
 
-    // Clear display_text with empty string.
     let cleared = c
         .call("reply.update", json!({"node_id": a1, "display_text": ""}))
         .await;
@@ -232,8 +221,6 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     .await;
 }
 
-// ---------- archive ----------
-
 #[tokio::test]
 async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
     let env = Env::new("allow").await;
@@ -244,20 +231,16 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
         .call("chat.update", chat(root, json!({"state": "archived"})))
         .await;
     assert_eq!(n["content"]["state"], "archived");
-    // Nothing is removed from the DAG; restoring makes it active (the field is omitted).
     assert_eq!(c.nodes(pid).await.len(), 2);
     let n = c
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
     assert!(n["content"].get("state").is_none(), "{n}");
-    // An old client's "trashed" archives.
     let n = c
         .call("chat.update", chat(root, json!({"state": "trashed"})))
         .await;
     assert_eq!(n["content"]["state"], "archived");
 }
-
-// ---------- docking ----------
 
 #[tokio::test]
 async fn branch_dock_persists_across_restart_and_emits_node_updated() {
@@ -266,7 +249,6 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "main turn").await;
 
-    // Create a branch under a1 and run a turn in it.
     let b1 = c
         .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
         .await["id"]
@@ -274,7 +256,6 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
         .unwrap();
     let b1_a = c.turn(b1, "branch turn").await;
 
-    // Cannot dock a root chat.
     assert_eq!(
         c.try_call("branch.dock", json!({"node_id": root, "docked": true}))
             .await
@@ -283,7 +264,6 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
         "bad_request"
     );
 
-    // Dock using a child node inside the branch: resolves to branch head b1.
     let docked = c
         .call("branch.dock", json!({"node_id": b1_a, "docked": true}))
         .await;
@@ -294,7 +274,6 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
     )
     .await;
 
-    // Persists across daemon restart.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -302,7 +281,6 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
     let b1_node = c.nodes(pid).await.into_iter().find(|n| n.id == b1).unwrap();
     assert!(b1_node.content.docked);
 
-    // Undock clears the flag and omits it on the wire.
     let undocked = c
         .call("branch.dock", json!({"node_id": b1, "docked": false}))
         .await;
@@ -314,11 +292,8 @@ async fn branch_dock_persists_across_restart_and_emits_node_updated() {
     .await;
 }
 
-// ---------- closing and deleting ----------
-
 #[tokio::test]
 async fn a_deleted_branch_hides_until_restored() {
-    // Deletes are "mark deleted" + restore (undo); purged later.
     let mut env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, a1, _u2) = two_turns(&env, &mut c).await;
@@ -346,7 +321,6 @@ async fn a_deleted_branch_hides_until_restored() {
     let ids = |ns: Vec<Node>| ns.iter().map(|n| n.id).collect::<Vec<_>>();
     assert!(!ids(c.nodes(pid).await).contains(&a3));
     assert_eq!(c.nodes(pid).await.len(), 4);
-    // Nothing grows on a hidden branch.
     for (m, p) in [
         ("turn.send", json!({"node_id": a3, "prompt": "x"})),
         ("branch.create", json!({"project_id": pid, "parent_id": a3})),
@@ -356,7 +330,6 @@ async fn a_deleted_branch_hides_until_restored() {
     }
     let again = c.try_call("node.delete", json!({"node_id": u3})).await;
     assert_eq!(again.unwrap_err().0, "not_found");
-    // Hidden across a restart; restore brings the whole branch back as node_created.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -371,11 +344,8 @@ async fn a_deleted_branch_hides_until_restored() {
     assert_eq!(none, json!([]), "not deleted: nothing to restore");
 }
 
-/// The message sent in the place of a deleted one is a branch once that is back. Its turn still runs:
-/// a Stop finds it there, and the chat it was in is free.
 #[tokio::test]
 async fn an_undo_leaves_the_running_turn_in_reach_of_a_stop() {
-    // Every turn waits for an answer to its permission request.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
@@ -402,7 +372,6 @@ async fn an_undo_leaves_the_running_turn_in_reach_of_a_stop() {
     let (_, runs, _) = send(&mut c, first).await;
     c.call("node.restore", json!({"node_id": old})).await;
 
-    // The chat goes on where it was.
     let (_, other, _) = send(&mut c, old_reply).await;
     c.call("turn.cancel", json!({"node_id": runs})).await;
     let ended = c.finished(runs).await;
@@ -413,10 +382,8 @@ async fn an_undo_leaves_the_running_turn_in_reach_of_a_stop() {
     assert!(matches!(ended, Event::Error { reason, .. } if reason == stopped));
 }
 
-/// Its turn is stopped first, whether the branch is a window of its own or a message in one.
 #[tokio::test]
 async fn deleting_a_working_branch_stops_it() {
-    // Every turn waits for an answer to its permission request.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -438,7 +405,6 @@ async fn deleting_a_working_branch_stops_it() {
         let reply = turn["assistant_node"]["id"].as_i64().unwrap();
         c.control_request().await;
         c.call("node.delete", json!({"node_id": user})).await;
-        // The turn's last word came before its nodes went.
         c.finished(reply).await;
         c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == reply))
             .await;
@@ -455,7 +421,6 @@ async fn deleting_a_working_branch_stops_it() {
 
 #[tokio::test]
 async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running() {
-    // Close = off canvas (no confirm), reopen restores; the turn is untouched.
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -480,7 +445,6 @@ async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running()
         .await
         .unwrap_err();
     assert_eq!(err.0, "bad_request", "takes the chat's root");
-    // Kept across a restart; reopening clears it.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -501,13 +465,11 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
         .as_i64()
         .unwrap();
 
-    // Close chat 1.
     let closed = c
         .call("chat.canvas", json!({"node_id": root1, "off_canvas": true}))
         .await;
     assert_eq!(closed["content"]["off_canvas"], true);
 
-    // Restart daemon: chat 1 stays closed, chat 2 stays open.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
@@ -530,7 +492,6 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
             .off_canvas
     );
 
-    // Restore chat 1 and confirm across another restart.
     let reopened = c
         .call(
             "chat.canvas",
@@ -558,10 +519,6 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
     );
 }
 
-// ---------- branches as chats of their own right (ADR 0024) ----------
-
-/// Nothing stands above a chat's first message, so a branch made there is a root node. It is
-/// still a branch like any other: named like one, docked, deleted, and part of its chat.
 #[tokio::test]
 async fn a_branch_at_the_first_message_docks_and_deletes() {
     let env = Env::new("allow").await;
@@ -581,7 +538,6 @@ async fn a_branch_at_the_first_message_docks_and_deletes() {
         "Explore a separate timeout strategy for Bash versus Edit",
     )
     .await;
-    // One chat, one task list (ADR 0010).
     assert_eq!(env.task_list(1), env.task_list(0));
     let node = c.nodes(pid).await.into_iter().find(|n| n.id == b).unwrap();
     assert!(node.is_branch() && node.parent_id.is_none(), "{node:?}");
@@ -589,7 +545,6 @@ async fn a_branch_at_the_first_message_docks_and_deletes() {
     assert!(title.chars().count() <= 32, "a branch's title: {title}");
     assert!(node.content.description.is_some());
 
-    // What only a chat has is refused.
     for extra in [json!({"state": "archived"}), json!({"collection": "Work"})] {
         let err = c.try_call("chat.update", chat(b, extra)).await;
         assert_eq!(err.unwrap_err().0, "bad_request");
@@ -637,7 +592,6 @@ async fn a_branch_keeps_the_given_model_effort_and_account() {
     assert_eq!(c.nodes(pid).await.len(), 2, "refused before any node");
     let picks = json!({"account_id": second, "model": "opus", "effort": "high"});
     let given = c.call("branch.create", at(picks)).await["id"].clone();
-    // None given: the message's account, and no picks of its own.
     let bare = c.call("branch.create", at(json!({}))).await["id"].clone();
     drop(c);
     env.restart().await;
@@ -650,8 +604,6 @@ async fn a_branch_keeps_the_given_model_effort_and_account() {
     assert_eq!(picks(&bare), json!([1, null, null]));
 }
 
-/// The branch is gone by then: a client that hears of an error instead keeps it on the screen and
-/// cannot bring it back.
 #[tokio::test]
 async fn a_delete_is_told_even_when_a_view_cannot_be_read() {
     let env = Env::new("allow").await;

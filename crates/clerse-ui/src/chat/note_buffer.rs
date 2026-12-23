@@ -6,7 +6,6 @@ use std::ops::Range;
 
 use super::text_pos::{ceil_boundary, fit, floor_boundary, next_boundary, prev_boundary};
 
-/// Undo steps kept per note.
 const HISTORY: usize = 200;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -15,10 +14,9 @@ struct Snapshot {
     cursor: usize,
 }
 
-/// An IME composition in progress: where its preedit sits in the text, and the text before it
-/// began (what undo goes back to once it is committed).
+/// An IME composition: `before` is what undo goes back to once it is committed.
 struct Composition {
-    /// The preedit's bytes; `None` while the IME shows an empty preedit.
+    /// `None` while the IME shows an empty preedit.
     marked: Option<Range<usize>>,
     before: Snapshot,
 }
@@ -31,10 +29,9 @@ pub struct NoteBuffer {
     anchor: usize,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// Where the last edit left the caret if it was one typed character, so a run of typing is
-    /// one undo step.
+    /// Where the last edit left the caret if it was one typed character: a run of typing is one
+    /// undo step.
     typing_end: Option<usize>,
-    /// The most characters the text may hold (a field, not a page): insertions are cut to fit.
     limit: Option<usize>,
     composing: Option<Composition>,
 }
@@ -49,7 +46,6 @@ impl NoteBuffer {
         }
     }
 
-    /// A buffer of at most `max` characters (`text` is cut to fit).
     pub fn limited(text: &str, max: usize) -> Self {
         Self {
             limit: Some(max),
@@ -63,20 +59,17 @@ impl NoteBuffer {
     pub fn cursor(&self) -> usize {
         self.cursor
     }
-    /// The selected bytes (empty range at the caret when nothing is selected).
     pub fn selection(&self) -> Range<usize> {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
     }
     pub fn selected_text(&self) -> &str {
         &self.text[self.selection()]
     }
-    /// The uncommitted IME preedit, if one is shown.
     pub fn marked(&self) -> Option<Range<usize>> {
         self.composing.as_ref().and_then(|c| c.marked.clone())
     }
 
-    /// Replace the text from outside (the daemon's copy changed): the caret stays where it was,
-    /// clamped, and the undo history is dropped (its snapshots are of other text).
+    /// Drops the undo history: its snapshots are of other text.
     pub fn reset(&mut self, text: &str) {
         let at = floor_boundary(text, self.cursor);
         *self = Self {
@@ -87,7 +80,7 @@ impl NoteBuffer {
         };
     }
 
-    /// Put the caret at `to`; `select` keeps the anchor (extends the selection).
+    /// `select` keeps the anchor.
     pub fn move_to(&mut self, to: usize, select: bool) {
         self.settle();
         self.cursor = floor_boundary(&self.text, to);
@@ -119,12 +112,10 @@ impl NoteBuffer {
         };
         self.move_to(to, select);
     }
-    /// Start of the caret's line (after the last newline before it).
     pub fn home(&mut self, select: bool) {
         let to = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
         self.move_to(to, select);
     }
-    /// End of the caret's line (before the next newline).
     pub fn end(&mut self, select: bool) {
         let to = self.text[self.cursor..]
             .find('\n')
@@ -132,9 +123,8 @@ impl NoteBuffer {
         self.move_to(to, select);
     }
 
-    /// Replace `range` (the selection when `None`) with `text`; the caret goes after it.
-    /// One undo step, except that typed characters in a row share one. Mid-composition, the
-    /// preedit is kept as typed text and the step goes back to the text before it.
+    /// Replaces `range` (the selection when `None`). Mid-composition, the preedit is kept as typed
+    /// text and the step goes back to the text before it.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
         let composed = self.composing.take().map(|c| c.before);
         let range = range.unwrap_or_else(|| self.selection());
@@ -152,9 +142,8 @@ impl NoteBuffer {
         self.typing_end = typed.then_some(self.cursor);
     }
 
-    /// Show uncommitted IME preedit `text` in `range` (the current preedit, else the selection,
-    /// when `None`), without an undo step: the first preedit of a composition remembers the text
-    /// before it. `sel` is an optional UTF-8 selection range relative to `text`.
+    /// Shows the uncommitted preedit `text` in `range` (the current preedit, else the selection,
+    /// when `None`), without an undo step. `sel` is a UTF-8 range relative to `text`.
     pub fn replace_preedit(
         &mut self,
         range: Option<Range<usize>>,
@@ -188,9 +177,8 @@ impl NoteBuffer {
         self.typing_end = None;
     }
 
-    /// The IME commits `text` in `range` (the preedit, else the selection, when `None`): one undo
-    /// step back to the text before the composition. Returns whether the text changed (a
-    /// cancelled composition commits nothing, and is no step).
+    /// The IME commits `text`. Returns whether the text changed: a cancelled composition commits
+    /// nothing, and is no step.
     pub fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> bool {
         let range = range
             .or_else(|| self.marked())
@@ -212,8 +200,8 @@ impl NoteBuffer {
         true
     }
 
-    /// End a composition, keeping the preedit as typed text (one undo step back to the text
-    /// before it). Returns whether that changed the text, which then needs saving.
+    /// Ends a composition, keeping the preedit as typed text. True: the text changed and needs
+    /// saving.
     pub fn settle(&mut self) -> bool {
         let Some(c) = self.composing.take() else {
             return false;
@@ -255,8 +243,8 @@ impl NoteBuffer {
         true
     }
 
-    /// Undo one step; false when there is none. A composition in progress is dropped first: its
-    /// preedit was never saved, so dropping it alone is not a step.
+    /// False when there is none. A composition in progress is dropped first; that alone is not a
+    /// step.
     pub fn undo(&mut self) -> bool {
         self.drop_preedit();
         let Some(s) = self.undo.pop() else {
@@ -276,7 +264,6 @@ impl NoteBuffer {
         true
     }
 
-    /// `text` cut to the room the limit leaves once `range` is gone (all of it without a limit).
     fn fit<'a>(&self, range: &Range<usize>, text: &'a str) -> &'a str {
         let Some(max) = self.limit else { return text };
         let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
@@ -284,14 +271,12 @@ impl NoteBuffer {
         fit(text, room)
     }
 
-    /// Put back the text from before a composition in progress.
     fn drop_preedit(&mut self) {
         if let Some(c) = self.composing.take() {
             self.restore(c.before);
         }
     }
 
-    /// A new undo step back to `s`; it ends the redo line.
     fn push_undo(&mut self, s: Snapshot) {
         self.undo.push(s);
         if self.undo.len() > HISTORY {
@@ -463,7 +448,6 @@ mod tests {
         assert!(!b.undo());
         assert!(b.redo());
         assert_eq!(b.text(), "abc");
-        // A new edit ends the redo line.
         typed(&mut b, "x");
         assert!(!b.redo());
     }
@@ -528,7 +512,6 @@ mod tests {
         assert!(b.undo());
         assert_eq!(b.text(), "hi");
 
-        // Settling keeps the preedit as text; a composition that changed nothing is no step.
         b.replace_preedit(None, "ka", None);
         assert!(b.settle());
         assert_eq!(b.text(), "hika");
@@ -538,7 +521,6 @@ mod tests {
         assert!(b.undo());
         assert_eq!(b.text(), "hi");
 
-        // Undo mid-composition only drops the unsaved preedit.
         b.replace_preedit(None, "ka", None);
         assert!(!b.undo());
         assert_eq!(b.text(), "hi");
@@ -550,7 +532,6 @@ mod tests {
         b.replace_preedit(None, "x", None);
         b.commit(None, "xyz");
         assert_eq!(b.text(), "abcx");
-        // Without a composition too.
         let mut b = NoteBuffer::limited("abc", 4);
         b.commit(None, "xyz");
         assert_eq!(b.text(), "abcx");
@@ -583,7 +564,6 @@ mod tests {
             },
         ] {
             let mut b = NoteBuffer::new("hi");
-            // The preedit goes in the middle, so Delete has a char after it.
             b.move_to(1, false);
             b.replace_preedit(None, "ka", None);
             let before = b.text().to_owned();

@@ -1,7 +1,4 @@
-//! The Plan card's data (ADR 0010): built from Claude's `TaskCreate` /
-//! `TaskUpdate` calls in the stream, applied once the tool's result says it worked. The daemon
-//! never reads the CLI's own task files. Subagent calls never get here (`parse_line` drops lines
-//! with a `parent_tool_use_id`). A CLI that tells its whole list each time: [`replace`].
+//! The Plan card's data (ADR 0010): from the CLI's task calls, never from its own task files.
 
 use crate::App;
 use crate::data::store::Step;
@@ -10,16 +7,13 @@ use crate::execution::history::other_agents_last;
 use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
 use serde_json::{Value, json};
 
-/// Added to a btw's question when its chat has a plan (the old `PLAN_HINT`, new tool shape).
-/// In the user message, not the system prompt: the cached prefix stays the chat's.
+/// In the user message, not the system prompt: the cached prefix stays the chat's (ADR 0007).
 pub(crate) const BTW_HINT: &str = "\n\n[This chat's task list is shared with you. If the user says \
 tasks are done or changed, use TaskUpdate to set their status. Never create or delete tasks.]";
 
-/// Header of the note the chat's next turn carries after a btw changed its plan.
 const NOTE_HEAD: &str = "While you worked, the user changed your task list from a side question \
 (the shared task list already has these changes):";
 
-/// Applies one finished Task tool call to `tasks`; true when something changed.
 /// Recorded results (`plan_tasks.ndjson`): "Task #1 created successfully: <subject>",
 /// "Updated task #1 status"; a failed update says "Task not found" (not `is_error`).
 pub(crate) fn apply(tasks: &mut Vec<PlanTask>, tool: &ToolCall) -> bool {
@@ -84,7 +78,6 @@ pub(crate) fn apply(tasks: &mut Vec<PlanTask>, tool: &ToolCall) -> bool {
     }
 }
 
-/// A Task tool of `node`'s turn finished: update the plan stored at `node` and tell clients.
 pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
     if !matches!(tool.name.as_str(), "TaskCreate" | "TaskUpdate") {
         return;
@@ -92,9 +85,6 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
     save(app, project_id, node, |tasks, _| apply(tasks, tool));
 }
 
-/// A CLI told its list of steps in `node`'s turn: that is the plan now. A step has no id of the
-/// CLI's own, so it is known by its place. Only Codex, and no real one has sent a list yet:
-/// gpt-6-luna and gpt-6.1-terra say they have no plan tool. Tested with hand-written data.
 pub(crate) fn replace(app: &App, project_id: ProjectId, node: NodeId, steps: Vec<PlanStep>) {
     let steps = tasks(steps);
     save(app, project_id, node, |tasks, _| {
@@ -104,7 +94,6 @@ pub(crate) fn replace(app: &App, project_id: ProjectId, node: NodeId, steps: Vec
     });
 }
 
-/// A CLI's steps as a plan has them.
 pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
     let task = |(n, step): (u32, PlanStep)| PlanTask {
         id: n.to_string(),
@@ -116,9 +105,7 @@ pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
     (1..).zip(steps).map(task).collect()
 }
 
-/// The part of a btw's finished tool call the daemon applies to the plan: a `TaskUpdate`'s
-/// status, nothing else. A create, delete or rename the CLI already ran on the
-/// shared list is not mirrored, only logged (docs/status/UNSETTLED.md: no bridge can stop it).
+/// A `TaskUpdate`'s status and nothing else: docs/status/UNSETTLED.md (btw-tasks).
 fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     let ignored = match tool.name.as_str() {
         "TaskCreate" => true,
@@ -146,15 +133,9 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     })
 }
 
-/// A btw's tool finished. Its `TaskUpdate` already changed the chat's real (shared, per chat)
-/// task list, so its status tick goes to the plan at the tip of the branch it was asked in
-/// (newest reply on that line, looked up now: the tip may have moved while the btw ran), and is
-/// remembered there for the next turn from it.
-/// ponytail: the tip only. Ceiling: a next turn sent from an older reply gets no note.
-///
-/// `forked`: the reply whose session answers. When another agent went on after it, the tip's plan is
-/// that agent's, with tasks of the same numbers: the tick stays at `forked`. After a `/clear` too the
-/// tip has another list: the tick goes to the last reply before that.
+/// The tick goes to the plan at the tip of the branch the btw was asked in. `forked`: the reply whose
+/// session answers. When another agent went on after it, or a `/clear` came, the tip has another list:
+/// then it stays before that.
 pub(crate) fn on_btw_result(
     app: &App,
     project_id: ProjectId,
@@ -194,7 +175,6 @@ pub(crate) fn on_btw_result(
     });
 }
 
-/// A reply after `from` on `path` is by another account than `from`.
 fn another_went_on(path: &[Step], from: NodeId) -> bool {
     let Some(at) = path.iter().position(|s| s.id == from) else {
         return false;
@@ -202,21 +182,17 @@ fn another_went_on(path: &[Step], from: NodeId) -> bool {
     other_agents_last(&path[at..], path[at].account_id).is_some()
 }
 
-/// The note on a plan that one turn carries.
 pub(crate) struct PlanNote {
-    /// The node whose plan it was on.
     owner: NodeId,
     lines: String,
 }
 
 impl PlanNote {
-    /// What Claude is told.
     pub(crate) fn text(&self) -> String {
         format!("{NOTE_HEAD}\n{}", self.lines)
     }
 }
 
-/// Puts back a note whose turn never reached Claude: the next turn carries it.
 pub(crate) fn return_note(app: &App, note: &PlanNote) {
     if let Err(e) = app.store.return_plan_note(note.owner, &note.lines) {
         eprintln!(
@@ -226,7 +202,6 @@ pub(crate) fn return_note(app: &App, note: &PlanNote) {
     }
 }
 
-/// `note` is in a stored message: the next turn does not carry it again.
 pub(crate) fn take_note(app: &App, note: &PlanNote) {
     if let Err(e) = app.store.take_plan_note(note.owner, &note.lines) {
         eprintln!(
@@ -236,9 +211,7 @@ pub(crate) fn take_note(app: &App, note: &PlanNote) {
     }
 }
 
-/// The note (if any) the next turn from `node`, on `account`, must carry; it is sent once
-/// ([`take_note`]). It is about that account's task list: another agent hears the plan with the
-/// history.
+/// It is about `account`'s task list: another agent hears the plan with the history.
 pub(crate) fn note_owed(app: &App, node: NodeId, account: AccountId) -> Option<PlanNote> {
     match app.store.plan_note(node, account) {
         Ok(n) => n.map(|(owner, lines)| PlanNote { owner, lines }),
@@ -249,7 +222,6 @@ pub(crate) fn note_owed(app: &App, node: NodeId, account: AccountId) -> Option<P
     }
 }
 
-/// True when `account` has a plan of its own at `node` (a btw then gets [`BTW_HINT`]).
 pub(crate) fn has_plan(app: &App, node: NodeId, account: AccountId) -> bool {
     app.store
         .own_plan_at(node, account)
@@ -340,8 +312,6 @@ mod tests {
         assert!(!has_plan(&app, second, 1) && has_plan(&app, first, 1));
     }
 
-    /// Claude answers a side question from its own session while Codex has gone on in the chat: the
-    /// tick is of Claude's task 1, not of Codex's.
     #[tokio::test]
     async fn a_tick_of_the_old_agent_stays_off_the_new_ones_plan() {
         use clerse_protocol::{Driver, NodeContent, NodeStatus, Role};
@@ -380,7 +350,6 @@ mod tests {
             plan(first, "of Claude");
             (first, turn(Some(first), 1))
         };
-        // Nobody else went on: the plan at the tip.
         on_btw_result(&app, project, old, Some(old), &tick);
         assert_eq!(status(same), TaskStatus::Completed);
         assert_eq!(status(old), TaskStatus::Pending);
@@ -391,14 +360,12 @@ mod tests {
         on_btw_result(&app, project, new, Some(same), &tick);
         assert_eq!(status(new), TaskStatus::Pending);
         assert_eq!(status(same), TaskStatus::Completed);
-        // The note is for Claude, and the hint for a side question too.
         assert!(note_owed(&app, new, codex).is_none());
         assert!(note_owed(&app, same, codex).is_none());
         assert!(has_plan(&app, same, 1) && !has_plan(&app, same, codex));
         assert!(note_owed(&app, same, 1).is_some());
     }
 
-    /// The task list of the chat after the clear is another one, with a task 1 of its own.
     #[test]
     fn a_tick_of_a_btw_from_before_a_clear_stays_there() {
         use clerse_protocol::{NodeContent, NodeStatus, Role};
@@ -495,7 +462,6 @@ mod tests {
             )
         ));
         assert_eq!(p[0].status, TaskStatus::InProgress);
-        // A failed update (recorded: "Task not found", not is_error) and an error change nothing.
         assert!(!apply(
             &mut p,
             &call("TaskUpdate", upd(json!("1"), "completed"), "Task not found")
@@ -507,7 +473,6 @@ mod tests {
         );
         err.is_error = true;
         assert!(!apply(&mut p, &err));
-        // Unknown status: the task stays as it was; a numeric id works; deleted removes it.
         apply(
             &mut p,
             &call(
@@ -526,7 +491,6 @@ mod tests {
             )
         ));
         assert_eq!(p.len(), 1);
-        // Unknown task, still unanswered call: nothing.
         assert!(!apply(
             &mut p,
             &call(

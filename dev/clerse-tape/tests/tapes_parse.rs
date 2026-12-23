@@ -1,7 +1,3 @@
-//! Every line of every tape in `dev/fixtures/tapes/` is a protocol message: a client line a
-//! `Request`, a daemon line a `ServerMsg`. A tape that drifts from the protocol fails here, not
-//! in a UI test that happens to replay it.
-
 use clerse_protocol::{Request, ServerMsg};
 use clerse_tape::{Dir, Tape};
 use std::path::Path;

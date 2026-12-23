@@ -1,23 +1,6 @@
 //! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
 //! the daemon holds it as [`AnySession`] and knows no CLI beyond that.
 //!
-//! # Who does what
-//!
-//! A driver turns what its CLI prints into [`DriverEvent`]s, and [`Prompt`], [`Verdict`] and the rest
-//! into what its CLI reads. The turn runner (`execution/turn.rs`) reads the events and writes the
-//! node; between two turns the pool (`execution/pool.rs`) has the session and reads on. The
-//! permission bridge (`control/permissions.rs`) alone decides about an ask. A driver stores nothing,
-//! sends no protocol event, and does not know what a node is.
-//!
-//! # Adding a CLI
-//!
-//! 1. `Driver` in the protocol gets its name, `features/accounts.rs` how its binary is found.
-//! 2. A folder here with its `impl Session`. Keep the part that reads lines pure (as
-//!    `claude/translate.rs`): recordings of the real CLI are then its tests.
-//! 3. A variant in [`AnySession`], an arm in `open` and in [`fits`], in [`capabilities`] and in
-//!    [`models`]. A new kind of event is a new variant of [`DriverEvent`]: the matches on it have no
-//!    `_` arm, so the compiler lists every place that has to decide about it.
-//!
 //! What the compiler does not check:
 //! - The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own
 //!   `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
@@ -61,7 +44,6 @@ mod rpc;
 #[cfg(test)]
 pub(crate) mod script;
 
-/// What Clerse gets out of a CLI (`account.list`). Nothing from one this build does not know.
 pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     match driver {
         Driver::Claude => claude::capabilities(),
@@ -71,16 +53,15 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-/// Why `prompt` is not sent to a chat of this CLI: it is a command that the CLI is not known to have
-/// here, and would be plain text to it.
+/// Why `prompt` is not sent to a chat of this CLI: it would be plain text to it.
 pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
     let first = prompt.split_whitespace().next()?;
     (driver == Driver::Antigravity && first == "/compact")
         .then(|| format!("{first} is not available with Antigravity"))
 }
 
-/// Does [`Origin::Fork`] open a copy? If not, it is the session itself that goes on, so only a turn
-/// that follows its last one may name it.
+/// Does [`Origin::Fork`] open a copy? If not, only a turn that follows the session's last one may
+/// name it (ADR 0035).
 pub(crate) fn copies_sessions(driver: Driver) -> bool {
     driver != Driver::Antigravity
 }
@@ -88,28 +69,27 @@ pub(crate) fn copies_sessions(driver: Driver) -> bool {
 /// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
 /// owner: the turn that runs in it, else the pool.
 pub(crate) trait Session {
-    /// The next thing the CLI said. Cancel safe. `Gone`: the conversation is over and its process,
-    /// if it was its own, reaped; every later call says so again.
+    /// Cancel safe. `Gone`: the conversation is over and its process, if it was its own, reaped;
+    /// every later call says so again.
     async fn next(&mut self) -> Result<DriverEvent, Gone>;
-    /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
-    /// Never called while a turn of ours runs, and only with a `setup` that fits. The message may wait
-    /// in the driver while the CLI ends a turn of its own. `NotSent`: the session cannot take it any
-    /// more, open another one. A new session always takes its first message.
+    /// Starts a turn: one [`DriverEvent::TurnEnd`] follows, or `Gone`. Never called while a turn of
+    /// ours runs, and only with a `setup` that fits. `NotSent`: open another session. A new one
+    /// always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
-    /// Tells the CLI what the permission bridge decided. The only way to say yes, and no driver can
-    /// make a [`Verdict`]. Nothing is sent for an ask that is not open (any more) in this turn.
+    /// The only way to say yes, and no driver can make a [`Verdict`]. Nothing is sent for an ask
+    /// that is not open any more.
     fn answer(&mut self, verdict: Verdict);
-    /// Answers an ask with no, without asking the user: `why` goes to the CLI.
+    /// `why` goes to the CLI.
     fn refuse(&mut self, ask: AskId, why: &str);
-    /// Asks the CLI to end the running turn and to keep the conversation; without one, to end the agents
-    /// that work ([`Self::agents_open`]), after which nothing wakes it until the next message.
+    /// Asks the CLI to end the running turn; without one, to end the agents that work, after which
+    /// nothing wakes it until the next message.
     fn interrupt(&mut self) -> Stop;
-    /// Does an agent work in it that an interrupt would end, or may one, by what only the driver knows?
-    /// Or has one just ended, and the CLI's turn with its report is still to come?
+    /// Does an agent work in it that an interrupt would end, or is the turn with its report still
+    /// to come?
     fn agents_open(&self) -> bool {
         false
     }
-    /// Has an agent just ended, and is the CLI's turn with its report still to come?
+    /// Is only the CLI's turn with an agent's report still to come?
     fn report_due(&self) -> bool {
         false
     }
@@ -123,14 +103,13 @@ pub(crate) trait Session {
     fn untold(&self) -> Vec<String> {
         vec![]
     }
-    /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
-    /// It may have ended already.
+    /// [`DriverEvent::Background`] says when it has ended.
     fn stop_task(&mut self, task: &str);
-    /// Asks the CLI something about itself, at any time, before the first message too; read on
-    /// ([`Self::next`]) for the answer. A driver whose CLI has none drops the question.
+    /// At any time, before the first message too; read on for the answer. A driver whose CLI has
+    /// none drops the question.
     fn ask(&mut self, _question: Question) {}
-    /// Ends all that its turns left running, for a session nobody goes on with, and says what became
-    /// of it. A process of its own takes all that with it: nothing to do, and nothing to say.
+    /// Ends all that its turns left running, for a session nobody goes on with, and says what
+    /// became of it. A process of its own takes all that with it.
     async fn end_left(&mut self) -> Vec<BackgroundLine> {
         Vec::new()
     }
@@ -138,20 +117,19 @@ pub(crate) trait Session {
     fn leaves(&self) -> bool {
         false
     }
-    /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
+    /// Ends the conversation with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
-    /// After `Gone`: the turn it had may still run, in a process that other sessions share; in words.
+    /// After `Gone`: why the turn it had may still run, in a process that other sessions share.
     fn may_run(&self) -> Option<&'static str> {
         None
     }
-    /// Ends the conversation when there is time: the CLI may end what it runs itself first.
+    /// As [`Self::kill`], but the CLI may end what it runs itself first.
     async fn close(self)
     where
         Self: Sized,
     {
     }
-    /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
-    /// its CLI fixes when it starts.
+    /// May an idle session whose last turn ran as `was` run one as `wanted`?
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
@@ -159,14 +137,13 @@ pub(crate) trait Session {
     fn users(&self) -> Option<Users> {
         None
     }
-    /// Where its turns note what they call of the agent tools; `None`: its CLI has them not, or only for
-    /// show.
+    /// Where its turns note what they call of the agent tools.
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         None
     }
 }
 
-/// Counts the sessions that live in one process: the process keeps one, each session a clone.
+/// The process keeps one, each of its sessions a clone.
 #[derive(Clone, Default)]
 pub(crate) struct Users(Arc<()>);
 
@@ -177,30 +154,23 @@ impl Users {
     }
 }
 
-/// What a CLI can say without a turn, so that it costs nothing. The answer goes to whoever asked;
-/// dropped: there is none.
+/// What a CLI can say without a turn, so that it costs nothing. Dropped: there is no answer.
 pub(crate) enum Question {
-    /// The account's usage windows as they are now.
     Usage(oneshot::Sender<Vec<UsageWindow>>),
-    /// What fills the context window now. Not about a turn that begins meanwhile.
+    /// Not about a turn that begins meanwhile.
     Context(oneshot::Sender<ContextNow>),
-    /// The account's models. Only for a session opened to be asked, as its first question.
+    /// Only as the first question of a session opened to be asked.
     Models(oneshot::Sender<ModelList>),
 }
 
-/// What came of [`Session::interrupt`].
 pub(crate) enum Stop {
-    /// The CLI knows: read on until the turn's end, which is [`event::End::Interrupted`] unless it had
-    /// ended anyway. A CLI that takes longer than this is killed.
+    /// Read on until the turn's end. A CLI that takes longer than this is killed.
     Asked(Duration),
-    /// It cannot be asked now.
     MustKill,
 }
 
-/// What a turn runs with.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Setup {
-    /// The account too: a process is signed in as one.
     pub cli: Cli,
     pub cwd: PathBuf,
     pub model: Option<String>,
@@ -208,32 +178,31 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
-    /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
+    /// If its driver has a way to give them ([`agent_tools::give`]).
     pub agent_tools: bool,
-    /// The CLI uses the settings the folder brings along ([`folder`](crate::features::folder)). Only
-    /// Claude's driver can leave them out.
+    /// Those the folder brings along (ADR 0032). Only Claude's driver can leave them out.
     pub own_settings: bool,
 }
 
-/// What a session is for, which says who decides about its tools.
+/// Says who decides about its tools.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Purpose {
-    /// A window's replies, in the mode the user picked for the window. The only purpose with a mode.
-    Chat { mode: PermissionMode },
-    /// A side question (ADR 0007): nothing it asks for is ever allowed.
+    Chat {
+        mode: PermissionMode,
+    },
+    /// ADR 0007: nothing it asks for is ever allowed.
     Aside,
-    /// A chat's description (ADR 0014): as [`Self::Aside`], without tools, and nothing is kept.
+    /// ADR 0014: as [`Self::Aside`], without tools, and nothing is kept.
     Describe,
-    /// Only [`Question`]s (ADR 0033): it gets no message, so it runs nothing, and nothing is kept.
+    /// ADR 0033: it gets no message, so it runs nothing, and nothing is kept.
     Question,
 }
 
-/// Where a session's conversation starts.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Origin {
     New,
-    /// A copy of a session, up to `at` if that is known. Never the session itself: two branches
-    /// would write into one transcript (ADR 0001 #2). Except where [`copies_sessions`] says no.
+    /// A copy, up to `at` if that is known: two branches would write into one transcript (ADR
+    /// 0001). The session itself where [`copies_sessions`] says no.
     Fork {
         session_id: String,
         at: Option<String>,
@@ -241,7 +210,6 @@ pub(crate) enum Origin {
 }
 
 impl Origin {
-    /// From `session_id` cut at `at`, or without one.
     pub(crate) fn from(session_id: Option<String>, at: Option<String>) -> Self {
         match session_id {
             Some(session_id) => Origin::Fork { session_id, at },
@@ -250,7 +218,6 @@ impl Origin {
     }
 }
 
-/// A message to the CLI. Each driver makes its own blocks of it.
 pub(crate) struct Prompt {
     pub text: String,
     pub attachments: Vec<AttachmentInput>,
@@ -263,7 +230,6 @@ pub(crate) struct Gone {
     pub message: String,
 }
 
-/// [`Session::fits`] of the CLI that `was` names.
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
@@ -273,11 +239,9 @@ pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     }
 }
 
-/// The message did not go out ([`Session::send`]).
 #[derive(Debug)]
 pub(crate) struct NotSent;
 
-/// A session of any CLI.
 pub(crate) enum AnySession {
     Claude(Box<claude::ClaudeSession>),
     Codex(Box<codex::CodexSession>),
@@ -286,7 +250,7 @@ pub(crate) enum AnySession {
     Script(script::ScriptSession),
 }
 
-/// Asks a CLI started only for that: [`ask_all`] with one question.
+/// [`ask_all`] with one question.
 pub(crate) async fn ask_once<T>(
     app: &Arc<App>,
     setup: &Setup,
@@ -298,9 +262,8 @@ pub(crate) async fn ask_once<T>(
     ask_all(app, setup, origin, [question(tell)], answer).await?
 }
 
-/// Asks a CLI started only for that `questions`, in this order. It is ended as soon as `answers`, which
-/// waits for them, is through; `None`: it did not start. The caller sets the time limit; dropping this
-/// ends the CLI too.
+/// Asks a CLI started only for that. It is ended as soon as `answers` is through; `None`: it did
+/// not start. The caller sets the time limit.
 pub(crate) async fn ask_all<T>(
     app: &Arc<App>,
     setup: &Setup,
@@ -314,7 +277,6 @@ pub(crate) async fn ask_all<T>(
     for question in questions {
         session.ask(question);
     }
-    // With the session go the questions it did not answer, so `answers` waits for none of them.
     let read = async move {
         session.ended().await;
         drop(session);
@@ -327,7 +289,6 @@ pub(crate) async fn ask_all<T>(
     }
 }
 
-/// The same call on whichever session it is.
 macro_rules! each {
     ($any:expr, $s:ident => $call:expr) => {
         match $any {
@@ -354,7 +315,8 @@ impl AnySession {
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
                 if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
-                    // The user said yes and is waiting for this reply: it does not go on without them.
+                    // The user said yes and is waiting for this reply: it does not go on without
+                    // them.
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(Gone {
                             reason: EndReason::CliError,
@@ -385,7 +347,6 @@ impl AnySession {
             }
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
-            // `accounts::cli` gives no `Cli` for it.
             Driver::Unknown => Err(Gone {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
@@ -393,7 +354,7 @@ impl AnySession {
         }
     }
 
-    /// When it was started (unix ms). Of a Claude: it has the folder's files as they were then.
+    /// Unix ms. Of a Claude: it has the folder's files as they were then.
     pub(crate) fn opened_at(&self) -> i64 {
         match self {
             AnySession::Claude(s) => s.opened_at(),
@@ -463,7 +424,6 @@ impl AnySession {
         each!(self, s => s.may_run())
     }
 
-    /// See [`Session::close`].
     pub(crate) async fn close(self) {
         match self {
             AnySession::Claude(s) => s.close().await,
@@ -474,7 +434,6 @@ impl AnySession {
         }
     }
 
-    /// Reads until there is no session any more.
     pub(crate) async fn ended(&mut self) -> Gone {
         loop {
             if let Err(gone) = self.next().await {

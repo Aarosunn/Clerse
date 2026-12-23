@@ -1,36 +1,7 @@
-//! Motion: every duration, wait and curve of the artifact by the name of what moves
-//! ([`MOTIONS`], [`WAITS`]), and the few ways to play one.
-//!
-//! - [`play`]: once, when an element appears (a CSS `animation`).
-//! - [`glide`]: a value of an element that is rebuilt every frame follows its target (a CSS
-//!   `transition`): retargeted half way, it goes on from where it is.
-//! - [`Tween`]: the same for state you keep yourself; positions, sizes, opacity, colours.
-//! - [`pulse_live`]: for as long as the element is drawn. [`drain`], [`linger`]: a clock, a turn's time.
-//!
-//! Reduced motion (`CLERSE_NO_MOTION=1`, or the desktop's setting) is handled here: each of
-//! these then gives the end state and asks for no frames. Code with a clock of its own asks
-//! [`Motion::dur`] or [`disabled`].
-//!
-//! Rules: motion never blocks input (keys act on the target state at once), and it lives in the
-//! views, never in the model (an animation must not force a re-derive per frame). Nothing is
-//! redrawn at rest, except under a [`pulse_live`].
-//!
-//! Which v0.2.0 row uses what (besides the shared ones at the top of the table):
-//!
-//! | Row | Motions |
-//! |---|---|
-//! | P1 landing box | `BOX_*`, `HELD_*` |
-//! | P2 sections, camera | `TILE_*`, `RELAX`, `BRANCH_NUDGE`, `CHAT_LIFT`, `CHAT_DROP`, `CAM_*` |
-//! | P3 Views windows | `WINDOW_FLY`, `CARD_*`, `TAB_*`, `SYMBOL_TINT`, `LINK_MARCH`, `STAGE_FADE`, `HINT` |
-//! | P4 branches | `BRANCH_*`, `BRANCHED`, `WINDOW_FOLD*`, `MESSAGE_PULL`, `MESSAGE_FLASH`, `FLASH_*`, `PILL_SWAP` |
-//! | P5 agents | `EYE_TURN`, `LEFT_POPUP_*`, `FAN_*`, `TAB_*`, `CARD_IN`, `CAM_ROOM` |
-//! | P6 shells | as P5 |
-//! | P7 composer | `MENU_*`, `SUGGEST_*`, `EFFORT_FADE`, `MODE_SWAP`, `CONTEXT_*`, `SEND_RECOIL`, `COMPOSER_GLIDE`, `RECALL`, `QUEUE_*` |
-//! | P8 in the chat | `MESSAGE_IN`, `WORD_*`, `TOOL_*`, `PLAN_*`, `TURN_*`, `WAIT_*`, `CAM_GO` (full screen, and back after a left popup), `CAM_ROOM` |
-//! | P9 `/clear` | `CLEAR_*` |
-//!
-//! Not here: the artifact's recorded demo (`demo.css`, `demo.js`), which the app does not have,
-//! and the launch and working mark ([`crate::mark`]), which is drawn from its own clock.
+//! Every duration, wait and curve by the name of what moves ([`MOTIONS`], [`WAITS`]), and the ways
+//! to play one: [`play`] once, [`glide`] and [`Tween`] towards a target, [`pulse_live`] for as long
+//! as the element is drawn. With reduced motion each gives the end state and asks for no frames.
+//! Motion lives in the views, never in the model: keys act on the target state at once.
 
 mod curves;
 mod old;
@@ -58,77 +29,61 @@ use gpui::{
 
 use crate::icons::Icon;
 
-// ---- how far things move (design px, unless said otherwise) ----
+// How far things move, in design px unless said otherwise.
 
-/// How far a small menu rises or drops while it fades in.
 pub const RISE: f32 = 4.;
-/// How far a sent message rises into place (`bump`: `translateY(12px)`).
 pub const BUMP_RISE: f32 = 12.;
-/// How far a reply's first words rise, in ems (`wordup`: `top: .4em`).
+/// In ems.
 pub const WORD_UP_EM: f32 = 0.4;
-/// How far down a send pushes the composer, and when in [`SEND_RECOIL`] it is there (`sent`:
-/// `40% { translateY(3px) }`). The page also scales it to .994; a box this size shows no
-/// difference.
 const SEND_RECOIL_DROP: f32 = 3.;
 const SEND_RECOIL_LOW: f32 = 0.4;
 pub const QUEUE_IN_RISE: f32 = 4.;
 pub const QUEUE_MORE_RISE: f32 = 3.;
-/// A branch window's slide from the left (`bwIn`), and a View card's rise (`tfIn`).
 pub const BRANCH_IN_SLIDE: f32 = 26.;
 pub const CARD_IN_RISE: f32 = 8.;
-/// A pill's new word (`pillSwap`).
 pub const SWAP_RISE: f32 = 4.;
-/// A held chat's scale, about 30 % across and 10 % down (`.cwin.lifted`).
 pub const LIFT_SCALE: f32 = 1.012;
 pub const LIFT_ORIGIN: (f32, f32) = (0.3, 0.1);
 pub const KEYS_RISE: f32 = 16.;
 pub const WAIT_POP_RISE: f32 = 8.;
 pub const WAIT_POP_SCALE: f32 = 0.985;
-/// The selected row's agents pill comes from this far left, at this much of its size (`cmAgPop`).
 pub const ROW_CHIP_SLIDE: f32 = 8.;
 pub const ROW_CHIP_SCALE: f32 = 0.8;
-/// A grown count at the top of its swell.
 pub const COUNT_BUMP_SCALE: f32 = 1.5;
-/// `/clear`: messages below this one start together with it.
+/// Messages below this one start together with it.
 pub const CLEAR_STAGGER_MAX: usize = 8;
 
-// ---- shapes: motions with more than a start and an end ----
-
-/// A sent message at eased progress `e`: (offset down, opacity).
+/// `e`: eased progress. Returns (offset down, opacity).
 pub fn bump(e: f32) -> (f32, f32) {
     let e = e.clamp(0., 1.);
     ((1. - e) * BUMP_RISE, e)
 }
 
-/// How deep into a breath phase `t` of a loop is: 0 at both ends, 1 half way, each half on CSS
-/// `ease-in-out` ([`BREATH`], [`WAIT_PULSE`]).
+/// `t`: the phase of a loop, 0..1. 0 at both ends, 1 half way.
 pub fn breath(t: f32) -> f32 {
     ease_soft(1. - (2. * t.clamp(0., 1.) - 1.).abs())
 }
 
-/// Opacity of a turn's time at progress `t` of [`TURN_LINGER`]: in by 10%, there until 70%,
-/// gone at the end.
+/// `t`: progress of [`TURN_LINGER`].
 pub fn linger_opacity(t: f32) -> f32 {
     (t / 0.1).min((1. - t) / 0.3).clamp(0., 1.)
 }
 
-/// A removed rule's row `ms` after it went: (opacity, height fraction left).
+/// (opacity, height fraction left) `ms` after it went.
 pub fn rule_out(ms: f32) -> (f32, f32) {
     (1. - RULE_FADE.at(ms), 1. - RULE_FOLD.at(ms))
 }
 
-/// An answered Waiting row `ms` after the answer: (opacity, height fraction left).
+/// (opacity, height fraction left) `ms` after the answer.
 pub fn wait_leave(ms: f32) -> (f32, f32) {
     (1. - WAIT_LEAVE_FADE.at(ms), 1. - WAIT_LEAVE_FOLD.at(ms))
 }
 
-/// How long the settled mark stays after the launch has played (`wsplash`: done at `END + 0.5` s).
 pub const SPLASH_HOLD_MS: u64 = 500;
-/// How long a lit dot of the canvas's dot stream takes to fade (`LIFE = 0.7` s).
 pub const STREAM_LIFE_MS: u64 = 700;
 
-/// How far (0..1) into its swell a bumped count is at linear time `t` of [`COUNT_BUMP`]: up by
-/// 40 %, then back. CSS applies the curve to each keyframe segment.
+/// How far (0..1) into its swell a bumped count is at linear time `t`. CSS applies the curve to
+/// each keyframe segment.
 pub fn count_bump(t: f32) -> f32 {
     if t < 0.4 {
         ease_slide(t / 0.4)
@@ -137,28 +92,22 @@ pub fn count_bump(t: f32) -> f32 {
     }
 }
 
-/// How strong a branch window's flash is `ms` after the jump: held for the first 35 % of
-/// [`BRANCH_FLASH`], then gone.
+/// 0..1, `ms` after the jump.
 pub fn branch_flash(ms: f64) -> f32 {
     const HOLD: f32 = 0.35;
     let t = (ms / BRANCH_FLASH.ms as f64) as f32;
     1. - (BRANCH_FLASH.ease)((t - HOLD) / (1. - HOLD))
 }
 
-/// How strong a View card's flash is `ms` after the jump, with its class on for `hold_ms`: the
-/// page's `bFlashM` holds past that, so the card is lit and then goes out at once.
+/// 0..1, `ms` after the jump; it goes out at once after `hold_ms`.
 pub fn card_flash(ms: f64, hold_ms: u64) -> f32 {
     if ms < hold_ms as f64 { 1. } else { 0. }
 }
 
-/// How a window comes onto the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
-    /// A chat, or one unfolding: a short fade.
     Fade,
-    /// A branch window: in from the left.
     Branch,
-    /// A View card: up into place.
     Card,
 }
 
@@ -171,7 +120,7 @@ impl Entry {
         }
     }
 
-    /// At linear time `t`: (opacity, offset right, offset down), offsets in design px.
+    /// `t`: linear time. (opacity, offset right, offset down), offsets in design px.
     pub fn at(self, t: f32) -> (f32, f32, f32) {
         match self {
             Entry::Fade => (ease(t), 0., 0.),
@@ -187,7 +136,7 @@ impl Entry {
     }
 }
 
-/// The `/clear` schedule: each message's wait, and how long everything takes.
+/// Each message's wait, and how long everything takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearSchedule {
     pub item_delays_ms: Vec<u64>,
@@ -214,9 +163,8 @@ impl ClearSchedule {
         }
     }
 
-    /// How long the old thread stays: until its last message has faded and, with an open branch
-    /// cut loose (`branches`), until that branch's line has gone too. Between two tiles of a
-    /// section no line is drawn (as in the artifact), but everything after still waits for it.
+    /// Until its last message has faded and, with an open branch cut loose (`branches`), until that
+    /// branch's line has gone too.
     pub fn out_total_ms(&self, branches: bool) -> u64 {
         let items_end = self
             .item_delays_ms
@@ -228,9 +176,7 @@ impl ClearSchedule {
     }
 }
 
-/// What a cut-loose branch's head shows `ms` after its message was cleared: the label it had goes
-/// out while the line does, then the one that says what was cleared comes in.
-/// (it is the new label, opacity).
+/// `ms` after a branch's message was cleared: (it is the new label, opacity).
 pub fn clear_label(ms: f32) -> (bool, f32) {
     let out = CLEAR_LINE.ms as f32;
     if ms < out {
@@ -240,10 +186,7 @@ pub fn clear_label(ms: f32) -> (bool, f32) {
     }
 }
 
-// ---- playing them ----
-
-/// How far down the composer is `ms` after a send (design px). Each half has the curve to itself,
-/// as in CSS.
+/// Design px, `ms` after a send.
 pub fn send_recoil(ms: f32) -> f32 {
     let (k, ease) = (ms / SEND_RECOIL.ms as f32, SEND_RECOIL.ease);
     let low = SEND_RECOIL_LOW;
@@ -255,9 +198,8 @@ pub fn send_recoil(ms: f32) -> f32 {
         }
 }
 
-/// Play `f(element, progress)` once as `m` says, keyed by `id` (a new id plays it again):
-/// progress is eased, 0 through the wait, and past 1 where the curve is. With motion off the
-/// element is drawn at its end state (`f(el, 1.0)`).
+/// Plays `f(element, progress)` once, keyed by `id` (a new id plays it again). Progress is eased, 0
+/// through the wait, and past 1 where the curve is. With motion off: `f(el, 1.0)`.
 pub fn play<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -267,8 +209,8 @@ pub fn play<E: IntoElement + 'static>(
     timeline(el, id, m.total_ms(), move |el, ms| f(el, m.at(ms)))
 }
 
-/// Play `f(element, ms since it appeared)` once over `total_ms`: for an element with several
-/// motions on one clock (each part asks its own [`Motion::at`]). With motion off, `f` gets the end.
+/// Plays `f(element, ms since it appeared)` once over `total_ms`, for several motions on one clock
+/// (each part asks its own [`Motion::at`]). With motion off, `f` gets the end.
 pub fn timeline<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -287,9 +229,8 @@ pub fn timeline<E: IntoElement + 'static>(
     .into_any_element()
 }
 
-/// The value on its way to `target` as `m` says, for an element that is rebuilt every frame;
-/// remembered under `key`. The first draw is at rest on the target. Asks for frames only while
-/// it moves. Call while rendering.
+/// The value on its way to `target`, remembered under `key`. The first draw is at rest on the
+/// target. Asks for frames only while it moves. Call while rendering.
 pub fn glide<T: Mix + 'static>(
     key: impl Into<ElementId>,
     target: T,
@@ -313,25 +254,22 @@ thread_local! {
     static HELD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
-/// Stops [`now_ms`] at `ms` on this thread, for tests that count frames: a scroll pill that fades
-/// while they count would add as many as the machine is slow.
+/// Stops [`now_ms`] at `ms` on this thread, for tests that count frames.
 #[doc(hidden)]
 pub fn hold_clock(ms: f64) {
     HELD.set(Some(ms));
 }
 
-/// Now, on the clock all motion runs on: read this (or [`since`], [`now_ms`]) and never
-/// `Instant::now()` for what moves on the screen. In tests it moves only by `advance_clock`.
+/// The clock all motion runs on: never read `Instant::now()` for what moves on the screen. In tests
+/// it moves only by `advance_clock`.
 pub fn now() -> Instant {
     gpui::motion_now()
 }
 
-/// How long ago `at` was, on the clock of [`now`].
 pub fn since(at: Instant) -> Duration {
     now().saturating_duration_since(at)
 }
 
-/// Milliseconds on the clock of [`now`], for [`Tween`], scrollbars and other timestamps.
 pub fn now_ms() -> f64 {
     if let Some(held) = HELD.get() {
         return held;
@@ -340,8 +278,7 @@ pub fn now_ms() -> f64 {
     since(*START.get_or_init(now)).as_secs_f64() * 1000.
 }
 
-/// Draws a view again later, for something that stays as it is until then and changes by itself.
-/// Keep one per thing from frame to frame.
+/// Draws a view again later. Keep one per thing from frame to frame.
 #[derive(Clone, Default)]
 pub struct Redraw(Rc<Cell<bool>>);
 
@@ -368,8 +305,8 @@ impl Redraw {
     }
 }
 
-/// Play `f(element, opacity)` once over [`TURN_LINGER`], keyed by `id`: the element appears,
-/// stays and fades out. With motion off it just stays (`f(el, 1.0)`).
+/// Plays `f(element, opacity)` once, keyed by `id`: it appears, stays and fades out. With motion
+/// off it just stays.
 pub fn linger<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -383,10 +320,9 @@ pub fn linger<E: IntoElement + 'static>(
     })
 }
 
-/// Repeat `paint(bounds, phase)` in every frame for as long as this is drawn, without rendering the
-/// view it is in: a running turn or tool. The phase runs 0..1 every round of `m`, linearly (shape
-/// it in `paint`: the motion's own curve, or [`breath`]). All that repeat the same `m` are in step.
-/// With motion off it is painted once, at phase 0, which must be its rest state.
+/// Repeats `paint(bounds, phase)` in every frame for as long as this is drawn, without rendering
+/// the view it is in. The phase runs 0..1 every round of `m`, linearly. With motion off it is
+/// painted once, at phase 0, which must be its rest state.
 pub fn pulse_live(
     m: Motion,
     paint: impl Fn(Bounds<Pixels>, f32, &mut Window, &mut App) + 'static,
@@ -402,13 +338,11 @@ pub fn pulse_live(
     })
 }
 
-/// A dot in the middle of `bounds`, for [`pulse_live`].
 pub fn paint_dot(window: &mut Window, bounds: Bounds<Pixels>, d: Pixels, color: Hsla) {
     let dot = Bounds::centered_at(bounds.center(), size(d, d));
     window.paint_quad(fill(dot, color).corner_radii(d / 2.));
 }
 
-/// `icon` turning on the spot, once a round of `m`; as large as the element.
 pub fn turning(icon: Icon, m: Motion, color: Hsla) -> Live {
     pulse_live(m, move |bounds, t, window, cx| {
         let center = bounds.center().scale(window.scale_factor());
@@ -424,10 +358,8 @@ pub fn turning(icon: Icon, m: Motion, color: Hsla) -> Live {
     })
 }
 
-/// Drain `f(element, progress)` linearly over `ms` (a countdown bar running out with its
-/// clock, menu.js `drain`: `transition: width {secs}s linear`). Keyed by `id`: a new id starts
-/// it over from progress 0. With motion off, or nothing left, it is drawn at progress 0: the
-/// scene's own value, which the 1 s ticker moves.
+/// Drains `f(element, progress)` linearly over `ms`. Keyed by `id`: a new id starts it over. With
+/// motion off, or nothing left, it is drawn at progress 0.
 pub fn drain<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,

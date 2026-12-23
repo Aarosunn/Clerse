@@ -1,7 +1,6 @@
-//! The agents (and background shells) of each chat and branch, and the windows that show them
+//! The agents and background shells of each chat and branch, and the windows that show them
 //! (`chat::side`). An agent or shell is listed in the window that shows the reply that started it:
-//! one of a replaced or cleared turn is not listed. An agent's window shows its own conversation when the daemon
-//! keeps it, else what its record tells: what it was asked, its last tool calls, what it answered.
+//! one of a replaced or cleared turn is not listed.
 
 use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
 use clerse_theme::components::{AgentLook, SideMark};
@@ -14,18 +13,16 @@ use crate::chat::side::{
 };
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
-/// Every list, by whose it is.
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
 
-/// The lists of chats `roots`, each in the order it is shown: what wants the user first, and right
-/// under each agent those it started. `d` has the windows' items already.
+/// Each in the order it is shown: what wants the user first, and right under each agent those it
+/// started. `d` has the windows' items already.
 pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
     let mut out: HashMap<SideKey, Vec<Started>> = HashMap::new();
     let mut shown: Option<IdMap<NodeId, WinId>> = None;
     for root in roots {
         let all = ctx.model.agents_of(root);
         let mut window_of = |reply: NodeId| {
-            // Built for the first one: most projects have none.
             let shown = shown
                 .get_or_insert_with(|| (d.node_of_item.iter()).map(|(k, n)| (*n, k.0)).collect());
             shown.get(&reply).map(|&win| win as NodeId)
@@ -53,12 +50,11 @@ pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>)
         .collect()
 }
 
-/// A shell, or an agent and, under it, those it started: how much the most urgent of them wants the
-/// user, and their rows.
+/// How much the most urgent of them wants the user, and their rows.
 type Started = (u8, Vec<Entry>);
 
-/// Agent `a` of the chat whose agents are `all`, `depth` agents under one the chat started. `by`: the
-/// CLI of who started it, which runs it too unless the daemon does, on an account of its own.
+/// `depth` agents stand between `a` and the chat. `by`: the CLI of who started it, which runs it
+/// too unless the daemon does.
 fn started(ctx: &Ctx, all: &[Agent], a: &Agent, by: AgentLook, depth: usize) -> Started {
     let accounts = &ctx.model.accounts;
     let own = accounts.iter().find(|x| Some(x.id) == a.account_id);
@@ -76,7 +72,6 @@ fn in_order(mut list: Vec<Started>) -> impl Iterator<Item = Entry> {
     list.into_iter().flat_map(|(_, rows)| rows)
 }
 
-/// What wants the user first, then what runs, then what is over.
 fn rank(kind: SideKind, m: SideMark) -> u8 {
     match m {
         SideMark::Failed if kind == SideKind::Shells => 0,
@@ -88,7 +83,6 @@ fn rank(kind: SideKind, m: SideMark) -> u8 {
     }
 }
 
-/// The chips of window `owner`.
 pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
     let owner = owner as NodeId;
     (side::CHIPS.into_iter())
@@ -99,8 +93,8 @@ pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
         .collect()
 }
 
-/// The open agents and shells windows, in a steady order: tabs whose agent is gone (or not shown
-/// now) are left out, and a window with none left is not there.
+/// In a steady order. Tabs whose agent is gone (or not shown now) are left out, and a window with
+/// none left is not there.
 pub(super) fn open(ui: &UiState, sides: &Sides) -> Vec<(SideKey, SideTabs)> {
     let mut out: Vec<_> = (ui.sides.iter())
         .filter_map(|(key, w)| {
@@ -112,7 +106,6 @@ pub(super) fn open(ui: &UiState, sides: &Sides) -> Vec<(SideKey, SideTabs)> {
     out
 }
 
-/// The window of `key` as its shown tab.
 pub(super) fn window(
     ctx: &Ctx,
     d: &mut Derived,
@@ -151,7 +144,6 @@ pub(super) fn window(
     let lit = ctx.ui.lit_over(ctx.selected_win) == Some(LitOn::Side(key));
     Some(Win {
         section: owner.section,
-        // What runs in the background is no turn.
         status: match shown.mark {
             _ if key.kind == SideKind::Shells => TabStatus::None,
             SideMark::Running => TabStatus::Running,
@@ -177,20 +169,16 @@ pub(super) fn window(
     })
 }
 
-// ---------------------------------------------------------------- agents
-
 fn agent(model: &Model, id: SideId) -> Option<&Agent> {
     model.agent(id)
 }
 
-/// The call that started `a`, in the reply it belongs to.
 fn call_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a ToolCall> {
     let n = model.message(a.parent_node_id)?;
     n.content.tools.iter().find(|t| t.id == a.tool_call_id)
 }
 
-/// What agent `a` was asked: the whole prompt when its call has it, or its own chat (the call of an
-/// agent's agent is read only with the starter's window), else its few words.
+/// The whole prompt when its call has it, or its own chat, else its few words.
 fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
     let task = || Some(model.agent_chat(a.id).first()?.content.text.as_str());
     let told = |s: &&str| !s.trim().is_empty();
@@ -201,10 +189,9 @@ fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
         .unwrap_or(&a.description)
 }
 
-/// What agent `a` answered, once it is over: the last it said in its own chat, when that is known.
-/// What its call returned stands in only for one that has no chat, or whose call failed (the error):
-/// else it is the CLI's words to the model ("launched", "delivered as a message"), no answer. The
-/// call of one that the daemon runs returned only its number.
+/// The last it said in its own chat, when that is known. What its call returned stands in only for
+/// one that has no chat, or whose call failed: else it is the CLI's words to the model
+/// ("launched"), no answer.
 fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     if a.status == AgentStatus::Running {
         return None;
@@ -224,14 +211,12 @@ fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     said.or_else(returned)
 }
 
-/// Why agent `a` failed, as its own chat says it, when that is known here.
 fn failure_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     let reply = (model.agent_chat(a.id).iter()).rfind(|n| n.role == Role::Assistant)?;
     let failed = a.status == AgentStatus::Failed;
     reply.content.error.as_deref().filter(|_| failed)
 }
 
-/// The text of message `item` in the window of agent `id`, as it is copied.
 pub(crate) fn agent_text(model: &Model, id: SideId, item: usize) -> Option<String> {
     let a = agent(model, id)?;
     let text = match item {
@@ -259,14 +244,14 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
     }
 }
 
-/// The model that `a` runs on, with its account ("Opus 5.5 \u{b7} Claude 2"): always if that is not the
-/// one of the chat that started it, also while the model is not known, else as a chat names it.
+/// With its account ("Opus 5.5 \u{b7} Claude 2") if that is not the one of the chat that started
+/// it.
 fn model_of(model: &Model, a: &Agent) -> Option<String> {
     let chat = model.message(a.parent_node_id).map(|n| n.account_id);
     let on = a.account_id.or(chat).unwrap_or(FIRST_ACCOUNT);
     let name = (a.model.as_deref()).map(|m| model_display(&model.accounts, on, m));
     let Some(account) = a.account_id else {
-        return name; // its chat's
+        return name;
     };
     if chat == Some(account) {
         return name.map(|name| with_account(&model.accounts, account, name));
@@ -277,7 +262,6 @@ fn model_of(model: &Model, a: &Agent) -> Option<String> {
     Some(both.collect::<Vec<_>>().join(" \u{b7} "))
 }
 
-/// The same with its effort, if that is known ("Opus 5.5 \u{b7} Claude 2 Medium").
 fn runs_on(model: &Model, a: &Agent) -> Option<String> {
     let name = model_of(model, a)?;
     Some(match &a.effort {
@@ -301,8 +285,6 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let name = (name.into_iter().flatten().map(|s| first_line(s)))
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| "Agent".into());
-    // The daemon says it in the record: its chat is read only once its window shows. An older one
-    // does not.
     let answer = || {
         let said = a.answer.as_deref().filter(|_| mark != SideMark::Stopped);
         said.or_else(|| failure_of(model, a))
@@ -312,7 +294,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let now = match mark {
         SideMark::Asks => (agent_requests(model, a).next())
             .map(|r| first_line(r.description.as_ref().unwrap_or(&r.tool_name)))
-            .or_else(|| a.stuck.clone()) // the folder's question
+            .or_else(|| a.stuck.clone())
             .unwrap_or_default(),
         SideMark::Stuck => a.stuck.clone().unwrap_or_default(),
         SideMark::Running => (a.recent_tools.first().cloned()).unwrap_or_else(|| "Starting".into()),
@@ -345,8 +327,8 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     }
 }
 
-/// Agent `a`'s own conversation, as a chat shows one: its task, then each of its replies. Empty when
-/// none is known. Each row is noted as its message's, so copy, hide and edit work on it.
+/// Its own conversation, as a chat shows one. Empty when none is known. Each row is noted as its
+/// message's, so copy, hide and edit work on it.
 fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     let mut items = vec![];
     for n in ctx
@@ -372,11 +354,9 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     items
 }
 
-/// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
+/// What the record of agent `a` alone tells, without its conversation.
 fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
-    // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
     let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a), false))];
-    // The last calls, the newest last; the one being made is the newest while it runs.
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
         items.push(Item::Tool(ToolRow {
@@ -410,8 +390,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     items
 }
 
-/// The rows of agent `a` in window `id`, and its facts. `via`: whose agent it is, on the text box
-/// nobody types in.
+/// `via`: whose agent it is, on the text box nobody types in.
 fn agent_body(
     ctx: &Ctx,
     d: &mut Derived,
@@ -442,7 +421,6 @@ fn agent_body(
     if let Some(m) = runs_on(model, a) {
         nums = format!("{nums} \u{b7} {m}");
     }
-    // Without the effort: the box is narrow, and `nums` has it.
     let label = model_of(model, a).unwrap_or_else(|| "Model".into());
     let composer = off_box(via, going, label);
     let facts = AgentFacts {
@@ -450,7 +428,6 @@ fn agent_body(
         mark: e.mark,
         steps: plan_steps(&a.steps),
         nums,
-        // Not known: its state, which stands above, is all there is to say.
         why: (e.mark.hot() && !e.now.is_empty() && e.now != side::state_word(e.mark))
             .then(|| e.now.clone()),
     };
@@ -463,7 +440,6 @@ fn agent_body(
     )
 }
 
-/// The text box nobody types in.
 fn off_box(via: String, going: bool, model: String) -> Composer {
     Composer::Full {
         branch: via,
@@ -482,8 +458,6 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
     }
 }
 
-// ---------------------------------------------------------------- shells
-
 fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
     let word = shell_word(s);
     let ran = shell_ran(s);
@@ -501,13 +475,11 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
         nums: String::new(),
         secs: 0,
         since: ran.is_none().then_some(s.started_at),
-        // Its tab shows now: that is looking at it.
         unseen: ctx.model.shell_unseen(s)
             && !(ctx.ui.sides.iter()).any(|(k, t)| k.kind == SideKind::Shells && key(t)),
     }
 }
 
-/// What shell `s` wrote, and its facts.
 fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
     let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
     let items = lines
@@ -539,7 +511,6 @@ mod tests {
     use clerse_protocol::Event;
     use clerse_theme::icons::Icon;
 
-    /// The rows of the first chat's list of agents: whose each is, and what it says.
     fn rows(model: &Model) -> HashMap<SideId, (Icon, String, String)> {
         let d = derive(model, &UiState::default(), 0);
         let key = SideKey {
@@ -563,11 +534,9 @@ mod tests {
         let codex = "GPT-5.6 Sol \u{b7} Codex Extra high";
         assert_eq!(whose(4), (Icon::AgentCodex, codex));
         assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
-        // What an agent starts in its own CLI runs there too.
         assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
     }
 
-    /// One that its account refused after 3 seconds: how it stands, why and how long, each once.
     #[test]
     fn an_agent_that_failed_says_why_and_how_long_it_ran() {
         let mut model = crate::fixtures::sides::any_model();
@@ -600,7 +569,6 @@ mod tests {
         assert_eq!((&now[..], why), ("Failed", None), "its state says that");
     }
 
-    /// Whose quota an agent uses shows in both directions, and before its first answer names a model.
     #[test]
     fn an_agent_on_another_account_than_its_chat_always_names_it() {
         let named = |chat: i64, agent: i64, with: Option<&str>| {
@@ -627,7 +595,6 @@ mod tests {
         }
     }
 
-    /// The call returned at once: what it says is for the model, whatever became of the agent.
     #[test]
     fn a_failed_agent_does_not_answer_with_what_its_call_returned() {
         let mut model = crate::fixtures::sides::any_model();

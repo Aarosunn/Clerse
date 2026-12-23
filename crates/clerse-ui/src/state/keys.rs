@@ -1,32 +1,26 @@
-//! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
-
 use super::*;
 use clerse_protocol::{Agent, AgentStatus};
 use lost::Of;
 use std::path::Path;
 
-/// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
+/// The user's own words among the answers so far.
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
     let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
     questions(req).into_iter().filter_map(own).collect()
 }
 
-/// Said when a key only went to the chat whose card it could answer.
 pub(super) const NOT_THAT_CHAT: &str =
     "nothing answered: that chat waits for nothing, this one waits longest";
 
 impl Model {
-    /// Handle one key press; returns the calls to send to the daemon.
+    /// Returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
-        // The keys sheet is modal: `?` and Esc close it, every other key is spent on it.
         if self.help {
             if matches!(key, "?" | "escape") {
                 self.help = false;
             }
             return vec![];
         }
-        // The menu owns every key while it shows; request keys act only through the inbox's own
-        // actions.
         if self.view == View::Menu {
             return self.menu_key(key);
         }
@@ -41,8 +35,6 @@ impl Model {
         }
     }
 
-    /// `c` Canvas, `tab` menu and back. Never while typing; a request card
-    /// on screen (Modal) does not block them, none of them is a request key.
     pub(super) fn switch_view(&mut self, key: &str) -> bool {
         if !matches!(self.mode, Mode::Normal | Mode::Modal) {
             return false;
@@ -51,7 +43,6 @@ impl Model {
             ("tab", View::Menu) => self.view_before_menu,
             ("tab", v) => {
                 self.view_before_menu = v;
-                // A fresh menu: no half-typed filter, reason or name, no sheet from last time.
                 self.menu.opened();
                 View::Menu
             }
@@ -60,25 +51,20 @@ impl Model {
         };
         self.pending_g = false;
         self.view = to;
-        // While a card has the keys it must be the one on screen: show its thread.
         self.show_front();
         true
     }
 
-    /// Current UTC offset in minutes of `self.tz` (for `usage.cost` local-day bucketing).
     pub(super) fn tz_offset_min(&self) -> i32 {
         let off = self.tz.0.to_offset(jiff::Timestamp::now());
         (off.seconds() / 60).clamp(-840, 840)
     }
 
-    /// Calls that refresh the menu's data; the view sends them when the menu opens. The
-    /// `project.list` answer asks for the other projects' nodes (see `on_response`).
     pub fn menu_refresh(&mut self) -> Vec<Call> {
         self.menu_list_pending = true;
         if self.system_tz {
             self.tz = crate::hub::live::when::Tz::system();
         }
-        // Turns ran on the canvas since; the other projects' nodes come with their answers.
         if let Some(p) = self.project {
             self.read_agents(p);
         }
@@ -109,7 +95,6 @@ impl Model {
         ]
     }
 
-    /// Read which agents `project`'s replies came from, for its row in the menu.
     pub(super) fn read_agents(&mut self, project: ProjectId) {
         let nodes = if self.project == Some(project) {
             &self.nodes[..]
@@ -120,7 +105,6 @@ impl Model {
         self.menu_agents.insert(project, agents);
     }
 
-    /// The accounts are `accounts` now: every project's agents are read again.
     pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
         self.accounts = accounts;
         self.heard_of(|of| matches!(of, Of::Account(_)));
@@ -132,10 +116,6 @@ impl Model {
         }
     }
 
-    /// What the menu shows, as `hub::live` takes it.
-    // ponytail: copies every loaded node per call (one per menu key, one per menu frame while it
-    // shows): O(all nodes) each time, fine for thousands of nodes. Ceiling: workspaces with tens
-    // of thousands of nodes. Upgrade: make `hub::live::Live` borrow (`Live<'a>` over slices).
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
         let mut nodes = self.menu_nodes.clone();
         if let Some(p) = self.project {
@@ -169,20 +149,16 @@ impl Model {
         }
     }
 
-    /// The accounts' limits are on screen: Settings > Usage.
     pub fn shows_usage(&self) -> bool {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
             && self.menu.sheet.section == crate::hub::model::Section::Usage
     }
 
-    /// Whether the view's 1 s tick redraws at `now_ms`, the last redraw it asked for having been
-    /// at `drawn_ms`: every second while something counts (a running turn, a running subagent or a request's
-    /// countdown on the canvas, a status pill on the Hub's list), and on the Hub when the minute
-    /// turns (its "n min ago" texts and day groups read the clock).
+    /// Whether the 1 s tick redraws at `now_ms`: every second while something counts, on the Hub
+    /// also when the minute turns.
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
         let streaming = |ns: &[Node]| ns.iter().any(|n| n.status == NodeStatus::Streaming);
-        // Another canvas runs as its last `project_activity` says, else as its snapshot.
         let hub_pill = self.activity.values().any(Option::is_some)
             || (self.menu_nodes.iter())
                 .any(|(p, ns)| !self.activity.contains_key(p) && streaming(ns));
@@ -207,23 +183,22 @@ impl Model {
         calls
     }
 
-    /// ctrl-v on the Hub. False: no field has the keys.
+    /// False: no field has the keys.
     pub fn menu_paste(&mut self, text: &str) -> bool {
         let taken = menu_live::paste_text(&mut self.menu, text);
         menu_live::look_for_folder(&mut self.menu, Path::is_dir);
         taken
     }
 
-    /// A sheet that was opened alone over the canvas ([`menu_live::MenuState::alone`]) took its
-    /// last key or click: it is shut, so the Hub goes too, back to where it was opened from.
+    /// A sheet opened alone over the canvas ([`menu_live::MenuState::alone`]) is shut, so the Hub
+    /// goes too.
     fn close_alone_sheet(&mut self) {
         if self.view == View::Menu && self.menu.alone && self.menu.layer == menu_live::Layer::None {
             self.leave_menu(self.view_before_menu);
         }
     }
 
-    /// The real app's start: restore the UI prefs from `path` (missing or broken = defaults) and
-    /// write them back there when the menu changes one.
+    /// A missing or broken file means the defaults.
     pub fn load_prefs(&mut self, path: std::path::PathBuf) {
         let p = crate::app::prefs::UiPrefs::load(&path);
         self.menu.sidebar_collapsed = p.sidebar_collapsed;
@@ -242,7 +217,6 @@ impl Model {
         }
     }
 
-    /// A mouse click in the menu: the same state changes and `Action`s the keys make.
     pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
         let live = self.menu_live(0);
         let calls = match menu_live::click(&mut self.menu, &live, click) {
@@ -254,9 +228,8 @@ impl Model {
         calls
     }
 
-    /// The folder picker chose `path` (the Hub's New, or `ctrl-o`): `project.add` it. From the
-    /// Hub a new canvas is filed in the viewed collection and the answer is the Hub's
-    /// ([`menu_live::added`]); elsewhere the answer opens the workspace as before.
+    /// From the Hub a new canvas is filed in the viewed collection and the answer is the Hub's
+    /// ([`menu_live::added`]); elsewhere the answer opens the workspace.
     pub fn add_folder(&mut self, path: String) -> Vec<Call> {
         if self.view == View::Menu {
             let live = self.menu_live(0);
@@ -268,14 +241,11 @@ impl Model {
         }]
     }
 
-    /// `ctrl-o` may open the folder picker: in Normal mode, and on the Hub only while nothing is
-    /// open over its list ([`menu_live::can_add`]).
     pub fn can_pick_folder(&self) -> bool {
         self.mode == Mode::Normal && (self.view != View::Menu || menu_live::can_add(&self.menu))
     }
 
-    /// The Hub's timer for the existing canvas a New found ran out (`OPEN_DELAY_MS`): open it,
-    /// closing the Hub, if the Hub still shows and nothing replaced it.
+    /// Opens the existing canvas a New found, if the Hub still shows and nothing replaced it.
     pub fn menu_open_due(&mut self, serial: u64) -> Vec<Call> {
         if self.view != View::Menu {
             return vec![];
@@ -286,7 +256,6 @@ impl Model {
         }
     }
 
-    /// Carry out a menu `Action`; returns the calls to send.
     pub fn perform(&mut self, action: Action) -> Vec<Call> {
         match action {
             Action::Close => {
@@ -315,7 +284,6 @@ impl Model {
                 self.clipboard = Some(text);
                 vec![]
             }
-            // Opening never restores an archived workspace (menu.js; a send in it will, H5).
             Action::Open { project, node } => {
                 let calls = if Some(project) == self.project {
                     node.map_or_else(Vec::new, |n| self.open_node(n))
@@ -327,11 +295,8 @@ impl Model {
                 self.leave_menu(View::Canvas);
                 calls
             }
-            // The Hub's own undo stack (`act` / `undo` / `redo` land on
-            // `Surface::Hub` while the Hub shows); the status says what was taken back.
             Action::Do { label, undo, redo } => {
                 let calls = self.act(&label, undo, redo.clone());
-                // Not connected: nothing was done, whatever the reducer moved or said for it.
                 if calls.is_empty() {
                     for c in &redo {
                         self.hub_refused(c);
@@ -354,11 +319,8 @@ impl Model {
                     self.answer_sent(&call);
                     vec![call]
                 }
-                // Archive and collection: the owner's own writes (never the agent's).
                 Call::ProjectUpdate { .. } => vec![call],
-                // The sidebar's name field (its move and delete go through `Do`).
                 Call::CollectionAdd { .. } => vec![call],
-                // Settings > Usage: a name, or a new account.
                 Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
@@ -369,10 +331,8 @@ impl Model {
                 {
                     vec![call]
                 }
-                // Settings > Permissions: a folder's own Claude settings.
                 Call::FolderAnswer { .. } => vec![call],
                 Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
-                // Not the Hub's to send. Every call is named here, so that a new one has to be sorted.
                 Call::ProjectList { .. }
                 | Call::ProjectUpdateMany { .. }
                 | Call::CollectionList { .. }
@@ -444,8 +404,6 @@ impl Model {
         }
     }
 
-    /// The field "Add a workspace", with the start folder. It has the keys, also before a card that
-    /// waits.
     fn open_path_field(&mut self) {
         self.path_input.set(&self.cwd.clone());
         self.set_mode(Mode::AddProject);
@@ -453,23 +411,18 @@ impl Model {
 
     pub(super) fn leave_menu(&mut self, to: View) {
         self.menu.close_reply(&self.permissions);
-        // Nothing open on a sheet keeps the keys once the Hub is gone.
         self.menu.drop_open_choice();
         self.menu.layer = Layer::None;
         self.menu.alone = false;
         self.menu.editing = Editing::None;
-        // The footer toast was about the Hub: it is not there when the Hub opens again.
         self.menu.toast = None;
-        // An existing canvas a New found opens only while the Hub shows (menu.js 918).
         self.menu.opening = None;
         self.view = to;
         self.pending_g = false;
-        // A card that has the keys must be the one on screen.
         self.show_front();
     }
 
     pub(super) fn key_normal(&mut self, key: &str) -> Vec<Call> {
-        // `g g`: remember the first g; any other key cancels it.
         let was_g = std::mem::take(&mut self.pending_g);
         match key {
             "j" => self.step(1),
@@ -485,10 +438,8 @@ impl Model {
                     self.select_named(self.nodes[i].id);
                 }
             }
-            // `b` branches from the selected message (btw opens from `+` / the radial).
             "b" => return self.branch(),
             "E" => self.arm_description(),
-            // Undo / redo on the focused surface, `a` the collection panel.
             "u" => return self.undo(),
             "ctrl-r" => return self.redo(),
             "a" => self.toggle_collection(),
@@ -500,12 +451,10 @@ impl Model {
                 }
             }
             "ctrl-n" => self.open_path_field(),
-            // Cycle the chats; workspaces switch in the Hub.
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
             "?" => self.help = true,
-            // The selected reply left a question: the number of an answer.
             _ => {
                 if let Some(node) = self.selected
                     && let Ok(n @ 1..=9) = key.parse::<usize>()
@@ -517,12 +466,9 @@ impl Model {
         vec![]
     }
 
-    /// The composer's text input owns editing (ADR 0004 "UI layers"): here only Esc and Enter matter.
-    /// ctrl-c, and the composer's stop square: cancel the selected chat's turn (several chats may
-    /// run at once, ADR 0008). With nothing selected it sends nothing: `turn.cancel {}` stops
-    /// every turn in every workspace and window (the daemon keeps that for old clients; review-6
-    /// #6). The daemon's cancel is idempotent, and the turn may be one this window hasn't seen
-    /// stream yet. Where only agents work it ends those (ADR 0009), and their rows say so.
+    /// Cancels the selected chat's turn, or ends its agents where only they work (ADR 0009). With
+    /// nothing selected it sends nothing: `turn.cancel {}` would stop every turn in every
+    /// workspace.
     pub(super) fn stop_turn(&mut self) -> Vec<Call> {
         let Some(node_id) = self.live_selected() else {
             self.status = "no chat selected".into();
@@ -577,8 +523,7 @@ impl Model {
         vec![]
     }
 
-    /// Keys while a request card waits. Stopping the turn is no answer to the card, so `ctrl-c`
-    /// works whichever card is on screen; the daemon withdraws the stopped turn's requests.
+    /// Only the card on screen answers, and Esc never does (ADR 0012, "a letter typed as text").
     pub(super) fn key_modal(&mut self, key: &str) -> Vec<Call> {
         if key == "ctrl-c" {
             return self.stop_turn();
@@ -587,14 +532,11 @@ impl Model {
             self.leave_modal();
             return vec![];
         }
-        // Only the card on screen answers. The selection can be elsewhere: at another message, or in
-        // a chat that waits for nothing. Bring the card on screen (of the chats, the one that waits
-        // longest) and let this key do nothing else.
         let front = self.front().cloned();
         let Some(req) = front.filter(|r| self.selected == Some(r.node_id)) else {
             if key == "escape" {
                 self.prev_mode = Mode::Normal;
-                self.disarm(); // Esc cancels an armed edit, as it does in the composer
+                self.disarm();
             }
             if self.front().is_none() {
                 self.status = NOT_THAT_CHAT.into();
@@ -602,10 +544,6 @@ impl Model {
             self.show_front();
             return vec![];
         };
-        // Esc from the composer (over a card, `prev_mode` Insert says the text box has the keys:
-        // `keys_moved`) only leaves it: the card takes the keys back, unanswered. It never answers a
-        // card: `n` says no. Once the card is answered, stay on the canvas. An armed edit
-        // (description, resend) is cancelled, as Esc does in the composer.
         if key == "escape" {
             self.prev_mode = Mode::Normal;
             self.disarm();
@@ -613,16 +551,13 @@ impl Model {
             return vec![];
         }
         if key == "i" || key == "enter" && !is_question(&req) {
-            // The composer's keys here too: what follows is text for the queue, never the card's
-            // y / a / n / d. (A question takes Enter for the row of its cursor.)
             self.focus_composer_over_card();
             return vec![];
         }
         self.answer_with(req, key)
     }
 
-    /// A click on the card of request `id`, on what `key` stands for there: it answers that one,
-    /// whatever else waits and whoever has the keys.
+    /// Answers request `id`, whatever else waits and whoever has the keys.
     pub fn click_card(&mut self, id: &str, key: &str) -> Vec<Call> {
         if !self.pick_card(id) {
             return vec![];
@@ -633,7 +568,6 @@ impl Model {
         }
     }
 
-    /// `key` answers `req`, whose card is the one the keys answer.
     fn answer_with(&mut self, req: PermissionRequest, key: &str) -> Vec<Call> {
         if is_question(&req) {
             return self.key_question(&req, key);
@@ -648,8 +582,6 @@ impl Model {
         if !req.allow.takes(decision) {
             return vec![];
         }
-        // The request leaves the queue on `permission_resolved`, which every
-        // client receives — so two windows stay in sync.
         self.status.clear();
         self.answered_with(Call::PermissionRespond {
             request_id: req.request_id,
@@ -661,7 +593,6 @@ impl Model {
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         self.front_moved();
-        // Declining must work whatever the question data looks like.
         if key == "n" {
             self.status.clear();
             return self.answered_with(Call::PermissionRespond {
@@ -682,7 +613,6 @@ impl Model {
             return self.key_several(req, q, key);
         }
         let count = q.options.len();
-        // "Other…" is the row after the options.
         let rows = count + usize::from(q.typed);
         let pick = match key {
             "j" | "down" => {
@@ -715,8 +645,7 @@ impl Model {
         self.answer(req, q, said, chosen)
     }
 
-    /// A key on `q`, which takes several answers: a number, or Space on the cursor's row, ticks a
-    /// row or takes the tick off; Enter, or Space on the last row ("Done"), sends what is ticked.
+    /// A question that takes several answers: rows are ticked, Enter or "Done" sends them.
     fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
         let count = q.options.len();
         let done = count + usize::from(q.typed);
@@ -750,7 +679,6 @@ impl Model {
         }
         if row < done {
             match self.ticked.words.take() {
-                // They are there when the row is picked again.
                 Some(words) => self.keep_words(&req.request_id, words),
                 None => self.own_words = true,
             }
@@ -765,7 +693,6 @@ impl Model {
         self.answer(req, q, said.into(), String::new())
     }
 
-    /// Whether the question the front card shows takes several answers.
     pub fn takes_several(&self) -> bool {
         let q = |r| questions(r).into_iter().nth(self.answers.len());
         (self.front().filter(|r| is_question(r)))
@@ -773,9 +700,8 @@ impl Model {
             .is_some_and(|q| q.several)
     }
 
-    /// Question `at` of the front request `id` is answered with `text`, the user's own words; where
-    /// several answers go they are one of them, ticked. Nothing if another card or question stands
-    /// there by now: the words were not meant for that.
+    /// Question `at` of the front request `id`, answered in the user's own words. Nothing if
+    /// another card or question stands there by now.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
         self.front_moved();
@@ -798,8 +724,7 @@ impl Model {
         }
     }
 
-    /// `q` of `req`, the next one without an answer, has `said`, which reads as `chosen`. The last
-    /// one's goes out with all of them.
+    /// The last question's answer goes out with all of them.
     fn answer(
         &mut self,
         req: &PermissionRequest,
@@ -809,11 +734,10 @@ impl Model {
     ) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
         self.ticked = Ticks::default();
-        // Own words for this question that were taken off again are not for the next one.
         self.lost_reasons.remove(&req.request_id);
         self.option_cursor = 0;
         if self.answers.len() < questions(req).len() {
-            return vec![]; // next question
+            return vec![];
         }
         let mut input = req.input.clone();
         if let Some(obj) = input.as_object_mut() {
@@ -844,8 +768,7 @@ impl Model {
         vec![call]
     }
 
-    /// `call` answers a request and goes out now: what the user wrote in it is kept until the
-    /// daemon has it, and what was kept from before is not wanted any more.
+    /// What the user wrote in the answer is kept until the daemon has it.
     pub fn answer_sent(&mut self, call: &Call) {
         let Call::PermissionRespond {
             request_id: id,
@@ -895,7 +818,6 @@ impl Model {
         let at_hand = self.answers_of.as_ref() == Some(id);
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
-        // Of an answer that is on its way the daemon says what became of it.
         let kept = self.answers_kept.remove(id);
         if !self.sent_words.contains_key(id) {
             let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
@@ -916,8 +838,8 @@ impl Model {
         crate::hub::live::request_left(&mut self.menu, req, self.home.as_deref())
     }
 
-    /// What was typed in the Hub for a request that left while it was typed: once that is over, it
-    /// goes to the chat's text box ([`crate::hub::live::request_left`]).
+    /// What was typed in the Hub for a request that left meanwhile goes to the chat's text box
+    /// ([`crate::hub::live::request_left`]).
     pub fn take_spill(&mut self) {
         let shown = self.view == View::Menu;
         if let Some((node, words)) = self.menu.take_spill(shown) {
@@ -925,9 +847,8 @@ impl Model {
         }
     }
 
-    /// The answer to request `id` did not reach the daemon, or came too late. If it still waits, a
-    /// question's last choice is made again, and the words are there when its field opens again;
-    /// if not, they go to the chat's text box.
+    /// It did not arrive, or came too late. If the request still waits, a question's last choice is
+    /// made again; if not, the words go to the chat's text box.
     pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
         let sent = self.sent_words.remove(id);
         let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
@@ -940,7 +861,6 @@ impl Model {
             self.lost_reasons.insert(id.into(), (node, reason.into()));
         }
         let last = questions(req).pop();
-        // Another card may stand in front by now.
         let (answers, ticked) = match self.answers_kept.get_mut(id) {
             Some((_, answers, ticked)) => (answers, ticked),
             None if self.answers_of.as_deref() == Some(id) => (&mut self.answers, &mut self.ticked),
@@ -950,7 +870,6 @@ impl Model {
             let said = answers.remove(&last.question);
             let words = said.as_ref().and_then(|said| own_words_to(&last, said));
             if let Some(Value::Array(all)) = said {
-                // Ticked as they were: only "Done" is asked again.
                 let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
                 let options = all.iter().filter_map(place).collect();
                 *ticked = Ticks {
@@ -959,14 +878,12 @@ impl Model {
                     none: false,
                 };
             } else if let Some(words) = words {
-                // What the user wrote is there again when "Other…" is picked again.
                 self.lost_reasons.insert(id.into(), (node, words));
             }
         }
     }
 
-    /// The field of request `id` closed, not by the user, while the request waits: `words` are
-    /// there when it opens again.
+    /// `words` are there when the field opens again.
     pub fn keep_words(&mut self, id: &str, words: String) {
         let req = self.permissions.iter().find(|p| p.request_id == id);
         if let Some(req) = req.filter(|_| !words.trim().is_empty()) {
@@ -974,13 +891,12 @@ impl Model {
         }
     }
 
-    /// The words written for request `id` that did not arrive, once.
+    /// Taken once.
     pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
         self.lost_answers.remove(id);
         self.lost_reasons.remove(id).map(|w| w.1)
     }
 
-    /// Deny a permission request with a written message to the agent (M36, P18).
     pub fn deny_with_reply(&mut self, request_id: &str, text: &str) -> Vec<Call> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -998,13 +914,11 @@ impl Model {
         })
     }
 
-    /// Index of the question the card with the keys shows (AskUserQuestion only).
     pub fn question_index(&self) -> usize {
         self.answers.len()
     }
 }
 
-/// The user's own words in `said`, the answer to `q`: what is none of its options.
 fn own_words_to(q: &Question, said: &Value) -> Option<String> {
     let all = match said {
         Value::Array(all) => &all[..],

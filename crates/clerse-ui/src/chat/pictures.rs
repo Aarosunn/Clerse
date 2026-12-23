@@ -1,8 +1,6 @@
-//! The pictures of messages already sent (artifact `.bfile.img`). Only one that a message on screen
-//! shows is here: the row that draws it holds it ([`SentPicture`]), and gpui lets a row's state go
-//! with the first frame that does not draw it. The daemon is asked for its bytes then, it is
-//! scaled down off the UI thread ([`AT_ONCE`] at a time), and with its last holder it is freed
-//! (memory and GPU). Only its size stays, so its message is as high when it comes back.
+//! The pictures of messages already sent. A row that draws one holds it ([`SentPicture`]), and gpui
+//! lets a row's state go with the first frame that does not draw it: with its last holder the
+//! picture is freed. Its size stays, so its message is as high when it comes back.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,18 +19,15 @@ use crate::state::Fetched;
 #[derive(Default)]
 pub struct SentPictures {
     list: HashMap<AttachmentId, Sent>,
-    /// The size each was drawn at (design px).
     sizes: HashMap<AttachmentId, (f32, f32)>,
 }
 
 struct Sent {
-    /// The rows that draw it (two windows may show the same message).
     holds: Vec<WeakEntity<Hold>>,
     state: State,
 }
 
 enum State {
-    /// To be asked for.
     Wanted,
     Asked,
     /// Its base64, until its turn to be made comes.
@@ -43,7 +38,6 @@ enum State {
     Broken,
 }
 
-/// Kept by a row while it draws the picture; notified when that is made, which draws the row again.
 struct Hold;
 
 impl Hold {
@@ -59,14 +53,13 @@ impl Hold {
     }
 }
 
-/// A row now shows a picture that is not here: the workbench asks for it (`sync_pictures`). An
-/// event, because rows are made during a draw, and gpui tells no observer of a notify made then.
+/// An event, because rows are made during a draw, and a notify made then reaches no observer (gpui
+/// `invalidate_view`).
 pub(crate) struct Wanted;
 
 impl EventEmitter<Wanted> for SentPictures {}
 
 impl SentPictures {
-    /// The picture, once made, and its size, once known.
     fn get(&self, id: AttachmentId) -> (Option<Arc<RenderImage>>, Option<(f32, f32)>) {
         let made = match self.list.get(&id).map(|s| &s.state) {
             Some(State::Made(p)) => Some(p.clone()),
@@ -95,13 +88,12 @@ impl SentPictures {
             return;
         }
         if let Some(State::Made(p)) = self.list.remove(&id).map(|s| s.state) {
-            // Later: gpui only reaches a window's textures while nothing is updating it.
+            // `App::drop_image` misses a window that is being updated.
             cx.defer(move |cx| cx.drop_image(p, None));
         }
         self.make_next(cx);
     }
 
-    /// The pictures to ask the daemon for: each is given out once.
     fn take_wanted(&mut self) -> Vec<AttachmentId> {
         (self.list.iter_mut())
             .filter(|(_, s)| matches!(s.state, State::Wanted))
@@ -112,7 +104,6 @@ impl SentPictures {
             .collect()
     }
 
-    /// What came of asking for `id`. Nobody may show it any more: then it is dropped.
     fn answered(&mut self, id: AttachmentId, got: Fetched, cx: &mut Context<Self>) {
         if let Some(sent) = self.list.get_mut(&id)
             && matches!(sent.state, State::Asked)
@@ -177,7 +168,6 @@ fn make(id: AttachmentId, data: String, cx: &mut Context<SentPictures>) -> Task<
 }
 
 impl Workbench {
-    /// Hand the pictures the daemon's answers, and ask it for those that messages now show.
     pub(crate) fn sync_pictures(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -196,7 +186,6 @@ impl Workbench {
         }
     }
 
-    /// `--fixture sent-files`: the bytes of its messages' pictures, as if the daemon had sent them.
     pub fn show_sent_files(&mut self, cx: &mut Context<Self>) {
         let pictures = crate::fixtures::sent_pictures();
         self.pictures.update(cx, |p, cx| {
@@ -209,8 +198,8 @@ impl Workbench {
     }
 }
 
-/// The files of a sent message, over its text. `pictures`: `None` in a window that shows none (a
-/// miniature without a workbench, a test). `drawn`: the row is on screen, not only measured.
+/// `pictures`: `None` in a window that shows none (a miniature without a workbench, a test).
+/// `drawn`: the row is on screen, not only measured.
 pub(super) fn sent_files(
     files: &[AttachmentRef],
     pictures: Option<&Entity<SentPictures>>,
@@ -232,7 +221,6 @@ pub(super) fn sent_files(
     }))
 }
 
-/// One picture of a sent message: its name in a chip until the picture (or its size) is there.
 #[derive(IntoElement)]
 struct SentPicture {
     id: AttachmentId,
@@ -259,12 +247,10 @@ impl RenderOnce for SentPicture {
 
 #[cfg(test)]
 impl SentPictures {
-    /// The picture of `id` as it is drawn now.
     pub(crate) fn shown(&self, id: AttachmentId) -> Option<Arc<RenderImage>> {
         self.get(id).0
     }
 
-    /// How many are kept, made or on their way.
     pub(crate) fn kept(&self) -> usize {
         self.list.len()
     }

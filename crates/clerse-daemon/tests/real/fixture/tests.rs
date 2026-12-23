@@ -25,8 +25,6 @@ fn sanitized(v: Value, project: Option<&str>) -> Value {
     serde_json::from_str(out.trim_end()).unwrap()
 }
 
-// ---------- built-in lists ----------
-
 #[test]
 fn the_builtin_lists_hold_plain_names() {
     let lists = builtin_lists();
@@ -46,8 +44,6 @@ fn a_version_without_a_list_is_judged_by_the_newest() {
     assert_eq!(builtin_list(Some("0.0.1")).version, newest);
     assert_eq!(builtin_list(None).version, newest);
 }
-
-// ---------- sanitize ----------
 
 #[test]
 fn paths_point_at_the_placeholders() {
@@ -132,7 +128,6 @@ fn commands_changed_keeps_builtin_entries_the_list_names() {
 
 #[test]
 fn config_rules_touch_only_system_and_control_response_lines() {
-    // The model's own words may hold a `skills` or `agents` list.
     let v = json!({"type": "assistant", "skills": ["my-skill"], "agents": ["x"]});
     assert_eq!(sanitized(v.clone(), None), v);
     let v = json!({"type": "tool_use", "input": {"commands": ["ls", "pwd"]}});
@@ -141,7 +136,6 @@ fn config_rules_touch_only_system_and_control_response_lines() {
 
 #[test]
 fn the_context_answer_keeps_only_the_clis_and_the_projects_entries() {
-    // The shape of the CLI's `get_context_usage` answer (context_usage.json).
     let v = json!({"type": "control_response", "response": {"response": {
         "mcpTools": [{"name": "mcp__x__y", "serverName": "x", "tokens": 5}],
         "mcpInstructions": [{"serverName": "x"}],
@@ -325,7 +319,6 @@ fn parse_exact_reads_what_serde_json_reads() {
 
 #[test]
 fn unchanged_lines_are_kept_byte_for_byte_and_sanitize_is_idempotent() {
-    // Spacing and key order a re-serialization would change.
     let raw = "{\"type\": \"x\", \"b\": 1, \"a\": 2}\nnot json\n\n{\"p\":\"/home/alice\"}";
     let once = sanitize(raw, &me(), None);
     assert_eq!(
@@ -344,8 +337,6 @@ fn a_rewritten_line_has_sorted_keys() {
     );
 }
 
-// ---------- findings ----------
-
 fn found(v: Value) -> Vec<String> {
     findings(&line(v), &me())
 }
@@ -363,7 +354,6 @@ fn a_clean_line_has_no_findings() {
 
 #[test]
 fn home_user_host_and_other_homes_are_found() {
-    // $HOME, a /home/<name>, and the user and host names as words.
     assert_eq!(found(json!({"p": "/home/alice/x"})).len(), 3);
     assert_eq!(found(json!({"p": "/home/bob/x"})).len(), 1);
     assert_eq!(found(json!({"git": "Alice Example"})).len(), 1);
@@ -470,7 +460,7 @@ fn token_looking_strings_are_found() {
     }
     for s in [
         "a-perfectly-ordinary-long-file-name-with-many-words.txt",
-        "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbC", // 39: under the run length
+        "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbC",
         "the 9632e90c-70c8-4f8d-83b6-65f8311bfddc uuid",
     ] {
         assert_eq!(found(json!({ "t": s })), Vec::<String>::new(), "{s}");
@@ -489,7 +479,6 @@ fn blobs_are_not_scanned_for_tokens_or_names() {
     ] {
         assert_eq!(found(v.clone()), Vec::<String>::new(), "{v}");
     }
-    // The same key elsewhere is ordinary text.
     assert_eq!(found(json!({"type": "text", "signature": blob})).len(), 2);
 }
 

@@ -1,9 +1,5 @@
-//! The text of a [`NoteEditor`] as drawn: shaped lines, the caret and the selection.
-
 use super::*;
 
-/// Shapes the text for the width it is given, paints selection, text and caret, and registers
-/// the input handler for the frame.
 pub(super) struct NoteText(pub(super) Entity<NoteEditor>);
 
 impl IntoElement for NoteText {
@@ -13,7 +9,6 @@ impl IntoElement for NoteText {
     }
 }
 
-/// What `NoteText` carries from request_layout to paint.
 pub(super) struct Shaping {
     font: gpui::Font,
     font_size: Pixels,
@@ -65,7 +60,6 @@ impl Element for NoteText {
             font_size: style.font_size.to_pixels(window.rem_size()),
             line_height: window.line_height(),
         };
-        // The height depends on how the text wraps at the width the layout gives it.
         let (text, _) = shown(self.0.read(cx));
         let measure = Shaping {
             font: sh.font.clone(),
@@ -218,8 +212,6 @@ impl Element for NoteText {
         let view = window.current_view();
         self.0.update(cx, |e, _| {
             e.view = Some(view);
-            // A field that scrolls itself is only where its box shows (a press below the box, on
-            // its bar, is not in the field). A page is all of what it scrolls in.
             e.bounds = match (&e.scroll, e.field.map(|f| f.max_h)) {
                 (Some(s), None) if s.bounds().size.height > px(0.) => s.bounds(),
                 (Some(s), Some(Some(_))) if s.bounds().size.height > px(0.) => {
@@ -231,16 +223,16 @@ impl Element for NoteText {
             e.layout = Some(drawn);
         });
         if moved_scroll {
-            // The scroll container read its offset before this paint: the new one shows on the
-            // next frame. Asking for one mid-paint is ignored, so ask once this one is done.
+            // The scroll container read its offset before this paint. A notify inside a draw
+            // reaches no observer (gpui `invalidate_view`), so ask for the next frame once this one
+            // is done.
             let editor = self.0.clone();
             window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
         }
     }
 }
 
-/// Number of visual rows spanned from `a.y` to `b.y` inclusive, rounded to an integer so
-/// repeated `f32` additions (`22.4` px) never drift past or skip the last row.
+/// Rounded: added-up line heights drift past or skip the last row.
 pub(super) fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> usize {
     if f32::from(lh) <= 0. {
         return 0;
@@ -248,7 +240,6 @@ pub(super) fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> 
     ((f32::from(b.y - a.y) / f32::from(lh)).round().max(0.) as usize) + 1
 }
 
-/// The text to draw (the hint while empty) and whether it is the hint.
 fn shown(e: &NoteEditor) -> (SharedString, bool) {
     if e.buf.text().is_empty() {
         (e.placeholder.clone(), true)

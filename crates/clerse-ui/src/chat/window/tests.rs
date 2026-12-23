@@ -3,20 +3,16 @@ use crate::chat::pane::WindowKind;
 
 #[test]
 fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() {
-    // UX page `.cwin:not(.empty) .cwin-msgs`: padding max(30px, (100% - 680px) / 2).
     let c = reading_column(1000., false);
     assert_eq!((c.left, c.column, c.right), (160., 680., 160.), "centred");
-    // Narrow: 30 px on the left; the right margin keeps room for the margin icons.
     let n = reading_column(480., false);
     assert_eq!((n.left, n.right), (30., ICON_LANE));
     assert_eq!(n.column, 480. - 30. - ICON_LANE);
-    // Full screen (`.cwin.maxed`): 80% of the body at any width, and the composer's text with it.
     for w in [1000., 2000., 4000.] {
         let e = reading_column(w, true);
         assert_eq!((e.left, e.column, e.right), (w * 0.1, w * 0.8, w * 0.1));
         assert_eq!(full_composer_width(w), w * 0.8 + 32.);
     }
-    // Zoomed far in the composer still keeps 16 px sides.
     assert_eq!(full_composer_width(300.), 268.);
 }
 
@@ -34,8 +30,6 @@ fn a_chat_follows_only_within_forty_px_of_the_end() {
     );
 }
 
-/// One tool row in a column of the given width (520 px: room for a short target beside the
-/// long note).
 struct Row(&'static str, f32);
 
 impl gpui::Render for Row {
@@ -54,9 +48,6 @@ impl gpui::Render for Row {
     }
 }
 
-/// Verify B v1: a long path is cut at its start, so its file name shows (which letters:
-/// `path_text`'s test); a short one sits left as before. It is not drawn past its room, where
-/// the first letter was cut in two.
 #[gpui::test]
 fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     let bounds = |target: &'static str, cx: &mut gpui::TestAppContext| {
@@ -67,7 +58,6 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
             cx.debug_bounds("tool-target-box").unwrap(),
         )
     };
-    // Longer than the row even after the note gave way (it shrinks first).
     let (text, clip) = bounds(
         "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt",
         cx,
@@ -86,7 +76,6 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// How wide the path of [`a_long_tool_target_keeps_its_end`] is.
 fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
     let path = "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt";
     let (_, cx) = cx.add_window_view(|_, _| Row(path, 1200.));
@@ -94,8 +83,6 @@ fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
     cx.debug_bounds("tool-target").unwrap().size.width
 }
 
-/// What is no path is cut at its end, whatever tool it is of, and the note after a long path
-/// keeps some words, with an ellipsis.
 #[gpui::test]
 fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
     let mut row = |lead: &'static str, target: &'static str, note: &'static str| {
@@ -116,8 +103,6 @@ fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
     assert!(note.size.width >= px(16. * 12. * 0.6 - 1.), "{note:?}");
 }
 
-/// UX page `.ta`: a command that does not fit is cut at its end (with an ellipsis), so it still
-/// says what it runs.
 #[gpui::test]
 fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     let mut bounds = |target: &'static str| {
@@ -130,7 +115,6 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     };
     let long = "cd crates/clerse-ui && cargo nextest run -p clerse-ui --no-fail-fast composer";
     let (text, room) = bounds(long);
-    // Its box is what the ellipsis is measured against: no wider than the room.
     assert_eq!(text.origin.x, room.origin.x, "{text:?} {room:?}");
     assert!(text.right() <= room.right(), "{text:?} {room:?}");
     let (short, room) = bounds("ls");
@@ -138,7 +122,6 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     assert!(short.size.width < px(30.), "{short:?}");
 }
 
-/// A line `.1` px wide with these four texts and, on it, an "also edited" of 150 px.
 struct Line([&'static str; 4], f32);
 
 impl gpui::Render for Line {
@@ -159,7 +142,6 @@ impl gpui::Render for Line {
     }
 }
 
-/// UX page `.tsum`: "Edited 2 files +24 \u{2212}8", and the time at the end of the line.
 #[gpui::test]
 fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
     let texts = ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"];
@@ -171,14 +153,12 @@ fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
     assert!(time.left() > px(400.), "at the end: {time:?}");
 }
 
-/// UX page `.trow .tm`: a narrow line cuts the path, never the counts at its end.
 #[gpui::test]
 fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
     let path = "/tmp/some/deeper/folder/probe.txt";
     let command = "cargo test -p clerse-daemon permissions";
     for (lead, target, note, narrow) in [
         ("Write", path, "+12 \u{2212}3", 300.),
-        // The line has 150 px of "also edited" as well.
         ("$", command, "2 failed, 10 passed \u{b7}  12.3s", 460.),
     ] {
         let mut width = |w: f32| {
@@ -192,8 +172,6 @@ fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// W verify4 12: in a narrow window the long status text gives way first; the path keeps its
-/// room ("Write proj/note.txt", not "Write txt").
 #[gpui::test]
 fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| Row("proj/note.txt", 360.));
@@ -225,8 +203,6 @@ fn sending_a_message_refollows() {
     assert!(!sent(&new, &old));
 }
 
-/// The first message brings the composer down from the middle; each one after it is answered by
-/// the small push, also in a chat that began empty.
 #[test]
 fn each_send_after_the_first_pushes_the_composer() {
     let thread = |items: Vec<Item>| Body::Thread {
@@ -296,7 +272,6 @@ fn a_new_permission_card_refollows() {
     t.follow_tail = false;
     apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
     assert!(!t.follow_tail, "no new card");
-    // The next one to answer comes in the place of the last.
     let Item::Permission(mut next) = card else {
         unreachable!()
     };
@@ -310,8 +285,6 @@ fn a_new_permission_card_refollows() {
     assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
-/// A reply that runs a tool between two pieces of text is one turn streaming
-/// throughout; the text after the tool does not re-follow a user who scrolled up.
 #[test]
 fn text_after_a_tool_does_not_refollow() {
     let thread = |items: Vec<Item>| Body::Thread {
@@ -344,7 +317,6 @@ fn text_after_a_tool_does_not_refollow() {
     apply(&mut t, vec![you.clone(), said()]);
     assert!(t.follow_tail, "the turn started");
     t.follow_tail = false;
-    // A tool runs after the first words, then more words come.
     apply(&mut t, vec![you.clone(), said(), Item::ToolsFolded(vec![])]);
     apply(&mut t, vec![you, said(), Item::ToolsFolded(vec![]), said()]);
     assert!(!t.follow_tail, "the user scrolled up mid-turn: stay there");
@@ -360,27 +332,21 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
         "the pointer on message 3 shows its buttons"
     );
     let t = h.leave(m3, Message).unwrap();
-    // Back on the message (or onto its buttons) before the timer: the old timer does nothing.
     assert!(!h.enter(m3, Message));
     assert!(!h.expire(t));
     assert_eq!(h.shown(), Some(m3));
-    // Left for good: the timer hides them.
     let t = h.leave(m3, Message).unwrap();
     assert!(h.expire(t));
     assert_eq!(h.shown(), None);
-    // They fade out for a moment first; coming back cuts the fade short.
     assert_eq!(h.leaving(), Some(m3));
     assert!(h.end_leave(m3) && h.leaving().is_none());
     assert!(!h.end_leave(m3));
-    // Another message takes over at once; clearing (an edit opened) hides at once.
     h.enter(m3, Message);
     assert!(h.enter(m5, Message));
     assert_eq!(h.shown(), Some(m5));
     let t = h.leave(m5, Message).unwrap();
     h.clear();
     assert!(!h.expire(t) && h.shown().is_none());
-    // One motion from the message onto its buttons, or onto another message, told in the order
-    // "entered, left": the pointer is still on something, so nothing hides.
     h.enter(m3, Message);
     assert!(!h.enter(m3, Buttons));
     assert_eq!(h.leave(m3, Message), None);
@@ -389,7 +355,6 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     assert_eq!(h.shown(), Some(m5));
     let t = h.leave(m5, Message).unwrap();
     assert!(h.expire(t), "off everything: the timer hides them");
-    // The message leaves the thread under the pointer (a retry): nothing tells that it was left.
     h.enter(m3, Buttons);
     h.retain(&[m3, m5]);
     assert_eq!(h.shown(), Some(m3));
@@ -409,8 +374,6 @@ fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     assert_eq!(t.rest_opacity(), 1., "the focused window");
 }
 
-/// UX page: a started chat's composer is 16 px in from each side and at most 712 px; a new
-/// chat's card at most 540 px, 28 px in from each side.
 #[test]
 fn the_composer_is_712_wide_at_most_and_a_new_chats_card_540() {
     assert_eq!(composer_width(777.), 712.);
@@ -419,9 +382,6 @@ fn the_composer_is_712_wide_at_most_and_a_new_chats_card_540() {
     assert_eq!(empty_composer_width(400.), 344.);
 }
 
-/// `/clear` fades the messages out before the empty chat shows (page `clearSoft`): the window
-/// keeps drawing them while that plays and then takes the newest thread it was handed. With
-/// motion off it shows the empty chat at once.
 #[test]
 fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     let thread = |items: Vec<Item>| Body::Thread {
@@ -454,7 +414,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         };
         t.apply(v, false, None)
     };
-    // It opened empty, so both messages arrived while it was open.
     t.refresh_rows();
     assert!(!t.rows.ids().is_empty());
     t.settled = Some(Default::default());
@@ -475,7 +434,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     };
     assert_eq!(arrived(&t), 0, "no message plays its arrival again");
     assert!(t.cleared.is_none(), "the composer waits for them");
-    // A newer thread arriving meanwhile is what shows after.
     apply(&mut t, vec![Item::user(vec![])]);
     assert_eq!(shown(&t), 2);
     t.end_hold();
@@ -487,7 +445,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
 /// the hold ends on its timer from the state change alone, without any draw.
 #[gpui::test]
 fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppContext) {
-    clerse_theme::motion::force_on(); // without motion nothing is held
+    clerse_theme::motion::force_on();
     let thread = |items: Vec<Item>| Body::Thread {
         items: items.into(),
         composer: Composer::Compact {
@@ -502,7 +460,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     let got: Rc<RefCell<Vec<WinEvent>>> = Default::default();
     let log = got.clone();
     let first = win(vec![Item::user(vec![]), Item::user(vec![])]);
-    // An empty window only lends a `Window` to the click handler; the chat is never drawn.
     let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
     let t = cx.new(|_| {
         ThreadWindow::new(
@@ -533,7 +490,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     click(cx, copy.clone());
     click(cx, WinEvent::Select(id));
     assert_eq!(*got.borrow(), vec![copy, WinEvent::Select(id)]);
-    // The hold's timer was started by the state change: no draw is needed to end it.
     cx.executor()
         .advance_clock(hold::length(hold::Change::Clear, 2) + std::time::Duration::from_millis(50));
     cx.run_until_parked();
@@ -546,7 +502,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
 }
 
-/// What a window told the workbench, and the window drawn alone in a 900 x 900 app window.
 type Told = Rc<RefCell<Vec<WinEvent>>>;
 
 fn draw_alone(
@@ -567,12 +522,10 @@ fn draw_alone(
     (told, t, cx)
 }
 
-/// A drawn element by a selector made at run time.
 fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(sel.into_boxed_str()))
 }
 
-/// A thread of one message of yours and its reply, as window 1.
 fn one_turn(kind: WindowKind) -> Win {
     let mut windows = crate::fixtures::load("canvas-1")
         .unwrap()
@@ -591,8 +544,6 @@ fn one_turn(kind: WindowKind) -> Win {
     w
 }
 
-/// The kinds differ in these and nothing else that a click can reach: the buttons under a message
-/// of yours, the mark of a picked message, what the arrows do.
 #[gpui::test]
 fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components::MessageMark::{Bar, Outline};
@@ -641,7 +592,6 @@ fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// An agent's text box is there but takes no click; a chat's does.
 #[gpui::test]
 fn only_a_window_you_type_in_has_live_composer_controls(cx: &mut gpui::TestAppContext) {
     for (kind, live) in [(WindowKind::Chat, true), (WindowKind::Agent, false)] {
@@ -654,7 +604,6 @@ fn only_a_window_you_type_in_has_live_composer_controls(cx: &mut gpui::TestAppCo
     }
 }
 
-/// A shell is lines of output from edge to edge: no text box, no mark after them.
 #[gpui::test]
 fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
     let mut shell = (crate::fixtures::load("canvas-panes")
@@ -663,7 +612,6 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
         .into_iter())
     .find(|w| w.pane == Some(WindowKind::Shell))
     .unwrap();
-    // More than the window shows, so the scroll range tells their height.
     let lines = 60;
     shell.body = Body::Thread {
         items: (0..lines)
@@ -679,7 +627,6 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
     t.update(cx, |t, _| {
         assert_eq!(t.rows.ids().len() as u64, lines);
         assert!(matches!(t.work, crate::chat::work::Work::Still));
-        // One plain line each, and the padding: nothing between or after them.
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
         let want = 2. * SHELL_PAD_Y + lines as f32 * line;
         let drawn =
@@ -688,7 +635,6 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A request card alone, `1` wide.
 struct Ask(crate::canvas::scene::PermissionCard, f32, Rc<Cell<bool>>);
 
 impl gpui::Render for Ask {
@@ -765,7 +711,6 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
     assert!(narrow < wide, "{narrow} {wide}");
 }
 
-/// However long a command is, and without a place to break it, all of it is in the card.
 #[gpui::test]
 fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
     let height = |cx: &mut gpui::TestAppContext, command: String| {
@@ -791,12 +736,10 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
         whole.size.height
     };
     let row = height(cx, "ls".into());
-    // 420 px hold no more than 60 characters of 12.5 px, whose advance is 0.6 em.
     assert!(height(cx, "x".repeat(600)) > row * 5.);
     assert!(height(cx, "a\nb\nc\nd\ne\nf\ng\nh".into()) > row * 4.);
 }
 
-/// Every line of what an allow covers is drawn, the long ones on as many rows as they need.
 #[gpui::test]
 fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     let file = |path: &str| crate::canvas::scene::AskFile {
@@ -835,7 +778,6 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     assert!(b.size.height > a.size.height * 2., "its whole path: {b:?}");
 }
 
-/// A line of a change is never cut off at the card's edge, and a click opens the rows left out.
 #[gpui::test]
 fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{AskFile, DiffKind, DiffLine, PermissionCard};
@@ -882,7 +824,6 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     };
     let one = draw(cx, vec!["a".into()], false);
     assert!(!one.1, "nothing is left out");
-    // Behind 300 spaces, and in one word without a place to break it.
     let far = draw(cx, vec![format!("a{}b();", " ".repeat(300))], false);
     let word = draw(cx, vec!["x".repeat(300)], false);
     assert!(
@@ -897,7 +838,6 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     assert!(!open.1 && open.0 > nine.0 * 3., "{open:?} after {nine:?}");
 }
 
-/// Rows of every kind: short, wrapped, with tabs, with letters of other fonts, empty, a gap.
 fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     use clerse_theme::components::{CodeRun, DiffKind as K, diff_line};
     let texts = [
@@ -926,10 +866,8 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     (0..80).map(row).collect()
 }
 
-/// Makes a column's rows: all of them (`true`), or an element that builds those that show.
 type Rows = Box<dyn Fn(bool) -> Vec<gpui::AnyElement>>;
 
-/// A column that is scrolled, begun between two pixels and with a banner of odd height.
 struct Column {
     rows: Rows,
     all: bool,
@@ -958,7 +896,6 @@ impl gpui::Render for Column {
     }
 }
 
-/// Where the tinted rows of `scene` start and end, from above.
 fn row_ends(scene: &[String]) -> Vec<(f32, f32)> {
     let ends = |line: &String| {
         let (place, look) = line.split_once(" seen ")?;
@@ -972,9 +909,6 @@ fn row_ends(scene: &[String]) -> Vec<(f32, f32)> {
     rows
 }
 
-/// Rows that are not built take exactly the room they have when they are, and those that show are
-/// painted on the same pixels: in every kind of column, at widths that wrap them in different
-/// places, wherever it is scrolled.
 #[gpui::test]
 fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components as ui;
@@ -994,7 +928,6 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
     let mut touching = 0;
     for (kind, make) in kinds.iter().enumerate() {
         for (width, rem) in [(233., 16.), (420., 11.52), (777.7, 17.3)] {
-            // The scroll range, and what is painted that far down.
             let mut draw = |all: bool, down: &[f32]| {
                 let scroll = gpui::ScrollHandle::new();
                 let column = Column {
@@ -1022,7 +955,6 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
             let of = format!("kind {kind}, {width} px, rem {rem}");
             assert!((all - shown).abs() <= 1., "{of}: {all} {shown}");
             assert_eq!(whole, part, "{of}");
-            // The preview's rows touch: no tint lies on the next, no card shows between two.
             if kind == 2 {
                 for scene in &part {
                     let ends = row_ends(scene);
@@ -1033,14 +965,12 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
                     }
                 }
             }
-            // The diffs tint rows and gaps, so there is something to compare.
             assert!(kind > 2 || whole.iter().any(|s| !s.is_empty()), "{of}");
         }
     }
     assert!(touching > 20, "{touching} rows that touch");
 }
 
-/// The quiet lines in the narrowest chat window: what does not fit goes on below, inside its row.
 #[gpui::test]
 fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components as ui;
@@ -1076,7 +1006,6 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Drawn at `w` px: `el`, and where the parts `names` came to stand.
 fn drawn_at<const N: usize>(
     cx: &mut gpui::VisualTestContext,
     w: f32,
@@ -1090,8 +1019,6 @@ fn drawn_at<const N: usize>(
     names.map(|s| cx.debug_bounds(s).expect(s))
 }
 
-/// Each line you wrote is a line of the bubble, which is as wide as the longest; the guess of its
-/// height before it is laid out counts them too.
 #[gpui::test]
 fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components as ui;
@@ -1117,7 +1044,6 @@ fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
     assert_eq!((guess_one, guess_four), (1, 4));
 }
 
-/// What a saved edit does is said inside the form, however narrow the window is.
 #[gpui::test]
 fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components as ui;

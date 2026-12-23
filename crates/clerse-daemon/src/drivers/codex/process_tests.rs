@@ -1,7 +1,3 @@
-//! The connection, a chat's `Session` on it, and the shared processes, against a real process:
-//! `clerse-fake-codex` replaying recordings. What needs no process is tested in `connection.rs`;
-//! chats over the daemon's socket in `tests/daemon/codex_chats.rs`.
-
 use super::command::{Launch, Tested};
 use super::connection::{Connection, Error, Limits, Message, ThreadEnd};
 use super::session::Session;
@@ -19,8 +15,7 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(20);
 const NEW: Open = Open::New { ephemeral: false };
 
-/// Cargo builds it with the integration tests of this package, and names it only to them. It is in
-/// `target/<profile>`; how deep below that a test lies depends on the cargo.
+/// Cargo names it only to the integration tests of this package.
 fn fake_codex() -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let mut places = test.ancestors().map(|d| d.join("clerse-fake-codex"));
@@ -48,7 +43,6 @@ impl Fake {
         Self { dir, launch }
     }
 
-    /// Plays a script made in the test, for what no recording has.
     fn script(entries: &[Value]) -> Self {
         let mut fake = Self::new("approvals-edit", &[]);
         let path = fake.dir.path().join("script.jsonl");
@@ -66,7 +60,6 @@ impl Fake {
         std::fs::read_to_string(self.dir.path().join("log")).unwrap_or_default()
     }
 
-    /// Waits until the log has `text`.
     async fn logged(&self, text: &str) {
         let until = Instant::now() + LIMIT;
         while !self.log().contains(text) {
@@ -103,7 +96,6 @@ async fn next(session: &mut Session) -> Event {
         .unwrap()
 }
 
-/// Reads to the end of the turn; answers every ask with `answers`, in order.
 async fn turn(
     connection: &Arc<Connection>,
     session: &mut Session,
@@ -222,12 +214,10 @@ async fn an_ask_waits_for_the_user_however_long() {
     let quiet = timeout(Duration::from_millis(700), session.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert!(!fake.log().contains("\"decision\""));
-    // Closing the chat refuses it, with an error and not with a decision.
     drop(session);
     fake.logged("no chat has this thread open").await;
 }
 
-/// `thread/start` with a writable sandbox marks the folder as trusted in the user's Codex config.
 #[tokio::test]
 async fn a_new_chat_never_starts_with_a_writable_sandbox() {
     for access in [Access::Auto, Access::Bypass, Access::Aside] {
@@ -256,7 +246,6 @@ async fn a_new_chat_never_starts_with_a_writable_sandbox() {
     }
 }
 
-/// The user's config opens the network although we asked for it to be closed.
 #[tokio::test]
 async fn other_rights_than_asked_for_open_no_chat() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -300,8 +289,6 @@ async fn other_rights_than_asked_for_open_no_chat() {
     assert!(!fake.log().contains("turn/start"));
 }
 
-/// `thread/start` must not make the folder a trusted one in the user's Codex config. One that they
-/// trust already is their choice.
 #[tokio::test]
 async fn a_chat_that_marks_its_folder_as_trusted_is_given_up() {
     let trust = |folders: &[&str]| {
@@ -347,7 +334,6 @@ async fn two_threads_share_a_process_and_a_child_goes_to_its_parent() {
     let (first, mut parent) = open().await.unwrap();
     let (second, mut asker) = open().await.unwrap();
     assert_ne!(first.thread_id, second.thread_id);
-    // The later thread's turn first.
     connection
         .start_turn(&say(&second.thread_id))
         .await
@@ -382,7 +368,6 @@ async fn an_interrupt_ends_the_turn_and_stops_its_command() {
     ));
     fake.logged("backgroundTerminals/terminate").await;
     assert!(fake.log().contains("\"processId\":\"29024\""));
-    // The thread goes on, and takes a message in the middle of a turn.
     let id = connection.start_turn(&say(thread)).await.unwrap();
     while !matches!(next(&mut session).await, Event::ToolStart(_)) {}
     let more = [Input::Text { text: "TWO".into() }];
@@ -390,7 +375,6 @@ async fn an_interrupt_ends_the_turn_and_stops_its_command() {
     assert_eq!(text(&turn(&connection, &mut session, &[]).await), "ONE TWO");
 }
 
-/// The recorded ask, allowed; then a Stop and a closed chat while the command runs.
 #[tokio::test]
 async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -520,7 +504,6 @@ async fn a_silent_process_times_out_and_can_be_killed() {
     assert!(exit.asked && exit.status.contains("signal: 9"), "{exit:?}");
 }
 
-/// The process dies by itself in the middle of a command.
 #[tokio::test]
 async fn a_crash_ends_the_command_that_ran() {
     let mut fake = Fake::new("interrupt-steer", &[]);
@@ -551,7 +534,6 @@ async fn a_crash_ends_the_command_that_ran() {
     gone(pid.trim().parse().unwrap()).await;
 }
 
-/// A command in a session of its own ends with the process, asked to end or killed.
 #[tokio::test]
 async fn what_the_process_started_ends_with_it() {
     for kill in [false, true] {
@@ -609,7 +591,6 @@ async fn a_chat_that_stops_reading_does_not_block_the_others() {
         seen += usize::from(matches!(routed.message, Message::Event(_)));
     }
     assert!(seen > 5, "only {seen}");
-    // It gets what was waiting, then why there is no more.
     let mut kept = 0;
     let end = loop {
         match timeout(LIMIT, stuck.next()).await.unwrap() {
@@ -690,7 +671,6 @@ async fn one_process_for_two_chats_of_an_account() {
     assert!(Arc::ptr_eq(&one.unwrap(), &two.unwrap()));
     assert_eq!(starts(&fake), 1);
 
-    // Another login is another process.
     let mut other = fake.launch.clone();
     other.home = Some(fake.dir.path().join("home"));
     let first = get().await.unwrap();
@@ -709,7 +689,6 @@ async fn a_dead_process_is_replaced() {
         assert!(Instant::now() < until, "it still runs");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // Its chats still hold it.
     let new = shared.get(&fake.launch, Limits::default()).await.unwrap();
     assert!(!Arc::ptr_eq(&dead, &new));
     assert_eq!((new.ended(), starts(&fake)), (None, 2));

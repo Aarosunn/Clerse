@@ -1,10 +1,8 @@
-//! A chat folded in place to its head and a strip (UX page `.cwin.min`, `bMin`).
 use super::requests::set_guard_clock;
 use super::views_windows::open_with_branch_card;
 use super::*;
 use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
 
-/// Every window's place, and whether it is folded.
 fn places(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, Rect, bool)> {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -17,7 +15,6 @@ fn folded(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     places(wb, cx).iter().any(|w| w.0 == 1 && w.2)
 }
 
-/// `open` with chat 1 folded in place.
 fn fold(open: &[(WinId, Rect, bool)]) -> Vec<(WinId, Rect, bool)> {
     let mut want = open.to_vec();
     let chat = want.iter_mut().find(|w| w.0 == 1).unwrap();
@@ -40,8 +37,6 @@ fn the_dash_folds_a_chat_in_place_and_the_square_opens_it(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
 }
 
-/// Alone in its section its head is the high tab, and the section closes round what is left (UX page
-/// `fitSection`, every frame).
 #[gpui::test]
 fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -59,7 +54,6 @@ fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
     assert_eq!(section(cx), want);
 }
 
-/// As on the page: the fold is no step of its own, and a restart finds the chat open where it was.
 #[gpui::test]
 fn undo_leaves_a_fold_and_a_restart_opens_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_branch_card(cx);
@@ -68,7 +62,6 @@ fn undo_leaves_a_fold_and_a_restart_opens_it(cx: &mut TestAppContext) {
     assert_eq!(places(&wb, cx), fold(&open));
     cx.simulate_keystrokes("u");
     assert!(folded(&wb, cx), "u took back something else, or nothing");
-    // What the daemon has of it.
     let mut m = live_model();
     wb.read_with(cx, |t, _| {
         let was = &t.live_ref().unwrap().model;
@@ -77,7 +70,6 @@ fn undo_leaves_a_fold_and_a_restart_opens_it(cx: &mut TestAppContext) {
     });
     let (again, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
-    // (Its width is the new app window's: this section was never arranged.)
     let chat = |w: &[(WinId, Rect, bool)]| {
         let (_, r, folded) = *w.iter().find(|w| w.0 == 1).unwrap();
         (r.x, r.y, r.h, folded)
@@ -111,7 +103,6 @@ fn what_needs_the_inside_of_a_folded_chat_opens_it(cx: &mut TestAppContext) {
     assert!(!folded(&wb, cx), "full screen");
 }
 
-/// A request is answered only once it is seen.
 #[gpui::test]
 fn a_key_does_not_answer_a_request_that_a_fold_hides(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

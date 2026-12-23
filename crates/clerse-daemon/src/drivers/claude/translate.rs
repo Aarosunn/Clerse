@@ -1,26 +1,11 @@
-//! What `claude` prints, as [`DriverEvent`]s. Pure: no clock, no I/O; the same lines always give the
-//! same events (but for the numbers of asks).
-//!
-//! The CLI says most things twice (as deltas, then whole), names a model in up to four places, and
-//! can start a turn of its own; all of that is settled here, so that nothing after it has to know.
-//!
-//! # Turns the CLI starts by itself
-//!
-//! When something in the background ends, the CLI starts a turn to tell the model, unasked. Recorded
-//! 2026-12-22 (CLI 2.1.355): its `init` comes within 0.1 s of the end, or of our turn's `result`; its
-//! own `result` has an `origin`; each ended task has such a turn. Until it came, the task is `owed`.
-//!
-//! For a shell it is interrupted as it begins ([`Out::interrupt`]) and nothing of it is told but its
-//! cost. Its `init` looks like any other: when a message of ours crossed with it, what comes is kept
-//! back until its `result` says whose it was.
-//!
-//! It is told instead, from [`DriverEvent::Woken`] on, and nothing is kept back ([`Translator::tells`]):
-//! - when an agent's report is due: the reply that started it promised the answer;
-//! - while an agent works in the background: an interrupt of any turn ends every one of them
-//!   (`interrupt_agents.ndjson`).
-//!
-//! An agent that hands its report over (CLI 2.1.356) has two turns, and the second is empty: an `init`
-//! and a `result`. So such a turn is told only once anything else of it comes.
+//! What `claude` prints, as [`DriverEvent`]s. Pure: the same lines always give the same events, but
+//! for the numbers of asks. When something in the background ends, the CLI starts a turn to tell
+//! the model, unasked: its `init` comes within 0.1 s, its own `result` has an `origin` (recorded:
+//! `own_turn_first`, `own_turn_interrupted`). Until it came, the task is `owed`. For a shell it is
+//! interrupted and only its cost is told; one that crossed with a message of ours is kept back
+//! until its `result` says whose it was. It is told when an agent's report is due or an agent works
+//! in the background, for an interrupt ends all agents (`interrupt_agents.ndjson`). After a report
+//! a second turn can come, an `init` and a `result` with nothing between.
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
@@ -36,14 +21,12 @@ use clerse_protocol::{Allow, ShellStatus, ToolKind};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Why a yes was not said.
 pub(super) const NO_LONGER_ASKED: &str = "Claude no longer asked this";
 
-/// What one line leads to.
 #[derive(Default)]
 pub(crate) struct Out {
     pub events: VecDeque<DriverEvent>,
-    /// To write to the CLI: answers it waits for, and questions of ours.
+    /// Answers the CLI waits for, and questions of ours.
     pub lines: Vec<Line>,
     /// The CLI has started a turn by itself: interrupt it.
     pub interrupt: bool,
@@ -87,41 +70,38 @@ pub(crate) struct Translator {
     spoke: bool,
     /// Text received as deltas and not yet matched by a full `assistant` text block.
     streamed: String,
-    /// The last thought of the turn as far as its deltas told it, and whether more can come.
+    /// The last thought as far as its deltas told it, and whether more can come.
     thought: Option<(String, bool)>,
-    /// The model last reported in this turn.
     model: Option<String>,
-    /// A top-level `message_start` or `assistant` line reported the model that actually answered
-    /// (ADR 0013: preferred over the one in `init` and in `result`).
+    /// A message named the model that answered, which counts more than the one in `init` (ADR
+    /// 0013).
     model_answered: bool,
-    /// The process's tool list was checked.
     tools_checked: bool,
     /// Ask after each completed turn what fills the context window.
     ask_context: bool,
-    /// The asks that wait for an answer: this turn's, and those of agents in the background.
+    /// This turn's, and those of agents in the background.
     asks: HashMap<AskId, OpenAsk>,
-    /// The requests that got a yes, by the CLI's ids: it may have taken one back before it read that.
+    /// The requests that got a yes, by the CLI's ids: it may have taken one back before it read
+    /// that.
     yeses: HashMap<String, AskId>,
-    /// How many times we asked something about the CLI itself.
     asked: u64,
-    /// The commands that run: how much is kept of an output depends on it.
+    /// How much is kept of an output depends on it.
     commands: HashSet<String>,
-    /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
+    /// When a task one of these started ends, the CLI stays asleep.
     agent_calls: HashSet<String>,
     /// The request at the turn's end that has no answer yet.
     context_request: Option<String>,
-    /// The others, by the ids of their requests.
     questions: HashMap<String, Question>,
-    /// The tasks that started in the foreground, by the CLI's ids: one can be moved later.
+    /// By the CLI's ids: a task can be moved to the background later.
     foreground: HashMap<String, TaskStartedLine>,
-    /// What goes on in the background, by the CLI's ids.
     background: HashMap<String, Task>,
-    /// The agents among it, as the CLI last listed them.
+    /// As the CLI last listed them.
     agents: HashSet<String>,
     owed: Vec<Owed>,
-    /// The `init` of a turn the CLI started by itself, of which nothing else has come: it may be empty.
+    /// The `init` of a turn the CLI started by itself, of which nothing else has come: it may be
+    /// empty.
     begun: Option<CliEvent>,
-    /// The user has stopped all that went on here: until the next message no turn of the CLI's own is told.
+    /// After a Stop, until the next message, no turn of the CLI's own is told.
     quiet: bool,
     /// A turn the CLI started by itself runs, and was interrupted.
     own: bool,
@@ -129,18 +109,17 @@ pub(crate) struct Translator {
     woken: bool,
     /// A message waits for the end of that turn: it is told as part of the message's.
     held: bool,
-    /// A turn that began while one of the CLI's own was due: kept back until it is known whose it is.
+    /// A turn that began while one of the CLI's own was due: kept back until it is known whose it
+    /// is.
     unsure: Option<Vec<CliEvent>>,
     /// The running turn turned out to be ours.
     sure: bool,
 }
 
-/// A `can_use_tool` as the CLI knows it.
 pub(crate) struct OpenAsk {
     pub request_id: String,
-    /// The tool's input: an allow has to repeat it.
+    /// An allow has to repeat it.
     pub input: Value,
-    /// The agent whose tool it is.
     agent: Option<String>,
 }
 
@@ -152,8 +131,7 @@ impl Translator {
         }
     }
 
-    /// A message is being sent: what the CLI says from here on is its turn. An answer about the
-    /// turn before is not waited for any more.
+    /// What the CLI says from here on is the message's turn.
     pub(crate) fn begin(&mut self) {
         (self.questions).retain(|_, q| !matches!(q, Question::Context(_)));
         *self = Self {
@@ -174,7 +152,6 @@ impl Translator {
         self.owed.iter_mut().for_each(|o| o.in_turn = false);
     }
 
-    /// The line that asks the CLI `question`.
     pub(crate) fn ask(&mut self, question: Question) -> Line {
         self.asked += 1;
         let (id, line) = match question {
@@ -203,7 +180,6 @@ impl Translator {
         !self.in_turn && !self.woken
     }
 
-    /// The CLI runs a turn by itself.
     pub(crate) fn own_turn(&self) -> bool {
         self.own || self.woken || self.begun.is_some()
     }
@@ -213,24 +189,21 @@ impl Translator {
         self.begun.is_some()
     }
 
-    /// It does, and that turn is told.
     pub(crate) fn told_own_turn(&self) -> bool {
         self.woken
     }
 
-    /// Whether a message waits for the end of the CLI's own turn.
     pub(crate) fn hold(&mut self, waits: bool) {
         self.held = waits;
     }
 
-    /// An agent works in the background, or may: either of what the CLI said of it is enough.
+    /// Either of what the CLI said of it is enough.
     pub(crate) fn agents_open(&self) -> bool {
         !self.agents.is_empty()
             || self.background.values().any(|t| !t.shell)
             || self.asks.values().any(|a| a.agent.is_some())
     }
 
-    /// The CLI is about to start a turn by itself.
     pub(crate) fn own_turn_due(&self) -> bool {
         self.owed.iter().any(|o| !o.seen)
     }
@@ -256,13 +229,13 @@ impl Translator {
         !self.in_turn && !self.own_turn() && self.report_comes()
     }
 
-    /// It did not come in time. If it still does, it is told.
+    /// If it still comes, it is told.
     pub(crate) fn report_is_late(&mut self) {
         self.owed.iter_mut().for_each(|o| o.seen |= o.agent);
     }
 
-    /// The user's Stop: what agents had to report is not wanted any more. `interrupted`: it was written,
-    /// and so ends every agent too.
+    /// What agents had to report is not wanted any more. `interrupted`: it was written, and so ends
+    /// every agent too.
     pub(crate) fn stopped(&mut self, interrupted: bool) {
         self.owed.iter_mut().for_each(|o| o.reported |= o.agent);
         self.quiet |= interrupted;
@@ -271,21 +244,18 @@ impl Translator {
         }
     }
 
-    /// That turn did not come: the model was told another way.
+    /// The model was told another way.
     pub(crate) fn forget_due(&mut self) {
         self.owed.clear();
     }
 
-    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun. Once
-    /// it has, it may, also while nobody knows whose turn began: `Talk` asks again if the CLI's own
-    /// took the interrupt. While it waits for an answer it may too: the CLI takes the request back and
-    /// does not do what it asked for (`interrupt_ask`, `interrupt_agent_ask`).
+    /// Not before the CLI has begun: what an interrupt does then is not recorded. While it waits
+    /// for an answer it takes the request back (`interrupt_ask`, `interrupt_agent_ask`).
     pub(crate) fn can_interrupt(&self) -> bool {
         self.woken || self.in_turn && (self.opened || self.unsure.is_some())
     }
 
-    /// The CLI's request behind `ask`, which is answered now, with a `yes` or not. `None`: not open
-    /// (any more).
+    /// `None`: the request is not open any more.
     pub(crate) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
         let open = self.asks.remove(&ask)?;
         if yes {
@@ -294,15 +264,14 @@ impl Translator {
         Some(open)
     }
 
-    /// `ev` if it is about a turn of ours or about none; what belongs to a turn of the CLI's own ends
-    /// here.
+    /// What belongs to a turn of the CLI's own ends here.
     fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
         let of_a_turn = starts_a_turn(&ev) || ev == CliEvent::Requesting;
         if of_a_turn && let Some(mut kept) = self.unsure.take() {
             match &ev {
                 CliEvent::Result {
                     origin: Some(_), ..
-                } => {} // the CLI's: what was kept is dropped
+                } => {}
                 // Only empty ones of the CLI's are due, and this one is not.
                 CliEvent::Requesting if self.owed.iter().all(|o| o.reported) => {
                     self.sure = true;
@@ -374,7 +343,6 @@ impl Translator {
         None
     }
 
-    /// The CLI's own turn begins, and is told.
     fn wake(&mut self, out: &mut Out) {
         let held = self.held;
         self.begin();
@@ -389,7 +357,7 @@ impl Translator {
         background(BackgroundLine::Told { task }, out);
     }
 
-    /// The turn for the end of a task was there; `empty`: with nothing in it.
+    /// `empty`: with nothing in it.
     fn had_its_turn(&mut self, origin: Option<&Origin>, empty: bool) {
         match origin {
             Some(Origin { run: Some(run), .. }) => {
@@ -401,7 +369,7 @@ impl Translator {
                     !of_it || stays
                 });
             }
-            // An agent has handed its report over: the turn for its end, an empty one, is still to come.
+            // The turn for the agent's end, an empty one, is still to come.
             Some(Origin { from, .. }) => {
                 let of = |o: &&mut Owed| from.as_ref().is_none_or(|from| *from == o.task);
                 let mut due = self.owed.iter_mut().filter(|o| o.report_due());
@@ -468,7 +436,6 @@ impl Translator {
                 self.model_answered = true;
                 self.model(Some(m), out);
             }
-            // Outside a turn there is no reply that it belongs to.
             CliEvent::Compacting(now) => {
                 if self.in_turn || self.woken {
                     out.events.push_back(DriverEvent::Compaction(now));
@@ -489,7 +456,7 @@ impl Translator {
             CliEvent::ThinkingDelta(t) => self.think(t, out),
             CliEvent::AssistantThinking(t) => {
                 if self.thought.as_ref().is_none_or(|(said, _)| *said != t) {
-                    self.think(t, out); // it did not come as deltas
+                    self.think(t, out);
                 }
                 self.end_thought();
                 out.events.push_back(DriverEvent::BlockEnd);
@@ -505,7 +472,6 @@ impl Translator {
             }
             CliEvent::AssistantText(t) => {
                 match self.streamed.find(&t) {
-                    // Already streamed as deltas: consume it from the buffer.
                     Some(pos) => drop(self.streamed.drain(..pos + t.len())),
                     None => {
                         self.spoke = true;
@@ -577,7 +543,7 @@ impl Translator {
                     tool: a.tool_name,
                     kind: a.kind,
                     input: a.input,
-                    files: vec![], // the input names the one file, and its change
+                    files: vec![],
                     moves_to: vec![],
                     description: a.description,
                     reason: a.decision_reason,
@@ -690,13 +656,13 @@ impl Translator {
                         shell: false,
                         title: String::new(),
                     },
-                    None => return, // it ran in the foreground
+                    None => return,
                 };
-                // Recorded: a stopped one gives no turn.
+                // Recorded (`interrupt_agents`): a stopped one gives no turn.
                 if status != ShellStatus::Stopped && !was.by_agent {
                     if was.shell {
-                        // The next turn is for this one: an agent that ended before had its turn, or
-                        // was told of in another.
+                        // The next turn is for this one: an agent that ended before had its turn,
+                        // or was told of in another.
                         let before = self.owed.iter_mut().filter(|o| o.seen);
                         before.for_each(|o| o.reported |= o.agent);
                     }
@@ -739,7 +705,8 @@ impl Translator {
                             background(BackgroundLine::Told { task }, out);
                         }
                     }
-                    // An agent's report may have a turn of its own all the same: until this one is over.
+                    // An agent's report may have a turn of its own all the same: until this one is
+                    // over.
                     self.owed.retain(|o| o.agent || !told(o));
                 }
             }
@@ -757,10 +724,10 @@ impl Translator {
                 origin: _,
             } => {
                 (self.in_turn, self.woken) = (false, false);
-                // The process may rest for an hour now: what the reply was compared with goes.
+                // The process may rest for an hour now.
                 (self.streamed, self.thought) = (String::new(), None);
-                // Which agents work on, and so may still get an answer, only the bridge says
-                // (`TurnAgents::asking`): the turn refuses what that drops.
+                // Which agents work on only `TurnAgents::asking` says: the turn refuses what that
+                // drops.
                 self.asks.retain(|_, o| o.agent.is_some());
                 let end = if aborted {
                     End::Interrupted
@@ -779,8 +746,8 @@ impl Translator {
                         },
                     }
                 };
-                // Of an agent that ended in this turn the model was told in it, and no other turn follows
-                // (recorded 2026-12-22, CLI 2.1.356), unless the request that told it has failed.
+                // Of an agent that ended in this turn the model was told in it, and no other turn
+                // follows (seen with 2.1.356), unless the request that told it has failed.
                 let failed = matches!(end, End::Failed { .. });
                 self.owed.retain_mut(|o| {
                     let had = o.report_due() && o.in_turn && o.seen;
@@ -790,8 +757,7 @@ impl Translator {
                 if !self.model_answered && end != End::SessionGone {
                     self.model(model, out);
                 }
-                // Without the session there is nothing to say. Else the CLI is still open for input
-                // here, after a Stop or an error too.
+                // The CLI is still open for input here, after a Stop or an error too.
                 let context_follows = self.ask_context && end != End::SessionGone;
                 if context_follows {
                     self.asked += 1;
@@ -821,7 +787,6 @@ impl Translator {
         }
     }
 
-    /// More of the open thought, else a new one.
     fn think(&mut self, t: String, out: &mut Out) {
         match &mut self.thought {
             Some((said, true)) => said.push_str(&t),
@@ -841,7 +806,6 @@ fn agent(line: AgentLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Agent(line));
 }
 
-/// As the CLI tells it of a task that starts there.
 fn started_in_background(task: &str, started: &TaskStartedLine) -> CliEvent {
     CliEvent::BackgroundStarted {
         task: task.to_owned(),
@@ -855,8 +819,7 @@ fn background(line: BackgroundLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Background(line));
 }
 
-/// The end of a turn without words and calls. It can have a cost: what other agents have spent since the
-/// last `result`.
+/// It can have a cost: what other agents have spent since the last `result`.
 fn says_nothing(ev: &CliEvent) -> bool {
     matches!(
         ev,
@@ -864,8 +827,7 @@ fn says_nothing(ev: &CliEvent) -> bool {
     )
 }
 
-/// Something only a turn prints: outside of one, the CLI woke up by itself. A late context answer,
-/// usage windows, the CLI's bookkeeping of tasks and what an agent asks are not.
+/// Something only a turn prints: outside of one, the CLI woke up by itself.
 fn starts_a_turn(ev: &CliEvent) -> bool {
     match ev {
         CliEvent::Init { .. }
@@ -905,12 +867,10 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
     }
 }
 
-/// Hands on the CLI's answer to `question`, unless it says nothing we can use.
 fn answer(question: Question, response: Option<Value>) {
     let Some(response) = response else {
         return;
     };
-    // Err: nobody waits for it any more.
     match question {
         Question::Usage(to) => {
             let windows = usage_answer(&response);
@@ -931,7 +891,7 @@ fn answer(question: Question, response: Option<Value>) {
     }
 }
 
-/// The CLI's `get_context_usage` answer; `None` without a used and a whole size (shape drift).
+/// `None` without a used and a whole size.
 fn context_now(raw: Value) -> Option<ContextNow> {
     let used = raw["totalTokens"].as_u64();
     let max = raw["maxTokens"].as_u64().filter(|&m| m > 0);
@@ -942,8 +902,8 @@ fn context_now(raw: Value) -> Option<ContextNow> {
     Some(ContextNow { used, max, raw })
 }
 
-/// What a request says beside its tool and input, a line each. `blocked_path` is the path for which
-/// Claude Code asks, as when a command leaves the folders it may work in.
+/// `blocked_path` is the path for which Claude Code asks, as when a command leaves the folders it
+/// may work in.
 fn ask_details(ask: &AskLine) -> Vec<String> {
     let anyway = [
         (ask.hook_asked, "a hook wants it"),

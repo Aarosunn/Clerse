@@ -1,19 +1,13 @@
-//! Clerse GPUI client: argument parsing and app bootstrap. The window is a
-//! `clerse_ui::app::Workbench`: live against the daemon socket by default, on the canvas of the
-//! folder it is started in (`clerse_ui::args`), or a fixture scene (`--fixture <name>`), or, in a build with `--features replay`, a recorded daemon
-//! session (`--replay <tape>`, served on a private socket). The default build does not
-//! contain the replay code: `--replay` there prints how to build it and exits. Everything
-//! else lives in the library: model (`state`), scene (`derive`, `canvas::layout`,
-//! `app::route`), views.
+//! Command line and app bootstrap: the live app, a fixture scene (`--fixture <name>`) or, in a
+//! build with `--features replay`, a recorded daemon session (`--replay <tape>`).
 
 use clerse_ui::args::{self, Asked};
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 
-/// `--replay <tape>`: serve a recorded daemon session on a private socket and point this
-/// process at it. The UI still talks NDJSON over a socket; only the peer is a tape.
-/// `--speed <f>` plays it faster (default 1.0). Only built with `--features replay`.
+/// Serves the tape on a private socket and points this process at it, so the UI still talks to a
+/// socket.
 #[cfg(feature = "replay")]
 fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     let tape = clerse_tape::Tape::load(std::path::Path::new(tape))?;
@@ -30,13 +24,11 @@ fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Say what is wrong with the command line, and end.
 fn wrong(why: &str) -> ! {
     eprintln!("clerse: {why}");
     std::process::exit(2);
 }
 
-/// Text asked for on the command line. Nobody reads it when the pipe is closed: no error.
 fn say(text: &str) {
     use std::io::Write;
     let _ = std::io::stdout().write_all(text.as_bytes());
@@ -57,50 +49,28 @@ fn main() {
     };
     clerse_ui::app::gpu::narrow_drivers();
     clerse_ui::app::ui_map::from_env();
-    // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;
-    // Menu and overlay fixtures open a `MenuView`.
     let mut menu = None;
     let shows = |name: &str| args.fixture.as_deref() == Some(name);
-    // The empty canvas with the launch splash over it.
     let splash = shows("splash");
-    // The canvas with the rail's Add menu open.
     let add_menu = shows("canvas-add-menu");
-    // The canvas with the `?` keys sheet open.
     let keys_sheet = shows("canvas-keys");
-    // The canvas with its chat's Views list open.
     let views_list = shows("canvas-views");
-    // The canvas with its chat's btw history open.
     let btw_history = shows("canvas-btw");
-    // Its finished turns' times and its edited reply, in full screen.
     let look = shows("canvas-look-full");
-    // The canvas with its chat in full screen.
     let expanded = look || shows("canvas-expanded");
-    // `/` typed in the composer, its list open.
     let slash = shows("canvas-slash");
-    // `@` typed in the composer, the daemon's files listed.
     let mention = shows("canvas-mention");
-    // A three-line draft in the composer.
     let draft = shows("canvas-draft");
-    // A file and pictures attached in the composer.
     let chips = shows("canvas-chips");
-    // The model picker open on the second account.
     let picker = shows("picker-accounts");
-    // The pictures of a sent message.
     let sent_files = shows("sent-files");
-    // The composer's `+` menu open.
     let plus = shows("canvas-plus");
-    // Hidden reply, edited reply, and permission card with reason box open.
     let l3b = shows("canvas-l3b");
-    // The empty description row's field open.
     let describing = shows("canvas-description");
-    // The caret in the note.
     let note = shows("canvas-note");
-    // `canvas-agent-tabs`, `-full`, `canvas-agents-any-model`, `canvas-shell-tabs`, `-ask`: a live
-    // model without a daemon, its agents or shells open.
     let sides = (args.fixture.clone())
         .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"));
-    // `canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
     let carried = (args.fixture.as_deref()).and_then(clerse_ui::fixtures::carried);
     let fixture = args.fixture.as_deref().and_then(|name| {
         if let Some(p) = clerse_ui::fixtures::gallery_page(name) {
@@ -133,8 +103,6 @@ fn main() {
             clerse_theme::motion::follow_desktop(cx);
             clerse_ui::app::memory::give_back(cx);
             clerse_ui::app::signals::quit_when_told(cx);
-            // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
-            // (`canvas::fit::{MIN_W, MIN_H}`).
             let (w, h) = (
                 clerse_ui::canvas::fit::DESIGN_W,
                 clerse_ui::canvas::fit::DESIGN_H,
@@ -203,7 +171,7 @@ fn main() {
                         cx.new(|cx| {
                             let mut wb = clerse_ui::app::Workbench::new(scene, window, cx);
                             if splash {
-                                // CLERSE_SPLASH_AT=<seconds>: hold one moment of the launch.
+                                // Seconds into the launch: holds that moment.
                                 let at = std::env::var("CLERSE_SPLASH_AT")
                                     .ok()
                                     .and_then(|v| v.parse().ok());
@@ -268,7 +236,7 @@ fn main() {
                 None => {
                     clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
-                        // TitlebarOptions alone leaves the title empty on Wayland.
+                        // gpui 0.2.2 leaves out the title of `TitlebarOptions` on Wayland.
                         window.set_window_title("Clerse");
                         cx.new(|cx| clerse_ui::app::Workbench::live(start, window, cx))
                     })
@@ -279,7 +247,6 @@ fn main() {
                 eprintln!("clerse: can't open a window: {e}");
                 cx.quit();
             }
-            // Closing the window ends the app (Linux keeps running otherwise).
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit();

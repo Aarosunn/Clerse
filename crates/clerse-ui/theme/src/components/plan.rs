@@ -1,5 +1,3 @@
-//! Claude's task list: the step marks, the plan card, the progress list, pill and note.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -7,7 +5,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
 };
 
-/// How a step of Claude's task list stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanMark {
     Todo,
@@ -15,8 +12,6 @@ pub enum PlanMark {
     Done,
 }
 
-/// The status mark at the left of a progress list row (artifact `.cp-st`): a 9 px circle for
-/// todo, a green check for done, a turning spinner for doing.
 pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
     let inner: AnyElement = match mark {
         PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
@@ -43,9 +38,6 @@ pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
         .into_any_element()
 }
 
-/// The merged Progress tab body (artifact `.cp-list.tv-prog`, `.tv-empty`, `.tv-step`):
-/// Claude's read-only plan steps, then the user's clickable own items, or "No progress yet."
-/// when both are empty, followed by the "Add a step" input box.
 pub fn progress_list(
     size: f32,
     plan: Vec<(String, PlanMark)>,
@@ -144,23 +136,16 @@ pub fn progress_list(
         .child(input_box)
 }
 
-/// The plan card dropping in (UX page `cpIn`).
 const PLAN_PILL_DROP: f32 = 6.;
 
-/// What the floating plan card shows and does (UX page `.cprog`).
 pub struct PlanFloat {
     pub steps: Vec<(String, PlanMark)>,
     pub open: bool,
-    /// Its head: fold or unfold the list.
     pub on_toggle: PlanDismiss,
     pub on_pin: PlanDismiss,
     pub on_dismiss: PlanDismiss,
 }
 
-/// Claude's task list floating at the top right of a chat (UX page `.cprog`): one card, at most
-/// 300 px wide, radius 12, shadowed. Its head is a 14 px ring, "2/5" and the step at work (or
-/// "All done" in green, or "Paused · picks up next turn"), and a chevron; a click unfolds the
-/// steps (mark on the left, 13 px text) and the Pin to View / Dismiss row under them.
 pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
     let id: ElementId = id.into();
     let entry = (id.clone(), "in");
@@ -248,7 +233,8 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 div()
                     .flex()
                     .items_center()
-                    // Not `ml_auto` on the last: with it taffy drops the gap at the row's end.
+                    // Not `ml_auto` on the last: taffy 0.9.0 then drops the row's gaps
+                    // (`distribute_remaining_free_space`).
                     .justify_between()
                     .gap(u(6.))
                     .pt(u(4.))
@@ -312,7 +298,6 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
         .occlude()
         .child(head)
         .children(body)
-        // It drops in when the plan first stands (UX page `cpIn`).
         .map(|d| {
             crate::motion::play(d, entry, crate::motion::PLAN_IN, |d, t| {
                 d.top(u(-PLAN_PILL_DROP * (1. - t))).opacity(t)
@@ -320,7 +305,6 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
         })
 }
 
-/// What a Progress note says: how far the plan is.
 fn plan_note_words(done: usize, total: usize) -> String {
     if done == 0 {
         format!("\u{b7} {total} steps")
@@ -331,7 +315,6 @@ fn plan_note_words(done: usize, total: usize) -> String {
     }
 }
 
-/// The note's list mark, "Progress" and its words, 12.5 px mono, at type scale `k`.
 fn plan_note_row(k: f32, done: usize, total: usize) -> Div {
     div()
         .flex()
@@ -350,8 +333,6 @@ fn plan_note_row(k: f32, done: usize, total: usize) -> Div {
         )
 }
 
-/// The quiet Progress line a plan change leaves in the chat (UX page `.tplan`, `planNote`):
-/// a list mark, "Progress" in semibold and what changed, 12.5 px mono at 13 px `size`.
 pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
     let k = size / TOOL_ROW_TYPE;
     plan_note_row(k, done, total)
@@ -360,8 +341,8 @@ pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
         .py(u(3. * k))
 }
 
-/// The same note after the sentence before it (UX page `.tplan-in`): no margins of its own but
-/// 8 px on the left, padded 0 4; [`plan_note_inline_w`] is the room it takes on the line.
+/// [`plan_note`] after the sentence before it; [`plan_note_inline_w`] is the room it takes on the
+/// line.
 pub fn plan_note_inline(size: f32, done: usize, total: usize) -> Div {
     let k = size / TOOL_ROW_TYPE;
     plan_note_row(k, done, total)
@@ -370,8 +351,7 @@ pub fn plan_note_inline(size: f32, done: usize, total: usize) -> Div {
         .px(u(PLAN_NOTE_INLINE_PAD * k))
 }
 
-/// The line width of [`plan_note_inline`] (design px): its margin, padding, mark, gaps and words
-/// ("Progress" in the semibold mono, as wide as the regular one).
+/// Design px.
 pub fn plan_note_inline_w(size: f32, done: usize, total: usize) -> f32 {
     let k = size / TOOL_ROW_TYPE;
     let chars = "Progress".len() + plan_note_words(done, total).chars().count();

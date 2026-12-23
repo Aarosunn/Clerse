@@ -1,5 +1,3 @@
-//! A conversation with `claude`: one process, whose lines are read as [`DriverEvent`]s.
-
 use super::command::{
     TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, keep_own_settings,
     leave_out_own_settings, question_command, spawn_error,
@@ -25,8 +23,8 @@ use tokio::time::Instant;
 
 /// How long an answer on its way may still take once the process is over.
 const LAST_WRITE: Duration = Duration::from_secs(1);
-/// How long what a process said may still take to get here once it has exited. Its stdout ends with it,
-/// unless something it started holds that open.
+/// How long what a process said may still take to get here once it has exited: something it started
+/// may hold its stdout open.
 const LAST_WORDS: Duration = Duration::from_secs(1);
 
 pub(crate) struct ClaudeSession {
@@ -35,8 +33,8 @@ pub(crate) struct ClaudeSession {
     opened_at: i64,
     talk: Talk,
     commands: Commands,
-    /// What the last line hashes to, if it has an id of its own. Not the line: a session that rests
-    /// would keep its last answer, and there can be a hundred.
+    /// Of a line with an id of its own. Not the line: a session that rests would keep its last
+    /// answer.
     last_line: Option<u64>,
     /// It has exited: until when its last words are waited for.
     ends_by: Option<Instant>,
@@ -47,19 +45,17 @@ pub(crate) struct ClaudeSession {
     yeses: VecDeque<(AskId, u64)>,
     /// Set once the process is reaped.
     gone: Option<Gone>,
-    /// Until it says that it is open: whether the settings files it has read by then are the ones it
-    /// was started for.
+    /// Until it says that it is open: whether the settings files are still the ones it was started
+    /// for (ADR 0032).
     held: Option<Held>,
-    /// Why it was killed, if not because somebody wanted its end.
+    /// If not because somebody wanted its end.
     killed_for: Option<&'static str>,
-    /// Kept as long as the process: with it goes its key.
+    /// Its key goes with it.
     agent_tools: Option<Given>,
 }
 
-/// See [`folder::settings_held`](crate::features::folder::settings_held).
 pub(crate) type Held = Box<dyn Fn() -> bool + Send>;
 
-/// The settings of the folder changed in the moment between the look at them and the CLI's own.
 pub(crate) const CHANGED_AT_START: &str = "The folder's Claude settings changed while Claude was starting, so it \
                                 was stopped. Send again: you are asked about them first.";
 
@@ -87,13 +83,13 @@ impl ClaudeSession {
         }
         match (setup.own_settings, &setup.purpose) {
             (false, _) => leave_out_own_settings(&mut cmd, cwd),
-            (true, Purpose::Question) => {} // no hook of ours runs there either
+            (true, Purpose::Question) => {}
             (true, _) => keep_own_settings(&mut cmd),
         }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
         }
-        let opened_at = now_ms(); // before it can read a file
+        let opened_at = now_ms();
         let live = Live::spawn(&mut cmd).map_err(|e| Gone {
             reason: EndReason::SpawnFailed,
             message: spawn_error(&setup.cli.bin, &e),
@@ -123,7 +119,7 @@ impl ClaudeSession {
         self.opened_at
     }
 
-    /// Reads a line. Each has an id of its own, so one that comes twice in a row is one.
+    /// Each has an id of its own, so one that comes twice in a row is one.
     fn hear(&mut self, Printed(line, _room): Printed) {
         let has_id = line.contains(r#""uuid":"#) || line.contains(r#""request_id":"#);
         let hash = has_id.then(|| {
@@ -138,8 +134,7 @@ impl ClaudeSession {
         self.last_line = hash;
     }
 
-    /// Reads what is there already: lines printed since anybody last looked. False: the process has
-    /// ended.
+    /// Lines printed since anybody last looked. False: the process has ended.
     fn catch_up(&mut self) -> bool {
         loop {
             match self.live.lines.try_recv() {
@@ -164,8 +159,7 @@ impl ClaudeSession {
 struct Commands(HashSet<String>);
 
 impl Commands {
-    /// Whether `event` says that a command starts, or that one is over: the next of its message may
-    /// start then.
+    /// A command starts, or one is over and the next of its message may start.
     fn change(&mut self, event: &DriverEvent) -> bool {
         match event {
             DriverEvent::ToolStart(t) if t.kind == ToolKind::Command => self.0.insert(t.id.clone()),
@@ -179,8 +173,8 @@ impl Commands {
     }
 }
 
-/// The first of `yeses` that the process did not take. Waits for those on their way; `None`: it took
-/// them all. Cancel safe.
+/// The first of `yeses` that the process did not take, once those on their way have ended. `None`:
+/// it took them all. Cancel safe.
 async fn not_taken(
     yeses: &mut VecDeque<(AskId, u64)>,
     taken: &mut watch::Receiver<u64>,
@@ -262,7 +256,7 @@ impl Session for ClaudeSession {
             return Err(gone.clone());
         }
         if let Some(event) = self.talk.events.pop_front() {
-            return Ok(event); // see `kill`
+            return Ok(event);
         }
         // Something it started may still hold its stdin, full: then no more is taken either.
         let last =
@@ -320,7 +314,7 @@ impl Session for ClaudeSession {
         let line = lines::answer_line(&ask.request_id, ask.input, verdict);
         let line = self.live.write(line);
         if yes {
-            self.live.expect_command(); // it may be one that is allowed
+            self.live.expect_command();
             self.yeses.push_back((id, line));
         }
     }
@@ -373,7 +367,7 @@ impl Session for ClaudeSession {
         self.live.close().await;
     }
 
-    /// All of it is fixed on the command line; no recorded control request changes it (ADR 0006).
+    /// All of it is fixed on the command line (ADR 0006).
     fn fits(was: &Setup, wanted: &Setup) -> bool {
         was == wanted
     }
@@ -395,7 +389,6 @@ mod tests {
     use crate::memory::counted;
     use std::os::unix::fs::PermissionsExt;
 
-    /// A session whose `claude` reads the message and then does what `script` says.
     fn said_hi_to(script: &str) -> (tempfile::TempDir, ClaudeSession) {
         said_hi_to_with(script, None)
     }
@@ -429,7 +422,6 @@ mod tests {
         (dir, session)
     }
 
-    /// Its child has the same stdout, and lives on: nobody says that stdout has ended.
     #[tokio::test]
     async fn the_end_of_the_process_is_the_end_though_a_child_holds_its_stdout() {
         let hi = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"}]}}"#;
@@ -452,7 +444,6 @@ mod tests {
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
     }
 
-    /// Every chat used today can have such a session. Not its reply, nor the CLI's last long answer.
     #[tokio::test]
     async fn a_session_that_rests_keeps_nothing_of_what_was_said() {
         let long = "word ".repeat(20_000);
@@ -473,7 +464,6 @@ mod tests {
             }
             assert!(matches!(said, Ok(Ok(_))), "{said:?}");
         }
-        // The same line again is no second end.
         let more = tokio::time::timeout(Duration::from_millis(300), session.next()).await;
         assert!(more.is_err(), "{more:?}");
         let (texts, kept) = (delta.capacity() + end.capacity(), counted::now() - before);
@@ -481,7 +471,6 @@ mod tests {
         assert!(kept < 40_000, "{kept} bytes");
     }
 
-    /// It read settings that nobody was asked about: its reply is not taken.
     #[tokio::test]
     async fn settings_that_change_while_it_starts_end_it() {
         let lines = r#"echo '{"type":"system","subtype":"init","session_id":"s"}'
@@ -500,7 +489,6 @@ exec sleep 60"#;
         }
     }
 
-    /// The process asks and is gone before the user's yes: nothing says "allowed" for it.
     #[tokio::test]
     async fn a_yes_to_a_process_that_has_ended_is_told_before_its_end() {
         let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
@@ -511,7 +499,6 @@ exec sleep 60"#;
         session.live.reap().await;
         let yes = || Verdict::for_test(ask.id, Say::Allow { input: None });
         for why in ["ended before it heard", "no longer asked"] {
-            // The second one is to an ask that is not open: no line is written for it.
             session.answer(yes());
             let said = session.next().await;
             let Ok(DriverEvent::YesNotSaid {

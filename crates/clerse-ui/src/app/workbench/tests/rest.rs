@@ -1,15 +1,9 @@
-//! A chat much taller than its window comes to rest: heights are measured frame by frame, and
-//! neither that nor its end moves what shows.
-
 use super::stream::{grows_as_one, marks, mixed_reply, wheel};
 use super::*;
 
-/// As tall as the first message of a chat is said to be: from about here on the next `f32` is
-/// 0.06 px away and more.
+/// Here the next `f32` is 1/8 px away.
 const TALL: f32 = 1_100_003.3;
 
-/// Chat 1 at a zoom, a scale of the desktop and a width of the window: many short turns, whose
-/// heights are guessed until they are measured, and `last`. It shows its end.
 fn open_chat<'a>(
     cx: &'a mut TestAppContext,
     last: &str,
@@ -49,13 +43,10 @@ fn code(lines: usize) -> String {
     format!("```\n{lines}```")
 }
 
-/// What shows, but for the scrollbar.
 fn picture(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(f32, String)> {
     marks(wb, cx).marks
 }
 
-/// While heights above what shows are corrected, it stays on its pixels: at the chat's end, which it
-/// follows, and scrolled up a little. And once all are known nothing is drawn any more.
 #[gpui::test]
 fn a_tall_chat_stands_still_and_comes_to_rest(cx: &mut TestAppContext) {
     let looks = [
@@ -65,7 +56,6 @@ fn a_tall_chat_stands_still_and_comes_to_rest(cx: &mut TestAppContext) {
         ((1.4, 1.5), 1900.),
         ((0.77, 2.), 1300.),
     ];
-    // Of the code no line has a box; what comes after it has some.
     let last = format!("{}\n\n{}", code(300), mixed_reply(1));
     for (look, width) in looks {
         let (wb, cx) = open_chat(cx, &last, look, width);
@@ -95,7 +85,6 @@ fn a_tall_chat_stands_still_and_comes_to_rest(cx: &mut TestAppContext) {
                 assert!(offset(cx) < was - px(100.), "{of}: {more}");
                 assert_eq!(picture(&wb, cx), first, "{of}: {more}");
             }
-            // What the chat does once, a second after a change, is over.
             for _ in 0..90 {
                 cx.next_frame();
             }
@@ -112,7 +101,6 @@ fn a_tall_chat_stands_still_and_comes_to_rest(cx: &mut TestAppContext) {
     }
 }
 
-/// So does what is above a reply that grows, a million px down.
 #[gpui::test]
 fn a_tall_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
     for (zoom, scale) in [(1., 1.), (1.17, 1.25)] {
@@ -120,12 +108,11 @@ fn a_tall_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
     }
 }
 
-/// The mark of an empty new chat always moves; for its frames only the mark is painted.
 #[gpui::test]
 fn an_empty_new_chat_draws_only_its_mark_again(cx: &mut TestAppContext) {
     clerse_theme::motion::desktop_asks(false);
     let (wb, cx) = super::sections::open_new_chat(cx);
-    wb.update(cx, |_, cx| cx.notify()); // at the camera it was given
+    wb.update(cx, |_, cx| cx.notify());
     let counts = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters());
     for _ in 0..180 {
         cx.next_frame();

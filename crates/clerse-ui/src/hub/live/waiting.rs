@@ -1,22 +1,9 @@
-//! Waiting (docs/artifact/menu.js `makeWaiting`, 371-534): every pending request in one list,
-//! soonest deadline first, the selected one open in place with its countdown, the whole
-//! request and its buttons; its keys and its say line.
-//!
-//! Decisions are held for their undo window ([`Held`], `u` takes the newest back), which the
-//! artifact does not have: its decisions are final (owner's call for H6: keep the hold). A
-//! question is only denied or opened here: its answer is given on the canvas, where the thread
-//! shows it.
-
 use super::*;
 
-/// How a request is laid out (menu.js `p.kind`, widened to every tool the CLI asks for).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A one-line Bash command.
     Cmd,
-    /// A Bash command of several lines.
     Script,
-    /// An edit to a file.
     Path,
     Url,
     Search,
@@ -24,7 +11,6 @@ pub(super) enum Kind {
     Other,
 }
 
-/// A command or an address in a shape we do not know is `Other`: that shows the input as it is.
 pub(super) fn kind(r: &PermissionRequest) -> Kind {
     let said = |key| r.input.get(key).is_some_and(Value::is_string);
     let lines = || str_of(&r.input, "command").contains('\n');
@@ -39,12 +25,10 @@ pub(super) fn kind(r: &PermissionRequest) -> Kind {
     }
 }
 
-/// Only n, N and ↵ answer it here (no allow): its answer is picked on the canvas.
 pub(super) fn limited(r: &PermissionRequest) -> bool {
     kind(r) == Kind::Question
 }
 
-/// The row's glyph (menu.js `TOOL_IC`: terminal, file-diff, search; wrench for the rest).
 pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     match kind(r) {
         Kind::Cmd | Kind::Script => Glyph::Terminal,
@@ -62,12 +46,10 @@ fn what(r: &PermissionRequest) -> String {
     plain_line(&r.tool_name)
 }
 
-/// The command as it is shown (`c` copies it as asked).
 fn command(r: &PermissionRequest) -> String {
     plain_text(&str_of(&r.input, "command"))
 }
 
-/// The path as asked: `c` copies it.
 fn path_of(r: &PermissionRequest) -> String {
     if let [one] = &r.files[..] {
         return one.path.clone();
@@ -84,18 +66,15 @@ fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-/// Every path an edit whose input names no file would change, as asked.
 fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
     let path = |f: &FilePatch| crate::state::tildify(&f.path, home);
     r.files.iter().map(path).collect()
 }
 
-/// The request in one line (menu.js `wtRowText`, 380-385: keep the end that matters).
 pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
     let cmd = command(r);
     let text = match kind(r) {
         Kind::Cmd => cmd,
-        // The first real step: not a blank line, a comment or a `set -` line.
         Kind::Script => cmd
             .lines()
             .find(|l| {
@@ -156,10 +135,6 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
     }
 }
 
-/// How a toast names a request: its tool and its one-line text ("Bash cargo test",
-/// "Edit ~/.config/…/bar.qml"), so a script reads by its first real step, not its `#!` line
-/// (owner's call for H6; menu.js used the raw first line).
-/// A request with nothing to show but its tool is named once ("Bash", not "Bash Bash").
 pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
     let text = summary(r, home);
     if text == what(r) {
@@ -169,10 +144,6 @@ pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
     }
 }
 
-/// What `c` copies: the request as asked (menu.js `wtCopy` copies `p.cmd`, not the laid-out
-/// view): the command, the file's path, the URL, the query, the questions; any other
-/// tool's input as JSON. A question with no text of its own copies its input as JSON,
-/// as its code box shows it.
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
     let text = match kind(r) {
         Kind::Cmd | Kind::Script => str_of(&r.input, "command"),
@@ -201,10 +172,6 @@ fn tok(text: impl Into<String>, tone: Tone) -> Tok {
     }
 }
 
-/// The whole request, laid out by kind (menu.js `wtFull`, 396-403): a command one step per line
-/// (split before `&&`, `||`, `|`, `;`; the steps after the first indented two spaces), a
-/// script with numbered lines, an edit's path with its file name lit, a URL with its host lit.
-/// A question with no text of its own (no questions) shows its input as JSON.
 pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) -> Code {
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
@@ -214,7 +181,6 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         Kind::Path => (edit_lines(r, home, expanded), false),
         Kind::Url => {
             let url = plain_line(&str_of(&r.input, "url"));
-            // Another CLI asks for the whole host, not for one page.
             let verb = match r.driver {
                 Driver::Claude => "Fetch",
                 Driver::Codex | Driver::Antigravity | Driver::Unknown => "Reach",
@@ -270,8 +236,6 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
     }
 }
 
-/// What else an answer covers. The code box has one line of a web request of Claude's: the rest of its
-/// input is here.
 fn details(r: &PermissionRequest) -> Vec<String> {
     let mut lines = ask_details(r);
     lines.splice(..0, r.agent_id.map(|_| by_agent(None)));
@@ -286,8 +250,6 @@ fn details(r: &PermissionRequest) -> Vec<String> {
     lines
 }
 
-/// An edit's files, each a line with its path (its name lit) and how much it gains and loses; with
-/// `change` its rows under it, signed and in the colours of the file's language as on the card.
 fn edit_lines(r: &PermissionRequest, home: Option<&str>, change: bool) -> Vec<Vec<Tok>> {
     let path = |path: &str, end: String| {
         let p = crate::state::tildify(path, home);
@@ -346,7 +308,6 @@ fn diff_line(row: &DiffLine, lang: CodeLang) -> Vec<Tok> {
         .collect()
 }
 
-/// "12 lines": a script's length (menu.js `wtLines`).
 fn tag(r: &PermissionRequest) -> Option<String> {
     (kind(r) == Kind::Script).then(|| {
         let n = str_of(&r.input, "command").split('\n').count();
@@ -370,7 +331,6 @@ pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     })
 }
 
-/// "{canvas} / {chat}" for a request (either may not be loaded yet).
 fn place(cx: &Ctx, r: &PermissionRequest) -> String {
     match cx.owner(r) {
         (Some(w), Some(t)) => format!("{} / {}", w.p.name, t.title),
@@ -386,8 +346,6 @@ fn project_name(cx: &Ctx, r: &PermissionRequest) -> String {
     )
 }
 
-/// The open row's buttons (menu.js 431-436): a question or a plan has no allow, any other request
-/// no more than it takes.
 fn buttons(r: &PermissionRequest) -> Vec<Btn> {
     let mut v = vec![];
     if !limited(r) && r.allow.takes(Decision::Allow) {
@@ -405,8 +363,6 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
     v
 }
 
-/// The `?` sheet over Waiting (menu.js `INBOX_KEYS`, 519), plus `u`, which the artifact does
-/// not have (its decisions are not held).
 pub(super) fn waiting_keys() -> KeysSheet {
     let rows = [
         ("j k", "Move between requests"),
@@ -430,7 +386,6 @@ pub(super) fn waiting_keys() -> KeysSheet {
     }
 }
 
-/// The Waiting sheet for this state.
 pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     let (live, st) = (cx.live, cx.s);
     let home = live.home.as_deref();
@@ -459,7 +414,6 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
                     .filter(|(id, _)| *id == r.request_id)
                     .map(|&(_, n)| n),
                 buttons: buttons(r),
-                // The reply box is its request's: never shown under another one.
                 reply: (st.editing == Editing::Why && st.request.as_ref() == Some(&r.request_id))
                     .then(|| st.text.clone()),
             });
@@ -486,9 +440,6 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     }
 }
 
-/// Open Waiting over the Hub, its first request selected (menu.js `openInbox`), with nothing
-/// else keeping the keys ([`MenuState::cover_list`]). The Hub's toast is not carried onto the
-/// sheet's say line.
 pub fn open_waiting(st: &mut MenuState, live: &Live) {
     st.cover_list();
     st.layer = Layer::Waiting;
@@ -498,7 +449,6 @@ pub fn open_waiting(st: &mut MenuState, live: &Live) {
     pin(st, live);
 }
 
-/// Close Waiting: back to the list, its say line gone with it.
 pub(super) fn close_waiting(st: &mut MenuState) {
     st.layer = Layer::None;
     st.keys = false;
@@ -522,11 +472,8 @@ pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) 
     }
 }
 
-/// What the say line adds when the reply box's request left.
 const SPILLS: &str = " \u{b7} what you wrote goes to the chat\u{2019}s box";
 
-/// `r` waits no more. What was typed in its reply box is kept, and so is what is typed on
-/// ([`Editing::Spill`]). Returns the reason of a deny that was held for `u` and now goes to nobody.
 pub fn request_left(
     st: &mut MenuState,
     r: &PermissionRequest,
@@ -544,7 +491,6 @@ pub fn request_left(
     }
 }
 
-/// A key typed on after the reply box's request left.
 pub(super) fn spill_key(st: &mut MenuState, live: &Live, key: &str) {
     let Some((_, words)) = st.spill.as_mut().filter(|_| typed(key)) else {
         st.editing = Editing::None;
@@ -555,7 +501,6 @@ pub(super) fn spill_key(st: &mut MenuState, live: &Live, key: &str) {
     say_spill(st);
 }
 
-/// Pasted there.
 pub(super) fn spill_paste(st: &mut MenuState, text: impl Iterator<Item = char>) {
     if let Some((_, words)) = &mut st.spill {
         words.extend(text);
@@ -570,9 +515,6 @@ fn say_spill(st: &mut MenuState) {
     st.say(format!("In the chat\u{2019}s box: {end}"));
 }
 
-/// A button beside the open reply box: "deny" takes what is typed as its reason, "deny and say why"
-/// leaves the box as it is. Any other acts on its own: the box closes, and its words go to the chat's
-/// text box. True: `b` is dealt with.
 pub(super) fn beside_reply(st: &mut MenuState, live: &Live, b: KeyBtn) -> bool {
     if b == KeyBtn::Why {
         return true;
@@ -600,7 +542,6 @@ impl MenuState {
     }
 }
 
-/// Select row `i` (a click on it); a reply box on another request closes.
 pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
     let Some(id) = Ctx::new(live, st)
         .pending()
@@ -619,9 +560,7 @@ pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
     st.row = i;
 }
 
-/// Keys over Waiting (menu.js 1044 and 1088-1103, `wtKey` 480-487).
 pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
-    // The keys sheet is modal: only `?` and Esc close it.
     if st.keys {
         if matches!(key, "?" | "escape") {
             st.keys = false;
@@ -665,7 +604,6 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
             st.copied = Some((id, n));
             Some(Action::Copy(text))
         }
-        // Open the request's thread on the canvas; the Hub closes (menu.js 1098-1103).
         "enter" => Ctx::new(live, st).request().map(|r| Action::Open {
             project: r.project_id,
             node: Some(r.node_id),
@@ -676,9 +614,6 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
     }
 }
 
-/// y / a / n / N on the selected request: held for its undo window, said on the say line; the
-/// next request slides into the row (menu.js `leave`, 451-459). Only the pinned request is
-/// answered: if it left meanwhile, the one now shown is pinned and nothing is answered.
 fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let Some(r) = cx.exact() else {
@@ -726,7 +661,6 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     None
 }
 
-/// Enter in the reply box: deny the request it was typed for, with the reason (menu.js 489-496).
 pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let r = cx.exact()?;
@@ -752,8 +686,6 @@ pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
     None
 }
 
-/// A decided request leaves the list: its answer is held, the say line tells, and the
-/// selection stays at its row (the next request, or the previous one after the last).
 fn leave(st: &mut MenuState, live: &Live, held: Held, said: String, row: Option<usize>) {
     st.say(format!("{said} · u undoes"));
     st.held.push(held);

@@ -1,4 +1,4 @@
-//! Images of a message. Codex reads them from files, so each lies in our data folder for one turn.
+//! Codex reads images from files, so each lies in our data folder for one turn.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -15,7 +15,7 @@ pub(super) fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("tmp")
 }
 
-/// The files of one message; removed when this is dropped.
+/// Removed when this is dropped.
 #[derive(Default)]
 pub(super) struct Images(Vec<PathBuf>);
 
@@ -28,7 +28,6 @@ impl Images {
             crate::create_private_dir(&folder, 0o700)?;
             static LAST: AtomicU64 = AtomicU64::new(0);
             let n = LAST.fetch_add(1, Ordering::Relaxed);
-            // `check_attachments` lets only a few plain types through.
             let kind = a
                 .media_type
                 .as_deref()
@@ -74,11 +73,10 @@ fn remove(path: &Path) {
     }
 }
 
-/// Removes what a daemon that was killed left behind, the output of its shells too. At the start only:
-/// no turn runs yet.
+/// What a daemon that was killed left behind. At the start only: no turn runs yet.
 pub(crate) fn remove_old_files(app: &App) {
     let Ok(entries) = std::fs::read_dir(folder(&app.data_dir)) else {
-        return; // nothing was written yet
+        return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();

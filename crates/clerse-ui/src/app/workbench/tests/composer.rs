@@ -3,12 +3,10 @@ use crate::app::picker::Own;
 use crate::chat::slash::SuggestBody;
 use clerse_theme::components::{ChipMark, FileChip, PickAt};
 
-/// The model label of `win`, which runs on `label` while nothing was picked.
 pub(super) fn model_label(t: &Workbench, win: WinId, label: &str) -> String {
     t.controls.model_label(win, Own::first(label))
 }
 
-/// The open model picker: (the account shown, the cursor).
 fn picker(t: &Workbench) -> Option<(usize, PickAt)> {
     t.controls.picker().map(|v| (v.shown, v.cursor))
 }
@@ -16,7 +14,6 @@ fn picker(t: &Workbench) -> Option<(usize, PickAt)> {
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
-    // A margin icon of the main window whose attachment window is showing.
     let (item, at, target) = wb.read_with(cx, |t, _| {
         let anchors = t.anchors.borrow();
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
@@ -53,13 +50,11 @@ fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut T
 fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let before = wb.read_with(cx, |t, _| (t.cursor, t.camera, t.scene.selected));
-    // ctrl-m opens it on the main window's composer, on its current model (Opus 5.5).
     cx.simulate_keystrokes("ctrl-m");
     assert_eq!(
         wb.read_with(cx, |t, _| (t.controls.open, picker(t))),
         (Some((Menu::Model, 1)), Some((0, PickAt::Model(1))))
     );
-    // j and h belong to the picker now: no canvas key fires.
     cx.simulate_keystrokes("j h");
     wb.read_with(cx, |t, _| {
         assert_eq!((t.cursor, t.camera, t.scene.selected), before);
@@ -70,9 +65,7 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         assert_eq!(t.controls.open, None);
         assert_eq!(model_label(t, 1, "Opus 5.5"), "Sonnet 5.5");
     });
-    // By mouse: the label opens it, a row picks.
     click_on(cx, "composer-model");
-    // `.cpop { bottom: 48px }`, once it has come in: clear of the send button.
     draw(cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
@@ -97,7 +90,6 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();
         assert_eq!(shown.model, "Haiku 5.5", "the composer shows it");
     });
-    // The attach menu: a click outside closes it and does nothing else.
     click_on(cx, "composer-attach");
     assert_eq!(
         wb.read_with(cx, |t, _| t.controls.open),
@@ -113,18 +105,13 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
-    // By key it opens on its first row.
     cx.simulate_keystrokes("ctrl-u");
     assert_eq!(wb.read_with(cx, |t, _| t.controls.cursor), Some(0));
 }
 
-/// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
-/// part past the branch's edge takes the press, not the View card under it. A guard: the app's
-/// popover never had the page's bug, so this passed before that change too.
 #[gpui::test]
 fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-tiles").unwrap(), cx);
-    // The last branch, just left of the Views window; both on screen.
     let (branch, right) = wb.update(cx, |t, cx| {
         let chats = t.scene.windows.iter().filter(|w| w.is_chat());
         let w = chats.max_by(|a, b| a.rect.x.total_cmp(&b.rect.x)).unwrap();
@@ -141,7 +128,6 @@ fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext
         Some((Menu::Model, branch))
     );
     let before = wb.read_with(cx, |t, _| t.scene.selected);
-    // Medium, in the right column. It is read before the click: the picker is gone after.
     let row = cx.debug_bounds("picker-level-1").unwrap();
     click_on(cx, "picker-level-1");
     assert!(row.center().x > right, "past the branch's edge: {row:?}");
@@ -158,8 +144,6 @@ fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext
     });
 }
 
-/// The context meter opens the page's panel above the composer box, its right edge 40 px past the
-/// meter's; the close button, and a press anywhere outside, shut it.
 #[gpui::test]
 fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it(
     cx: &mut TestAppContext,
@@ -189,13 +173,11 @@ fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it
     assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
 }
 
-/// A chat that was only moved is not rendered, and its context panel still opens by its meter.
 #[gpui::test]
 fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    // From the meter to the panel's close button, in the first frame that has the panel.
     let opened = |cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("ctrl-g");
         let meter = cx.debug_bounds("composer-context").unwrap();
@@ -219,13 +201,10 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     let moved = cx.debug_bounds("composer-context").unwrap().origin - meter.origin;
     assert_eq!(moved, point(px(60.), px(-40.)));
     let after = opened(cx);
-    // The panel drops 4 px into place while it fades in.
     assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
 }
 
-/// The context panel stands over the composer and leaves it as it was: the box grew by one gap
-/// and jumped up as it opened.
 #[gpui::test]
 fn the_context_panel_moves_nothing_under_it(cx: &mut TestAppContext) {
     let (_, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -236,8 +215,6 @@ fn the_context_panel_moves_nothing_under_it(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("composer-box"), Some(shut));
 }
 
-/// A row with more inside than there is room for: the panel grows down to its chat's foot and
-/// scrolls from there, so that the last line can be reached.
 #[gpui::test]
 fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-1").unwrap();
@@ -318,7 +295,6 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
         vec![Call::TurnSend {
             node_id: 2,
             prompt: "hi".into(),
-            // The picker choice (Fable, row 0) now rides the turn.
             options: clerse_protocol::TurnOptions {
                 account_id: Some(1),
                 model: Some("fable".into()),
@@ -329,7 +305,6 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     );
 }
 
-/// Pick `at` of account `account` in the model picker of the chat that is showing.
 pub(super) fn pick_model(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -345,7 +320,6 @@ pub(super) fn pick_model(
     });
 }
 
-/// The box of a chat that is left goes on naming what its next message runs on (F49).
 #[gpui::test]
 fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -372,7 +346,6 @@ fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
         cx.notify();
     });
     select(&wb, cx, 5);
-    // Nobody picked a level in chat 5: the one that is drawn is chat 1's.
     assert!(cx.debug_bounds("composer-effort").is_some());
     let picked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).picked.clone())
@@ -383,7 +356,6 @@ fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
     assert_eq!(picked(&wb, cx), None, "its own box says it");
 }
 
-/// Message `id` of another client, after `parent`, and its reply.
 fn from_elsewhere(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -415,7 +387,6 @@ fn runs_on(account: i64, model: &str, effort: Option<&str>) -> clerse_protocol::
     }
 }
 
-/// An app on a chat that ran on Haiku, its text box open.
 fn haiku_chat(cx: &mut TestAppContext) -> super::unsent::App<'_> {
     let mut nodes = super::unsent::chat(clerse_protocol::NodeStatus::Done);
     nodes[0].content.model = Some("haiku".into());
@@ -430,8 +401,6 @@ fn options(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protoco
     wb.read_with(cx, |t, _| t.controls.options(1))
 }
 
-/// F57: another client moved the chat to another account. Its next message runs on what the chat
-/// runs on now, and the box says so.
 #[gpui::test]
 fn a_box_nobody_picked_in_follows_the_last_message_of_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = haiku_chat(cx);
@@ -455,8 +424,6 @@ fn a_box_nobody_picked_in_follows_the_last_message_of_its_chat(cx: &mut TestAppC
     assert_eq!(on, Some(&moved), "{calls:?}");
 }
 
-/// A pick stays while other clients send in the chat, until the chat leaves the account it was
-/// picked for.
 #[gpui::test]
 fn a_pick_stays_until_its_account_is_not_the_chats_any_more(cx: &mut TestAppContext) {
     let (wb, cx) = haiku_chat(cx);
@@ -468,13 +435,11 @@ fn a_pick_stays_until_its_account_is_not_the_chats_any_more(cx: &mut TestAppCont
     assert_eq!(options(&wb, cx), moved);
     let kept = wb.update(cx, |t, cx| t.unsent(cx));
     assert_eq!(kept, [], "the pick is over");
-    // Picked for an account the chat was not on: the chat does not leave that one.
     pick_model(&wb, cx, 1, PickAt::Model(1));
     from_elsewhere(&wb, cx, 14, 13, &runs_on(4, "gpt-6-luna", None));
     assert_eq!(options(&wb, cx), runs_on(2, "opus", None));
 }
 
-/// The next message reads the whole chat again only when what it runs on changed.
 #[gpui::test]
 fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -495,7 +460,6 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
     assert!(cue(&wb, cx), "another account has no cache of this chat");
 }
 
-/// Chat 1 is in `mode`: the daemon said so.
 fn in_mode(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -506,8 +470,6 @@ fn in_mode(
     told_mode(wb, cx, 1, cli);
 }
 
-/// The daemon says that the window of `head` is in Bypass for `cli`, or in Auto. It always names the
-/// CLI of a Bypass.
 fn told_mode(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -524,7 +486,6 @@ fn told_mode(
     sent(wb, cx);
 }
 
-/// The one call that puts the window of `node` in Auto.
 fn to_auto(node: NodeId) -> Vec<Call> {
     vec![Call::ChatSetMode {
         node_id: node,
@@ -539,8 +500,6 @@ fn cue_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     cue.unwrap_or_default()
 }
 
-/// The user picked Bypass for Claude: with another CLI it is off from the pick on, which the box
-/// says, and can be picked again for that one.
 #[gpui::test]
 fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -559,7 +518,6 @@ fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
         cue.contains("Bypass off here: pick it again if you want it"),
         "{cue}"
     );
-    // Again, for Codex: said of the account it is for, and the words go.
     click_on(cx, "win-mode-frame-1");
     let set = serde_json::to_value(sent(&wb, cx)).unwrap();
     assert_eq!(
@@ -568,23 +526,19 @@ fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
     );
     assert!(!cue_of(&wb, cx).contains("Bypass"));
     told_mode(&wb, cx, 1, Some(clerse_protocol::Driver::Codex));
-    // Back to Claude is another CLI again.
     pick_model(&wb, cx, 0, PickAt::Model(0));
     assert_eq!(sent(&wb, cx), to_auto(2));
     in_mode(&wb, cx, P::Auto);
-    // In Auto there is nothing to leave, whatever is picked.
     for account in [3, 2, 0] {
         pick_model(&wb, cx, account, PickAt::Model(0));
         assert_eq!(sent(&wb, cx), vec![]);
     }
-    // Antigravity has no Bypass: the pick ends it all the same.
     in_mode(&wb, cx, P::Bypass);
     pick_model(&wb, cx, 2, PickAt::Model(0));
     assert_eq!(sent(&wb, cx), to_auto(2));
     assert!(cue_of(&wb, cx).contains("Bypass off: this account has none"));
 }
 
-/// The pill's word in window 1, and what the box says of its next message.
 fn pill_and_cue(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, String) {
     draw(cx);
     wb.read_with(cx, |t, cx| {
@@ -595,8 +549,6 @@ fn pill_and_cue(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, 
     })
 }
 
-/// What was approved without a question when the reply began is not taken back by a pick: the pill
-/// says what runs until it ends, the box what comes after.
 #[gpui::test]
 fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
     use clerse_protocol::{Driver, NodeStatus, PermissionMode as P};
@@ -623,7 +575,6 @@ fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
     reply(&wb, cx, NodeStatus::Streaming, P::Bypass);
     assert_eq!(pill_and_cue(&wb, cx), is("bypass", ""));
 
-    // A click is for the next message, and another takes it back.
     click_on(cx, "win-mode-frame-1");
     assert_eq!(sent(&wb, cx), to_auto(2));
     in_mode(&wb, cx, P::Auto);
@@ -634,7 +585,6 @@ fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
     in_mode(&wb, cx, P::Bypass);
     assert_eq!(pill_and_cue(&wb, cx), is("bypass", ""));
 
-    // Another CLI's account: the box has its own words for that.
     pick_model(&wb, cx, 3, PickAt::Model(0));
     assert_eq!(sent(&wb, cx), to_auto(2));
     in_mode(&wb, cx, P::Auto);
@@ -644,7 +594,6 @@ fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
     reply(&wb, cx, NodeStatus::Done, P::Bypass);
     assert_eq!(pill_and_cue(&wb, cx).0, "auto", "nothing runs any more");
 
-    // The other way round: a Bypass that was picked does not run yet.
     reply(&wb, cx, NodeStatus::Streaming, P::Auto);
     draw(cx);
     click_on(cx, "win-mode-frame-1");
@@ -656,7 +605,6 @@ fn the_pill_shows_the_mode_of_the_reply_that_runs(cx: &mut TestAppContext) {
     assert!(cue.starts_with("Next message: bypass"), "{cue}");
 }
 
-/// Two chats in Bypass: a pick in one is for that one.
 #[gpui::test]
 fn bypass_ends_only_in_the_window_whose_account_was_picked(cx: &mut TestAppContext) {
     use clerse_protocol::{Driver, PermissionMode as P};
@@ -686,8 +634,6 @@ fn bypass_ends_only_in_the_window_whose_account_was_picked(cx: &mut TestAppConte
     }
 }
 
-/// The same before the first message: Bypass was picked in the empty workspace for Claude, then its
-/// message goes to Codex.
 #[gpui::test]
 fn bypass_picked_in_an_empty_workspace_does_not_go_to_another_cli(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -733,8 +679,6 @@ fn bypass_picked_in_an_empty_workspace_does_not_go_to_another_cli(cx: &mut TestA
     );
 }
 
-/// Bypass does not go along to an account that has none: the chat is put in Auto at the pick, so
-/// before its next turn, and its pill has nowhere to go.
 #[gpui::test]
 fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -755,8 +699,6 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
     assert_eq!(sent(&wb, cx), vec![]);
 }
 
-/// Verify A 31: the first click on an unselected branch's `-` minimises it (the press used to
-/// select the window, whose bigger tab moved the button from under the release).
 #[gpui::test]
 fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -772,7 +714,6 @@ fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppC
     });
     draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
-    // The whole branch (a chat's width) on screen, clear of the minimap.
     let r = rect_of(&wb, cx, 3);
     wb.update(cx, |t, _| {
         t.glide = None;
@@ -786,7 +727,6 @@ fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppC
     let none = Modifiers::default();
     cx.simulate_mouse_move(at, None, none);
     cx.simulate_mouse_down(at, MouseButton::Left, none);
-    // A frame between press and release, as on screen.
     draw(cx);
     cx.simulate_mouse_up(at, MouseButton::Left, none);
     assert!(
@@ -801,7 +741,6 @@ fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppC
     );
 }
 
-/// The chips the composer on screen draws.
 fn chips(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<FileChip> {
     cx.run_until_parked();
     wb.read_with(cx, |t, cx| {
@@ -815,8 +754,6 @@ pub(super) fn chip_names(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> 
     chips.iter().map(|c| c.name.to_string()).collect()
 }
 
-/// A picture's chip gets a thumbnail, made once (another chip leaves it alone) and let go with
-/// the chip; a broken one keeps the icon, a text file has none.
 #[gpui::test]
 fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -856,7 +793,6 @@ fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppCo
     assert!(freed.upgrade().is_none(), "nothing holds the picture");
 }
 
-/// Many pictures at once are decoded two at a time, each in its turn.
 #[gpui::test]
 fn pictures_are_decoded_two_at_a_time(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -934,9 +870,6 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
     );
 }
 
-/// C3: `+` shows the artifact's four rows with their notes; New note asks the daemon for an
-/// empty note View made at the selected reply and linked to this chat's window (its head, R-B4);
-/// btw opens the btw panel.
 #[gpui::test]
 fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -978,8 +911,6 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
     assert!(wb.read_with(cx, |t, _| t.btw.panel.as_ref().is_some_and(|p| p.win == 1)));
 }
 
-/// Files copied in a file manager are attached as dropped ones are: each that can be, and the line
-/// says what could not (a folder, a file that is gone), whatever its place among them.
 #[gpui::test]
 fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1000,7 +931,6 @@ fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     assert_eq!(status, "src: not a file (and 1 more not attached)");
 }
 
-/// C3: the same file twice is one chip (same name and size); Add an image refuses a text file.
 #[gpui::test]
 fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1019,8 +949,6 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         t.attach_paths(std::slice::from_ref(&a), false, w, cx)
     });
     assert_eq!(chip_names(&wb, cx), ["a.txt"], "no second chip");
-    // Add an image: a text file not attached yet (so no copy check hides it) is refused; it
-    // comes last so the status line still says why.
     wb.update_in(cx, |t, w, cx| t.attach_paths(&[png, b], true, w, cx));
     assert_eq!(
         chip_names(&wb, cx),
@@ -1053,8 +981,6 @@ fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), vec![Call::TurnCancel { node_id: Some(2) }]);
 }
 
-/// The turn's end alone redraws the window: no pointer move, no forced refresh. Window views
-/// are cached, and the derive that changes them runs inside the canvas's own draw.
 #[gpui::test]
 fn a_turn_end_redraws_its_window_without_input(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1084,7 +1010,7 @@ fn a_turn_end_redraws_its_window_without_input(cx: &mut TestAppContext) {
             reason: None,
         }),
     );
-    // Debug bounds of reused (stale) paint linger, so look for the new button.
+    // gpui's `debug_bounds` keeps what earlier frames drew, so look for the new button.
     assert!(cx.debug_bounds("composer-send").is_some());
 }
 
@@ -1111,7 +1037,6 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
         }]
     );
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
-    // A refused prompt (busy) comes back into the input.
     let call = Call::TurnSend {
         node_id: 2,
         prompt: "hello".into(),
@@ -1130,7 +1055,6 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
         })
     });
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "hello");
-    // Esc: normal mode, the canvas has the keys again.
     cx.simulate_keystrokes("escape");
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
@@ -1144,14 +1068,11 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
     let (wb, cx) = open_live(cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
     let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
-    // Nothing sent yet: Up has nowhere to go.
     cx.simulate_keystrokes("enter");
     cx.simulate_input("draft");
     cx.simulate_keystrokes("up");
     assert_eq!(text(cx), "draft");
-    // Up on the only row took the caret to the start, as in a text area: back to the end.
     cx.simulate_keystrokes("end backspace backspace backspace backspace backspace");
-    // Send "one", "two", and "two" again (kept once).
     for p in ["one", "two", "two"] {
         cx.simulate_input(p);
         cx.simulate_keystrokes("enter enter");
@@ -1170,7 +1091,6 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
         camera,
         "the arrows did not pan the canvas"
     );
-    // A recalled prompt can be sent again; a refused (empty) one is not remembered.
     cx.simulate_keystrokes("backspace backspace backspace backspace up up enter");
     assert_eq!(
         sent(&wb, cx),
@@ -1187,8 +1107,6 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
     assert_eq!(text(cx), "one");
 }
 
-/// M67 through the real keymap: Shift+Enter starts a second row, Up walks it before it asks for
-/// history, and Enter sends both rows as one prompt.
 #[gpui::test]
 fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1222,7 +1140,6 @@ fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &m
     assert_eq!(sent(&wb, cx), vec![turn("x\ny")]);
 }
 
-/// Each chat has its own composer history (a chat and its branches share one).
 #[gpui::test]
 fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1241,13 +1158,11 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     cx.simulate_input("first chat");
     cx.simulate_keystrokes("enter enter");
     assert_eq!(sent(&wb, cx).len(), 1);
-    // The other chat: nothing to step back to.
     cx.simulate_keystrokes("escape ]");
     draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
     cx.simulate_keystrokes("enter up");
     assert_eq!(text(cx), "");
-    // Back in the first chat its prompt comes back.
     cx.simulate_keystrokes("escape [");
     draw(cx);
     cx.simulate_keystrokes("enter up");
@@ -1260,9 +1175,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.expect("a chat is selected"));
     let head = win as clerse_protocol::NodeId;
-    // Calls name the shown chain's tip, the root's reply (the daemon resolves its window).
     let tip = 2;
-    // First sight of the window reads its stored mode; until then the pill says auto.
     assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: tip }));
     let mode_of = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -1271,12 +1184,10 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
         })
     };
     assert_eq!(mode_of(&wb, cx), Some(P::Auto));
-    // The one chat of `live_model` is the window of its root, node 1.
     assert_eq!(win, 1);
     let b = cx
         .debug_bounds("win-mode-frame-1")
         .expect("the pill is in the head");
-    // auto -> bypass: the click only asks; the pill changes when the daemon's event comes.
     click(cx, b.center());
     assert_eq!(
         sent(&wb, cx),
@@ -1304,7 +1215,6 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
         account_id: None,
     };
     assert_eq!(sent(&wb, cx), vec![set.clone()]);
-    // The answer to a read or set shows too.
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(
@@ -1324,7 +1234,6 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
 
 #[gpui::test]
 fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppContext) {
-    // R-B4: the click called `submit_now` directly, so `/clear` and friends went to Claude.
     use clerse_theme::components::ComposerHit;
     let (wb, cx) = open_live(cx);
     let click_send = |text: &str, cx: &mut VisualTestContext| {
@@ -1353,14 +1262,12 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
         vec![],
         "/vim is terminal-only: explained, not sent"
     );
-    // Plain text still sends.
     assert!(matches!(
         &click_send("hello", cx)[..],
         [Call::TurnSend { .. }]
     ));
 }
 
-/// The live workbench on a project without a chat.
 fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new("/w");
@@ -1387,7 +1294,6 @@ fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCon
     (wb, vcx)
 }
 
-/// What is typed, attached and picked in a workspace without a chat waits there.
 #[gpui::test]
 fn a_draft_stays_in_the_workspace_it_was_typed_in(cx: &mut TestAppContext) {
     let (wb, cx) = open_empty(cx);
@@ -1438,12 +1344,10 @@ fn a_draft_stays_in_the_workspace_it_was_typed_in(cx: &mut TestAppContext) {
     assert_eq!(there(cx), ("for one".into(), 1, picked));
     open_workspace(&wb, cx, 2, &chat(20, 2));
     assert_eq!(there(cx).0, "for two");
-    // Another window made a chat there meanwhile: the draft is in its box.
     open_workspace(&wb, cx, 3, &chat(30, 3));
     assert_eq!(there(cx).0, "for three");
 }
 
-/// What is typed while a workspace still loads joins the draft that waits in its chat.
 #[gpui::test]
 fn a_draft_is_there_beside_what_was_typed_while_its_workspace_loaded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1470,10 +1374,8 @@ fn a_draft_is_there_beside_what_was_typed_while_its_workspace_loaded(cx: &mut Te
 
 #[gpui::test]
 fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
-    // An empty project's "New chat" placeholder has no daemon window: nothing to clear.
     let (wb, vcx) = open_empty(cx);
     sent(&wb, vcx);
-    // R-C6: it says why.
     let said = |vcx: &mut VisualTestContext| {
         let m = wb.read_with(vcx, |t, _| t.slash.message.clone());
         assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
@@ -1496,7 +1398,6 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
     assert_eq!(text(vcx), "/clear", "explained, not run: the text stays");
 }
 
-/// The read of the chat's `/` list for `account`.
 fn ask_commands(account: i64) -> Call {
     Call::ChatCommands {
         node_id: 1,
@@ -1504,7 +1405,6 @@ fn ask_commands(account: i64) -> Call {
     }
 }
 
-/// `/` lists what the login of the next turn has: another one picked, another list.
 #[gpui::test]
 fn the_slash_list_is_the_picked_accounts(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1558,7 +1458,6 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     let lit = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
-            // What the chat's composer draws, as it draws it.
             let w = t.windows.get(&1).expect("the chat's window").read(cx);
             let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
             match s.map(|s| s.body) {
@@ -1575,12 +1474,10 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     cx.simulate_input("/");
     let (first, _, all) = lit(cx).expect("the list opens on /");
     assert_eq!(first, "/clear");
-    // The chat's commands are asked for once, by its root.
     assert_eq!(sent(&wb, cx), vec![ask_commands(1)]);
     cx.simulate_input("mod");
     assert_eq!(lit(cx), Some(("/model".into(), 1..4, 1)));
     assert!(all > 1);
-    // Enter runs /model: its picker opens, nothing goes out as a turn.
     cx.simulate_keystrokes("enter");
     assert_eq!(sent(&wb, cx), vec![]);
     let open = |t: &Workbench| t.controls.open.map(|(m, _)| m);
@@ -1590,7 +1487,6 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     });
     cx.simulate_keystrokes("enter");
     assert_eq!((text(cx), lit(cx)), (String::new(), None));
-    // Tab fills a pass-through command; Esc shuts the list and keeps the composer.
     cx.simulate_input("/comp");
     cx.simulate_keystrokes("tab");
     assert_eq!((text(cx), lit(cx)), ("/compact ".into(), None));
@@ -1599,7 +1495,6 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     cx.simulate_keystrokes("escape");
     assert_eq!(lit(cx), None);
     assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
-    // An unknown command is sent as typed.
     cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace backspace");
     assert_eq!(text(cx), "");
     cx.simulate_input("/foo");
@@ -1614,8 +1509,6 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
             attachments: vec![],
         }]
     );
-    // A terminal-only command explains itself in the list box; nothing is sent. (A send left
-    // the composer: Enter is back in it.)
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/vim");
     cx.simulate_keystrokes("enter");
@@ -1623,17 +1516,12 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     assert_eq!(text(cx), "/vim");
     let msg = "/vim is not supported in Clerse (it only works in the terminal)";
     assert_eq!(lit(cx), Some((msg.into(), 0..0, 0)));
-    // Leaving the composer takes it away (gpui tells of the lost focus when the next frame
-    // draws).
+    // gpui tells of the lost focus when the next frame draws.
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert_eq!(lit(cx), None);
 }
 
-/// R-C6: the daemon, not the UI, knows where its windows start. A chat 1 -> 2 whose message 3 is
-/// an old branch the daemon runs as a window of its own: the UI's guess is the chat's root, the
-/// daemon's answer names 3. The pill, its pick, `/clear` and the divider follow the answer, and
-/// every call names the shown chain's tip.
 #[gpui::test]
 fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppContext) {
     use clerse_protocol::{ChatCleared, ChatMode, PermissionMode as P};
@@ -1664,7 +1552,6 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
             mode.map(|(mode, _)| mode)
         })
     };
-    // The window is read by its tip; until the answer, the guess (the root, in Bypass) shows.
     assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: 4 }));
     incoming(
         &wb,
@@ -1690,7 +1577,6 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         Some(P::Auto),
         "the daemon's window, not the root's"
     );
-    // The pill steps from the answered window's mode and names the tip.
     click_on(cx, "win-mode-frame-1");
     assert_eq!(
         sent(&wb, cx),
@@ -1700,7 +1586,6 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
             account_id: Some(1),
         }]
     );
-    // `/clear` names the tip; the answer's head carries the cleared divider.
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
@@ -1724,8 +1609,6 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         cleared_empty,
         "post-clear state reads the answered head's epoch (M72)"
     );
-    // A message sent here makes a new tip: until the daemon answers for it, the head already
-    // named for the chain before it stands, never the guess (the root, in Bypass).
     let before = mode_of(cx);
     assert_ne!(before, Some(P::Bypass));
     for n in [
@@ -1763,7 +1646,6 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    // Asked for the window (named by its tip), nothing sent as a turn, nothing changed yet.
     let clear = Call::ChatClear { node_id: 2 };
     assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
     assert!(!is_empty(&wb, cx));
@@ -1813,8 +1695,6 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 
 #[gpui::test]
 fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
-    // R-B4: each keystroke detached its own timer; typing `@c`, `r`, then Backspace let the
-    // first timer fire 20 ms after the Backspace because `c` was wanted again.
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.update(|w, _| w.activate_window());
@@ -1850,7 +1730,6 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     sent(&wb, cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
     let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
-    // The rows the chat's composer draws: (label, lit part), and the lit row.
     let list = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
             let w = t.windows.get(&1).expect("the chat's window").read(cx);
@@ -1881,7 +1760,6 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
         cx.run_until_parked();
     };
     cx.simulate_keystrokes("enter");
-    // Typing is paused for: nothing is asked while the letters still come.
     cx.simulate_input("see @c");
     cx.executor().advance_clock(Duration::from_millis(40));
     cx.simulate_input("r");
@@ -1900,7 +1778,6 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
         vec![ask("cr")],
         "once, for the letters typed"
     );
-    // A slower answer for `c` never replaces the list; the one for `cr` opens it, in order.
     assert_eq!(list(cx), None);
     answer(cx, "cr", &["src/zcr.rs", "crates/a.rs", "docs/cr.md"]);
     answer(cx, "c", &["old.c"]);
@@ -1914,12 +1791,10 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
         ]
     );
     assert_eq!(cursor, 0);
-    // Down then Enter picks the second: the text is `@<path> `, nothing is sent.
     cx.simulate_keystrokes("down enter");
     assert_eq!(text(cx), "see @crates/a.rs ");
     assert_eq!(list(cx), None);
     assert_eq!(sent(&wb, cx), vec![]);
-    // Another `@word`: Esc shuts the list and keeps the text.
     cx.simulate_input("@d");
     cx.executor().advance_clock(Duration::from_millis(100));
     cx.run_until_parked();
@@ -1931,8 +1806,6 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
 }
 
-/// An empty project's window has the pill too (the page: "a window starts in auto"). The mode
-/// picked there is the first chat's: the prompt goes once it is set, and comes back if it cannot be.
 #[gpui::test]
 fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -1994,7 +1867,6 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
         )
     };
     assert_eq!(mode_and_text(cx), (Some(P::Bypass), String::new()));
-    // Refused: the text is back in the box, and the pill still shows the pick.
     let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "disk full");
     assert_eq!(answer(cx, set, Err(no)), vec![]);
     assert_eq!(mode_and_text(cx), (Some(P::Bypass), "hi".to_string()));
@@ -2016,9 +1888,6 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }
 
-/// An open context panel has its numbers asked for: as it opens, and every five minutes while the
-/// window is in front. Shut, or with the window behind others, nothing is asked. It says how old they
-/// are only once something came after them.
 #[gpui::test]
 fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -2127,7 +1996,6 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     assert_eq!(asked(cx), [], "shut");
 }
 
-/// Each reply that ends has its account asked once what is left of its limits.
 #[gpui::test]
 fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -2149,7 +2017,7 @@ fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
         let (id, account) = last.map(|n| (n.id, n.account_id)).unwrap();
         t.with_live(w, cx, |l| {
             l.on_incoming(end(id));
-            l.on_incoming(end(9_999)); // not of this canvas
+            l.on_incoming(end(9_999));
         });
         (id, account)
     });
@@ -2163,8 +2031,6 @@ fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
     assert_eq!(asked, [&once], "after reply {reply}");
 }
 
-/// After a reply that failed, its own numbers are asked for, and those stored with the last whole one:
-/// they are shown when it has none.
 #[gpui::test]
 fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut TestAppContext) {
     use clerse_protocol::NodeStatus;
@@ -2196,8 +2062,6 @@ fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut Te
     assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
 }
 
-/// index.html `.cmeter`, `ctxMeter`: the meter fills to the very share, glides there, and a branch
-/// shows what it began with, in grey, before its first message has an answer.
 #[gpui::test]
 fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -2230,13 +2094,11 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
         })
     };
     draw(cx);
-    // The windows have come in.
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     draw(cx);
     let unknown = (String::new(), 0., None);
     assert_eq!(meters(cx), [unknown.clone(), unknown]);
-    // The lit part, in device pixels.
     let lit = |cx: &mut VisualTestContext| {
         let at = cx.debug_bounds("composer-context").unwrap();
         let ink = clerse_theme::tokens::color(clerse_theme::tokens::TEXT);
@@ -2292,7 +2154,6 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
     assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
 }
 
-/// The bars of the context meter are as wide as each other at every zoom, as on the page.
 #[gpui::test]
 fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -2310,7 +2171,6 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
         draw(cx);
         let at = cx.debug_bounds("composer-context").unwrap();
         let scale = cx.update(|w, _| w.scale_factor());
-        // "x y wxh ..." in device pixels.
         let bars: Vec<(f32, f32)> = (cx.scene().iter())
             .filter(|l| l.contains("quad") && l.contains(track))
             .filter_map(|l| {
@@ -2321,9 +2181,7 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
             })
             .collect();
         assert!(bars.len() >= 9, "{zoom}: {bars:?}");
-        // The last one ends where the meter does.
         let whole = &bars[..bars.len() - 1];
-        // On whole pixels: what stands between two is rounded where it is drawn, each edge alone.
         let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
         let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));
         assert!(all_on, "{zoom}: {bars:?}");
@@ -2334,7 +2192,6 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
     }
 }
 
-/// index.html `textarea.cinput { caret-color: #E0A08C }`.
 #[gpui::test]
 fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
     let (_wb, cx) = open_live(cx);
@@ -2343,7 +2200,6 @@ fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
         draw(cx);
         let ink = clerse_theme::tokens::color(clerse_theme::tokens::ACCENT_TEXT);
         let ink = format!("{ink:?}");
-        // But for the alpha: the window still fades in.
         let ink = ink.split(" a:").next().unwrap();
         (cx.scene().iter()).filter(|l| l.contains(ink)).count()
     };
@@ -2354,9 +2210,6 @@ fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
     assert_eq!(carets(cx), before + 1);
 }
 
-/// The composer's buttons are kept while a reply streams above them. A press on one is still a click
-/// when the pointer goes up, though the window and the button were drawn again between. (Send is
-/// there only while nothing streams: its window is drawn for something else.)
 #[gpui::test]
 fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut TestAppContext) {
     for button in ["composer-stop", "composer-model", "composer-send"] {
@@ -2390,7 +2243,6 @@ fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut Test
         let at = cx.debug_bounds(button).expect(button).center();
         cx.simulate_mouse_down(at, left, none);
         draw(cx);
-        // Off the button and on it again: it looks different each time.
         for at in [at - point(px(0.), px(200.)), at] {
             cx.simulate_mouse_move(at, left, none);
             draw(cx);
@@ -2410,13 +2262,10 @@ fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut Test
     }
 }
 
-/// A long account name in the narrowest chat: the name is cut, the send button stays in its box,
-/// and the pointer on the name, here and in the picker, shows it whole.
 #[gpui::test]
 fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    // Made as narrow as a chat can be, which the canvas keeps.
     let narrow = crate::canvas::layout::CHAT_MIN_W;
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -2428,7 +2277,6 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
         });
         l.dirty = true;
     });
-    // Up to twelve letters the name keeps its width: they fit.
     pick_model(&wb, cx, 0, PickAt::Model(1));
     pick_model(&wb, cx, 0, PickAt::Level(2));
     cx.run_until_parked();
@@ -2459,7 +2307,6 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
 }
 
-/// The picker opens over the model's name, and nothing in the row makes room for it.
 #[gpui::test]
 fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -2469,7 +2316,6 @@ fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppCon
         ["composer-model", "composer-context", "composer-send"]
             .map(|s| cx.debug_bounds(s).expect(s))
     };
-    // A short name keeps its width; a longer one may shrink.
     for (account, model) in [(0, 1), (1, 0)] {
         pick_model(&wb, cx, account, PickAt::Model(model));
         cx.executor()
@@ -2481,8 +2327,6 @@ fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppCon
     }
 }
 
-/// Another app has this chat in Bypass for Codex. A turn from here runs on Claude, in Auto, and the
-/// pill says so; a click picks Bypass for Claude.
 #[gpui::test]
 fn a_bypass_for_another_cli_is_none_here(cx: &mut TestAppContext) {
     use clerse_protocol::{Driver, PermissionMode as P};

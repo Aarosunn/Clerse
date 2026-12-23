@@ -1,16 +1,3 @@
-//! The one drag of the canvas (P1; UX page `winDrag`): anything picked up, a branch, a Views
-//! window, a tab, a View card, a message, moves the same way.
-//!
-//! Nothing else moves while something is held. One outlined box shows the place it takes if it is
-//! let go now: the box starts at the thing's own place, glides to a new place once that place has
-//! held for [`motion::BOX_SETTLE_MS`], and goes back home over nothing. What is held shrinks round
-//! the pointer, so it does not hide the box; let go it glides into the box, and then the box
-//! fades.
-//!
-//! Everything is in canvas px and worked out anew from the pointer and the clock, so the camera
-//! may move and tiles may come and go meanwhile. Pure: no gpui, no model. The workbench's half,
-//! what stands under the pointer and what a drop does, is `canvas::carrying`.
-
 use clerse_protocol::NodeId;
 use clerse_theme::motion;
 use clerse_theme::tokens::{HELD_GONE_SCALE, HELD_OPACITY, HELD_SCALE, PULL_OPACITY};
@@ -19,35 +6,24 @@ use crate::canvas::landing::Target;
 use crate::canvas::motion::lerp;
 use crate::canvas::scene::Rect;
 
-/// A canvas point.
 pub type Pt = (f32, f32);
 
-/// The least part of its size a miniature starts at, however small what it grows out of is.
 const LEAST: f32 = 0.1;
 
-/// Where letting go would put the held thing. Equal places are the same place, wherever its box
-/// is by now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
-    /// Back where it came from: nothing changes.
     Home,
-    /// In the section of this chat.
     In(NodeId, Target),
-    /// On the open canvas, where it is held: the box moves with the pointer.
     Free,
 }
 
-/// How the held thing is drawn now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
-    /// Its top left corner.
     pub corner: Pt,
-    /// Its size, as a part of its own.
     pub scale: f32,
     pub opacity: f32,
 }
 
-/// Let go: on its way into the box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Landing {
     t: f64,
@@ -55,27 +31,21 @@ struct Landing {
     end: End,
 }
 
-/// What becomes of the held thing in its box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
-    /// It stands there, at full size.
     Stands,
     /// A miniature goes into what it is of (its message, its tab), as wide as that.
     Back,
-    /// It is gone, into a symbol.
     Gone,
 }
 
-/// A held card over a hidden tab: after a short stop there, that tab opens (`stPeek`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Peek<T> {
-    /// The tab, since when, and when it was last over it.
     over: Option<(T, f64, f64)>,
 }
 
 impl<T: Copy + PartialEq> Peek<T> {
-    /// It is over `tab` now. True: the tab opens. Away from it for more than
-    /// [`motion::TAB_PEEK_AWAY_MS`], the stop starts anew.
+    /// `true`: the tab opens.
     pub fn over(&mut self, tab: T, now: f64) -> bool {
         let away = motion::TAB_PEEK_AWAY_MS as f64;
         let since = match self.over {
@@ -90,22 +60,17 @@ impl<T: Copy + PartialEq> Peek<T> {
         opens
     }
 
-    /// It is over something else of the section.
     pub fn off(&mut self) {
         self.over = None;
     }
 }
 
-/// Something in the hand, or on its way out of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carry {
-    /// The pointer.
     at: Pt,
     /// From the corner to the point it is held by, at full size.
     grab: Pt,
-    /// Its full width.
     wide: f32,
-    /// A miniature, which grows out of its home into the hand.
     mini: bool,
     t0: f64,
     home: Rect,
@@ -130,7 +95,6 @@ fn mix_pt(a: Pt, b: Pt, k: f32) -> Pt {
 }
 
 impl Carry {
-    /// Picked up at `now` out of `home`, `wide` px wide, held by the point `grab` from its corner.
     pub fn new(home: Rect, wide: f32, grab: Pt, mini: bool, still: bool, now: f64) -> Self {
         Carry {
             at: (home.x + grab.0, home.y + grab.1),
@@ -149,13 +113,11 @@ impl Carry {
         }
     }
 
-    /// It moves in time, in a test that looks at the way there.
     #[cfg(test)]
     pub fn play(&mut self) {
         self.still = false;
     }
 
-    /// Progress of `m`, which started at `since`.
     fn k(&self, m: motion::Motion, since: f64, now: f64) -> f32 {
         if self.still {
             1.
@@ -164,17 +126,14 @@ impl Carry {
         }
     }
 
-    /// It is still in the hand.
     pub fn held(&self) -> bool {
         self.landing.is_none()
     }
 
-    /// The point the pointer holds it by, from its corner at full size.
     pub fn grab(&self) -> Pt {
         self.grab
     }
 
-    /// The pointer is at `at` over `place`, whose box is `rect` (`home`'s for [`Place::Home`]).
     pub fn over(&mut self, at: Pt, place: Place, rect: Rect, now: f64) {
         self.at = at;
         if place != self.want.0 {
@@ -183,7 +142,6 @@ impl Carry {
         self.want = (place, rect);
     }
 
-    /// The thing's own place is at `home` now (its section moved, a tile beside it went).
     pub fn home_is(&mut self, home: Rect) {
         self.home = home;
         for p in [&mut self.goal, &mut self.want] {
@@ -193,8 +151,6 @@ impl Carry {
         }
     }
 
-    /// The box heads for the place under the pointer once that has held for a moment. Every
-    /// frame.
     pub fn step(&mut self, now: f64) {
         let settled = now - self.since >= motion::BOX_SETTLE_MS as f64;
         if self.held() && (self.want.0 == self.goal.0 || settled) {
@@ -210,8 +166,6 @@ impl Carry {
         self.goal = to;
     }
 
-    /// The box now. A place that moves with the pointer is followed without lag once the glide is
-    /// over.
     pub fn box_at(&self, now: f64) -> Rect {
         lerp(
             self.from,
@@ -220,27 +174,22 @@ impl Carry {
         )
     }
 
-    /// How strongly the box shows: it fades in when the drag starts.
     pub fn box_opacity(&self, now: f64) -> f32 {
         self.k(motion::BOX_FADE, self.t0, now)
     }
 
-    /// Where it goes when it goes home.
     pub fn home(&self) -> Rect {
         self.home
     }
 
-    /// Let go over a place where it will stand: it is on its way there, not home.
     pub fn goes_in(&self) -> bool {
         (self.landing).is_some_and(|l| l.end == End::Stands) && self.goal.0 != Place::Home
     }
 
-    /// Let go, on its way home.
     pub fn goes_home(&self) -> bool {
         self.landing.is_some() && self.goal.0 == Place::Home
     }
 
-    /// Let go into `place`, whose box is `rect`; [`Place::Home`]: it goes back.
     pub fn let_go(&mut self, place: Place, rect: Rect, now: f64) {
         let from = self.pose(now);
         self.head_for((place, rect), now);
@@ -253,13 +202,10 @@ impl Carry {
         self.landing = Some(Landing { t: now, from, end });
     }
 
-    /// The box it lands in is at `rect` now.
     pub fn lands_at(&mut self, rect: Rect) {
         self.goal.1 = rect;
     }
 
-    /// The miniature is the real thing from here, `wide` px wide: it goes on from the same spot
-    /// and size.
     pub fn becomes(&mut self, wide: f32) {
         if let Some(l) = &mut self.landing {
             l.from.scale *= self.wide / wide.max(1.);
@@ -309,13 +255,10 @@ impl Carry {
         }
     }
 
-    /// It is in the box: the drag is over, but for the box's fade.
     pub fn landed(&self, now: f64) -> bool {
         (self.landing).is_some_and(|l| self.still || now - l.t >= motion::HELD_LAND.ms as f64)
     }
 
-    /// Something still changes by itself: another frame is wanted. While the pointer rests and
-    /// the box is in place, nothing does.
     pub fn running(&self, now: f64) -> bool {
         let runs = |m: motion::Motion, t: f64| !self.still && now - t < m.ms as f64;
         if self.landing.is_some() {
@@ -342,7 +285,6 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    /// The branch of the page's recording `P1-drop-nothing-branch`.
     const HOME: Rect = Rect {
         x: 1382.,
         y: 122.,
@@ -436,7 +378,6 @@ mod tests {
         let mut c = carry(false);
         let a = r(605., 122., 777., 900.);
         c.over((700., 300.), A, a, 1000.);
-        // Let go before the place held for 70 ms: it counts all the same.
         c.let_go(A, a, 1010.);
         assert!(!c.held() && !c.landed(1010.));
         assert_eq!(c.pose(1010.).scale, 0.55);
@@ -478,17 +419,14 @@ mod tests {
     fn a_hidden_tab_opens_after_450_ms_over_it() {
         let mut p = Peek::default();
         assert!(!p.over(2, 1000.) && !p.over(2, 1449.) && p.over(2, 1450.));
-        // Another tab, and one it left for a while, start anew.
         assert!(!p.over(2, 2000.) && !p.over(3, 2400.) && !p.over(3, 2460.));
         assert!(!p.over(3, 3461.) && !p.over(3, 3910.) && p.over(3, 3911.));
-        // Out of the section for a moment does not; onto something else in it does.
         assert!(!p.over(2, 5000.) && p.over(2, 5900.));
         assert!(!p.over(2, 6000.));
         p.off();
         assert!(!p.over(2, 6460.));
     }
 
-    /// The recording `P3-card-onto-symbol`: it shrinks to a fifth into the symbol and is gone.
     #[test]
     fn let_go_over_a_symbol_it_goes_into_it() {
         let mut c = carry(false);
@@ -508,7 +446,6 @@ mod tests {
         assert!(c.landed(1260.));
     }
 
-    /// A tab put down in its own row: its miniature goes into the tab, as wide as that.
     #[test]
     fn let_go_in_its_row_a_tab_goes_back_into_it() {
         let mut c = Carry::new(r(900., 100., 120., 23.), 600., (70., 14.), true, false, 0.);

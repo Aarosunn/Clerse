@@ -1,10 +1,7 @@
-//! Under a message of yours (C18, ADR 0024): hover shows retry / edit / copy / branch; retry and a
-//! saved edit reach the daemon as `turn.resend`, whose turn takes the old one's place.
+//! ADR 0024.
 
 use super::*;
 
-/// A live canvas whose message 1 says something (an empty message draws no bubble), in a
-/// 1600 x 1000 active window.
 pub(super) fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -17,7 +14,6 @@ pub(super) fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Vis
     (wb, cx)
 }
 
-/// Where node `n` is drawn: (window, item).
 fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -32,7 +28,6 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.msg_edit.is_some())
 }
 
-/// Move the pointer onto user message `n`.
 pub(super) fn hover(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -47,7 +42,6 @@ pub(super) fn hover(
     (w, i)
 }
 
-/// The pill on window 1's first message: `n/N`, or None without one.
 fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -72,7 +66,6 @@ fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> bool 
     })
 }
 
-/// The daemon's events that put attempt `to` in the place of `from`, both attempts at message 1.
 fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: NodeId) {
     for (id, replaced) in [(from, true), (to, false)] {
         let mut n = wb.read_with(cx, |t, _| {
@@ -89,7 +82,6 @@ fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: 
     draw(cx);
 }
 
-/// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
 fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_protocol::NodeStatus) {
     let mut user = node(3, None, Role::User);
     user.content.text = "Make the timeout configurable".into();
@@ -138,8 +130,6 @@ fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppC
             options: Default::default(),
         }]
     );
-    // The new attempt is shown in the old one's place, in the same window. No pill: a retry is
-    // no version of the message.
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     assert_eq!(pill(&wb, cx), None);
     assert!(drawn(&wb, cx, 4) && !drawn(&wb, cx, 2));
@@ -149,14 +139,11 @@ fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppC
             .count()
     });
     assert_eq!(threads, 1, "no extra window for the old attempt");
-    // `turn.restore` (undo): the first attempt and its answer are back.
     stands(&wb, cx, 3, 1);
     assert!(drawn(&wb, cx, 2) && !drawn(&wb, cx, 4));
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// The branch button opens an empty window with the message's text in its box, also while the
-/// chat's turn runs. Nothing is sent until the user does, and undo takes the window back.
 #[gpui::test]
 fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -165,7 +152,6 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         t.input.update(cx, |i, _| i.fill("half a thought".into()));
     });
     let options = wb.update(cx, |t, _| {
-        // The window's own pick, not what its messages asked for.
         t.controls.seed(
             1,
             clerse_protocol::TurnOptions {
@@ -209,11 +195,9 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     answer(cx, &made, json!(head));
     assert_eq!(boxed(cx), (Some(5), text.into(), text.len()));
     assert_eq!(sent(&wb, cx), []);
-    // The box has the keys: what is typed changes the message.
     cx.simulate_input(" now");
     assert_eq!(boxed(cx).1, format!("{text} now"));
 
-    // Undo: the window goes, and the chat's own unsent text is in its box.
     let step = |cx: &mut VisualTestContext, back: bool| {
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
@@ -229,7 +213,6 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     draw(cx);
     assert_eq!(boxed(cx).0, Some(1));
     assert_eq!(boxed(cx).1, "half a thought");
-    // Redo: back, with what was typed.
     let back = Call::NodeRestore { node_id: 5 };
     assert_eq!(step(cx, false), std::slice::from_ref(&back));
     answer(cx, &back, json!([head]));
@@ -252,11 +235,9 @@ fn edit_opens_the_bubble_and_enter_sends_the_new_text_in_its_place(cx: &mut Test
         cx.debug_bounds("edit-form").is_some(),
         "the bubble is an editor"
     );
-    // Esc cancels: nothing is sent.
     cx.simulate_keystrokes("escape");
     assert!(cx.debug_bounds("edit-form").is_none());
     assert!(sent(&wb, cx).is_empty());
-    // Typed letters are text (the canvas keys stay out), Enter saves.
     hover(&wb, cx, 1);
     click_on(cx, sel(format!("edit-{w}-{i}")));
     cx.simulate_input(" per tool");
@@ -295,8 +276,6 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
     );
 }
 
-/// One turn per window: while its answer runs nothing replaces a message of it. A changed text
-/// stays in its editor to be saved later; an unchanged one just closes.
 #[gpui::test]
 fn while_the_window_answers_retry_and_save_wait_and_the_editor_stays(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -357,14 +336,12 @@ fn an_attempt_that_is_replaced_while_it_is_edited_closes_its_editor(cx: &mut Tes
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// The open bubble editor's text.
 fn edit_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     wb.read_with(cx, |t, cx| {
         (t.msg_edit.as_ref()).map(|e| e.editor.read(cx).text().to_string())
     })
 }
 
-/// Saved while there is no daemon, a changed text stays in its editor and goes out once there is one.
 #[gpui::test]
 fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -401,7 +378,6 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
         [Call::TurnResend { node_id: 1, prompt: Some(p), .. }] if p == changed
     ));
 
-    // A reply's shown text too.
     let (w, i) = at(&wb, cx, 2);
     wb.update_in(cx, |t, window, cx| t.edit_reply(w, i, window, cx));
     cx.run_until_parked();
@@ -417,7 +393,6 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
     ));
 }
 
-/// A piece of reply 4 arrives, to the message after reply 2.
 fn piece(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for (id, parent, role) in [(3, 2, Role::User), (4, 3, Role::Assistant)] {
         let there = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.message(id).is_some());
@@ -442,8 +417,6 @@ fn boxed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string())
 }
 
-/// The composer had the keys before (insert mode): each piece of a reply gave them back to it, and
-/// Enter sent there what was typed for the message.
 #[gpui::test]
 fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -465,7 +438,6 @@ fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppConte
         cx.simulate_input("two");
         assert!(edit_text(&wb, cx).unwrap().ends_with("one two"));
         assert_eq!(boxed(&wb, cx), "");
-        // Closed, the composer has them again.
         cx.simulate_keystrokes("escape");
         piece(&wb, cx);
         cx.simulate_input("three");
@@ -476,7 +448,6 @@ fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppConte
     }
 }
 
-/// Whatever field it is.
 #[gpui::test]
 fn an_event_takes_the_keys_from_no_other_field(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -492,7 +463,6 @@ fn an_event_takes_the_keys_from_no_other_field(cx: &mut TestAppContext) {
     }
 }
 
-/// An editor that stays behind in another workspace does not keep the keys.
 #[gpui::test]
 fn another_workspace_does_not_leave_the_keys_in_an_editor_of_the_last(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -516,7 +486,6 @@ fn another_workspace_does_not_leave_the_keys_in_an_editor_of_the_last(cx: &mut T
     }
 }
 
-/// A new chat asked for while a message is edited: the keys are in the new chat's box.
 #[gpui::test]
 fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -543,8 +512,6 @@ fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
     assert!(typing);
 }
 
-/// One click into the box of a window that is not selected: the words go there. They were taken for
-/// keys of the canvas ("e": rename).
 #[gpui::test]
 fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -579,8 +546,6 @@ fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
     }
 }
 
-/// So does a click on the free room of a box, selected or not, and on the line in it that says what
-/// the next message costs; one on a control does that control's work and types nothing.
 #[gpui::test]
 fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -607,7 +572,6 @@ fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
     let typing = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         cx.update(|w, cx| wb.read(cx).input.read(cx).focus.is_focused(w))
     };
-    // Under the text of the box that is not selected.
     let text = cx.debug_bounds(sel(format!("box-{branch}"))).unwrap();
     let under = point(text.center().x, text.bottom() + px(4.));
     cx.simulate_click(under, Modifiers::none());
@@ -616,7 +580,6 @@ fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
     assert_eq!(boxed(&wb, cx), "e one");
     let now = wb.read_with(cx, |t, _| (t.composer_win, t.renaming.is_some()));
     assert_eq!(now, (Some(branch), false));
-    // One of its controls: nothing is typed.
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(!typing(&wb, cx));
@@ -624,7 +587,6 @@ fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
     assert!(!typing(&wb, cx), "a control");
     cx.simulate_keystrokes("escape");
     draw(cx);
-    // The selected one, over its text.
     let text = cx.debug_bounds(sel(format!("box-{main}"))).unwrap();
     cx.simulate_click(text.center(), Modifiers::none());
     cx.simulate_keystrokes("escape");
@@ -636,7 +598,6 @@ fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(main));
 }
 
-/// What was changed in a message waits in its editor while another workspace is open.
 #[gpui::test]
 fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -649,15 +610,12 @@ fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {
     open_workspace(&wb, cx, 1, &nodes);
     let changed = "Make the timeout configurable again";
     assert_eq!(edit_text(&wb, cx).as_deref(), Some(changed));
-    // Its message is gone by then: nothing to edit.
     open_workspace(&wb, cx, 2, &[]);
     nodes.clear();
     open_workspace(&wb, cx, 1, &nodes);
     assert!(!editing(&wb, cx));
 }
 
-/// The text a reply shows, changed while the connection broke: back in its editor, unless the
-/// daemon has it.
 #[gpui::test]
 fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -700,9 +658,6 @@ fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAp
     }
 }
 
-/// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
-/// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
-/// emptied text sends nothing.
 #[gpui::test]
 fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     cx: &mut TestAppContext,
@@ -716,17 +671,15 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
         Some("Make the timeout configurable be")
     );
     assert!(sent(&wb, cx).is_empty(), "no canvas key ran");
-    // Another field (the composer) takes the focus; the bubble stays open (the artifact's).
     cx.update(|w, cx| {
         let input = wb.read(cx).input.clone();
         w.focus(&input.read(cx).focus);
     });
-    // (gpui tells of the lost focus when the next frame draws.)
+    // gpui tells of the lost focus when the next frame draws.
     draw(cx);
     let focused = cx.update(|w, cx| wb.read(cx).msg_edit_focused(w, cx));
     assert!(!focused, "the editor lost the focus");
     assert!(editing(&wb, cx));
-    // Back to what was sent, then Save: nothing goes out.
     cx.update(|w, cx| {
         let e = wb.read(cx).msg_edit.as_ref().unwrap().editor.clone();
         w.focus(&e.read(cx).focus);
@@ -739,7 +692,6 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
     };
     assert_eq!(status(&wb, cx), "edit cancelled");
-    // Emptied, then Save: nothing either.
     hover(&wb, cx, 1);
     click_on(cx, sel(format!("edit-{w}-{i}")));
     let backspaces = vec!["backspace"; 40].join(" ");
@@ -750,8 +702,6 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(!editing(&wb, cx));
 }
 
-/// R-A7 minor: an undone retry in the selected window moves the selection to the shown chain's
-/// tip, so the next prompt continues the attempt on screen.
 #[gpui::test]
 fn an_undone_retry_moves_the_selection_and_the_next_prompt_to_the_old_turn(
     cx: &mut TestAppContext,
@@ -778,8 +728,6 @@ fn an_undone_retry_moves_the_selection_and_the_next_prompt_to_the_old_turn(
     );
 }
 
-/// R-A7: a message right after a `/clear` divider shares its node with the divider; Edit opens
-/// the message's own editor, not one for the divider (which draws none and trapped the keys).
 #[gpui::test]
 fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -799,7 +747,6 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         Incoming::msg(ServerMsg::event(Event::NodeCreated { node: reply })),
     );
     draw(cx);
-    // M72: after `/clear`, only the new epoch's messages show; node 3 is item 0.
     incoming(
         &wb,
         cx,
@@ -837,9 +784,6 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     );
 }
 
-/// R-A7: a retry made elsewhere (another client, the socket) while reply 2 is selected: the
-/// selection would stay in the attempt no longer shown, and the next prompt would go there. It
-/// moves to the shown chain, so Enter continues the attempt on screen.
 #[gpui::test]
 fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -876,9 +820,6 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
     );
 }
 
-/// F1a (ADR 0013 / 0015): the mode read, the pill's pick and `/clear` name the chain on screen by
-/// its tip (the retry's reply, 4), which the daemon resolves to the window; after an undo, the
-/// first attempt's tip (2).
 #[gpui::test]
 fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -895,7 +836,6 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     };
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     draw(cx);
-    // The window is asked for by its new tip.
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatGetMode { node_id: 4 }]
@@ -913,7 +853,6 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 4 }]);
-    // Undone: the old tip.
     cx.simulate_keystrokes("escape");
     stands(&wb, cx, 3, 1);
     click_on(cx, "win-mode-frame-1");
@@ -927,9 +866,6 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     );
 }
 
-/// C28 (ADR 0024): after an edit of a chat's first message, its title still comes from the
-/// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
-/// in the crumb of a branch made inside the new attempt.
 #[gpui::test]
 fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
     cx: &mut TestAppContext,
@@ -973,8 +909,6 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
     assert_eq!(crumb.get(1).map(String::as_str), Some("Named"), "{crumb:?}");
 }
 
-/// A hidden reply is one line across the text column, in full screen too, and a click on it opens
-/// the reply again.
 #[gpui::test]
 fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -1016,8 +950,6 @@ fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
     }
 }
 
-/// The line of a hidden reply stands 6 px under the message above it and keeps the room of the
-/// turn's time below, in a chat longer than its window too (UX page `.rfold`, `.tdur`).
 #[gpui::test]
 fn a_hidden_replys_line_has_the_pages_room(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -1044,8 +976,6 @@ fn a_hidden_replys_line_has_the_pages_room(cx: &mut TestAppContext) {
     assert!((below - 45.).abs() < 1.5, "{below} px over the mark");
 }
 
-/// The messages run on under the box's branch tab, as far as the box: the mark at the end stands
-/// 32 px over the tab (UX page: 26 + 30 px over the box, less the tab's 24).
 #[gpui::test]
 fn the_end_mark_stands_right_over_the_composer(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -1059,7 +989,6 @@ fn the_end_mark_stands_right_over_the_composer(cx: &mut TestAppContext) {
     let mark = cx.debug_bounds("tail-mark").unwrap();
     let boxed = cx.debug_bounds("composer-box").unwrap();
     let k = wb.read_with(cx, |t, _| t.camera.zoom);
-    // Its row ends with the list.
     let gap = f32::from(boxed.top() - mark.bottom()) / k;
     assert!(gap.abs() < 1.5, "{gap}");
 }

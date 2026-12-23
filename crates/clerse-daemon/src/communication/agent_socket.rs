@@ -1,10 +1,6 @@
 //! The socket of the agent tools (ADR 0031), beside the clients' one. The CLI of a chat starts
 //! `clerse-daemon agent-tools` ([`relay`]), which only passes lines between that CLI and this socket.
 //! Its first line is a key, made for that one CLI session: it says whose tools these are.
-//!
-//! The key is no secret from the agent, whose shell can read the CLI's command line. So it opens
-//! nothing but the two tools, one connection at a time, and what a call may do is decided where it is
-//! done (`features/agent_tools.rs`).
 
 use super::socket::{Line, listen, read_line};
 use crate::App;
@@ -21,32 +17,24 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-/// The argument that makes this program [`relay`] and no daemon.
 pub const RELAY_ARG: &str = "agent-tools";
 /// What the CLI gives [`relay`]. `CLERSE_*` never reaches a CLI's own environment
 /// (`drivers::process::scrub_inherited_env`), so these are only in its settings for this server.
 pub(crate) const SOCKET_ENV: &str = "CLERSE_AGENT_SOCKET";
 pub(crate) const KEY_ENV: &str = "CLERSE_AGENT_KEY";
 
-/// How long a new connection has for its key.
 const KEY_WAIT: Duration = Duration::from_secs(2);
-/// A key's line, with room to spare.
 const MAX_KEY: usize = 256;
-/// The longest line after that: a task is text that a model wrote.
 const MAX_LINE: usize = 1024 * 1024;
-/// Calls of one session at once; the next line waits.
 const MAX_CALLS: usize = 16;
 
-/// How a CLI starts the relay.
 #[derive(Debug, Clone)]
 pub(crate) struct Server {
-    /// This program.
     pub program: String,
     pub socket: String,
 }
 
-/// Opens the socket for the relay `program` beside the clients' socket `main`, whose lock the caller
-/// holds. Err: why there are no agent tools.
+/// The caller holds the lock of `main`. Err: why there are no agent tools.
 pub(crate) fn open(program: &Path, main: &Path) -> io::Result<(Server, UnixListener)> {
     let text = |p: &Path| {
         let text = p.to_str().map(str::to_owned);
@@ -61,7 +49,6 @@ pub(crate) fn open(program: &Path, main: &Path) -> io::Result<(Server, UnixListe
         socket: text(&socket)?,
     };
     match std::fs::symlink_metadata(&socket) {
-        // Ours, from a daemon that crashed: another one would hold the lock.
         Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(&socket)?,
         Ok(_) => {
             let why = format!("{} is in the way (it is not a socket)", socket.display());
@@ -79,13 +66,11 @@ fn beside(main: &Path) -> PathBuf {
     main.with_file_name(name)
 }
 
-/// The keys that open the socket now.
 #[derive(Default)]
 pub(crate) struct Keys(Mutex<HashMap<String, Entry>>);
 
 struct Entry {
     caller: Arc<Caller>,
-    /// Somebody is connected with it.
     in_use: bool,
     /// Closes when the [`Key`] is dropped.
     alive: watch::Receiver<()>,
@@ -147,7 +132,6 @@ impl Drop for Key {
     }
 }
 
-/// Who is connected with a key.
 struct Peer {
     caller: Arc<Caller>,
     alive: watch::Receiver<()>,
@@ -156,7 +140,6 @@ struct Peer {
 }
 
 impl Peer {
-    /// Its session is over.
     async fn over(&mut self) {
         while self.alive.changed().await.is_ok() {}
     }
@@ -170,8 +153,6 @@ impl Drop for Peer {
     }
 }
 
-/// One connection. Without a good key it is closed, and nothing says why. A call that is still
-/// waited for ends with the connection.
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -195,7 +176,6 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
             Some(said) = calls.join_next() => said.ok().flatten(),
             line = read_line(&mut rd, &mut buf, MAX_LINE), if calls.len() < MAX_CALLS => match line {
                 Line::Got(line) => {
-                    // On its own: a wait for an agent must not hold up what comes after it.
                     let tools = tools.clone();
                     calls.spawn(async move { answer(&line, &*tools).await });
                     None
@@ -206,7 +186,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
         if let Some(said) = said {
             let written = tokio::select! {
                 biased;
-                _ = peer.over() => return, // also when nobody reads
+                _ = peer.over() => return,
                 written = wr.write_all(said.as_bytes()) => written,
             };
             if written.is_err() {
@@ -217,7 +197,6 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
 }
 
 /// `clerse-daemon agent-tools`: says the key, then passes lines both ways until either side closes.
-/// A CLI starts it, in its own process group: it goes when the CLI is killed.
 pub fn relay() -> ExitCode {
     match pass() {
         Ok(()) => ExitCode::SUCCESS,
@@ -239,7 +218,6 @@ fn pass() -> io::Result<()> {
     let mut answers = daemon.try_clone()?;
     std::thread::spawn(move || {
         let done = io::copy(&mut answers, &mut io::stdout());
-        // The other thread waits for the CLI, which may have nothing more to say.
         std::process::exit(i32::from(done.is_err()));
     });
     io::copy(&mut io::stdin(), &mut daemon)?;
@@ -252,7 +230,6 @@ mod tests {
     use crate::data::store::Store;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
-    /// A connection that says `first`.
     async fn connect(app: &Arc<App>, first: &str) -> BufReader<UnixStream> {
         let (mut ours, theirs) = UnixStream::pair().unwrap();
         app.spawn(serve(app.clone(), theirs));
@@ -260,10 +237,8 @@ mod tests {
         BufReader::new(ours)
     }
 
-    /// What it gets until it is closed.
     async fn rest(mut c: BufReader<UnixStream>) -> String {
         let mut said = String::new();
-        // Closed with something unread, it is a reset.
         let _ = tokio::time::timeout(Duration::from_secs(30), c.read_to_string(&mut said))
             .await
             .expect("it is closed");
@@ -306,7 +281,6 @@ mod tests {
         assert_eq!(rest(second).await, "", "somebody is connected with it");
         assert_eq!(ping(&mut first).await, pong(), "and goes on");
 
-        // The CLI starts its server again.
         drop(first);
         let limit = Duration::from_secs(30);
         let again = tokio::time::timeout(limit, async {
@@ -337,14 +311,13 @@ mod tests {
             PING_AFTER.to_owned(),
             format!("{almost}{PING_AFTER}"),
             "x".repeat(10_000),
-            String::new(), // says nothing at all
+            String::new(),
             almost.to_owned(),
         ] {
             assert_eq!(rest(connect(&app, &first).await).await, "", "{first:.70}");
         }
     }
 
-    /// A side question has the list, and nothing behind it.
     #[tokio::test]
     async fn a_refused_caller_sees_the_tools_and_can_call_none() {
         let (_dir, app) = app();
@@ -369,7 +342,6 @@ mod tests {
         }
     }
 
-    /// Only a socket of ours is taken away, and only the tools are off when one cannot be made.
     #[tokio::test]
     async fn a_stale_socket_is_replaced_and_a_file_is_not() {
         let dir = tempfile::tempdir().unwrap();

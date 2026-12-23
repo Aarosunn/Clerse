@@ -31,8 +31,6 @@ pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
-/// One work at a time for each folder. So a drive that is gone for good keeps one thread for each, and
-/// not one more with every message.
 #[derive(Default, Clone)]
 pub(crate) struct Late(Arc<AtWork>);
 
@@ -40,7 +38,6 @@ pub(crate) struct Late(Arc<AtWork>);
 struct AtWork {
     /// The folders that somebody works for. True: it takes too long, and nobody waits for it any more.
     folders: Mutex<HashMap<PathBuf, bool>>,
-    /// One of them is done, or late.
     news: Condvar,
 }
 
@@ -116,7 +113,6 @@ impl Late {
     }
 }
 
-/// One work, until it is done.
 struct One(Late, PathBuf);
 
 impl Drop for One {
@@ -155,7 +151,6 @@ mod tests {
         assert_eq!(late.run(folder, LONG, |_| 3), Some(3));
     }
 
-    /// Each send, agent and card looks. On a drive that is gone for good each would leave a thread.
     #[test]
     fn many_who_come_at_once_leave_one_thread_that_hangs() {
         let (late, folder) = (Late::default(), Path::new("/a"));
@@ -200,7 +195,6 @@ mod tests {
         assert_eq!(late.run(folder, LONG, |_| 1), Some(1));
     }
 
-    /// With one thread for all tasks: the other one goes on while this one waits.
     #[test]
     fn the_other_tasks_go_on_meanwhile() {
         let runtime = tokio::runtime::Builder::new_multi_thread()

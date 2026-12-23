@@ -1,9 +1,6 @@
-//! The bounded queue from the reader of a connection to one chat: bounded by its messages and by the
-//! bytes of the lines they came in.
-//!
-//! A chat that reads too slowly holds the reader back for a limited time in all, then loses its
-//! place ([`End::TooSlow`]), so one stuck chat cannot freeze the others. Nor can many together:
-//! [`Patience`].
+//! The bounded queue from the reader of a connection to one chat. A chat that reads too slowly
+//! holds the reader back for a limited time, then loses its place ([`End::TooSlow`]): one stuck
+//! chat must not freeze the others.
 
 use super::link::{Exit, Limits, Link};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,10 +9,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::time::timeout;
 
-/// Why no more messages come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
-    /// The process is gone; a running turn was cut off.
     Closed(Exit),
     /// The queue stayed full. The conversation may still be working: interrupt its turn.
     TooSlow,
@@ -23,10 +18,8 @@ pub enum End {
     Replaced,
 }
 
-/// How long full queues may still hold the reader back, over all threads: several stuck chats, one
-/// after the other, must not freeze the others either. At most two `Limits::stall` at once; a
-/// quarter of the time that passes is won back. So of any `t` it takes at most `2 * stall + t / 4`,
-/// which leaves room for a reply within `Limits::stop`.
+/// How long full queues may still hold the reader back, all together: at most two `Limits::stall`
+/// at once; a quarter of the time that passes is won back.
 pub struct Patience {
     left: Duration,
     at: Instant,
@@ -47,28 +40,26 @@ impl Patience {
         self.left
     }
 
-    /// The reader was held back for `waited`, until `now`.
     pub fn spend(&mut self, waited: Duration, now: Instant) {
         self.left = self.left.saturating_sub(waited);
         self.at = now;
     }
 }
 
-/// A message with the room it takes until it is read.
+/// With the room it takes until it is read.
 type Queued<M> = (M, Option<OwnedSemaphorePermit>);
 
-/// The reader's side.
 pub struct Slot<M> {
     queue: mpsc::Sender<Queued<M>>,
     /// Bytes that may still wait, of `bytes` in all.
     room: Arc<Semaphore>,
     bytes: usize,
     first: mpsc::UnboundedSender<M>,
-    /// How many messages the chat has not taken in ([`Self::unread`]).
+    /// How many messages the chat has not taken in.
     waiting: Arc<watch::Sender<usize>>,
     /// Also tells two owners of the same conversation apart.
     end: Arc<OnceLock<End>>,
-    /// Microseconds it has held the reader back. Only the reader uses it.
+    /// Microseconds it has held the reader back.
     stalled: Arc<AtomicU64>,
 }
 
@@ -86,7 +77,6 @@ impl<M> Clone for Slot<M> {
     }
 }
 
-/// The chat's side.
 pub struct Inbox<M> {
     queue: mpsc::Receiver<Queued<M>>,
     first: mpsc::UnboundedReceiver<M>,
@@ -130,7 +120,7 @@ impl<M> Slot<M> {
         Arc::ptr_eq(&self.end, &other.end)
     }
 
-    /// Says why the messages stop. The first reason counts. Before the slot is let go of, always.
+    /// The first reason counts. Before the slot is let go of, always.
     pub fn end(&self, why: End) {
         let _ = self.end.set(why);
     }
@@ -140,12 +130,12 @@ impl<M> Slot<M> {
         let _ = self.first.send(message);
     }
 
-    /// Has something arrived that the chat has not taken in? It has once it asks for the next message.
+    /// Has something arrived that the chat has not taken in? It has once it asks for the next
+    /// message.
     pub fn unread(&self) -> bool {
         *self.waiting.borrow() > 0
     }
 
-    /// Waits until it has all, or is gone.
     pub async fn all_read(&self) {
         let mut waiting = self.waiting.subscribe();
         tokio::select! {
@@ -166,24 +156,21 @@ impl<M> Slot<M> {
         sent
     }
 
-    /// Queues `message` from the reader, waiting for at most `Limits::stall` in all since the chat
-    /// last caught up, and for no more than the link's [`Patience`].
-    /// `false`: nobody gets it, and the slot should be forgotten.
+    /// From the reader. `false`: nobody gets it, and the slot should be forgotten.
     pub async fn deliver(&self, message: M, link: &Link) -> bool {
-        self.waiting.send_modify(|n| *n += 1); // if it does not get there, the slot is over
+        self.waiting.send_modify(|n| *n += 1);
         let stall = link.limits.stall;
         let half_free = |free: usize, all: usize| free * 2 >= all;
         if half_free(self.queue.capacity(), self.queue.max_capacity())
             && half_free(self.room.available_permits(), self.bytes)
         {
-            self.stalled.store(0, Ordering::Relaxed); // it has caught up
+            self.stalled.store(0, Ordering::Relaxed);
         }
         let stalled = Duration::from_micros(self.stalled.load(Ordering::Relaxed));
         let since = Instant::now();
         let in_all = link.patience().left(stall, since);
         let left = stall.saturating_sub(stalled).min(in_all);
-        // A line longer than all of the room takes all of it. If the chat goes, so does what waits,
-        // and there is room.
+        // A line longer than all of the room takes all of it.
         let bytes = link.line_bytes().min(self.bytes) as u32;
         let sent = timeout(left, async {
             let place = self.queue.reserve().await.ok()?;
@@ -215,7 +202,7 @@ impl<M> Slot<M> {
 }
 
 impl<M> Inbox<M> {
-    /// The next message; after the last one, why there are no more. Cancel safe.
+    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<M, End> {
         if std::mem::take(&mut self.taking) {
             self.waiting.send_modify(|n| *n -= 1);

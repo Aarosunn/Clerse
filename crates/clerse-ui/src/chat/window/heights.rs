@@ -1,36 +1,29 @@
-//! Which of a thread's messages a frame builds. A message keeps the height it was last laid out
-//! at, so everything out of view is one blank box of the right size; a message nobody has laid
-//! out yet has an estimate, and a few of those are measured per frame, nearest the view first.
-//! No frame ever builds a whole long thread (gpui keeps the memory of its largest frame).
+//! Which of a thread's messages a frame builds. A message keeps the height it was last laid out at,
+//! so everything out of view is one blank box; one not laid out yet has an estimate, and a few of
+//! those are measured per frame.
 //!
-//! Pure: heights and offsets in, what to build out. Px are screen px at the current scale. Heights are
-//! added up as `f64`: a long chat is a million px tall, where the next `f32` is 0.06 px away.
+//! Px are screen px at the current scale. Heights are added up as `f64`: a long chat is a million
+//! px tall, where the next `f32` is 0.06 px away.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
 use super::rows::RowId;
 
-/// How far past each edge of the view messages are still built, as a share of its height: enough
-/// that a wheel step lands on built messages, little enough that most of a frame is what shows.
+/// How far past each edge of the view messages are still built, as a share of its height.
 pub(super) const OVERDRAW: f32 = 0.25;
 
-/// Messages measured ahead per frame. A thread with no more than this left to measure (and
-/// within [`MEASURE_BUDGET`] blocks) builds them in place at once.
+/// Messages measured ahead per frame.
 pub(super) const MEASURE_BATCH: usize = 16;
 
-/// Maximum block/element weight measured in one frame (gpui retains the element arena, taffy
-/// tree, and line-layout capacity of its largest single frame). At least one message is always
-/// measured when any wait, so a single long reply still makes progress without piling 16 long
-/// replies into one frame.
+/// Block weight measured in one frame: gpui keeps the memory of its largest frame.
 pub(super) const MEASURE_BUDGET: usize = 64;
 
-/// What every height depends on besides the message itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Basis {
     /// Screen px per design px.
     pub scale: f32,
-    /// The window's width in design px.
+    /// In design px.
     pub width: f32,
     /// Main-thread type, and the text column beside the margin icons.
     pub big: bool,
@@ -38,8 +31,7 @@ pub(super) struct Basis {
 }
 
 impl Basis {
-    /// Text wraps the same by both: they differ in the zoom at most, so a height by one is the
-    /// height by the other but for the scale (and the rounding of a line to whole px).
+    /// They differ in the zoom at most.
     pub fn wraps_as(self, other: Basis) -> bool {
         Basis { scale: 1., ..self } == Basis { scale: 1., ..other }
     }
@@ -47,13 +39,11 @@ impl Basis {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Height {
-    /// As laid out.
     Laid(f32),
     /// As laid out at another zoom, scaled to this one: laid out again when it is near the view,
-    /// not measured beside the list before the zoom rests ([`Heights::rest`]). A zoom step then
-    /// costs what is in view, not the thread.
+    /// not measured before the zoom rests ([`Heights::rest`]).
     Scaled(f32),
-    /// As laid out before the message changed out of view: good enough until it is near the view.
+    /// As laid out before the message changed out of view.
     Stale(f32),
     /// Never laid out like this: to be measured.
     Guess(f32),
@@ -67,7 +57,6 @@ impl Height {
     }
 }
 
-/// One child of the scroll list.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Part {
     Item(usize),
@@ -75,7 +64,6 @@ pub(super) enum Part {
     Blank(Range<usize>, f64),
 }
 
-/// A frame's scroll list.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Plan {
     pub parts: Vec<Part>,
@@ -85,10 +73,9 @@ pub(super) struct Plan {
     pub in_parts: Option<usize>,
 }
 
-/// Where the list scrolls to as it is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Goal {
-    /// It stays at this offset (0 at the top, negative below).
+    /// 0 at the top, negative below.
     Stay(f32),
     Tail,
     /// Message `i` stands where the first one does at the top; at the tail if that comes first.
@@ -97,7 +84,7 @@ pub(super) enum Goal {
     Show(usize, f32),
 }
 
-/// The list's fixed measures: space above the first message, between two, and the view's height.
+/// Space above the first message, between two, and the view's height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Frame {
     pub pad_top: f32,
@@ -114,16 +101,15 @@ pub(super) struct Heights {
     rows: Vec<Height>,
     /// The heights of the last frame's list, while its messages and basis are still these.
     drawn: Vec<f32>,
-    /// Heights of another zoom are being measured: beside the list, however few, since only
-    /// there a correction above the view does not move what shows.
+    /// Heights of another zoom are being measured: beside the list, however few, since only there a
+    /// correction above the view does not move what shows.
     resettling: bool,
-    /// See [`Heights::in_parts`].
     in_parts: Option<usize>,
 }
 
 impl Heights {
-    /// The thread is now `keys`, laid out by `basis`. `changed(i)`: message `i` is not what it
-    /// was when its height was taken; `guess(i)`: its height by the length of its text.
+    /// `changed(i)`: message `i` is not what it was when its height was taken; `guess(i)`: its
+    /// height by the length of its text.
     pub fn update(
         &mut self,
         basis: Basis,
@@ -149,8 +135,6 @@ impl Heights {
         let old: HashMap<RowId, Height> = (self.keys.iter().copied())
             .zip(self.rows.drain(..))
             .collect();
-        // The last message reserves room for its icons, so becoming or ceasing to be it counts
-        // as a change.
         let last = (self.keys.last().copied(), keys.last().copied());
         self.rows = (keys.iter().enumerate())
             .map(|(i, k)| match old.get(k) {
@@ -164,7 +148,6 @@ impl Heights {
                         h => Height::Scaled(h.px() * ratio),
                     }
                 }
-                // Out of view it can wait as before, whatever the zoom.
                 Some(h @ (Height::Laid(_) | Height::Scaled(_) | Height::Stale(_)))
                     if same_wrap && same_keys =>
                 {
@@ -179,7 +162,7 @@ impl Heights {
         self.drawn.clear();
     }
 
-    /// The zoom rests: heights of another zoom are to be measured, of the messages `now(i)`.
+    /// Heights of another zoom are to be measured, of the messages `now(i)`.
     pub fn rest(&mut self, now: impl Fn(usize) -> bool) {
         for (i, row) in self.rows.iter_mut().enumerate() {
             if let Height::Scaled(h) = *row
@@ -212,22 +195,18 @@ impl Heights {
         }
     }
 
-    /// How tall message `key` is, in px, as last laid out or guessed.
     pub fn px_of(&self, key: RowId) -> Option<f32> {
         Some(self.px_at(self.place(key)?))
     }
 
-    /// [`Self::px_of`] message `i`.
     pub fn px_at(&self, i: usize) -> f32 {
         self.rows.get(i).map_or(0., |r| r.px())
     }
 
-    /// Where message `key` stands: looked for from the end, where a reply grows.
     fn place(&self, key: RowId) -> Option<usize> {
         self.keys.iter().rposition(|k| *k == key)
     }
 
-    /// Message `key` was laid out `h` px tall by `basis`.
     pub fn laid(&mut self, basis: Basis, key: RowId, h: f32, in_list: bool) {
         if self.basis != Some(basis) {
             return;
@@ -241,7 +220,7 @@ impl Heights {
     }
 
     /// How much further down the message at the top of the view sits than in the last frame,
-    /// because heights above it were corrected: the list scrolls by this to keep it in place.
+    /// because heights above it were corrected: the list scrolls by this.
     pub fn shift(&self, f: Frame, offset: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
@@ -264,7 +243,6 @@ impl Heights {
         f64::from(f.pad_top) + rows + gaps + f64::from(f.pad_bottom)
     }
 
-    /// The offset the list will have once `goal` is reached.
     pub fn offset(&self, f: Frame, goal: Goal) -> f32 {
         let end = (f64::from(f.view) - self.content(f)).min(0.) as f32;
         let above = |i| {
@@ -291,8 +269,7 @@ impl Heights {
         }
     }
 
-    /// Where each message's top is, in px below the top of the view, for a view `offset` down
-    /// the list (by the heights the last `plan` went by).
+    /// Each message's top, in px below the top of the view, by the heights the last `plan` went by.
     pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
         let mut top = f64::from(f.pad_top + offset);
         (self.rows.iter())
@@ -304,10 +281,8 @@ impl Heights {
             .collect()
     }
 
-    /// What to build for a view `offset` down the list. `keep`: a message built wherever it is
-    /// (a scroll lands on it and goes by its height). `weight(i)`: layout cost of message `i`
-    /// (block count for prose messages, 1 for rows) so long replies are measured one per frame
-    /// instead of piling 16 full replies into a single gpui arena peak.
+    /// `keep`: a message built wherever it is, as a scroll lands on it. `weight(i)`: layout cost of
+    /// message `i`.
     pub fn plan(
         &mut self,
         f: Frame,
@@ -337,7 +312,6 @@ impl Heights {
             in_parts,
             ..Default::default()
         };
-        // Unmeasured messages left out, with how far from the view they are.
         let mut waiting: Vec<(f64, usize)> = vec![];
         let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
@@ -403,7 +377,6 @@ mod tests {
         (0..n).map(|i| (i, 0, 0)).collect()
     }
 
-    /// `n` messages, all laid out 95 px tall: each takes 100 px with its gap.
     fn measured(n: i64) -> Heights {
         let mut h = Heights::default();
         h.update(BASIS, &keys(n), |_| false, |_| 50.);
@@ -425,15 +398,12 @@ mod tests {
     #[test]
     fn a_measured_thread_builds_what_is_near_the_view_and_blanks_the_rest() {
         let mut h = measured(100);
-        // The view shows 2010..2410 and builds 100 px more each way; message n is at 10 + 100 n.
         let p = h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(built(&p), (19..=25).collect::<Vec<_>>());
         assert!(p.measure.is_empty());
-        // The blanks stand for their messages and the gaps between them.
         assert_eq!(p.parts[0], Part::Blank(0..19, 19. * 95. + 18. * 5.));
         let below = Part::Blank(26..100, 74. * 95. + 73. * 5.);
         assert_eq!(p.parts.last(), Some(&below));
-        // A scroll target far off is built too.
         assert!(built(&h.plan(FRAME, -2010., Some(90), |_| 1)).contains(&90));
     }
 
@@ -462,7 +432,6 @@ mod tests {
             frames += 1;
             assert!(frames < 20, "it ends");
         }
-        // A short one is built at once, as it always was.
         let mut short = Heights::default();
         short.update(BASIS, &keys(16), |_| false, |_| 95.);
         assert_eq!(built(&short.plan(FRAME, 0., None, |_| 1)).len(), 16);
@@ -470,9 +439,6 @@ mod tests {
 
     #[test]
     fn heavy_replies_are_measured_within_the_per_frame_block_budget() {
-        // 12 long replies (200 blocks each, tall enough that only one fits in view): even though
-        // count <= MEASURE_BATCH, total weight >> MEASURE_BUDGET, so only the tail is built in the
-        // list and measure_beside takes at most one heavy reply per frame.
         let mut h = Heights::default();
         h.update(BASIS, &keys(12), |_| false, |_| 2000.);
         let at = h.offset(FRAME, Goal::Tail);
@@ -484,7 +450,6 @@ mod tests {
             "at most one heavy reply beside per frame"
         );
 
-        // Medium replies (20 blocks each): up to 3 (60 <= 64) fit in one measure batch.
         let mut mid = Heights::default();
         mid.update(BASIS, &keys(10), |_| false, |_| 2000.);
         let at = mid.offset(FRAME, Goal::Tail);
@@ -492,8 +457,6 @@ mod tests {
         assert_eq!(p.measure, vec![8, 7, 6]);
     }
 
-    /// Once a zoom rests, few or many, its heights are measured beside the list: a message above
-    /// the view that was built in place would move what shows.
     #[test]
     fn heights_of_another_zoom_are_measured_beside_the_list_at_rest() {
         let half = Basis {
@@ -508,7 +471,6 @@ mod tests {
             h.plan(FRAME, at, None, |_| 1).measure.is_empty(),
             "it moves"
         );
-        // A long reply whose blocks have their turn is in the list, and all else waits for it.
         h.rest(|i| i > 0);
         h.in_parts(0);
         let p = h.plan(FRAME, at, None, |_| 1);
@@ -525,11 +487,9 @@ mod tests {
         let mut h = measured(100);
         h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(h.shift(FRAME, -2010.), 0.);
-        // Measured again beside the list: 3 is above the view, 60 below it.
         h.laid(BASIS, (3, 0, 0), 125., false);
         h.laid(BASIS, (60, 0, 0), 195., false);
         assert_eq!(h.shift(FRAME, -2010.), 30.);
-        // Laid out taller in the list itself: the frame on screen already has it.
         h.plan(FRAME, -2040., None, |_| 1);
         h.laid(BASIS, (4, 0, 0), 145., true);
         assert_eq!(h.shift(FRAME, -2040.), 0.);
@@ -538,7 +498,6 @@ mod tests {
     #[test]
     fn heights_outlive_new_messages_and_scale_with_the_zoom() {
         let mut h = measured(100);
-        // One message more: only the old last one and the new one are measured.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         let guesses = |h: &Heights| {
             (h.rows.iter().enumerate())
@@ -547,7 +506,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(guesses(&h), vec![99, 100]);
-        // Zoomed to half: what was laid out is half as tall and is not measured again.
         let half = Basis {
             scale: 0.5,
             ..BASIS
@@ -555,10 +513,8 @@ mod tests {
         h.update(half, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[7], Height::Scaled(47.5));
         assert_eq!(guesses(&h), vec![99, 100], "only what never was laid out");
-        // A height taken before the zoom arrives late: it says nothing now.
         h.laid(BASIS, (7, 0, 0), 95., false);
         assert_eq!(h.rows[7], Height::Scaled(47.5));
-        // Near the view it is built, and its own height counts.
         let half_frame = Frame {
             view: 200.,
             ..FRAME
@@ -566,7 +522,6 @@ mod tests {
         assert!(built(&h.plan(half_frame, -350., None, |_| 1)).contains(&7));
         h.laid(half, (7, 0, 0), 48., true);
         assert_eq!(h.rows[7], Height::Laid(48.));
-        // A message more, then another width: the zoomed heights stay, the wrapped ones do not.
         h.update(half, &keys(102), |_| false, |_| 50.);
         assert_eq!(
             (h.rows[7], h.rows[8]),
@@ -580,7 +535,6 @@ mod tests {
         assert_eq!(h.rows[8], Height::Guess(47.5));
     }
 
-    /// Many steps of a glide leave the height where one step does.
     #[test]
     fn zooming_out_and_back_step_by_step_keeps_the_heights() {
         let mut h = measured(20);
@@ -589,7 +543,6 @@ mod tests {
             h.update(Basis { scale, ..BASIS }, &keys(20), |_| false, |_| 50.);
         }
         assert!((h.rows[3].px() - 95.).abs() < 0.01, "{:?}", h.rows[3]);
-        // One that changed meanwhile waits until it is near, as without a zoom.
         h.update(Basis { scale: 2., ..BASIS }, &keys(20), |i| i == 4, |_| 50.);
         assert!(matches!(h.rows[4], Height::Stale(_)), "{:?}", h.rows[4]);
     }
@@ -602,7 +555,6 @@ mod tests {
         let p = h.plan(FRAME, -2010., None, |_| 1);
         assert!(p.measure.is_empty() && !built(&p).contains(&2));
         assert!(built(&h.plan(FRAME, 0., None, |_| 1)).contains(&2));
-        // The thread changed around it: it is measured with the rest.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[2], Height::Guess(95.));
     }
@@ -618,7 +570,6 @@ mod tests {
         let h = measured(100);
         assert_eq!(h.offset(FRAME, Goal::Tail), 400. - 10_015.);
         assert_eq!(h.offset(FRAME, Goal::Stay(50.)), 0., "not past the top");
-        // Message 20 (2010..2105): above the view, below it, in it.
         assert_eq!(h.offset(FRAME, Goal::Show(20, -3000.)), -2010.);
         assert_eq!(h.offset(FRAME, Goal::Show(20, 0.)), 400. - 2105.);
         assert_eq!(h.offset(FRAME, Goal::Show(20, -1900.)), -1900.);

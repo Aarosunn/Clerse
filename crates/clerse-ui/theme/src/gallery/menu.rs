@@ -1,8 +1,5 @@
-//! Gallery page 1: the menu family.
-
 use super::*;
 
-/// A captioned list: items follow each other with no gap (rows are contiguous).
 fn group(title: &str, w: f32) -> Div {
     div()
         .flex_none()
@@ -12,7 +9,6 @@ fn group(title: &str, w: f32) -> Div {
         .child(caption(title).mb(u(10.)))
 }
 
-/// A captioned group of separate controls, `gap` px apart.
 fn spaced(title: &str, w: f32, gap: f32) -> Div {
     div()
         .flex_none()
@@ -27,7 +23,6 @@ fn row() -> Div {
     div().flex().items_center().gap(u(8.))
 }
 
-/// The numbers behind the gallery's context panel.
 fn context_sample() -> ContextData {
     let row = |name: &str, tokens: &str, share: f32, color: u32, icon: Icon| CtxRow {
         name: name.into(),

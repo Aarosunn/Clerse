@@ -1,6 +1,3 @@
-//! Opening a thread, and what is checked before anything is sent to it: its rights, MCP servers
-//! and trusted folders.
-
 use super::super::command::path_text;
 use super::super::wire::{Access, Open, Opened, Rights, ThreadOptions};
 use super::receive::thread_of;
@@ -12,11 +9,9 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 impl Connection {
-    /// Opens a thread. Its messages, and those of its subagents, go to the returned
-    /// [`ThreadEvents`] from the first one on.
-    ///
-    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new thread
-    /// marks a folder as trusted: that would let the folder's own settings change later chats.
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new
+    /// thread marks a folder as trusted: that would let the folder's own settings change later
+    /// chats (ADR 0029).
     pub async fn open_thread(
         &self,
         open: &Open,
@@ -24,7 +19,7 @@ impl Connection {
     ) -> Result<(Opened, ThreadEvents), Error> {
         let trusted = match open {
             Open::New { .. } => self.trusted_folders(options).await?,
-            Open::Resume { .. } | Open::Fork { .. } => None, // these never mark one (recorded)
+            Open::Resume { .. } | Open::Fork { .. } => None,
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {
@@ -80,17 +75,16 @@ impl Connection {
         Ok((opened, events))
     }
 
-    /// The user's Codex config as it holds in a folder. It can have keys of theirs: take what is
-    /// needed, never log or keep it.
+    /// It can have keys of the user's: take what is needed, never log or keep it.
     async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
         let params = json!({ "cwd": path_text(&options.cwd) });
         let mut reply = self.request("config/read", params).await?;
         Ok(take(&mut reply, "config"))
     }
 
-    /// Asks for a thread without the tools that the sandbox does not hold: those of MCP servers (the
-    /// user's own, those of apps and plugins, and ours), the web search and the making of images.
-    /// Whether that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
+    /// Without the tools that the sandbox does not hold (ADR 0029). Whether that worked,
+    /// [`Self::servers_on`] says for the servers; for the web search and the making of images
+    /// nothing does.
     async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
         let config = match self.config(options).await {
             Ok(config) => config,
@@ -119,7 +113,7 @@ impl Connection {
         Ok(())
     }
 
-    /// What a thread has of MCP servers, in words. Empty: no tool, and none to come.
+    /// In words. Empty: no tool, and none to come.
     pub(super) async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
         let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
         let servers = match self.shared.list("mcpServerStatus/list", params).await {
@@ -129,8 +123,7 @@ impl Connection {
             }
             Err(e) => return Err(e),
         };
-        // Without tools it may be starting: with an error instead of them, or by its status. One
-        // without a status is not said to be off.
+        // Without tools it may be starting: with an error instead of them, or by its status.
         let no_tools = |s: &Value| s["tools"].as_object().is_some_and(Map::is_empty);
         let off = |s: &Value| {
             no_tools(s)
@@ -149,7 +142,7 @@ impl Connection {
             .collect())
     }
 
-    /// The folders the user's Codex config trusts. `None`: this Codex cannot say.
+    /// `None`: this Codex cannot say.
     async fn trusted_folders(
         &self,
         options: &ThreadOptions,

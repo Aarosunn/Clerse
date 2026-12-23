@@ -1,5 +1,3 @@
-//! The calls of a turn that wait for the user: asking, and what came of it.
-
 use super::Turn;
 use crate::control::permissions;
 use crate::control::permissions::PermUpdate;
@@ -12,7 +10,6 @@ use clerse_protocol::{PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
 impl Turn {
-    /// The request (and its answer) that came before the call `tool_id`.
     pub(super) fn early_permission(&mut self, tool_id: &str) -> Option<ToolPermission> {
         let (requested_at, answer) = self.early.remove(tool_id)?;
         Some(ToolPermission {
@@ -25,7 +22,6 @@ impl Turn {
         })
     }
 
-    /// The call `ask` was about does not say "allowed" any more.
     pub(super) fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
         match self.asks.yes_not_said(ask, told_no, why) {
             Some((node, update)) if node == self.node.id => self.apply_permission(update),
@@ -39,11 +35,11 @@ impl Turn {
     pub(super) fn ask(&mut self, mut a: Ask) {
         let spawned = self.spawned.as_ref();
         if spawned.is_some_and(|agent| agent.other_cli) {
-            // Its chat runs on another CLI: what the user allowed this one is not for that chat to use.
+            // What the user allowed the chat's CLI is not for this one to use.
             a.without_rules();
         }
         self.ask_of_start(&mut a);
-        // Mark the tool pending before the bridge can answer, so updates arrive in order.
+        // Before the bridge can answer, so that updates arrive in order.
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
             && !self.agents.ask_tool(&self.app, tid)
@@ -60,8 +56,7 @@ impl Turn {
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
-    /// If `a` is about the start of an agent, its card says all that starts, and nothing starts
-    /// before the answer.
+    /// The card about the start of an agent says all that starts.
     fn ask_of_start(&self, a: &mut Ask) {
         let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
         let shown = ours.then(|| a.input.clone());
@@ -70,7 +65,7 @@ impl Turn {
         if let Some(calls) = &self.calls {
             match &a.tool_id {
                 Some(call) => {
-                    // Codex can ask about a call without a word of what that says.
+                    // Codex can ask about a call without its input (approvals: dev/fixtures/codex).
                     let said = calls.said(call).filter(|_| !ours);
                     a.details
                         .extend(said.iter().map(|s| format!("it is about this call: {s}")));
@@ -88,7 +83,6 @@ impl Turn {
         }
     }
 
-    /// The bridge answered a request for one of this turn's tools, or for one of its agents'.
     pub(super) fn apply_permission(&mut self, u: PermUpdate) {
         if let Some(calls) = &self.calls {
             calls.answered(&u.tool_use_id, u.outcome == PermissionOutcome::Allowed);
@@ -101,8 +95,7 @@ impl Turn {
         }
     }
 
-    /// Turn over: answers already sent but not yet applied land first, then anything still
-    /// pending was never answered and becomes `cancelled`.
+    /// Answers that were sent land first; what is still pending becomes `cancelled`.
     pub(super) fn settle_permissions(&mut self, why: &str) {
         for update in self.asks.turn_over(why) {
             self.apply_permission(update);

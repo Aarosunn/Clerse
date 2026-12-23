@@ -29,19 +29,16 @@ async fn project_update_collects_and_archives_softly() {
         )
         .await;
     assert_eq!(p["state"], "archived");
-    // Still listed (the Hub's Archive shows it); the row and its chats are still there.
     let listed = c.call("project.list", json!({})).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["state"], "archived");
     assert_eq!(c.nodes(pid).await.len(), 1);
-    // Survives a restart; restoring makes it active again.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
     let listed = c.call("project.list", json!({})).await;
     assert_eq!(listed[0]["state"], "archived");
     assert_eq!(listed[0]["collection_id"], side);
-    // Active and back in the Inbox: both are defaults, so both leave the wire.
     let p = c
         .call(
             "project.update",
@@ -66,8 +63,6 @@ async fn project_update_collects_and_archives_softly() {
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
 
-/// H5: a message sent in an archived canvas brings it back to Recent in its
-/// collection, at the request: a send refused as busy restores it too, a malformed one does not.
 #[tokio::test]
 async fn sending_in_an_archived_canvas_restores_it() {
     let env = Env::new("deny").await;
@@ -79,7 +74,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
         json!({"project_id": pid, "collection_id": side}),
     )
     .await;
-    // A turn holds the chat, then the canvas is archived.
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let req = c.control_request().await;
@@ -89,8 +83,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
     )
     .await;
 
-    // Malformed (the root is a sent user message now; busy is the answer that wins, as in
-    // `two_chats_stream_at_once_and_one_chat_twice_is_busy`): still archived.
     let bad = c
         .try_call("turn.send", json!({"node_id": root, "prompt": "hi"}))
         .await;
@@ -100,7 +92,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
         "archived"
     );
 
-    // Busy, but a send: restored, collection kept.
     let busy = c
         .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
         .await;
@@ -113,7 +104,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
     let listed = c.call("project.list", json!({})).await;
     assert!(listed[0].get("state").is_none(), "active: {listed}");
     assert_eq!(listed[0]["collection_id"], side);
-    // Stamped, so the Hub's Recent puts it on top though the refused send made no node.
     assert!(listed[0]["restored_at"].is_i64(), "{listed}");
 
     c.call(
@@ -123,8 +113,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
     .await;
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
 
-    // Idle and accepted: a send from the reply restores it, and so does a resend of the sent
-    // message; a resend of the reply (not a sent user message) does not.
     let reply = req.node_id;
     for (method, params) in [
         ("turn.send", json!({"node_id": reply, "prompt": "again"})),
@@ -158,7 +146,6 @@ async fn sending_in_an_archived_canvas_restores_it() {
     }
 }
 
-/// The workspaces of each `project_updated` up to the next `collections_updated`, in order.
 pub(super) async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
     let mut ids = vec![];
     loop {
@@ -178,8 +165,6 @@ pub(super) async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
     }
 }
 
-/// H4a: the Hub's marked canvases move and archive in one call. Its answer and its events (one
-/// per workspace that changed, in order); a refused call sends none.
 #[tokio::test]
 async fn project_update_many_answers_each_and_announces_only_the_changed() {
     let env = Env::new("allow").await;
@@ -194,7 +179,6 @@ async fn project_update_many_answers_each_and_announces_only_the_changed() {
     }
     let (b, d) = (ids[0], ids[1]);
     let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
-    // (The three new workspaces and the collection's own list change come first.)
     assert_eq!(updated_until_list_change(&mut c).await, [a, b, d]);
     let done = c
         .call(
@@ -211,15 +195,12 @@ async fn project_update_many_answers_each_and_announces_only_the_changed() {
         (&work, &json!("archived"), &json!(d))
     );
     assert!(done[2].get("state").is_none(), "{done}");
-    // d did not change: no event for it. The next list change marks the end of the burst.
     c.call("collection.add", json!({"name": "Mark 1"})).await;
     assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
-    // No updates: an empty answer and no event.
     assert_eq!(
         c.call("project.update_many", json!({"updates": []})).await,
         json!([])
     );
-    // A refusal anywhere changes nothing and says nothing.
     let e = c
         .try_call(
             "project.update_many",
@@ -265,15 +246,11 @@ async fn adding_an_archived_workspace_again_restores_it() {
     let again = c.call("project.add", json!({"path": env.proj()})).await;
     assert_eq!(again["id"], id);
     assert!(again.get("state").is_none_or(|s| s == "active"), "{again}");
-    // Stamped: the Hub's Recent shows it on top.
     assert!(again["restored_at"].is_i64(), "{again}");
     let listed = c.call("project.list", json!({})).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert!(listed[0].get("state").is_none(), "{listed}");
 
-    // H8a, the Hub's New with the viewed collection: a new folder is filed there; an archived
-    // workspace ignores it (keeps the Inbox) and is restored with its event; an unknown
-    // collection adds nothing.
     c.call("events.subscribe", json!({"project_id": id})).await;
     let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
     let fresh_dir = env.dir.path().join("fresh");
@@ -343,7 +320,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
     );
     let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
         "windows": [{"kind": "view", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}],
-        // Every field of a section, with ids that name nothing: the client drops those.
         "sections": [{"root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
             "col": {"split": {"dir": "column", "share": 0.7,
                 "a": {"leaf": "chat"}, "b": {"leaf": {"shells": 1}}}},
@@ -363,7 +339,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         .call("canvas.set", json!({"project_id": pid, "layout": layout}))
         .await;
     assert_eq!(r, json!(null));
-    // Bad layouts and unknown projects never reach the table.
     let win = |k: &str, w: f64| json!({"kind": k, "id": 1, "x": 0.0, "y": 0.0, "w": w, "h": 1.0});
     let sections = |n: usize, with: Value| {
         let mut s = json!({"root": 1, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0});
@@ -376,7 +351,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         json!({"tree": {"split": {"dir": "row", "share": share,
             "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"branch": b}}}}})
     };
-    // View 3 in the sections of two chats.
     let with_card = |root: i64, cards: Value| {
         json!({"root": root, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0,
             "windows": [{"id": 1, "cards": cards}]})
@@ -391,7 +365,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         ),
         (sections(1, split(1.0, 6)), "bad_request"),
         (sections(1, split(0.5, 5)), "bad_request"),
-        // The chat is the left column's top tile, and nowhere else.
         (
             sections(1, json!({"col": {"leaf": {"branch": 5}}})),
             "bad_request",
@@ -400,7 +373,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             sections(1, json!({"tree": {"leaf": "chat"}})),
             "bad_request",
         ),
-        // A tile that shows has no place to come back to.
         (
             sections(
                 1,
@@ -409,7 +381,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             ),
             "bad_request",
         ),
-        // A window's id is 1 to 65535, wherever it is named.
         (
             sections(1, json!({"windows": [{"id": i64::MAX}]})),
             "bad_request",
@@ -427,7 +398,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             sections(1, json!({"stacks": [{"tabs": [1, 65536], "shown": 1}]})),
             "bad_request",
         ),
-        // A window, a View and a tab are there once; a stack shows one of its tabs.
         (
             sections(1, json!({"windows": [{"id": 1}, {"id": 1}]})),
             "bad_request",
@@ -470,7 +440,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         .await
         .unwrap_err();
     assert_eq!(e.0, "not_found");
-    // Each project has its own canvas.
     assert_eq!(
         c.call("canvas.get", json!({"project_id": pid2})).await,
         empty
@@ -482,7 +451,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid})).await,
         layout
     );
-    // A layout written around canvas.set (raw settings.set) is not handed out as valid.
     c.call(
         "settings.set",
         json!({"scope": format!("project:{pid2}"), "key": "canvas_layout",
@@ -493,7 +461,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid2})).await,
         empty
     );
-    // It is not lost when the next one is stored: it is kept beside.
     let kept: String = rusqlite::Connection::open(env.dir.path().join("data/clerse.db"))
         .unwrap()
         .query_row(
@@ -503,7 +470,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         )
         .unwrap();
     assert!(kept.contains(r#""zoom":0.0"#), "{kept}");
-    // One stored before a View in two sections was refused is read with it in the first.
     c.call(
         "settings.set",
         json!({"scope": format!("project:{pid2}"), "key": "canvas_layout", "value": twice}),
@@ -516,8 +482,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         .await;
 }
 
-/// Two windows on one workspace: the second one's copy of the layout is older than what the first
-/// one stored, so it cannot be written over that.
 #[tokio::test]
 async fn a_canvas_made_from_an_older_one_is_refused() {
     let env = Env::new("allow").await;
@@ -531,7 +495,6 @@ async fn a_canvas_made_from_an_older_one_is_refused() {
     let set = |layout: &Value| json!({"project_id": pid, "layout": layout});
     a.call("canvas.set", set(&section)).await;
     old["camera"] = json!({"x": 1.0, "y": 2.0, "zoom": 1.0});
-    // Also the next one that is on its way already.
     for _ in 0..2 {
         let e = b.try_call("canvas.set", set(&old)).await.unwrap_err();
         assert_eq!(e.0, wire_code(ErrorCode::Conflict));

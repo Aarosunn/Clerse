@@ -1,6 +1,3 @@
-//! What memory holds that is newer than the rows: the text of a running reply or btw, and what
-//! could not be saved.
-
 use super::asides::{ASIDE_SELECT, aside_from_row};
 use super::{
     DbResult, NODE_SELECT, Store, agents, node_from_row, reports, save_aside_on, save_node_on,
@@ -13,8 +10,7 @@ use std::path::Path;
 use std::sync::MutexGuard;
 use tokio::sync::Notify;
 
-/// Btws and agents whose last save failed, as they should have been: reads give these, and the next
-/// save that works writes them. Touched like `live_text`: while `conn` is held.
+/// Btws and agents whose last save failed, as they should have been. Lock `conn` first.
 #[derive(Default)]
 pub(super) struct Late {
     pub(super) asides: HashMap<AsideId, Aside>,
@@ -23,18 +19,16 @@ pub(super) struct Late {
     pub(super) reports: HashSet<AgentId>,
 }
 
-/// What came since a node's last save: each part whole, not only the new piece.
 #[derive(Default, Clone)]
 pub(super) struct LiveText {
     pub(super) unsaved: Option<Unsaved>,
     pub(super) text: Option<String>,
-    /// The open stretch of thinking, and its index in `NodeContent::thinking`.
+    /// With its index in `NodeContent::thinking`.
     pub(super) thinking: Option<(usize, Thinking)>,
-    /// `NodeContent::context_tokens`.
     pub(super) context_tokens: Option<u64>,
 }
 
-/// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
+/// What should have been saved, and for the user why it was not.
 #[derive(Clone)]
 pub(super) struct Unsaved {
     pub(super) node: Node,
@@ -95,10 +89,8 @@ impl Store {
         self.late.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A save worked: write what could not be written before. Call with `conn` held as `db`.
     pub(super) fn save_late(&self, db: &Connection) {
         self.live().retain(|_, l| match l {
-            // Not one that goes on since: its own next save has more.
             LiveText {
                 unsaved: Some(u),
                 text: None,
@@ -142,7 +134,7 @@ impl Store {
         });
     }
 
-    /// [`Self::append_live_text`] for the node's `index`-th stretch of thinking, now `whole`.
+    /// `whole`: the `index`-th stretch of thinking with `delta`.
     pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
         self.grow(id, |live| match &mut live.thinking {
             Some((i, open)) if *i == index => open.text.push_str(delta),
@@ -150,12 +142,10 @@ impl Store {
         });
     }
 
-    /// [`Self::append_live_text`] for what fills the context window after node `id`'s last call.
     pub fn set_live_context(&self, id: NodeId, tokens: u64) {
         self.grow(id, |live| live.context_tokens = Some(tokens));
     }
 
-    /// [`Self::append_live_text`] for running btw `id`.
     pub fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
         match self.live_asides().entry(id) {
             Entry::Occupied(mut text) => text.get_mut().push_str(delta),
@@ -210,7 +200,7 @@ impl Store {
         done
     }
 
-    /// Clean shutdown: write everything in memory into its row. The first error, after trying all.
+    /// At a clean shutdown. The first error, after trying all.
     pub fn flush_live_text(&self) -> DbResult<()> {
         let ids: Vec<NodeId> = self.live().keys().copied().collect();
         let mut done = Ok(());
@@ -232,27 +222,24 @@ impl Store {
         done
     }
 
-    /// Why node `id` could not be saved, for the user; `None`: it was. Until it is, reads give the
-    /// node as it should have been.
+    /// Why node `id` could not be saved, for the user; `None`: it was.
     pub fn unsaved(&self, id: NodeId) -> Option<String> {
         Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
     }
 
-    /// `e`, which kept an answer from being saved, in words for the user.
     pub fn why_unsaved(&self, e: &rusqlite::Error) -> String {
         why_unsaved(&self.db(), e)
     }
 
-    /// The disk has no room for a row that grows, or has again.
     #[cfg(test)]
     pub(crate) fn fill_disk(&self, full: bool) {
         // SQLite takes the size the file has for a limit below that.
+        // https://sqlite.org/pragma.html#pragma_max_page_count
         let pages = if full { 1 } else { 1 << 30 };
         let set = format!("PRAGMA max_page_count = {pages}");
         self.db().query_row(&set, [], |_| Ok(())).unwrap();
     }
 
-    /// No reply can be stored any more.
     #[cfg(test)]
     pub(crate) fn refuse_replies(&self) {
         let trigger = "CREATE TRIGGER no_replies BEFORE INSERT ON nodes WHEN NEW.role = 'assistant'
@@ -277,7 +264,6 @@ impl Store {
         self.db().execute_batch(&rename).unwrap();
     }
 
-    /// No attachment can be stored any more.
     #[cfg(test)]
     pub(crate) fn refuse_attachments(&self) {
         let trigger = "CREATE TRIGGER no_attachments BEFORE INSERT ON attachments
@@ -285,7 +271,6 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
-    /// No branch can be cut loose any more.
     #[cfg(test)]
     pub(crate) fn refuse_detaching(&self) {
         let trigger = "CREATE TRIGGER no_detaching BEFORE UPDATE OF parent_id ON nodes
@@ -411,7 +396,6 @@ mod tests {
         );
     }
 
-    /// A btw and an agent that end while nothing can be written: read as over, and written later.
     #[test]
     fn what_could_not_be_saved_is_read_as_it_should_be_and_saved_later() {
         let dir = tempfile::tempdir().unwrap();
@@ -465,7 +449,6 @@ mod tests {
         assert!(s.save_aside(&btw).is_err());
         (agent.status, agent.ended_at) = (AgentStatus::Done, Some(2));
         agent.answer = Some("because".into());
-        // A turn's own copy does not know where the store filed it.
         let copy = Agent {
             chat_id: 0,
             parent_agent_id: Some(99),

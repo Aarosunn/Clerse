@@ -1,8 +1,3 @@
-//! Cost aggregation (`usage.cost`): SQL over assistant nodes' and `btw` asides' per-turn
-//! `cost_usd` (never `session_cost_usd`) and recorded `usage` token counts, bucketed by local
-//! calendar day from the client's UTC offset. A CLI that tells tokens and no price is in the report
-//! with its tokens. Archived canvases are included (money was spent).
-
 use super::{DbResult, Store};
 use clerse_protocol::{
     CostCanvas, CostChat, CostDay, CostModel, CostReport, CostTokens, ProjectId,
@@ -12,8 +7,6 @@ use std::collections::HashMap;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// What a turn is known to have cost, as SQL over the column `c` with its content: 0 when its CLI
-/// told no price.
 fn usd_of(c: &str) -> String {
     format!(
         "CASE WHEN json_type({c}, '$.cost_usd') IN ('real', 'integer')
@@ -21,7 +14,6 @@ fn usd_of(c: &str) -> String {
     )
 }
 
-/// The tokens a turn told, as SQL over the column `c` with its content; NULL when it told none.
 fn tokens_of(c: &str) -> String {
     format!(
         "CASE WHEN json_type({c}, '$.usage') = 'object' THEN
@@ -32,7 +24,6 @@ fn tokens_of(c: &str) -> String {
     )
 }
 
-/// The turns in `[?1, ?2)` whose cost or tokens are known: assistant `nodes` and `btw` `asides`.
 fn spend_cte() -> String {
     let (usd, toks) = (usd_of("content_json"), tokens_of("content_json"));
     format!(
@@ -50,13 +41,10 @@ fn spend_cte() -> String {
     )
 }
 
-/// A sum of tokens as the report has it.
 fn count(toks: Option<i64>) -> Option<u64> {
     toks.map(|t| t.max(0) as u64)
 }
 
-/// Format a chat's fallback title from its root prompt's first non-empty line, matching the UI's
-/// `derive::title_of` (40 chars max with trailing ellipsis).
 fn chat_name(title: Option<String>, prompt: Option<String>) -> String {
     if let Some(t) = title.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
         return t;
@@ -80,39 +68,34 @@ fn chat_name(title: Option<String>, prompt: Option<String>) -> String {
     }
 }
 
-/// Convert days since 1970-01-01 (proleptic Gregorian) to `YYYY-MM-DD` (Howard Hinnant's
-/// `civil_from_days`).
+/// https://howardhinnant.github.io/date_algorithms.html#civil_from_days
 fn format_epoch_day(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; // [0, 399]
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
     let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(m <= 2);
     format!("{year:04}-{m:02}-{d:02}")
 }
 
 impl Store {
-    /// Aggregate API-equivalent spend and recorded token counts over the last `days` local
-    /// calendar days ending on the local day of `now_ms` (shifted by `tz_offset_min`).
+    /// API-equivalent spend over the last `days` local days, today included.
     pub fn cost_report(&self, days: u32, tz_offset_min: i32, now_ms: i64) -> DbResult<CostReport> {
         let days = days.clamp(1, 365);
         let tz_ms = i64::from(tz_offset_min) * 60_000;
         let today_day = (now_ms + tz_ms).div_euclid(DAY_MS);
         let start_day = today_day - i64::from(days) + 1;
-        // Local midnight of `start_day` (inclusive) and tomorrow (exclusive), in UTC ms.
         let start_ms = start_day * DAY_MS - tz_ms;
         let end_ms = (today_day + 1) * DAY_MS - tz_ms;
 
         let db = self.snapshot()?.db;
         let spend = spend_cte();
 
-        // 1. Daily totals: since created_at >= start_ms, (created_at - start_ms) / DAY_MS is the
-        // exact 0-based local day bucket (always >= 0).
         let mut day_buckets: Vec<CostDay> = (0..i64::from(days))
             .map(|i| CostDay {
                 day: format_epoch_day(start_day + i),
@@ -143,8 +126,6 @@ impl Store {
         }
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
 
-        // Turns that ran and never told what they cost. One that is still running, or that never
-        // started, owes nothing; an agent's cost is in the turn that started it.
         let turns_without_cost = db.query_row(
             "SELECT COUNT(*) FROM (
                SELECT content_json, status, created_at FROM nodes
@@ -159,9 +140,8 @@ impl Store {
             |r| r.get(0),
         )?;
 
-        // 2. Token totals and conservative prompt-cache savings estimate over turns with usage.
-        // Pricing ratios: input = 1x, 1h cache write = 2x (conservative vs 1.25x 5m), cache read =
-        // 0.1x (saves 0.9x), output = 5x.
+        // Prices as multiples of the input price: cache write 2, cache read 0.1, output 5.
+        // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing
         let tokens_sql = format!(
             "{spend}
              SELECT
@@ -205,7 +185,6 @@ impl Store {
             }))
         })?;
 
-        // 3. By model.
         let by_model = {
             let sql = format!(
                 "{spend}
@@ -228,11 +207,6 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // 4. By chat (its first message's first attempt, ADR 0024; an agent's chat counts to the
-        // one it was started in) and rolled up by canvas
-        // (project_id). Anchored `btw` asides join their anchor chat's canonical root with the
-        // aside's own `project_id`; unanchored asides (`node_id IS NULL`) still roll into their
-        // canvas below.
         let by_chat = {
             let (usd, toks) = (usd_of("n.content_json"), tokens_of("n.content_json"));
             let (aside_usd, aside_toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
@@ -329,7 +303,6 @@ impl Store {
                 entry.tokens = Some(entry.tokens.unwrap_or(0).saturating_add(t));
             }
         }
-        // Unanchored asides (`node_id IS NULL`) belong to their canvas without a chat section.
         {
             let (usd, toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
             let mut stmt = db.prepare(&format!(

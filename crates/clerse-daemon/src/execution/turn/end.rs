@@ -1,5 +1,3 @@
-//! The end of a turn: done, stopped or failed, and the reply saved and sent out.
-
 use super::{Then, Turn, per_turn_cost};
 use crate::data::store::now_ms;
 use crate::drivers::event::{End, TurnEnd};
@@ -51,7 +49,8 @@ impl Turn {
         c.cost_usd = cost_usd;
         c.usage = TurnUsage::from_cli_usage(&turn.usage);
         if is_error {
-            // A CLI can say the error in a message first. It is no answer, and stands once.
+            // Recorded: `api_error.ndjson`, `not_logged_in.ndjson` say the error in a message
+            // first.
             let said = |e: &String| c.tools.is_empty() && e.trim() == c.text.trim();
             if error.as_ref().is_some_and(said) {
                 c.text.clear();
@@ -90,10 +89,8 @@ impl Turn {
                 crate::features::describe::on_turn_completed(&self.app, head);
             }
         }
-        // Nobody asks how full an agent's window is once it has answered.
         let settles = turn.context_follows && self.spawned.is_none();
         if settles {
-            // Also before the slot is free: the next turn from this node waits for this process.
             self.settling = Some(pool::Pool::settling(&self.app, id));
             self.ctx_deadline =
                 Some(Instant::now() + context::answer_wait(reason == EndReason::Completed));
@@ -102,7 +99,6 @@ impl Turn {
             self.return_plan_note();
         }
         self.end_with(if reason == EndReason::Cancelled {
-            // As [`Self::fail`] says it: to a client a Stop is a Stop, however it was done.
             Event::Error {
                 node_id: Some(id),
                 message: "cancelled".into(),
@@ -119,15 +115,10 @@ impl Turn {
                 reason: Some(reason),
             }
         });
-        if settles {
-            Then::Settle // The turn is saved: a missing answer costs only the snapshot.
-        } else {
-            Then::Leave
-        }
+        if settles { Then::Settle } else { Then::Leave }
     }
 
-    /// `cost` with that of the CLI's own turns in this one, which counts once. The turn may have no cost of
-    /// its own.
+    /// `cost` with that of the CLI's own turns in this one, which counts once.
     fn with_own_cost(&mut self, cost: Option<f64>) -> Option<f64> {
         let own = Some(std::mem::take(&mut self.own_cost)).filter(|c| *c > 0.0);
         match (cost, own) {
@@ -136,15 +127,13 @@ impl Turn {
         }
     }
 
-    /// The CLI never got the message, though the reply can have the words of a turn of the CLI's own:
-    /// without a session, the next message brings the chat along.
+    /// Without a session the next message brings the chat along.
     pub(super) fn not_heard(&mut self) {
         self.node.claude_session_id = None;
     }
 
-    /// A turn that ends before the CLI reported a session never told Claude anything: the plan
-    /// note goes back to the plan for the next turn, and off the message, so a retry (which
-    /// sends the message's own attachments again) carries it once.
+    /// For a turn that ended before the CLI had a session: off the message too, so that a retry
+    /// carries it once.
     fn return_plan_note(&mut self) {
         if self.node.claude_session_id.is_some() {
             return;
@@ -165,8 +154,6 @@ impl Turn {
         }
     }
 
-    /// Ends the turn as failed if its last save did not work. The client has what was said; the
-    /// store writes it once it can.
     fn fail_unsaved(&mut self) -> bool {
         let why = self.app.store.unsaved(self.node.id);
         let failed = why.is_some();
@@ -202,13 +189,12 @@ impl Turn {
         });
     }
 
-    /// The turn is over: free its slot and say so with `ended` and the final node.
     fn end_with(&mut self, ended: Event) {
-        // A `node.delete` or `turn.restore` that waits for the slot goes on after these events:
-        // an update sent after `node_deleted` would bring the node back in the clients.
+        // What waits for the slot goes on after these events: an update after `node_deleted` would
+        // bring the node back in the clients.
         let app = self.app.clone();
         let _order = app.clear_changes();
-        // Before the events: a client reacting to them must not be told `busy`.
+        // Before the events: a client that reacts to them must not be told `busy`.
         self.slot = None;
         self.emit(ended);
         self.emit(Event::NodeUpdated {
@@ -216,7 +202,6 @@ impl Turn {
         });
     }
 
-    /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
     fn stamp_finished(&mut self) {
         reply::thought_over(&mut self.node);
         self.settle_permissions(match self.node.content.end {

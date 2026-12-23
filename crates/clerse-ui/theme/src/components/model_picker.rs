@@ -1,10 +1,5 @@
-//! The model picker over the composer's model name (UX page `.cpop.mpick`): one box, three columns
-//! side by side. The accounts; the models of the account shown, a rule and Effort; the levels, dim
-//! until the cursor is on Effort or in them.
-//!
-//! The box is as big for every account: a shorter list ends in blanks, and the models' column is as
-//! wide as its widest model of any account. So nothing slides under the pointer. It only draws: the
-//! rows, the cursor and what a click does are the caller's.
+//! The model picker: accounts, the models of the account shown, and the effort levels, side by
+//! side. The box is as big for every account, so that nothing slides under the pointer.
 
 use super::popover::{backdrop, close_fade, panel_box, unroll};
 use super::*;
@@ -17,31 +12,20 @@ use gpui::{
 };
 use std::sync::Arc;
 
-/// `.mrow`: 14 px text on a 1.5 line, 8 px above and below.
 const ROW_H: f32 = 37.;
-/// `.mcol` padding, each side.
 const PAD: f32 = 6.;
-/// `hr`: 1 px, 5 px above and below.
 const RULE_H: f32 = 11.;
-/// `.mcol`, `.macc`, `.mlev`: `min-width`.
 const MODELS_W: f32 = 186.;
 const SIDE_W: f32 = 150.;
-/// The longest account name that shows whole (a name may have 40 letters).
 const NAME_W: f32 = 180.;
-/// A name with more letters may be cut, here or in the box's pill: the pointer on it shows it whole.
 pub(super) const LONG_NAME: usize = 18;
-/// The check and the chevron.
 const MARK: f32 = 15.;
-/// `.mrow { gap }`: between a row's name and its mark.
 const MARK_GAP: f32 = 22.;
-/// How far the box stands above the model name: 48 px above the text box's bottom edge
-/// (`.cpop { bottom: 48px }`), clear of the send button.
 const ABOVE: f32 = 10.;
-/// `.mlev { opacity }`.
 const DIM: f32 = 0.4;
 
-/// A row of the picker: the account, the shown account's model or the level with this index, or the
-/// row that leads into the levels.
+/// The account, the shown account's model or the level with this index, or the row that leads into
+/// the levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickAt {
     Account(usize),
@@ -57,27 +41,24 @@ pub struct PickerAccount {
     pub models: Vec<SharedString>,
 }
 
-/// Everything the picker can show while it is open: moving in it changes only [`PickerView`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickerRows {
     pub accounts: Vec<PickerAccount>,
-    /// The rows the models' column has room for: the most models any account had when the picker
-    /// opened. A longer list scrolls, so the box keeps its size while it is open.
+    /// The most models any account had when the picker opened: a longer list scrolls, so that the
+    /// box keeps its size.
     pub model_rows: usize,
     /// The levels of the chat's own model, whichever account is shown.
     pub levels: Vec<SharedString>,
     /// The most levels any model had then.
     pub level_rows: usize,
-    /// The chat's own account, model (of that account) and level: their rows have the check.
+    /// The chat's own account, model (of that account) and level.
     pub account: Option<usize>,
     pub model: Option<usize>,
     pub level: Option<usize>,
-    /// The chat's effort in words, beside `Effort`.
     pub effort: SharedString,
 }
 
 impl PickerRows {
-    /// The height of its tallest column.
     fn inside(&self) -> f32 {
         let rows = |n: usize| n as f32 * ROW_H;
         let models = rows(self.model_rows + 1) + RULE_H;
@@ -85,7 +66,6 @@ impl PickerRows {
         models.max(sides)
     }
 
-    /// The box's height: that and the border.
     fn height(&self) -> f32 {
         self.inside() + 2. * PAD + 2.
     }
@@ -102,13 +82,10 @@ pub struct PickerView {
 }
 
 impl PickerView {
-    /// The levels are lit: the cursor is on Effort or in them.
     fn levels_lit(&self) -> bool {
         matches!(self.cursor, PickAt::Effort | PickAt::Level(_))
     }
 
-    /// The fill of row `at`: the cursor's, or fainter where the cursor's column hangs from (the
-    /// account shown, Effort while the cursor is in the levels).
     fn fill(&self, at: PickAt) -> Option<u32> {
         let open = match at {
             PickAt::Account(i) => i == self.shown,
@@ -121,8 +98,6 @@ impl PickerView {
     }
 }
 
-/// `anchor` (the model name) with the picker over it while there is a `view`, and rolling up for a
-/// moment after.
 #[derive(IntoElement)]
 pub struct ModelPicker {
     anchor: AnyElement,
@@ -150,7 +125,6 @@ impl RenderOnce for ModelPicker {
         if !open && fade.is_none() {
             return self.anchor;
         }
-        // What it showed last is what rolls up.
         let last = window.use_keyed_state("composer-model-last", cx, |_, _| None);
         let view = last.update(cx, |last: &mut Option<PickerView>, _| {
             if self.view.is_some() {
@@ -183,8 +157,6 @@ impl RenderOnce for ModelPicker {
             )
             .with_priority(2),
         );
-        // No flex box: one measures a name that may shrink as if it had none, and the row then gives
-        // it no room.
         (div().relative().min_w_0())
             .child(self.anchor)
             .children(backdrop)
@@ -206,7 +178,6 @@ fn blanks(shown: usize, of: usize) -> Option<Div> {
     (shown < of).then(|| div().flex_none().h(u((of - shown) as f32 * ROW_H)))
 }
 
-/// The `rows` of a column with room for `room` of them; more of them scroll.
 fn listed(
     key: &'static str,
     rows: Vec<Stateful<Div>>,
@@ -238,7 +209,6 @@ fn accounts(view: &PickerView, on: &Option<HitHandler>) -> Div {
                     .overflow_hidden()
                     .text_ellipsis(),
             );
-        // The pointer lights an account but does not move the cursor: that would show its models.
         row(PickAt::Account(i), view, on)
             .when(a.name.chars().count() > LONG_NAME, |d| {
                 d.tooltip(text_tip(a.name.clone()))
@@ -279,7 +249,6 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
                 .child(text(TYPE_BODY, TEXT_HINT).child(all.effort.clone()))
                 .child(icon(Icon::ChevronRight, u(MARK), color(TEXT_HINT))),
         );
-    // Every account's models with a check, without height: they hold the column's width.
     let widths = (all.accounts.iter().flat_map(|a| &a.models)).map(|name| {
         div()
             .flex()
@@ -324,7 +293,6 @@ fn levels(view: &PickerView, on: &Option<HitHandler>) -> Div {
         .child(listed("picker-levels", rows.collect(), room, cursor))
 }
 
-/// `.mrow`: its fill, and the click and the pointer told to `on`.
 fn row(at: PickAt, view: &PickerView, on: &Option<HitHandler>) -> Stateful<Div> {
     let (part, i) = match at {
         PickAt::Account(i) => ("picker-account", i),
@@ -385,7 +353,6 @@ mod tests {
     #[test]
     fn the_box_is_as_tall_as_its_tallest_column() {
         let mut r = rows();
-        // Four models, the rule and Effort beat five levels: 5 * 37 + 11, padding, border.
         assert_eq!(r.height(), 210.);
         r.level_rows = 6;
         assert_eq!(r.height(), 6. * 37. + 14.);

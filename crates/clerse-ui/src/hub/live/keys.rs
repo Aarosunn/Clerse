@@ -1,6 +1,3 @@
-//! The key reducer: moves, archive, open, undo and text edits (filter, why, model). Waiting's
-//! own keys are in [`waiting`](super::waiting).
-
 use super::*;
 use crate::chat::text_pos::prev_boundary;
 
@@ -12,11 +9,8 @@ pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) 
     Some(ids[(i + d).clamp(0, last) as usize].clone())
 }
 
-/// One key press. Typed text goes to the active field (`Editing`); the caller does the IO.
 pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
-    // The keyboard is in use again: the sidebar's focus mark shows (menu.js `S.kbd`).
     let mouse = std::mem::replace(&mut st.mouse, false);
-    // ctrl-h / ctrl-l move between the sheet's section list and its page whatever else is open.
     if st.layer == Layer::Settings && !st.sheet.keys && matches!(key, "ctrl-h" | "ctrl-l") {
         focus_sheet(st, key == "ctrl-l");
         return None;
@@ -27,8 +21,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     }
     if st.editing != Editing::None {
         let out = edit_key(st, live, key);
-        // Typing in a field leaves the page as drawn (menu.js does not redraw under a field);
-        // the mark is back once the field closes.
         if st.editing != Editing::None {
             st.mouse = mouse;
         }
@@ -39,10 +31,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         Layer::Waiting => return waiting_key(st, live, key),
         Layer::None => {}
     }
-    // `d d`, `< <` and `> >` need their two presses in a row.
     let armed = st.armed.take();
-    // The keys sheet is modal: only `?` and Esc close it (menu.js 1044). A `?` typed in a field
-    // went to the field above.
     if st.keys {
         if matches!(key, "?" | "escape") {
             st.keys = false;
@@ -60,7 +49,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     }
     let out = match key {
         "u" | "ctrl-r" => undo_key(st, live, key, true),
-        // `/` always starts an empty filter (menu.js); a click on the box keeps the text.
         "/" => {
             st.editing = Editing::Filter;
             st.filter = Some(String::new());
@@ -72,13 +60,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::AddByPath),
-        // With no sheet up only (menu.js: `[` only with no overlay; Waiting is one).
         "[" => {
             toggle(st);
             None
         }
-        // ctrl-h: the sidebar has the keys, on the row it was on (or the location's); ctrl-l:
-        // the list. Under a sheet the sidebar takes no keys (menu.js: an overlay).
         "ctrl-h" => {
             st.zone = Zone::Side;
             None
@@ -87,15 +72,11 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.zone = Zone::List;
             None
         }
-        // `dd`: archive the marked canvases, else the cursor's (never a delete). Not in Archive:
-        // there both d's do nothing (menu.js: no key restores; a send in it will, H5).
         "d" if marking(st) && armed == Some('d') => archive_targets(st, live),
         "d" if marking(st) => {
             st.armed = Some('d');
             None
         }
-        // Marking: `space` marks, `v` a range, `x` cuts, `p` pastes into the
-        // collection on screen (Recent says where a paste goes).
         " " | "space" if marking(st) => {
             toggle_mark(st, live);
             None
@@ -126,14 +107,12 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "enter" | "c" => open(st, live),
         _ => None,
     };
-    // A new Hub action voids the redo of a taken-back Waiting answer (as it voids the stack's).
     if matches!(out, Some(Action::Do { .. })) {
         st.unheld = None;
     }
     out
 }
 
-/// The list's `?` sheet (menu.js `HUB_KEYS`, verbatim).
 pub(super) fn list_keys() -> KeysSheet {
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
         title: s(title),
@@ -181,16 +160,6 @@ pub(super) fn list_keys() -> KeysSheet {
     }
 }
 
-/// `u` / `ctrl-r`. A held Waiting answer is the newest Hub action: `u` takes it back before
-/// anything on the Hub's stack (and selects its request again), `ctrl-r` holds it again.
-/// Only an answer whose request still waits counts: one whose request left (answered on the
-/// canvas, timed out) would never be sent, so `u` drops it quietly and looks further back.
-/// Either way the selection ends on the request Waiting shows, so the next decision key
-/// answers that one.
-///
-/// Over Waiting (`stack` false) the keys act only on its held answers: with none, they say
-/// so and never reach the Hub's stack, whose steps (restoring a removed always-allow rule)
-/// are not Waiting's to take back unseen. The list and Settings pass `stack` true.
 pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str, stack: bool) -> Option<Action> {
     let alive = |h: &Held| {
         live.pending
@@ -226,7 +195,6 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str, stack: bool) 
                 h.word.to_lowercase(),
                 name(&h.request, live.home.as_deref())
             ));
-            // It leaves the list again: the request after it slides into its row (as `leave`).
             let row = Ctx::new(live, st)
                 .pending()
                 .iter()
@@ -245,15 +213,10 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str, stack: bool) 
     }
 }
 
-/// Where the list's marking keys and `dd` work: Recent or a collection, with no sheet up.
-/// Archive takes none of them (menu.js: no marking or moving there).
 pub(super) fn marking(st: &MenuState) -> bool {
     st.layer == Layer::None && st.home_view != HomeView::Archive
 }
 
-/// Esc takes back one thing at a time (menu.js 1056): the live range (its rows
-/// stay marked), then the marks and the cut together, then an open filter. It never leaves the
-/// Hub (menu.js "v0: Esc never leaves the Hub list"); Tab does.
 fn escape(st: &mut MenuState, live: &Live) {
     if st.range.is_some() {
         end_range(st, live);
@@ -265,7 +228,6 @@ fn escape(st: &mut MenuState, live: &Live) {
     }
 }
 
-/// Pin the request Waiting shows selected, so the next decision key answers that one.
 pub(super) fn pin(st: &mut MenuState, live: &Live) {
     let cx = Ctx::new(live, st);
     let r = cx.request();
@@ -280,8 +242,6 @@ pub(super) fn pin(st: &mut MenuState, live: &Live) {
     st.row = row.unwrap_or(0);
 }
 
-/// Show Home's list from the top, with the filter closed. A live range ends first, its rows
-/// marked: it belongs to the list it was started in.
 pub(super) fn go(st: &mut MenuState, live: &Live) {
     end_range(st, live);
     st.filter = None;
@@ -297,7 +257,6 @@ pub(super) fn step(st: &mut MenuState, live: &Live, d: isize) {
     st.ws = next.or(st.ws);
 }
 
-/// Enter: the cursor canvas, on the canvas; at the chat the filter found it by.
 pub(super) fn open(st: &mut MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
     cx.ws().map(|w| Action::Open {
@@ -319,7 +278,6 @@ pub(super) fn respond(
     })
 }
 
-/// A held answer to `r` (see [`Held`]).
 pub(super) fn hold(
     r: &PermissionRequest,
     decision: Decision,
@@ -337,7 +295,6 @@ pub(super) fn hold(
     }
 }
 
-/// Copied `text` goes into the field that has the keys, as one line. False: none has them.
 pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
     let line = text.trim().lines().collect::<Vec<_>>().join(" ");
     let line = line.chars().filter(|c| !c.is_control());
@@ -349,7 +306,6 @@ pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
     true
 }
 
-/// The text of the open `field`, to change.
 fn field_text(st: &mut MenuState, field: Editing) -> &mut String {
     match field {
         Editing::Filter => st.filter.get_or_insert_default(),
@@ -370,7 +326,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             }
             None
         }
-        // Down in the filter hands the keys to the list, like Enter (menu.js `onKey`).
         "down" if field == Editing::Filter => {
             st.editing = Editing::None;
             None
@@ -382,7 +337,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 Editing::Why => deny_why(st, live),
                 Editing::Collection => add(st, live),
                 Editing::Account(id) => rename_account(st, live, id),
-                // On to the folder; what is typed stays until the daemon has taken it.
                 Editing::NewAccount(on) => {
                     st.editing = Editing::NewAccount(AccountField::Folder);
                     (on == AccountField::Folder).then(|| add_account(st))?
@@ -398,7 +352,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
     }
 }
 
-/// Key `key`, which is [`typed`], in `text`.
 pub(super) fn type_into(text: &mut String, key: &str) {
     match key {
         "backspace" => {
@@ -409,8 +362,6 @@ pub(super) fn type_into(text: &mut String, key: &str) {
     }
 }
 
-/// A key a text field takes as typing: a character (a single char, or a multi-codepoint
-/// cluster: every key name is ASCII), space or backspace.
 pub(super) fn typed(key: &str) -> bool {
     matches!(key, "backspace" | "space") || key.chars().count() == 1 || !key.is_ascii()
 }

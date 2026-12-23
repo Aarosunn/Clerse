@@ -1,13 +1,11 @@
 use super::*;
 
-/// The connection writes `call` alone as request `req` (`Live::send_all`).
 fn write(u: &mut Undo, req: u64, call: &Call) {
     if let [Some(t)] = u.tokens_for(std::slice::from_ref(call)).0[..] {
         u.wrote(req, t);
     }
 }
 
-/// Writing `call` alone failed.
 fn fail(u: &mut Undo, call: &Call) {
     if let [Some(t)] = u.tokens_for(std::slice::from_ref(call)).0[..] {
         u.unwritten(t);
@@ -35,12 +33,9 @@ fn undo_and_redo_walk_one_surface_in_order() {
     assert_eq!(u.redo(c).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
     assert_eq!(u.redo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
     assert!(u.redo(c).is_none());
-    // Undo after redo sends the restore again: the ids are the same (soft delete).
     assert_eq!(u.undo(c).unwrap().undo, [Call::NodeRestore { node_id: 2 }]);
 }
 
-/// The connection went before the answer to a step (found by killing the daemon between two
-/// keys): what the daemon lists after it is back decides, so a deleted branch stays reachable.
 #[test]
 fn a_step_without_an_answer_goes_where_the_daemon_says() {
     let c = Surface::Canvas(1);
@@ -78,8 +73,6 @@ fn a_step_without_an_answer_goes_where_the_daemon_says() {
     }
 }
 
-/// Several steps without an answer keep the order of their actions, and a new action voids
-/// the redo of an older one.
 #[test]
 fn steps_without_an_answer_keep_their_order() {
     let c = Surface::Canvas(1);
@@ -94,7 +87,6 @@ fn steps_without_an_answer_keep_their_order() {
         u.sent(e.id(), None, &e.undo);
     }
     u.drop_in_flight();
-    // 3 came back, 2 did not.
     let there = |_, thing| Some(thing == Listed::Node(3));
     let mut newer = Undo {
         lost: u.lost.clone(),
@@ -159,8 +151,6 @@ fn a_refused_call_forgets_its_entry() {
     assert!(u.undo(c).is_none(), "entry 1 is gone");
 }
 
-/// C28: a canvas keeps 60 steps too (artifact `UNDO.push`: `st.length > 60` drops the
-/// oldest), each workspace its own.
 #[test]
 fn a_canvas_keeps_sixty_entries() {
     let mut u = Undo::default();
@@ -184,8 +174,6 @@ fn a_canvas_keeps_sixty_entries() {
     assert!(u.can_undo(Surface::Canvas(2)));
 }
 
-/// H8b: the Hub keeps 60 (menu.js `hubPush`), the oldest dropped; a canvas keeps its own
-/// [`CAP`].
 #[test]
 fn the_hub_keeps_sixty_entries() {
     let mut u = Undo::default();
@@ -206,8 +194,6 @@ fn the_hub_keeps_sixty_entries() {
     );
 }
 
-/// H8b: an undo or redo the daemon refuses drops its entry, from whichever list it is in;
-/// one it answers keeps it. A request no step sent is not a step.
 #[test]
 fn a_refused_step_drops_its_entry() {
     let mut u = Undo::default();
@@ -228,7 +214,6 @@ fn a_refused_step_drops_its_entry() {
     );
     assert!(!u.can_redo(h), "the refused undo is gone");
     assert_eq!(u.undo(h).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
-    // A redo answered: the entry stays, and its request is no longer in flight.
     let id = u.redo(h).unwrap().id();
     u.sent(id, None, &[Call::NodeDelete { node_id: 1 }]);
     write(&mut u, 12, &Call::NodeDelete { node_id: 1 });
@@ -237,9 +222,6 @@ fn a_refused_step_drops_its_entry() {
     assert!(u.can_undo(h));
 }
 
-/// C28: two equal undo steps in flight (two `canvas.set` of one layout, say) are answered
-/// out of order, and the first answer is a refusal: the entry whose request was refused is
-/// the one dropped. (Pairing by call took the oldest equal call, so it dropped the other.)
 #[test]
 fn equal_steps_in_flight_pair_with_their_own_answers() {
     let mut u = Undo::default();
@@ -260,8 +242,6 @@ fn equal_steps_in_flight_pair_with_their_own_answers() {
     assert!(u.redo(c).is_none());
 }
 
-/// C28: one action done twice, from the Hub and from the canvas (a `chat.archive` of one
-/// chat): the refused one leaves its own surface's stack, whichever answer comes first.
 #[test]
 fn equal_actions_on_two_surfaces_pair_with_their_own_answers() {
     let mut u = Undo::default();
@@ -276,10 +256,6 @@ fn equal_actions_on_two_surfaces_pair_with_their_own_answers() {
     assert!(!u.can_undo(c), "the canvas's was refused");
 }
 
-/// Hfix, keyed by request: a step whose write failed or whose socket closed is dropped; an
-/// action that was written and got no answer keeps its entry. R-A8: an action whose write
-/// failed never reached the daemon, so it leaves the stack too. Nothing of either is left to
-/// pair with later.
 #[test]
 fn calls_that_get_no_answer_give_up_their_steps() {
     let mut u = Undo::default();
@@ -307,7 +283,6 @@ fn calls_that_get_no_answer_give_up_their_steps() {
     write(&mut u, 3, &Call::NodeRestore { node_id: 2 });
     u.lost(3);
     assert!(!u.can_redo(c) && !u.can_undo(c), "the lost undo is dropped");
-    // A step handed out and never written, then the socket closes: dropped too.
     u.push(c, del(3));
     write(&mut u, 4, &Call::NodeDelete { node_id: 3 });
     let id = u.undo(c).unwrap().id();
@@ -318,7 +293,6 @@ fn calls_that_get_no_answer_give_up_their_steps() {
         u.answered_unsent(&Call::NodeRestore { node_id: 3 }, true)
             .is_none()
     );
-    // So is an action never written; one in flight keeps its entry.
     u.push(c, del(4));
     write(&mut u, 5, &Call::NodeDelete { node_id: 4 });
     u.push(c, del(5));
@@ -327,8 +301,6 @@ fn calls_that_get_no_answer_give_up_their_steps() {
     assert!(u.undo(c).is_none(), "the unwritten delete of 5 left");
 }
 
-/// R-F2ab: an action of two calls whose first was written and second failed to be: the
-/// first changed the daemon, so `u` must still take it back. With none written it leaves.
 #[test]
 fn an_action_written_in_part_keeps_its_entry() {
     let mut u = Undo::default();
@@ -358,14 +330,12 @@ fn an_action_written_in_part_keeps_its_entry() {
         Call::NodeDelete { node_id: 1 },
         "nothing of 3 / 4 happened: that entry left"
     );
-    // The same through a closed socket: one written, one still waiting.
     u.push(c, two(5, 6));
     write(&mut u, 2, &Call::NodeDelete { node_id: 5 });
     u.drop_in_flight();
     assert_eq!(u.undo(c).unwrap().redo[0], Call::NodeDelete { node_id: 5 });
 }
 
-/// Both calls waited to be written when the connection ended, or only the second one did.
 #[test]
 fn an_action_that_waited_to_be_written_keeps_its_entry_only_if_part_of_it_arrived() {
     let c = Surface::Canvas(1);
@@ -391,8 +361,6 @@ fn an_action_that_waited_to_be_written_keeps_its_entry_only_if_part_of_it_arrive
     }
 }
 
-/// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
-/// answers with the workspaces it moved); it replaces the entry's undo, taken back or not.
 #[test]
 fn an_answer_amends_the_undo_of_the_entry_its_call_did() {
     let mut u = Undo::default();
@@ -412,19 +380,13 @@ fn an_answer_amends_the_undo_of_the_entry_its_call_did() {
     u.amend(deleted, vec![restore(vec![1, 4])]);
     u.undo(h);
     assert_eq!(u.undo(h).unwrap().undo, [restore(vec![1, 4])]);
-    // Already taken back (the answer came after `u`): the redo's next undo has it.
     u.amend(deleted, vec![restore(vec![4])]);
     u.redo(h);
     assert_eq!(u.undo(h).unwrap().undo, [restore(vec![4])]);
-    // An id no entry has changes nothing.
     u.amend(99, vec![]);
     assert_eq!(u.redo(h).unwrap().undo, [restore(vec![4])]);
 }
 
-/// F1b (Fable review): a label-less `canvas.set` (a camera or resize save) equal to an undo
-/// step's goes out beside it. It carries no token, so its refusal leaves the step's entry
-/// alone; the step's own refusal drops it. (Pairing by call gave the first one written the
-/// step's slot.)
 #[test]
 fn an_equal_call_without_a_token_never_takes_an_entrys_place() {
     let mut u = Undo::default();
@@ -439,7 +401,6 @@ fn an_equal_call_without_a_token_never_takes_an_entrys_place() {
     let (tokens, left) = u.tokens_for(std::slice::from_ref(&set));
     assert!(left.is_empty());
     let step = tokens[0].unwrap();
-    // The camera save is written first, as request 5, without a token; the step as 6.
     u.wrote(6, step);
     assert!(u.answered(5, true).is_none(), "the save carries nothing");
     assert!(u.can_redo(c), "its refusal leaves the step");
@@ -447,8 +408,6 @@ fn an_equal_call_without_a_token_never_takes_an_entrys_place() {
     assert!(!u.can_redo(c), "the step's own refusal drops it");
 }
 
-/// F1b: a batch pairs each handed-out call with its own place in the batch, in order; a
-/// handed-out call the batch does not hold is left over (never sent).
 #[test]
 fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
     let mut u = Undo::default();
@@ -468,13 +427,10 @@ fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
     u.skipped(left[0]);
     u.wrote(1, tokens[1].unwrap());
     assert!(u.answered(1, true).is_some());
-    // 2's refused action left; 1's unsent action keeps its entry (`give_up`).
     assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
     assert!(u.undo(c).is_none());
 }
 
-/// Undoing an older change of a section leaves a View opened since in the window it is in, and
-/// never puts one in two windows.
 #[test]
 fn a_card_opened_since_stays_in_its_window() {
     use clerse_protocol::{SectionLayout, TileTree, ViewsWindow};
@@ -509,7 +465,6 @@ fn a_card_opened_since_stays_in_its_window() {
         cards(&p.applied(&now, true)),
         [(1, vec![1]), (2, vec![2, 3])]
     );
-    // Card 2 moved to a window made since: undo puts it back, once.
     let now = canvas(section(
         500.,
         vec![window(1, &[1]), window(2, &[]), window(3, &[2, 4])],
@@ -520,8 +475,6 @@ fn a_card_opened_since_stays_in_its_window() {
     );
 }
 
-/// Undoing a step that touched no tab leaves the tab that shows now, and the window used
-/// last; a step that changed them puts them back.
 #[test]
 fn an_unrelated_step_leaves_the_tab_that_shows() {
     use clerse_protocol::{SectionLayout, ViewsStack, ViewsWindow};

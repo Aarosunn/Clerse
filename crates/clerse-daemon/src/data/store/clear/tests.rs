@@ -1,5 +1,3 @@
-//! Tests of the window rule, `/clear` epochs and the sessions they keep.
-
 use super::super::now_ms;
 use super::*;
 use clerse_protocol::NodeContent;
@@ -32,15 +30,11 @@ fn user_or_reply(store: &Store, proj: i64, parent: Option<NodeId>, role: Role) -
         .id
 }
 
-/// Set a node's `created_at` or `deleted_at` to `ms`: the clock the window rule must ignore.
 fn set_clock(store: &Store, id: NodeId, column: &str, ms: i64) {
     let sql = format!("UPDATE nodes SET {column} = ?2 WHERE id = ?1");
     assert_eq!(store.db().execute(&sql, params![id, ms]).unwrap(), 1);
 }
 
-/// F1a: a fork made before C23d has no `window:<id>` mark; it is a window because its parent
-/// already had a continuation. Deleting that continuation later must not make the fork the
-/// continuation of the parent's window (inheriting its Bypass and epoch).
 #[test]
 fn an_old_fork_stays_its_own_window_after_its_parents_continuation_is_deleted() {
     let dir = tempfile::tempdir().unwrap();
@@ -62,12 +56,9 @@ fn an_old_fork_stays_its_own_window_after_its_parents_continuation_is_deleted() 
     assert_eq!(store.window_head(fork_reply).unwrap(), Some(fork));
     let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
     assert_eq!(line, [r, a1]);
-    // A visible child already left `a1`: a new message from it forks too.
     assert!(store.child_left(a1).unwrap());
 }
 
-/// The other order: the last message deleted, then a new one sent from the same reply. Nothing
-/// forked off while the deleted one lived, so the new message continues the window.
 #[test]
 fn a_message_sent_after_the_continuation_was_deleted_continues_the_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -84,8 +75,6 @@ fn a_message_sent_after_the_continuation_was_deleted_continues_the_window() {
     assert_eq!(line, [r, a1, u3]);
 }
 
-/// The clock stepped back between an old fork's creation and its sibling's deletion: the
-/// deletion still comes after the fork, so the fork stays a window of its own (R-C6).
 #[test]
 fn a_clock_step_back_does_not_make_an_old_fork_the_continuation() {
     let dir = tempfile::tempdir().unwrap();
@@ -103,8 +92,6 @@ fn a_clock_step_back_does_not_make_an_old_fork_the_continuation() {
     assert_eq!(line, [r, a1]);
 }
 
-/// A message sent in the same millisecond as the deletion before it continues the window,
-/// like any message sent after the deletion (R-C6).
 #[test]
 fn a_message_sent_in_the_deletions_millisecond_continues_the_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -123,10 +110,6 @@ fn a_message_sent_in_the_deletions_millisecond_continues_the_window() {
     assert!(store.current_window_sessions().unwrap().is_empty());
 }
 
-/// R-F3: an old fork (no mark) is a window only while the sibling it forked beside is in
-/// `nodes`. Purging that deleted sibling must not make the fork the continuation of a Bypass
-/// parent. `late` forked beside `fork` after the sibling's deletion: marking `fork` first must
-/// not turn `late` into the continuation either.
 #[test]
 fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
     let dir = tempfile::tempdir().unwrap();
@@ -155,8 +138,6 @@ fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
     assert_eq!(line, [r, a1]);
 }
 
-/// A purge marks the user children rule 3 classifies as forked off today, all at once,
-/// and nothing else; a mode already picked is kept.
 #[test]
 fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
     let dir = tempfile::tempdir().unwrap();
@@ -200,28 +181,19 @@ fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
 #[test]
 fn window_boundary_functions_agree_on_random_dags() {
     let mut rng = Rng(0x5EED_CAFE_B1F1_0001);
-    // Rule 4 cases the trials reached: a deleted candidate sibling that was still there when a
-    // later node was made, one deleted before it, and a restored node.
     let (mut deleted_after_made, mut deleted_before_made, mut restores) = (0, 0, 0);
-    // Lines whose epoch comes from their last node (FIX2): a restore split them off.
     let mut split_lines = 0;
-    // Retries and edits under a reply (ADR 0024).
     let mut retries = 0;
     for trial in 0..60u64 {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("clerse.db")).unwrap();
         let proj = store.add_project("/tmp/rand-dag", "demo").unwrap();
 
-        // Track nodes by role so we generate realistic Clerse DAG shapes (roots are User;
-        // User -> Assistant with at most 1 continuation; Assistant -> User with forks,
-        // resends, marked heads, drafts, clears, and soft-deleted subtrees).
         let mut users: Vec<NodeId> = Vec::new();
         let mut assistants: Vec<NodeId> = Vec::new();
         let mut user_has_asst: HashSet<NodeId> = HashSet::new();
         let mut sid_counter = 0u64;
         let mut deleted: Vec<NodeId> = Vec::new();
-        // Every third trial starts from the BR5 sequence and its restore (FIX2): a line split
-        // off after a clear, which the random steps alone almost never build.
         if trial % 3 == 0 {
             let b = br5_steps(&store, proj.id, true);
             assert!(store.restore_node(b.old).unwrap());
@@ -235,7 +207,6 @@ fn window_boundary_functions_agree_on_random_dags() {
         for _ in 0..n_steps {
             let make_root = users.is_empty() || rng.chance(1, 7);
             if make_root {
-                // A retry is a sibling of what it asks again: here, of another root.
                 let resend_of = (users.iter().copied())
                     .find(|&u| store.get_node(u).unwrap().unwrap().parent_id.is_none())
                     .filter(|_| rng.chance(1, 4));
@@ -260,8 +231,6 @@ fn window_boundary_functions_agree_on_random_dags() {
                 continue;
             }
 
-            // Either add an assistant reply to a Done user without one, or add a User child
-            // under an Assistant (continuation, fork, resend, or marked branch).
             let open_users: Vec<NodeId> = users
                 .iter()
                 .copied()
@@ -344,7 +313,6 @@ fn window_boundary_functions_agree_on_random_dags() {
                 users.push(u.id);
             }
 
-            // Randomly clear a window.
             if !users.is_empty() && rng.chance(1, 8) {
                 let pick = users[rng.below(users.len())];
                 if !store.is_hidden(pick).unwrap() {
@@ -356,7 +324,6 @@ fn window_boundary_functions_agree_on_random_dags() {
                 }
             }
 
-            // Randomly soft-delete a non-root node.
             if users.len() > 2 && rng.chance(1, 10) {
                 let pick = users[rng.below(users.len())];
                 if let Some(n) = store.get_node(pick).unwrap()
@@ -367,13 +334,11 @@ fn window_boundary_functions_agree_on_random_dags() {
                 }
             }
 
-            // Randomly bring an older attempt back.
             if !users.is_empty() && rng.chance(1, 6) {
                 let attempts = store.attempts(users[rng.below(users.len())]).unwrap();
                 store.stand(attempts[rng.below(attempts.len())]).unwrap();
             }
 
-            // Randomly restore a soft-deleted node.
             if !deleted.is_empty() && rng.chance(1, 6) {
                 let id = deleted.swap_remove(rng.below(deleted.len()));
                 assert!(store.restore_node(id).unwrap());
@@ -381,7 +346,6 @@ fn window_boundary_functions_agree_on_random_dags() {
             }
         }
 
-        // Scramble the clock: the window rule must order creation and deletion by id alone.
         let max_id: NodeId = (store.db())
             .query_row("SELECT MAX(id) FROM nodes", [], |r| r.get(0))
             .unwrap();
@@ -411,7 +375,6 @@ fn window_boundary_functions_agree_on_random_dags() {
             }
         }
 
-        // Now verify all three window-boundary functions agree completely on every visible node.
         let visible = store.list_visible_nodes(proj.id).unwrap();
         let mut heads: HashSet<NodeId> = HashSet::new();
         for n in &visible {
@@ -423,7 +386,6 @@ fn window_boundary_functions_agree_on_random_dags() {
                 Some(store.standing(h).unwrap()),
                 "trial {trial}: window_line({h}) must start with the standing attempt at {h}"
             );
-            // The walk in SQL goes where the rule goes, message by message.
             let (mut by_rule, mut next) = (vec![], Some(h));
             while let Some(first) = next {
                 by_rule.push(store.standing(first).unwrap());
@@ -437,7 +399,6 @@ fn window_boundary_functions_agree_on_random_dags() {
                 n.id,
                 all.iter().map(|x| x.id).collect::<Vec<_>>()
             );
-            // On the line exactly when nothing on the way to it was replaced.
             assert_eq!(
                 line.iter().any(|x| x.id == n.id),
                 store.window_path(n.id).unwrap().unwrap().stands,
@@ -446,7 +407,6 @@ fn window_boundary_functions_agree_on_random_dags() {
             );
         }
 
-        // Compute expected protected sessions directly from `window_head` + `window_nodes`.
         let mut expected_sessions: HashSet<String> = HashSet::new();
         for &h in &heads {
             let all = store.window_nodes(h).unwrap();
@@ -470,9 +430,8 @@ fn window_boundary_functions_agree_on_random_dags() {
                 .map(|e| e as u32);
             let head_node = store.get_node(h).unwrap().unwrap();
             if cur_epoch > row.unwrap_or(0).max(head_node.content.session_epoch) {
-                split_lines += 1; // the last node's epoch won (a restore split the line off)
+                split_lines += 1;
             }
-            // What a turn at the end of each line through the attempts resumes.
             let sids: Vec<String> = (all.iter())
                 .filter(|x| store.window_continuation(x.id).unwrap().is_none())
                 .filter_map(|end| {
@@ -512,8 +471,6 @@ fn window_boundary_functions_agree_on_random_dags() {
     assert!(retries > 20, "only {retries} retries under a reply");
 }
 
-/// A draft whose window mark is missing takes the chat's next slot only while nothing sent
-/// is there, as in the UI (`thread_map`).
 #[test]
 fn an_unmarked_draft_ranks_after_every_sent_message() {
     let dir = tempfile::tempdir().unwrap();
@@ -534,16 +491,11 @@ fn an_unmarked_draft_ranks_after_every_sent_message() {
     assert_eq!(mode_of(&store, draft).0, draft, "the draft is a branch");
     assert!(store.child_left(a1).unwrap());
     assert_eq!(store.line_tip(a1).unwrap(), Some(a2));
-    // The draft waits to resume s0; r is at s1.
     assert_eq!(sessions(&store), set(&["s0", "s1"]));
-    // Nor does a draft deleted later turn u2 into a fork.
     assert!(store.soft_delete_node(draft).unwrap());
     assert_eq!((next(&store), mode_of(&store, a2).0), (Some(u2), r));
 }
 
-// ---------- FIX2: a restore after `/clear` (BR1 / BR5, ADR 0015 amendment) ----------
-
-/// A node with `status` stored at `epoch`, with session `sid` if given.
 fn at_status(
     store: &Store,
     proj: i64,
@@ -567,7 +519,6 @@ fn at_status(
     n.id
 }
 
-/// A finished node stored at `epoch`.
 fn at(
     store: &Store,
     proj: i64,
@@ -579,8 +530,6 @@ fn at(
     at_status(store, proj, parent, role, NodeStatus::Done, epoch, sid)
 }
 
-/// What `turn.send` from `tip` would use: its window's epoch, and the ids of the chain's tail
-/// in that epoch (the context it resumes; empty = a fresh session).
 fn context_of(store: &Store, tip: NodeId) -> (u32, Vec<NodeId>) {
     let head = store.window_head(tip).unwrap().unwrap();
     let epoch = store.window_epoch(head).unwrap();
@@ -589,7 +538,6 @@ fn context_of(store: &Store, tip: NodeId) -> (u32, Vec<NodeId>) {
     (epoch, tail.iter().map(|n| n.id).collect())
 }
 
-/// The window `id` is in and that window's stored mode (`None` = Ask).
 fn mode_of(store: &Store, id: NodeId) -> (NodeId, Option<Value>) {
     let head = store.window_head(id).unwrap().unwrap();
     let mode = (store.get_setting(&format!("window:{head}"), "permission_mode")).unwrap();
@@ -615,10 +563,6 @@ struct Br5 {
     a2: NodeId,
 }
 
-/// The plan's sequence up to the restore: `r` set to Bypass; send q1, send "old" from `a1`,
-/// delete `old`, send `c` from `a1` (it continues `r`), clear `r` (s0 replaced), send `u2`
-/// from `c_a` (epoch 1, session s1). Checks after every step that each node is in `r`'s
-/// Bypass window. With `u2: false` it stops right after the clear.
 fn br5_steps(store: &Store, proj: i64, u2: bool) -> Br5 {
     let bypass = Some(json!("bypass"));
     let r = at(store, proj, None, Role::User, 0, None);
@@ -664,8 +608,6 @@ fn br5_steps(store: &Store, proj: i64, u2: bool) -> Br5 {
     }
 }
 
-/// BR1 / BR5: the restore splits line `c` off into its own window (head `c`, made at epoch 0).
-/// Its next turn must keep the epoch-1 context it had (resume s1), not start with none.
 #[test]
 fn a_restore_after_clear_keeps_the_newer_lines_context() {
     let dir = tempfile::tempdir().unwrap();
@@ -674,8 +616,6 @@ fn a_restore_after_clear_keeps_the_newer_lines_context() {
     let b = br5_steps(&store, proj, true);
     let bypass = Some(json!("bypass"));
 
-    // Step 7: the old line continues r (Bypass; r was cleared, so it starts fresh); line c
-    // forks off in Ask and keeps its own epoch-1 context.
     assert!(store.restore_node(b.old).unwrap());
     for id in [b.r, b.a1, b.old, b.old_a] {
         assert_eq!(
@@ -693,32 +633,25 @@ fn a_restore_after_clear_keeps_the_newer_lines_context() {
         (1, vec![b.u2, b.a2]),
         "the next turn from a2 loses its context"
     );
-    // The sweep keeps s1 (line c resumes it); no visible line resumes s0 any more.
     assert_eq!(sessions(&store), set(&["s1"]));
 
-    // Step 8: u3 is stored at line c's epoch and resumes s1.
     let u3 = at(&store, proj, Some(b.a2), Role::User, 1, None);
     let a3 = at(&store, proj, Some(u3), Role::Assistant, 1, Some("s1"));
     assert_eq!(mode_of(&store, a3), (b.c, None));
     assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
 
-    // Delete old again. The plan expected line c back in r (step 6), but the new deletion's
-    // `deleted_seq` comes after c was made, so rule 3 keeps c forked off: line c stays its
-    // own window in Ask (the window rule, untouched here), still at epoch 1 with its context.
     assert!(store.soft_delete_node(b.old).unwrap());
     for id in [b.c, b.c_a, b.u2, b.a2, u3, a3] {
         assert_eq!(mode_of(&store, id), (b.c, None), "undo, node {id}");
     }
     assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
     assert_eq!(sessions(&store), set(&["s1"]));
-    // Redo: the same split as step 7.
     assert!(store.restore_node(b.old).unwrap());
     assert_eq!(mode_of(&store, a3), (b.c, None));
     assert_eq!(mode_of(&store, b.old_a), (b.r, bypass));
     assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
     assert_eq!(context_of(&store, b.old_a), (1, vec![]));
 
-    // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
     assert_eq!(store.window_epoch(b.c).unwrap(), 1);
     (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], &[], 2_000)).unwrap();
     assert_eq!(context_of(&store, a3), (2, vec![]));
@@ -726,9 +659,6 @@ fn a_restore_after_clear_keeps_the_newer_lines_context() {
     assert_eq!(sessions(&store), HashSet::new());
 }
 
-/// Data written by the bug: after the restore, u3 went out bare and was stored at epoch 0 in
-/// a fresh session s2. Its line now ends at epoch 0, so it keeps resuming s2 (no second
-/// fresh start).
 #[test]
 fn a_line_that_already_started_fresh_after_the_restore_keeps_its_session() {
     let dir = tempfile::tempdir().unwrap();
@@ -742,8 +672,6 @@ fn a_line_that_already_started_fresh_after_the_restore_keeps_its_session() {
     assert_eq!(sessions(&store), set(&["s2"]));
 }
 
-/// Restores nested in each other: delete old, send c, clear, send u2, delete c, send d,
-/// restore old, restore c. Three windows, each resuming its own context.
 #[test]
 fn nested_restores_after_clear_keep_each_lines_context() {
     let dir = tempfile::tempdir().unwrap();
@@ -768,7 +696,6 @@ fn nested_restores_after_clear_keep_each_lines_context() {
     assert_eq!(context_of(&store, d_a), (1, vec![d, d_a]));
     assert_eq!(sessions(&store), set(&["s1", "s2"]));
 
-    // Send from each tip, at its window's epoch.
     let mut tips = Vec::new();
     for (tip, sid) in [(b.old_a, "s3"), (b.a2, "s1"), (d_a, "s2")] {
         let head = store.window_head(tip).unwrap().unwrap();
@@ -790,10 +717,6 @@ fn nested_restores_after_clear_keep_each_lines_context() {
     assert_eq!(sessions(&store), set(&["s1", "s2", "s3"]));
 }
 
-/// Not settled by the plan: the restore comes after the clear but before any message at the
-/// new epoch. Line c then ends at epoch 0 and has no clear row of its own, so the epoch rule
-/// gives 0 and its next turn resumes the cleared session s0 (as before FIX2). The sweep must
-/// then keep s0 while that line would resume it.
 #[test]
 fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -818,9 +741,6 @@ fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keep
     );
 }
 
-/// Not settled by the plan: the last message of the split-off line failed, was cancelled, or
-/// is still streaming; or it was re-sent (several attempts). Every node is stored at its
-/// window's epoch when sent, so the status changes nothing, and neither does a retry.
 #[test]
 fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
     for status in [NodeStatus::Error, NodeStatus::Streaming] {
@@ -835,7 +755,6 @@ fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
         assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
         assert_eq!(sessions(&store), set(&["s1"]), "{status:?}");
 
-        // Two more attempts at u3: the same window; undo can still bring each one back.
         for sid in ["s4", "s5"] {
             let content = NodeContent {
                 resend_of: Some(u3),
@@ -857,8 +776,6 @@ fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
     }
 }
 
-/// A branch that `/clear` cut loose still goes on with what it was made from: the sweep keeps
-/// that session while the branch is not sent, also when the old chat is deleted.
 #[test]
 fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
     let dir = tempfile::tempdir().unwrap();
@@ -881,14 +798,11 @@ fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
     assert_eq!(ids(store.context(branch).unwrap()), [root, reply, branch]);
     store.soft_delete_node(root).unwrap();
     assert_eq!(sessions(&store), set(&["s0"]));
-    // Deleted for good, the old chat is nobody's context any more.
     store.purge_deleted(i64::MAX).unwrap();
     assert_eq!(ids(store.context(branch).unwrap()), [branch]);
     assert_eq!(sessions(&store), set(&[]));
 }
 
-/// Its plan is that of the task list it still has: at each attempt at its first message, until a
-/// `/clear` of its own.
 #[test]
 fn a_branch_cut_loose_keeps_the_plan_it_was_made_from() {
     let dir = tempfile::tempdir().unwrap();
@@ -927,7 +841,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     let s = Store::open(&dir.path().join("clear.db")).unwrap();
     let p = s.add_project("/tmp/demo", "demo").unwrap();
 
-    // Turn 1 in epoch 0: R -> A1 (session S1).
     let r = s
         .insert_node(
             p.id,
@@ -967,7 +880,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
             .contains("11111111-1111-1111-1111-111111111111")
     );
 
-    // Plan recorded on A1 in epoch 0.
     s.update_plan(a1.id, |tasks, _| {
         tasks.push(PlanTask {
             id: "1".into(),
@@ -981,7 +893,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     .unwrap();
     assert!(s.plan_at(a1.id).unwrap().is_some());
 
-    // Clear window R: epoch 0 -> 1, S1 queued for retention cleanup.
     s.clear_window(
         r.id,
         1,
@@ -1000,7 +911,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
             .window_session_epoch,
         Some(1)
     );
-    // S1 is no longer the current session of R.
     assert!(s.current_window_sessions().unwrap().is_empty());
 
     let replaced = s.list_replaced_sessions().unwrap();
@@ -1012,7 +922,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     assert_eq!(replaced[0].cwd, "/tmp/demo");
     assert_eq!(replaced[0].replaced_at, 1_000);
 
-    // Draft branch B from pre-clear A1 protects S1 while unsent!
     let b = s
         .insert_node(
             p.id,
@@ -1038,7 +947,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
         "unsent draft branch from A1 must protect A1's session"
     );
 
-    // Turn 2 in window R (epoch 1): u2 -> a2 (session S2).
     let u2 = s
         .insert_node(
             p.id,
@@ -1067,16 +975,12 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     a2.claude_session_id = Some("22222222-2222-2222-2222-222222222222".into());
     s.save_node(&a2).unwrap();
 
-    // Post-clear node does NOT inherit pre-clear plan; pre-clear node keeps its plan.
     assert!(s.plan_at(a2.id).unwrap().is_none());
     assert!(s.plan_at(a1.id).unwrap().is_some());
 
-    // S2 is protected as R's current session.
     let current = s.current_window_sessions().unwrap();
     assert!(current.contains("22222222-2222-2222-2222-222222222222"));
 
-    // Soft-deleting branch B releases S1 from current_window_sessions; purging B cleans
-    // window_epochs without violating foreign keys.
     s.clear_window(b.id, 1, "/tmp/demo", &[], &[], 2_000)
         .unwrap();
     s.soft_delete_node(b.id).unwrap();
@@ -1087,7 +991,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     );
     s.purge_deleted(now_ms() + 10_000).unwrap();
 
-    // Removing a replaced session row works cleanly, and direct upsert extends replaced_at.
     assert!(s.remove_replaced_session(replaced[0].id).unwrap());
     assert!(s.list_replaced_sessions().unwrap().is_empty());
     let rid = s
@@ -1102,7 +1005,6 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, rid);
     assert_eq!(rows[0].replaced_at, 5_000);
-    // Upserting with an older timestamp keeps the newer replaced_at (never shortens retention).
     s.record_replaced_session(
         1,
         "33333333-3333-3333-3333-333333333333",

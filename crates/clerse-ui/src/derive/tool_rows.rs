@@ -11,7 +11,6 @@ pub(super) fn tool_row(
     pending: &[&PermissionRequest],
     clock: &Clock,
 ) -> ToolRow {
-    // It waits while an approval card names this tool use, or the node says it is still asking.
     let waits = pending
         .iter()
         .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()))
@@ -33,7 +32,6 @@ pub(super) fn tool_row(
     ToolRow {
         verb,
         target,
-        // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
         stat: if let Some(why) = rejection_stat(t) {
             Some(why)
         } else if stop.is_some() {
@@ -43,7 +41,6 @@ pub(super) fn tool_row(
         } else if t.kind == ToolKind::Command
             && let Some(counts) = test_counts(n.id, index, t)
         {
-            // UX page: "12 passed · 3.2s".
             Some(match time {
                 Some(_) => format!("{counts} \u{b7}"),
                 None => counts.to_string(),
@@ -58,7 +55,6 @@ pub(super) fn tool_row(
         state: match (&t.result, t.is_error) {
             _ if stop.is_some() => ToolState::Stopped,
             (_, true) => ToolState::Failed,
-            // Some CLIs give a refused call a result like any other.
             (Some(_), _) if rejected(t) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
             (None, _) if waits => ToolState::Waiting,
@@ -71,8 +67,8 @@ pub(super) fn tool_row(
     }
 }
 
-/// The `target` of call `t` as a row shows it: the path of a file inside `folder`, the workspace's,
-/// from there on. (A request's card shows it whole.)
+/// The path of a file inside `folder`, the workspace's, from there on. A request's card shows it
+/// whole.
 pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
     let folder = folder.trim_end_matches('/');
     if folder.is_empty() || !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
@@ -85,10 +81,9 @@ pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
     }
 }
 
-/// What a call's row says it does: its verb and what it does it to.
+/// Its verb and what it does it to.
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
-        // One line only: a heredoc would make the row several lines tall.
         ToolKind::Command => (
             "$".to_string(),
             shown(str_of(&t.input, "command").lines().next().unwrap_or("")).into_owned(),
@@ -103,17 +98,15 @@ pub(super) fn said(t: &ToolCall) -> (String, String) {
     }
 }
 
-/// What the agent of the call `t` has to do, in a few words: `a` is its record, once there is one.
 pub(super) fn agent_task(t: &ToolCall, a: Option<&Agent>) -> String {
     let known = a.map(|a| a.description.clone()).filter(|d| !d.is_empty());
     plain_line(&known.unwrap_or_else(|| str_of(&t.input, "description")))
 }
 
-/// The line of the call `t` that started the agent `a`. The CLI answers the call at once when it runs
-/// the agent in the background, so by itself the line would say it is done.
+/// The CLI answers the call at once when it runs the agent in the background, so by itself the line
+/// would say it is done.
 pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     row.target = agent_task(t, Some(a));
-    // Of an agent the reply waits for, the call ends with it, and says itself if it failed.
     let goes_on = |end: i64| {
         a.status != AgentStatus::Done || t.finished_at.is_some_and(|at| end - at >= 1000)
     };
@@ -138,7 +131,6 @@ pub(crate) fn rejected(t: &ToolCall) -> bool {
     rejection_label(t).is_some()
 }
 
-/// Quiet label for a denied, deferred or timed-out tool call (M37).
 pub(super) fn rejection_label(t: &ToolCall) -> Option<&'static str> {
     match t.permission.as_ref().map(|p| p.outcome) {
         Some(PermissionOutcome::Denied) => Some("denied"),
@@ -148,7 +140,6 @@ pub(super) fn rejection_label(t: &ToolCall) -> Option<&'static str> {
     }
 }
 
-/// The rejection label, and what the user wrote with a deny on a line below it (M37).
 pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
     let label = rejection_label(t)?;
     let wrote = t.permission.as_ref().and_then(|p| p.message.as_deref());
@@ -158,7 +149,6 @@ pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
     })
 }
 
-/// What stands in place of a stopped call's time.
 pub(super) fn stop_word(stop: ToolStop) -> &'static str {
     match stop {
         ToolStop::BeforeRun => "not run",
@@ -171,7 +161,6 @@ pub(super) fn failed_edit(t: &ToolCall) -> bool {
     t.kind == ToolKind::Edit && t.is_error && !rejected(t) && t.stop(true).is_none()
 }
 
-/// The first line of a failed tool's result, cut to fit a row.
 pub(super) fn reason(t: &ToolCall) -> String {
     let line = t
         .result
@@ -185,8 +174,7 @@ pub(super) fn reason(t: &ToolCall) -> String {
     }
 }
 
-/// A tool's time as its row shows it: "1.2s" once it ended, "running 12s" while it runs. Run time
-/// starts when the owner answered the approval (waiting is not running), else at `tool_use`.
+/// Run time starts when the user answered the approval, else at `tool_use`.
 pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<String> {
     let start = t
         .permission
@@ -195,8 +183,6 @@ pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<St
         .or(t.started_at)?;
     match t.finished_at {
         Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
-        // UNVERIFIED against the real CLI: the system:task_started / task_notification lines that
-        // might report subagent progress are in no recorded fixture; this is the daemon's own clock.
         None if running => Some(format!("running {}", clock.ran(start))),
         None => None,
     }
@@ -208,9 +194,7 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     let running = rows.iter().find(|r| r.state.busy());
     let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
     let (lead, rest, stat) = if editing {
-        // Repeat edits of one file are one file.
         let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
-        // Of what changed the files, or still may.
         let changed: Vec<&ToolCall> = (rows.iter().zip(tools))
             .filter(|(r, t)| {
                 !matches!(r.state, ToolState::Failed | ToolState::Stopped) && !rejected(t)
@@ -281,7 +265,6 @@ pub(crate) fn target(input: &Value) -> String {
     .unwrap_or_default()
 }
 
-/// Lines an edit adds and removes: what its diff shows (`diff_body`).
 fn line_counts(t: &ToolCall) -> (usize, usize) {
     if patched(t) == 0 {
         let (old, new) = edit_strings(t);
@@ -297,12 +280,10 @@ fn line_counts(t: &ToolCall) -> (usize, usize) {
     (with('+'), with('-'))
 }
 
-/// Lines `edits` add and remove in all.
 pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
     (edits.iter().map(|t| line_counts(t))).fold((0, 0), |(a, d), (x, y)| (a + x, d + y))
 }
 
-/// "+3 \u{2212}2" for edits of one file (never none). Failure is the row's state, not a stat.
 pub(super) fn stat(uses: &[&ToolCall]) -> Option<String> {
     if uses[0].kind != ToolKind::Edit {
         return None;
@@ -326,7 +307,6 @@ mod tests {
     use super::*;
     use clerse_protocol::ToolPermission;
 
-    /// Its call has its answer at once: the line goes by the agent, not by the call.
     #[test]
     fn the_line_of_a_background_agent_says_how_that_stands() {
         use AgentStatus::*;
@@ -370,7 +350,6 @@ mod tests {
             let want = (note.to_string(), state, true);
             assert_eq!(line(&call, status, ended_at), want);
         }
-        // One the reply waits for: the call's own time and end.
         let waited = ToolCall {
             finished_at: Some(43_003),
             ..call.clone()
@@ -385,7 +364,6 @@ mod tests {
         assert!(!line(&runs, Running, None).2);
     }
 
-    /// "Read /home/me/work/app/src/main.rs", in the workspace /home/me/work/app.
     #[test]
     fn a_path_inside_the_workspace_is_shown_from_there() {
         let call = |kind| ToolCall {
@@ -403,13 +381,11 @@ mod tests {
         }
         assert_eq!(read("/etc/hosts", ""), "/etc/hosts", "no workspace");
         assert_eq!(read("/etc/hosts", "/"), "/etc/hosts", "the whole disk");
-        // A command stays as it ran, a pattern as it was looked for.
         for kind in [ToolKind::Command, ToolKind::Search, ToolKind::Other] {
             assert_eq!(shown(kind, "/w/app/run", "/w/app"), "/w/app/run");
         }
     }
 
-    /// The row of a coloured command and the window its output opens in show its words.
     #[test]
     fn a_coloured_output_shows_without_its_codes() {
         let t = ToolCall {
@@ -490,7 +466,6 @@ mod tests {
         }
     }
 
-    /// A Stop, or the end of the CLI, is no failure of the tool, and one that never ran says so.
     #[test]
     fn a_stopped_tool_says_whether_it_ran() {
         use PermissionOutcome::{Allowed, Cancelled};
@@ -504,7 +479,6 @@ mod tests {
             (None, None, Some(Cancelled), "not run"),
             (Some(""), during, None, "stopped"),
             (Some("12 passed in 0.12s"), during, Some(Allowed), "stopped"),
-            // Its CLI was killed, or died.
             (None, None, Some(Allowed), "stopped"),
             (None, None, None, "stopped"),
         ] {
@@ -541,7 +515,6 @@ mod tests {
         }
     }
 
-    /// UX page: "12 passed · 3.2s". Not while it runs; a failed one says it in place of "Exit code".
     #[test]
     fn a_finished_test_command_says_how_the_tests_went() {
         let n = reply(NodeStatus::Streaming, EndReason::Completed);
@@ -569,8 +542,6 @@ mod tests {
         assert_eq!(row(Some(broken), true), said("Exit code 101", "3.2s"));
     }
 
-    /// An edit is read by its kind and its files, whatever the CLI calls the tool: one patch of
-    /// two files is one row, and its window has both.
     #[test]
     fn one_edit_of_several_files_is_one_row_and_one_diff() {
         let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
@@ -615,8 +586,6 @@ mod tests {
         assert_eq!((rows.len(), *new_file), (4, false));
     }
 
-    /// As the daemon stores the write of the real agy (`dev/fixtures/agy/turn.jsonl`), whose title for
-    /// it is a path from a folder of its own.
     #[test]
     fn an_edit_is_named_by_its_file_not_by_the_title_of_the_cli() {
         let path = "/tmp/clerse-fixture/proj/fruit.txt";

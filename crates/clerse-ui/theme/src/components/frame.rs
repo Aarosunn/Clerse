@@ -1,5 +1,3 @@
-//! The clay frame, its popouts, crumb, bottom bar and minimap.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -11,12 +9,8 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The workbench frame: canvas surface with dot grid, the see-through clay frame painted over it with
-/// notches for popouts, and children in two layers. Chrome does not zoom, so geometry is in
-/// design px scaled by the current rem size / 16.
-///
-/// Layers, bottom to top: surface + dots, `canvas` children, the clay frame, `overlay` children
-/// (rail, popout content). Children position themselves with `absolute()`.
+/// Layers, bottom to top: surface and dots, `canvas` children, the clay, `overlay` children.
+/// Geometry is in design px: it does not zoom with the canvas.
 #[derive(IntoElement)]
 pub struct Frame {
     canvas_rect: (f32, f32, f32, f32),
@@ -24,11 +18,11 @@ pub struct Frame {
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
     dots: bool,
-    /// `(origin_x, origin_y, zoom)` of a dot grid that follows a camera ([`Self::frame_grid`]).
+    /// `(origin_x, origin_y, zoom)` of the camera the dots follow.
     frame_dots: Option<(f32, f32, f32)>,
 }
 
-/// New frame around `canvas_rect` (x, y, w, h in design px) cut by `notches` (design px).
+/// `canvas_rect`: x, y, w, h in design px.
 pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Frame {
     Frame {
         canvas_rect,
@@ -45,8 +39,6 @@ impl Frame {
         self.canvas_children.push(e.into_any_element());
         self
     }
-    /// The 24 px dot grid follows the canvas's camera, under the see-through clay frame too (C6),
-    /// instead of standing still.
     pub fn frame_grid(mut self, origin: (f32, f32), zoom: f32) -> Self {
         self.dots = false;
         self.frame_dots = Some((origin.0, origin.1, zoom));
@@ -58,11 +50,10 @@ impl Frame {
     }
 }
 
-/// A frame piece in design px (f32), scaled to pixels with the rem size at paint time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameNotch {
-    /// Popout from an edge: `start` along the canvas edge, `length`, `depth` into the canvas,
-    /// `corner` radius of its two outer corners, `fillet` radius of the two joins with the frame.
+    /// `start` along the canvas edge, `depth` into the canvas, `corner`: radius of its two outer
+    /// corners, `fillet`: radius of the two joins with the frame.
     Edge {
         edge: Edge,
         start: f32,
@@ -71,7 +62,6 @@ pub enum FrameNotch {
         corner: f32,
         fillet: f32,
     },
-    /// Piece filling a canvas corner (the minimap).
     Corner {
         corner: Corner,
         width: f32,
@@ -144,7 +134,6 @@ impl RenderOnce for Frame {
                 if !dots {
                     return;
                 }
-                // Phase measured from canvas-1: dots sit (-0.25, -6.25) from the canvas rect's corner grid.
                 shapes::paint_dot_grid(
                     window,
                     bounds,
@@ -182,7 +171,6 @@ impl RenderOnce for Frame {
     }
 }
 
-/// Notch helpers in design px, measured from canvas-1 (see `shapes` header).
 pub fn top_popout(start: f32, length: f32, depth: f32) -> FrameNotch {
     FrameNotch::Edge {
         edge: Edge::Top,
@@ -215,8 +203,6 @@ pub fn corner_popout(width: f32, height: f32) -> FrameNotch {
     }
 }
 
-/// The folded minimap's corner tab ("Map +"): a smaller corner piece, rounded 16 like the edge
-/// popouts (artifact `drawClay`, mini map).
 pub fn corner_tab_popout(width: f32, height: f32) -> FrameNotch {
     FrameNotch::Corner {
         corner: Corner::BottomRight,
@@ -227,8 +213,7 @@ pub fn corner_tab_popout(width: f32, height: f32) -> FrameNotch {
     }
 }
 
-/// Content row of a popout: an absolutely positioned box over the notch (x, y, w, h in design px)
-/// with its children centred. The clay shape itself comes from [`frame`].
+/// `rect`: x, y, w, h in design px.
 pub fn popout(rect: (f32, f32, f32, f32)) -> Div {
     div()
         .absolute()
@@ -241,8 +226,6 @@ pub fn popout(rect: (f32, f32, f32, f32)) -> Div {
         .justify_center()
 }
 
-/// Top crumb: "clerse / Permission timeouts / main". A thread title too long for the popout
-/// ends in an ellipsis (see [`Crumb::max_w`]).
 pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
     Crumb {
         workspace: workspace.to_string().into(),
@@ -257,10 +240,8 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
     }
 }
 
-/// A chrome click handler.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The crumb popout's width in canvas-1.
 const CRUMB_MAX_W: f32 = 500.;
 const CRUMB_GAP: f32 = 11.5;
 const CRUMB_PAD: f32 = 28.;
@@ -279,36 +260,31 @@ pub struct Crumb {
     title_opacity: f32,
 }
 
-/// A click on the crumb's chat title or its caret, with its click count (2 = double click).
+/// Called with the click count (2: a double click).
 pub type ThreadHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 impl Crumb {
-    /// Width the whole row must fit (design px, padding included).
+    /// What the whole row must fit in, design px, padding included.
     pub fn max_w(mut self, w: f32) -> Self {
         self.max_w = w;
         self
     }
-    /// A click on the workspace name (the thread and branch parts are not clickable).
     pub fn on_workspace(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_workspace = Some(Rc::new(f));
         self
     }
-    /// The chat switcher is open: the caret stands lit and turned over.
     pub fn switcher_open(mut self, on: bool) -> Self {
         self.open = on;
         self
     }
-    /// Edit the chat's name here: `field` in place of the title, growing with the text.
     pub fn title_field(mut self, field: Option<NameField>) -> Self {
         self.field = field;
         self
     }
-    /// How strongly the chat title shows (`/clear` fades one out and the next in).
     pub fn title_opacity(mut self, o: f32) -> Self {
         self.title_opacity = o;
         self
     }
-    /// The chat title becomes a button with a caret (the chat switcher).
     pub fn on_thread(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_thread = Some(Rc::new(f));
         self
@@ -317,8 +293,6 @@ impl Crumb {
 
 impl RenderOnce for Crumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // gpui's `truncate()` keeps the width a nowrap text measured first (its natural one), so
-        // the title is cut here, measured with the fonts `text`/`mono` use.
         let k = f32::from(window.rem_size()) / 16.;
         let font = |family: gpui::SharedString, weight| gpui::Font {
             weight,
@@ -399,9 +373,6 @@ impl RenderOnce for Crumb {
                         .debug_selector(|| "crumb-thread".into())
                         .flex()
                         .items_center()
-                        // The caret stands pulled toward its title (`.pcrumb .car
-                        // { margin-left: -6px }`): a smaller gap, since taffy sizes a row
-                        // that holds a negative margin as 0 wide.
                         .gap(u(CRUMB_GAP - CRUMB_CARET_PULL))
                         .cursor_pointer()
                         .group("crumb-thread")
@@ -430,7 +401,6 @@ impl RenderOnce for Crumb {
                 })
             })
             .when(has_branch, |el| {
-                // A branch other than main reads in soft sage; a long name ends in "…".
                 let tone = if self.branch.as_ref() == "main" {
                     TEXT_SECONDARY
                 } else {
@@ -446,7 +416,6 @@ impl RenderOnce for Crumb {
     }
 }
 
-/// The caret beside the chat title: `turn` of a full turn, lit while the list is open.
 fn caret_button(turn: f32, open: bool) -> Div {
     let glyph = icon(
         Icon::ChevronDown,
@@ -467,23 +436,17 @@ fn caret_button(turn: f32, open: bool) -> Div {
         .child(glyph)
 }
 
-/// The crumb's chat title tooltip (UX `.crumb .tt`).
 pub const CRUMB_TITLE_TIP: &str = "Click to switch chat, double-click to rename";
 
-/// What a bottom-bar control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAction {
     ZoomOut,
     ZoomIn,
-    /// The zoom percent: back to 100%.
     ZoomReset,
-    /// The Focus control: into the focus stage, and out again (`z`).
     Focus,
 }
 
 impl BarAction {
-    /// The control's tooltip, the page's `title` (`.pb-fbtn`, `.pb-focus` when the focus stage is
-    /// on, the zoom buttons).
     pub const fn tip(self, focus_stage: bool) -> &'static str {
         match self {
             BarAction::ZoomOut => "Zoom out",
@@ -495,7 +458,6 @@ impl BarAction {
     }
 }
 
-/// Group of one bottom-bar control: its icon and label brighten on hover.
 const BAR_GROUP: &str = "clerse-bar";
 
 fn bar_icon(i: Icon, size: f32, c: u32) -> gpui::Svg {
@@ -520,11 +482,9 @@ fn bar_button(a: BarAction, focus_stage: bool, on: &Option<BarHandler>, body: Di
     }
 }
 
-/// The zoom in percent, which the bar reads in every frame: a zoom draws the number again, not the
-/// bar around it.
+/// The zoom in percent, read in every frame: a zoom draws the number again, not the bar around it.
 pub type Percent = Rc<std::cell::Cell<u32>>;
 
-/// The number in the middle of its button, `c` a token colour.
 fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
     let percent = percent.clone();
     gpui::live(move |b, window, cx| {
@@ -539,7 +499,6 @@ fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
             strikethrough: None,
         };
         let line = (window.text_system()).shape_line(label, px(TYPE_LABEL * k), &[run], None);
-        // On a whole device pixel, as laid-out text is.
         let device = window.scale_factor();
         let left = f32::from(b.left() + (b.size.width - line.width.ceil()) / 2.);
         let at = point(px((left * device).round() / device), b.top());
@@ -548,8 +507,6 @@ fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
     .size_full()
 }
 
-/// Bottom bar content (UX page `.pzoom`): Focus, divider, `-  72%  +`. Clicks go out through
-/// `on_action`.
 #[derive(IntoElement)]
 pub struct BottomBar {
     percent: Percent,
@@ -566,8 +523,6 @@ pub fn bottom_bar(percent: Percent) -> BottomBar {
 }
 
 impl BottomBar {
-    /// The focus stage: the Focus control is lit (`.pb-focus`), in the same box as the plain one
-    /// (`.pb-fbtn`), so nothing moves.
     pub fn focus(mut self, on: bool) -> Self {
         self.focus = on;
         self
@@ -596,11 +551,8 @@ impl RenderOnce for BottomBar {
                 self.focus,
                 &on,
                 mono(TYPE_LABEL, TEXT)
-                    // `button.pct { min-width: 38px; justify-content: center }`: the minus and
-                    // plus stay put when the number gains or loses a digit.
                     .w(u(38.))
                     .relative()
-                    // As tall as a line of text.
                     .child(div().invisible().child("%"))
                     .child(
                         (div().absolute().inset_0())
@@ -619,7 +571,6 @@ impl RenderOnce for BottomBar {
                 &on,
                 div().child(bar_icon(Icon::Plus, 15., TEXT_SECONDARY)),
             ));
-        // `.pb-fbtn` / `.pb-focus`: 34 tall, 10 px in at the sides, 9 between icon and label.
         let focus = div()
             .h(u(34.))
             .px(u(10.))
@@ -642,7 +593,6 @@ impl RenderOnce for BottomBar {
                         .child("Focus"),
                 )
         };
-        // `.pb-div`: 25 px after Focus, 30 before the zoom.
         div()
             .flex()
             .items_center()
@@ -659,10 +609,6 @@ impl RenderOnce for BottomBar {
     }
 }
 
-/// Minimap header: "Map" and its fold button (artifact `.pmap-hd`). Place it in the corner popout.
-/// It calls `on_toggle` when clicked: open, its dash folds the map; folded,
-/// the whole tab is the open button with the "Map" label alone centred in the tab (UX page
-/// `.pmap.mini .pmap-hd`, C12).
 pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<Div> {
     let label = text(TYPE_LABEL, TEXT_HINT).child("Map");
     if folded {
@@ -704,18 +650,14 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
     )
 }
 
-/// Where a minimap tile sits relative to the viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileState {
-    /// Outside the viewport: dark.
     Outside,
-    /// Inside the viewport: lighter.
     InView,
-    /// The selected window: brightest.
     Active,
 }
 
-/// What the minimap shows of a window, design px from the map's corner: (x, y, w, h).
+/// (x, y, w, h) in design px from the map's corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MapMark {
     Tile((f32, f32, f32, f32), TileState),
@@ -727,14 +669,11 @@ pub enum MapMark {
     },
 }
 
-/// The minimap's content, as large as its parent: `marks`, and over them the outline of what the
-/// canvas shows. Painted, not laid out: it is another one in every frame of a pan.
 pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let (k, device) = (f32::from(window.rem_size()) / 16., window.scale_factor());
-            // On whole device pixels, as laid-out elements are.
             let snap = |v: gpui::Pixels| px((f32::from(v) * device).round() / device);
             let at = |(x, y, w, h): (f32, f32, f32, f32)| {
                 let corner = bounds.origin + point(px(x * k), px(y * k));
@@ -766,7 +705,6 @@ pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl In
             }
             let b = at(view);
             let line = color(MINIMAP_VIEWPORT);
-            // Its own colour inside, unseen: another one would show in the corners' soft edges.
             let outline = gpui::outline(b, line, Default::default()).background(line.opacity(0.));
             window.paint_quad(outline.corner_radii(rounded(b, 4.)));
         },

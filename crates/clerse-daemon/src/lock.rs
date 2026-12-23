@@ -1,7 +1,5 @@
 //! The locks that keep two daemons apart: one beside the socket (`communication::socket::claim`),
-//! one beside the database ([`claim_data`]). The first alone would let a daemon with another
-//! `CLERSE_SOCKET` or without `XDG_RUNTIME_DIR` end the turns of a running one, or upgrade the
-//! database under it.
+//! one beside the database ([`claim_data`]).
 
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions, TryLockError};
@@ -11,16 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::net::UnixStream;
 
-/// How long a daemon that holds a lock without listening may take to come up or to end.
 pub(crate) const HOLDER_WAIT: Duration = Duration::from_secs(10);
 
 /// Take the exclusive lock on `<path>.lock`; whoever gets the file keeps it for as long as it uses
 /// `path`. `None`: a daemon has it that answers on `socket()`, or that neither answers nor lets go
 /// within [`HOLDER_WAIT`].
-///
-/// A daemon that is stopping removes its socket a moment before it lets go of its locks (it closes
-/// its database in between), and one that is starting takes them before it listens: while a lock is
-/// held and nobody answers, wait for which of the two it is.
 pub(crate) async fn take(
     path: &Path,
     socket: impl Fn() -> Option<PathBuf>,
@@ -51,11 +44,8 @@ pub(crate) async fn take(
     }
 }
 
-/// Claim the database `db` for the daemon that serves `socket`, before it is opened. The caller
-/// keeps the file until it is closed. A refusal says which daemon has it: the holder writes itself
-/// into the lock file.
+/// The claim holds for as long as the caller keeps the file.
 pub(crate) async fn claim_data(db: &Path, socket: &Path) -> io::Result<File> {
-    // Reached through a link it is the same database.
     let db = db.canonicalize().unwrap_or_else(|_| db.to_owned());
     let holder = || {
         let text = std::fs::read_to_string(lock_path(&db)).ok()?;
@@ -81,7 +71,6 @@ pub(crate) async fn claim_data(db: &Path, socket: &Path) -> io::Result<File> {
     };
     let socket = std::path::absolute(socket).unwrap_or_else(|_| socket.to_owned());
     let me = json!({"pid": std::process::id(), "socket": socket.to_string_lossy()});
-    // Only a refusal reads it: without it that one names nobody.
     let _ = (lock.set_len(0)).and_then(|()| lock.write_all(me.to_string().as_bytes()));
     Ok(lock)
 }
@@ -92,8 +81,6 @@ fn lock_path(path: &Path) -> PathBuf {
     p.into()
 }
 
-/// `e` for the user: with the file it is about (alone it says only "Permission denied") and, where
-/// that is known, what to do.
 pub(crate) fn named(path: &Path, e: io::Error) -> io::Error {
     let todo = match e.kind() {
         io::ErrorKind::PermissionDenied => {

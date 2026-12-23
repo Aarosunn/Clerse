@@ -1,21 +1,16 @@
-//! Lucide icons (ISC, see `assets/icons/LICENSE`), embedded and served to gpui's `svg()` through [`Assets`].
-//!
-//! The app must be built with `Application::new().with_assets(clerse_theme::Assets)`, otherwise
+//! The app must be built with `Application::new().with_assets(clerse_theme::Assets)`: without it
 //! `svg()` finds nothing and icons render blank.
 
 use gpui::{AssetSource, Hsla, Rems, Result, SharedString, Styled, Svg, svg};
 use std::borrow::Cow;
 
-/// The vertical "clerse" label of the rail: Geist SemiBold outlines (so no text rotation is needed),
-/// 1000 x 3021 viewBox, reading top to bottom. Tint with `text_color`.
+/// Outlines, because gpui cannot rotate text.
 pub const WORDMARK_PATH: &str = "brand/clerse-vertical.svg";
 
-/// Codex's and Antigravity's marks in their own colours, for `img()` (an `svg()` has one colour).
-/// Their files are 15 px, the size they are drawn at.
+/// In their own colours, for `img()`: an `svg()` has one colour.
 pub const CODEX_COLOUR_PATH: &str = "brand/agent-codex.svg";
 pub const ANTIGRAVITY_COLOUR_PATH: &str = "brand/agent-antigravity.svg";
 
-/// The embedded files that are not an [`Icon`].
 const BRAND: [(&str, &[u8]); 3] = [
     (
         WORDMARK_PATH,
@@ -31,20 +26,16 @@ const BRAND: [(&str, &[u8]); 3] = [
     ),
 ];
 
-/// Embedded asset source for the theme's icons (`icons/<name>.svg`) and brand marks.
 pub struct Assets;
 
 macro_rules! icons {
     ($($variant:ident => $name:literal),* $(,)?) => {
-        /// Every icon the design uses.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Icon { $($variant),* }
 
         impl Icon {
-            /// All icons, in declaration order.
             pub const ALL: &'static [Icon] = &[$(Icon::$variant),*];
 
-            /// Asset path, `icons/<name>.svg`.
             pub fn path(self) -> &'static str {
                 match self { $(Icon::$variant => concat!("icons/", $name, ".svg")),* }
             }
@@ -70,15 +61,12 @@ icons! {
     ChevronRight => "chevron-right",
     ChevronDown => "chevron-down",
     Minus => "minus",
-    // A folded chat's dash is this square (UX page `.cwin-ctl .box`).
     Unfold => "unfold",
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
-    // The branch-point chip in a branch's tab (Lucide arrow-up-left, ISC) and the shared-file
-    // warning (Lucide triangle-alert, ISC).
     ArrowUpLeft => "arrow-up-left",
     TriangleAlert => "triangle-alert",
-    ArrowUpBold => "arrow-up-bold", // the full composer's send: heavier strokes than Lucide's
+    ArrowUpBold => "arrow-up-bold",
     FolderOpen => "folder-open",
     Clock => "clock",
     CircleAlert => "circle-alert",
@@ -93,57 +81,36 @@ icons! {
     CornerDownLeft => "corner-down-left",
     File => "file",
     FolderTree => "folder-tree",
-    // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
-    // The shells button of the fan.
     ShellPrompt => "shell-prompt",
-    // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
-    // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.
     FolderClosed => "folder-closed",
-    // Two stacked sheets (Lucide copy): the copy button under a message of yours.
     Copy => "copy",
-    // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.
     Wrench => "wrench",
     LoaderCircle => "loader-circle",
-    // The turning quarter of a running tool's ring (UX page `.tspin`: the top border of a 9 px
-    // circle); its track is drawn under it.
     SpinArc => "spin-arc",
-    // Agent marks: filled, not stroked (licences in assets/icons/LICENSE). Tint with the text colour.
     AgentClaude => "agent-claude",
     AgentCodex => "agent-codex",
     AgentAntigravity => "agent-antigravity",
-    // Chat row icon: squarish bubble with a curled tail (the preview's own drawing).
     ChatBubble => "chat-bubble",
-    // The hover radials (the preview's drawings on Lucide paths): btw history, the
-    // Views (collection) panel; hide a reply.
     History => "history",
     ViewsPanel => "views-panel",
     EyeOff => "eye-off",
 
-    // A View's link control (Lucide link, ISC).
     Link => "link",
 
-    // The settings sheet's Usage and Cost sections (Lucide gauge and coins, ISC).
     Gauge => "gauge",
     Coins => "coins",
 
-    // The mark as an outline, for the rail's Clerse button (index.html `#rl-home`).
     ClerseOutline => "clerse-outline",
 
-    // Always-allowed tools on the Permissions page (menu.js `TOOL_IC`; Lucide file-diff and
-    // book-open, ISC): Edit and Write, WebFetch.
     FileDiff => "file-diff",
     BookOpen => "book-open",
 
-    // Retry, edit and copy under a message of yours (index.html `ICON`, 2391: the preview's own
-    // strokes, 2.2 wide; Lucide rotate-ccw, pen-line and copy shapes, ISC).
     MsgRetry => "msg-retry",
     MsgEdit => "msg-edit",
     MsgCopy => "msg-copy",
 
-    // The context panel's category icons (UX page `CI`: line icons, 1.9 wide), one per kind of
-    // thing that fills the window; `CtxView` is the linked Views' chain.
     CtxMessages => "ctx-messages",
     CtxTools => "ctx-tools",
     CtxSkills => "ctx-skills",
@@ -153,14 +120,10 @@ icons! {
     CtxAgents => "ctx-agents",
     CtxView => "ctx-view",
 
-    // The left fan's Agents button (UX page `RI.ag`; Lucide bot, ISC) and the list's "Open all"
-    // (`.ag-all`: a folder with a second tab behind it).
     Bot => "bot",
     OpenTabs => "open-tabs",
 
-    // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
     ViewWindow => "view-window",
-    // A minimised Views window's symbol (UX page `.vsym`: a filled window with its folder tab).
     ViewsWindow => "views-window",
 }
 
@@ -184,7 +147,6 @@ impl AssetSource for Assets {
     }
 }
 
-/// A square icon `size` wide, stroked in `color`.
 pub fn icon(icon: Icon, size: Rems, color: Hsla) -> Svg {
     svg()
         .path(icon.path())

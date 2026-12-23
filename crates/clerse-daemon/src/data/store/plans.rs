@@ -1,19 +1,14 @@
-//! The `plans` table: each node's task list and the note on it.
-
 use super::{DbResult, Store, now_ms, to_json};
 use clerse_protocol::{AccountId, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, params};
 
 impl Store {
-    // ---------- plans ----------
-
-    /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
+    /// (tasks, note) of the nearest node at or above `node` that has a plan.
     pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
         Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// [`Self::plan_at`], but only as far up as every reply is `account`'s: the plan that agent made
-    /// itself since it last took over the chat.
+    /// [`Self::plan_at`], but only as far up as every reply is `account`'s.
     pub fn own_plan_at(
         &self,
         node: NodeId,
@@ -23,8 +18,7 @@ impl Store {
         Ok(plan.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of `account`'s own plan at `node` ([`Self::own_plan_at`]) and the node that row is
-    /// of. The message that carries it takes it ([`Self::take_plan_note`]).
+    /// With the node whose plan it is ([`Self::take_plan_note`]).
     pub fn plan_note(
         &self,
         node: NodeId,
@@ -36,7 +30,7 @@ impl Store {
         })
     }
 
-    /// `lines`, read by [`Self::plan_note`], are told: only what was noted since stays.
+    /// Removes `lines` from the note; what was noted since stays.
     pub fn take_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE plans SET note = NULLIF(substr(note, length(?2) + 1), '')
@@ -46,7 +40,6 @@ impl Store {
         Ok(())
     }
 
-    /// Undoes [`Store::take_plan_note`]: `lines` go before any noted since.
     pub fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE plans SET note = ?2 || COALESCE(note, '') WHERE node_id = ?1",
@@ -55,10 +48,8 @@ impl Store {
         Ok(())
     }
 
-    /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
-    /// store it as `node`'s own row and return it. A node's first row starts from the plan it
-    /// inherited, without the ancestor's note, and never from another agent's: task 1 of this one
-    /// is not task 1 of that.
+    /// `f` says whether it changed the plan. `node` starts from the plan above it, without its note and
+    /// never from another account's.
     pub fn update_plan(
         &self,
         node: NodeId,
@@ -88,8 +79,7 @@ impl Store {
     }
 }
 
-/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row. Above a chat
-/// that `/clear` made of a branch it goes on, as [`Store::context`]: the CLI has that task list still.
+/// The node of the row, tasks, note.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 pub(super) fn plan_at(

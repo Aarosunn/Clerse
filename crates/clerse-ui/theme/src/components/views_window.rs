@@ -1,6 +1,3 @@
-//! A chat section's Views window: its folder tab, or the row of tabs of the windows that share
-//! its place, its buttons and frame; and the round symbol a minimised one becomes.
-
 use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -12,42 +9,30 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// What a press on a Views window landed on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ViewsWinHit {
-    /// The + : the menu of View types opens under it.
     Add,
-    /// The dash: minimise the window to its symbol.
     Minimise,
-    /// The x: close the window with its cards.
     Close,
-    /// A double-click on the tab: rename the window.
     Rename,
-    /// A press on the tab (in a stack: on the row's free end), at this screen point: the window
-    /// is held, to be dragged to another side of its section (`.vptab`).
+    /// A press on the tab (in a stack: on the row's free end), at this screen point.
     Hold(gpui::Point<gpui::Pixels>),
-    /// A press on the tab of this window of the stack, at this screen point; the tab's box on
-    /// screen. A move pulls the window out, a release in place is a click.
+    /// A press on the tab of this window of the stack, at this screen point, and the tab's box on
+    /// screen. A release in place is a click.
     HoldTab(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>),
-    /// A click on the tab of this window of the stack: it shows.
     Show(i64),
-    /// The x on this window's tab.
     CloseTab(i64),
-    /// A double-click on this window's tab.
     RenameTab(i64),
-    /// A click on a minimised window's symbol: it comes back.
+    /// A click on a minimised window's symbol.
     Back,
 }
 
-/// Where a tab of the stack was laid out ([`TabRow::on_laid`]).
 type TabLaid = Box<dyn Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels)>;
 
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 
-/// A chat section's Views window (UX page `.vpanel`): the tab above with its label ("Views \u{b7}
-/// 2"), or a tab for each window of a stack; then +, the dash and the x to its right; the frame
-/// below (2 px outline, square top-left, radius 12). It fills its parent, which is `size` design
-/// px: the tab's height ([`TILE_TAB`]) and the frame under it. The cards are windows drawn over it.
+/// A tab, or one for each window of a stack, the buttons and the frame. It fills its parent, `size`
+/// design px. The cards are windows drawn over it.
 #[derive(IntoElement)]
 pub struct ViewsWindow {
     /// Unique among the windows drawn; a stack keeps it whichever tab shows.
@@ -95,7 +80,6 @@ impl ViewsWindow {
         self.held = id;
         self
     }
-    /// `f` hears where each tab of the stack stands ([`TabRow::on_laid`]).
     pub fn on_tab_laid(
         mut self,
         f: impl Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels) + 'static,
@@ -103,20 +87,18 @@ impl ViewsWindow {
         self.laid = Some(Box::new(f));
         self
     }
-    /// A rename field in place of the (shown) label, its text where the label starts.
+    /// A rename field in place of the shown label.
     pub fn field(mut self, field: Option<NameField>) -> Self {
         self.field =
             field.map(|f| (div().ml(u(-NAME_FIELD_PAD)).min_w_0().child(f)).into_any_element());
         self
     }
-    /// The open menu of the +.
     pub fn menu(mut self, menu: Option<AnyElement>) -> Self {
         self.menu = menu;
         self
     }
 }
 
-/// The tab of a window that stands alone.
 fn lone_tab(
     w: f32,
     tone: TabTone,
@@ -158,8 +140,6 @@ fn lone_tab(
         })
 }
 
-/// A button right of the tab: it brightens with its hover box, and stays lit while its menu is
-/// open.
 fn button(
     name: &'static str,
     (glyph, size): (Icon, f32),
@@ -284,14 +264,12 @@ impl RenderOnce for ViewsWindow {
                 &on,
             ))
             .children(self.menu.map(|m| {
-                // Its right edge under the +'s.
                 let x = tab_w + 6. + VIEWS_WIN_BTN - VIEWS_WIN_MENU_W;
                 div().absolute().left(u(x)).top(u(2.)).child(m)
             }))
     }
 }
 
-/// "Views \u{b7} 4 cards": what a symbol says under the pointer.
 pub fn symbol_tip(name: &str, cards: usize) -> String {
     let s = if cards == 1 { "" } else { "s" };
     format!("{name} \u{b7} {cards} card{s}")
@@ -299,7 +277,7 @@ pub fn symbol_tip(name: &str, cards: usize) -> String {
 
 type SymbolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A minimised Views window (UX page `.vsym`): a light round symbol that fills its parent.
+/// A minimised Views window. It fills its parent.
 #[derive(IntoElement)]
 pub struct ViewsSymbol {
     id: u64,
@@ -309,8 +287,7 @@ pub struct ViewsSymbol {
     on: SymbolHandler,
 }
 
-/// `id`: unique among the symbols drawn. `tip` shows above it under the pointer ([`symbol_tip`]);
-/// a click brings the window back.
+/// `id`: unique among the symbols drawn.
 pub fn views_symbol(
     id: u64,
     tip: impl Into<SharedString>,
@@ -326,7 +303,7 @@ pub fn views_symbol(
 }
 
 impl ViewsSymbol {
-    /// It holds cards of the selected window: a brick ring.
+    /// It holds cards of the selected window.
     pub fn own(mut self, on: bool) -> Self {
         self.own = on;
         self
@@ -342,7 +319,6 @@ impl RenderOnce for ViewsSymbol {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let group = SharedString::from(format!("views-symbol-{}", self.id));
         let (name, said) = (group.clone(), self.tip.clone());
-        // The tip fades in and out (`.vsym .tip`).
         let over = window.use_keyed_state(
             ElementId::Name(format!("{group}-over").into()),
             cx,
@@ -373,7 +349,7 @@ impl RenderOnce for ViewsSymbol {
                     .debug_selector(move || format!("symbol-tip-at-{:.1}", shown))
                     .child(self.tip),
             );
-        // Discs behind it (the shader draws no shadow without a blur): `c`, then a dark gap.
+        // Discs behind it: gpui draws no shadow without a blur.
         let ring = |c: u32| {
             let disc = |c: u32, reach: f32| {
                 div()

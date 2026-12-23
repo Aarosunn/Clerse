@@ -1,6 +1,5 @@
-//! One canvas window: an entity per scene window (keyed by `WinId` in the workbench), so its
-//! scroll state survives scene changes. Draws the scene's `Win` with the theme components and
-//! records line anchors (probes) during prepaint.
+//! One canvas window: an entity per scene window (keyed by `WinId` in the workbench), so its scroll
+//! state survives scene changes.
 
 use std::{
     cell::{Cell, RefCell},
@@ -36,34 +35,26 @@ use crate::markdown::text_len;
 /// Where a line can attach, recorded in screen space each frame.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Anchor {
-    /// A message that a branch leaves from: its bounds (the line uses the top).
+    /// A message that a branch leaves from.
     Msg(WinId, usize),
-    /// A margin attachment button: (window, item, attachment index).
+    /// (window, item, attachment index)
     Icon(WinId, usize, usize),
-    /// The visible scroll area of a window (outside the scroll container): the clamp rect.
+    /// The visible scroll area of a window: the clamp rect.
     Body(WinId),
 }
 
-/// Screen-space bounds of every probe painted this frame. Cleared by the workbench each render.
+/// Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
-/// Messages keep a reading column, as Claude does full screen (UX page `.cwin:not(.empty)
-/// .cwin-msgs`): at most `READ_MAX` px wide, centred, with margins of at least `READ_PAD`; the
-/// margins grow instead. In full screen (`.cwin.maxed`) each margin is `FULL_SIDE` of the body: a
-/// share, so the text fills the screen at any zoom.
 const READ_MAX: f32 = 680.;
 const READ_PAD: f32 = 30.;
 const FULL_SIDE: f32 = 0.1;
-/// The right margin never gets narrower than the margin icons need (11 px gap, the 26 px icon
-/// and room to the edge), so a narrow window keeps them inside its body.
 const ICON_LANE: f32 = 59.;
 
-/// The mark at the thread's end (ux.html `dBox`: 30 px, 26 px above the list's bottom padding).
 const TAIL_MARK: f32 = 30.;
 const TAIL_MARK_BELOW: f32 = 26.;
 
-/// How a window lays out its messages: the list's left and right padding and the text column
-/// between them.
+/// The list's left and right padding and the text column between them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ReadingColumn {
     left: f32,
@@ -71,8 +62,7 @@ struct ReadingColumn {
     right: f32,
 }
 
-/// The reading column of a body `w` px wide inside its border, of a window in full screen
-/// (`full`) or not.
+/// `w`: the body's width inside its border; `full`: full screen.
 fn reading_column(w: f32, full: bool) -> ReadingColumn {
     let side = if full {
         w * FULL_SIDE
@@ -88,20 +78,14 @@ fn reading_column(w: f32, full: bool) -> ReadingColumn {
     }
 }
 
-/// A window in full screen whose body is `w` px wide: its composer's width, as wide as the text
-/// and its own 16 px sides (artifact `.cwin.maxed .ccomposer`).
 fn full_composer_width(w: f32) -> f32 {
     (w - 32.).min(w * (1. - 2. * FULL_SIDE) + 32.)
 }
 
-/// A window `w` px wide: its composer's width, 16 px in from each side and at most 712 px, centred
-/// (artifact `.cwin:not(.empty) .ccomposer`).
 fn composer_width(w: f32) -> f32 {
     (w - 32.).min(COMPOSER_MAX)
 }
 
-/// The composer card of a chat with nothing in it, `w` px wide: at most 540 px, 28 px in from
-/// each side (artifact `.cwin.empty .ccomposer`).
 fn empty_composer_width(w: f32) -> f32 {
     (w - 56.).min(EMPTY_COMPOSER_MAX)
 }
@@ -109,7 +93,6 @@ fn empty_composer_width(w: f32) -> f32 {
 const COMPOSER_MAX: f32 = 712.;
 const EMPTY_COMPOSER_MAX: f32 = 540.;
 
-/// An invisible element filling its parent that records the parent's screen bounds in prepaint.
 fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     let anchors = anchors.clone();
     canvas(
@@ -124,100 +107,80 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     .size_full()
 }
 
-/// Whether enough of a request card shows for a key to answer it, one way: `seen` of its `len`, in
-/// `room` px. All of it (the command and the buttons); where that and the `spare` round it have no
-/// room, half of what can show.
+/// Enough for a key to answer it: `seen` px of its `len`, in `room` px. All of it; where that and
+/// the `spare` round it have no room, half of what can show.
 pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
     let need = match len + spare <= room {
-        true => len - 1., // the layout rounds
+        true => len - 1.,
         false => len.min(room) / 2.,
     };
     seen > 0. && seen >= need
 }
 
-/// What the mouse asks of the workbench. Each one is what a key already does (`app::bind_keys`),
-/// on an explicit window instead of the selected one.
+/// What the mouse asks of the workbench: what a key does (`app::bind_keys`), on an explicit window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
-    /// Mouse down anywhere on the window: select it.
+    /// Mouse down anywhere on the window.
     Select(WinId),
     /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
     /// What was done on a row of this window's thread, as it was drawn. The thread can be another by the
     /// time the workbench hears of it, so the row goes by its id.
     Row(WinId, RowId, RowHit),
-    /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
+    /// Fold / unfold.
     Park(WinId),
-    /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
+    /// Focus stage.
     Focus(WinId),
-    /// The description row was clicked (or Enter on it): the workbench opens its field.
     AboutEdit(WinId),
-    /// The field's "Let Claude write it": ask the daemon for a description.
+    /// "Let Claude write it".
     AboutHand(WinId),
-    /// A press on a chip in this window's head, or on the head of this agents or shells window.
     Side(WinId, SideHit),
-    /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
+    /// Full screen, or back from it.
     Expand(WinId),
-    /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
     /// An option of this request's card, and the decision key (y / a / n / d).
     Decide(WinId, String, &'static str),
     /// Show all of the change on this request's card.
     AskMore(WinId, String),
-    /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
+    /// What the folder brings along for that CLI; `None`: "Not now".
     Folder(
         WinId,
         clerse_protocol::Driver,
         Option<clerse_protocol::FolderChoice>,
     ),
-    /// Cancel or Save / Send of the message editor open in this window.
     EditEnd(WinId, clerse_theme::components::EditEnd),
     /// The branch point chip in a branch's tab: go to the message it forks (M51).
     BranchPoint(WinId),
-    /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts. The count
-    /// is the press's click count (a tiled card's double-click, released in place, fills its
-    /// Views window).
+    /// Mouse down on a Viewer's tab at this screen point, with the press's click count.
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
-    /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
-    /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
-    /// The Choose button of an empty image or file card: pick the file that fills it.
     Choose(WinId),
-    /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
     Mode(WinId, PillClick),
-    /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
+    /// A chat goes off the canvas, a branch is deleted. No confirm; `u`.
     Close(WinId),
-    /// Own item `i` of a View's progress tab: tick or untick it.
     ProgressItem(WinId, usize),
-    /// A step submitted in a View's progress tab input (`ThreadWindow::take_progress_step` has it).
+    /// `ThreadWindow::take_progress_step` has the step.
     ProgressAdd(WinId),
-    /// A left press on a hit zone of a chat, branch or View at this screen point: on a resize
-    /// handle a resize starts, on a chat or branch's head a move (`canvas::drag::Hold`).
+    /// A left press on a hit zone at this screen point: on a resize handle a resize starts, on a
+    /// chat or branch's head a move (`canvas::drag::Hold`).
     Hold(
         WinId,
         clerse_theme::components::HitZone,
         gpui::Point<gpui::Pixels>,
     ),
-    /// A left press on a chat's folder tab at this screen point: in its section the chat moves
-    /// to the other end of the row (`canvas::drag`); elsewhere it is a press on its head.
+    /// In its section the chat moves to the other end of the row (`canvas::drag`); elsewhere it is
+    /// a press on its head.
     TabHold(WinId, gpui::Point<gpui::Pixels>),
-    /// Double-click on a chat, branch or View's resize handle: back to the default size.
     ResetSize(WinId),
-    /// The note editor of tab (id) changed its text (`ThreadWindow::note_text` has it).
+    /// `ThreadWindow::note_text` has the text.
     NoteEdited(WinId),
-    /// The window (id) made the editor of a note tab it had not shown before.
+    /// The window made the editor of a note it had not shown before.
     NoteMade(WinId),
-    /// The note editor of tab (id) lost focus.
     NoteBlurred(WinId),
-    /// An image tab's Replace button was clicked (active tab id).
     ReplaceImage(WinId),
-    /// External files dropped onto a chat window (M60: they become chips) or onto an image or
-    /// empty card (V20: the first one fills it).
     DropFiles(WinId, Vec<std::path::PathBuf>),
-    /// Back button in the permission card's deny-reason box (M36).
     PermReplyBack(WinId),
-    /// "Send and deny" button in the permission card's deny-reason box (M36).
     PermReplySend(WinId),
 }
 
@@ -262,25 +225,21 @@ pub enum RowHit {
     Tool(ToolClick),
 }
 
-/// What a press on an agents or shells window's head, or a chip, landed on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SideHit {
-    /// A chat's or branch's chip: its list opens or closes.
+    /// Its list opens or closes.
     List(crate::state::side_windows::SideKind),
     Tab(clerse_theme::components::TabRowHit),
-    /// The dash: the shown tab goes back to the list, the last one folds the window.
+    /// The shown tab goes back to the list, the last one folds the window.
     Dash,
-    /// The x: every tab closes.
     Close,
-    /// The arrow to the chat or branch it belongs to.
+    /// Go to the chat or branch it belongs to.
     Owner,
-    /// The arrows: the camera shows this window whole.
+    /// The camera shows this window whole.
     Fit,
-    /// The shell whose tab shows is ended.
     Stop,
 }
 
-/// The "Add a step" input of a View's progress tab.
 struct StepSlot {
     input: Entity<TextInput>,
     focus: gpui::FocusHandle,
@@ -288,7 +247,6 @@ struct StepSlot {
     _sub: gpui::Subscription,
 }
 
-/// Per-item display state for assistant replies (M25 hidden line, M26 display-only edit toggle).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReplyMeta {
     pub hidden: bool,
@@ -296,207 +254,159 @@ pub struct ReplyMeta {
     pub showing_original: bool,
 }
 
-/// What the composer does when a message is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SendMove {
-    /// The chat was empty: it glides from the middle to the foot (M9, 420 ms).
     Glide,
-    /// It gives 3 px and comes back (UX `sent`).
     Recoil,
 }
 
 pub struct ThreadWindow {
-    /// Shared, replaced only when the scene's window actually changed (no clone per frame). Only
-    /// the size of its rect counts: its place may be an old one.
+    /// Replaced only when the scene's window changed. Only the size of its rect counts: its place
+    /// may be an old one.
     pub win: Rc<Win>,
     pub selected: bool,
-    /// Message cursor (j/k), drawn as a light grey marker. Never orange (ADR 0004 D5).
+    /// Message cursor (j / k). Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
-    /// The live text input, only on the window with the full composer.
+    /// Only on the window with the full composer.
     pub input: Option<Entity<NoteEditor>>,
-    /// The rename field, only on the window being renamed (drawn in place of its title).
     pub rename: Option<Entity<TextInput>>,
     /// The user named it in its own tab: as a tile it shows the name, not its kind's word.
     pub named: bool,
-    /// The description field, only on the window whose description is being written.
     about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
-    /// The description row's focus (Enter on it edits), made when the window first has a row.
     about_focus: Option<gpui::FocusHandle>,
-    /// The message being edited in place, only on its window: (item, editor, mode) (`actions`).
+    /// (item, editor, mode)
     msg_edit: Option<(
         usize,
         Entity<crate::chat::note_editor::NoteEditor>,
         clerse_theme::components::EditMode,
     )>,
-    /// Which message or reply shows its hover action row.
     hover: actions::HoverHold,
-    /// The message whose copy button shows its tick, and the tick's ticket.
     copied: Option<RowId>,
     copied_seq: u64,
-    /// This window's own entity, for the hover and copy timers its buttons start.
     me: Option<gpui::WeakEntity<ThreadWindow>>,
-    /// Items a line leaves from without a margin icon (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
     pub stack_back: Vec<Rc<Win>>,
     /// Attachment targets currently hidden: their margin icons draw closed.
     pub closed: Vec<WinId>,
-    /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
+    /// In full screen: the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
     pub carried: bool,
-    /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
-    /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
-    /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
     /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
     pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
-    /// When a View card's body last came in again (`light`).
     swapped: Option<f64>,
-    /// How strongly a chat's content shows on the way into its fold and back (`draw`).
     unfold: clerse_theme::motion::Tween,
     /// The window's height (design px) when it last stood open: its content keeps that while it
     /// fades into the fold.
     open_h: f32,
-    /// Status line on the full composer's mode row (live mode): text, is-error.
+    /// Text, is-error.
     pub status: Option<(String, bool)>,
-    /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
     /// The model and the effort picked for the next message, while the box is not the one in use.
     pub picked: Option<(String, String)>,
-    /// Finished turns this UI clocked, by the item they are drawn under (live mode).
+    /// Finished turns, by the item they are drawn under.
     pub turn_times: Vec<TurnTime>,
-    /// Messages held while this window's turn runs (the tray on the full composer).
     pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
-    /// The floating vertical and horizontal scrollbars beside the window (`bar`, C38).
     pill: bar::PillBar,
     pill_h: bar::PillBar,
-    /// Whether the floating top-right plan pill dropdown is expanded (M41).
     pub(crate) plan_open: bool,
     anchors: Anchors,
-    /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
-    /// What stands in the text box of a window without the editor: what was typed in it before
-    /// another was selected, or the message of a new branch in the hand.
+    /// What stands in the text box of a window without the editor.
     pub(crate) draft: Option<SharedString>,
-    /// While it follows its tail: a request that waits is shown from its start, even if its end is
-    /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
+    /// A request that waits is shown from its start, even if its end is out of view then: what is
+    /// asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
     /// The newest line of output (its number) when the window last followed it.
     read_to: Option<u64>,
-    /// The scale (screen px per design px) and the app window's height at this draw.
+    /// Screen px per design px at this draw.
     laid_out_zoom: f32,
     /// Device pixels per px at this draw.
     scale_factor: f32,
     /// No zoom is under way in this frame.
     zoom_rests: bool,
     window_h: f32,
-    /// What the thread's scroll list keeps between frames (`list`).
     list: RefCell<list::ThreadList>,
     /// The item the next draw scrolls to: the list's child it becomes is known only then.
     scroll_to: Cell<Option<usize>>,
     /// That scroll ended at the tail: the next draw follows it again.
     at_tail: Cell<bool>,
-    /// The picture of an image card, once drawn.
     picture: Option<picture::Shown>,
-    /// The editor of a note card, made on first sight (`note`).
     note: Option<note::NoteSlot>,
-    /// The "Add a step" input of a progress or list card, made on first sight.
     step_input: Option<StepSlot>,
-    /// Node id of each thread item (live; empty in fixtures), set by the workbench.
+    /// Set by the workbench; empty in fixtures.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
-    /// The rows, each with its identity and content version: animations, hover and measured
-    /// heights follow rows, not indices (folding tool lines shifts indices).
     rows: rows::RowList,
-    /// Ids present at the first draw. Items not in it arrived while the window was open: they
-    /// bump in once. Those it opened with stay still (opening a project must not animate every
-    /// message).
+    /// Ids present at the first draw. Items not in it arrived while the window was open: they bump
+    /// in once.
     settled: Option<HashSet<RowId>>,
-    /// External files currently dragged over this chat window (M60).
     pub(super) dropping: bool,
-    /// When the empty chat took a cleared thread's place (`now`'s clock): its box glides to the
-    /// middle and its question comes in from then on (`hold`).
+    /// When the empty chat took a cleared thread's place (`now`'s clock).
     pub(super) cleared: Option<f64>,
-    /// The body's bounds this frame, for where the box starts from.
+    /// The body's bounds this frame.
     pub(super) body_at: Rc<Cell<Bounds<Pixels>>>,
-    /// How long the lines of branches just cut from this window still take; set by the workbench
-    /// each time it hands the window its thread.
+    /// How long the lines of branches just cut from this window still take.
     pub lines_left: std::time::Duration,
     /// When this branch was cut from its message (`now`'s clock).
     cut: Option<f64>,
-    /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
-    /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
+    /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it folds
+    /// away.
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
-    /// Nothing stands in the text box this frame, and nothing is attached.
     pub(super) box_empty: bool,
-    /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
     pub(super) composer_drawn: Option<ComposerView>,
     /// How the composer answers the last send, and how many there were.
     pub(super) sends: (u64, Option<SendMove>),
-    /// A change the page plays out before showing it (`hold`), and how many there were.
+    /// A change that plays out before it shows, and how many there were.
     hold: Option<hold::Hold>,
+    /// Set while `hold` is on (`hold::gate`).
     hold_serial: u64,
-    /// The tool lines last came back from their chip (serial, when): they grow in.
+    /// When the tool lines last came back (serial, when): they grow in.
     unfolded: Option<(u64, std::time::Instant)>,
-    /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
     /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
     /// other tabs.
     pub(crate) tab_row: ui::TabRowPlace,
-    /// Inline deny-reason input open inside a Bash permission card (M36).
     pub perm_reply: Option<Entity<TextInput>>,
     /// The caret is in this window's text box: a card says that its keys wait for Esc.
     pub(crate) in_box: bool,
-    /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
+    /// Parallel to `items`.
     pub reply_meta: Vec<ReplyMeta>,
-    /// Whether this root chat can show its close button (M7: only when 2+ are open).
     pub can_close_chat: bool,
-    /// The tool line whose panel is open.
     pub(crate) lit_line: Option<usize>,
-    /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
-    /// What the account of its next turn makes of the modes, for its pill. `None`: a scene without a
-    /// daemon, whose window names only the CLI.
+    /// `None`: a scene without a daemon, whose window names only the CLI.
     pub modes: Option<crate::chat::mode::Modes>,
-    /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
+    /// A branch's chip tooltip: the chip shows when it is set.
     pub branch_from: Option<String>,
-    /// The message being pulled out of the window: drawn faint meanwhile.
     pub pulled: Option<usize>,
-    /// Where each message and reply was drawn last (screen px), by item: what a miniature grows
-    /// out of. Not `anchors`: those are emptied every frame, and a window drawn from its cache
-    /// does not put them back.
+    /// Where each message and reply was drawn last (screen px). Not `anchors`: those are
+    /// emptied every frame, and a window drawn from its cache does not put them back.
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
-    /// Where each request card was drawn when the window last was, by item: one scrolled away is not
-    /// in it.
+    /// As `drawn_at`, for request cards: one scrolled away is not in it.
     cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
-    /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
-    /// It is the selected window, but the colour is at a Views window: its tab and send button
-    /// are grey (UX `data-sel="view"`).
+    /// It is the selected window, but the colour is at a Views window.
     pub muted: bool,
-    /// Lit as a whole after a jump to it: (when, how long the page keeps its class).
+    /// Lit after a jump to it: (when, for how many ms).
     lit: Option<(f64, u64)>,
-    /// Streamed replies shown at the page's pace (`chat::reveal`), and what of each shows this
-    /// frame.
     reveals: crate::chat::reveal::Reveals<RowId>,
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
-    /// The reveal's and the mark's clock.
+    /// The clock of `reveals` and `work`.
     born: std::time::Instant,
-    /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
 }
 
-/// Where a window's clicks go (the workbench), with the window for focus changes.
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
 
 impl ThreadWindow {
-    /// Take the workbench's view of this window. Returns whether anything changed (the caller
-    /// notifies only then). Clones the window only when it differs from the current one.
+    /// Returns whether anything changed: the caller notifies only then.
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
         changed |= self.show_win(v.win);
@@ -540,27 +450,24 @@ impl ThreadWindow {
         }
         changed
     }
-    /// What its kind has (`chat::pane`); `None`: a View card.
+    /// `None`: a View card.
     pub(super) fn look(&self) -> Option<&'static Look> {
         Some(self.win.pane?.look())
     }
 
-    /// The size the window is drawn at (canvas px): full-screen while expanded, else its own.
     pub fn rect(&self) -> crate::canvas::scene::Rect {
         self.expanded.unwrap_or(self.win.rect)
     }
 
-    /// A click handler that sends `ev` to the workbench.
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
         move |_, w, cx| on(ev.clone(), w, cx)
     }
-    /// A click handler without the event (the theme's pill) that sends `ev`.
     fn emit_ring(&self, ev: WinEvent) -> impl Fn(&mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
         move |w, cx| on(ev.clone(), w, cx)
     }
-    /// A mouse-down handler that sends `ev` and stops there (the canvas does not start a drag).
+    /// Stops there: the canvas does not start a drag.
     fn emit_down(
         &self,
         ev: WinEvent,
@@ -571,7 +478,7 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
-    /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
+    /// Near the end the window follows its tail from now on.
     pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
         self.follow_tail = near_end(y, max, self.follow_slack());
@@ -585,13 +492,11 @@ impl ThreadWindow {
         let shown = self.follow_tail && self.card_first;
         shown.then(|| items.iter().position(is_card)).flatten()
     }
-    /// Scroll item `i` into view; the window stops following its tail, unless that is where the
-    /// item is.
+    /// The window stops following its tail, unless that is where the item is.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
     }
-    /// Create the "Add a step" input on first sight of a progress tab.
     pub(super) fn ensure_step_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.win.body, Body::Progress { .. }) || self.step_input.is_some() {
             return;
@@ -618,13 +523,12 @@ impl ThreadWindow {
         });
     }
 
-    /// What stands in this window's "Add a step" line.
     pub fn step_typed(&self, cx: &gpui::App) -> Option<String> {
         let text = self.step_input.as_ref()?.input.read(cx).content.to_string();
         (!text.trim().is_empty()).then_some(text)
     }
 
-    /// `text` stands there again. False: this window has no such line.
+    /// False: this window has no such line.
     pub fn step_again(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.ensure_step_input(window, cx);
         let typed = self.step_typed(cx);
@@ -639,7 +543,6 @@ impl ThreadWindow {
         true
     }
 
-    /// Take the step just submitted in this window's progress tab input.
     pub fn take_progress_step(&mut self) -> Option<String> {
         self.step_input.as_mut()?.pending.take()
     }
@@ -738,7 +641,6 @@ impl ThreadWindow {
         }
     }
 
-    /// Records where item `i` is drawn; fills its parent.
     fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {
         Self::probe_into(&self.drawn_at, self.row(i))
     }
@@ -758,7 +660,6 @@ impl ThreadWindow {
         shows_enough(seen_len, len, room, room * 0.1).then_some(seen)
     }
 
-    /// What the keys do on card `p`.
     fn card_keys(&self, p: &crate::canvas::scene::PermissionCard) -> ui::CardKeys {
         match (p.active, self.in_box) {
             (false, _) => ui::CardKeys::Elsewhere,
@@ -800,13 +701,11 @@ impl ThreadWindow {
         })
     }
 
-    /// Seconds on this window's clock (the reveal's and the mark's).
     fn clock(&self) -> f64 {
         clerse_theme::motion::since(self.born).as_secs_f64()
     }
 
-    /// Step the reveal of this window's streamed replies to now; true while one is still coming
-    /// in or fading (the window then wants the next frame). With motion off nothing is paced.
+    /// True while one is still coming in or fading: the window then wants the next frame.
     pub(super) fn step_reveals(&mut self) -> bool {
         let Body::Thread { items, .. } = &self.win.body else {
             self.revealed.clear();
@@ -829,9 +728,6 @@ impl ThreadWindow {
         self.reveals.moving()
     }
 
-    /// Screen px per design px inside this window at its last draw (canvas zoom times the
-    /// window's own scale, each rem quantised as drawn).
-    /// The first message, out of view, was laid out `h` px tall.
     #[cfg(test)]
     pub(crate) fn first_row_is(&self, h: f32) {
         self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
@@ -842,8 +738,6 @@ impl ThreadWindow {
         crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.
     }
 
-    /// Step the thread's mark to now: it works while this window's turn runs (or waits on the
-    /// user) and comes back after. With motion off it stays still.
     pub(super) fn step_mark(&mut self) {
         use crate::chat::work::Work;
         self.now = self.clock();
@@ -856,7 +750,6 @@ impl ThreadWindow {
         };
     }
 
-    /// The mark at the thread's end (page: 30 px, brick and cream).
     pub(super) fn tail_mark(&self) -> gpui::AnyElement {
         let mark = clerse_theme::mark::mark(u(TAIL_MARK));
         if !self.work.moving() {
@@ -867,7 +760,6 @@ impl ThreadWindow {
             .into_any_element()
     }
 
-    /// The empty thread's mark, idling (page: 46 px, `.cwin.empty .markbox`).
     pub(super) fn idle_mark(&self) -> gpui::AnyElement {
         let mark = clerse_theme::mark::mark(u(46.));
         if clerse_theme::motion::disabled() {
@@ -878,7 +770,6 @@ impl ThreadWindow {
             .into_any_element()
     }
 
-    /// The message box is the roomy one while the chat has nothing in it (the new-chat card).
     pub(super) fn sync_new_chat_box(&self, cx: &mut Context<Self>) {
         let Some(input) = &self.input else {
             return;
@@ -889,9 +780,6 @@ impl ThreadWindow {
         input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
-    /// Keep the `/` list drawn for its closing fold: remember it while open, start the close
-    /// clock when it goes, and let it go when the clock runs out. Returns the composer view to
-    /// draw (the list marked closing while it folds away).
     pub(super) fn composer_view_drawn(&mut self, cx: &mut Context<Self>) -> Option<ComposerView> {
         let mut view = self.composer_ui.clone()?;
         let wait = std::time::Duration::from_millis(clerse_theme::tokens::SUGGEST_CLOSE_MS);
@@ -918,7 +806,6 @@ impl ThreadWindow {
         Some(view)
     }
 
-    /// `items` as this frame shows them: a reply being revealed holds only its text so far.
     pub(super) fn revealed_items<'a>(&self, items: &'a [Item]) -> std::borrow::Cow<'a, [Item]> {
         if self.revealed.is_empty() {
             return std::borrow::Cow::Borrowed(items);
@@ -932,30 +819,26 @@ impl ThreadWindow {
         std::borrow::Cow::Owned(out)
     }
 
-    /// How reply `i`'s newest text fades in this frame, if it is being revealed.
     pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
         Some(self.revealed.get(self.rows.ids().get(i)?)?.fade)
     }
 }
 
-/// Whether `b` is a thread with no messages yet.
 fn is_empty_thread(b: &Body) -> bool {
     matches!(b, Body::Thread { items, .. } if items.is_empty())
 }
 
-/// Whether `w` shows the first-prompt screen.
 fn asks_first(w: &Win) -> bool {
     is_empty_thread(&w.body) && w.pane.is_some_and(|k| k.look().asks_first)
 }
 
-/// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it
-/// can scroll) sits within `slack` of its end: only then does a streaming chat keep following.
+/// `offset` is 0 at the top and goes negative, `max` is the furthest it can scroll.
 fn near_end(offset: Pixels, max: Pixels, slack: Pixels) -> bool {
     offset <= -max + slack
 }
 
-/// A message was sent: one more of the user's than before. Its reply can come in the same update,
-/// so it need not be the last item.
+/// One more of the user's messages than before: its reply can come in the same update, so it need
+/// not be the last item.
 fn sent(old: &Body, new: &Body) -> bool {
     let own = |b: &Body| match b {
         Body::Thread { items, .. } => Some(
@@ -970,8 +853,8 @@ fn sent(old: &Body, new: &Body) -> bool {
         .is_some_and(|(old, new)| new == old + 1)
 }
 
-/// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
-/// folder's settings is not a turn yet.
+/// Its turn can be stopped. What waits for the question about the folder's settings is not a turn
+/// yet.
 pub(crate) fn turn_runs(win: &Win) -> bool {
     let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(..))));
     win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
@@ -984,7 +867,6 @@ fn is_card(i: &Item) -> bool {
     )
 }
 
-/// What the cards ask that wait for the user in the thread (they sit at its end).
 fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let Body::Thread { items, .. } = b else {
         return vec![];
@@ -998,9 +880,8 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     texts.collect()
 }
 
-/// A reply in the thread is still being written (the mockup's Per-tool window starts mid-scroll
-/// because of this: the view follows the tail like a terminal). Any piece of it, not only the
-/// last item: while a tool runs after its first words, the tool row is last.
+/// Any piece of a reply, not only the last item: while a tool runs after its first words, the tool
+/// row is last.
 fn streaming(b: &Body) -> bool {
     match b {
         Body::Thread { items, .. } => items.iter().rev().any(|it| {
@@ -1028,8 +909,6 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
     }
 }
 
-/// Chats have nothing before their title (their state is the pill after it); every other
-/// window has its kind icon.
 fn lead(w: &Win) -> TabLead {
     match kind_icon(w.kind) {
         Some(i) => TabLead::Icon(i),
@@ -1037,7 +916,6 @@ fn lead(w: &Win) -> TabLead {
     }
 }
 
-/// The small word beside a tab title: a chat's status, any other window's meta.
 fn tab_meta(w: &Win) -> Option<String> {
     if (!w.is_chat() && w.section.is_some() || w.meta.is_some())
         && matches!(w.status, TabStatus::Idle(_))
@@ -1052,7 +930,6 @@ fn tab_meta(w: &Win) -> Option<String> {
     }
 }
 
-/// The pill that word is drawn in. An idle chat has none: its age is plain text.
 fn pill(s: &TabStatus) -> Option<Pill> {
     match s {
         TabStatus::None | TabStatus::Idle(_) => None,
@@ -1131,9 +1008,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     }
 }
 
-/// Space between two thread items (`big`: main-thread type).
 fn item_gap(big: bool) -> f32 {
-    // UX page `.cwin-msgs { gap: 20px }`.
     if big { 20. } else { 12. }
 }
 

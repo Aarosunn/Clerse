@@ -1,7 +1,3 @@
-//! The crumb's chat switcher (UX page `.chsw`): a clay list of the workspace's chats under the
-//! crumb, one row per chat with its state dot, its title, its branch count and its state in words.
-//! It only draws: the cursor row, the open chat and every callback come in as arguments.
-
 use super::*;
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
@@ -10,16 +6,12 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One chat in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitcherRow {
     pub title: SharedString,
-    /// "2 branches".
     pub branches: SharedString,
-    /// "working", "waiting on you", "done", "idle".
     pub status: SharedString,
     pub state: SectionState,
-    /// The selection is in this chat.
     pub current: bool,
 }
 
@@ -48,7 +40,6 @@ impl ChatSwitcher {
         self.on_pick = Some(Rc::new(f));
         self
     }
-    /// A press outside the list: it closes and reaches nothing else.
     pub fn on_dismiss(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(f));
         self
@@ -134,7 +125,6 @@ impl RenderOnce for ChatSwitcher {
                     .child("CHATS"),
             )
             .children(rows);
-        // A press outside lands on a transparent backdrop under the panel.
         let vp = window.viewport_size();
         let backdrop = self.on_dismiss.map(|f| -> AnyElement {
             deferred(
@@ -155,9 +145,8 @@ impl RenderOnce for ChatSwitcher {
             .with_priority(1)
             .into_any_element()
         });
-        div().children(backdrop).child(
-            // In the flow, not `anchored`: the caller centres it by its own width.
-            deferred(panel).with_priority(2),
-        )
+        div()
+            .children(backdrop)
+            .child(deferred(panel).with_priority(2))
     }
 }

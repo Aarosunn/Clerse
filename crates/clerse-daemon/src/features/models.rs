@@ -1,7 +1,5 @@
-//! The models of each account, as its CLI lists them (`account.list`; ADR 0025); most of this is about
-//! Claude's, whose CLI is asked in a process of its own. Asked for like
-//! the usage limits (ADR 0033): without a message, only when a client looks, never by the daemon on its
-//! own, and only of a process started to be asked. What it said is kept in the store.
+//! The models of each account, as its CLI lists them (ADR 0025), asked for as the usage limits are
+//! (ADR 0033).
 
 use crate::App;
 use crate::data::store::{ModelList, ModelsSaid, now_ms};
@@ -15,14 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
 
-/// How long a list holds, if the CLI stays the same.
 const DAY: i64 = 24 * 60 * 60 * 1000;
-/// When to ask again a CLI that did not say.
 const HOUR: i64 = 60 * 60 * 1000;
 /// How long another question to the same process waits for this answer.
 pub(crate) const LIMIT: Duration = Duration::from_secs(5);
 
-/// The logins that are being asked.
 #[derive(Default)]
 pub(crate) struct Asked(Mutex<HashSet<(AccountId, Option<PathBuf>)>>);
 
@@ -34,7 +29,6 @@ fn said(app: &App, id: AccountId) -> Option<ModelsSaid> {
     })
 }
 
-/// The models of Claude account `id`: what its CLI last said, else the aliases every CLI has. In one order.
 pub(crate) fn of(app: &App, id: AccountId) -> ModelList {
     let known = said(app, id).map(|s| s.list);
     known
@@ -42,20 +36,17 @@ pub(crate) fn of(app: &App, id: AccountId) -> ModelList {
         .map_or_else(claude::aliases, claude::in_order)
 }
 
-/// The models that the Codex or the Antigravity of account `id` said last, also to an earlier daemon.
 pub(crate) fn kept(app: &App, id: AccountId) -> Vec<Model> {
     said(app, id).map(|s| s.list.offered).unwrap_or_default()
 }
 
-/// Keeps the models of `a`, a Codex or an Antigravity, for the next start of the daemon. A Claude's
-/// are kept as it says them ([`Asking::heard`]).
 pub(crate) fn keep(app: &App, a: &Account) {
     if a.driver == Driver::Claude || a.models.is_empty() || kept(app, a.id) == a.models {
         return;
     }
     let new = ModelsSaid {
         build: None,
-        ask_again_at: 0, // each daemon asks when somebody looks
+        ask_again_at: 0,
         list: ModelList {
             offered: a.models.clone(),
             older: vec![],
@@ -69,21 +60,20 @@ pub(crate) fn keep(app: &App, a: &Account) {
     }
 }
 
-/// Whether to ask `build` now. A time further away than a day was set by a wrong clock.
+/// A time further away than a day was set by a wrong clock.
 fn due(said: Option<&ModelsSaid>, build: Option<&str>, now: i64) -> bool {
     said.is_none_or(|s| {
         s.build.as_deref() != build || !(now + 1..=now + DAY).contains(&s.ask_again_at)
     })
 }
 
-/// A login that is being asked, until this is dropped.
 pub(crate) struct Asking {
     app: Arc<App>,
     cli: Cli,
     build: Option<String>,
 }
 
-/// To ask `cli` for its models now; `None`: they are known, or it is being asked.
+/// `None`: they are known, or it is being asked.
 pub(crate) fn begin(app: &Arc<App>, cli: &Cli) -> Option<Asking> {
     if cli.driver != Driver::Claude {
         return None;
@@ -110,8 +100,7 @@ impl Drop for Asking {
 }
 
 impl Asking {
-    /// Keeps what the CLI said and tells every client if it is new. `None`: it did not say; the last
-    /// list of the same build still holds then.
+    /// `None`: it did not say; the last list of the same build still holds then.
     pub(crate) fn heard(self, list: Option<ModelList>) {
         let (app, id) = (&self.app, self.cli.account);
         let _order = app.account_changes();
@@ -119,7 +108,6 @@ impl Asking {
             Ok(now) => now,
             Err(e) => return eprintln!("clerse-daemon: could not read account {id}: {e}"),
         };
-        // Its folder is another one now: that was the old login.
         if now.is_none_or(|a| a.config_dir.map(Into::into) != self.cli.config_dir) {
             return;
         }
@@ -145,7 +133,6 @@ impl Asking {
     }
 }
 
-/// Asks `cli` in a process of its own, if its models are due.
 pub(crate) fn ask(app: &Arc<App>, cli: &Cli) {
     let Some(asking) = begin(app, cli) else {
         return;

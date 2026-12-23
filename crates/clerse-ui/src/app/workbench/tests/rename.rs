@@ -32,18 +32,15 @@ fn double_clicking_a_viewer_title_renames_it(cx: &mut TestAppContext) {
         cx.debug_bounds(Box::leak(format!("rename-{id}").into_boxed_str()))
             .is_some()
     );
-    // The text is selected: typing replaces it. Esc cancels.
     cx.simulate_input("Esc me");
     cx.simulate_keystrokes("escape");
     assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
     assert_eq!(title(cx), old, "Esc keeps the old name");
-    // Again: Enter saves.
     let p = at(cx);
     double_click(cx, p);
     cx.simulate_input("Spec notes");
     cx.simulate_keystrokes("enter");
     assert_eq!(title(cx), "Spec notes");
-    // Again, blank, then a click away: the name stays.
     let p = at(cx);
     double_click(cx, p);
     cx.simulate_keystrokes("backspace");
@@ -65,7 +62,6 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
         collection: None,
         state: None,
     };
-    // Double click on the chat's title.
     draw(cx);
     let p = cx.debug_bounds("win-title").expect("title").center();
     double_click(cx, p);
@@ -73,7 +69,6 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
     cx.simulate_input("Parser work");
     cx.simulate_keystrokes("enter");
     assert_eq!(sent(&wb, cx), vec![rename(1, "Parser work")]);
-    // `e` opens the same field for the selected chat; Esc leaves it alone.
     cx.simulate_keystrokes("e");
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()), "e opens it");
     cx.simulate_input("Other");
@@ -102,7 +97,6 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
-    // y answers a request, f forks, i enters Insert.
     cx.simulate_input("fry i");
     assert!(sent(&wb, cx).is_empty(), "no Call from typing a name");
     assert_eq!(state(&wb, cx), before, "mode and view unchanged");
@@ -119,7 +113,6 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
     assert_eq!(title, "fry i");
 }
 
-/// A Viewer with its title field open (double click); the field's selector bounds.
 fn open_field(
     cx: &mut TestAppContext,
 ) -> (
@@ -220,7 +213,6 @@ fn the_field_padding_is_inside_the_field_and_shift_press_in_it_does_not_pan(
         wb.read_with(cx, |t, _| t.drag.is_none() && t.renaming.is_some()),
         "no pan starts in the field"
     );
-    // Shift-press on bare canvas saves it (the pan starts too).
     cx.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
         position: point(px(5.), px(700.)),
@@ -240,7 +232,7 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
-    // (Blur only fires in an active window.)
+    // Blur only fires in an active window.
     cx.update(|w, _| w.activate_window());
     incoming(
         &wb,
@@ -267,8 +259,6 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     assert!(in_composer, "focus returns to the composer in Insert");
 }
 
-/// The `ChatUpdate` titles sent since the last call; the daemon answers each, and it comes back as
-/// the daemon would send it.
 fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, String)> {
     let (mut names, mut tabs) = (vec![], vec![]);
     for c in sent(wb, cx) {
@@ -313,12 +303,10 @@ fn answer(
     cx.run_until_parked();
 }
 
-/// Whether chat 1's own tab shows its name (else "Chat").
 fn tab_named(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, cx| t.windows[&1].read(cx).named)
 }
 
-/// Where the field is open, once it is drawn there.
 fn field_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<FieldAt> {
     draw(cx);
     let at = wb.read_with(cx, |t, _| t.renaming.as_ref().map(|f| f.at))?;
@@ -331,8 +319,6 @@ fn field_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<FieldA
     Some(at)
 }
 
-/// `3064c138`: the field opens in the Chat tab; from then on the tab shows the name and follows
-/// it, and undo brings "Chat" back.
 #[gpui::test]
 fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -341,7 +327,6 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     let tab = cx.debug_bounds("win-title").expect("the tab's name");
     double_click(cx, tab.center());
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Window));
-    // As long as a name gets, it ends before the tab's slope and the window's buttons.
     paste(cx, &"long ".repeat(39));
     cx.simulate_input("long ");
     draw(cx);
@@ -358,7 +343,6 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     assert!(!tab_named(&wb, cx), "not before the daemon has it");
     assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
     assert!(tab_named(&wb, cx));
-    // Named elsewhere it follows.
     let section = cx.debug_bounds("section-title").unwrap().center();
     double_click(cx, section);
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Section(1)));
@@ -375,7 +359,6 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
     assert!(tab_named(&wb, cx));
-    // The UI keeps none of it: a cleared chat starts over because the daemon says so.
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
         l.model.nodes[0].content.tab_named = false;
@@ -386,8 +369,6 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     assert!(!tab_named(&wb, cx), "cleared");
 }
 
-/// A branch's name is the daemon's too, so it is there after a restart. Its tab says "Branch" until
-/// it is named there, whatever title the daemon gave it.
 #[gpui::test]
 fn a_branch_is_named_in_its_tab_and_by_the_daemon(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -412,7 +393,6 @@ fn a_branch_is_named_in_its_tab_and_by_the_daemon(cx: &mut TestAppContext) {
     assert_eq!(tab(cx), ("Branch".into(), false));
 }
 
-/// The daemon refuses the name: the Chat tab still says "Chat", and there is nothing to undo.
 #[gpui::test]
 fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -430,7 +410,6 @@ fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
     answer(&wb, cx, call, Err(no));
     draw(cx);
     assert!(!tab_named(&wb, cx));
-    // The name is in its field again.
     let typed = wb.read_with(cx, |t, cx| {
         let f = t.renaming.as_ref()?;
         Some(f.input.read(cx).content.to_string())
@@ -440,7 +419,6 @@ fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty(), "nothing to undo");
 }
 
-/// A chat's name typed without a daemon shows at once, and goes out when there is one.
 #[gpui::test]
 fn a_chats_name_typed_offline_goes_out_later(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -486,8 +464,6 @@ fn a_chats_name_typed_offline_goes_out_later(cx: &mut TestAppContext) {
     assert_eq!(names, [(1, "Planner".to_string())]);
 }
 
-/// The daemon went away while the name of a card was typed: Enter keeps the field and the text, and
-/// saves it once the daemon is back. Esc still cancels.
 #[gpui::test]
 fn a_cards_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -531,7 +507,6 @@ fn a_cards_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
     assert_eq!(typed(cx), None, "cancelled");
 }
 
-/// A name being typed stays open, and typed, while its window or section is panned off screen.
 #[gpui::test]
 fn panning_a_name_field_off_screen_keeps_it_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -548,8 +523,6 @@ fn panning_a_name_field_off_screen_keeps_it_open(cx: &mut TestAppContext) {
             cx.notify();
             old
         });
-        // The frame it leaves in, and the one its focus would be found gone in. Its window is
-        // only moved in both.
         for _ in 0..2 {
             cx.run_until_parked();
             wb.update(cx, |_, cx| cx.notify());
@@ -567,7 +540,6 @@ fn panning_a_name_field_off_screen_keeps_it_open(cx: &mut TestAppContext) {
     }
 }
 
-/// `3064c138`: the crumb edits the chat's name in place, also while a branch is selected.
 #[gpui::test]
 fn the_crumb_renames_the_chat_in_the_crumb(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -585,7 +557,6 @@ fn the_crumb_renames_the_chat_in_the_crumb(cx: &mut TestAppContext) {
     let at = cx.debug_bounds("crumb-title").unwrap().center();
     double_click(cx, at);
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Crumb));
-    // A press in it places the caret; one beside it saves.
     cx.simulate_input("Whole chat");
     draw(cx);
     let inside = cx.debug_bounds("crumb-rename").unwrap().center();

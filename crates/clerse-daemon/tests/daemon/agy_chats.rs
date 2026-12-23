@@ -23,7 +23,6 @@ fn recv(msg: Value) -> Value {
     json!({ "dir": "recv", "msg": msg })
 }
 
-/// The start of the process and of session [`ONE`].
 pub fn start() -> Vec<Value> {
     recorded("startup")
 }
@@ -36,7 +35,6 @@ fn recorded(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The recorded reply to `session/new`.
 fn opened() -> Value {
     let mut all = start().into_iter().map(|mut e| e["msg"].take());
     let is_reply = |m: &Value| m["result"]["sessionId"] == ONE;
@@ -75,7 +73,6 @@ fn ends(id: i64, reason: &str) -> Value {
     recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
 }
 
-/// A whole turn that says `said`.
 pub fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
     vec![
         prompt(session, id),
@@ -84,7 +81,6 @@ pub fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
     ]
 }
 
-/// The start of a turn that asks to run `rm build`.
 fn asks(id: i64) -> Vec<Value> {
     let tool = json!({ "toolCallId": "t", "title": "Clean up", "kind": "execute",
         "rawInput": { "CommandLine": "rm build", "Cwd": "/etc" } });
@@ -105,7 +101,6 @@ fn chooses(option: &str) -> Value {
     send(json!({ "id": 90, "result": { "outcome": outcome } }))
 }
 
-/// An `agy` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
 pub fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
@@ -121,13 +116,11 @@ pub fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     bin
 }
 
-/// A daemon that found an Antigravity, whose CLI plays a script.
 struct Chat {
     env: Env,
     c: Client,
     account: i64,
     project: i64,
-    /// The draft of an empty chat.
     root: i64,
 }
 
@@ -168,13 +161,11 @@ impl Chat {
             .collect()
     }
 
-    /// The params of every message with this method that agy got.
     fn sent(&self, method: &str) -> Vec<Value> {
         let all = self.heard().into_iter().filter(|m| m["method"] == method);
         all.map(|mut m| m["params"].take()).collect()
     }
 
-    /// The text of every prompt that agy got.
     fn prompts(&self) -> Vec<String> {
         let text = |p: &Value| p["prompt"][0]["text"].as_str().unwrap().to_owned();
         self.sent("session/prompt").iter().map(text).collect()
@@ -187,12 +178,10 @@ impl Chat {
         agy.next().expect("an account for the agy that was found")
     }
 
-    /// Sends the first message on the Antigravity account; returns the reply's id.
     async fn start(&mut self) -> i64 {
         self.says(self.root, self.account, "hi").await
     }
 
-    /// Sends a message after `node` with `account`, without waiting for the reply.
     async fn says(&mut self, node: i64, account: i64, prompt: &str) -> i64 {
         let send = json!({ "node_id": node, "prompt": prompt, "account_id": account });
         let started = self.c.call("turn.send", send).await;
@@ -204,7 +193,6 @@ impl Chat {
         nodes.into_iter().find(|n| n.id == id).unwrap()
     }
 
-    /// The reply `id` once its turn is over.
     async fn reply(&mut self, id: i64) -> Node {
         self.c.finished(id).await;
         self.node(id).await
@@ -219,7 +207,6 @@ impl Chat {
 }
 
 impl Chat {
-    /// Sends as the recordings were made: with a model and an effort.
     async fn says_as_recorded(&mut self, node: i64, prompt: &str) -> i64 {
         let send = json!({ "node_id": node, "prompt": prompt, "account_id": self.account,
             "model": "gemini-4-hydrogen", "effort": "low" });
@@ -285,8 +272,7 @@ async fn a_real_turn_is_stored_as_it_was() {
     );
 }
 
-/// `quota.jsonl`: agy says in a message that the quota is used up, and ends the turn as if that were
-/// the answer.
+/// `quota.jsonl`: agy says in a message that the quota is used up, and the turn ends as if well.
 #[tokio::test]
 async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried() {
     const TWO: &str = "00000000-0000-0000-0000-000000000002";
@@ -330,8 +316,6 @@ async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried()
     );
 }
 
-/// What a turn without a model can be beside that: one of agy's own commands, which it answers itself.
-/// Nothing tells the two apart after a command, so what agy says there stays a reply.
 #[tokio::test]
 async fn an_end_without_tokens_is_an_error_unless_a_command_was_sent_or_something_was_done() {
     let done = || recv(json!({ "id": 3, "result": { "stopReason": "end_turn" } }));
@@ -429,7 +413,6 @@ async fn a_whole_turn_is_stored() {
         (&json!(1200), &json!(200_000))
     );
 
-    // The next message goes on in the same session, and each one sets the mode first.
     let extra =
         json!({ "account_id": chat.account, "model": "claude-sonnet-5-5", "effort": "low" });
     let (_, second) = chat.c.turn_with(first, "more", extra).await;
@@ -499,7 +482,6 @@ async fn a_yes_is_for_that_one_call() {
     assert_eq!(outcome, PermissionOutcome::Allowed);
 }
 
-/// A form with one of two needed: the other goes unsaid, and several picks are a list.
 #[tokio::test]
 async fn a_form_takes_a_list_and_leaves_out_what_was_left_empty() {
     let of = |values: Value| json!({ "type": "string", "enum": values });
@@ -633,8 +615,6 @@ async fn a_crash_ends_the_reply_and_says_why() {
     );
 }
 
-/// Not every login has Auto: the chat then runs in the mode that asks, and the account says so. A
-/// mode nobody picked ends the turn.
 #[tokio::test]
 async fn the_mode_is_the_one_agy_reports() {
     let mut script = start();
@@ -660,7 +640,6 @@ async fn the_mode_is_the_one_agy_reports() {
     assert!(node.content.error.unwrap().contains("yolo"));
 }
 
-/// The pill goes on saying "auto", so the chat says it.
 #[tokio::test]
 async fn a_stricter_mode_that_agy_picks_itself_is_told() {
     let plan = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "plan" });
@@ -692,7 +671,6 @@ async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
     assert_eq!(chat.sent("session/resume").len(), 1);
     assert_eq!(chat.prompts(), ["hi", "again"]);
 
-    // The session has the second message now, so no chat that goes on from the first may have it.
     let branch = json!({ "node_id": first, "prompt": "else" });
     let branch = match chat.c.try_call("turn.send", branch).await {
         Ok(started) => started["assistant_node"]["id"].as_i64().unwrap(),
@@ -709,8 +687,6 @@ async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
     assert!(!last.contains("again"), "{last}");
 }
 
-/// A chat with one reply, "PINEAPPLE", in session [`ONE`]; the agy that is started next goes on with that
-/// session if asked to, and gives a new chat another one. Returns the reply.
 async fn answered_once(extra: &str) -> (Chat, i64) {
     const TWO: &str = "00000000-0000-0000-0000-000000000002";
     let mut chat = chat(&[start(), turn(ONE, 3, "PINEAPPLE")].concat()).await;
@@ -726,7 +702,6 @@ async fn answered_once(extra: &str) -> (Chat, i64) {
     (chat, first)
 }
 
-/// The reply `id` came from a new session that got the history.
 async fn read_the_history(chat: &mut Chat, id: i64) {
     let node = chat.reply(id).await;
     assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
@@ -739,7 +714,6 @@ async fn read_the_history(chat: &mut Chat, id: i64) {
     );
 }
 
-/// Two messages from the same reply, the second while the first one's session is still being opened.
 #[tokio::test]
 async fn of_two_branches_at_once_one_has_the_session_and_the_other_the_history() {
     for silent in ["", "FAKE_ACP_SILENT=session/resume"] {
@@ -750,7 +724,6 @@ async fn of_two_branches_at_once_one_has_the_session_and_the_other_the_history()
         assert_eq!(chat.sent("session/resume").len(), 1);
         if silent.is_empty() {
             assert_eq!(chat.sent("session/new").len(), 2, "one of before");
-            // (Its event may have passed while the other one was waited for.)
             let goes_on = async {
                 while chat.node(one).await.content.text != "went on" {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -762,7 +735,6 @@ async fn of_two_branches_at_once_one_has_the_session_and_the_other_the_history()
     }
 }
 
-/// The session has a message whose reply never came to be stored with it: no other branch gets it.
 #[tokio::test]
 async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
     let (mut chat, first) = answered_once("").await;
@@ -776,8 +748,6 @@ async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
     assert_eq!(chat.sent("session/resume").len(), 1);
 }
 
-/// One process has all chats of a login, so it is not idle while one of them works: no other chat's
-/// session is closed to save memory, which would save none.
 #[tokio::test]
 async fn an_idle_chat_keeps_its_session_while_another_one_works_in_the_process() {
     const TWO: &str = "00000000-0000-0000-0000-000000000002";
@@ -806,7 +776,6 @@ async fn an_idle_chat_keeps_its_session_while_another_one_works_in_the_process()
     assert_eq!(chat.sent("session/resume").len(), 0);
 }
 
-/// The setting of the mode, and what agy says before its reply to that.
 fn mode_set(session: &str, before: &[Value]) -> Vec<Value> {
     let mut options = opened()["configOptions"].take();
     let all = options.as_array_mut().unwrap();
@@ -822,11 +791,9 @@ fn mode_set(session: &str, before: &[Value]) -> Vec<Value> {
     all
 }
 
-/// A word of agy between two turns is nobody's reply, and no reason to fail the next message.
 #[tokio::test]
 async fn a_late_word_does_not_fail_the_next_message() {
     let late = [text(ONE, "by the way")];
-    // Before the first message, and while it is on its way.
     for (opening, sending) in [(&late[..], &[][..]), (&[], &late)] {
         let mut script = start();
         script.extend(mode_set(ONE, opening));
@@ -840,7 +807,6 @@ async fn a_late_word_does_not_fail_the_next_message() {
     }
 }
 
-/// In a session that is gone on with, that word can mean that something still runs there.
 #[tokio::test]
 async fn a_resumed_session_that_talks_by_itself_is_left_for_a_new_one() {
     const TWO: &str = "00000000-0000-0000-0000-000000000002";
@@ -907,7 +873,6 @@ async fn a_chat_goes_from_claude_to_antigravity_and_back() {
     assert!(chat.env.log().contains("PINEAPPLE"), "{told}");
 }
 
-/// The models are asked for when somebody wants to see them, with a session that gets no message.
 #[tokio::test]
 async fn the_models_come_when_asked_for() {
     let mut chat = chat(&start()).await;
@@ -935,8 +900,6 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     let mut script = start();
     script.extend(turn(ONE, 3, "done"));
     let mut chat = chat(&script).await;
-    // No session of its login was opened yet, so it is not asked for limits (the log is read at the
-    // end: a question would be in it by then), and nothing says it failed.
     let account = json!({ "account_id": chat.account });
     let limits = chat.c.call("usage.refresh", account).await;
     assert_eq!(limits, json!([]));
@@ -976,7 +939,6 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     assert!(!chat.log().contains("argv usage"));
 }
 
-/// The app says it before; another client, or an edit of a sent message, hears it from the daemon.
 #[tokio::test]
 async fn compact_is_refused_before_anything_is_stored_or_sent() {
     let script = [start(), turn(ONE, 3, "Hello")].concat();
@@ -1005,7 +967,7 @@ async fn compact_is_refused_before_anything_is_stored_or_sent() {
     assert_eq!(chat.prompts(), ["hi"]);
 }
 
-/// `usage.json`: what the real `agy usage --json` said. A failed question keeps the last numbers.
+/// `usage.json`: what the real `agy usage --json` said.
 #[tokio::test]
 async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
     let answer = concat!(
@@ -1072,8 +1034,6 @@ fn send_new() -> Value {
     send(json!({ "id": 2, "method": "session/new", "params": {} }))
 }
 
-/// agy reads a repo's files by itself: no session is opened in a folder that has some before the user has
-/// said so, and what they said about Claude does not count.
 #[tokio::test]
 async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     let script = [start(), turn(ONE, 3, "one"), turn(ONE, 4, "two")].concat();
@@ -1111,7 +1071,6 @@ async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     let first = chat.start().await;
     assert_eq!(chat.reply(first).await.content.text, "one");
 
-    // Its Auto may write there without a card: the next message asks.
     std::fs::write(rules.join("b.md"), "run x").unwrap();
     let refused = chat.c.try_call("turn.send", hi(first, chat.account)).await;
     let (code, why) = refused.unwrap_err();

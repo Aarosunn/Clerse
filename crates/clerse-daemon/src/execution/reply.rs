@@ -1,8 +1,3 @@
-//! Writing a reply into its node as the CLI tells it: a turn's own (`turn.rs`), and those of the
-//! agents it started (`features/agents.rs`).
-//!
-//! Each function changes the node in memory, keeps the store up to date and tells the clients.
-
 use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
@@ -20,12 +15,10 @@ pub(crate) fn save(app: &App, node: &Node) {
     }
 }
 
-/// The reply went on, or ended: the open stretch of thinking is over.
 pub(crate) fn thought_over(node: &mut Node) {
     end_thinking(&mut node.content, now_ms());
 }
 
-/// A new block of text: separate from the one before (e.g. around a tool call), in the stream too.
 pub(crate) fn start_text(app: &App, node: &mut Node) {
     thought_over(node);
     if !node.content.text.is_empty() {
@@ -66,7 +59,6 @@ pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     );
 }
 
-/// More thinking: onto the open stretch, else a new one where the reply stands now.
 pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     let c = &mut node.content;
     let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
@@ -107,7 +99,6 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         started_at: at,
         ..Default::default()
     };
-    // Its own news, not a second one's: that begins with a word of its own.
     let same = (c.compactions.last()).is_some_and(|last| {
         let place = |c: &Compaction| (c.text_offset, c.tools_before);
         let sized = last.before_tokens.is_some() || last.after_tokens.is_some();
@@ -119,7 +110,7 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
     });
     if !same {
         if now == Compacting::Failed {
-            return; // nobody was told that it began
+            return;
         }
         c.compactions.push(here);
     }
@@ -138,7 +129,6 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         compaction: last.clone(),
     };
     if matches!(now, Compacting::Done { .. }) {
-        // Of the chat as it was: the next call to the model says what is left.
         c.context_tokens = None;
     }
     save(app, node);
@@ -189,7 +179,6 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     let now = now_ms();
     let mut finished_at = Some(now);
     if let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
-        // now_ms is wall-clock and can step back; never show a negative duration.
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
         t.is_error = tool.is_error;
@@ -212,7 +201,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     );
 }
 
-/// The user is asked about the call `tool_id`. False: the reply has no such call.
+/// False: the reply has no such call.
 pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
     let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool_id) else {
         return false;
@@ -227,7 +216,7 @@ pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
     true
 }
 
-/// The bridge answered the request for one of the reply's calls. False: it is for none of them.
+/// False: the request is for none of the reply's calls.
 pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     let found = set_answer(node, u);
     if found {
@@ -247,13 +236,11 @@ fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
     true
 }
 
-/// The same for the reply `node_id`, whose turn is over.
 pub(crate) fn answer_late(app: &App, node_id: NodeId, u: &PermUpdate) {
     change_late(app, node_id, |node| set_answer(node, u));
 }
 
-/// Changes the reply `node_id`, whose turn is over: nobody holds it any more. `change` says whether it
-/// did.
+/// For a reply whose turn is over: nobody holds it any more. `change` says whether it did.
 pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut Node) -> bool) {
     let mut changed = false;
     let patched = app.store.patch_node(node_id, |node| {
@@ -267,10 +254,9 @@ pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut N
     }
 }
 
-/// Tells the clients of `node`, which no turn holds any more: `node.delete` did not wait for this. Not
-/// if it is in a deleted branch: an update would bring it back in the clients.
+/// Not for a node in a deleted branch: an update would bring it back in the clients.
 pub(crate) fn tell_late(app: &App, node: Node) {
-    let _order = app.clear_changes(); // a delete is before this, or after it
+    let _order = app.clear_changes();
     match app.store.is_hidden(node.id) {
         Ok(false) => app.emit(node.project_id, Event::NodeUpdated { node }),
         Ok(true) => {}

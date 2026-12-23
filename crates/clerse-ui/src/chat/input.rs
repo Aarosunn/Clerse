@@ -1,12 +1,4 @@
-//! Single-line text input (the add-project path, the rename and deny-reason fields), trimmed from gpui 0.2.2 `examples/input.rs`
-//! (via `spikes/canvas/src/input.rs`).
-//! gpui ships no input widget; this is the minimum: an `EntityInputHandler` (IME-correct
-//! text entry) plus a custom element that shapes and paints one line and the cursor.
-//! Kept: insert, backspace, left/right, home/end, and select-all (set by `select_all`; the next
-//! typed text or Backspace replaces everything, any cursor key drops it: the rename field). Up/down are reported to the owner (one line:
-//! they have no meaning inside it). Dropped: selection by mouse, clipboard.
-//! The chat composer and the btw box are multi-line `NoteEditor`s (`Field::composer`); this file
-//! also holds their `Submit` / `Up` / `Down` actions and the `Submitted` / `HistoryStep` events.
+//! Single-line text input, from gpui 0.2.2 `examples/input.rs`: gpui ships no input widget.
 
 use std::ops::Range;
 
@@ -25,37 +17,31 @@ actions!(
     [Backspace, Left, Right, Home, End, Up, Down, Submit]
 );
 
-/// Enter was pressed in the input; carries the text (the input is already cleared).
 pub struct Submitted(pub String);
 
 impl gpui::EventEmitter<Submitted> for TextInput {}
 
-/// Up (-1) / Down (+1) was pressed in the input. The input does nothing with it: its owner may
-/// (the workbench steps through sent messages).
+/// Up (-1) / Down (+1), for the owner: the input does nothing with it.
 pub struct HistoryStep(pub i32);
 
 impl gpui::EventEmitter<HistoryStep> for TextInput {}
 
-/// Key context of the input. App-level single-letter bindings must exclude it
-/// (`"Canvas && !TextInput"`), or they would eat typed letters before the IME path sees them.
+/// Key context of the input. App-level single-letter bindings must exclude it (`"Canvas &&
+/// !TextInput"`), or they would eat typed letters before the IME path sees them.
 pub const CONTEXT: &str = "TextInput";
 
 pub struct TextInput {
     pub focus: FocusHandle,
-    /// Where it was last painted (window space), for hit tests that must skip text fields.
+    /// Where it was last painted (window space).
     pub bounds: Bounds<Pixels>,
-    /// The view it was painted in, which may have moved since.
     view: Option<gpui::EntityId>,
     pub content: SharedString,
     pub placeholder: SharedString,
-    /// The most characters typing brings it to (an HTML input's `maxLength`); a longer text it was
-    /// given stays.
+    /// For typing, in characters; a longer text it was given stays.
     pub limit: Option<usize>,
-    /// The caret's colour.
     pub caret: u32,
     cursor: usize,
     marked: Option<Range<usize>>,
-    /// The whole text is selected (see `select_all`).
     all: bool,
     last_layout: Option<ShapedLine>,
     _focus_watch: [Subscription; 2],
@@ -64,11 +50,9 @@ pub struct TextInput {
 impl TextInput {
     pub fn new(placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        // Typed text reaches the input only through the handler it registers while painting
-        // focused (`Window::handle_input` skips it otherwise). It sits in cached views (canvas
-        // windows): without a repaint after focus moves in, a cached frame replays the paint
-        // from before, with no handler, and the first keys typed are dropped (the e2e flake).
-        // Repaint on focus in, and on focus out to take the caret away.
+        // `Window::handle_input` takes the handler only while painting focused. A cached view
+        // replays an older paint, without it, and the first keys would be dropped: so repaint when
+        // the focus moves.
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
@@ -129,13 +113,11 @@ impl TextInput {
         cx.emit(HistoryStep(1));
     }
 
-    /// Enter: hand the text to whoever owns this input (the workbench sends it through
-    /// `Model::submit`) and clear; a refused prompt is put back with `set_text`.
+    /// Clears the box; a refused prompt is put back with `set_text`.
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         self.submit_now(cx);
     }
 
-    /// What Enter does, for the composer's send button.
     pub fn submit_now(&mut self, cx: &mut Context<Self>) {
         let text = std::mem::take(&mut self.content).to_string();
         self.cursor = 0;
@@ -144,9 +126,9 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Put `text`, as much of it as [`TextInput::limit`] leaves room for, in place of `r` (UTF-16),
-    /// else of the selection, else of the preedit, else at the caret, which ends up after it.
-    /// Returns where it stands.
+    /// Puts `text`, as much of it as [`TextInput::limit`] leaves room for, in place of `r`
+    /// (UTF-16), else of the selection, else of the preedit, else at the caret. Returns where it
+    /// stands.
     fn insert(&mut self, r: Option<Range<usize>>, text: &str) -> Range<usize> {
         let all = std::mem::take(&mut self.all);
         let r = r
@@ -172,23 +154,20 @@ impl TextInput {
     fn range8(&self, r: &Range<usize>) -> Range<usize> {
         range8(&self.content, r)
     }
-    /// Where the field is in the window now.
     pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
         let place = self.view.map(|view| window.cached_view_place(view));
         place.unwrap_or_default().bounds(self.bounds)
     }
-    /// Replace the whole text (per-window drafts), cursor at the end.
     pub fn set_text(&mut self, text: String) {
         self.cursor = text.len();
         self.content = text.into();
         self.marked = None;
         self.all = false;
     }
-    /// The caret's byte offset in the text.
     pub fn caret(&self) -> usize {
         self.cursor
     }
-    /// Select the whole text: the next typed text or Backspace replaces it.
+    /// The next typed text or Backspace replaces it.
     pub fn select_all(&mut self) {
         self.all = !self.content.is_empty();
     }
@@ -272,7 +251,6 @@ impl EntityInputHandler for TextInput {
     }
 }
 
-/// Shapes and paints the line; registers the input handler for this frame in `paint`.
 struct TextLine(Entity<TextInput>);
 
 impl IntoElement for TextLine {
@@ -318,7 +296,6 @@ impl Element for TextLine {
         let (text, text_color) = if input.content.is_empty() {
             (input.placeholder.clone(), color(TEXT_PLACEHOLDER))
         } else {
-            // Typed text is primary; the slot's own colour is the placeholder hint.
             (input.content.clone(), color(TEXT))
         };
         let run = TextRun {
@@ -329,7 +306,6 @@ impl Element for TextLine {
             underline: None,
             strikethrough: None,
         };
-        // Font size resolves against the *current* rem size, so this follows canvas zoom.
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window
             .text_system()
@@ -339,7 +315,6 @@ impl Element for TextLine {
         } else {
             line.x_for_index(input.cursor)
         };
-        // Long text scrolls left so the cursor stays in view.
         let k = f32::from(window.rem_size()) / 16.;
         let shift = (x - bounds.size.width + px(2. * k)).max(px(0.));
         let cursor = fill(
@@ -429,14 +404,12 @@ mod tests {
         let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
         input.update_in(cx, |i, w, cx| {
             i.replace_text_in_range(None, "a", w, cx);
-            // Composition: each update replaces the previous preedit (no range given).
             i.replace_and_mark_text_in_range(None, "k", None, w, cx);
             i.replace_and_mark_text_in_range(None, "ka", None, w, cx);
             i.replace_and_mark_text_in_range(None, "か", None, w, cx);
             i.replace_text_in_range(None, "か", w, cx);
             assert_eq!(i.content.as_ref(), "aか");
             assert_eq!(i.cursor, i.content.len());
-            // A reversed range from an IME does not panic.
             assert_eq!(
                 i.text_for_range(std::ops::Range { start: 1, end: 0 }, &mut None, w, cx)
                     .as_deref(),
@@ -466,7 +439,6 @@ mod tests {
         });
     }
 
-    /// Typing stops at the limit, wherever the caret is, an IME's text too; what is there stays.
     #[gpui::test]
     fn typing_stops_at_the_limit(cx: &mut TestAppContext) {
         let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
@@ -505,7 +477,6 @@ mod tests {
             i.replace_and_mark_text_in_range(None, "ka", None, w, cx);
             assert_eq!(i.content.as_ref(), "ka");
             assert_eq!(i.marked, Some(0..2));
-            // Would panic if the marked range lay past the text.
             assert_eq!(i.marked_text_range(w, cx), Some(0..2));
         });
     }

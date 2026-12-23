@@ -1,5 +1,5 @@
-//! The command line of `clerse`, read before anything else: `--help`, `--version` and a mistake end
-//! the process without a window, a daemon or a file.
+//! The command line of `clerse`. `--help`, `--version` and a mistake end the process before a
+//! window, a daemon or a file.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -34,23 +34,18 @@ pub enum Asked {
 pub struct Args {
     pub folder: Option<PathBuf>,
     pub home: bool,
-    /// The name after `--fixture`; empty when there is none.
     pub fixture: Option<String>,
     pub replay: Option<String>,
-    /// How fast `--replay` plays.
     pub speed: Option<f32>,
 }
 
-/// What the live app opens first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
-    /// The menu's Home.
     Home,
-    /// The canvas of this folder (absolute).
     Folder(String),
 }
 
-/// Read `args`, the program's name left out. `Err` is the one line to say.
+/// `Err` is the one line to say.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Asked, String> {
     let mut out = Args::default();
     let mut args = args.into_iter();
@@ -90,8 +85,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Asked, String> 
 }
 
 impl Args {
-    /// What to open, for an app started in `cwd` by a user whose home folder is `home`. A tape
-    /// knows only the folders it was recorded with, so it starts on Home.
+    /// A tape knows only the folders it was recorded with, so it starts on Home.
     pub fn start(
         &self,
         cwd: std::io::Result<PathBuf>,
@@ -110,7 +104,6 @@ impl Args {
     }
 }
 
-/// Where a desktop starts its apps: no folder anybody chose.
 fn is_nowhere(cwd: &Path, home: Option<&Path>) -> bool {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     cwd.parent().is_none() || home.is_some_and(|home| real(home) == real(cwd))
@@ -200,7 +193,6 @@ mod tests {
         assert_eq!((tape.replay.as_deref(), tape.speed), (Some("t"), Some(2.)));
     }
 
-    /// A home folder with a repository in it, and a folder in that one.
     fn disk() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let home = tempfile::tempdir().unwrap();
         let repo = home.path().canonicalize().unwrap().join("repo");
@@ -236,7 +228,6 @@ mod tests {
             started(&["--replay", "t"], Ok(repo.clone())),
             Ok(Start::Home)
         );
-        // A home folder reached by another name is still the home folder.
         let link = repo.join("link");
         std::os::unix::fs::symlink(home.path(), &link).unwrap();
         assert_eq!(
@@ -254,7 +245,6 @@ mod tests {
         };
         assert_eq!(started(&sub), folder(&sub));
         assert_eq!(started(&sub.join("..")), folder(&repo));
-        // Relative: to where the process is (a test cannot move it).
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
         assert_eq!(started(Path::new(".")), folder(&here));
         let own = home.path().canonicalize().unwrap();

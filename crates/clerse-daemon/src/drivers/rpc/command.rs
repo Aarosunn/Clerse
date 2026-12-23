@@ -1,11 +1,9 @@
-//! Building an agent's process: its environment, its pipes, and which versions we have tested.
-
 use std::ffi::{OsStr, OsString};
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// Which inherited variables an agent must not see, beside those no child may see
-/// (`scrub_inherited_env`): it must use the login of its own config folder, never a key of ours.
+/// Which inherited variables an agent must not see, beside those no child may see: it must use the
+/// login of its own config folder, never a key of ours.
 pub struct EnvRules {
     pub prefixes: &'static [&'static str],
     /// Names under a prefix that say where things are or how to work, not who the user is.
@@ -26,7 +24,6 @@ impl EnvRules {
     }
 }
 
-/// `bin` with a clean environment and its output piped.
 pub fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
     let mut cmd = Command::new(bin);
     rules.apply(&mut cmd, std::env::vars_os().map(|(k, _)| k));
@@ -37,10 +34,8 @@ pub fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
     cmd
 }
 
-/// Makes `cmd` one for `link::start`.
 pub fn serve(cmd: &mut Command) {
     cmd.stdin(Stdio::piped());
-    // Own process group, so its helpers can be killed with it (`KillTree`).
     #[cfg(unix)]
     cmd.process_group(0);
 }
@@ -57,8 +52,7 @@ pub fn version_in(text: &str) -> Option<(Numbers, &str)> {
     })
 }
 
-/// Is a version inside the range our recordings cover? Never a reason to refuse: messages we do
-/// not know are ignored. It is what to tell the user when something looks wrong.
+/// Never a reason to refuse: it is what to tell the user when something looks wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tested {
     Yes,
@@ -67,7 +61,7 @@ pub enum Tested {
 }
 
 impl Tested {
-    /// `range`: first and last tested `major.minor`; any patch and pre-release of them counts.
+    /// `range`: first and last tested `major.minor`.
     pub fn within((major, minor, _): Numbers, range: ((u32, u32), (u32, u32))) -> Self {
         if (major, minor) < range.0 {
             Self::Older

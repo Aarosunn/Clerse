@@ -3,15 +3,12 @@
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-/// What can happen to a line before we read it.
 #[derive(Debug, Clone, Copy)]
 pub enum Harm {
     Cut(usize),
     Drop,
     Repeat,
-    /// With the next line.
     Swap,
-    /// One of its values has another type.
     Retype(usize),
 }
 
@@ -26,7 +23,6 @@ pub fn harms() -> impl Strategy<Value = Vec<(usize, Harm)>> {
     proptest::collection::vec((0..500_usize, harm), 1..12)
 }
 
-/// Replaces the `n`-th value in `v`, counted round and round.
 fn retype(v: &mut Value, n: usize) {
     fn values(v: &Value) -> usize {
         1 + match v {
@@ -57,7 +53,6 @@ fn retype(v: &mut Value, n: usize) {
     *at(v, &mut place).expect("counted") = others[n % others.len()].clone();
 }
 
-/// `lines` after each of `harms`: which line (counted round and round), and what happens to it.
 pub fn harmed(mut lines: Vec<String>, harms: &[(usize, Harm)]) -> Vec<String> {
     for (at, harm) in harms {
         if lines.is_empty() {

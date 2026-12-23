@@ -1,6 +1,5 @@
-//! What a chat keeps of a command that Codex left running after its turn: a background shell for the
-//! daemon (ADR 0026). Codex names no file with a command's output, so what it sends is written to one
-//! of ours, which goes when the daemon has taken what it keeps.
+//! A command that Codex left running after its turn. Codex names no file with its output, so what
+//! it sends is written to one of ours (ADR 0029).
 
 use super::images::private_file;
 use crate::data::store::now_ms;
@@ -9,29 +8,26 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A file that grows beyond this begins again with its last [`KEPT`] bytes: a server can run for days.
+/// A file that grows beyond this begins again with its last [`KEPT`] bytes.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 const KEPT: usize = 64 * 1024;
 
 pub(super) const PREFIX: &str = "codex-shell-";
 
 pub(super) struct Left {
-    /// Where it runs: the chat's thread, or a subagent's.
+    /// The chat's thread, or a subagent's.
     pub thread: String,
     /// `None`: it could not be written.
     file: Option<Output>,
     pub stop: Stop,
-    /// Codex did not list it the last time, and has not said how it ended.
+    /// Codex did not list it the last time.
     pub missing: bool,
 }
 
-/// Does the user want it ended?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stop {
     No,
-    /// Codex is being asked.
     Asking,
-    /// Codex was asked. Its end, or the next look at its list, says what came of it.
     Asked,
 }
 
@@ -67,8 +63,8 @@ impl Left {
         written
     }
 
-    /// Its end came with `output`, all it wrote. What it wrote before its first piece came is only
-    /// there (`background-terminals` has such a line).
+    /// What it wrote before its first piece came is only in `output`, all it wrote (recorded:
+    /// `background-terminals`).
     pub(super) fn wrote_in_all(&mut self, output: &str) -> io::Result<()> {
         match &mut self.file {
             Some(file) if file.told < output.len() as u64 => file.begin_again(output),
@@ -81,7 +77,7 @@ struct Output {
     path: PathBuf,
     file: File,
     len: u64,
-    /// The bytes that came, those that were cut off too.
+    /// With the bytes that were cut off.
     told: u64,
 }
 

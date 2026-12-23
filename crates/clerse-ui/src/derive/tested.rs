@@ -1,11 +1,6 @@
-//! How the tests went, on the line of the command that ran them: "12 passed", "2 failed, 10 passed".
-//!
-//! Two rules, and when either is in doubt the line says nothing of it:
-//! - The command is one that runs tests ([`runs_tests`]): one of its parts (between `&&`, `|`, `;`)
-//!   starts with a test tool, or with a task runner and a task named after tests or checks. Printing
-//!   an old log is not that.
-//! - The counts come from the end summary of a tool we know, read as a whole line of its form. What
-//!   a test or a log says of "passed" elsewhere is not counted.
+//! How the tests went, on the line of the command that ran them: "2 failed, 10 passed". When in
+//! doubt the line says nothing of it: the command has to be one that runs tests ([`runs_tests`]),
+//! and the counts come from the end summary of a tool we know, read as a whole line of its form.
 
 use super::*;
 use clerse_protocol::CUT_MARK;
@@ -23,8 +18,8 @@ thread_local! {
     static KEPT: RefCell<HashMap<(NodeId, usize), Kept>> = RefCell::default();
 }
 
-/// The counts for the line of `t`, tool call `index` of reply `id`: read once per result, and kept
-/// while the line is shown. None while it runs, and for a call that was stopped.
+/// Read once per result, and kept while the line is shown. None while it runs, and for a call that
+/// was stopped.
 pub(super) fn test_counts(id: NodeId, index: usize, t: &ToolCall) -> Option<Arc<str>> {
     let result = t.result.as_deref()?;
     let of = (t.finished_at, result.len());
@@ -44,12 +39,10 @@ pub(super) fn test_counts(id: NodeId, index: usize, t: &ToolCall) -> Option<Arc<
     })
 }
 
-/// Drop what the latest `derive()` did not ask for.
 pub(super) fn sweep_test_counts() {
     KEPT.with_borrow_mut(|kept| kept.retain(|_, k| std::mem::take(&mut k.seen)));
 }
 
-/// What the line says of `output`, all that `command` wrote.
 fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     let parts = parts_of(command);
     if !parts.iter().any(|p| runs_tests(p)) {
@@ -62,7 +55,6 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
             let piece = |p: &Vec<&str>| matches!(p.first(), Some(&("tail" | "head")));
             summary(&output, !parts.iter().any(piece))?
         }
-        // The daemon left the middle out. The first line after that may be the rest of one.
         Some((start, end)) => {
             let (_, end) = end.split_once('\n')?;
             if !ended(start) || !ended(end) || !summaries(start).is_empty() {
@@ -72,7 +64,6 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
         }
     };
     match (c.failed, c.passed) {
-        // It failed at something else, which the line has to say.
         (0, _) if is_error => None,
         (0, 0) => None,
         (0, passed) => Some(format!("{passed} passed")),
@@ -81,7 +72,7 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     }
 }
 
-/// The command ended by itself, and `output` has all it wrote: nobody left a part of it out.
+/// The command ended by itself, and nobody left a part of `output` out.
 fn ended(output: &str) -> bool {
     let first = output.lines().next().unwrap_or_default();
     let gap = |line: &str| {
@@ -92,14 +83,12 @@ fn ended(output: &str) -> bool {
             || line.contains("chars truncated\u{2026}")
             || says && ["...", "\u{2026}", "["].iter().any(|s| line.starts_with(s))
     };
-    // The daemon's words for a command of Codex that did not (`ToolEnd::result`).
     first != "still running in the background" && !output.lines().any(gap)
 }
 
-/// The commands `command` is made of, each as its words. Separators in quotes do not count.
+/// Each as its words. Separators in quotes do not count.
 fn parts_of(command: &str) -> Vec<Vec<&str>> {
     let mut command = command.trim();
-    // `/bin/zsh -lc '…'`: what Codex runs is wrapped like this.
     if let Some((shell, rest)) = command.split_once(' ')
         && matches!(name_of(shell), "sh" | "bash" | "zsh")
         && let Some((flags, script)) = rest.trim_start().split_once(' ')
@@ -121,23 +110,19 @@ fn parts_of(command: &str) -> Vec<Vec<&str>> {
     parts.map(|p| p.split_whitespace().collect()).collect()
 }
 
-/// The program a word names: "/usr/bin/pytest" is pytest.
 fn name_of(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// The simple command `words` runs tests: a test tool, `cargo test`, `npm run test`, `just check`
-/// and the like, also behind variables (`CI=1 …`) and programs that only start another (`rtk`,
-/// `timeout 60`, `npx`, `python -m`).
+/// Also behind variables (`CI=1 …`) and programs that only start another (`rtk`, `timeout 60`,
+/// `npx`, `python -m`).
 fn runs_tests(words: &[&str]) -> bool {
     let [program, rest @ ..] = words else {
         return false;
     };
-    // The first word that is no flag and no toolchain (`cargo +nightly test`).
     let named = |words: &[&str]| words.iter().position(|w| !w.starts_with(['-', '+']));
     let first = named(rest).map_or("", |i| rest[i]);
     let after = &rest[named(rest).map_or(rest.len(), |i| i + 1)..];
-    // "test:unit", "check-ui"
     let task = |w: &str| {
         let mut of = w.split(|c: char| !c.is_alphanumeric());
         of.any(|p| matches!(p, "test" | "tests" | "check"))
@@ -184,7 +169,7 @@ impl std::ops::Add for Counts {
 
 /// All the end summaries in `text`, added up. `whole`: it is all that was written. If it is not,
 /// there may have been more of them: then it has to be a single one, of a tool that writes one per
-/// run (cargo writes one per test binary, dotnet one per project).
+/// run.
 fn summary(text: &str, whole: bool) -> Option<Counts> {
     let all = summaries(text);
     let alone = |s: &[(Counts, bool)]| matches!(s, [(_, true)]);
@@ -194,7 +179,7 @@ fn summary(text: &str, whole: bool) -> Option<Counts> {
     all.into_iter().map(|(c, _)| c).reduce(|a, b| a + b)
 }
 
-/// The end summaries in `text`, each with whether its tool writes only one per run.
+/// Each with whether its tool writes only one per run.
 fn summaries(text: &str) -> Vec<(Counts, bool)> {
     let lines = || text.lines().map(str::trim_end);
     let one_line = |l| {
@@ -218,8 +203,8 @@ fn number(s: &str) -> Option<u64> {
     s.parse::<u32>().ok().map(Into::into)
 }
 
-/// "3 failed", "12 passed", "1 skipped": every part a number and a word we know, else None. A tool
-/// that gives the total instead of what passed has the rest passed.
+/// Every part a number and a word we know, else None. A tool that gives the total instead of what
+/// passed has the rest passed.
 fn tally<'a>(parts: impl Iterator<Item = &'a str>) -> Option<Counts> {
     let (mut failed, mut left_out, mut passed, mut total) = (0, 0, None, None);
     for part in parts {
@@ -227,7 +212,6 @@ fn tally<'a>(parts: impl Iterator<Item = &'a str>) -> Option<Counts> {
         let n = number(n)?;
         match word {
             "passed" => passed = Some(n),
-            // An error of pytest: a test that could not run.
             "failed" | "failure" | "failures" | "error" | "errors" | "timed out"
             | "exec failed" => failed += n,
             "total" | "tests" | "test" | "examples" | "example" => total = Some(n),
@@ -244,13 +228,11 @@ fn tally<'a>(parts: impl Iterator<Item = &'a str>) -> Option<Counts> {
     Some(Counts { failed, passed })
 }
 
-/// `test result: ok. 12 passed; 0 failed; 1 ignored; …`, one per test binary.
 fn libtest(line: &str) -> Option<Counts> {
     let (_, counts) = line.strip_prefix("test result: ")?.split_once(". ")?;
     tally(counts.split("; ").take(2))
 }
 
-/// `     Summary [   3.204s] 212 tests run: 211 passed (1 slow), 1 failed, 0 skipped`
 fn nextest(line: &str) -> Option<Counts> {
     let (_, said) = line
         .trim_start()
@@ -264,7 +246,6 @@ fn nextest(line: &str) -> Option<Counts> {
     tally(plain.split(','))
 }
 
-/// `===== 2 failed, 10 passed, 1 warning in 0.12s =====`, with `-q` without the bars.
 fn pytest(line: &str) -> Option<Counts> {
     let (counts, time) = line.trim_matches(['=', ' ']).rsplit_once(" in ")?;
     let secs = time.split(' ').next()?.strip_suffix('s')?;
@@ -272,7 +253,6 @@ fn pytest(line: &str) -> Option<Counts> {
     tally(counts.split(", "))
 }
 
-/// jest: `Tests:       1 failed, 10 passed, 11 total`; vitest: `      Tests  1 failed | 10 passed (11)`.
 fn js(line: &str) -> Option<Counts> {
     if let Some(counts) = line.strip_prefix("Tests: ") {
         return tally(counts.strip_suffix(" total").map(|_| counts)?.split(", "));
@@ -285,21 +265,17 @@ fn js(line: &str) -> Option<Counts> {
     tally(counts.split(" | "))
 }
 
-/// `DONE 12 tests, 1 skipped, 2 failures in 0.50s`: `go test` itself gives no counts.
 fn gotestsum(line: &str) -> Option<Counts> {
     let (counts, _) = line.strip_prefix("DONE ")?.rsplit_once(" in ")?;
     tally(counts.split(", "))
 }
 
-/// `12 examples, 2 failures, 1 pending`
 fn rspec(line: &str) -> Option<Counts> {
     let (_, rest) = line.split_once(" example")?;
     rest.trim_start_matches('s').strip_prefix(", ")?;
     tally(line.split(", "))
 }
 
-/// `Failed!  - Failed:     2, Passed:    10, Skipped:     0, Total:    12, …` or
-/// `Test summary: total: 12, failed: 2, succeeded: 10, skipped: 0, …`
 fn dotnet(line: &str) -> Option<Counts> {
     let heads = ["Passed!  - ", "Failed!  - ", "Test summary: "];
     let said = (heads.iter()).find_map(|h| line.trim_start().strip_prefix(h))?;
@@ -314,7 +290,6 @@ fn dotnet(line: &str) -> Option<Counts> {
     })
 }
 
-/// `80% tests passed, 2 tests failed out of 10`
 fn ctest(line: &str) -> Option<Counts> {
     let (percent, rest) = line.split_once("% tests passed, ")?;
     number(percent)?;
@@ -326,9 +301,6 @@ fn ctest(line: &str) -> Option<Counts> {
     })
 }
 
-/// The summaries that take several lines: `node --test` (`# pass 10`, `# fail 2`; its other
-/// reporter writes "ℹ"), bun (` 10 pass`, ` 2 fail`, `Ran 12 tests across 3 files.`) and mocha
-/// (`  10 passing (25ms)`, `  2 failing`).
 fn on_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Counts> {
     let (mut all, mut mocha) = (Vec::<Counts>::new(), false);
     let (mut node, mut bun) = (None, (None, 0));
@@ -374,8 +346,6 @@ fn on_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Co
 mod tests {
     use super::*;
 
-    /// The ends of outputs as each tool's documentation and source have them: written down here, not
-    /// recorded.
     #[test]
     fn the_end_summary_of_each_tool_is_read() {
         let table: &[(&str, &str, &str)] = &[
@@ -527,7 +497,6 @@ mod tests {
         ] {
             none("just test", says.into());
         }
-        // Cut, by the daemon or by the CLI.
         none("cargo test", format!("{ok}\n[truncated by clerse]"));
         none(
             "cargo test",
@@ -537,7 +506,6 @@ mod tests {
             "cargo test",
             format!("<persisted-output>\nPreview:\n{ok}\n"),
         );
-        // A middle left out, of a tool that can have had more summaries there; or its own is cut.
         let cut = |start: &str, end: &str| format!("{start}\n[truncated by clerse]\n{end}");
         none(
             "cargo test",
@@ -553,17 +521,14 @@ mod tests {
         );
         none("npm test", cut("a", "# pass 10\n# fail 2"));
         none("yarn mocha", cut("a", "ing (3ms)\n  2 failing"));
-        // Cargo has more summaries than the last lines show.
         none("cargo test 2>&1 | tail -4", ok.into());
         none(
             "cargo test",
             format!("still running in the background\n{ok}"),
         );
-        // The tests passed, the command did not: its line keeps the reason.
         assert_eq!(read("cargo test && cargo clippy", ok, true), None);
     }
 
-    /// The daemon keeps the start and the end of a long output.
     #[test]
     fn the_summary_is_read_from_the_end_that_was_kept() {
         let end = "PASS ui b\n     Summary [   3.2s] 212 tests run: 210 passed, 2 failed, 0 skipped\n        FAIL [   0.005s] ui a::b\nerror: test run failed";
@@ -587,7 +552,6 @@ mod tests {
         sweep_test_counts();
         let again = test_counts(1, 0, &t(5, "12 passed in 0.1s")).unwrap();
         assert!(Arc::ptr_eq(&first, &again));
-        // Another result of the same call is read.
         let other = test_counts(1, 0, &t(6, "13 passed in 0.1s"));
         assert_eq!(other.as_deref(), Some("13 passed"));
         sweep_test_counts();

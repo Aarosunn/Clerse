@@ -5,7 +5,6 @@ use crate::projects::updated_until_list_change;
 use clerse_protocol::Event;
 use serde_json::{Value, json};
 
-/// Names of a `Collection[]` answer, in order.
 fn collection_names(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap()
@@ -14,7 +13,6 @@ fn collection_names(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The next `collections_updated`, as names in order.
 async fn collections_event(c: &mut Client) -> Vec<String> {
     match c
         .wait_event(|e| matches!(e, Event::CollectionsUpdated { .. }))
@@ -32,7 +30,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
     let mut env = Env::new("allow").await;
     let mut c = env.client().await;
     c.setup(&env.proj()).await;
-    // A second window, subscribed to another workspace, hears the list change too.
     let other_dir = env.dir.path().join("other");
     std::fs::create_dir(&other_dir).unwrap();
     let mut other = env.client().await;
@@ -40,14 +37,12 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
 
     let list = c.call("collection.list", json!({})).await;
     assert_eq!(list, json!([{"id": 1, "name": "Inbox", "position": 0}]));
-    // Added last, trimmed; an empty collection is a real one.
     let work = c.call("collection.add", json!({"name": "  Work "})).await;
     assert_eq!(work, json!({"id": 2, "name": "Work", "position": 1}));
     assert_eq!(collections_event(&mut c).await, ["Inbox", "Work"]);
     assert_eq!(collections_event(&mut other).await, ["Inbox", "Work"]);
     let school = c.call("collection.add", json!({"name": "School"})).await;
     assert_eq!(school["position"], 2);
-    // Names: exact duplicates are taken (case counts), empty / long / control text is refused.
     let refused = [
         ("Work", "already_exists"),
         ("Inbox", "already_exists"),
@@ -67,7 +62,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
         ["Inbox", "Work", "School", "work"]
     );
 
-    // Move: to an index; the ones between shift. Never into or out of index 0, never past the end.
     let moved = c
         .call(
             "collection.move",
@@ -89,7 +83,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
         let e = c.try_call("collection.move", params.clone()).await;
         assert_eq!(e.unwrap_err().0, code, "{params}");
     }
-    // Review fix 10: a move to where it is already changes nothing and sends nothing.
     let same = c
         .call(
             "collection.move",
@@ -98,8 +91,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
         .await;
     assert_eq!(same["position"], 1);
 
-    // Review fix 5: a window that never subscribed to a workspace (a Hub with none open) hears
-    // list changes too, its own included.
     let mut bare = env.client().await;
     bare.call("collection.add", json!({"name": "Last"})).await;
     let last = ["Inbox", "School", "Work", "work", "Last"];
@@ -107,8 +98,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
         next_list_change(&mut bare).await,
         (0, last.map(String::from).into())
     );
-    // c's next list change after the move is that one: the refusals and the same-index move sent
-    // nothing in between.
     let moved_list = |e: &Event| {
         matches!(e, Event::CollectionsUpdated { collections }
             if collections.len() == 4 && collections[1].name == "School")
@@ -119,7 +108,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
         (0, last.map(String::from).into())
     );
 
-    // The order and the rows survive a restart.
     drop((c, other, bare));
     env.restart().await;
     let mut c = env.client().await;
@@ -128,8 +116,6 @@ async fn collections_add_move_and_list_in_order_and_every_connection_hears_it() 
     assert_eq!(list[2], json!({"id": 2, "name": "Work", "position": 2}));
 }
 
-/// Events up to the next `collections_updated`: how many `project_updated` came first, and the
-/// names of that list in order.
 async fn next_list_change(c: &mut Client) -> (usize, Vec<String>) {
     let mut moved = 0;
     loop {
@@ -165,7 +151,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .as_i64()
         .unwrap();
     let school = c.call("collection.add", json!({"name": "School"})).await["id"].clone();
-    // (The two new workspaces and each collection's own list change come first.)
     assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
     assert!(updated_until_list_change(&mut c).await.is_empty());
     for pid in [a, b] {
@@ -177,7 +162,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
             .await;
         assert_eq!(p["collection_id"], work);
     }
-    // An archived workspace is still in its collection, and moves with it.
     c.call(
         "project.update",
         json!({"project_id": b, "state": "archived"}),
@@ -195,7 +179,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .call("collection.delete", json!({"collection_id": work}))
         .await;
     assert_eq!(moved, json!([a, b]));
-    // Each workspace that moved, then the list without it.
     for pid in [a, b] {
         c.wait_event(|e| {
             matches!(e, Event::ProjectUpdated { project }
@@ -209,7 +192,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         assert!(p.get("collection_id").is_none(), "in the Inbox: {p}");
     }
     assert_eq!(listed[1]["state"], "archived", "still archived");
-    // A deleted collection takes no workspace; the Inbox is never deleted.
     let e = c
         .try_call(
             "project.update",
@@ -226,7 +208,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .await;
     assert_eq!(e.unwrap_err().0, "inbox_locked");
 
-    // Undo: same id, old place, the workspaces back in it.
     let back = c
         .call(
             "collection.restore",
@@ -247,7 +228,6 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         (&listed[0]["collection_id"], &listed[1]["collection_id"]),
         (&json!(work), &json!(work))
     );
-    // Restoring a collection that is not deleted changes nothing; an unknown one is not found.
     let again = c
         .call(
             "collection.restore",
@@ -259,12 +239,10 @@ async fn deleting_a_collection_moves_its_workspaces_to_the_inbox_and_restore_mov
         .try_call("collection.restore", json!({"collection_id": 99}))
         .await;
     assert_eq!(e.unwrap_err().0, "not_found");
-    // Review fix 10: neither sent an event; the next change is the next one that happened.
     c.call("collection.add", json!({"name": "Z"})).await;
     let z = ["Inbox", "Work", "School", "Z"].map(String::from);
     assert_eq!(next_list_change(&mut c).await, (0, z.into()));
 
-    // Review fix 1: a workspace filed elsewhere since the delete stays there on restore.
     let moved = c
         .call("collection.delete", json!({"collection_id": work}))
         .await;

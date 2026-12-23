@@ -9,10 +9,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Links and missing names we follow in one path: as many links as Linux does.
+/// Linux follows as many links in one path: path_resolution(7).
 const MAX_STEPS: usize = 40;
 
-/// How long a request waits for the disk: a folder of the network can hang.
 const LIMIT: Duration = Duration::from_secs(1);
 
 const UNSEEN: &str = "Clerse could not see where this path leads";
@@ -46,7 +45,6 @@ pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     ask.details.splice(0..0, said);
 }
 
-/// The paths an edit writes to, and what it does there.
 fn edited(ask: &Ask) -> Vec<(String, FileChange)> {
     if ask.kind != ToolKind::Edit {
         return vec![];
@@ -58,7 +56,6 @@ fn edited(ask: &Ask) -> Vec<(String, FileChange)> {
     }
     let text = |key: &str| ask.input.get(key).and_then(Value::as_str);
     let path = ["file_path", "notebook_path"].into_iter().find_map(text);
-    // With `content` it is a tool that writes the whole file.
     let change = match text("content") {
         Some(_) => FileChange::Added,
         None => FileChange::Edited,
@@ -68,14 +65,11 @@ fn edited(ask: &Ask) -> Vec<(String, FileChange)> {
         .collect()
 }
 
-/// What a user who allows `change` at `path` has to know beside the path, a line each; as it is now.
-/// `folder`: where the chat works. `Added`: the file is written whole, there or not.
+/// `Added`: the file is written whole, there or not.
 fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
     let named = folder.join(path);
     let real = match (change, named.parent(), named.file_name()) {
-        // A CLI may read this as the home folder, or not.
         _ if path.starts_with('~') => None,
-        // Deleting a link leaves what it leads to.
         (FileChange::Deleted, Some(parent), Some(name)) => real(parent).map(|p| p.join(name)),
         _ => real(&named),
     };
@@ -83,7 +77,6 @@ fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
         return vec![UNSEEN.into()];
     };
     let mut facts = vec![];
-    // That the chat's folder itself is behind a link is no news.
     let inside = (named.strip_prefix(folder).ok())
         .and_then(|rest| Some(std::fs::canonicalize(folder).ok()?.join(rest)));
     if real != named && Some(&real) != inside.as_ref() {
@@ -101,11 +94,10 @@ fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
     facts
 }
 
-/// Where a write to `path` ends, also if nothing is there yet: every link and `..` followed. `None`:
-/// that cannot be told.
+/// Where a write to `path` ends, also if nothing is there yet. `None`: that cannot be told.
 fn real(path: &Path) -> Option<PathBuf> {
     let mut at = path.to_owned();
-    let mut missing = vec![]; // the last name first
+    let mut missing = vec![];
     for _ in 0..MAX_STEPS {
         match std::fs::canonicalize(&at) {
             Ok(real) => return Some(missing.iter().rev().fold(real, |p, name| p.join(name))),
@@ -113,7 +105,6 @@ fn real(path: &Path) -> Option<PathBuf> {
             Err(_) => return None,
         }
         match std::fs::read_link(&at) {
-            // A link to what is not there: a write makes that.
             Ok(to) => at = at.parent()?.join(to),
             Err(_) => {
                 missing.push(at.file_name()?.to_owned());
@@ -154,7 +145,6 @@ mod tests {
         assert_eq!(said("later.txt", FileChange::Added), really("out/later"));
         assert_eq!(said("dir/new/x", FileChange::Added), really("out/new/x"));
         assert_eq!(said("src/../../out/new", edited), really("out/new"));
-        // The link goes, not the file behind it.
         assert_eq!(said("notes.txt", FileChange::Deleted), [""; 0]);
         assert_eq!(said("dir/keys", FileChange::Deleted), really("out/keys"));
 
@@ -162,7 +152,6 @@ mod tests {
         for path in ["loop", "no/../x", "~/x", "notes.txt/x"] {
             assert_eq!(said(path, edited), [UNSEEN], "{path}");
         }
-        // The folder of the chat behind a link: its own files are where they seem.
         symlink(&folder, root.join("link")).unwrap();
         let linked = |path| facts(path, &root.join("link"), edited);
         assert_eq!(linked("src/x"), [""; 0]);
@@ -215,7 +204,6 @@ mod tests {
         let named = format!("a: {whole}");
         for (kind, input, files, moves_to, said) in [
             (ToolKind::Edit, write.clone(), vec![], vec![], Some(whole)),
-            // No edit, so its path is not one that is written.
             (ToolKind::Other, write, vec![], vec![], None),
             (ToolKind::Edit, edit, vec![], vec![], None),
             (ToolKind::Edit, json!({}), vec![], vec![], None),

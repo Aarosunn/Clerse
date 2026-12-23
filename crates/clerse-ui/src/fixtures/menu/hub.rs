@@ -122,7 +122,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             driver: Driver::Unknown,
             ..crate::fixtures::account(3, "Another CLI")
         });
-        // menu.js `USAGE`'s second row.
         l.usage.push(AccountUsage {
             account_id: 2,
             windows: vec![
@@ -130,7 +129,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
             ],
             received_at: NOW - 6 * MIN,
-            refresh_failed: true, // drawn as the last known
+            refresh_failed: true,
         });
     }
     if name == "hub-settings-cost-empty" {
@@ -160,7 +159,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
-        // H8b: the daemon card is the sidebar's last control in j / k order.
         "hub-sidebar-daemon" => {
             keys(&mut st, &["ctrl-h"]);
             keys(&mut st, &["j"; 14]);
@@ -246,8 +244,6 @@ fn list(name: &str) -> Option<MenuScene> {
     match name {
         "hub-list" | "hub-list-empty" => {}
         n if no_daemon(n).is_some() => {}
-        // P10: the cursor row's workspace and the next one used a second agent; the third's main
-        // agent is not Claude.
         "hub-list-agents" => {
             l.agents = [
                 (1, vec![Driver::Claude, Driver::Unknown]),
@@ -294,7 +290,6 @@ fn list(name: &str) -> Option<MenuScene> {
         }
         "hub-list-dropped" => {
             keys(&mut st, &l, &["j", "j", "j", " ", " "]);
-            // Pull the marked nvim-config (row 3) onto Learning (collection 5).
             live::click(&mut st, &l, Click::DragStart(3));
             let done: Vec<Action> = live::click(&mut st, &l, Click::Drop(5))
                 .into_iter()
@@ -305,7 +300,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
         }
-        // H8b: `d d` archived dotfiles, then `u` put it back (the daemon answered both).
         "hub-list-undone" => {
             let done = keys(&mut st, &l, &["j", "j", "j", "j", "d", "d"]);
             answer(&mut l, &done);
@@ -323,7 +317,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let [Action::Do { label, .. }] = &undone[..] else {
                 return None;
             };
-            // What the Model says for `u` on the Hub (`Model::undo`).
             st.say(format!("Undid: {label}"));
         }
         "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
@@ -343,7 +336,6 @@ fn list(name: &str) -> Option<MenuScene> {
                 }
                 "hub-list-existing" => l.projects[0].clone(),
                 _ => {
-                    // The daemon restores it (its `project_updated`) and answers it.
                     let p = (l.projects.iter_mut())
                         .find(|p| p.name == "old-experiments")
                         .unwrap();
@@ -359,8 +351,6 @@ fn list(name: &str) -> Option<MenuScene> {
     Some(live::scene(&l, &st))
 }
 
-/// The daemon's part in a fixture: the `project.update_many`s that `actions` asked for, applied
-/// to `l`.
 fn answer(l: &mut Live, actions: &[Action]) {
     for a in actions {
         let Action::Do { redo, .. } = a else { continue };
@@ -379,32 +369,26 @@ fn answer(l: &mut Live, actions: &[Action]) {
     }
 }
 
-/// 2025-12-03, a Wednesday, 14:00 UTC: the preview's "today 9:12", "yesterday", "Nov 25".
+/// 2025-12-03, a Wednesday, 14:00 UTC.
 const LIST_NOW: i64 = 1_764_770_400_000;
 const MIN: i64 = 60_000;
 
-/// The preview's canvases, newest first: (name, collection, chats, minutes before
-/// [`LIST_NOW`]). The collections in sidebar order are menu.js's.
 const LIST: [(&str, &str, u32, i64); 13] = [
     ("clerse", "Clerse", 2, 4),
     ("quickshell-bar", "Desktop", 5, 12),
     ("eecs482-p3-pager", "School", 7, 20),
     ("nvim-config", "Desktop", 3, 65),
     ("dotfiles", "Desktop", 9, 190),
-    // today 9:12
     ("eecs482-p4-fs", "Inbox", 2, 288),
-    // yesterday, twice; 2 days ago
     ("optiver-oa-prep", "Career", 5, 24 * 60 + 60),
     ("qt-rust-bridge", "Learning", 4, 24 * 60 + 300),
     ("gpui-playground", "Clerse", 4, 2 * 24 * 60 + 120),
-    // Nov 25, Nov 24, Nov 20, Nov 19
     ("linalg-notes", "Inbox", 1, 8 * 24 * 60 + 120),
     ("gitoxide-worktrees", "Learning", 6, 9 * 24 * 60 + 120),
     ("class-planner", "Inbox", 3, 13 * 24 * 60 + 120),
     ("cpp-hotpath-ports", "Clerse", 8, 14 * 24 * 60 + 120),
 ];
 
-/// menu.js `ARCHIVE`: Oct 12, Oct 3, Sep 28, Sep 14.
 const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
     ("old-experiments", "Inbox", 2, 52 * 24 * 60),
     ("advent-of-code", "Learning", 6, 61 * 24 * 60),
@@ -414,7 +398,6 @@ const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
 
 const LIST_COLLECTIONS: [&str; 6] = ["Inbox", "Clerse", "Desktop", "School", "Career", "Learning"];
 
-/// The message that starts a chat.
 fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
     Node {
         id,
@@ -434,7 +417,6 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
     }
 }
 
-/// A canvas with `chats` root messages, the newest at `at`, a minute apart.
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
     let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
@@ -480,8 +462,6 @@ fn list_data() -> Live {
             canvas(&mut l, name, chats, LIST_NOW - ago * MIN, c, state);
         }
     }
-    // quickshell-bar and eecs482-p3-pager run a turn begun at their last activity (12 and 20
-    // min ago): a streaming reply under their newest chat.
     for p in [2, 3] {
         let ns = l.nodes.get_mut(&p).unwrap();
         let newest = ns[0].clone();
@@ -493,7 +473,6 @@ fn list_data() -> Live {
             ..newest
         });
     }
-    // clerse waits on the preview's six requests, the nearest due in 30 s.
     l.pending = (0..6)
         .map(|i| PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
@@ -520,7 +499,6 @@ fn list_data() -> Live {
     l
 }
 
-/// A fresh daemon: the Inbox and nothing in it.
 fn empty() -> Live {
     Live {
         connected: true,
@@ -537,7 +515,6 @@ fn empty() -> Live {
 const NOW: i64 = 1_765_000_000_000;
 const HOUR: i64 = 3_600_000;
 
-/// The collections, in order, and their canvases: (name, chats).
 const FILED: [(&str, &[(&str, u32)]); 6] = [
     (
         "Inbox",
@@ -564,7 +541,6 @@ const FILED: [(&str, &[(&str, u32)]); 6] = [
     ("Learning", &[("linalg-notes", 2), ("eecs482-p3-pager", 3)]),
 ];
 
-/// Archived canvases (in the Inbox): (name, chats).
 const ARCHIVED: [(&str, u32); 4] = [
     ("old-experiments", 2),
     ("rust-ray-tracer", 3),
@@ -572,8 +548,6 @@ const ARCHIVED: [(&str, u32); 4] = [
     ("sketches", 1),
 ];
 
-/// No daemon to work with: nothing was ever listed.
-/// The texts are the daemon's own (`refuse_newer`, `lock::named`, `backup::before_migration`).
 fn no_daemon(name: &str) -> Option<NoDaemon> {
     Some(match name {
         "hub-list-no-daemon" => NoDaemon::Down(
@@ -634,7 +608,6 @@ fn data() -> Live {
         data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
-    // The newest chat an hour apart per canvas.
     let add = |l: &mut Live, name: &str, chats, c, state| {
         let at = NOW - (l.projects.len() as i64 + 1) * HOUR;
         canvas(l, name, chats, at, c, state);
@@ -653,7 +626,6 @@ fn data() -> Live {
     for (name, chats) in ARCHIVED {
         add(&mut l, name, chats, 1, ItemState::Archived);
     }
-    // Six requests waiting, on the first canvases.
     l.pending = (1..=6)
         .map(|i| PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
@@ -677,8 +649,6 @@ fn data() -> Live {
             mode: Default::default(),
         })
         .collect();
-    // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
-    // clerse, one two days back in dotfiles.
     let id_of = |name: &str| {
         l.projects
             .iter()
@@ -707,7 +677,6 @@ fn data() -> Live {
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
-    // Two commands run in the background: a chat's, and one whose branch was deleted.
     let project_id = id_of("clerse");
     if let Some(chat) = l.nodes.get(&project_id).and_then(|n| n.first()) {
         let shell = |id, command: &str, parent_node_id, ago| clerse_protocol::Shell {
@@ -730,13 +699,12 @@ fn data() -> Live {
             shell(2, "npx vitest --watch", 0, 3 * HOUR),
         ];
     }
-    // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
     l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
     l.usage = vec![AccountUsage {
         account_id: 1,
         windows: vec![
             usage_window("five_hour", "Current session", 0.34, 3 * HOUR + 12 * MIN),
-            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            // 2025-12-08, a Monday, 09:00 UTC.
             usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
         ],
         received_at: NOW - 2 * MIN,
@@ -746,7 +714,6 @@ fn data() -> Live {
     l
 }
 
-/// A plan limit used to `used`, resetting `left` ms after [`NOW`].
 fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
     UsageWindow {
         id: id.into(),
@@ -757,8 +724,6 @@ fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
     }
 }
 
-/// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series
-/// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
 fn cost_fixture(l: &Live) -> CostReport {
     let mut seed: u64 = 7;
     let mut next_rnd = || -> f64 {
@@ -793,7 +758,7 @@ fn cost_fixture(l: &Live) -> CostReport {
         })
         .collect();
     let tot: f64 = days.iter().map(|d| d.usd).sum();
-    let per_usd = 195_820.0; // menu.js CTOK: 190k cached + 5.2k uncached + 620 output
+    let per_usd = 195_820.0;
     let id_of = |name: &str| {
         l.projects
             .iter()
@@ -821,7 +786,6 @@ fn cost_fixture(l: &Live) -> CostReport {
             }
         })
         .collect();
-    // 8 more canvases sharing the remaining 10% so "Other" reads "8 more canvases".
     let rem_canvas = tot * 0.10 / 8.0;
     for k in 0..8 {
         by_canvas.push(CostCanvas {
@@ -900,7 +864,6 @@ fn cost_fixture(l: &Live) -> CostReport {
     }
 }
 
-/// The preview's ten-line script (menu.js `WT_SCRIPT_MED`).
 const SCRIPT: &str = "set -euo pipefail
 cd ~/Dev/Projects/Clerse
 git stash push -m \"wip before bump\"
@@ -912,7 +875,6 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly
 rustup override set nightly
 cargo clippy --workspace --all-targets -- -D warnings";
 
-/// [`data`] with the Waiting requests: (canvas, chat, tool, input, why, seconds left, of).
 fn waiting_data() -> Live {
     let mut l = data();
     l.home = Some("/home/me".into());
@@ -984,7 +946,6 @@ fn waiting_data() -> Live {
     l.pending.clear();
     for (i, (canvas, chat, tool, input, why, left, of)) in asks.into_iter().enumerate() {
         let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
-        // The chat the request is in: a root with its title.
         let node_id = 1_000 + i as i64;
         let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
         node.content.title = Some(chat.into());

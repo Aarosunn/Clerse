@@ -1,13 +1,3 @@
-//! The Views list: the left popup out of the selected chat's (or branch's) left edge (artifact
-//! `lib`, `libFill`, `libPos`, `openLib`, `closeLib`). It lists this window's Views with their
-//! state; a row brings that View back as a floating View. `a`, the left radial's Views button
-//! open and close it (`Model::left_popup`, one popup at a time), Esc and its x close it. A child
-//! module of the workbench.
-//!
-//! The model says whether it is open; `ViewsPopup` keeps what the model cannot: which window it
-//! hangs from, the closing animation (the popup stays drawn for the shell's close time), and the
-//! rows of the `canvas-views` dev fixture, which has no model.
-
 use std::rc::Rc;
 
 use clerse_protocol::{ViewId, ViewState};
@@ -21,11 +11,9 @@ use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
 
-/// The Views list as drawn: from which window, and whether it is on its way out.
 #[derive(Clone, Copy)]
 struct Shown {
     win: WinId,
-    /// Keys the shell's open / close animation: a new opening restarts it.
     serial: usize,
     closing: bool,
 }
@@ -34,24 +22,20 @@ struct Shown {
 pub(crate) struct ViewsPopup {
     shown: Option<Shown>,
     serial: usize,
-    /// The `canvas-views` fixture's rows: the list is open over them (`Source::Fixture`).
     fixture: Option<Vec<CollectionRow>>,
 }
 
 impl ViewsPopup {
-    /// The list is open (not on its way out).
     pub(crate) fn stands(&self) -> bool {
         self.shown.is_some_and(|s| !s.closing)
     }
 
-    /// Whether the list is drawn at all (open or still closing).
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
         self.shown.is_some()
     }
 }
 
-/// The text of an empty list: a chat's, or a branch's own.
 fn empty_text(branch: bool) -> &'static str {
     if branch {
         "No Views opened from this branch yet."
@@ -61,8 +45,6 @@ fn empty_text(branch: bool) -> &'static str {
 }
 
 impl Workbench {
-    /// Close whichever left popup is open, the Views list or the btw panel, at once (a chat
-    /// went full screen: they hide there, owner plan C12).
     pub(crate) fn shut_left_popups(&mut self) {
         self.views.fixture = None;
         self.views.shown = None;
@@ -76,13 +58,10 @@ impl Workbench {
         }
     }
 
-    /// Open the Views list over fixture rows (the `canvas-views` dev fixture).
     pub fn show_views_list(&mut self, rows: Vec<CollectionRow>) {
         self.views.fixture = Some(rows);
     }
 
-    /// The window the open Views list hangs from: the selected thread window, while the list is
-    /// open (the model's, or the fixture's) on the canvas.
     pub(crate) fn views_owner(&self) -> Option<WinId> {
         let open = match self.live_ref() {
             Some(l) => l.model.views_open(),
@@ -100,12 +79,7 @@ impl Workbench {
         .then_some(win)
     }
 
-    /// Follow the model: the list opens (restarting its animation, sliding the canvas right when
-    /// it would be cut off), follows the selected window, and, once closed, stays drawn for the
-    /// shell's close animation. Called every frame.
     pub(crate) fn sync_views_popup(&mut self, cx: &mut Context<Self>) {
-        // The Views list does not open in full screen (`a` or a radial asked for one): it stays
-        // shut. The btw panel and the tool panel stand inside the chat there.
         if self.scene.is_expanded() {
             self.views.fixture = None;
             self.views.shown = None;
@@ -148,7 +122,6 @@ impl Workbench {
 }
 
 impl Workbench {
-    /// The popup's rows (the model's, or the fixture's) and whether its window is a branch.
     fn views_rows(&self, win: WinId) -> (Vec<CollectionRow>, bool) {
         match self.live_ref() {
             Some(l) => {
@@ -165,8 +138,6 @@ impl Workbench {
         }
     }
 
-    /// The popup beside the chat it hangs from (inside it in full screen), drawn while open and
-    /// while closing, in world units (the caller zooms and pans it).
     pub(crate) fn collection_items(
         &self,
         rects: &[(WinId, Rect)],
@@ -241,7 +212,6 @@ impl Workbench {
         ]
     }
 
-    /// The list's x: close whichever left popup is open.
     pub(crate) fn close_views_list(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut() {
             l.model.close_left_popup();
@@ -251,9 +221,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A row of the list: that View opens (undoable when it was closed or hidden) and is the
-    /// selected View, its Views window the selected one. The camera goes to one in another chat's
-    /// section, and the selection stays.
     pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let from = self.views.shown.map(|s| s.win).or(self.scene.selected);
         let Some(l) = self.live_mut() else {
@@ -267,7 +234,8 @@ impl Workbench {
         let tiled = crate::views::window::window_of(l, v).filter(|_| tiled);
         l.dirty = true;
         if from.is_none_or(|from| !self.show_abroad(v, from, cx)) {
-            // Not `pick_view`: that starts from the section as drawn, without what `reveal` changed.
+            // Not `pick_view`: that starts from the section as drawn, without what `reveal`
+            // changed.
             if let Some(key) = tiled {
                 self.light_views(key);
             }
@@ -280,7 +248,6 @@ impl Workbench {
 mod tests {
     use super::empty_text;
 
-    /// V32: the page's wording, a chat's list and a branch's own.
     #[test]
     fn an_empty_list_says_whose_it_is() {
         assert_eq!(empty_text(false), "No Views yet in this chat.");

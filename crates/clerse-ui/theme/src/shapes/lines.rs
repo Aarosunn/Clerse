@@ -1,14 +1,8 @@
-//! Boxy lines, dots, the progress ring, the dot grid.
-
 use super::*;
 use gpui::{Bounds, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
 
-// ---------------------------------------------------------------------------------------------
-// Boxy line.
-// ---------------------------------------------------------------------------------------------
-
-/// Centre line of a boxy connection: the axis-aligned polyline with each corner rounded by
-/// `radius`, clamped to half the shorter adjacent segment. Endpoints are kept exactly.
+/// The polyline with each corner rounded by `radius`, clamped to half the shorter adjacent segment.
+/// Endpoints are kept exactly.
 pub fn boxy_line(points: &[Point<Pixels>], radius: Pixels) -> Option<Outline> {
     let pts: Vec<P> = points.iter().map(|p| point(f(p.x), f(p.y))).collect();
     let rs: Vec<f32> = (0..pts.len())
@@ -24,7 +18,6 @@ pub fn boxy_line(points: &[Point<Pixels>], radius: Pixels) -> Option<Outline> {
     round_corners(&pts, &rs, false)
 }
 
-/// Stroke a boxy line: butt ends, no end marks, no dashes. `width` gets the 1 px floor.
 pub fn paint_boxy_line(
     window: &mut Window,
     points: &[Point<Pixels>],
@@ -40,7 +33,6 @@ pub fn paint_boxy_line(
     );
 }
 
-/// A solid dot of diameter `d` centred on `at` (the ends of a viewer link).
 pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
     let half = point(d / 2., d / 2.);
     window.paint_quad(quad(
@@ -53,13 +45,8 @@ pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
     ));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Progress ring.
-// ---------------------------------------------------------------------------------------------
-
-/// The open arc of a progress ring: centre `c`, radius `r`, from 12 o'clock clockwise for
-/// `frac` (0..=1) of a turn, as quarter arcs (an [`Outline`] arc is under half a turn). `None`
-/// for nothing done.
+/// Centre `c`, radius `r`, from 12 o'clock clockwise for `frac` (0..=1) of a turn, as quarter arcs:
+/// an [`Outline`] arc is under half a turn. `None` for nothing done.
 pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     let frac = frac.clamp(0., 1.);
     if frac <= 0. {
@@ -84,8 +71,7 @@ pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     })
 }
 
-/// A small progress ring filling its box: a `track` circle with the done `frac` stroked over it
-/// in `fill` (the plan card's "2 of 5").
+/// `frac`: 0..=1.
 pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -101,23 +87,17 @@ pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-// ---------------------------------------------------------------------------------------------
-// Dot grid.
-// ---------------------------------------------------------------------------------------------
-
-/// Dot diameter in screen px, at any zoom: the page scales the grid's tile, not the dot in it
-/// (`radial-gradient(var(--dot) 1.2px, transparent 1.3px)`).
+/// In screen px, at any zoom.
 pub const DOT_SIZE: f32 = 2.5;
 
-/// Px between two dots at `zoom`, as on the page at every zoom; `None` where there is no grid.
+/// `None` where there is no grid.
 pub fn dot_step(zoom: f32) -> Option<f32> {
     let step = crate::tokens::DOT_GRID * zoom;
     (step > 0. && step.is_finite()).then_some(step)
 }
 
-/// Paint canvas dots over `bounds`: one circle per `DOT_GRID * zoom` px, phase locked to `origin`
-/// (where world (0,0) is on screen, i.e. the pan). One quad, whose pattern the GPU draws: zoomed
-/// out there are tens of thousands of dots.
+/// `origin`: where world (0,0) is on screen. One quad, whose pattern the GPU draws: zoomed out
+/// there are tens of thousands of dots.
 pub fn paint_dot_grid(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -147,7 +127,6 @@ pub fn paint_dot_grid(
 mod tests {
     use super::*;
 
-    /// The page never thins its dots: 24 px apart times the zoom, down to its least zoom.
     #[test]
     fn the_dots_stand_a_grid_step_apart_at_every_zoom() {
         assert_eq!(dot_step(1.), Some(24.));

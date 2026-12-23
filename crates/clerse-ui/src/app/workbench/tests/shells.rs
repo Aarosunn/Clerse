@@ -1,5 +1,3 @@
-//! A chat's background shells: the command's line, the list and window with their output, the
-//! quiet line about one that ended, and the question before a branch with running ones goes.
 use super::side::{open_answered, settle, tabs};
 use super::*;
 use crate::chat::shells::tests::shell;
@@ -82,8 +80,6 @@ fn a_press_on_stop_never_ends_on_the_next_command(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), []);
 }
 
-/// The line of the command opens its output, which is read on once a second; Stop asks the daemon,
-/// the x does not.
 #[gpui::test]
 fn closing_the_window_sends_no_stop(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![shell(3, ShellStatus::Running)], cx);
@@ -184,7 +180,6 @@ fn tell_claude_is_said_once_and_its_message_is_not_drawn(cx: &mut TestAppContext
             if items.iter().any(|i| matches!(i, Item::ShellEnded { told: true, .. })))
     });
     assert!(told, "the button is a word now");
-    // Nor does the cursor stop on it.
     wb.update_in(cx, |t, w, cx| {
         let l = t.live_mut().unwrap();
         l.model.select(Some(2));
@@ -197,7 +192,6 @@ fn tell_claude_is_said_once_and_its_message_is_not_drawn(cx: &mut TestAppContext
     });
 }
 
-/// A Codex chat that goes from Bypass to Auto while a command runs says so, with a Stop.
 #[gpui::test]
 fn a_command_with_the_old_rights_can_be_stopped_in_the_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![shell(3, ShellStatus::Running)], cx);
@@ -247,7 +241,6 @@ fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.shell_ask.is_some())
 }
 
-/// The branch 3 has one that runs: its delete waits for the user's word.
 fn ask_to_delete(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let there = Shell {
         parent_node_id: 4,
@@ -300,8 +293,6 @@ fn its_running_shells_are_stopped_when_the_user_says_so(cx: &mut TestAppContext)
     );
 }
 
-/// Claude went on by itself when an agent ended: no bubble, a quiet line, and a Stop there says which
-/// others it ends.
 #[gpui::test]
 fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![], cx);
@@ -322,7 +313,7 @@ fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut
             agent(1, 2, "done"),
             agent(2, 2, "running"),
             agent(3, 2, "running"),
-            agent(4, 99, "running"), // of another window
+            agent(4, 99, "running"),
         ] {
             l.model.apply(Event::AgentUpdated { agent });
         }
@@ -340,7 +331,6 @@ fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut
         let line = Item::Woken("Agent \u{201c}Count\u{201d} finished".into());
         assert!(items.contains(&line), "{items:?}");
         assert!(matches!(composer, Composer::Full { agents: 2, .. }));
-        // Nobody can ask it again.
         let l = t.live_mut().unwrap();
         assert!(l.model.retry(9).is_empty());
         assert!(l.model.status.contains("by itself"));

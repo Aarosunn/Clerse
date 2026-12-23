@@ -3,14 +3,12 @@
 
 use super::*;
 
-/// So long nothing may come before the chat says so.
 const QUIET_MINUTES: i64 = 5;
 
-/// The most of a command the line says, in characters.
+/// In characters.
 const COMMAND_MAX: usize = 40;
 
-/// What stands under the running reply `n`: "Nothing from Claude for 5 min", or what it
-/// waits for. None while it waits for the user.
+/// `None` while it waits for the user.
 pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
     if n.status != NodeStatus::Streaming {
         return None;
@@ -40,7 +38,6 @@ pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
     ))
 }
 
-/// A running call in a few words: "npm test", "Read src/a.rs", "Agent Explore the store".
 fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
     if t.kind == ToolKind::Agent {
         let task = tool_rows::agent_task(t, model.agent_of_call(n.id, &t.id));
@@ -70,7 +67,6 @@ mod tests {
 
     const MIN: i64 = 60_000;
 
-    /// A chat whose reply 2 runs, connected at 0.
     fn running() -> Model {
         let mut m = Model::new("/w");
         m.on_connected();
@@ -124,7 +120,6 @@ mod tests {
         );
         assert_eq!(at(&m, 9 * MIN), None, "it goes with the next event");
         assert_eq!(at(&m, 13 * MIN), said(5));
-        // Nothing is heard without a connection, so nothing is said.
         m.on_disconnected("gone");
         assert_eq!(at(&m, 60 * MIN), None);
         m.on_connected();
@@ -160,7 +155,6 @@ mod tests {
             let text = format!("{said} has run for 6 min without output");
             assert_eq!(at(&m, 6 * MIN), Some(text));
         }
-        // The agent, still the last call, does something.
         let agent = clerse_protocol::Agent {
             chat_id: 1,
             parent_node_id: 2,
@@ -169,7 +163,6 @@ mod tests {
         };
         comes(&mut m, 6 * MIN, Event::AgentUpdated { agent });
         assert_eq!(at(&m, 7 * MIN), None);
-        // So it does when it writes in its own chat, whose messages are not loaded.
         let text = "a".to_string();
         comes(
             &mut m,
@@ -190,8 +183,6 @@ mod tests {
         assert_eq!(at(&m, 19 * MIN).as_deref(), Some(two));
     }
 
-    /// An agent's own reply is timed on its own once its window is open: what the chat or another
-    /// agent does is not its doing, and only a card that stops it keeps it from being silent.
     #[test]
     fn an_agents_own_reply_is_silent_on_its_own() {
         let mut m = running();
@@ -217,7 +208,6 @@ mod tests {
         let at = |m: &Model, now_ms| line(m, &m.agent_chat(a)[0], &Clock::at(now_ms));
         let said = Some("Nothing from Claude for 5 min".to_string());
         assert_eq!(at(&m, 5 * MIN), said);
-        // The chat and another of its agents go on: this one is silent all the same.
         let text = "a".to_string();
         comes(
             &mut m,
@@ -230,7 +220,6 @@ mod tests {
         );
         comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: other });
         assert_eq!(at(&m, 5 * MIN), said);
-        // It writes, it is reported on, or an agent of its own does something.
         let text = "a".to_string();
         comes(
             &mut m,
@@ -247,13 +236,11 @@ mod tests {
             assert_eq!(at(&m, (from + 4) * MIN), None);
             assert_eq!(at(&m, (from + 5) * MIN), said);
         }
-        // The card of the agent under it stops it, and the chat.
         let mut req = crate::state::tests::permission("r1", "Bash", json!({}));
         req.agent_id = Some(under.id);
         comes(&mut m, 19 * MIN, Event::ControlRequest(req));
         assert_eq!(at(&m, 60 * MIN), None);
         assert_eq!(line(&m, &m.nodes[1].clone(), &Clock::at(60 * MIN)), None);
-        // A closed window keeps no time: opened again, it counts from then.
         m.agent_chats_keep(&[]);
         assert_eq!(m.heard_at(51), None);
     }

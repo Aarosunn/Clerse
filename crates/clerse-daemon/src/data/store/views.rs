@@ -1,13 +1,9 @@
-//! The `views` table: what is pinned on the canvas.
-
 use super::{DbResult, NODE_SELECT, Store, enum_str, is_hidden_db, node_from_row, now_ms, to_json};
 use clerse_protocol::{NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewState};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 impl Store {
-    // ---------- views ----------
-
     pub fn insert_view(
         &self,
         project_id: ProjectId,
@@ -37,7 +33,6 @@ impl Store {
         })
     }
 
-    /// A View that is not deleted.
     pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
         let db = self.db();
         let mut view = db
@@ -53,7 +48,6 @@ impl Store {
         Ok(view)
     }
 
-    /// Oldest first, deleted ones left out.
     pub fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
         let db = self.snapshot()?.db;
         let mut stmt = db.prepare(&format!(
@@ -68,8 +62,7 @@ impl Store {
             .collect()
     }
 
-    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`, and
-    /// the `call` its item has now.
+    /// Also sets `updated_at` and `call` of `v`.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
@@ -89,7 +82,6 @@ impl Store {
         Ok(())
     }
 
-    /// Stamps `deleted_at`; false when unknown or already deleted.
     pub fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE views SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
@@ -108,7 +100,6 @@ impl Store {
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
-/// [`View::call`]: the tool call `item` shows, when its reply is in a deleted branch.
 fn hidden_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
     let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
         return Ok(None);
@@ -143,7 +134,7 @@ fn view_from_row(r: &Row) -> DbResult<View> {
         place: place
             .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
             .transpose()?,
-        call: None, // the caller's (`hidden_call`)
+        call: None,
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })

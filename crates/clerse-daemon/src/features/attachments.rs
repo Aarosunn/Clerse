@@ -1,5 +1,3 @@
-//! What a message can carry beside its text: the limits, checked before anything is stored.
-
 use crate::errors::bad_request;
 use clerse_protocol::{AttachmentInput, AttachmentKind, RpcError};
 use std::collections::HashSet;
@@ -8,7 +6,6 @@ use std::collections::HashSet;
 const MAX_ATTACHMENTS: usize = 20;
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BYTES: u64 = 256 * 1024;
-/// All text attachments of one message: a prompt should not outgrow the context window.
 const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -63,8 +60,7 @@ pub(crate) fn base64_len(s: &str) -> Option<u64> {
     Some((b.len() / 4 * 3 - pad) as u64)
 }
 
-/// Validate an image payload (`media_type` + standard padded base64 up to `MAX_IMAGE_BYTES`) and
-/// return its decoded byte length. Shared by `turn.send` attachments and `view.*` image items.
+/// The decoded size of `data`.
 pub(crate) fn check_image_data(
     label: &str,
     media_type: Option<&str>,
@@ -87,8 +83,7 @@ pub(crate) fn check_image_data(
     Ok(size)
 }
 
-/// Validate before anything is stored or taken: the decoded size of each attachment, in order.
-/// Every failure is a `bad_request` naming the attachment.
+/// The decoded size of each attachment, in order.
 pub(crate) fn check_attachments<'a>(
     atts: impl IntoIterator<Item = &'a AttachmentInput>,
 ) -> Result<Vec<u64>, RpcError> {

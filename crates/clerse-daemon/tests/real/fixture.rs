@@ -1,64 +1,13 @@
-//! Fixture hygiene (CLAUDE.md: fixtures are recorded, never hand-edited; no personal data or
-//! credentials in the repo). [`sanitize`] is what every capture goes through before it is written
-//! to `dev/fixtures/claude/` (`record.rs`); [`findings`] is the scan the free tier runs over every
-//! committed fixture (`main.rs` `committed_fixtures_hold_no_personal_data`), which also checks
-//! that each one is a fixed point of [`sanitize`]. Neither reads `~/.claude`: the names a fixture
-//! may keep come from the committed built-in lists ([`BUILTIN_LISTS`]).
-//!
-//! Sanitizer rules, per JSON line. A line it does not change is kept byte for byte, so it is
-//! idempotent. A line it rewrites is printed with sorted keys and every number exactly as the CLI
-//! wrote it ([`parse_exact`]), whatever serde_json features the build has.
-//! - Paths, in every string and key: the recording's project dir → [`PROJECT`], and its
-//!   `~/.claude/projects` key → [`PROJECT_KEY`]; `$HOME` → `/home/user`; any other
-//!   `/home/<name>` → `/home/user`; `/$USER/` → `/user/` (a path cut in pieces).
-//! - Hook lines (`system` subtypes `hook_*`) are dropped: they name the user's hooks and carry
-//!   what those print.
-//! - Config echo, in `system` and `control_response` lines only (`init`, `commands_changed`, the
-//!   CLI's answer to the daemon's `get_context_usage`): every list loses its MCP entries (an
-//!   `mcp__` string, or an object so named); `mcp_servers`, `mcpTools` and `mcpInstructions` are
-//!   emptied. `slash_commands`, `terminal_slash_commands` and `skills` keep only the names in the
-//!   capture's built-in list (its CLI version's entry in [`BUILTIN_LISTS`], else the newest);
-//!   `agents` keeps the list's agents; `commands` (`commands_changed`) keeps its `builtin: true`
-//!   entries that the list names; `skillFrontmatter` its `source: "built-in"` entries;
-//!   `plugins` its `path: "builtin"` ones; `memoryFiles` its `type: "Project"` ones.
-//! - Context sizes (the `get_context_usage` answer, see [`context_sizes`]): a category for
-//!   something dropped carries only what was kept; `messageBreakdown.attachmentsByType` entries
-//!   named `mcp_*` or `hook_*` get 0 tokens. Left alone: the aggregates (`totalTokens`,
-//!   `percentage`, `apiUsage`), `slashCommands` counts and the other attachment sizes (sizes of a
-//!   mix of the CLI's and the user's config, no names).
-//! - `tool_use_result.total_deferred_tools` (a ToolSearch result) is 0: it counts the user's MCP
-//!   tools.
-//! - `rate_limit_event`: the shape stays, the account's values go ([`placeholder_rate_limit`]).
-//! - `credential_expires_at` is dropped wherever it appears; `messaging_socket_path` is
-//!   normalised to [`SOCKET`].
-//!
-//! Scan rules ([`findings`]): any of these is a finding.
-//! - In a string or key: `$HOME` (unless empty or `/`), `$USER` or the host name as a word, any
-//!   case (unless empty, `user` or `localhost`), or `/home/<name>` other than `/home/user`.
-//! - An `mcp__` name anywhere; a line the rules above would still change (a config-echo key, a
-//!   hook line, rate-limit values, context sizes, `total_deferred_tools`).
-//! - A key that may name the account ([`account_key`]): one containing `organization`,
-//!   `account` or `email`, `org_id`, or one ending in `uuid`/`uuids` other than
-//!   [`KNOWN_UUID_KEYS`].
-//! - An email address.
-//! - A token-looking string: a known credential prefix ([`CREDENTIAL_PREFIXES`]), the o-auth
-//!   word in any case, or a run of 40+ base64url characters (`A-Z a-z 0-9 _ + = -`) that mixes
-//!   upper case, lower case and digits, or is all hex with a digit. Ids stay under that (`msg_…`
-//!   28, `toolu_…` 30, a uuid 36 with dashes). Not scanned for tokens or the user name: content
-//!   blobs that are random by design, a thinking block's `signature` (and `signature_delta`),
-//!   the `data` of a base64 image source or a `redacted_thinking` block, and any field named
-//!   `base64` (a Read image's `tool_use_result.file.base64`).
+//! [`sanitize`] takes personal data out of a capture, [`findings`] says what is left of it. The rules:
+//! `dev/fixtures/claude/README.md`. Neither reads `~/.claude`.
 
 use serde_json::{Map, Number, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Where every capture's project dir points in a fixture (the earlier fixtures use it too).
 pub const PROJECT: &str = "/tmp/clerse-fixture-proj";
-/// [`PROJECT`]'s key under `~/.claude/projects/` (the CLI's rule: every character that is not
-/// ASCII alphanumeric becomes `-`).
+/// The CLI's key of [`PROJECT`] under `~/.claude/projects/`.
 pub const PROJECT_KEY: &str = "-tmp-clerse-fixture-proj";
-/// `messaging_socket_path` in a fixture (the earlier fixtures' value).
 pub const SOCKET: &str = "/run/user/1000/cc-socks/0.sock";
 const HOME_PLACEHOLDER: &str = "/home/user";
 const CREDENTIAL_PREFIXES: &[&str] = &[
@@ -72,9 +21,8 @@ const CREDENTIAL_PREFIXES: &[&str] = &[
 ];
 /// Shortest base64url run that counts as token-looking.
 const TOKEN_RUN: usize = 40;
-/// The CLI's own names per version, oldest first (format and origin: the files' headers). A
-/// capture of a version not listed is judged by the newest list; `main.rs`
-/// `the_builtin_lists_are_the_recorded_marks` fails until a recorded version has its own list.
+/// The CLI's own names per version, oldest first (origin: the files' headers). A version that is not
+/// listed is judged by the newest.
 pub const BUILTIN_LISTS: &[(&str, &str)] =
     &[("2.1.339", include_str!("claude-commands-2.1.339.txt"))];
 /// Keys ending in `uuid` that hold the CLI's own message and session ids.
@@ -87,7 +35,6 @@ const KNOWN_UUID_KEYS: &[&str] = &[
 /// `resetsAt` placeholders per rate-limit window (unix seconds); any other window gets the first.
 const RESETS_AT: &[(&str, i64)] = &[("five_hour", 1_800_000_000), ("seven_day", 1_800_604_800)];
 
-/// What is personal on the machine that records or checks a fixture.
 #[derive(Debug, Default)]
 pub struct Personal {
     home: Option<String>,
@@ -96,7 +43,6 @@ pub struct Personal {
 }
 
 impl Personal {
-    /// `$HOME`, `$USER` and the host name (`/proc/sys/kernel/hostname`, else `/etc/hostname`).
     pub fn of_this_machine() -> Personal {
         let host = ["/proc/sys/kernel/hostname", "/etc/hostname"]
             .iter()
@@ -105,8 +51,6 @@ impl Personal {
         Personal::new(std::env::var("HOME").ok(), std::env::var("USER").ok(), host)
     }
 
-    /// Empty or meaningless values (`$HOME` `/`, `$USER` `user`: the placeholder itself, host
-    /// `localhost`) are ignored.
     pub fn new(home: Option<String>, user: Option<String>, host: Option<String>) -> Personal {
         Personal {
             home: home.filter(|h| !h.is_empty() && h != "/"),
@@ -116,7 +60,6 @@ impl Personal {
     }
 }
 
-/// One CLI version's own names ([`BUILTIN_LISTS`]).
 #[derive(Debug)]
 pub struct BuiltinList {
     pub version: &'static str,
@@ -150,7 +93,6 @@ impl BuiltinList {
     }
 }
 
-/// Every committed built-in list.
 pub fn builtin_lists() -> Vec<BuiltinList> {
     BUILTIN_LISTS
         .iter()
@@ -158,7 +100,6 @@ pub fn builtin_lists() -> Vec<BuiltinList> {
         .collect()
 }
 
-/// The list for `version`, else the newest.
 fn builtin_list(version: Option<&str>) -> BuiltinList {
     let (v, text) = BUILTIN_LISTS
         .iter()
@@ -168,8 +109,7 @@ fn builtin_list(version: Option<&str>) -> BuiltinList {
     BuiltinList::parse(v, text)
 }
 
-/// The capture `text` with the rules in the module doc applied. `project`: the dir the capture
-/// ran `claude` in, if any.
+/// `project`: the folder the capture ran `claude` in.
 pub fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
     let fixer = PathFixer::new(me, project);
     let names = Names::of(text);
@@ -191,7 +131,6 @@ pub fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
                     write_sorted(&v, &mut out);
                 }
             }
-            // Not JSON (a blank line, a cut-off tail): kept, and still scanned as text.
             None => out.push_str(body),
         }
         out.push_str(end);
@@ -199,7 +138,6 @@ pub fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
     out
 }
 
-/// A line's `type` and `subtype` (empty when absent).
 fn kind(v: &Value) -> (&str, &str) {
     (
         v["type"].as_str().unwrap_or(""),
@@ -217,7 +155,7 @@ fn has_config(v: &Value) -> bool {
     matches!(kind(v).0, "system" | "control_response")
 }
 
-/// The rules of the module doc on one line; `false`: drop the line.
+/// `false`: drop the line.
 fn sanitize_line(v: &mut Value, names: &Names, fixer: &PathFixer) -> bool {
     if !line_rules(v, names) {
         return false;
@@ -226,8 +164,7 @@ fn sanitize_line(v: &mut Value, names: &Names, fixer: &PathFixer) -> bool {
     true
 }
 
-/// The rules that depend on the line's kind (all but paths and credentials); `false`: a line to
-/// drop.
+/// All rules but those on paths and credentials. `false`: drop the line.
 fn line_rules(v: &mut Value, names: &Names) -> bool {
     if is_hook(v) {
         return false;
@@ -296,12 +233,10 @@ fn project_key(path: &str) -> String {
         .collect()
 }
 
-/// Characters of a `/home/<name>` segment.
 fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
 }
 
-/// Every `/home/<name>` other than `/home/user` → `/home/user`.
 fn replace_other_homes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -309,7 +244,6 @@ fn replace_other_homes(s: &str) -> String {
         let after = &rest[i + "/home/".len()..];
         let name_len = after.find(|c| !is_name_char(c)).unwrap_or(after.len());
         out.push_str(&rest[..i]);
-        // `/home/` alone stays as it was.
         out.push_str(if name_len == 0 {
             "/home/"
         } else {
@@ -321,7 +255,6 @@ fn replace_other_homes(s: &str) -> String {
     out
 }
 
-/// The `/home/<name>` segments in `s` that are not `/home/user`.
 fn other_homes(s: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut rest = s;
@@ -348,7 +281,6 @@ fn entry_name(v: &Value) -> Option<&str> {
         .or_else(|| v["agentType"].as_str())
 }
 
-/// The built-in names one capture is judged by: its CLI version's list.
 struct Names {
     list: BuiltinList,
 }
@@ -366,7 +298,6 @@ impl Names {
     }
 }
 
-/// Credentials, the socket path and home/project paths, in every string and key.
 fn fix_strings(v: &mut Value, fixer: &PathFixer) {
     match v {
         Value::String(s) => {
@@ -396,7 +327,6 @@ fn fix_strings(v: &mut Value, fixer: &PathFixer) {
     }
 }
 
-/// The config-echo rules on every object in `v`.
 fn config_rules(v: &mut Value, names: &Names) {
     match v {
         Value::Array(items) => {
@@ -414,7 +344,6 @@ fn config_rules(v: &mut Value, names: &Names) {
     }
 }
 
-/// The config-echo rules (module doc) on the lists directly in `obj`.
 fn sanitize_config(obj: &mut Map<String, Value>, names: &Names) {
     let list = &names.list;
     for (key, value) in obj.iter_mut() {
@@ -441,12 +370,7 @@ fn sanitize_config(obj: &mut Map<String, Value>, names: &Names) {
     }
 }
 
-/// The `get_context_usage` answer's sizes for what the config rules dropped: an `mcp_*`
-/// category is 0; `custom_agents`, `memory_files` and `skills` carry the tokens of the kept
-/// `agents`, `memoryFiles` and `skillFrontmatter` entries (and `skills.totalSkills` /
-/// `includedSkills` their count); a `gridRows` square carries its category's tokens;
-/// `messageBreakdown.attachmentsByType` entries named `mcp_*` or `hook_*` are 0. Run after
-/// [`config_rules`]. Anything without `categories` is left alone.
+/// After [`config_rules`]: a category carries the tokens of what those have kept.
 fn context_sizes(answer: &mut Value) {
     let Some(obj) = answer.as_object_mut() else {
         return;
@@ -475,7 +399,6 @@ fn context_sizes(answer: &mut Value) {
             }
         }
     }
-    // Category name → its tokens now, for the grid.
     let mut changed: HashMap<String, i64> = HashMap::new();
     for c in obj
         .get_mut("categories")
@@ -528,11 +451,6 @@ fn context_sizes(answer: &mut Value) {
     }
 }
 
-/// A `rate_limit_event`'s `rate_limit_info` with its shape kept (every key, `status` and
-/// `rateLimitType` as recorded) and the account's values replaced: `utilization` 0.5 (0.95 when
-/// its `status` is `allowed_warning`, 1.0 when `rejected`), `resetsAt` per window
-/// ([`RESETS_AT`]), `surpassedThreshold` 0.9, `overageStatus` `rejected`, and any other value 0,
-/// `redacted` or `false` by type (`overageDisabledReason`, `isUsingOverage`, `overageEnabled`).
 fn placeholder_rate_limit(info: &mut Value) {
     let Some(obj) = info.as_object_mut() else {
         return;
@@ -585,12 +503,8 @@ fn placeholder_window(obj: &mut Map<String, Value>, window: &str) {
     }
 }
 
-/// `line` as JSON, every float read correctly rounded (std's `str::parse`), so a rewritten line
-/// prints the CLI's own digits. serde_json's default float parser can be one ULP off
-/// (`attach.ndjson`: 0.0021376200000000002 read as 0.00213762); its `float_roundtrip` feature
-/// would fix that, but features are unified across a workspace build, so it would change how the
-/// daemon parses `total_cost_usd` in every test. Strings go through serde_json. `None` if `line`
-/// is not one JSON value.
+/// Every float correctly rounded. serde_json's default parser can be one ULP off (`attach.ndjson`), and its
+/// `float_roundtrip` feature would be on for the whole workspace build.
 fn parse_exact(line: &str) -> Option<Value> {
     let mut p = Parser { src: line, at: 0 };
     let v = p.value()?;
@@ -614,7 +528,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Skips white space, then consumes `b` if it is next.
     fn eat(&mut self, b: u8) -> bool {
         self.skip_ws();
         let next = self.peek() == Some(b);
@@ -673,7 +586,6 @@ impl Parser<'_> {
         })
     }
 
-    /// A string token, unescaped by serde_json (its end is the first `"` not after a `\`).
     fn string(&mut self) -> Option<String> {
         let start = self.at;
         if self.peek()? != b'"' {
@@ -712,8 +624,7 @@ impl Parser<'_> {
     }
 }
 
-/// `v` as compact JSON with every object's keys sorted, so a rewritten line does not depend on
-/// serde_json's `preserve_order` (also unified across a workspace build).
+/// Keys sorted: serde_json's `preserve_order` too is on or off for the whole build.
 fn write_sorted(v: &Value, out: &mut String) {
     match v {
         Value::Object(obj) => {
@@ -744,7 +655,6 @@ fn write_sorted(v: &Value, out: &mut String) {
     }
 }
 
-/// Every rule in the module doc that `text` breaks, one line each (`line N: …`).
 pub fn findings(text: &str, me: &Personal) -> Vec<String> {
     let names = Names::of(text);
     let mut out = Vec::new();
@@ -759,8 +669,6 @@ pub fn findings(text: &str, me: &Personal) -> Vec<String> {
     out
 }
 
-/// The scan of one JSON line: its strings and keys, then each rule of [`line_rules`] that would
-/// still change it.
 fn scan_line(v: &Value, names: &Names, me: &Personal, out: &mut Vec<String>) {
     let config = has_config(v);
     scan_value(v, None, None, config, names, me, out);
@@ -821,7 +729,6 @@ fn scan_value(
     }
 }
 
-/// A key that may hold the account's identity (module doc).
 fn account_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     let named = ["organization", "account", "email"]
@@ -831,7 +738,7 @@ fn account_key(key: &str) -> bool {
     named || k == "org_id" || k == "orgid" || uuid
 }
 
-/// Content that is random by design (module doc): not scanned for tokens or the user name.
+/// Random by design: not scanned for tokens or names.
 fn is_blob(key: Option<&str>, parent_type: Option<&str>) -> bool {
     matches!(
         (key, parent_type),
@@ -841,7 +748,6 @@ fn is_blob(key: Option<&str>, parent_type: Option<&str>) -> bool {
     )
 }
 
-/// A finding per config-echo key in `obj` that [`sanitize_config`] would change.
 fn scan_config(obj: &Map<String, Value>, names: &Names, out: &mut Vec<String>) {
     let mut clean = obj.clone();
     sanitize_config(&mut clean, names);
@@ -898,8 +804,6 @@ fn scan_text(s: &str, blob: bool, me: &Personal, out: &mut Vec<String>) {
     }
 }
 
-/// Byte offset of `word` in `s` (ASCII case-insensitive) with no ASCII letter or digit on
-/// either side.
 fn word_at(s: &str, word: &str) -> Option<usize> {
     let hay = s.to_ascii_lowercase();
     let word = word.to_ascii_lowercase();
@@ -920,7 +824,6 @@ fn word_at(s: &str, word: &str) -> Option<usize> {
     None
 }
 
-/// The first email-looking `local@domain.tld` in `s`.
 fn email(s: &str) -> Option<&str> {
     let local_char = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
     let domain_char = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
@@ -947,7 +850,6 @@ fn email(s: &str) -> Option<&str> {
     None
 }
 
-/// The first token-looking part of `s` (module doc).
 fn token_like(s: &str) -> Option<&str> {
     if let Some(p) = CREDENTIAL_PREFIXES.iter().find(|p| s.contains(**p)) {
         return Some(p);
@@ -968,7 +870,6 @@ fn token_like(s: &str) -> Option<&str> {
         })
 }
 
-/// Up to 40 characters around `needle` in `s`, for a finding.
 fn excerpt(s: &str, needle: &str) -> String {
     let at = s.find(needle).unwrap_or(0);
     let mut start = at.saturating_sub(20);

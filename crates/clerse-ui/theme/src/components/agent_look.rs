@@ -1,7 +1,3 @@
-//! How each agent CLI looks: its mark, its colours, its limit bar (UX menu.js `AGENT_SVG`,
-//! `PICON`; menu.css `.u-claude`, `.u-codex`, `.u-agy`), and the pill of the other agents a
-//! workspace used (`agentsPop`).
-
 use super::*;
 use crate::icons::{ANTIGRAVITY_COLOUR_PATH, CODEX_COLOUR_PATH, Icon, icon};
 use crate::motion;
@@ -10,13 +6,11 @@ use gpui::{
     StatefulInteractiveElement, img, linear_color_stop, linear_gradient,
 };
 
-/// An agent CLI as the app draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentLook {
     Claude,
     Codex,
     Antigravity,
-    /// One this app does not know: a plain terminal.
     Other,
 }
 
@@ -37,7 +31,6 @@ impl AgentLook {
         }
     }
 
-    /// The mark in one colour, for rows.
     pub fn icon(self) -> Icon {
         match self {
             AgentLook::Claude => Icon::AgentClaude,
@@ -47,7 +40,6 @@ impl AgentLook {
         }
     }
 
-    /// The mark in its own colours, 15 px, for an account's header.
     pub fn colour_icon(self) -> AnyElement {
         const SIZE: f32 = 15.;
         let coloured = |path: &'static str| {
@@ -64,7 +56,6 @@ impl AgentLook {
         }
     }
 
-    /// The colours of a full limit bar: (place along it 0..=1, colour), left to right.
     fn bar_stops(self) -> &'static [(f32, u32)] {
         match self {
             AgentLook::Claude => &[(0., ACCENT_OUTLINE), (1., ACCENT_OUTLINE)],
@@ -80,17 +71,12 @@ impl AgentLook {
     }
 }
 
-/// One stretch of a bar's fill: the part between two colour stops that the fill reaches.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BarPiece {
-    /// Drawn width, design px.
     w: f32,
     from: u32,
     to: u32,
-    /// Where `to` is reached, in drawn widths from the piece's left: past 1 when the fill ends
-    /// before it.
     to_at: f32,
-    /// The fill ends in this piece.
     last: bool,
 }
 
@@ -104,9 +90,8 @@ impl BarPiece {
     }
 }
 
-/// The pieces of a fill `fill_w` wide: the colours span the whole bar and the fill cuts them
-/// (CSS `background-size: 160px`), it does not squeeze them. gpui's gradient has two stops, so
-/// there is a piece per pair of them.
+/// The colours span the whole bar and the fill cuts them. gpui's gradient has two stops, so there
+/// is a piece per pair of them.
 fn bar_pieces(stops: &[(f32, u32)], fill_w: f32) -> impl Iterator<Item = BarPiece> + '_ {
     stops
         .windows(2)
@@ -124,7 +109,6 @@ fn bar_pieces(stops: &[(f32, u32)], fill_w: f32) -> impl Iterator<Item = BarPiec
         })
 }
 
-/// A limit bar (`.ubar`): 160 x 6, filled to `percent` in the agent's colours.
 pub fn usage_bar(look: AgentLook, percent: u8) -> Div {
     let fill_w = USAGE_BAR_W * f32::from(percent.min(100)) / 100.;
     div()
@@ -151,9 +135,6 @@ pub fn usage_bar(look: AgentLook, percent: u8) -> Div {
         )
 }
 
-/// The other agents used in the cursor row's workspace, right of its name (`.cm-agx`): their
-/// marks in a dark pill, named in its tooltip. It pops out of the name when it first shows
-/// (`cmAgPop`: from 8 px left, at .8 of its size); its place in the row is full size at once.
 pub fn agents_pill(others: Vec<AgentLook>) -> AnyElement {
     let (n, names) = (others.len() as f32, others.iter().map(|a| a.name()));
     let tip = format!("Also used here: {}", names.collect::<Vec<_>>().join(", "));
@@ -198,19 +179,15 @@ pub fn agents_pill(others: Vec<AgentLook>) -> AnyElement {
 mod tests {
     use super::*;
 
-    /// menu.css `.ubar i`: the gradient is as wide as the bar, so a shorter fill shows less of
-    /// it, and each colour keeps its place.
     #[test]
     fn a_shorter_fill_cuts_the_bars_colours_and_does_not_squeeze_them() {
         let pieces = |look: AgentLook, percent: f32| -> Vec<BarPiece> {
             bar_pieces(look.bar_stops(), USAGE_BAR_W * percent).collect()
         };
         let near = |a: f32, b: f32| (a - b).abs() < 0.001;
-        // Half of Codex's: one piece, its end colour a whole bar away.
         let codex = pieces(AgentLook::Codex, 0.5);
         assert_eq!(codex.len(), 1);
         assert!(near(codex[0].w, 80.) && near(codex[0].to_at, 2.) && codex[0].last);
-        // Antigravity's: a piece per pair of colours, as far as the fill goes.
         let full = pieces(AgentLook::Antigravity, 1.);
         let widths: Vec<f32> = full.iter().map(|p| p.w).collect();
         assert_eq!(full.len(), 3);
@@ -222,7 +199,6 @@ mod tests {
         assert_eq!(ends(&half), [false, true]);
         assert!(near(half[1].w, 24.) && near(half[1].to_at, 2.));
         assert_eq!((half[1].from, half[1].to), (full[1].from, full[1].to));
-        // Nothing used: nothing drawn.
         assert!(pieces(AgentLook::Claude, 0.).is_empty());
     }
 }

@@ -1,10 +1,6 @@
-//! The app for someone who turned motion off, by the desktop's setting: it can come at any moment
-//! after the start (`motion::desktop_asks`). What plays has its end state at once, and what was
-//! under way ends.
 use super::*;
 use clerse_theme::motion::desktop_asks;
 
-/// The launch splash is gone with the first frame, and keys reach what is under it.
 #[gpui::test]
 fn no_splash_stands_in_the_way(cx: &mut TestAppContext) {
     desktop_asks(true);
@@ -18,8 +14,6 @@ fn no_splash_stands_in_the_way(cx: &mut TestAppContext) {
     assert_ne!(wb.read_with(cx, |t, _| t.scene.minimap), map);
 }
 
-/// The desktop answers while the splash plays: nothing asks for frames any more, so the frame of
-/// the answer has to end it, or it stands there. It still waits for the first project list.
 #[gpui::test]
 fn a_splash_under_way_ends_when_motion_goes_off(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -37,7 +31,6 @@ fn a_splash_under_way_ends_when_motion_goes_off(cx: &mut TestAppContext) {
         draw(cx);
         assert_eq!(shows(cx), !loaded);
     }
-    // A key skips one that waits.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
     cx.simulate_keystrokes("m");
@@ -45,7 +38,6 @@ fn a_splash_under_way_ends_when_motion_goes_off(cx: &mut TestAppContext) {
     assert!(!shows(cx));
 }
 
-/// The dots at the pointer stop when motion goes off, whatever the setting was at the start.
 #[gpui::test]
 fn the_grid_dots_stop(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -68,7 +60,6 @@ fn the_grid_dots_stop(cx: &mut TestAppContext) {
     );
 }
 
-/// Shift+H/J/K/L is there with the next frame.
 #[gpui::test]
 fn a_key_pan_is_there_at_once(cx: &mut TestAppContext) {
     desktop_asks(true);
@@ -84,7 +75,6 @@ fn a_key_pan_is_there_at_once(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |t, _| t.key_pan.active()));
 }
 
-/// A left popup that closes is gone, not wiped away.
 #[gpui::test]
 fn a_closed_list_is_gone_at_once(cx: &mut TestAppContext) {
     desktop_asks(true);
@@ -99,7 +89,6 @@ fn a_closed_list_is_gone_at_once(cx: &mut TestAppContext) {
     assert!(!drawn(cx));
 }
 
-/// The working mark rests, and a chat that waits for its answer asks for no frame.
 #[gpui::test]
 fn a_waiting_chat_draws_nothing(cx: &mut TestAppContext) {
     desktop_asks(true);
@@ -115,7 +104,6 @@ fn a_waiting_chat_draws_nothing(cx: &mut TestAppContext) {
     assert_eq!(draws(cx), before);
 }
 
-/// A card asked for by its line shows its content at once; its light still goes out by itself.
 #[gpui::test]
 fn a_lit_card_shows_its_content_and_its_light_goes_out(cx: &mut TestAppContext) {
     desktop_asks(true);
@@ -138,7 +126,6 @@ fn a_lit_card_shows_its_content_and_its_light_goes_out(cx: &mut TestAppContext) 
     assert_ne!(cx.scene(), scene, "the frame without the light was drawn");
 }
 
-/// The pill beside a chat shows for its hold after a scroll and is then gone, without a fade.
 #[test]
 fn a_pill_shows_for_its_hold_and_goes() {
     use clerse_theme::motion::SCROLL_FADE_MS;
@@ -150,7 +137,6 @@ fn a_pill_shows_for_its_hold_and_goes() {
     assert_eq!((pill.opacity(hold), pill.next_draw(hold)), (0., None));
 }
 
-/// `/clear`: the empty chat and the cut branch's label are there with the event.
 #[gpui::test]
 fn a_clear_is_there_at_once(cx: &mut TestAppContext) {
     desktop_asks(true);

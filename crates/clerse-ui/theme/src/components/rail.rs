@@ -1,5 +1,3 @@
-//! The rail and its add drawer.
-
 use super::*;
 use crate::icons::{Icon, WORDMARK_PATH, icon};
 use crate::mark::{MarkPose, mark};
@@ -12,16 +10,11 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The rail's buttons, top to bottom (index.html `.rail`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailAction {
-    /// The logo and the wordmark under it.
     Home,
-    /// Add: opens the drawer.
     New,
-    /// `?`: the keys sheet.
     Keys,
-    /// Waiting on you.
     Inbox,
     /// The Hub.
     Clerse,
@@ -29,8 +22,6 @@ pub enum RailAction {
 }
 
 impl RailAction {
-    /// The button's tooltip, the page's `title` (`.rl-logo`, `#rl-new`, `#rl-keys`, `#rl-inbox`,
-    /// `#rl-home`, `#rl-set`).
     pub const fn tip(self) -> &'static str {
         match self {
             RailAction::Home | RailAction::Clerse => "Clerse",
@@ -42,16 +33,12 @@ impl RailAction {
     }
 }
 
-/// The logo's mark, and what is left of it while pressed.
 const LOGO_SIZE: f32 = 24.;
 const LOGO_PRESSED: f32 = 0.84;
-/// The turn after the menu closes: from this angle and scale to rest.
 const LOGO_TURN_FROM: (f32, f32) = (-90., 0.8);
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
-/// The 64 px left rail (`RAIL_WIDTH`). Data in (`inbox` = pending count), clicks out
-/// through `on_action`.
 #[derive(IntoElement)]
 pub struct Rail {
     drawer: Option<AddDrawer>,
@@ -72,14 +59,13 @@ pub fn rail(inbox: Option<u32>) -> Rail {
 }
 
 impl Rail {
-    /// The logo turns once into place each time this number changes (the menu just closed, index.html
-    /// `logoTurn`). 0: it has not turned yet.
+    /// The logo turns once into place each time this number changes; 0: it has not turned yet.
     pub fn logo_turn(mut self, n: u64) -> Self {
         self.logo_turn = n;
         self
     }
 
-    /// Daemon socket down: the rail says "offline" above its bottom buttons.
+    /// The daemon's socket is down.
     pub fn disconnected(mut self, off: bool) -> Self {
         self.disconnected = off;
         self
@@ -90,7 +76,6 @@ impl Rail {
     }
 }
 
-/// A row of the rail's Add drawer. Disabled rows are drawn faint and do nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawerRow {
     pub label: &'static str,
@@ -108,7 +93,6 @@ impl DrawerRow {
     }
 }
 
-/// Corner radius of the drawer's right side, and the size of its flares into the rail.
 const DRAWER_RADIUS: f32 = 16.;
 
 type DrawerPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -121,7 +105,7 @@ struct AddDrawer {
 }
 
 impl Rail {
-    /// Open the Add drawer beside the `+` button. A click outside it calls `on_dismiss`.
+    /// A click outside it calls `on_dismiss`.
     pub fn add_drawer(
         mut self,
         rows: Vec<DrawerRow>,
@@ -135,16 +119,13 @@ impl Rail {
         self
     }
 
-    /// The Add drawer just closed: it slides back into the rail (UX `.rl-drawer.out`); nothing in
-    /// it answers clicks.
+    /// The Add drawer just closed: it slides back into the rail.
     pub fn add_drawer_leaving(mut self, rows: Vec<DrawerRow>) -> Self {
         self.drawer = Some(AddDrawer { rows, on: None });
         self
     }
 }
 
-/// The drawer panel, a marker at the `+` button's top-left places it (the popover pattern: a
-/// transparent backdrop under it catches the click outside; `deferred` paints it above all).
 fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
     let leaving = d.on.is_none();
@@ -158,7 +139,6 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
                 div()
                     .id("add-drawer-backdrop")
                     .occlude()
-                    // Not shrinkable: its containing block is the 40 px button.
                     .flex_none()
                     .w(vp.width)
                     .h(vp.height)
@@ -184,8 +164,6 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
             .py(u(8.))
             .rounded(u(9.))
             .child({
-                // Resting icon `#8E8A84`; both it and the label turn to the text colour when the
-                // row is under the pointer (`.rl-drawer button:hover`).
                 let glyph = icon(
                     r.icon,
                     u(16.),
@@ -237,7 +215,6 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .pl(u(4.))
         .pr(u(8.))
         .relative()
-        // The clay, painted under the rows: the panel plus concave flares into the rail edge.
         .child(
             canvas(
                 |_, _, _| {},
@@ -259,8 +236,6 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         )
         .children(rows);
     let panel = if leaving { panel } else { panel.occlude() };
-    // It extends from the rail edge (UX `rlExt`, a clip opening left to right): a box as tall
-    // as the panel and its flares, as wide as the motion has got, clips the full-width panel.
     let clip = div()
         .flex_none()
         .overflow_hidden()
@@ -283,8 +258,6 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
             el.w(u(DRAWER_W * open))
         },
     );
-    // The button's left edge is 16 px from the rail's right edge; the panel starts 8 px above it
-    // (the clip box starts its flare's height above that).
     let marker = div()
         .absolute()
         .left(u((RAIL_WIDTH - 40.) / 2. + 40.))
@@ -301,11 +274,8 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .into_any_element()
 }
 
-/// The Add drawer's width (UX `.rl-drawer` min-width).
 const DRAWER_W: f32 = 168.;
 
-/// A 40 px rail button around `face`. `open` (the Add button while its drawer is out) keeps it
-/// filled.
 fn rail_button(
     a: RailAction,
     face: impl IntoElement,
@@ -321,7 +291,6 @@ fn rail_button(
     clickable(b, a, on)
 }
 
-/// The 40 px square every rail button sits in, named `rail-<action>`.
 fn rail_cell(a: RailAction) -> Stateful<Div> {
     div()
         .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
@@ -334,7 +303,6 @@ fn rail_cell(a: RailAction) -> Stateful<Div> {
         .rounded(u(10.))
 }
 
-/// `b` doing `a` on click, if the rail is live.
 fn clickable(b: Stateful<Div>, a: RailAction, on: &Option<RailHandler>) -> AnyElement {
     match on {
         Some(h) => {
@@ -351,8 +319,6 @@ fn glyph(i: Icon, c: u32) -> Svg {
     icon(i, u(RAIL_GLYPH), color(c))
 }
 
-/// The mark on top: no fill, grey, brighter under the pointer and smaller while pressed
-/// (index.html `.rl-logo`). One layer per colour: the mark paints its own.
 fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     const GROUP: &str = "rail-logo";
     let layer = |id: &'static str, c: u32| {
@@ -374,8 +340,6 @@ fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     clickable(b, RailAction::Home, on)
 }
 
-/// The mark; once `turn` is above 0 it plays the turn into place, keyed by `turn` (a new number
-/// plays it again). Rest is the plain mark.
 fn turned_mark(turn: u64, size: f32, c: u32) -> AnyElement {
     let plain = mark(u(size)).mono(color(c));
     if turn == 0 {
@@ -403,8 +367,6 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .children(buttons)
 }
 
-/// The Hub's brand mark (`.cm-brand .mk`): `turn` (linear 0..1) into the Hub it turns into
-/// place from a quarter round and smaller (`cmTurn`), and a press shrinks it.
 #[derive(IntoElement)]
 pub struct BrandMark {
     size: f32,
@@ -446,7 +408,6 @@ impl RenderOnce for BrandMark {
             .justify_center()
             .child(face(self.color))
             .children(self.hover.map(|(group, c)| {
-                // Laid over the resting mark, shown while the group is hovered.
                 div()
                     .absolute()
                     .inset_0()
@@ -460,8 +421,6 @@ impl RenderOnce for BrandMark {
     }
 }
 
-/// The scale of a logo under a press (`transform: scale(.84)` over 120 ms `ease-out`), and the
-/// element that hears the press.
 fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
     let pressed = window.use_keyed_state("logo-pressed", cx, |_, _| false);
     let k = motion::glide(
@@ -489,7 +448,6 @@ fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
     (k, button)
 }
 
-/// One colour of the rail's mark, shrinking under a press.
 #[derive(IntoElement)]
 struct RailMark {
     turn: u64,
@@ -508,7 +466,7 @@ impl RenderOnce for RailMark {
     }
 }
 
-/// Badge count shown on the Waiting button: 0 hides the badge (`ux.html` `.rl-badge[data-n="0"]`).
+/// `None` for 0: no badge.
 pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
     inbox.filter(|&n| n > 0)
 }
@@ -524,12 +482,10 @@ impl RenderOnce for Rail {
             .children(self.drawer.map(|d| drawer_element(d, window)));
         let word = svg()
             .path(WORDMARK_PATH)
-            // 73 px long at 1.5x, the page's word at 16.4 px.
             .w(u(16.2))
             .h(u(48.9))
             .flex_none()
             .text_color(color(TEXT_SECONDARY));
-        // The wordmark is the logo's caption: a click on it does what the logo does.
         let word = div()
             .id("rail-wordmark")
             .debug_selector(|| "rail-wordmark".into())
@@ -556,8 +512,6 @@ impl RenderOnce for Rail {
             .flex()
             .flex_col()
             .items_center()
-            // Page `.rail` pads 12 / 8 and its mark is 24 px tall with no cell: the 40 px cell
-            // centres on the mark, so it starts 8 px above the padding.
             .pt(u(4.))
             .pb(u(8.))
             .child(logo(self.logo_turn, &on))
@@ -572,7 +526,6 @@ impl RenderOnce for Rail {
                     .child(rail_group(vec![new.into_any_element()])),
             )
             .child(div().flex_1())
-            // Not drawn by the artifact (it has no daemon to lose): the canvas must still say so.
             .children(
                 self.disconnected
                     .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(8.)).child("offline")),

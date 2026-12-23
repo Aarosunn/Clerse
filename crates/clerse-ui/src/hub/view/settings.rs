@@ -1,6 +1,3 @@
-//! The settings sheet (misc-7, artifact `settingsSheet`): a section list at the left, the page of
-//! the current section at the right, a footer with `? keys`. The root dims the Hub and places
-//! this 1120 x 848 sheet; at 1600 x 1000 it sits at x 240, y 84.
 mod cost;
 
 use super::Tx;
@@ -23,13 +20,9 @@ use std::{cell::Cell, rc::Rc};
 
 pub const SIZE: (f32, f32) = (1120., 848.);
 
-/// Below this sheet width the section list shrinks (`.cm-sheet.narrow`: the window under 948 px).
 const NARROW_BELOW: f32 = 900.;
-/// Below this the longest limit ("Claude and GPT models, current session", with its reset time)
-/// does not fit beside its bar.
 const TWO_LINES_BELOW: f32 = 990.;
 
-/// The section list: 236 wide, 172 in a narrow sheet (menu.css 112-115, 371-372).
 fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
     let side = if narrow { 10. } else { 14. };
     div()
@@ -47,7 +40,6 @@ fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
         .debug_selector(|| "settings-nav".into())
         .children(nav.iter().enumerate().map(|(i, (section, n))| {
             let row = sheet_nav_row(icon_of(n.glyph), &n.label, n.current, narrow);
-            // A click picks the section in the model (the keys move with it).
             hit(("settings-nav", i))
                 .debug_selector(move || format!("settings-nav-{i}"))
                 .on_click(tx.on(Click::Section(*section)))
@@ -55,8 +47,6 @@ fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
         }))
 }
 
-/// The footer (`.cm-sfoot`): `? keys` at the right. There is no "Saved to": each change is a
-/// `settings.set` to the daemon.
 fn footer(tx: &Tx) -> Div {
     div()
         .h(u(36.))
@@ -76,14 +66,9 @@ fn footer(tx: &Tx) -> Div {
         )
 }
 
-/// Design width of the slider track and of its knob (`basic::slider`).
 const TRACK_W: f32 = 202.;
 const THUMB: f32 = 16.;
 
-/// The timeout slider with its value. Press on the track sets the value and starts a drag; while
-/// it is held, moves anywhere in the window follow it (the shown value updates live); on release
-/// the value goes to the model once as `Click::Timeout` (the same `settings.set` the h / l keys
-/// make). The track is taller than it looks so it is easy to hit.
 fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let value_at = {
@@ -110,7 +95,6 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
             tx.sheet(SheetAction::DragTo(value_at(e.position.x)), cx)
         }
     };
-    // While held, window-wide listeners (registered each frame at paint) follow the pointer.
     let follow = {
         let (tx, value_at, b) = (tx.clone(), value_at, bounds.clone());
         canvas(
@@ -158,7 +142,6 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
                 .child(slider(t.fraction(), TRACK_W))
                 .child(follow),
         )
-        // `.pm .v`: at least 46 wide, right-aligned; the real value, even outside the track.
         .child(
             mono(TYPE_LABEL, TEXT)
                 .min_w(u(46.))
@@ -168,9 +151,6 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
-/// A press on page row `i` hands the page the keys, on that row (menu.js: a click on `.pm`).
-/// A press, not a click: the controls in the row (the choice's button, the slider, a rule's `x`)
-/// take their own click after it.
 fn row_press(
     tx: &Tx,
     i: usize,
@@ -215,8 +195,6 @@ fn segments<const N: usize>(
         .children(options.into_iter().enumerate().map(option))
 }
 
-/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout and what a
-/// timeout does; the always-allowed tools with their count; the note.
 fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
     let t = &p.timeout;
     let w = &p.when_passes;
@@ -274,7 +252,6 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                     .on_mouse_down(MouseButton::Left, row_press(tx, 1)),
                 ),
         )
-        // `.lb`: "Always allowed", its count, and the right-aligned lifetime note.
         .child(
             div()
                 .mt(u(20.))
@@ -301,8 +278,6 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
         .children((!p.folders.is_empty()).then(|| folders(&p.folders, tx)))
 }
 
-/// The folders' own Claude settings, in the look of the rows above: used or left out, a click on
-/// the answer turns it round.
 fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
     let row = |(i, r): (usize, &FolderRow)| {
         let (tx, id) = (tx.clone(), r.project_id);
@@ -365,8 +340,6 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
         )
 }
 
-/// "When the timeout passes": the choice's button and, open, its menu. A click on the button
-/// opens it (the keys go to its row); a press outside closes it.
 fn when_choice(w: &DropdownSetting, tx: &Tx) -> AnyElement {
     let open = w.open.is_some();
     let name = w.options.get(w.selected).map_or("", |o| o.0.as_str());
@@ -387,13 +360,10 @@ fn when_choice(w: &DropdownSetting, tx: &Tx) -> AnyElement {
     .into_any_element()
 }
 
-/// The always-allowed tools' card (`.pm-rules`): four rows tall, then it scrolls. When the keys
-/// move to another rule it is scrolled into view (menu.js `scrollIntoView({block: 'nearest'})`).
 #[derive(IntoElement)]
 struct RulesCard {
     rows: Vec<AllowedRow>,
     tx: Tx,
-    /// The page row of the first rule (after the card's rows).
     first_row: usize,
 }
 
@@ -422,8 +392,6 @@ impl RenderOnce for RulesCard {
         if self.rows.is_empty() {
             return card.child(no_rules()).into_any_element();
         }
-        // The last rule just went: once it has folded shut the card says so (menu.js 676: `draw`
-        // after 320 ms). The row stays in the list until the next key.
         let emptied = (self.rows.iter().all(|r| r.leaving)).then(|| {
             let fold = motion::RULE_FOLD.total_ms();
             let id = ("settings-rules-emptied", self.rows[0].id as usize);
@@ -455,7 +423,6 @@ impl RenderOnce for RulesCard {
     }
 }
 
-/// What the card says without rules (`.empty`): "Nothing yet. [a] in Waiting adds one."
 fn no_rules() -> Div {
     let words = |s| {
         text(TYPE_LABEL, TEXT_HINT)
@@ -474,9 +441,6 @@ fn no_rules() -> Div {
         .child(words("in Waiting adds one."))
 }
 
-/// One always-allowed tool (`.pm .rule`): its icon, the tool in mono and "in {canvas}" at the
-/// left; "since {time}" and the `x` (shown on hover or focus) at the right. A removed one folds
-/// shut where it was (`.rule.out`).
 fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
     let group = SharedString::from(format!("settings-rule-{}", r.id));
     let x = {
@@ -536,7 +500,6 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
     if !r.leaving {
         return el.into_any_element();
     }
-    // Removed: it fades, then folds shut (with motion off it is drawn shut at once).
     clerse_theme::motion::timeline(
         el.overflow_hidden(),
         ("settings-rule-out", r.id as usize),
@@ -548,8 +511,6 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
     )
 }
 
-/// The Daemon page's card: label at the left, the value in mono at the right, 68 high each
-/// (`.cm-scard` with `.srow`s, menu.js 738-740).
 fn daemon(rows: &[(String, String)]) -> Div {
     let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
@@ -582,8 +543,6 @@ fn daemon(rows: &[(String, String)]) -> Div {
     column().child(card)
 }
 
-/// Under that card: every command that runs in the background, each with a Stop. The only place
-/// that has the ones whose chat or branch is gone.
 fn shells(of: &[RunningShell], tx: &Tx) -> Div {
     let head = text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
         .mt(u(22.))
@@ -635,8 +594,6 @@ fn shells(of: &[RunningShell], tx: &Tx) -> Div {
     column().child(head).child(card)
 }
 
-/// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
-/// folds the card of limit bars (or the empty notice) under it.
 fn usage(p: &UsagePage, narrow: bool, tx: &Tx) -> Div {
     div()
         .flex()
@@ -664,12 +621,10 @@ fn usage(p: &UsagePage, narrow: bool, tx: &Tx) -> Div {
         })
 }
 
-/// An element id that is the account's own.
 fn of(name: &'static str, account: AccountId) -> (&'static str, u64) {
     (name, account as u64)
 }
 
-/// A row of the page that is no card: an account's header, and the one that adds an account.
 fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -686,7 +641,6 @@ fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
         .hover(|s| s.bg(color_a(PAGE_ROW_FOCUS_A)))
 }
 
-/// "Add a Claude account", quiet under the last block.
 fn add_row(focused: bool, open: bool, tx: &Tx) -> Stateful<Div> {
     head_row(("settings-account-add", 0), focused)
         .children((focused && !open).then(|| tx.page.mark("add".into())))
@@ -701,7 +655,6 @@ fn add_row(focused: bool, open: bool, tx: &Tx) -> Stateful<Div> {
         )
 }
 
-/// The fields under that row, folding as an account's card does.
 #[derive(IntoElement)]
 struct AccountFields {
     open: bool,
@@ -711,12 +664,10 @@ struct AccountFields {
 
 impl RenderOnce for AccountFields {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        // Two fields, the borders and the two lines under them.
         let full_h = 2. * USAGE_ROW_H + 2. + 64.;
         let ids = [("settings-account-fold", 0), ("settings-account-fade", 0)];
         let (form, page) = (&self.form, &self.tx.page);
         folding(ids, self.open, full_h, window, cx, |height| {
-            // Followed while it unfolds, and again when what it says changes.
             let shows = format!("{height} {:?} {}", form.refused, form.is_new);
             account_fields(form, &self.tx)
                 .relative()
@@ -782,7 +733,6 @@ fn account_fields(f: &AccountForm, tx: &Tx) -> Div {
                             false => "Sign in there first:",
                         }),
                 )
-                // On its own line: beside those words it ran out of a narrow sheet.
                 .child(
                     mono(TYPE_META, TEXT_SECONDARY)
                         .line_height(relative(HUB_LINE_HEIGHT))
@@ -820,7 +770,6 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
             div()
                 .id(of("settings-account-name", id))
                 .debug_selector(move || format!("settings-account-name-{id}"))
-                // The header folds with each click, so after two it is as it was.
                 .on_click(move |e, w, cx| {
                     if e.click_count() == 2 {
                         tx.send(Click::AccountName(id), w, cx);
@@ -848,7 +797,6 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
                 .child(agent_look(a.driver).colour_icon())
                 .child(name)
                 .children((!a.summary.is_empty()).then(|| {
-                    // `.sum.cm-mono`.
                     mono(TYPE_META, TEXT_HINT)
                         .font_weight(WEIGHT_MEDIUM)
                         .line_height(relative(HUB_LINE_HEIGHT))
@@ -865,8 +813,6 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
         }))
 }
 
-/// An account's card, folding smoothly between open and shut (`.cm-ufold`, menu.css 432-434:
-/// 260 ms height, 200 ms opacity). First drawn it is just open or shut.
 #[derive(IntoElement)]
 struct UsageFold {
     account: AccountId,
@@ -892,8 +838,6 @@ impl RenderOnce for UsageFold {
     }
 }
 
-/// `card`, about `full_h` tall, folding between open and shut; `ids` are its height's and its
-/// opacity's.
 fn folding(
     ids: [(&'static str, u64); 2],
     open: bool,
@@ -919,8 +863,6 @@ fn folding(
         .into_any_element()
 }
 
-/// `narrow`: a row's name and share stand over its reset time and bar, for beside each other the
-/// longest would run out of the card.
 fn usage_card(id: AccountId, look: AgentLook, old: bool, narrow: bool, rows: &[UsageRow]) -> Div {
     let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
@@ -986,13 +928,10 @@ fn usage_card(id: AccountId, look: AgentLook, old: bool, narrow: bool, rows: &[U
     }))
 }
 
-/// A column as tall as its content.
 fn column() -> Div {
     div().flex().flex_col().flex_none()
 }
 
-/// The page: title, subtitle, the section's body; then the footer, which stays when a short sheet
-/// scrolls its body.
 fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
@@ -1010,7 +949,6 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
         .pt(u(28.))
         .child(
             div()
-                // One scroll state per section: a new section starts at the top.
                 .id((
                     "settings-body",
                     s.nav.iter().position(|(_, n)| n.current).unwrap_or(0),
@@ -1022,8 +960,6 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
                 .when(matches!(s.page, Page::Usage(_)), |d| {
                     d.track_scroll(&tx.page.scroll)
                 })
-                // The page keeps its natural height, so a tall one overflows and scrolls (as a
-                // flex child of the scroller it would shrink and be clipped instead).
                 .child(
                     column()
                         .child(
@@ -1044,8 +980,6 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
         .child(footer(tx))
 }
 
-/// `(w, h)`: the sheet's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
-/// window).
 pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
     sheet()
         .border_color(color(SHEET_BORDER))

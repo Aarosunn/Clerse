@@ -1,16 +1,7 @@
-//! menu-1 and misc-7 as data, transcribed from the menu-* and misc-* mockups
-//! (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git history). The H1 port
-//! batch took out what menu.js does not have: the misc-5 palette and menu-4 Organize fixtures,
-//! and menu-1's Suggested cards, filter chips and details card; H6 took out misc-6's inbox (the
-//! Waiting sheet replaced it: its fixtures are `hub-waiting*`, built by the live reducer).
-//! The shell and the workspace rows are built once; each screen applies its own differences
-//! (current sidebar row, view switch, status line) on top.
-
 use crate::canvas::scene::Dot;
 use crate::hub::model::*;
 
 pub fn load(name: &str) -> Option<MenuScene> {
-    // "<name>-collapsed": the same screen with the sidebar collapsed (shots; not in the gallery).
     if let Some(base) = name.strip_suffix("-collapsed") {
         let mut sc = load(base)?;
         sc.screen.as_mut()?.shell.sidebar.collapsed = true;
@@ -45,8 +36,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
         _ => return None,
     })
 }
-
-// ---- small constructors -----------------------------------------------------------------------
 
 fn s(x: &str) -> String {
     x.to_string()
@@ -93,16 +82,11 @@ const MENU1_HINTS: [(&str, &str); 4] = [
     ("/", "filter"),
 ];
 
-// ---- shell ------------------------------------------------------------------------------------
-
-/// The top bar and sidebar every menu screen shares. `current` is the label of the grey-pill row
-/// (a nav row or a collection).
 fn shell(current: Option<&str>, status: StatusLine) -> Shell {
     let mut waiting = nav(Glyph::Alert, "Waiting on you", Some(1));
     waiting.alert = true;
     let mut sidebar = Sidebar {
         new_label: s("New"),
-        // menu.js `NAV`: Recent (no count) and Archive (H1 cut Home, Starred, Running, Trash).
         nav: vec![
             nav(Glyph::Clock, "Recent", None),
             nav(Glyph::Archive, "Archive", Some(4)),
@@ -138,12 +122,10 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
     {
         n.current = Some(n.label.as_str()) == current;
     }
-    // The current collection's folder is drawn open.
     for n in sidebar.collections.iter_mut().filter(|n| n.current) {
         n.glyph = Glyph::FolderOpen;
     }
     Shell {
-        // The `/` filter (the ctrl-k palette went in H1).
         top: TopBar {
             search_placeholder: s("Search Recent"),
             filter: None,

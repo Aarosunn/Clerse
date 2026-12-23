@@ -2,8 +2,6 @@ use super::*;
 use clerse_protocol::AllowRule;
 use std::path::Path;
 
-// ---- settings -------------------------------------------------------------------------------
-
 fn sheet(l: &Live, st: &MenuState) -> Settings {
     let sc = scene(l, st);
     assert_eq!(sc.validate(), Ok(()));
@@ -20,14 +18,12 @@ fn perms(l: &Live, st: &MenuState) -> Permissions {
     }
 }
 
-/// The sheet open on `section`, the keys in the section list.
 fn opened(section: Section) -> MenuState {
     let mut st = MenuState::default();
     open_settings(&mut st, Some(section));
     st
 }
 
-/// The sheet open on Permissions with the keys on its page.
 fn on_page() -> MenuState {
     let mut st = opened(Section::Permissions);
     key(&mut st, &live(vec![]), "l");
@@ -39,8 +35,6 @@ fn labels(s: &Settings) -> Vec<&str> {
     s.nav.iter().map(|(_, n)| n.label.as_str()).collect()
 }
 
-/// Two workspaces and three always-allowed tools, newest first (as `allow_rule.list` gives them):
-/// two today, one three days back.
 fn with_rules() -> Live {
     let mut l = live(vec![
         (project(1, "clerse", 0), vec![]),
@@ -76,8 +70,6 @@ fn rules_of(p: &Permissions) -> Vec<(&str, &str, &str, bool)> {
         .collect()
 }
 
-/// H7b (menu.js `makePerms` 659-725): the card's timeout, timeout choice and the live model row,
-/// then the always-allowed tools. Nothing is focused until the keys are on the page.
 #[test]
 fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     let mut l = with_rules();
@@ -130,21 +122,16 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     let focused = |p: &Permissions| (p.timeout.focused, p.when_passes.focused);
     assert_eq!(focused(&p), (false, false));
     assert!(p.rules.iter().all(|r| !r.focused));
-    // The stored choice; any other tool gets the wrench.
     l.on_timeout = Some("stop".into());
     l.allow_rules[0].tool = "mcp__db__query".into();
     l.allow_rules[0].kind = ToolKind::Other;
     let p = perms(&l, &st);
     assert_eq!(p.when_passes.selected, 1);
     assert_eq!(p.rules[0].glyph, Glyph::Wrench);
-    // No rules: an empty list (the page shows "Nothing yet").
     l.allow_rules.clear();
     assert!(perms(&l, &st).rules.is_empty());
 }
 
-/// menu.js 689-690: h / l move the timeout by 5 inside 10-120 s. A stored value outside the
-/// track (the daemon takes 1 s to 24 h) shows its own number with the thumb at the end; a key
-/// brings it back inside.
 #[test]
 fn the_timeout_steps_by_five_inside_10_to_120_and_shows_a_value_outside_as_it_is() {
     let mut l = live(vec![]);
@@ -171,14 +158,11 @@ fn the_timeout_steps_by_five_inside_10_to_120_and_shows_a_value_outside_as_it_is
             Some(set("permission_timeout_secs", json!(l_)))
         );
     }
-    // A drag lands on the 5 s grid.
     assert_eq!(slider_value(0.5, 10, 120, 5), 65);
     assert_eq!(slider_value(0.52, 10, 120, 5), 65);
     assert_eq!(slider_value(0.55, 10, 120, 5), 70);
 }
 
-/// j / k walk the card's three rows, then the rules; they stop at the ends. The focus mark is
-/// the scene's one cursor.
 #[test]
 fn j_and_k_walk_the_card_then_the_rules_and_stop_at_the_ends() {
     let l = with_rules();
@@ -191,7 +175,6 @@ fn j_and_k_walk_the_card_then_the_rules_and_stop_at_the_ends() {
     assert_eq!(scene(&l, &st).cursors(), ["When the timeout passes"]);
     keys(&mut st, &l, &["up"; 4]);
     assert_eq!(scene(&l, &st).cursors(), ["Approval timeout"]);
-    // Without rules "When the timeout passes" is the last row.
     let mut st = on_page();
     keys(&mut st, &live(vec![]), &["j"; 6]);
     assert_eq!(
@@ -200,15 +183,12 @@ fn j_and_k_walk_the_card_then_the_rules_and_stop_at_the_ends() {
     );
 }
 
-/// menu.js 693-697: Enter on the choice opens it on the current option; then it has every key:
-/// j / k move, Enter picks (the setting is sent only when it changes), Esc closes only it.
 #[test]
 fn enter_opens_the_timeout_choice_which_takes_the_keys_until_a_pick_or_esc() {
     let mut l = with_rules();
     let mut st = on_page();
     keys(&mut st, &l, &["j", "enter"]);
     assert_eq!(perms(&l, &st).when_passes.open, Some(0));
-    // Keys of the page do nothing while it is open.
     assert_eq!(keys(&mut st, &l, &["l", "d", "d", "u", "?"]), []);
     assert!(!st.sheet.keys);
     keys(&mut st, &l, &["j", "j"]);
@@ -226,7 +206,6 @@ fn enter_opens_the_timeout_choice_which_takes_the_keys_until_a_pick_or_esc() {
         key(&mut st, &l, "enter"),
         Some(set("permission_on_timeout", json!("stop")))
     );
-    // Esc closes the list, not the page; ctrl-h closes it with the page.
     keys(&mut st, &l, &["enter", "k", "escape"]);
     assert_eq!(
         (st.layer, st.sheet.zone, perms(&l, &st).when_passes.open),
@@ -236,8 +215,6 @@ fn enter_opens_the_timeout_choice_which_takes_the_keys_until_a_pick_or_esc() {
     assert_eq!((st.sheet.zone, st.sheet.when), (SheetZone::Nav, None));
 }
 
-/// menu.js 683-688, 698: `d d` on a rule removes it (undoable, with the toast); `u` and ctrl-r
-/// ask the Hub's stack. Any key between the two d's cancels; `d` elsewhere does nothing.
 #[test]
 fn d_d_removes_a_rule_with_its_undo_and_toast_and_u_asks_the_hub_stack() {
     let l = with_rules();
@@ -259,15 +236,11 @@ fn d_d_removes_a_rule_with_its_undo_and_toast_and_u_asks_the_hub_stack() {
     assert_eq!(key(&mut st, &l, "ctrl-r"), Some(Action::Redo));
 }
 
-/// menu.js 683-686: the removed row collapses where it was. It is drawn (leaving, never
-/// focused) once the daemon's list no longer has it, until the next key; the count and the
-/// cursor already go by the rules that stay.
 #[test]
 fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     let mut l = with_rules();
     let mut st = on_page();
     keys(&mut st, &l, &["j", "j", "j", "d", "d"]);
-    // The daemon has not answered: the row is as it was.
     assert_eq!(
         rules_of(&perms(&l, &st))[1],
         ("Edit", "clerse", "14:00", false)
@@ -286,7 +259,6 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     assert_eq!(scene(&l, &st).cursors(), ["WebFetch"]);
     key(&mut st, &l, "k");
     assert_eq!(rules_of(&perms(&l, &st)).len(), 2);
-    // The last rule removed: the cursor stays on the last row there is.
     let mut st = on_page();
     let mut one = with_rules();
     one.allow_rules.truncate(1);
@@ -343,9 +315,6 @@ fn the_questions_row_says_which_ones_time_out_all_the_same() {
     );
 }
 
-/// menu.js 714-722: a click on the choice opens it (the keys go to the page, on its row), an
-/// option picks it, `x` removes a rule, a click on a row puts the keys there; a press outside
-/// closes an open choice before it closes the sheet.
 #[test]
 fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() {
     let l = with_rules();
@@ -375,7 +344,6 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
         })
     );
     assert_eq!(st.row, 4);
-    // Off the Permissions page these clicks do nothing.
     let mut st = opened(Section::Daemon);
     assert_eq!(click(&mut st, &l, Click::RemoveRule(5)), None);
     assert_eq!(click(&mut st, &l, Click::When(true)), None);
@@ -405,7 +373,6 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
         [true, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
-    // Cost is still its title only until H7d.
     let st = opened(Section::Cost);
     assert!(matches!(sheet(&l, &st).page, Page::Cost(_)));
     assert_eq!(sheet(&l, &st).title, "Cost");
@@ -423,7 +390,6 @@ fn j_and_k_pick_a_section_and_stop_at_the_ends() {
     assert_eq!(st.sheet.section, Section::Cost);
     keys(&mut st, &l, &["k", "up"]);
     assert_eq!(st.sheet.section, Section::Permissions);
-    // A click on a row picks it and leaves the keys in the section list.
     click(&mut st, &l, Click::Section(Section::Usage));
     assert_eq!(
         (st.sheet.section, st.sheet.zone),
@@ -440,14 +406,12 @@ fn the_sheet_reopens_on_the_last_section_and_the_daemon_card_on_daemon() {
     assert_eq!(st.layer, Layer::None);
     click(&mut st, &l, Click::Settings);
     assert_eq!(st.sheet.section, Section::Usage);
-    // The card opens Daemon (Enter on it is in the sidebar tests).
     key(&mut st, &l, "escape");
     click(&mut st, &l, Click::Daemon);
     assert_eq!(
         (st.layer, st.sheet.section),
         (Layer::Settings, Section::Daemon)
     );
-    // The sheet reopens in the section list whatever place it was closed from.
     keys(&mut st, &l, &["j", "l", "escape"]);
     click(&mut st, &l, Click::Dismiss);
     assert_eq!(st.layer, Layer::None);
@@ -461,7 +425,6 @@ fn the_sheet_reopens_on_the_last_section_and_the_daemon_card_on_daemon() {
 #[test]
 fn only_a_page_with_rows_takes_the_keys_and_esc_and_ctrl_h_come_back() {
     let l = live(vec![]);
-    // Daemon and Cost are read-only: no way into the page.
     for section in [Section::Daemon, Section::Cost] {
         let mut st = opened(section);
         keys(&mut st, &l, &["l", "right", "enter", "ctrl-l"]);
@@ -471,13 +434,11 @@ fn only_a_page_with_rows_takes_the_keys_and_esc_and_ctrl_h_come_back() {
         let mut st = opened(Section::Permissions);
         key(&mut st, &l, into);
         assert_eq!(st.sheet.zone, SheetZone::Page, "{into}");
-        // The focus mark shows on the page only.
         assert!(perms(&l, &st).timeout.focused);
         key(&mut st, &l, "ctrl-h");
         assert_eq!(st.sheet.zone, SheetZone::Nav);
         assert!(!perms(&l, &st).timeout.focused);
     }
-    // Esc: page, then sections, then closed.
     let mut st = on_page();
     key(&mut st, &l, "escape");
     assert_eq!((st.layer, st.sheet.zone), (Layer::Settings, SheetZone::Nav));
@@ -501,7 +462,6 @@ fn ctrl_l_on_the_page_changes_nothing() {
     let mut st = on_page();
     keys(&mut st, &l, &["j", "enter"]);
     assert_eq!((st.row, st.sheet.when), (1, Some(0)));
-    // menu.js: ctrl l on the page does nothing; the row and the open list stay.
     key(&mut st, &l, "ctrl-l");
     assert_eq!(
         (st.sheet.zone, st.row, st.sheet.when),
@@ -524,15 +484,12 @@ fn the_keys_sheet_takes_the_keys_from_a_field_open_under_it() {
     let mut st = on_page();
     keys(&mut st, &l, &["j", "j", "enter", "x"]);
     click(&mut st, &l, Click::SheetKeys);
-    // The typed text is dropped with the field: Esc closes the keys sheet, not a field.
     assert_eq!((st.sheet.keys, st.editing), (true, Editing::None));
     assert!(st.text.is_empty());
     key(&mut st, &l, "escape");
     assert_eq!((st.layer, st.sheet.keys), (Layer::Settings, false));
 }
 
-/// Hfix: an open timeout choice never keeps the keys behind a sheet that closed: the Hub
-/// reopening, or Waiting opening, drops it.
 #[test]
 fn reopening_the_hub_or_opening_waiting_drops_the_open_choice() {
     let l = with_rules();
@@ -552,8 +509,6 @@ fn reopening_the_hub_or_opening_waiting_drops_the_open_choice() {
     assert_eq!(st.sheet.when, None);
 }
 
-/// Hfix: Settings opens with nothing of the list's still taking the keys: its `?` sheet, a
-/// text field and its text close.
 #[test]
 fn opening_settings_closes_the_lists_keys_sheet_and_field() {
     let l = live(vec![]);
@@ -568,7 +523,6 @@ fn opening_settings_closes_the_lists_keys_sheet_and_field() {
         (st.keys, st.editing, st.text.as_str()),
         (false, Editing::None, "")
     );
-    // Its keys go to the sheet: Esc closes it, and the list's sheet does not come back.
     key(&mut st, &l, "escape");
     assert_eq!((st.layer, st.keys), (Layer::None, false));
 }
@@ -596,7 +550,6 @@ fn question_mark_shows_the_keys_sheet_which_takes_every_key_and_esc_closes_it_fi
             .collect::<Vec<_>>(),
         ["Sections", "On a page", "Everywhere"]
     );
-    // Keys under it do nothing, ctrl-h / ctrl-l included.
     keys(&mut st, &l, &["j", "ctrl-h"]);
     assert_eq!(st.sheet.section, Section::Daemon);
     let mut on_perms = opened(Section::Permissions);
@@ -605,14 +558,12 @@ fn question_mark_shows_the_keys_sheet_which_takes_every_key_and_esc_closes_it_fi
     assert_eq!(on_perms.sheet.zone, SheetZone::Nav);
     key(&mut st, &l, "escape");
     assert_eq!((st.layer, st.sheet.keys), (Layer::Settings, false));
-    // `?` hides it too; so does a click on the footer's hint, which also opens it.
     keys(&mut st, &l, &["?", "?"]);
     assert!(!st.sheet.keys);
     click(&mut st, &l, Click::SheetKeys);
     assert!(st.sheet.keys);
     click(&mut st, &l, Click::SheetKeys);
     assert!(!st.sheet.keys);
-    // A new opening starts without it.
     key(&mut st, &l, "?");
     click(&mut st, &l, Click::Dismiss);
     assert_eq!(st.layer, Layer::None);
@@ -635,7 +586,6 @@ fn the_daemon_page_shows_status_counts_and_the_real_paths() {
     assert_eq!(at(1), ("Canvases and chats", "3 canvases, 3 chats"));
     assert_eq!(at(2), ("Socket", "/run/user/1000/clerse/clerse.sock"));
     assert_eq!(at(3), ("Data", "~/.local/share/clerse"));
-    // The sidebar's card says the same thing, from the same function.
     let card = screen_of(&l, &MenuState::default())
         .shell
         .sidebar
@@ -697,13 +647,11 @@ fn the_timeout_slider_belongs_to_the_permissions_page() {
         click(&mut st, &l, Click::Timeout(90)),
         Some(set("permission_timeout_secs", json!(90)))
     );
-    // Releasing the slider puts the keys on the page, on its row.
     assert_eq!((st.sheet.zone, st.row), (SheetZone::Page, 0));
 }
 
 #[test]
 fn fixture_scenes_are_untouched() {
-    // The live additions are None / empty in every fixture.
     for n in ["menu-1", "misc-7"] {
         let sc = menu_fixtures::load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
@@ -731,7 +679,6 @@ fn type_in(st: &mut MenuState, l: &Live, text: &str) {
     }
 }
 
-/// A limit of an account: used `used`, resetting `min` minutes from [`NOW`].
 fn window(id: &str, label: &str, used: f64, min: i64) -> clerse_protocol::UsageWindow {
     clerse_protocol::UsageWindow {
         id: id.into(),
@@ -742,7 +689,6 @@ fn window(id: &str, label: &str, used: f64, min: i64) -> clerse_protocol::UsageW
     }
 }
 
-/// `account`'s report, `ago` minutes old.
 fn report(
     account: AccountId,
     ago: i64,
@@ -764,9 +710,6 @@ fn row(label: &str, resets: &str, percent: u8) -> UsageRow {
     }
 }
 
-/// H7c, P10 (menu.js 739-746): every window the CLI reported is a row, in its order and words,
-/// with the models it counts before its label, `updated {ago}`, and the empty state while no
-/// report has arrived (one without a window is none).
 #[test]
 fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
     let mut l = live(vec![]);
@@ -786,7 +729,6 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
         assert!(empty.rows.is_empty() && !empty.shut && !empty.focused);
     }
 
-    // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
     let mut windows = vec![
         window("five_hour", "Current session", 0.344, 3 * 60 + 12),
         window("seven_day", "This week", 0.206, 7 * 24 * 60 - 7 * 60),
@@ -820,8 +762,6 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
     );
 }
 
-/// Limits go old by themselves: after 15 minutes, or when their CLI was asked and did not say, they
-/// are the last known. The text changes with the minute only.
 #[test]
 fn old_limits_and_those_that_could_not_be_had_again_are_marked() {
     let mut l = live(vec![]);
@@ -847,8 +787,6 @@ fn old_limits_and_those_that_could_not_be_had_again_are_marked() {
     }
 }
 
-/// The reset line goes by the time left, whatever the window: under a day how long, else the day
-/// and time. A share outside 0 to 1 stays on the bar.
 #[test]
 fn a_usage_rows_reset_line_goes_by_the_time_left() {
     let mut l = live(vec![]);
@@ -869,14 +807,10 @@ fn a_usage_rows_reset_line_goes_by_the_time_left() {
             "{id} {min}"
         );
     }
-    // Its CLI does not say when.
     l.usage[0].windows[0].resets_at = None;
     assert_eq!(usage_page(&l, &st)[0].rows, [row("Limit", "", 95)]);
 }
 
-/// H7fix #3: advancing the fake clock past a Usage window's `resets_at` replaces its stale
-/// percentage and old reset time with `0%` and `Reset, no report since` (including in the folded
-/// summary), each window on its own.
 #[test]
 fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
     let mut l = live(vec![]);
@@ -898,7 +832,6 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
             ("Resets in 2 h", 62),
             "95% \u{00b7} 62%",
         ),
-        // At the exact boundary the session has reset; the week goes on.
         (
             10,
             (GONE, 0),
@@ -920,11 +853,9 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
     }
 }
 
-/// Two accounts, both with a report.
 fn two_accounts() -> Live {
     let mut l = live(vec![]);
     l.accounts.push(crate::fixtures::account(2, "Work"));
-    // The daemon's order is not the page's: that is the account list's.
     l.usage = vec![
         report(
             2,
@@ -943,8 +874,6 @@ fn two_accounts() -> Live {
     l
 }
 
-/// P10: a block per account in the account list's order, each with its own report, age and fold;
-/// an account without a report has its header and the empty card.
 #[test]
 fn each_account_has_its_own_usage_block_and_fold() {
     let mut l = two_accounts();
@@ -964,15 +893,11 @@ fn each_account_has_its_own_usage_block_and_fold() {
     let summaries: Vec<&str> = page.iter().map(|u| u.summary.as_str()).collect();
     assert_eq!(summaries, ["", "72%", ""]);
     assert!(page[2].rows.is_empty());
-    // A fold is the account's, not its row's.
     l.accounts.remove(0);
     let shut: Vec<bool> = usage_page(&l, &st).iter().map(|u| u.shut).collect();
     assert_eq!(shut, [true, false]);
 }
 
-/// H7c, P10 (menu.js `setKey` 1136-1144, `ufold` 984): entering Usage puts the focus on the first
-/// account; j / k move and stop at the ends; Enter / Space toggle its fold, h folds, l opens; a
-/// click folds the account it is on and puts the focus there.
 #[test]
 fn the_usage_headers_fold_by_keys_and_click() {
     let l = two_accounts();
@@ -1006,7 +931,6 @@ fn the_usage_headers_fold_by_keys_and_click() {
         let shuts: Vec<bool> = usage_page(&l, &st).iter().map(|u| u.shut).collect();
         assert_eq!(shuts, [false, shut], "{k}");
     }
-    // Esc and ctrl-h leave the page.
     key(&mut st, &l, "escape");
     assert_eq!(st.sheet.zone, SheetZone::Nav);
     assert_eq!(scene(&l, &st).cursors(), ["Usage"]);
@@ -1017,13 +941,10 @@ fn the_usage_headers_fold_by_keys_and_click() {
     assert_eq!(page[0].summary, "34% \u{00b7} 21%");
     key(&mut st, &l, "ctrl-h");
     assert_eq!(st.sheet.zone, SheetZone::Nav);
-    // An account this app does not have: nothing.
     click(&mut st, &l, Click::UsageFold(9));
     assert_eq!(st.sheet.zone, SheetZone::Nav);
 }
 
-/// D4: a double click on an account's name edits it in place; Enter and a press elsewhere send the
-/// new name for that account, Esc and an empty or unchanged name send nothing.
 #[test]
 fn an_accounts_name_is_edited_in_its_header() {
     let l = two_accounts();
@@ -1042,7 +963,6 @@ fn an_accounts_name_is_edited_in_its_header() {
     click(&mut st, &l, Click::AccountName(2));
     assert_eq!(renaming(&st), [None, Some("Work".into())]);
     assert_eq!(scene(&l, &st).cursors(), ["Work"]);
-    // Letters that are keys of the page are text here.
     type_in(&mut st, &l, "jh");
     assert_eq!(key(&mut st, &l, "enter"), name(2, "Workjh"));
     assert_eq!(renaming(&st), [None, None]);
@@ -1068,7 +988,6 @@ fn an_accounts_name_is_edited_in_its_header() {
     click(&mut st, &l, Click::AccountName(2));
     st.text = "  ".into();
     assert_eq!(key(&mut st, &l, "enter"), None);
-    // Leaving the page takes the field with it, and an account this app does not have has none.
     click(&mut st, &l, Click::AccountName(2));
     click(&mut st, &l, Click::Section(Section::Daemon));
     assert_eq!((st.editing, st.text.as_str()), (Editing::None, ""));
@@ -1077,9 +996,6 @@ fn an_accounts_name_is_edited_in_its_header() {
     assert_eq!(st.editing, Editing::None);
 }
 
-/// D4: "Add a Claude account" opens a name and a folder; Enter goes on to the folder, then sends
-/// both once. A refusal is shown and keeps the text; the form closes when the daemon took it, and
-/// the account's block is not the form's to draw.
 #[test]
 fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     let l = two_accounts();
@@ -1110,7 +1026,6 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
         is_new: false,
     };
     assert_eq!(form, shown);
-    // The next change takes the reason away; it can be sent again.
     key(&mut st, &l, "backspace");
     assert_eq!(add_account_row(&l, &st).form.expect("open").refused, None);
     type_in(&mut st, &l, "3");
@@ -1120,8 +1035,6 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     assert_eq!(st.editing, Editing::None);
     assert_eq!(usage_page(&l, &st).len(), 2);
 
-    // By the keys: Enter on the row opens it, Esc closes it with its text, and an answer that
-    // comes then has no form to be shown in.
     assert_eq!(scene(&l, &st).cursors(), [AddAccount::LABEL]);
     key(&mut st, &l, "enter");
     click(&mut st, &l, Click::AccountField(AccountField::Folder));
@@ -1132,7 +1045,6 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     key(&mut st, &l, "escape");
     assert_eq!(add_account_row(&l, &st).form, None);
     assert!(!account_answered(&mut st, &call, Some("no".into())));
-    // A click outside the sheet closes the open form first.
     click(&mut st, &l, Click::AddAccount);
     click(&mut st, &l, Click::Dismiss);
     assert_eq!(
@@ -1149,8 +1061,6 @@ fn cost_page(l: &Live, st: &MenuState) -> (String, Cost) {
     (sh.subtitle, *c)
 }
 
-/// H7d: formatting helpers (`cents`, `money`, `ctok`) match `docs/artifact/menu.js` 585-587, with
-/// sub-dollar headline precision so small real spend does not read `$0`.
 #[test]
 fn cost_formatting_matches_artifact_and_small_real_spend() {
     use crate::hub::live::settings::{format_cents, format_money, whole_tokens};
@@ -1169,33 +1079,28 @@ fn cost_formatting_matches_artifact_and_small_real_spend() {
     assert_eq!(whole_tokens(2_400_000_000), "2.4B");
 }
 
-/// H7d: Cost empty state, populated state with tokens, missing-token `—` fallback, top 5 + Other
-/// grouping, weekly axis ticks, average comparison deltas, `c` key and pill clicks.
 #[test]
 fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c() {
     use clerse_protocol::{CostCanvas, CostChat, CostDay, CostModel, CostReport, CostTokens};
 
     let mut l = live(vec![]);
     let mut st = opened(Section::Cost);
-    // Read-only: l / ctrl-l / Enter stay in Nav.
     keys(&mut st, &l, &["l", "ctrl-l", "enter"]);
     assert_eq!(st.sheet.zone, SheetZone::Nav);
     assert_eq!(scene(&l, &st).cursors(), ["Cost"]);
 
-    // Empty state before any report still shows a 30-day date range subtitle.
     let (sub, c) = cost_page(&l, &st);
     assert!(c.empty);
     assert!(sub.contains('\u{2013}') && sub.contains(','), "{sub}");
 
-    // Populated report with 30 days, tokens, 7 canvases, 6 chats, 4 models.
     let start = "2026-11-09".parse::<jiff::civil::Date>().unwrap();
     let days: Vec<CostDay> = (0..30)
         .map(|i| {
             let dt = start.checked_add(jiff::Span::new().days(i)).unwrap();
             let usd = match i {
                 0 => 0.0,
-                14 => 10.0, // right on average of 10.0
-                20 => 20.0, // 100% above average
+                14 => 10.0,
+                20 => 20.0,
                 _ => 10.0,
             };
             CostDay {
@@ -1204,7 +1109,7 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
             }
         })
         .collect();
-    let total_usd: f64 = days.iter().map(|d| d.usd).sum(); // 29*10 + 10 = 300.0 -> avg = 10.0
+    let total_usd: f64 = days.iter().map(|d| d.usd).sum();
     assert!((total_usd - 300.0).abs() < 1e-9);
     let report = CostReport {
         turns_without_cost: 0,
@@ -1276,7 +1181,6 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     assert_eq!(c.token_cells[2].sub, "");
     assert_eq!(c.y_max, "$20");
     assert_eq!(c.avg_cents, "$10.00");
-    // Weekly axis labels every 7th day counting back from today (indices 1, 8, 15, 22, 29).
     let labeled: Vec<(usize, &str)> = c
         .days
         .iter()
@@ -1299,7 +1203,6 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     assert_eq!(c.days[20].vs_avg_pct, 100);
     assert_eq!(c.days[29].tip_date, "Tue, Dec 8");
 
-    // Canvas view: top 5 + Other ("2 more canvases"), singular/plural details.
     assert_eq!(c.by, CostBy::Canvas);
     assert_eq!(c.rows.len(), 6);
     assert_eq!(c.rows[0].detail, "1 chat");
@@ -1310,7 +1213,6 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     assert_eq!(c.rows[5].tokens, "6.0M");
     assert!(c.rows[5].other);
 
-    // `c` cycles Canvas -> Section -> Model -> Canvas.
     key(&mut st, &l, "c");
     let (_, c) = cost_page(&l, &st);
     assert_eq!(c.by, CostBy::Section);
@@ -1330,11 +1232,9 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     key(&mut st, &l, "c");
     assert_eq!(st.sheet.cost_by, CostBy::Canvas);
 
-    // Click pill selects directly.
     click(&mut st, &l, Click::CostBy(CostBy::Model));
     assert_eq!(st.sheet.cost_by, CostBy::Model);
 
-    // No recorded tokens at all -> token card and Tokens column show `—`, provider tile shows `100%`.
     let mut no_tok = report;
     no_tok.tokens = None;
     for m in &mut no_tok.by_model {
@@ -1351,8 +1251,6 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     assert!(c.rows.iter().all(|r| r.tokens == "\u{2014}"));
 }
 
-/// Codex tells tokens and no price: the page shows them and makes no money up; beside Claude's
-/// money it says how many replies that leaves out, and Claude's tile counts Claude's tokens.
 #[test]
 fn the_cost_page_shows_tokens_without_a_price() {
     use clerse_protocol::{CostCanvas, CostDay, CostModel, CostReport, CostTokens};
@@ -1419,7 +1317,6 @@ fn the_cost_page_shows_tokens_without_a_price() {
     assert!(c.rows[0].show_icon && !c.rows[1].show_icon);
 }
 
-/// A row per folder the user was asked about; a click on its answer gives the other one.
 #[test]
 fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     use clerse_protocol::{FolderAnswered, FolderChoice};
@@ -1450,8 +1347,6 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
 }
 
-/// The first form is closed before its answer; the second one was sent and waits for its own, also
-/// when something was typed in it since.
 #[test]
 fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
     let l = two_accounts();
@@ -1469,7 +1364,7 @@ fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
     let first = send(&mut st, "First");
     key(&mut st, &l, "escape");
     let second = send(&mut st, "Second");
-    assert!(!account_answered(&mut st, &first, None)); // the first was added
+    assert!(!account_answered(&mut st, &first, None));
     let form = add_account_row(&l, &st).form.expect("still waits");
     assert_eq!(form.name, "Second");
     type_in(&mut st, &l, "x");
@@ -1477,7 +1372,6 @@ fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
     assert_eq!(add_account_row(&l, &st).form, None);
 }
 
-/// A folder that is not there is said, not refused. It is looked for once per change.
 #[test]
 fn the_form_says_when_its_folder_is_not_there() {
     let l = two_accounts();
@@ -1503,7 +1397,6 @@ fn the_form_says_when_its_folder_is_not_there() {
     assert!(key(&mut st, &l, "enter").is_some(), "sent all the same");
 }
 
-/// The cursor stays on its rule when the list changes, and half a `d d` counts no more.
 #[test]
 fn d_d_removes_the_rule_that_was_looked_at() {
     let mut l = with_rules();

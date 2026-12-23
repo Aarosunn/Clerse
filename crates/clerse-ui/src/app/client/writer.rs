@@ -1,5 +1,4 @@
-//! Writes the calls of a connection from a thread of its own, in the order they were made, so that
-//! the window does not wait for a daemon that reads late or not at all.
+//! ADR 0036, "A daemon that stands still".
 
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Write};
@@ -10,13 +9,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// How much may wait, in bytes: four of the longest requests the daemon takes.
 const MOST: usize = 128 * 1024 * 1024;
-/// A daemon that reads nothing for so long is said not to answer.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// How often a daemon that has something to read is looked at, in that time.
 const LOOKS: u32 = 5;
-/// Written in one go: less than the socket holds, so that it shows when the daemon reads.
 const PIECE: usize = 64 * 1024;
 
 pub(super) struct Limits {
@@ -36,11 +31,8 @@ impl Default for Limits {
 #[derive(Default)]
 struct Queue {
     lines: VecDeque<(u64, String)>,
-    /// The bytes that are not written: of `lines`, and of the one the thread has.
     waiting: usize,
-    /// The last request that was written whole.
     written: u64,
-    /// Nothing is written any more.
     ended: bool,
 }
 
@@ -62,7 +54,6 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    /// The next line, waited for as long as `patience` says.
     fn next(&self, patience: Option<Duration>) -> Next {
         let idle = |q: &mut Queue| q.lines.is_empty() && !q.ended;
         let queue = self.queue();
@@ -93,7 +84,6 @@ pub(super) struct Writer {
     most: usize,
 }
 
-/// The thread of a [`Writer`], for the one that reads.
 pub(super) struct Thread {
     shared: Arc<Shared>,
     stream: UnixStream,
@@ -101,7 +91,6 @@ pub(super) struct Thread {
 }
 
 impl Writer {
-    /// `stuck` hears when the daemon stops reading, and when it goes on.
     pub fn start(
         stream: UnixStream,
         limits: Limits,
@@ -149,11 +138,6 @@ impl Writer {
         Ok((writer, thread))
     }
 
-    /// `line`, which is request `id`, goes out after those before it. An error: the connection is
-    /// gone, and the reader says so.
-    ///
-    /// When too much waits, the app hangs up. Only its own side: the daemon still does what it has
-    /// got and then closes the other, so what it lists on the next connection is final.
     pub fn push(&self, id: u64, line: String) -> io::Result<()> {
         let mut queue = self.shared.queue();
         if queue.ended {
@@ -171,12 +155,11 @@ impl Writer {
         Ok(())
     }
 
-    /// The last request the daemon was sent whole. Final once [`Thread::join`] has returned.
+    /// Final once [`Thread::join`] has returned.
     pub fn written(&self) -> u64 {
         self.shared.queue().written
     }
 
-    /// Waits until everything is written, for `patience` at most. Nothing is written after that.
     pub fn finish(&self, patience: Duration) {
         let busy = |q: &mut Queue| q.waiting > 0 && !q.ended;
         let changed = &self.shared.changed;
@@ -193,7 +176,6 @@ impl Drop for Writer {
 }
 
 impl Thread {
-    /// The connection is gone: ends the thread, which may be in the middle of a line.
     pub fn join(self) {
         self.shared.end();
         self.stream.shutdown(Shutdown::Both).ok();
@@ -201,15 +183,11 @@ impl Thread {
     }
 }
 
-/// The connection, and whether the daemon reads it.
 struct Watched<F> {
     stream: UnixStream,
     patience: Duration,
-    /// What the daemon had not read at the last look: at least the bytes, 0 when it had all.
     unread: usize,
-    /// When it was last seen to read, or to have nothing to.
     since: Instant,
-    /// It has read nothing for `patience`, and `stuck` was told.
     stands: bool,
     stuck: F,
 }
@@ -223,7 +201,6 @@ impl<F: Fn(bool)> Watched<F> {
             let n = match self.stream.write(&rest[..rest.len().min(PIECE)]) {
                 Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(n) => n,
-                // The daemon reads late: no room for so long.
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => 0,
                 Err(e) if e.kind() == ErrorKind::Interrupted => 0,
                 Err(e) => return Err(e),
@@ -234,7 +211,6 @@ impl<F: Fn(bool)> Watched<F> {
         Ok(())
     }
 
-    /// `wrote` bytes went out since the last look.
     fn look(&mut self, wrote: usize) {
         let unread = unread(&self.stream);
         if unread == 0 || unread < self.unread + wrote {

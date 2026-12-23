@@ -1,12 +1,7 @@
-//! The part of the app-server protocol we use, as types. Pure: bytes in, values out.
-//!
-//! Defensive by design: a method, item type or field we do not know is ignored, and a field with
-//! an unexpected shape becomes its default, so that a new Codex can never make us lose the end of
-//! a turn. Only the ids that say where a message belongs are required.
-//!
-//! Asks are the exception: what the user must see before allowing is [`Shown`], which remembers
-//! that it could not be read, and then the ask can only be denied. A field of an ask that we do not
-//! know is kept in its `rest`, and the user is shown it ([`ServerRequest::unknown`]).
+//! The part of the app-server protocol we use. A field with an unexpected shape becomes its
+//! default, so that a new Codex can never make us lose the end of a turn. What the user must see
+//! before allowing is [`Shown`]: an ask that could not be read can only be denied. A field of an
+//! ask that we do not know is shown to them ([`ServerRequest::unknown`]).
 
 use super::command::path_text;
 use crate::drivers::json::second_message;
@@ -19,15 +14,12 @@ use std::path::PathBuf;
 pub use crate::drivers::rpc::event::{Answer, ChangeKind, InputQuestion, PlanStep, Status, Tokens};
 pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
-/// One line from Codex.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
-    /// The answer to one of our requests.
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
     },
-    /// Codex waits until this is answered.
     Request {
         id: RequestId,
         request: ServerRequest,
@@ -40,9 +32,8 @@ pub enum Incoming {
     RateLimits(RateLimits),
     /// Codex waits for an answer to something we could not read.
     Unreadable(RequestId),
-    /// Codex answered this request of ours with something we could not read.
+    /// An answer to one of our requests that we could not read.
     UnreadReply(RequestId),
-    /// Known not to matter, unknown, or broken.
     Ignored,
 }
 
@@ -68,7 +59,7 @@ pub fn parse_line(line: &[u8]) -> Incoming {
     }
 }
 
-/// What a line was of which only the `start` and the `end` were kept.
+/// Only the `start` and the `end` of the line were kept.
 pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
     match message::unread(start, end) {
         Line::UnreadRequest(id) => Incoming::Unreadable(id),
@@ -77,8 +68,8 @@ pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
     }
 }
 
-/// The end of a turn must reach the chat, or it would go on "working". One that cannot be read (cut
-/// off, or nested too deep) comes as an empty [`Turn`], which ends whatever turn runs.
+/// Without the end of its turn a chat would go on "working". One that cannot be read comes as an
+/// empty [`Turn`], which ends whatever turn runs.
 fn unread_end(line: &[u8]) -> Incoming {
     if text_at(line, &["method"]).as_deref() == Some("turn/completed")
         && let Some(thread_id) = text_at(line, &["params", "threadId"])
@@ -89,7 +80,6 @@ fn unread_end(line: &[u8]) -> Incoming {
     Incoming::Ignored
 }
 
-/// What happened in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThreadEvent {
     TurnStarted {
@@ -99,9 +89,8 @@ pub enum ThreadEvent {
     ItemStarted(Item),
     ItemCompleted(Item),
     TextDelta(Delta),
-    /// The summary of the model's thinking; `index` counts its paragraphs.
+    /// `index` counts its paragraphs.
     ThinkingSummary(Delta),
-    /// The thinking itself, where the model gives it out.
     ThinkingRaw(Delta),
     OutputDelta(Delta),
     PatchUpdated {
@@ -117,13 +106,13 @@ pub enum ThreadEvent {
         error: TurnError,
         will_retry: bool,
     },
-    /// A request of Codex needs no answer any more (we answered, or the turn moved on).
+    /// We answered, or the turn moved on.
     RequestResolved(RequestId),
     Warning(String),
     ModelRerouted {
         to: String,
     },
-    /// The thread's settings from now on, as Codex wrote them. `null`: it did not say which.
+    /// As Codex wrote them. `null`: it did not say which.
     Settings(Value),
 }
 
@@ -142,7 +131,7 @@ pub struct Delta {
     pub index: i64,
 }
 
-/// The params of every notification we use, in one struct: each names its own few fields.
+/// Each notification names its own few.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Params {
@@ -207,7 +196,6 @@ fn notification(method: &str, mut params: Value) -> Option<Incoming> {
         let event = ThreadEvent::Settings(settings.unwrap_or_default());
         return Some(Incoming::Event { thread_id, event });
     }
-    // Named before the params are read, so that messages we skip cost nothing more.
     let event: fn(Params) -> Option<ThreadEvent> = match method {
         "turn/started" => |p| Some(ThreadEvent::TurnStarted { turn_id: p.turn.id }),
         "turn/completed" => |p| Some(ThreadEvent::TurnCompleted(p.turn)),
@@ -271,19 +259,18 @@ pub struct TurnError {
 }
 
 impl Turn {
-    /// Is this the end of the turn `running`?
     pub fn ends(&self, running: &str) -> bool {
         same_turn(&self.id, running)
     }
 }
 
-/// Do two messages mean the same turn? An id we could not read, or do not know yet (empty), is
-/// taken for it: a chat must never go on "working" for that, and a stop must not miss a command.
+/// An id we could not read, or do not know yet (empty), is taken for it: a chat must never go on
+/// "working" for that, and a stop must not miss a command.
 pub(super) fn same_turn(a: &str, b: &str) -> bool {
     a == b || a.is_empty() || b.is_empty()
 }
 
-/// One step of a turn. `id` is the call's id; asks and deltas name it.
+/// `id` is the call's id; asks and deltas name it.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(
     tag = "type",
@@ -295,8 +282,8 @@ pub enum Item {
         id: String,
         #[serde(default, deserialize_with = "lenient")]
         text: String,
-        /// Set (`delivery: "async"`) when the message is a question to the user; the turn ends
-        /// and the next user message is the answer.
+        /// Set when the message is a question to the user: the next user message is the answer
+        /// (recorded: `subagent-question`).
         #[serde(default, deserialize_with = "lenient")]
         questions: Vec<AsyncQuestion>,
     },
@@ -347,8 +334,8 @@ pub enum Item {
         #[serde(default, deserialize_with = "lenient")]
         error: Option<McpError>,
     },
-    /// A subagent started or stopped; it is a thread of its own. The model's own calls for it
-    /// (`collabAgentToolCall`: mostly `wait`) say nothing more, and are left out.
+    /// A subagent is a thread of its own. The model's own calls for it (`collabAgentToolCall`:
+    /// mostly `wait`) say nothing more, and are left out.
     SubAgentActivity {
         #[serde(default, deserialize_with = "lenient")]
         kind: AgentActivity,
@@ -380,7 +367,7 @@ pub enum Item {
         #[serde(default)]
         failure: Value,
     },
-    /// Codex shortens the thread's history by itself, inside a turn; it can take a minute.
+    /// By itself, inside a turn.
     ContextCompaction { id: String },
     #[default]
     #[serde(other)]
@@ -407,7 +394,6 @@ pub struct AsyncQuestion {
     pub options: Vec<String>,
 }
 
-/// What Codex thinks a shell command does.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CommandAction {
     #[serde(rename = "type", default, deserialize_with = "lenient")]
@@ -418,7 +404,6 @@ pub struct CommandAction {
     /// What is read, listed or searched in.
     #[serde(default, deserialize_with = "lenient")]
     pub path: Option<String>,
-    /// What is searched for.
     #[serde(default, deserialize_with = "lenient")]
     pub query: Option<String>,
 }
@@ -430,7 +415,7 @@ pub struct FileChange {
     pub kind: ChangeKind,
     /// Not lenient: the user decides on it.
     pub diff: Shown<String>,
-    /// What else Codex says of it, those of `kind` as `kind.<name>`.
+    /// Those of `kind` as `kind.<name>`.
     pub rest: Map<String, Value>,
 }
 
@@ -488,7 +473,7 @@ pub struct TokenUsage {
     pub model_context_window: Option<u64>,
 }
 
-/// The usage windows of one limit. An update may leave out what did not change.
+/// An update may leave out what did not change.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimits {
@@ -514,7 +499,6 @@ pub struct RateWindow {
     pub resets_at: Option<i64>,
 }
 
-/// Something Codex waits for. Nothing in this module answers one by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerRequest {
     Command(CommandAsk),
@@ -522,7 +506,7 @@ pub enum ServerRequest {
     Permissions(PermissionsAsk),
     UserInput(UserInputAsk),
     Elicitation(ElicitationAsk),
-    /// A request we do not serve: a tool of the client's, a token refresh, an older protocol.
+    /// A tool of the client's, a token refresh, an older protocol.
     Unsupported {
         method: String,
     },
@@ -608,7 +592,7 @@ pub struct UserInputAsk {
     pub rest: Map<String, Value>,
 }
 
-/// An MCP server asks the user something through Codex.
+/// From an MCP server, through Codex.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElicitationAsk {
@@ -628,7 +612,7 @@ pub struct ElicitationAsk {
     pub url: Shown<String>,
     #[serde(default)]
     pub requested_schema: Value,
-    /// Free-form details, e.g. the tool call it is about.
+    /// E.g. the tool call it is about.
     #[serde(default, rename = "_meta")]
     pub meta: Value,
     #[serde(flatten)]
@@ -646,7 +630,7 @@ impl ElicitationAsk {
         parts.join("\n")
     }
 
-    /// Does its form ask for nothing but a yes? A key we do not know could be a field.
+    /// A key we do not know could be a field.
     fn no_fields(&self) -> bool {
         let schema = match &self.requested_schema {
             Value::Null => return true,
@@ -664,8 +648,8 @@ impl ElicitationAsk {
     }
 }
 
-/// The fields of an ask that we leave out on purpose: ids and times, `command` once more in parts,
-/// what Codex would offer as answers, and whether it goes on without one.
+/// Ids and times, `command` once more in parts, what Codex would offer as answers, and whether it
+/// goes on without one.
 const NOT_SHOWN: [&str; 10] = [
     "turnId",
     "startedAtMs",
@@ -709,8 +693,7 @@ impl ServerRequest {
         }
     }
 
-    /// What the ask says in fields that we do not know: the user is shown them as they are. Among
-    /// them is where it would run, if that is not here (`environmentId`; recorded: `local`).
+    /// Among them is where it would run, if that is not here (`environmentId`; recorded: `local`).
     pub fn unknown(&self) -> Map<String, Value> {
         let mut unknown = Map::new();
         let mut add = |place: String, rest: &Map<String, Value>| {
@@ -744,14 +727,13 @@ impl ServerRequest {
         unknown
     }
 
-    /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
-    /// needs values we have no UI for; an ask about input for a running command has no field for
-    /// that input. What an edit changes is not in its ask: `Session::answer` also checks that.
+    /// An MCP form with fields needs values we have no UI for; an ask about input for a running
+    /// command has no field for that input. What an edit changes is not in its ask:
+    /// `Session::answer` also checks that.
     pub fn can_allow(&self) -> bool {
         match self {
             Self::Command(a) => {
                 let named = match &a.network_approval_context {
-                    // Then it is about the host.
                     Shown::Is(n) => !n.host.trim().is_empty() && !n.protocol.trim().is_empty(),
                     Shown::Absent => matches!(&a.command, Shown::Is(c) if !c.trim().is_empty()),
                     Shown::Unreadable => false,
@@ -786,7 +768,7 @@ impl ServerRequest {
         }
     }
 
-    /// The `result` to send for `answer`; `None` if this request cannot take it.
+    /// `None` if this request cannot take it.
     pub fn result(&self, answer: &Answer) -> Option<Value> {
         let allow = match answer {
             Answer::Allow if self.can_allow() => true,
@@ -804,10 +786,9 @@ impl ServerRequest {
         };
         Some(match self {
             Self::Command(_) | Self::FileChange(_) => {
-                // A command's ask lists `accept`, `cancel` and an `accept` with a rule of Codex's
-                // own (`availableDecisions`), not `decline`. Codex takes `decline` all the same and
-                // the turn goes on without the command (recorded: `approvals-edit.jsonl`); `cancel`
-                // would end the turn, which only a Stop may do.
+                // A command's ask does not list `decline` (`availableDecisions`). Codex takes it
+                // all the same, and the turn goes on without the command (recorded:
+                // `approvals-edit.jsonl`); `cancel` would end the turn.
                 json!({ "decision": if allow { "accept" } else { "decline" } })
             }
             Self::Permissions(ask) => {
@@ -829,7 +810,6 @@ impl ServerRequest {
     }
 }
 
-/// What a thread may do without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// Commands run inside Codex's sandbox (the project folder); leaving it asks us.
@@ -851,7 +831,7 @@ impl Access {
         }
     }
 
-    /// The same sandbox as a `SandboxPolicy` object, with all that could make it wider.
+    /// As a `SandboxPolicy` object, with all that could make it wider.
     fn policy(self) -> Value {
         match self {
             Self::Auto => json!({
@@ -873,13 +853,13 @@ impl Access {
         }
     }
 
-    /// The access a thread reports, so that a chat shows the real one. The user's Codex config
-    /// can make a sandbox of the same type wider; that is not the access we name.
+    /// The user's Codex config can make a sandbox of the same type wider; that is not the access we
+    /// name.
     fn of(now: &Rights) -> Option<Self> {
         (Self::ALL.into_iter()).find(|a| a.differs(now).is_empty())
     }
 
-    /// What a thread may do more, or else, than this access, in words. Empty: nothing.
+    /// In words. Empty: nothing.
     pub(super) fn differs(self, now: &Rights) -> Vec<String> {
         let mut differs = Vec::new();
         let sandbox = &now.sandbox["type"];
@@ -915,17 +895,15 @@ impl Access {
     }
 }
 
-/// What a chat's thread may do, to hold what Codex says of it later against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Granted {
     pub access: Access,
-    /// Where it works, in Codex's words: its sandbox is this folder.
+    /// In Codex's words: its sandbox is this folder.
     pub cwd: Value,
 }
 
 impl Granted {
-    /// What is something else in these `settings`, in words. Empty: nothing. What we cannot read is
-    /// something else. `by_agent`: they are a subagent's, which may also have less.
+    /// In words. What we cannot read is something else. `by_agent`: a subagent may also have less.
     pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
         let now = Rights::settings(settings);
         if by_agent && Access::Aside.differs(&now).is_empty() {
@@ -939,7 +917,6 @@ impl Granted {
     }
 }
 
-/// What a thread says about its rights.
 pub(super) struct Rights<'a> {
     sandbox: &'a Value,
     approval: &'a Value,
@@ -951,7 +928,6 @@ pub(super) struct Rights<'a> {
 }
 
 impl<'a> Rights<'a> {
-    /// In the reply that opened the thread.
     pub(super) fn opened(reply: &'a Value) -> Self {
         Self {
             sandbox: &reply["sandbox"],
@@ -963,7 +939,6 @@ impl<'a> Rights<'a> {
         }
     }
 
-    /// In `thread/settings/updated`.
     pub(super) fn settings(settings: &'a Value) -> Self {
         let environments = settings["environments"].as_array();
         let folders = environments.and_then(|all| {
@@ -984,7 +959,7 @@ impl<'a> Rights<'a> {
         }
     }
 
-    /// The folders beside the thread's own. `None`: we cannot tell.
+    /// `None`: we cannot tell.
     fn other_folders(&self) -> Option<Vec<&'a Value>> {
         let mut folders = list(&self.sandbox["writableRoots"])?;
         folders.extend(self.folders.iter().flatten());
@@ -1002,47 +977,45 @@ fn list(value: &Value) -> Option<Vec<&Value>> {
     }
 }
 
-/// The user decides, whatever their Codex config says (it can name a model as the reviewer).
+/// The user's Codex config can name a model as the reviewer.
 const REVIEWER: &str = "user";
 
-/// Settings of a thread, sent whenever one is opened so that nothing comes from a config by
-/// accident.
+/// Sent whenever one is opened, so that nothing comes from a config.
 #[derive(Debug, Clone)]
 pub struct ThreadOptions {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Access,
-    /// More Codex config for this thread only (e.g. `mcp_servers`).
+    /// For this thread only (e.g. `mcp_servers`).
     pub config: Map<String, Value>,
 }
 
-/// Which conversation to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
     New {
-        /// Not saved by Codex.
         ephemeral: bool,
     },
-    #[allow(dead_code)] // Chats fork (`chat`); the tests hold its shape against the schema.
-    Resume { thread_id: String },
-    /// A copy that ends after `last_turn_id` (`None`: the whole thread).
+    #[allow(dead_code)]
+    Resume {
+        thread_id: String,
+    },
+    /// Ends after `last_turn_id` (`None`: the whole thread).
     Fork {
         thread_id: String,
         last_turn_id: Option<String>,
-        /// Not saved by Codex.
         ephemeral: bool,
     },
 }
 
 impl Open {
-    /// The request that opens the thread. A new one is always opened read-only: with more,
-    /// `thread/start` marks the folder as trusted in the user's own Codex config, and the folder's
-    /// Codex settings (network, folders, tool servers) apply at once. [`Self::widen`] comes next.
+    /// A new thread is always opened read-only: with more, `thread/start` marks the folder as
+    /// trusted in the user's own Codex config, and the folder's Codex settings apply at once (ADR
+    /// 0029). [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
         // Else the user's config, or a trusted folder's, can make any sandbox wider, also one that
-        // a later request names in full (recorded).
+        // a later request names in full.
         config.insert(
             "sandbox_workspace_write".into(),
             json!({ "network_access": false, "writable_roots": [] }),
@@ -1094,14 +1067,13 @@ impl Open {
 }
 
 impl Open {
-    /// The request that gives a new thread the access it is for, once it is open. `None`: it has it.
+    /// `None`: it has the access already.
     pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
         let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
         needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
     }
 }
 
-/// A thread as Codex opened it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub thread_id: String,
@@ -1109,7 +1081,7 @@ pub struct Opened {
     pub effort: Option<String>,
     /// `None`: a mix we did not ask for.
     pub access: Option<Access>,
-    /// The folder it works in, as Codex wrote it.
+    /// As Codex wrote it.
     pub cwd: Value,
 }
 
@@ -1126,7 +1098,6 @@ impl Opened {
     }
 }
 
-/// One part of a user message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
@@ -1137,14 +1108,14 @@ pub enum Input {
         path: PathBuf,
     },
     /// The text must also name it, as `$name`.
-    #[allow(dead_code)] // Until a skill can be picked for Codex.
+    #[allow(dead_code)]
     Skill {
         name: String,
         path: PathBuf,
     },
 }
 
-/// A user message. `None` keeps the thread's setting; a value also holds for later turns.
+/// `None` keeps the thread's setting; a value also holds for later turns.
 #[derive(Debug, Clone)]
 pub struct TurnStart {
     pub thread_id: String,
@@ -1172,7 +1143,6 @@ impl TurnStart {
     }
 }
 
-/// A model of the account's list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {

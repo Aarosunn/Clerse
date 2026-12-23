@@ -1,7 +1,5 @@
-//! C0: the permission mode pill in a chat's control row, and its approvals-off cue (artifact
-//! `.cwin-ctl button.pmode`, index.html 973-978): quiet grey, or the brick pill with cream text,
-//! which is the artifact's only cue that approvals are off. The theme knows tones, not modes: the app
-//! maps its modes to them and supplies the word and the tooltip.
+//! The permission mode pill. The theme knows tones, not modes: the app maps its modes to them and
+//! supplies the words.
 
 use super::*;
 use gpui::{
@@ -9,16 +7,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, div,
 };
 
-/// How the pill is tinted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillTone {
-    /// The quiet grey pill (Auto).
     Quiet,
-    /// Approvals off (Bypass): brick, cream text.
+    /// Bypass: nothing is asked.
     ApprovalsOff,
 }
 
-/// A pill's colours at rest and under the pointer (token values).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PillLook {
     pub bg: u32,
@@ -27,8 +22,6 @@ pub struct PillLook {
     pub hover_text: u32,
 }
 
-/// The colours for `tone`: on hover the quiet pill's text brightens to [`TEXT`], the brick one's
-/// stays cream.
 pub fn pill_look(tone: PillTone) -> PillLook {
     match tone {
         PillTone::Quiet => PillLook {
@@ -46,8 +39,6 @@ pub fn pill_look(tone: PillTone) -> PillLook {
     }
 }
 
-/// What a window's pill shows: the mode's word, its tone and its tooltip. The app maps its
-/// permission modes to this; the theme only draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModePill {
     pub label: SharedString,
@@ -55,14 +46,11 @@ pub struct ModePill {
     pub tip: SharedString,
 }
 
-/// Width of a pill showing `label` in design px (padding, dot, gap and mono advance), so a window
-/// head can leave room for it. Geist Mono advances 0.6 em.
+/// Design px, so that a window head can leave room for it. Geist Mono advances 0.6 em.
 pub fn mode_pill_width(label: &str) -> f32 {
     2. * MODE_PILL_PAD + MODE_PILL_DOT + MODE_PILL_GAP + label.chars().count() as f32 * 12. * 0.6
 }
 
-/// The pill: a dot and the mode's word (mono). `tip` is its hover tooltip (the artifact's
-/// `title`, e.g. "bypass: no permission prompts at all · click to change").
 pub fn mode_pill(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -106,8 +94,6 @@ pub fn mode_pill(
         .bg(color(look.bg))
         .cursor_pointer()
         .hover(move |st| st.bg(color(look.hover_bg)))
-        // Keeps its press: an unselected chat under it would select on it and move its
-        // controls before the release (as the window's tab controls do).
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
@@ -140,7 +126,6 @@ mod tests {
 
     #[test]
     fn the_pill_is_as_wide_as_its_padding_dot_gap_and_word() {
-        // 9 + 9 padding, 6 dot, 6 gap, 3 mono chars of 7.2.
         assert!((mode_pill_width("ask") - 51.6).abs() < 1e-4);
         assert!(mode_pill_width("bypass") > mode_pill_width("auto"));
     }

@@ -19,7 +19,6 @@ fn add(s: &Store, name: &str) -> CollectionId {
     s.add_collection(name).unwrap().unwrap().id
 }
 
-/// Live rows: the Inbox at 0, positions 0..n-1 in list order, names unique.
 fn assert_well_formed(s: &Store) {
     let list = s.list_collections().unwrap();
     assert_eq!((list[0].id, list[0].name.as_str()), (INBOX, "Inbox"));
@@ -72,9 +71,7 @@ fn move_shifts_the_ones_between_and_never_touches_the_inbox() {
     s.move_collection(a, 2).unwrap().unwrap();
     assert_eq!(names(&s), ["Inbox", "B", "A", "C"]);
     assert_well_formed(&s);
-    // Already there: nothing to do.
     assert!(!s.move_collection(a, 2).unwrap().unwrap().1);
-    // Refusals change nothing.
     assert_eq!(
         s.move_collection(INBOX, 2).unwrap(),
         Err(Refusal::InboxLocked)
@@ -98,7 +95,6 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
     for (pid, c) in [(p[0], work), (p[1], work), (p[2], school)] {
         s.update_project(pid, Some(c), None).unwrap().unwrap();
     }
-    // An archived workspace moves too, and stays archived.
     s.update_project(p[1], None, Some(ItemState::Archived))
         .unwrap()
         .unwrap();
@@ -125,7 +121,6 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
         s.delete_collection(INBOX).unwrap(),
         Err(Refusal::InboxLocked)
     );
-    // A deleted collection takes no workspace and no move.
     assert_eq!(
         s.update_project(p[3], Some(work), None).unwrap(),
         Err(Refusal::NoCollection(work))
@@ -135,8 +130,6 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
         Err(Refusal::NoCollection(work))
     );
 
-    // Restore: same id, old place, the workspaces back (p[3] was never in it, but the caller
-    // may list any workspace; one already in it does not count as moved).
     let (c, moved) = s.restore_collection(work, &[p[0], p[1]]).unwrap().unwrap();
     assert_eq!((c.id, c.name.as_str(), c.position), (work, "Work", 1));
     let moved: Vec<_> = moved
@@ -150,7 +143,6 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
         s.get_project(p[1]).unwrap().unwrap().state,
         ItemState::Archived
     );
-    // Not deleted: a no-op that moves nothing.
     let (c, moved) = s.restore_collection(work, &[p[3]]).unwrap().unwrap();
     assert_eq!((c.position, moved), (1, None));
     assert_eq!(s.get_project(p[3]).unwrap().unwrap().collection_id, INBOX);
@@ -167,11 +159,8 @@ fn restore_goes_after_its_old_neighbour_and_refuses_a_taken_name() {
     s.delete_collection(c).unwrap().unwrap();
     s.delete_collection(b).unwrap().unwrap();
     assert_eq!(names(&s), ["Inbox", "A"]);
-    // C was at 3 and followed B, which is deleted, and A: it comes back after A, last.
     assert_eq!(s.restore_collection(c, &[]).unwrap().unwrap().0.position, 2);
     assert_eq!(names(&s), ["Inbox", "A", "C"]);
-    // A new "B" took the deleted one's name: restoring the old one is refused, and so is a
-    // restore that names an unknown workspace; both leave it deleted.
     add(&s, "B");
     assert_eq!(
         s.restore_collection(b, &[]).unwrap(),
@@ -210,9 +199,6 @@ fn update_project_moves_a_workspace_and_says_whether_it_changed() {
     );
 }
 
-/// H8a: the Hub's New files a new workspace in the viewed collection; a path that is a
-/// workspace already keeps the collection it has, archived or not (its restore is the
-/// caller's).
 #[test]
 fn add_project_in_files_only_a_new_workspace() {
     let (_d, s) = store();
@@ -229,7 +215,6 @@ fn add_project_in_files_only_a_new_workspace() {
         (again.id, again.collection_id, again.state),
         (old.id, INBOX, ItemState::Archived)
     );
-    // Unknown or deleted: refused, and nothing is added. An existing path is still answered.
     let gone = add(&s, "Gone");
     s.delete_collection(gone).unwrap().unwrap();
     for c in [gone, 99] {
@@ -242,8 +227,6 @@ fn add_project_in_files_only_a_new_workspace() {
     assert_eq!(s.add_project_in("/p", "p", 99).unwrap(), Ok(p));
 }
 
-/// H5: what a send in an archived canvas does to it (`start::begin_turn`): back to active in
-/// the collection it had; an active one does not change (so no `project_updated`).
 #[test]
 fn restoring_an_archived_workspace_keeps_its_collection() {
     let (_d, s) = store();
@@ -267,8 +250,6 @@ fn restoring_an_archived_workspace_keeps_its_collection() {
     );
 }
 
-/// H4a: the Hub's marked canvases move or archive together. A refusal anywhere in the list
-/// leaves every workspace as it was; otherwise each says whether it changed.
 #[test]
 fn update_projects_changes_all_or_nothing() {
     let (_d, s) = store();
@@ -290,7 +271,6 @@ fn update_projects_changes_all_or_nothing() {
             .collect()
     };
     let before = now(&s);
-    // The last one names a collection that does not exist: the first two stay put too.
     let refused = s
         .update_projects(&[
             patch(p[0], Some(work), None),
@@ -325,7 +305,6 @@ fn update_projects_changes_all_or_nothing() {
     assert_eq!(done[1].0, s.get_project(p[1]).unwrap().unwrap());
 }
 
-/// Review fix 1: a workspace filed somewhere else since the delete stays where it was put.
 #[test]
 fn restore_moves_back_only_the_workspaces_still_in_the_inbox() {
     let (_d, s) = store();
@@ -355,9 +334,6 @@ fn restore_moves_back_only_the_workspaces_still_in_the_inbox() {
     assert_eq!(now, [work, school, work]);
 }
 
-/// Review fix 2: undo need not go in reverse order. A deleted collection keeps its place in
-/// the order of every row, so it comes back between the neighbours it had; a move takes only
-/// the moved collection out of that order.
 #[test]
 fn a_restore_lands_between_its_old_neighbours_in_any_order() {
     let (_d, s) = store();
@@ -365,18 +341,15 @@ fn a_restore_lands_between_its_old_neighbours_in_any_order() {
     s.delete_collection(b).unwrap().unwrap();
     s.delete_collection(c).unwrap().unwrap();
     assert_eq!(names(&s), ["Inbox", "A", "D"]);
-    // B first (not the last deleted), then C.
     assert_eq!(s.restore_collection(b, &[]).unwrap().unwrap().0.position, 2);
     assert_eq!(names(&s), ["Inbox", "A", "B", "D"]);
     assert_eq!(s.restore_collection(c, &[]).unwrap().unwrap().0.position, 3);
     assert_eq!(names(&s), ["Inbox", "A", "B", "C", "D"]);
-    // A moves away while B is deleted: B comes back before C, not after A.
     s.delete_collection(b).unwrap().unwrap();
     s.move_collection(a, 3).unwrap().unwrap();
     assert_eq!(names(&s), ["Inbox", "C", "D", "A"]);
     assert_eq!(s.restore_collection(b, &[]).unwrap().unwrap().0.position, 1);
     assert_eq!(names(&s), ["Inbox", "B", "C", "D", "A"]);
-    // D moves up past a deleted C: C stays after B.
     s.delete_collection(c).unwrap().unwrap();
     s.move_collection(d, 1).unwrap().unwrap();
     assert_eq!(names(&s), ["Inbox", "D", "B", "A"]);
@@ -385,8 +358,6 @@ fn a_restore_lands_between_its_old_neighbours_in_any_order() {
     assert_well_formed(&s);
 }
 
-/// Every row, deleted ones too, in the store's order, with whether it is deleted. Checks that
-/// the order key is 0, 1, 2 ... with no gaps.
 fn all_rows(s: &Store) -> Vec<(CollectionId, bool)> {
     let db = s.db();
     let rows: Vec<(CollectionId, bool, u32)> = db
@@ -404,9 +375,6 @@ fn all_rows(s: &Store) -> Vec<(CollectionId, bool)> {
     rows.into_iter().map(|(id, d, _)| (id, d)).collect()
 }
 
-/// Review fix 8: any sequence of changes, refused or not, does what a plain model of the rules
-/// does. The model is every row in order (deleted ones keep their place), where each
-/// workspace is, and what each delete moved; restores pick any deleted collection.
 #[test]
 fn any_sequence_of_changes_matches_a_model_of_the_rules() {
     use std::collections::HashMap;
@@ -414,15 +382,13 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
     let projects: Vec<ProjectId> = (0..4)
         .map(|i| s.add_project(&format!("/w{i}"), "w").unwrap().id)
         .collect();
-    // (id, name, deleted), in order.
     let mut rows: Vec<(CollectionId, String, bool)> = vec![(INBOX, "Inbox".into(), false)];
     let mut filed: HashMap<ProjectId, CollectionId> =
         projects.iter().map(|&p| (p, INBOX)).collect();
     let mut moved_by: HashMap<CollectionId, Vec<ProjectId>> = HashMap::new();
     let mut next_id = INBOX + 1;
-    // Changes that went through, per kind: the sequence must exercise each one.
     let mut done = [0; 5];
-    // xorshift: a fixed pseudo-random sequence, the same on every run.
+    // xorshift: the same sequence on every run.
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = |n: u64| {
         x ^= x << 13;
@@ -469,7 +435,6 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
                 assert_eq!(got, want, "step {step}: move {pick} to {to}");
                 let moved = want == Ok((to, true));
                 if moved {
-                    // Out of the order, then in next to the live one that was at `to`.
                     let target = live[to];
                     let row = rows.remove(rows.iter().position(|r| r.0 == pick).unwrap());
                     let at = rows.iter().position(|r| r.0 == target).unwrap();
@@ -516,7 +481,6 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
                         rows.iter_mut().find(|r| r.0 == id).unwrap().2 = false;
                         let at = rows.iter().filter(|r| !r.2).position(|r| r.0 == id);
                         assert_eq!(Some(c.position as usize), at, "step {step}");
-                        // Back: only the listed workspaces still in the Inbox.
                         let want: Vec<ProjectId> =
                             listed.into_iter().filter(|p| filed[p] == INBOX).collect();
                         let got: Vec<ProjectId> = moved.unwrap().iter().map(|p| p.id).collect();
@@ -537,7 +501,6 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
             }
         };
         done[kind] += usize::from(ok);
-        // The store is the model: the live list, the order of every row, each workspace.
         let want: Vec<Collection> = rows
             .iter()
             .filter(|r| !r.2)
