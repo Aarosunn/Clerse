@@ -1782,8 +1782,9 @@ fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut Test
 #[gpui::test]
 fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
-    let at = center(cx, "wait-btn-y");
     for click_count in [1, 2] {
+        // The second press is on the button of the request that opened after the first.
+        let at = center(cx, "wait-btn-y");
         cx.simulate_event(gpui::MouseDownEvent {
             button: gpui::MouseButton::Left,
             position: at,
@@ -1797,8 +1798,9 @@ fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
             modifiers: Modifiers::default(),
             click_count,
         });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        next_frame(cx);
+        // The answered row folds away, and covers that button until it has.
+        settle(cx, clerse_theme::motion::WAIT_LEAVE_FOLD.total_ms() + 60);
     }
     let held = wb.read_with(cx, |w, _| w.live_ref().unwrap().model.menu.held.len());
     assert_eq!(held, 1);
@@ -1818,11 +1820,10 @@ fn a_canvas_that_moves_up_does_not_scroll_the_list(cx: &mut TestAppContext) {
     let top = b(cx, "ws-row-0").top();
     wb.update(cx, |t, cx| {
         let m = &mut t.live_mut().unwrap().model;
-        let mut last = m.projects.iter().find(|p| p.id == 16).unwrap().clone();
+        let mut last = m.projects.iter().find(|p| p.id == 1).unwrap().clone();
         last.restored_at = Some(i64::MAX);
         m.apply(clerse_protocol::Event::ProjectUpdated { project: last });
-        t.live_mut().unwrap().dirty = true;
-        cx.notify();
+        t.sync(cx);
     });
     next_frame(cx);
     next_frame(cx);
