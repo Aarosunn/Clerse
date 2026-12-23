@@ -258,10 +258,6 @@ pub fn permission_card_with_soon(
     )
 }
 
-fn perm_whole(what: SharedString) -> Div {
-    perm_texts(vec![what])
-}
-
 fn perm_texts(texts: Vec<SharedString>) -> Div {
     mono(TYPE_PERM_CODE, CREAM)
         .debug_selector(|| "perm-whole".into())
@@ -292,7 +288,7 @@ pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files
         .flex()
         .flex_col()
         .gap(u(4.))
-        .children(whole.map(perm_whole))
+        .children(whole.map(|w| perm_texts(vec![w])))
         .children(details.into_iter().enumerate().map(line))
         .children(
             (files.into_iter().enumerate())
