@@ -2,6 +2,7 @@ use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Si
 use collections::{FxHashMap, FxHashSet};
 use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::SmallVec;
+use unicode_segmentation::GraphemeCursor;
 use std::{
     borrow::Borrow,
     hash::{Hash, Hasher},
@@ -144,6 +145,29 @@ impl LineLayout {
         None
     }
 
+    /// The characters of `text`, which this is the layout of, as a reader counts them (graphemes: a
+    /// flag, a letter with its accent): the first glyph of each, its `char`, and where it starts. A
+    /// line breaks only between those.
+    pub fn graphemes<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (WrapBoundary, char, Pixels)> + 'a {
+        let mut before = None;
+        let glyphs = self.runs.iter().enumerate().flat_map(|(run_ix, run)| {
+            let glyphs = run.glyphs.iter().enumerate();
+            glyphs.map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph))
+        });
+        glyphs
+            .filter(move |(_, glyph)| {
+                before.replace(glyph.index) != Some(glyph.index)
+                    && begins_grapheme(text, glyph.index)
+            })
+            .filter_map(|(at, glyph)| {
+                let ch = text[glyph.index..].chars().next()?;
+                Some((at, ch, glyph.position.x))
+            })
+    }
+
     fn compute_wrap_boundaries(
         &self,
         text: &str,
@@ -159,21 +183,7 @@ impl LineLayout {
         };
         let mut last_boundary_x = px(0.);
         let mut prev_ch = '\0';
-        let mut glyphs = self
-            .runs
-            .iter()
-            .enumerate()
-            .flat_map(move |(run_ix, run)| {
-                run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
-                    let character = text[glyph.index..].chars().next().unwrap();
-                    (
-                        WrapBoundary { run_ix, glyph_ix },
-                        character,
-                        glyph.position.x,
-                    )
-                })
-            })
-            .peekable();
+        let mut glyphs = self.graphemes(text).peekable();
 
         while let Some((boundary, ch, x)) = glyphs.next() {
             if ch == '\n' {
@@ -213,6 +223,14 @@ impl LineLayout {
 
         boundaries
     }
+}
+
+/// Whether a grapheme of `text` begins at byte `at`.
+fn begins_grapheme(text: &str, at: usize) -> bool {
+    let plain = |i: usize| matches!(text.as_bytes().get(i), Some(b' '..=b'~'));
+    at == 0
+        || plain(at - 1) && plain(at)
+        || GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true)
 }
 
 /// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser

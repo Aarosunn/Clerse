@@ -826,6 +826,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2147,6 +2148,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.21",
  "unicode-script",
+ "unicode-segmentation",
  "usvg",
  "uuid",
  "waker-fn",
