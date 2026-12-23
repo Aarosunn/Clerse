@@ -16,28 +16,16 @@ pub(super) fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Vi
         l.model.layout = Some(CanvasLayout::default());
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera_auto = false;
         t.camera.zoom = 0.4;
         t.camera.pan = point(0., 0.);
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     (wb, cx)
-}
-
-/// The sections every `canvas.set` in `calls` stored, in order.
-fn stored(calls: &[Call]) -> Vec<Vec<SectionLayout>> {
-    (calls.iter())
-        .filter_map(|c| match c {
-            Call::CanvasSet { layout, .. } => Some(layout.sections.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The first chat's section as its layout has it: the box round its tiles.
@@ -55,19 +43,8 @@ fn laid(wb: &Entity<Workbench>, cx: &mut VisualTestContext, i: usize) -> Section
     wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[i].layout.clone())
 }
 
-/// Press at `at`, move by `by` with the button held, release (screen px).
-fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
-    let m = Modifiers::default();
-    cx.simulate_mouse_move(at, None, m);
-    cx.simulate_mouse_down(at, MouseButton::Left, m);
-    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
-    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
-    cx.run_until_parked();
-}
-
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
@@ -81,18 +58,10 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
     let before = frame(&wb, cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
-            options: Default::default(),
-        };
-        l.model
-            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
+        branch_3_made(&mut l.model);
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     assert_eq!(
         (branch.x, branch.y, branch.w, branch.h),
@@ -103,7 +72,10 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
         (now.x, now.y, now.w, now.h),
         (before.x, before.y, before.w + GAP as f32 + chat.w, before.h)
     );
-    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    assert_eq!(
+        sections_saved(&sent(&wb, cx)),
+        Vec::<Vec<SectionLayout>>::new()
+    );
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     let whole = [Call::NodeDelete { node_id: 3 }];
     assert_eq!(undo, whole, "the step is the branch, its tile is none");
@@ -198,9 +170,9 @@ fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppCont
     let chat = rect_of(&wb, cx, 1);
     let title = bounds(cx, "section-title").center();
     // 40 x 30 screen px at 40%: 100 x 75 canvas px.
-    drag(cx, title, point(px(40.), px(30.)));
+    drag_by(cx, title, point(px(40.), px(30.)));
     let calls = sent(&wb, cx);
-    let saved = stored(&calls);
+    let saved = sections_saved(&calls);
     assert_eq!(saved.len(), 1, "one save: {calls:?}");
     let s = &saved[0][0];
     assert_eq!(
@@ -214,14 +186,13 @@ fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppCont
         l.dirty = true;
         l.model.undo()
     });
-    let back = &stored(&undo)[0][0];
+    let back = &sections_saved(&undo)[0][0];
     assert_eq!(
         (back.x, back.y),
         (f64::from(before.x), f64::from(before.y)),
         "back where it was drawn"
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(frame(&wb, cx), before);
 }
 
@@ -238,8 +209,7 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
         }
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     let (first, second) = wb.read_with(cx, |t, _| {
         let of = |chat| {
@@ -254,8 +224,8 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
     let was = laid(&wb, cx, 1);
     // The tab's text: 30 canvas px in from the section's corner, half a tab above it.
     let grab = screen(&wb, cx, (second.x + 30., second.y - 16.));
-    drag(cx, grab, point(px(40.), px(30.)));
-    let saved = stored(&sent(&wb, cx));
+    drag_by(cx, grab, point(px(40.), px(30.)));
+    let saved = sections_saved(&sent(&wb, cx));
     assert_eq!(saved.len(), 1, "one save");
     let moved = (saved[0].iter())
         .find(|s| s.root == 3)
@@ -273,8 +243,8 @@ fn the_right_edge_widens_the_section(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
     let before = frame(&wb, cx);
     let edge = bounds(cx, "section-Right").center();
-    drag(cx, edge, point(px(20.), px(0.)));
-    let saved = stored(&sent(&wb, cx));
+    drag_by(cx, edge, point(px(20.), px(0.)));
+    let saved = sections_saved(&sent(&wb, cx));
     let s = &saved[0][0];
     assert_eq!((s.w, s.h), (f64::from(before.w) + 50., f64::from(before.h)));
     assert_eq!(
@@ -296,8 +266,7 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
         });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // The new tile refit the camera: back to 40%.
     wb.update(cx, |t, _| {
         t.glide = None;
@@ -307,7 +276,7 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     let gutter = bounds(cx, "gutter-0").center();
     // 8 screen px at 40%: 20 canvas px (past the drag slop).
-    drag(cx, gutter, point(px(-8.), px(0.)));
+    drag_by(cx, gutter, point(px(-8.), px(0.)));
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     assert_eq!((c2.w, b2.w), (chat.w - 20., branch.w + 20.));
     assert_eq!(
@@ -315,7 +284,7 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
         branch.x + branch.w,
         "the section keeps its width"
     );
-    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
     let at = bounds(cx, "gutter-0").center();
     double_click(cx, at);
     cx.run_until_parked();
@@ -339,10 +308,10 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     wb.update(cx, |t, _| t.glide = None);
     draw(cx);
     let gutter = bounds(cx, "gutter-0").center();
-    drag(cx, gutter, point(px(-30.), px(0.)));
+    drag_by(cx, gutter, point(px(-30.), px(0.)));
     draw(cx);
     let (arranged, gutter) = (laid(&wb, cx, 0), bounds(cx, "gutter-0").center());
-    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
 
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -388,7 +357,10 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     press(cx, 2);
     draw(cx);
     assert_eq!(laid(&wb, cx, 0), arranged);
-    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    assert_eq!(
+        sections_saved(&sent(&wb, cx)),
+        Vec::<Vec<SectionLayout>>::new()
+    );
     // A double click of its own still does it.
     double_click(cx, row);
     assert_ne!(laid(&wb, cx, 0), arranged);
@@ -468,7 +440,10 @@ fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut Test
     cx.simulate_mouse_move(at + point(px(80.), px(0.)), MouseButton::Left, m);
     cx.simulate_mouse_up(at + point(px(80.), px(0.)), MouseButton::Left, m);
     draw(cx);
-    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    assert_eq!(
+        sections_saved(&sent(&wb, cx)),
+        Vec::<Vec<SectionLayout>>::new()
+    );
     assert_eq!(laid(&wb, cx, 0).x, there.x);
 }
 
@@ -485,8 +460,7 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
         });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.452;
@@ -495,7 +469,7 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
     let from = bounds(cx, "gutter-0").center();
     let width = rect_of(&wb, cx, 1).w;
     let by = point(px(-27.), px(0.));
-    drag(cx, from, by);
+    drag_by(cx, from, by);
     let to = bounds(cx, "gutter-0").center();
     assert!(
         f32::from(to.x - (from.x + by.x)).abs() < 0.1,
@@ -522,8 +496,7 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "the field opens"
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("section-rename").is_some(), "in the tab");
     assert!(
         cx.debug_bounds("rename-1").is_none(),
@@ -546,8 +519,7 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
     let title = bounds(cx, "section-title");
     double_click(cx, title.center());
     let field = |cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         cx.debug_bounds("section-rename").expect("the field")
     };
     let (z, w) = wb.read_with(cx, |t, _| (t.camera.zoom, t.scene.sections[0].rect.w));
@@ -583,15 +555,13 @@ pub(super) fn with_branches(
         }
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.4;
         t.camera.pan = point(0., 100.);
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// The screen point of canvas point `(x, y)`.
@@ -613,8 +583,7 @@ pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
             t.frozen_ms = Some(t.now_ms() + 400.);
             cx.notify();
         });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
 }
 
@@ -661,8 +630,7 @@ fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         wb.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         let kept = cx.scene();
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         assert_eq!(kept, cx.scene(), "{step}");
         looks.push(kept);
     }
@@ -706,23 +674,16 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
         "{mark:?} vs {want:?}"
     );
     assert!(
-        stored(&sent(&wb, cx)).is_empty(),
+        sections_saved(&sent(&wb, cx)).is_empty(),
         "nothing saved while held"
     );
     cx.simulate_mouse_up(to, MouseButton::Left, m);
     cx.run_until_parked();
-    let saved = stored(&sent(&wb, cx));
+    let saved = sections_saved(&sent(&wb, cx));
     assert_eq!(saved.len(), 1);
-    let leaves: Vec<_> = saved[0][0]
-        .tree
-        .as_ref()
-        .unwrap()
-        .leaves()
-        .into_iter()
-        .copied()
-        .collect();
+    let leaves = saved[0][0].tree.as_ref().unwrap().leaves();
     use clerse_protocol::SectionTile::Branch;
-    assert_eq!(leaves, [Branch(4), Branch(3)]);
+    assert_eq!(leaves, [&Branch(4), &Branch(3)]);
     assert!(rect_of(&wb, cx, 4).x < rect_of(&wb, cx, 3).x);
     settle(&wb, cx);
     wb.read_with(cx, |t, _| {
@@ -861,7 +822,10 @@ fn a_held_tile_goes_home_without_an_undo_step(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(to, MouseButton::Left, m);
         settle(&wb, cx);
         assert!(wb.read_with(cx, |t, _| t.carrying.is_none()), "{how}");
-        assert!(stored(&sent(&wb, cx)).is_empty(), "{how}: nothing saved");
+        assert!(
+            sections_saved(&sent(&wb, cx)).is_empty(),
+            "{how}: nothing saved"
+        );
         assert_eq!(undo(&wb, cx), before, "{how}: no undo step");
         assert_eq!(rect_of(&wb, cx, 4), own, "{how}");
         cx.update(|w, _| w.activate_window());
@@ -883,7 +847,7 @@ fn a_tile_dropped_offline_goes_home_and_says_why(cx: &mut TestAppContext) {
     let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
     let at = head_of(cx, 4).center();
     wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
-    drag(cx, at, to - at);
+    drag_by(cx, at, to - at);
     settle(&wb, cx);
     assert_eq!(rect_of(&wb, cx, 4), own);
     assert_eq!(layout(&wb, cx), saved);
@@ -937,7 +901,7 @@ fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppConte
     cx.simulate_mouse_up(to, MouseButton::Left, m);
     settle(&wb, cx);
     assert_eq!(views(&wb, cx), [2, 1]);
-    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(status, "Views 2 has a place of its own (u undoes)");
 }
@@ -973,7 +937,7 @@ fn the_canvas_may_zoom_while_a_tile_is_held(cx: &mut TestAppContext) {
     settle(&wb, cx);
     let (c, b) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 4));
     assert!(b.x == c.x && b.y > c.y, "under the chat: {b:?} {c:?}");
-    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
 }
 
 /// The chat is the section's anchor, top left: its tab, dragged past the section's middle, moves
@@ -984,8 +948,8 @@ fn the_chat_tab_moves_the_section_and_never_the_chat_within_it(cx: &mut TestAppC
     with_branches(&wb, cx, &[3]);
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     let tab = bounds(cx, "win-tab-frame-1").center();
-    drag(cx, tab, point(px(200.), px(40.)));
-    let saved = stored(&sent(&wb, cx));
+    drag_by(cx, tab, point(px(200.), px(40.)));
+    let saved = sections_saved(&sent(&wb, cx));
     assert_eq!(saved.len(), 1);
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     assert!(c2.x > chat.x + 100., "it moved: {chat:?} to {c2:?}");
@@ -1016,7 +980,7 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     cx.simulate_mouse_up(grab, MouseButton::Left, m);
     cx.run_until_parked();
     assert!(
-        stored(&sent(&wb, cx)).is_empty(),
+        sections_saved(&sent(&wb, cx)).is_empty(),
         "a plain press saves nothing"
     );
     cx.simulate_mouse_down(grab, MouseButton::Left, m);
@@ -1032,23 +996,16 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     let part = tab.size.height / full.height;
     assert!((part - 0.55).abs() < 0.03, "at 55 percent: {part}");
     assert!(
-        stored(&sent(&wb, cx)).is_empty(),
+        sections_saved(&sent(&wb, cx)).is_empty(),
         "nothing saved while held"
     );
     cx.simulate_mouse_up(to, MouseButton::Left, m);
     cx.run_until_parked();
-    let saved = stored(&sent(&wb, cx));
+    let saved = sections_saved(&sent(&wb, cx));
     assert_eq!(saved.len(), 1);
-    let leaves: Vec<_> = saved[0][0]
-        .tree
-        .as_ref()
-        .unwrap()
-        .leaves()
-        .into_iter()
-        .copied()
-        .collect();
+    let leaves = saved[0][0].tree.as_ref().unwrap().leaves();
     use clerse_protocol::SectionTile::{Branch, Views};
-    assert_eq!(leaves, [Views(1), Branch(3)]);
+    assert_eq!(leaves, [&Views(1), &Branch(3)]);
     wb.read_with(cx, |t, _| {
         assert!(!t.in_hand(), "the drag ends");
         let l = t.live_ref().unwrap();
@@ -1078,10 +1035,9 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
         l.model.select(Some(10));
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let calls = sent(&wb, cx);
-    let saved = stored(&calls);
+    let saved = sections_saved(&calls);
     let new = saved.iter().flatten().find(|s| s.root == 10);
     let new = new.expect("the new chat's place is stored");
     assert_eq!(
@@ -1107,8 +1063,7 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
             l.model.apply(Event::NodeUpdated { node: root });
             l.dirty = true;
         });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     };
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -1120,7 +1075,10 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
     set_canvas(cx, true);
     let calls = sent(&wb, cx);
     assert!(
-        stored(&calls).iter().flatten().all(|s| s.root != NO_CHAT),
+        sections_saved(&calls)
+            .iter()
+            .flatten()
+            .all(|s| s.root != NO_CHAT),
         "a place was stored for the New chat window: {calls:?}"
     );
     // Somewhere else, under the zoom a reopen keeps.
@@ -1263,8 +1221,7 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
         l.model.selected = None;
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera_auto = false;
@@ -1320,18 +1277,21 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     let (wb, cx) = open_new_chat(cx);
     let start = frame(&wb, cx);
     let head = head_of(cx, EMPTY_WIN).origin + point(px(20.), px(8.));
-    drag(cx, head, point(px(40.), px(20.)));
+    drag_by(cx, head, point(px(40.), px(20.)));
     let moved = frame(&wb, cx);
     assert_eq!((moved.x - start.x, moved.y - start.y), (100., 50.));
     let edge = bounds(cx, "section-Right").center();
-    drag(cx, edge, point(px(20.), px(0.)));
+    drag_by(cx, edge, point(px(20.), px(0.)));
     let wide = frame(&wb, cx);
     // The right edge leaves the height as it was.
     assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h));
     assert!(cx.debug_bounds("win-min-frame-0").is_none(), "no dead -");
     assert!(cx.debug_bounds("win-max-frame-0").is_some());
     let calls = sent(&wb, cx);
-    assert!(stored(&calls).is_empty(), "nothing to store: {calls:?}");
+    assert!(
+        sections_saved(&calls).is_empty(),
+        "nothing to store: {calls:?}"
+    );
 
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -1340,10 +1300,9 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
         });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(frame(&wb, cx), wide, "the chat stands where New chat did");
-    let saved = stored(&sent(&wb, cx));
+    let saved = sections_saved(&sent(&wb, cx));
     assert_eq!(saved.last().map(|s| s[0].root), Some(1));
 }
 

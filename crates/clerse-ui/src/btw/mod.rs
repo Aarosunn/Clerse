@@ -169,7 +169,7 @@ pub(crate) fn pick_node(
 }
 
 /// The first line of `s`, at most `max` characters (an ellipsis when cut).
-fn one_line(s: &str, max: usize) -> String {
+fn first_line(s: &str, max: usize) -> String {
     let line = s
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -187,7 +187,7 @@ fn one_line(s: &str, max: usize) -> String {
 pub(crate) fn pin_item(a: &Aside) -> ViewItem {
     ViewItem {
         kind: ViewKind::Note,
-        title: one_line(&a.question, 40),
+        title: first_line(&a.question, 40),
         node_id: None,
         tool_use_id: None,
         path: None,
@@ -775,7 +775,7 @@ fn history_el(
         .map(|r| ui::BtwRow {
             id: r.id,
             question: r.question.clone().into(),
-            answer: one_line(&r.answer, 80).into(),
+            answer: first_line(&r.answer, 80).into(),
             full: r.answer.clone().into(),
             age: r.age.clone().into(),
             open: open == Some(r.id),

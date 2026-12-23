@@ -1102,7 +1102,7 @@ fn cost_page(l: &Live, st: &MenuState) -> (String, Cost) {
 /// sub-dollar headline precision so small real spend does not read `$0`.
 #[test]
 fn cost_formatting_matches_artifact_and_small_real_spend() {
-    use crate::hub::live::settings::{format_cents, format_money, format_tokens};
+    use crate::hub::live::settings::{format_cents, format_money, whole_tokens};
     assert_eq!(format_cents(0.0), "$0.00");
     assert_eq!(format_cents(14.824), "$14.82");
     assert_eq!(format_cents(1_234.56), "$1,234.56");
@@ -1111,11 +1111,11 @@ fn cost_formatting_matches_artifact_and_small_real_spend() {
     assert_eq!(format_money(0.42), "$0.42");
     assert_eq!(format_money(285.4), "$285");
     assert_eq!(format_money(1_240.0), "$1.2k");
-    assert_eq!(format_tokens(620), "620");
-    assert_eq!(format_tokens(5_200), "5k");
-    assert_eq!(format_tokens(190_000), "190k");
-    assert_eq!(format_tokens(14_300_000), "14.3M");
-    assert_eq!(format_tokens(2_400_000_000), "2.4B");
+    assert_eq!(whole_tokens(620), "620");
+    assert_eq!(whole_tokens(5_200), "5k");
+    assert_eq!(whole_tokens(190_000), "190k");
+    assert_eq!(whole_tokens(14_300_000), "14.3M");
+    assert_eq!(whole_tokens(2_400_000_000), "2.4B");
 }
 
 /// H7d: Cost empty state, populated state with tokens, missing-token `—` fallback, top 5 + Other

@@ -1,4 +1,4 @@
-//! Button, chip, search field.
+//! Button, live count, search field.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -53,27 +53,12 @@ const PRESSED_OPACITY: f32 = 0.88;
 /// Look of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Raised fill and outline: the focused action of a bar ("Move to").
-    Raised,
     /// Menu "Open": raised grey fill with an outline.
     Primary,
-    /// "Allow once": the lighter warm orange. Not the selection accent.
-    Warm,
-    /// "Always allow clippy", "New": filled but quiet.
-    Secondary,
     /// No fill: "Canvas", "Archive".
     Ghost,
     /// Ghost with danger-coloured text: "Delete".
     Danger,
-}
-
-/// Size of a [`Button`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ButtonSize {
-    /// 32 px tall, 12.7 px label.
-    Default,
-    /// "New": 117 px wide, 44 tall, 14 px label, content from the left.
-    Large,
 }
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -85,10 +70,6 @@ pub struct Button {
     key: Option<SharedString>,
     icon: Option<Icon>,
     icon_size: f32,
-    size: ButtonSize,
-    focused: bool,
-    disabled: bool,
-    muted: bool,
     hover: bool,
     on_click: Option<(ElementId, Handler)>,
 }
@@ -100,10 +81,6 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
         key: None,
         icon: None,
         icon_size: 16.,
-        size: ButtonSize::Default,
-        focused: false,
-        disabled: false,
-        muted: false,
         hover: false,
         on_click: None,
     }
@@ -130,24 +107,6 @@ impl Button {
         self.icon_size = px;
         self
     }
-    pub fn size(mut self, s: ButtonSize) -> Self {
-        self.size = s;
-        self
-    }
-    /// Keyboard focus: the strong accent outline.
-    pub fn focused(mut self, f: bool) -> Self {
-        self.focused = f;
-        self
-    }
-    pub fn disabled(mut self, d: bool) -> Self {
-        self.disabled = d;
-        self
-    }
-    /// Hint-grey label (the quiet "Deny").
-    pub fn muted(mut self) -> Self {
-        self.muted = true;
-        self
-    }
     /// Click handler. `id` must be unique among siblings; it is the element id (never the label).
     pub fn on_click(
         mut self,
@@ -163,71 +122,38 @@ impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (fill, border, label_c) = match self.kind {
             ButtonKind::Primary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
-            ButtonKind::Raised => (Some(RAISED_BUTTON_FILL), Some(RAISED_BUTTON_BORDER), TEXT),
-            ButtonKind::Warm => (Some(PRIMARY_WARM), None, TEXT),
-            ButtonKind::Secondary if self.size == ButtonSize::Large => {
-                (Some(RAISED_CARD), Some(CONTROL_BORDER), TEXT)
-            }
-            ButtonKind::Secondary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
             ButtonKind::Ghost => (None, None, TEXT_SECONDARY),
             ButtonKind::Danger => (None, None, DANGER),
         };
-        let label_c = if self.disabled {
-            TEXT_FAINT
-        } else if self.muted {
-            TEXT_HINT
-        } else {
-            label_c
-        };
-        let large = self.size == ButtonSize::Large;
-        let (h, radius, size, pad, gap) = if large {
-            (44., 10., TYPE_CONTROL_LARGE, 19., 10.)
-        } else {
-            (32., 8., TYPE_CONTROL, 12., 8.)
-        };
-        let mut key = self.key.map(kbd);
-        if self.kind == ButtonKind::Warm {
-            key = key.map(Kbd::on_warm);
-        } else if self.disabled {
-            key = key.map(Kbd::bare);
-        }
-        let mut b = text_w(size, label_c, WEIGHT_MEDIUM)
-            .h(u(h))
-            .px(u(pad))
+        let mut b = text_w(TYPE_CONTROL, label_c, WEIGHT_MEDIUM)
+            .h(u(32.))
+            .px(u(12.))
             .flex()
             .items_center()
-            .gap(u(gap))
-            .rounded(u(radius))
+            .gap(u(8.))
+            .rounded(u(8.))
             .flex_none();
-        if large {
-            b = b.w(u(117.)).justify_start();
-        }
         if let Some(f) = fill {
             b = b.bg(color(f));
         }
-        if self.focused {
-            b = b.border_1().border_color(color(ACCENT_OUTLINE));
-        } else if let Some(c) = border {
+        if let Some(c) = border {
             b = b.border_1().border_color(color(c));
         }
         if let Some(i) = self.icon {
             b = b.child(icon(i, u(self.icon_size), color(label_c)));
         }
-        if let Some(k) = key {
-            b = b.child(k);
+        if let Some(k) = self.key {
+            b = b.child(kbd(k));
         }
         let hid = SharedString::from(format!("hover-{}", self.label));
         let b = b.child(self.label);
         // One step lighter on hover, from existing tokens; no glow, no second solid accent.
         let hover_fill = match self.kind {
-            ButtonKind::Primary | ButtonKind::Secondary => TAG_FILL,
-            ButtonKind::Raised => ATTACH_OPEN,
-            ButtonKind::Warm => ACCENT_OUTLINE,
+            ButtonKind::Primary => TAG_FILL,
             ButtonKind::Ghost | ButtonKind::Danger => PILL,
         };
-        let hoverable = (self.hover || self.on_click.is_some()) && !self.disabled;
         match self.on_click {
-            Some((id, h)) if !self.disabled => b
+            Some((id, h)) => b
                 .id(id)
                 .cursor_pointer()
                 .hover(|s| s.bg(color(hover_fill)))
@@ -236,124 +162,29 @@ impl RenderOnce for Button {
                 .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))
                 .into_any_element(),
-            _ if hoverable => b
+            None if self.hover => b
                 .id(hid)
                 .hover(|s| s.bg(color(hover_fill)))
                 .into_any_element(),
-            _ => b.into_any_element(),
-        }
-    }
-}
-
-/// Filter/status chip: plain, with a count, with a leading dot or icon, or a dropdown.
-#[derive(IntoElement)]
-pub struct Chip {
-    label: SharedString,
-    count: Option<u32>,
-    dot: Option<DotState>,
-    icon: Option<Icon>,
-    dropdown: bool,
-    selected: bool,
-    tall: bool,
-    on_click: Option<(ElementId, Handler)>,
-}
-
-pub fn chip(label: impl Into<SharedString>) -> Chip {
-    Chip {
-        label: label.into(),
-        count: None,
-        dot: None,
-        icon: None,
-        dropdown: false,
-        selected: false,
-        tall: false,
-        on_click: None,
-    }
-}
-
-impl Chip {
-    /// Click handler (a filter dropdown): pointer cursor and a lighter fill on hover.
-    pub fn on_click(
-        mut self,
-        id: impl Into<ElementId>,
-        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some((id.into(), Rc::new(f)));
-        self
-    }
-    pub fn count(mut self, n: u32) -> Self {
-        self.count = Some(n);
-        self
-    }
-    pub fn dot(mut self, d: DotState) -> Self {
-        self.dot = Some(d);
-        self
-    }
-    pub fn icon(mut self, i: Icon) -> Self {
-        self.icon = Some(i);
-        self
-    }
-    /// Trailing chevron: this chip opens a menu.
-    pub fn dropdown(mut self) -> Self {
-        self.dropdown = true;
-        self
-    }
-    pub fn selected(mut self, s: bool) -> Self {
-        self.selected = s;
-        self
-    }
-    /// 36 px tall (the "4 live" chip in the top bar).
-    pub fn tall(mut self) -> Self {
-        self.tall = true;
-        self
-    }
-}
-
-impl RenderOnce for Chip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (c, border) = if self.selected {
-            (TEXT, KEYCAP_BORDER)
-        } else {
-            (TEXT_SECONDARY, CONTROL_BORDER)
-        };
-        let mut b = text(TYPE_LABEL, c)
-            .h(u(if self.tall { 36. } else { 32. }))
-            .px(u(13.))
-            .flex()
-            .items_center()
-            .gap(u(7.))
-            .rounded(u(if self.tall { 10. } else { 9. }))
-            .border_1()
-            .border_color(color(border))
-            .flex_none();
-        if self.selected {
-            b = b.bg(color(PILL));
-        }
-        if let Some(d) = self.dot {
-            b = b.child(dot_sized(d, 6.));
-        }
-        if let Some(i) = self.icon {
-            b = b.child(icon(i, u(14.), color(TEXT_SECONDARY)));
-        }
-        b = b.child(self.label);
-        if let Some(n) = self.count {
-            b = b.child(mono(TYPE_META, TEXT_HINT).child(SharedString::from(n.to_string())));
-        }
-        if self.dropdown {
-            b = b.child(icon(Icon::ChevronDown, u(13.), color(TEXT_HINT)));
-        }
-        match self.on_click {
-            Some((id, h)) => {
-                let fill = if self.selected { CONTROL_FILL } else { PILL };
-                b.id(id)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(color(fill)))
-                    .on_click(move |e, w, cx| h(e, w, cx))
-                    .into_any_element()
-            }
             None => b.into_any_element(),
         }
     }
+}
+
+/// How many sessions run ("4 live"), in the Hub's top bar.
+pub fn live_count(n: u32) -> Div {
+    text(TYPE_LABEL, TEXT_SECONDARY)
+        .h(u(36.))
+        .px(u(13.))
+        .flex()
+        .items_center()
+        .gap(u(7.))
+        .rounded(u(10.))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .flex_none()
+        .child(dot_sized(DotState::Running, 6.))
+        .child(SharedString::from(format!("{n} live")))
 }
 
 /// Search field: icon, placeholder at `size` px, optional keycap at the right. `width` in design px.

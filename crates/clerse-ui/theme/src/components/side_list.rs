@@ -195,26 +195,10 @@ pub fn side_list(
                 ))
                 .children(top),
         )
-        .child(super::scroll_list(
-            "side-list-thumb",
-            div(),
-            div()
-                .id("side-list")
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(list)
-                .when(none, |d| {
-                    d.child(
-                        text(TYPE_LABEL, TEXT_PLACEHOLDER)
-                            .whitespace_normal()
-                            .px(u(8.))
-                            .py(u(10.))
-                            .child(words.empty),
-                    )
-                }),
+        .child(super::views_list::list_rows(
+            "side-list",
+            list,
+            none.then_some(words.empty),
         ))
 }
 

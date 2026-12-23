@@ -170,8 +170,7 @@ fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Context, 1))
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let meter = cx.debug_bounds("composer-context").unwrap();
     let close = cx.debug_bounds("ctx-close").expect("the panel is drawn");
     assert!(
@@ -347,8 +346,7 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
         l.model.model_name = Some("opus".into());
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let cue = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             t.controls.composer(1, Own::first("Opus 5.5")).cue.is_some()
@@ -464,22 +462,14 @@ fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppC
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
-            options: Default::default(),
-        };
-        l.model
-            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
+        branch_3_made(&mut l.model);
         l.model.apply(Event::NodeCreated {
             node: node(4, Some(3), Role::Assistant),
         });
         l.model.select(Some(2));
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
     // The whole branch (a chat's width) on screen, clear of the minimap.
     let r = rect_of(&wb, cx, 3);
@@ -489,16 +479,14 @@ fn the_first_click_on_an_unselected_branchs_minus_minimises_it(cx: &mut TestAppC
         t.camera.pan = point(300. - r.x * z, 300. - r.y * z);
     });
     sent(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("win-close-frame-3").is_none(), "no bin");
     let at = cx.debug_bounds("win-min-frame-3").unwrap().center();
     let none = Modifiers::default();
     cx.simulate_mouse_move(at, None, none);
     cx.simulate_mouse_down(at, MouseButton::Left, none);
     // A frame between press and release, as on screen.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     cx.simulate_mouse_up(at, MouseButton::Left, none);
     assert!(
         sent(&wb, cx).iter().any(|c| matches!(
@@ -555,14 +543,12 @@ fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppCo
     );
     let freed = std::sync::Arc::downgrade(&made);
     drop((made, marks));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("composer-chip-thumb-0").is_some());
     click_on(cx, "composer-chip-x-0");
     // Two frames: gpui holds the last drawn one.
     for _ in 0..2 {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
     assert_eq!(chip_names(&wb, cx), ["broken.png"]);
     assert_eq!(wb.read_with(cx, |t, _| t.thumbs.len()), 1);
@@ -738,8 +724,7 @@ fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
             offset: None,
         })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     click_on(cx, "composer-stop");
     assert_eq!(sent(&wb, cx), vec![Call::TurnCancel { node_id: Some(2) }]);
@@ -926,8 +911,7 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
         l.model.select(Some(2));
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
     let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
     cx.simulate_keystrokes("enter");
@@ -936,15 +920,13 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx).len(), 1);
     // The other chat: nothing to step back to.
     cx.simulate_keystrokes("escape ]");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
     cx.simulate_keystrokes("enter up");
     assert_eq!(text(cx), "");
     // Back in the first chat its prompt comes back.
     cx.simulate_keystrokes("escape [");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     cx.simulate_keystrokes("enter up");
     assert_eq!(text(cx), "first chat");
 }
@@ -1319,8 +1301,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     // Leaving the composer takes it away (gpui tells of the lost focus when the next frame
     // draws).
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(lit(cx), None);
 }
 

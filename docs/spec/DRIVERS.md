@@ -282,7 +282,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 **Context meter.** *Today:* `features/context.rs` asks Claude for categories. *Codex:* `thread/tokenUsage/updated`, with the window size. *agy:* `usage_update` with used and size. *Change:* categories become optional, and the popup then shows one bar.
 
-**Session titles.** Ours, cut from the first message (`features/chat.rs`). Nothing changes; ignore the CLIs' titles. "Describe" is a one-shot on the chat's own driver.
+**Session titles.** Ours, cut from the first message (`features/describe.rs`). Nothing changes; ignore the CLIs' titles. "Describe" is a one-shot on the chat's own driver.
 
 **Resume after a crash.** The DAG survives; each driver resumes by saved id. If the id is gone, replay. A turn that was running is marked interrupted, as today. Read the saved history from our DAG, not from `session/load`, which would send it all again.
 

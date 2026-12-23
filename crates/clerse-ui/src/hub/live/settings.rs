@@ -644,8 +644,9 @@ pub(super) fn format_money(v: f64) -> String {
     }
 }
 
-/// Compact token count (menu.js `ctok` 587).
-pub(super) fn format_tokens(v: u64) -> String {
+/// Compact token count in whole thousands, "12k" (menu.js `ctok` 587); a chat's own says "11.8k"
+/// (`derive::format_tokens`).
+pub(super) fn whole_tokens(v: u64) -> String {
     if v >= 1_000_000_000 {
         format!("{:.1}B", v as f64 / 1e9)
     } else if v >= 1_000_000 {
@@ -752,21 +753,21 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
                 String::new()
             };
             (
-                format!("100% \u{00b7} {} tokens", format_tokens(t.total())),
+                format!("100% \u{00b7} {} tokens", whole_tokens(t.total())),
                 [
                     CostTokenCell {
                         label: s("Input \u{00b7} uncached"),
-                        value: format_tokens(t.input_uncached),
+                        value: whole_tokens(t.input_uncached),
                         sub: uncached_sub,
                     },
                     CostTokenCell {
                         label: s("Input \u{00b7} cached"),
-                        value: format_tokens(t.input_cached),
+                        value: whole_tokens(t.input_cached),
                         sub: cached_sub,
                     },
                     CostTokenCell {
                         label: s("Output"),
-                        value: format_tokens(t.output),
+                        value: whole_tokens(t.output),
                         sub: String::new(),
                     },
                 ],
@@ -839,7 +840,7 @@ fn cost_rows(rep: &clerse_protocol::CostReport, tot: f64, by: CostBy) -> Vec<Cos
         detail,
         cost: format_cents(usd),
         share: format!("{:.1}%", if tot > 0.0 { usd / tot * 100.0 } else { 0.0 }),
-        tokens: tokens.map_or_else(|| s(EM_DASH), format_tokens),
+        tokens: tokens.map_or_else(|| s(EM_DASH), whole_tokens),
         show_icon,
         other,
     };

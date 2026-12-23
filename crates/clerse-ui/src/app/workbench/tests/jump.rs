@@ -4,16 +4,6 @@ use clerse_protocol::{CanvasLayout, ToolCall};
 use clerse_theme::components::now_ms;
 use clerse_theme::tokens::{FLASH_BODY_RING, FLASH_RING, color_a};
 
-fn sel(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
-fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_protocol::Node {
-    let mut n = node(id, parent, role);
-    n.content.text = text.into();
-    n
-}
-
 fn edit(path: &str, n: usize) -> ToolCall {
     ToolCall {
         files: vec![],
@@ -59,15 +49,7 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
     cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    wb.update(cx, |t, _| {
-        t.glide = None;
-        t.camera_auto = false;
-        t.camera.zoom = 1.;
-        t.camera.pan = point(-300., 0.);
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    sent(&wb, cx);
+    seen_from_300(&wb, cx);
     (wb, cx)
 }
 

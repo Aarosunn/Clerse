@@ -16,17 +16,6 @@ pub fn perm_timeout_label(seconds_left: u32) -> String {
     format!("times out in {seconds_left}s")
 }
 
-/// The card of a permission request, with the caller's own answer buttons.
-pub fn permission_card_with(
-    title: &str,
-    command: &str,
-    time_left: &str,
-    buttons: Vec<AnyElement>,
-    preview: Option<AnyElement>,
-) -> Div {
-    permission_card_with_soon(title, command, time_left, false, buttons, preview)
-}
-
 /// A permission card's keycap (UX page `.tperm-keys kbd`, `.tq kbd`): 20 px, the primary
 /// option's orange, the others dark.
 fn perm_kbd(key: SharedString, primary: bool) -> Div {
@@ -195,7 +184,8 @@ fn perm_place(card: Div) -> Div {
         .child(card)
 }
 
-/// [`permission_card_with`] with an urgent flag that colours the countdown red (M34).
+/// The card of a permission request, with the caller's own answer buttons. `soon` colours the
+/// countdown red (M34).
 pub fn permission_card_with_soon(
     title: &str,
     command: &str,

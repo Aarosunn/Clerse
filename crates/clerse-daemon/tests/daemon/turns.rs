@@ -644,45 +644,18 @@ async fn a_stopped_and_a_failed_turn_store_their_context_too() {
 #[tokio::test]
 async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
     // Real recording `gone.ndjson`: `--resume` of a session the CLI no longer has.
-    let env = Env::with_resumed("allow", "gone").await;
-    let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
-    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
-    setting(&mut c, "live_memory_mb", json!(0)).await;
-    let a1 = c.turn(root, "remember 42").await;
-    let a2 = c.turn(a1, "and then?").await;
-    let nodes = c.nodes(pid).await;
-    let n = nodes.iter().find(|n| n.id == a2).unwrap();
-    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
-    assert!(n.content.resume_fallback, "marked on the node");
-    assert!(
-        !nodes
-            .iter()
-            .find(|n| n.id == a1)
-            .unwrap()
-            .content
-            .resume_fallback
-    );
-    assert_eq!(n.content.text, "clerse-ok");
-    assert_eq!(n.content.end, Some(EndReason::Completed));
-    // Cost is this turn's alone (base 0: no session was resumed).
-    assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
-    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
-    assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
-    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
-    let prompt = last_stdin(&env);
-    assert!(
-        prompt.contains("Earlier conversation") && prompt.contains("remember 42"),
-        "{prompt}"
-    );
-    assert_eq!(env.log().matches("argv ").count(), 3);
+    a_missed_resume_reruns_once("gone").await;
 }
 
 #[tokio::test]
 async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
     // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
     // `--resume-session-at` uuid that is not in the session (taken from its strings).
-    let env = Env::with_resumed("allow", "gone_uuid").await;
+    a_missed_resume_reruns_once("gone_uuid").await;
+}
+
+async fn a_missed_resume_reruns_once(resumed: &str) {
+    let env = Env::with_resumed("allow", resumed).await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.

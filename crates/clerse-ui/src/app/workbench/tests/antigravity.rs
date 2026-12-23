@@ -18,8 +18,7 @@ fn accounts(change: impl Fn(&mut Account)) -> Incoming {
 }
 
 fn click_on_drawn(cx: &mut VisualTestContext, sel: &'static str) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, sel);
 }
 

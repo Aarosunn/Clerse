@@ -5,8 +5,8 @@
 //! Motion: the sheet fades in (170 ms), the selected row opens in place (380 ms), the bar drains
 //! with its clock ([`motion::drain`]), and an answered row collapses over 520 ms
 //! ([`motion::wait_leave`]). Keys and clicks act on the model's state at once.
-use super::Tx;
 use super::shell::icon_of;
+use super::{Tx, sh};
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
 use clerse_theme::components::{kbd, mono, text, text_w, thin_scroll};
@@ -16,10 +16,6 @@ use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::FluentBuilder,
 };
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
-}
 
 /// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
 #[derive(Debug, Clone, PartialEq)]

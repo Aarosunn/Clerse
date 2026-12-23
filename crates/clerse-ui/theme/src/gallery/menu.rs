@@ -98,105 +98,58 @@ pub(super) fn menu_page() -> impl IntoElement {
                 div(),
             )),
     );
-    let buttons = spaced(
-        "buttons: primary, warm, secondary, ghost, danger; focus and disabled",
-        420.,
-        10.,
-    )
-    .child(
-        row()
-            .child(button("Open", ButtonKind::Primary).key("↵"))
-            .child(button("Canvas", ButtonKind::Ghost).key("c")),
-    )
-    .child(
-        row()
-            .child(button("Allow once", ButtonKind::Warm).key("y"))
-            .child(button("Always allow clippy", ButtonKind::Secondary).key("a"))
-            .child(button("Deny", ButtonKind::Ghost).key("n").muted()),
-    )
-    .child(
-        row()
-            .child(button("Archive", ButtonKind::Ghost).key("d"))
-            .child(button("Delete", ButtonKind::Danger).key("x")),
-    )
-    .child(
-        row()
-            .child(
-                button("Move to", ButtonKind::Primary)
-                    .key("m")
-                    .focused(true),
-            )
-            .child(button("Move here", ButtonKind::Primary).disabled(true))
-            .child(
-                button("New", ButtonKind::Secondary)
-                    .size(ButtonSize::Large)
-                    .icon(Icon::Plus),
-            ),
-    );
-    let chips = spaced("chips: dropdown, selected + count, icon, dot", 420., 8.)
+    let buttons = spaced("buttons: primary, ghost, danger; the live count", 420., 10.)
         .child(
             row()
-                .child(chip("Type").dropdown())
-                .child(chip("Collection").dropdown())
-                .child(chip("Status").dropdown()),
+                .child(button("Open", ButtonKind::Primary).key("↵"))
+                .child(button("Canvas", ButtonKind::Ghost).key("c")),
         )
         .child(
             row()
-                .child(chip("All").count(4).selected(true))
-                .child(chip("Commands").count(2).icon(Icon::SquareTerminal))
-                .child(chip("Edits").count(1).icon(Icon::Diff)),
+                .child(button("Archive", ButtonKind::Ghost).key("d"))
+                .child(button("Delete", ButtonKind::Danger).key("x")),
         )
-        .child(
-            row()
-                .child(chip("Network").count(1).icon(Icon::Search))
-                .child(chip("4 live").dot(DotState::Running).tall())
-                .child(chip("waiting on you").dot(DotState::Waiting)),
-        );
+        .child(row().child(live_count(4)));
     let search = spaced("search field", 420., 10.).child(search_field_sized(
         "Search Recent",
         Some("/"),
         400.,
         TYPE_BODY,
     ));
-    let atoms = spaced(
-        "toggle, slider, dropdown, meter, badge, dots, keycaps",
-        300.,
-        10.,
-    )
-    .child(
-        row()
-            .gap(u(14.))
-            .child(toggle(true))
-            .child(toggle(false))
-            .child(badge(1))
-            .child(badge(12)),
-    )
-    .child(
-        row()
-            .gap(u(12.))
-            .child(slider(0.45, 170.))
-            .child(mono(TYPE_LABEL, TEXT).child("60 s")),
-    )
-    .child(row().child(chip("Deny and keep going").dropdown()))
-    .child(meter(0.06, None, "11.8k"))
-    .child(meter(0.5, Some(0.2), "100k"))
-    .child(meter(0.8, None, "160k"))
-    .child(
-        row()
-            .gap(u(14.))
-            .child(dot(DotState::Waiting))
-            .child(dot(DotState::Running))
-            .child(dot(DotState::Idle))
-            .child(dot(DotState::Done)),
-    )
-    .child(
-        row()
-            .gap(u(4.))
-            .child(kbd("j"))
-            .child(kbd("k"))
-            .child(kbd("space"))
-            .child(kbd("ctrl r")),
-    );
+    let atoms = spaced("toggle, slider, meter, badge, dots, keycaps", 300., 10.)
+        .child(
+            row()
+                .gap(u(14.))
+                .child(toggle(true))
+                .child(toggle(false))
+                .child(badge(1))
+                .child(badge(12)),
+        )
+        .child(
+            row()
+                .gap(u(12.))
+                .child(slider(0.45, 170.))
+                .child(mono(TYPE_LABEL, TEXT).child("60 s")),
+        )
+        .child(meter(0.06, None, "11.8k"))
+        .child(meter(0.5, Some(0.2), "100k"))
+        .child(meter(0.8, None, "160k"))
+        .child(
+            row()
+                .gap(u(14.))
+                .child(dot(DotState::Waiting))
+                .child(dot(DotState::Running))
+                .child(dot(DotState::Idle))
+                .child(dot(DotState::Done)),
+        )
+        .child(
+            row()
+                .gap(u(4.))
+                .child(kbd("j"))
+                .child(kbd("k"))
+                .child(kbd("space"))
+                .child(kbd("ctrl r")),
+        );
 
     let settings = group(
         "sheet with one settings card: focused row (outline), plain row",
@@ -255,7 +208,6 @@ pub(super) fn menu_page() -> impl IntoElement {
         .flex_col()
         .gap(u(26.))
         .child(buttons)
-        .child(chips)
         .child(search)
         .child(agents)
         .child(fields);

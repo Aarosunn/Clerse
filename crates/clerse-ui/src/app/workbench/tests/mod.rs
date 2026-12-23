@@ -94,8 +94,7 @@ fn advance_chats(cx: &mut VisualTestContext, secs: f64) {
     for _ in 0..(secs * 10.).ceil() as usize {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
 }
 
@@ -110,8 +109,7 @@ fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
             });
         }
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// Let what has just come or gone finish and draw it: a menu unrolls, the drawer and the panels at
@@ -246,6 +244,115 @@ fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// A debug selector made at run time.
+fn sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+/// The sections of each layout saved in `calls`.
+fn sections_saved(calls: &[Call]) -> Vec<Vec<clerse_protocol::SectionLayout>> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::CanvasSet { layout, .. } => Some(layout.sections.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_protocol::Node {
+    let mut n = node(id, parent, role);
+    n.content.text = text.into();
+    n
+}
+
+/// The daemon made branch 3 at reply 2.
+fn branch_3_made(m: &mut Model) {
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: Some(2),
+        message_id: None,
+        options: Default::default(),
+    };
+    let head = heads_branch(node(3, Some(2), Role::User));
+    m.on_response(&made, Ok(json!(head)));
+}
+
+/// Zoom 1, the canvas 300 px to the left, drawn; nothing sent for it.
+fn seen_from_300(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 1.;
+        t.camera.pan = point(-300., 0.);
+    });
+    draw(cx);
+    sent(wb, cx);
+}
+
+/// Reply 2 runs tool `id`.
+fn tool_runs(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    name: &str,
+    input: serde_json::Value,
+) {
+    let run = Event::ToolUse {
+        node_id: 2,
+        id: id.into(),
+        name: name.into(),
+        kind: crate::fixtures::kind_of(name),
+        input,
+        started_at: None,
+        text_offset: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(run)));
+}
+
+/// Reply 2 ran tool `id`.
+fn tool_ran(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    name: &str,
+    input: serde_json::Value,
+) {
+    tool_runs(wb, cx, id, name, input);
+    let result = Event::ToolResult {
+        files: vec![],
+        node_id: 2,
+        tool_use_id: id.into(),
+        content: "ok".into(),
+        is_error: false,
+        stopped: None,
+        finished_at: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(result)));
+}
+
+/// The daemon has the answer to request `id`.
+fn resolved(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, allowed: bool) {
+    let ev = Event::PermissionResolved {
+        request_id: id.into(),
+        allowed,
+        reason: String::new(),
+        outcome: None,
+        resolved_at: None,
+        message: None,
+        tool_use_id: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
+}
+
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
     calls
         .iter()
@@ -271,8 +378,7 @@ fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
         });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     (wb, cx)
 }
 
@@ -297,8 +403,7 @@ fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_pro
         l.model.apply(Event::ViewUpdated { view: v });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
@@ -467,9 +572,9 @@ fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
     (wb, cx)
 }
 
+/// Two presses at `at`, the second counted as the second click.
 fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let m = Modifiers::default();
     cx.simulate_mouse_move(at, None, m);
     for click_count in [1, 2] {
@@ -505,8 +610,7 @@ fn tool_item(
 /// The camera's target fits the section of window `id` (`camera::cam_fit` on what it takes), as a
 /// section that grew (a new tile) refits it (UX page `refit`).
 fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (got, want) = wb.read_with(cx, |t, _| {
         use crate::canvas::camera;
         let s = (t.scene.windows.iter().find(|w| w.id == id))

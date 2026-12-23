@@ -250,12 +250,10 @@ fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
 fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 
     click_on(cx, "rail-Keys");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     let before = wb.read_with(cx, |t, _| {
@@ -268,8 +266,7 @@ fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
     });
     for key in ["j", "h", "+", "m", "e", "shift-b"] {
         cx.simulate_keystrokes(key);
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
     let after = wb.read_with(cx, |t, _| {
         (
@@ -292,26 +289,22 @@ fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
 
     // Close `?`, open btw, reopen `?`, then press Esc: Esc must close `?` and leave btw open.
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     cx.simulate_keystrokes("shift-b");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         wb.read_with(cx, |t, _| t.btw.panel.is_some()),
         "B should open btw"
     );
 
     click_on(cx, "rail-Keys");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         !wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help),
         "Esc must close the keys sheet first"

@@ -84,7 +84,7 @@ impl Turn {
             if self.spawned.is_none()
                 && let Some(head) = self.window_head()
             {
-                crate::features::chat::on_turn_completed(&self.app, head);
+                crate::features::describe::on_turn_completed(&self.app, head);
             }
         }
         // Nobody asks how full an agent's window is once it has answered.

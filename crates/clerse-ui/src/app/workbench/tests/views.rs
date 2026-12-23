@@ -10,8 +10,7 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
         t.glide = None;
         t.camera.pan.x = 400. - before.x * t.camera.zoom;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let b = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
@@ -41,8 +40,7 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     // Its + beside the tab restores it too (a pinned file has no close).
     click_on(cx, min_btn);
     assert!(is_folded(cx));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("min-close").is_none());
     let plus = cx
         .debug_bounds("min-restore")
@@ -105,8 +103,7 @@ fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppCon
     assert!(has(cx, 2), "its neighbour stays");
     sent(&wb, cx);
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "views-row-0");
     let calls = sent(&wb, cx);
     assert!(
@@ -150,25 +147,8 @@ fn a_double_click_on_a_cards_head_fills_the_views_window_and_back(cx: &mut TestA
         crate::viewer::panel::room(s.unwrap().frame)
     });
     let dbl = |cx: &mut VisualTestContext, at: Point<Pixels>| {
-        let m = Modifiers::default();
-        cx.simulate_mouse_move(at, None, m);
-        for click_count in [1, 2] {
-            cx.simulate_event(gpui::MouseDownEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: m,
-                click_count,
-                first_mouse: false,
-            });
-            cx.simulate_event(gpui::MouseUpEvent {
-                button: MouseButton::Left,
-                position: at,
-                modifiers: m,
-                click_count,
-            });
-        }
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        double_click(cx, at);
+        draw(cx);
     };
     let head = head_of(cx, a);
     dbl(cx, point(head.right() - px(6.), head.center().y));
@@ -334,8 +314,7 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
     let rail = chrome::canvas_rect(0., 0.).x;
     wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // Where the glide ends, as drawn (the popup is placed on the drawn canvas).
     let (pan, zoom) = wb.read_with(cx, |t, _| {
         let to = t.target_camera().snapped(t.last_canvas.unwrap());
@@ -361,15 +340,13 @@ fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode().is_some()));
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         assert!(t.live_ref().unwrap().model.btw_mode().is_none());
         assert!(t.live_ref().unwrap().model.views_open());
     });
     wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     assert!(wb.read_with(cx, |t, _| t.views.is_drawn()), "closing");
     cx.executor()
@@ -410,8 +387,7 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
     view_answer(&wb, cx, closed);
     sent(&wb, cx);
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let panel = cx.debug_bounds("views-panel").expect("the panel is drawn");
     assert!(
         cx.debug_bounds("views-tile").is_none(),
@@ -456,12 +432,10 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
     let r = rect_of(&wb, cx, v);
     sent(&wb, cx);
     cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     cx.simulate_keystrokes("g");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(rect_of(&wb, cx, v), r, "the View stays");
     let calls = sent(&wb, cx);
     assert!(
@@ -482,8 +456,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     use super::windows::{answer_updates, head_of};
     let (wb, cx) = open_with_view(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let v = crate::viewer::view_win(1);
     let section = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -518,8 +491,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
         t.camera.pan.x = 40. - f.x * 0.5;
         t.camera.pan.y = 40. - f.y * 0.5;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let down = f.y + f.h + 100. - r.y;
     let at = head_of(cx, v).center();
@@ -547,29 +519,12 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     answer_updates(&wb, cx, &calls);
     assert!(!section(&wb, cx).1, "it stands free");
     // V27: only a tiled card's head maximises; a double-click on a loose one changes nothing.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let loose = rect_of(&wb, cx, v);
     let head = head_of(cx, v);
     let at = point(head.right() - px(6.), head.center().y);
-    cx.simulate_mouse_move(at, None, m);
-    for click_count in [1, 2] {
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: MouseButton::Left,
-            position: at,
-            modifiers: m,
-            click_count,
-            first_mouse: false,
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: MouseButton::Left,
-            position: at,
-            modifiers: m,
-            click_count,
-        });
-    }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    double_click(cx, at);
+    draw(cx);
     assert_eq!(rect_of(&wb, cx, v), loose);
     sent(&wb, cx);
     // Back over the section (its Views window went with its last card): it tiles again. The
@@ -582,8 +537,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
         t.camera.pan.x = 80. - f.x * zoom;
         t.camera.pan.y = 80. - f.y * zoom;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let free = rect_of(&wb, cx, v);
     let at = head_of(cx, v).center();
     let to = (f.x + 40. - free.x, f.y + 60. - free.y);
@@ -647,8 +601,7 @@ fn drop_loose_card(
         t.camera.zoom = 0.4;
         t.camera.pan = point(80. - f.x * 0.4, 80. - f.y * 0.4);
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     let at = super::windows::head_of(cx, crate::viewer::view_win(2)).center();
     let on = rect_of(&wb, cx, crate::viewer::view_win(1));
@@ -731,8 +684,7 @@ fn the_views_window_minimises_with_undo_and_renames_from_its_tab(cx: &mut TestAp
             .map(|e| e.label.clone())
     });
     assert_eq!(label.as_deref(), Some("minimise Views"));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(win(cx), None, "gone at once");
     let card = crate::viewer::view_win(1);
     let drawn = wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == card));
@@ -744,29 +696,11 @@ fn the_views_window_minimises_with_undo_and_renames_from_its_tab(cx: &mut TestAp
         [(false, String::new())],
         "u brings it back"
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert_eq!(win(cx).map(|w| w.frame), Some(before.frame));
     // Rename from the tab.
     let tab = cx.debug_bounds("views-win-tab").expect("the tab").center();
-    let m = Modifiers::default();
-    cx.simulate_mouse_move(tab, None, m);
-    for click_count in [1, 2] {
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: MouseButton::Left,
-            position: tab,
-            modifiers: m,
-            click_count,
-            first_mouse: false,
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: MouseButton::Left,
-            position: tab,
-            modifiers: m,
-            click_count,
-        });
-    }
-    cx.run_until_parked();
+    double_click(cx, tab);
     assert!(
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "the field opens"

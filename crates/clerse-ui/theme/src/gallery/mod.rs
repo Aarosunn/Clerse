@@ -69,7 +69,7 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
         key("a", "always allow clippy", false),
         key("n", "deny", false),
     ];
-    permission_card_with(title, command, "41 s left", buttons, preview)
+    permission_card_with_soon(title, command, "41 s left", false, buttons, preview)
 }
 
 fn selected_body() -> Div {

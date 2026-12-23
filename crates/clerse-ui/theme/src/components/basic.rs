@@ -32,13 +32,10 @@ pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
         .child("\u{d7}")
 }
 
-/// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
-/// warm primary button, whose outline and text are lighter.
+/// A keycap: 18 x 18 minimum, hairline outline, Geist Mono.
 #[derive(IntoElement)]
 pub struct Kbd {
     label: SharedString,
-    warm: bool,
-    dim: bool,
     soft: bool,
     large: bool,
 }
@@ -46,24 +43,12 @@ pub struct Kbd {
 pub fn kbd(label: impl Into<SharedString>) -> Kbd {
     Kbd {
         label: label.into(),
-        warm: false,
-        dim: false,
         soft: false,
         large: false,
     }
 }
 
 impl Kbd {
-    /// Keycap inside a warm (orange) button.
-    pub fn on_warm(mut self) -> Self {
-        self.warm = true;
-        self
-    }
-    /// Keycap with no outline, only a faint label (the key of a focused/primary button).
-    pub fn bare(mut self) -> Self {
-        self.dim = true;
-        self
-    }
     /// The soft keycap of the Hub's status bar (`? keys`): 20 x 20 minimum, no outline, a raised
     /// fill, the text colour.
     pub fn soft(mut self) -> Self {
@@ -103,12 +88,7 @@ impl RenderOnce for Kbd {
                 .bg(color(KEYCAP_SOFT))
                 .child(cap(TEXT));
         }
-        let (border, c) = if self.warm {
-            (TEXT_SECONDARY, TEXT)
-        } else {
-            (KEYCAP_BORDER, TEXT_HINT)
-        };
-        let base = mono(TYPE_KEYCAP, c)
+        mono(TYPE_KEYCAP, TEXT_HINT)
             .h(u(18.))
             .min_w(u(18.))
             .px(u(4.))
@@ -116,13 +96,10 @@ impl RenderOnce for Kbd {
             .items_center()
             .justify_center()
             .rounded(u(4.5))
-            .flex_none();
-        let base = if self.dim {
-            base.text_color(color(TEXT_FAINT))
-        } else {
-            base.border_1().border_color(color(border))
-        };
-        base.child(cap(if self.dim { TEXT_FAINT } else { c }))
+            .flex_none()
+            .border_1()
+            .border_color(color(KEYCAP_BORDER))
+            .child(cap(TEXT_HINT))
     }
 }
 

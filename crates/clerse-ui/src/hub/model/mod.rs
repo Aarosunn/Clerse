@@ -16,8 +16,7 @@
 use crate::canvas::scene::Dot;
 use clerse_protocol::{AccountId, Driver};
 
-/// Icon kinds the menu screens use. 1:1 with `clerse_theme::Icon` except where noted on the
-/// variant (no theme icon yet).
+/// Icon kinds the menu screens use (`hub::view::shell::icon_of` picks the theme's icon).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
     Clock,
@@ -26,26 +25,11 @@ pub enum Glyph {
     Archive,
     Folder,
     FolderOpen,
-    /// Plain file (settings.toml).
-    File,
-    /// File with text lines (CLAUDE.md, PDFs).
-    FileText,
     Diff,
     Terminal,
     Search,
-    Check,
-    /// Circle with "i" (rules, About). No theme icon yet.
-    Info,
     Message,
-    Note,
-    /// Two linked boxes: Open branch map, Canvas, Fork DAG.
-    Workflow,
-    Gear,
     Server,
-    List,
-    PanelTop,
-    /// "New collection".
-    Plus,
     /// Settings: Usage.
     Gauge,
     /// Settings: Cost.
