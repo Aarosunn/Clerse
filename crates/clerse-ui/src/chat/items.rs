@@ -116,7 +116,12 @@ pub fn tool_view(
         let row = ui::tool_row_warned(
             size,
             wrench,
-            [&r.verb, &r.target, "", &r.note()],
+            ui::ToolText {
+                lead: &r.verb,
+                rest: &r.target,
+                counts: "",
+                note: &r.note(),
+            },
             dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
             also(r),
@@ -148,7 +153,12 @@ pub fn tool_view(
             let head = ui::tool_row_warned(
                 size,
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
-                [&g.lead, &g.rest, counts, &note],
+                ui::ToolText {
+                    lead: &g.lead,
+                    rest: &g.rest,
+                    counts,
+                    note: &note,
+                },
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 mark,

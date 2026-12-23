@@ -586,15 +586,21 @@ pub(super) fn tool_spinner(k: f32) -> Div {
 
 const SHORT_NOTE: usize = 32;
 
+#[derive(Clone, Copy, Default)]
+pub struct ToolText<'a> {
+    pub lead: &'a str,
+    pub rest: &'a str,
+    pub counts: &'a str,
+    pub note: &'a str,
+}
+
 pub fn tool_row(
     size: f32,
     wrench: bool,
-    text: [&str; 3],
+    text: ToolText,
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
-    let [lead, rest, note] = text;
-    let text = [lead, rest, "", note];
     tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
@@ -643,13 +649,18 @@ pub const ASKED: &str = "Asked:";
 pub fn tool_row_warned(
     size: f32,
     wrench: Option<u32>,
-    text: [&str; 4],
+    text: ToolText,
     dash: Option<AnyElement>,
     mark: ToolMark,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, counts, note_full] = text;
+    let ToolText {
+        lead,
+        rest,
+        counts,
+        note: note_full,
+    } = text;
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
