@@ -840,12 +840,10 @@ pub fn read_pin(reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
 
 pub fn pinned_read(
     model: &mut Model,
+    project_id: clerse_protocol::ProjectId,
     node: NodeId,
     read: Result<(PinRead, ViewItem), String>,
 ) -> (Vec<Call>, Option<ViewId>) {
-    let Some(project_id) = model.project else {
-        return (vec![], None);
-    };
     let (read, mut item) = match read {
         Ok(read) => read,
         Err(e) => {
