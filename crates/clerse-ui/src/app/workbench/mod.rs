@@ -119,17 +119,11 @@ pub struct Workbench {
     pub(crate) anchors: Anchors,
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
-    /// Windows just cleared that had open branches, and until when those branches' lines take
-    /// ([`Workbench::now_ms`]).
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
-    /// The line whose draft is in the input now: a window's id, or that of the docked branch shown
-    /// in place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
-    /// When words came back from a window that was refused, while the user was typing them (ms).
     pub(crate) words_back_ms: Option<f64>,
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
-    /// The boxes that file pickers were opened in.
     pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
@@ -139,20 +133,16 @@ pub struct Workbench {
     pub hidden: HashSet<WinId>,
     pub cursor: Option<(WinId, usize)>,
     pub(crate) cursor_shown: bool,
-    /// The selection that comes next was made by a click on a window: what was clicked is in view
-    /// already, so its text stays where it is.
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// Set by the release that ended a moved drag: the click gpui makes of that press and release
     /// is none.
     pub(crate) suppress_head_click: bool,
-    /// The Hub was up since the canvas was last pressed.
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     pub(crate) switcher: Option<usize>,
     pub(crate) switcher_keyed: bool,
-    /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
     pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
     pub(crate) tab_places: crate::views::window::TabPlaces,
@@ -164,16 +154,12 @@ pub struct Workbench {
     pub(crate) stage_fade: clerse_theme::motion::Tween,
     pub(crate) key_pan: crate::canvas::camera::KeyPan,
     pub(crate) last_canvas: Option<Rect>,
-    /// The camera still shows the fitted composition (`fit::initial_camera`): nobody panned or
-    /// zoomed since, so a resize fits it again instead of only keeping the centre.
     pub(crate) camera_auto: bool,
     pub menu_view: Option<Entity<crate::hub::view::MenuView>>,
     menu_fade: clerse_theme::motion::Tween,
     pub source: Source,
     pub controls: Controls,
-    /// The input had the focus when the open popover opened: it gets it back on close.
     pub(crate) refocus_input: bool,
-    /// The text field with the keys, and whether its window has had the colour since it got them.
     keys_at: Option<(keys_at::Field, bool)>,
     pub(crate) slash: crate::chat::slash::SlashMenu,
     pub(crate) slash_rows_cache: Option<SlashRowsCache>,
@@ -193,7 +179,6 @@ pub struct Workbench {
     splash_keys: Option<gpui::Subscription>,
     _tasks: Vec<Task<()>>,
     pub(crate) note_saves: crate::viewer::NoteSaves,
-    /// What stood in the text box when its queue was cleared with the keys in it.
     pub(crate) cleared_over: Option<String>,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
@@ -578,7 +563,6 @@ pub(crate) struct Left {
     edit: Option<attempts::MsgEdit>,
 }
 
-/// A text box: its line, and the workspace, because every workspace's "New chat" is the same line.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct BoxAt {
     pub(crate) line: Option<WinId>,
@@ -634,7 +618,6 @@ impl Render for Workbench {
         self.shown_edit_back(window, cx);
         self.names_back(window, cx);
         self.unsent_back(window, cx);
-        // Its editor can be there before the answer that says it is the new one.
         if let Some(win) = self.focus_note {
             self.note_made(win, window, cx);
         }
@@ -737,10 +720,8 @@ impl Render for Workbench {
                     && !e.keystroke.modifiers.platform
                     && t.on_canvas()
                     && !t.typing_or_modal(w, cx)
-                    && !(t.live_ref()).is_some_and(|l| {
-                        // Space ticks a row of the card that has the keys.
-                        l.model.mode == Mode::Modal && l.model.takes_several()
-                    })
+                    && !(t.live_ref())
+                        .is_some_and(|l| l.model.mode == Mode::Modal && l.model.takes_several())
                 {
                     t.space_held = true;
                     cx.stop_propagation();

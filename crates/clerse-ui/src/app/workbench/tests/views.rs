@@ -198,8 +198,6 @@ fn a_cards_x_closes_it_and_u_puts_it_back(cx: &mut TestAppContext) {
     );
 }
 
-/// `shift-p` on a reply: each file it used becomes a View, which the daemon keeps, one a press; when
-/// all have one, it closes them. A closed one comes back with its name and what the file says by then.
 #[gpui::test]
 fn the_files_of_a_reply_are_pinned_as_views(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -270,7 +268,6 @@ fn the_files_of_a_reply_are_pinned_as_views(cx: &mut TestAppContext) {
     );
 }
 
-/// A file that cannot be read is said, and what is pinned stays.
 #[gpui::test]
 fn a_file_that_is_gone_is_not_pinned(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);

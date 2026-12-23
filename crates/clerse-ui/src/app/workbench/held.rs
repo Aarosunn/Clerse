@@ -104,7 +104,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// What waits in `line` for the answer about its folder goes back to the box.
     fn take_from_folder(
         &mut self,
         line: WinId,

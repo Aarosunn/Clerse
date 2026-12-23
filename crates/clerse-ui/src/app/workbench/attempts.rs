@@ -189,7 +189,6 @@ impl Workbench {
         })
     }
 
-    /// `false`: another one is open, or the message is not drawn.
     pub(super) fn editor_back(
         &mut self,
         node: NodeId,

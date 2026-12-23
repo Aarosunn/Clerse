@@ -50,7 +50,6 @@ pub fn entry(to_win: &Rect) -> Point {
     }
 }
 
-/// One axis-aligned polyline per link, in the order of `links`.
 pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut out: Vec<Vec<Point>> = vec![vec![]; links.len()];
     let span = |l: &LinkSpec| {
@@ -156,7 +155,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         })
         .collect();
 
-    // ((band, gap), target y, anchor y, link, crossing index)
     type Crossing = ((usize, usize), f32, f32, usize, usize);
     let mut by_gap: Vec<Crossing> = vec![];
     for (i, p) in plans.iter().enumerate() {
@@ -263,7 +261,6 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     let hit = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
         a.0 <= b.2 && b.0 <= a.2 && a.1 <= b.3 && b.1 <= a.3
     };
-    // `fits(i, j)`: i in the left lane, j in the right one, and they do not touch.
     let fits = |i: usize, j: usize| {
         let (si, sj) = (hs[i].segs(xa), hs[j].segs(xb));
         !si.iter().any(|&s| sj.iter().any(|&t| hit(s, t)))

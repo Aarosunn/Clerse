@@ -369,8 +369,6 @@ fn a_decision_click_on_a_queued_card_answers_that_card(cx: &mut TestAppContext) 
     assert_eq!(active(&wb, cx), ["r1"]);
 }
 
-/// Pressed on Allow of one card, let go over Allow of the next, which has come into its place: neither
-/// is answered.
 #[gpui::test]
 fn a_press_on_a_card_never_ends_on_the_next_one(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -387,7 +385,6 @@ fn a_press_on_a_card_never_ends_on_the_next_one(cx: &mut TestAppContext) {
     assert_eq!(next, first, "it stands in the other one's place");
     let_go_on(cx, next);
     assert_eq!(responses(&sent(&wb, cx)), []);
-    // Pressed anew, it counts.
     click_on(cx, next);
     let want = [("r2".to_string(), Decision::Allow)];
     assert_eq!(responses(&sent(&wb, cx)), want);

@@ -29,7 +29,6 @@ pub(crate) struct Kept {
     not_saved: Option<String>,
     told_at_end: bool,
     pub(crate) changed: bool,
-    /// How many batches of other apps are part of what is here.
     taken: usize,
     waiting: Vec<Unsent>,
     edits: Vec<Unsent>,
@@ -39,7 +38,6 @@ pub(crate) struct Kept {
     cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
-    /// Where each text is whose chat may go away meanwhile (its workspace, its message).
     places: HashMap<NodeId, (Made, Made)>,
 }
 
@@ -123,7 +121,6 @@ impl Workbench {
         }
     }
 
-    /// `false` once, if the text cannot be saved: the user is told, and loses it by closing again.
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.keep_now(cx);
         let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);

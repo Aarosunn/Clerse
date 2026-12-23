@@ -155,7 +155,6 @@ impl Writer {
         Ok(())
     }
 
-    /// Final once [`Thread::join`] has returned.
     pub fn written(&self) -> u64 {
         self.shared.queue().written
     }

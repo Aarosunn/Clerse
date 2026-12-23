@@ -33,7 +33,6 @@ impl Counts {
         }
     }
 
-    /// `batches` and `path_batches` are 0 outside of tests.
     pub fn named(&self) -> [(&'static str, u64); 10] {
         let d = &self.draw;
         [
@@ -66,7 +65,6 @@ pub struct FrameStats {
     events: u32,
     events_since_frame: u32,
     deltas: u32,
-    /// (when, process CPU ns) at the first and the latest delta.
     first_delta: Option<(Instant, u64)>,
     last_delta: Option<(Instant, u64)>,
     result_at: Option<Instant>,

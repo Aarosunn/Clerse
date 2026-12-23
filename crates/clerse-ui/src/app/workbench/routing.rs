@@ -625,8 +625,6 @@ impl Workbench {
         }
     }
 
-    /// A key acts on the thread as it is now, not on one that still plays out. It is not dropped
-    /// instead: it may be the first of a word.
     fn land_change(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = self.scene.selected.and_then(|id| self.windows.get(&id)) {
             w.update(cx, |w, cx| w.land_change(cx));

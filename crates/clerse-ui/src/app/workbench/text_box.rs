@@ -66,8 +66,6 @@ impl Workbench {
         }
     }
 
-    /// A file picker opens for the box in use. Until [`Self::files_come`] the answer follows that box
-    /// to the line it becomes.
     pub(crate) fn files_asked(&mut self) -> Rc<Cell<BoxAt>> {
         let to = Rc::new(Cell::new(self.box_now()));
         self.pickers.push(to.clone());
@@ -79,7 +77,6 @@ impl Workbench {
         to.get()
     }
 
-    /// The box of `line` in workspace `project` is that of `now` from here on.
     pub(super) fn box_becomes(
         &self,
         line: WinId,
@@ -206,7 +203,6 @@ impl Workbench {
         line.or(c.home).map_or(EMPTY_WIN, |n| n as WinId)
     }
 
-    /// `true`: `text` is not to be sent.
     pub(crate) fn not_for_this_chat(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let note = (self.live_ref()).is_some_and(|l| l.model.coming.typing_note());
         let back = self.words_back_ms.take();

@@ -122,7 +122,6 @@ fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
     assert_eq!(thread_wins(&wb, cx), [1, 5], "unfolded: the tile is back");
 }
 
-/// `shift-p`: the docked branch keeps the file it has pinned, and each of the two gets its own.
 #[gpui::test]
 fn a_chat_does_not_unpin_the_file_of_a_branch_docked_into_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);

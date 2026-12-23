@@ -166,7 +166,6 @@ fn a_folder_that_could_not_be_removed_is_tried_again_and_not_handed_out() {
     assert_eq!(c.look(), [old]);
 }
 
-/// The disk is full and then not: it is said both times. At the end it is tried once more, at once.
 #[test]
 fn a_write_that_fails_is_said_and_tried_again_at_the_end() {
     use futures::StreamExt;
@@ -192,7 +191,6 @@ fn a_write_that_fails_is_said_and_tried_again_at_the_end() {
     let mut left = Store::new(root);
     let until = Instant::now() + Duration::from_secs(10);
     let all = loop {
-        // Its thread lets go of the lock a moment after the app.
         let all = left.look();
         if !all.is_empty() || Instant::now() > until {
             break all;
@@ -217,7 +215,6 @@ fn an_attachment_whose_file_is_gone_is_said_and_its_text_stays() {
     assert!(why.starts_with("notes.txt is no longer attached"), "{why}");
 }
 
-/// One that is there and cannot be read stays with its text: letting go of the folder would delete it.
 #[test]
 fn an_attachment_that_cannot_be_read_now_is_not_deleted() {
     let dir = tempfile::tempdir().unwrap();
