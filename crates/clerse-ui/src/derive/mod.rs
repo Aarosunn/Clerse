@@ -199,7 +199,9 @@ impl UiState {
         }
         match l {
             crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
-            crate::undo::Local::Kids { .. } | crate::undo::Local::Side { .. } => {}
+            crate::undo::Local::Kids { .. }
+            | crate::undo::Local::Side { .. }
+            | crate::undo::Local::Queue { .. } => {}
         }
     }
 
