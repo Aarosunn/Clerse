@@ -13,7 +13,6 @@ fn all_completed(tasks: &[clerse_protocol::PlanTask]) -> bool {
 
 #[tokio::test]
 async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
-    // Recorded `plan_tasks.ndjson`: ToolSearch, 3x TaskCreate, then TaskUpdates to completed.
     let mut env = Env::new("plan_tasks").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -40,8 +39,6 @@ async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
     assert_eq!(plan[0]["active_form"], "Choosing file name");
     assert_eq!(plan[2]["id"], "3");
     assert_eq!(plan.as_array().unwrap().len(), 3);
-    // Each point of a branch has the plan as it stood there: the user node above is still empty,
-    // a draft below inherits it.
     let user = started["user_node"]["id"].as_i64().unwrap();
     assert_eq!(
         c.call("plan.get", json!({"node_id": user})).await,
@@ -56,7 +53,6 @@ async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
     );
     let missing = c.try_call("plan.get", json!({"node_id": 9999})).await;
     assert_eq!(missing.unwrap_err().0, "not_found");
-    // Stored, not derived from memory.
     env.restart().await;
     let mut c = env.client().await;
     assert_eq!(c.call("plan.get", json!({"node_id": a1})).await, plan);
@@ -64,8 +60,7 @@ async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
 
 #[tokio::test]
 async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
-    // Recorded: the chat's `plan_tasks` (3 tasks, all completed), then `btw_tasks`: a btw on the
-    // chat's task list sets task #3 back to pending ("Updated task #3 status").
+    // Recorded: the btw sets task 3 of the chat's list back to pending.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -76,7 +71,6 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
             json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
         )
         .await;
-    // The btw is told the plan is shared and what it may do with it.
     let tasks = c
         .wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a1))
         .await;
@@ -96,7 +90,6 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
         c.call("plan.get", json!({"node_id": a1})).await[2]["status"],
         "pending"
     );
-    // The chat's next turn carries one note (an attachment, so the user sees it too)...
     let (u2, a2) = c.turn_with(a1, "go on", json!({})).await;
     let stdin = last_stdin(&env);
     assert!(
@@ -105,7 +98,6 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
     );
     let user = c.nodes(pid).await.into_iter().find(|n| n.id == u2).unwrap();
     assert_eq!(user.content.attachments.len(), 1, "{:?}", user.content);
-    // ...and only that one.
     c.turn(a2, "and again").await;
     assert!(
         !last_stdin(&env).contains("side question"),
@@ -135,7 +127,6 @@ async fn a_turn_that_cannot_start_gives_the_plan_note_back() {
     c.wait_event(|e| matches!(e, Event::Error { .. })).await;
     c.call("settings.set", bin("")).await;
 
-    // The failed message no longer has the note; the next one from its reply carries it, once.
     let notes = |nodes: Vec<clerse_protocol::Node>, id: i64| {
         let user = nodes.into_iter().find(|n| n.id == id).unwrap();
         user.content.attachments.len()
@@ -156,13 +147,11 @@ async fn a_turn_that_cannot_start_gives_the_plan_note_back() {
 
 #[tokio::test]
 async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
-    // The CLI task list is per chat, so a btw asked at reply 1 changes what the tip's
-    // Plan card shows, and the next turn from the tip hears about it.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "plan it").await;
-    let a2 = c.turn(a1, "plan again").await; // its own plan row (the replay re-creates the tasks)
+    let a2 = c.turn(a1, "plan again").await;
     let a = c
         .call(
             "aside.ask",
@@ -188,9 +177,6 @@ async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
 
 #[tokio::test]
 async fn a_btw_ticks_the_plan_of_its_own_branch_not_a_newer_sibling() {
-    // Reply 2 is the main line's tip; a branch from reply 1 has the newer reply 3. A
-    // btw asked at reply 2 ticks reply 2's plan (each branch its own plan, spec 10), not
-    // the chat-wide newest reply.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
     let mut c = env.client().await;
     let (_pid, root) = c.setup(&env.proj()).await;
@@ -223,8 +209,6 @@ async fn a_btw_ticks_the_plan_of_its_own_branch_not_a_newer_sibling() {
     );
 }
 
-/// `/clear` in the chat makes a chat of its own of each branch. Its task list stays
-/// (`a_branch_cut_loose_by_clear_keeps_its_process_and_task_list`), so the plan made of it does too.
 #[tokio::test]
 async fn a_branch_cut_loose_by_clear_keeps_the_plan_it_had() {
     let env = Env::new("plan_tasks").await;

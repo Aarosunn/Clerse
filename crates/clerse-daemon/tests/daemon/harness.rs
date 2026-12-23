@@ -20,15 +20,12 @@ const WAIT: Duration = Duration::from_secs(10);
 pub struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
-    /// The Codex the daemon finds at its start; `None`: none.
     pub codex_bin: Option<PathBuf>,
-    /// The same for Antigravity.
     pub agy_bin: Option<PathBuf>,
 }
 
 impl Env {
-    /// Daemon whose `claude` is a wrapper script running fake-claude on `fixture`.
-    /// Env for the fake goes in the script, not our process env, so parallel tests don't race.
+    /// The fake's variables go in the script: the tests of one process run in parallel.
     pub async fn new(fixture: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
@@ -75,7 +72,6 @@ impl Env {
         Env::build(dir, &path(fixture), &extra).await
     }
 
-    /// Same, replaying NDJSON lines written for this test (see `text_line` & co).
     pub async fn synthetic(lines: &[String]) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.ndjson");
@@ -110,8 +106,6 @@ impl Env {
     pub async fn start(&mut self) {
         guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
         let d = self.dir.path();
-        // After a restart the lock can look held for a few ms: another test's fork() briefly
-        // duplicates the lock fd into its child until exec. Real daemons don't restart in-process.
         for _ in 0..200 {
             let config = Config {
                 socket: d.join("run/clerse.sock"),
@@ -175,8 +169,6 @@ impl Env {
     }
 }
 
-/// An error code as it is spelled on the wire (`bad_request`, `not_found`, ...): these tests pin
-/// the protocol text a client sees, not only the Rust type.
 pub fn wire_code(code: ErrorCode) -> String {
     match serde_json::to_value(code) {
         Ok(Value::String(s)) => s,
@@ -272,7 +264,6 @@ impl Client {
         aid
     }
 
-    /// `turn.send` with extra params (`model`, `effort`), then wait for its Result.
     pub async fn turn_with(&mut self, node_id: i64, prompt: &str, extra: Value) -> (i64, i64) {
         let mut params = json!({"node_id": node_id, "prompt": prompt});
         params
@@ -389,7 +380,6 @@ pub fn result_line(t: &str) -> String {
     json!({"type":"result","is_error":false,"result":t,"session_id":"s"}).to_string()
 }
 
-/// The permission of the (single) tool of the last node that has one.
 pub fn perm_of(nodes: &[Node]) -> ToolPermission {
     nodes
         .iter()
@@ -441,7 +431,6 @@ pub async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
 }
 
 impl Client {
-    /// A new empty chat (root draft) in project `pid`.
     pub async fn new_chat(&mut self, pid: i64) -> i64 {
         let n = self.call("branch.create", json!({"project_id": pid})).await;
         n["id"].as_i64().unwrap()
@@ -492,7 +481,6 @@ pub fn give_command(cli: &Path) {
     std::fs::write(cli, script.replacen("#!/bin/sh\n", run, 1)).unwrap();
 }
 
-/// Waits until the one command of [`give_command`] has ended.
 pub async fn command_gone(cli: &Path, when: &str) {
     let pids = std::fs::read_to_string(format!("{}.commands", cli.display())).unwrap();
     let [pid] = pids.lines().collect::<Vec<_>>()[..] else {

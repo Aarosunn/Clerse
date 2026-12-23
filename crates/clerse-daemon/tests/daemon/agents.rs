@@ -37,7 +37,6 @@ fn agent_input(description: &str, prompt: &str) -> Value {
     json!({"description": description, "prompt": prompt, "model": "haiku"})
 }
 
-/// A reply that starts agent "a", as far as the agent's first words.
 fn started() -> Vec<String> {
     let task = "Think about and answer: what is 12*13?";
     vec![
@@ -51,7 +50,6 @@ fn started() -> Vec<String> {
     ]
 }
 
-/// The rest: a command, an agent of its own, its answer; then the reply's.
 fn finished() -> Vec<String> {
     let inner = agent_input("Check it", "Is 12*13 156?");
     [
@@ -93,7 +91,6 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     let sent = c.call("turn.send", sent).await;
     let reply = sent["assistant_node"]["id"].as_i64().unwrap();
 
-    // Live, as for any reply.
     let (mut made, mut words) = (vec![], String::new());
     loop {
         match c.wait_event(|_| true).await {
@@ -131,7 +128,6 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     ];
     assert_eq!(tools, want);
 
-    // The agent's agent: found from the outer chat and from the first one's own.
     assert_eq!((b.parent_node_id, b.chat_id), (run.id, root));
     assert_eq!(b.status, AgentStatus::Done);
     assert_eq!(agents(&mut c, run.id).await, list);
@@ -139,7 +135,6 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     assert_eq!(task.content.text, "Is 12*13 156?");
     assert_eq!(run.content.text, "Yes.");
 
-    // The reply and the project know nothing of it, and its cost is counted once.
     let nodes = c.nodes(pid).await;
     assert_eq!(
         nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
@@ -196,8 +191,6 @@ async fn a_cleared_chats_agents_keep_their_chats() {
     assert_eq!(chat_of(&mut c, &list[1]).await, b);
 }
 
-/// An agent works on the one task its chat gave it: a client can read it and stop it, and nothing
-/// else. First of all it cannot put it in Bypass (ADR 0031).
 #[tokio::test]
 async fn an_agents_chat_takes_no_orders() {
     let env = Env::synthetic(&[started(), finished()].concat()).await;
@@ -246,7 +239,6 @@ async fn an_agents_chat_takes_no_orders() {
     c.call("turn.cancel", json!({"node_id": run})).await;
 }
 
-/// A daemon whose agent has said its first words and goes on for ever.
 async fn running() -> (Env, Client, i64) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fixture.ndjson");
@@ -269,7 +261,6 @@ async fn a_stopped_turn_stops_its_agents_and_keeps_what_they_said() {
     assert_eq!(run.status, NodeStatus::Streaming);
 
     c.call("turn.cancel", json!({"node_id": reply})).await;
-    // Told before the turn's own end.
     let ended = c
         .wait_event(|e| match e {
             Event::NodeUpdated { node } => node.status == NodeStatus::Error,
@@ -299,7 +290,6 @@ async fn a_daemon_restart_ends_a_running_agents_chat_and_keeps_it() {
     assert!(run.content.error.is_some());
 }
 
-/// The recording `name` of `dev/fixtures/claude`, by lines.
 fn recorded(name: &str) -> Vec<String> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
     let text = std::fs::read_to_string(format!("{dir}/{name}.ndjson")).unwrap();
@@ -323,7 +313,6 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     assert_eq!(starters, [None, Some(outer.id)]);
     let answers = [outer.answer.as_deref(), inner.answer.as_deref()];
     assert_eq!(answers, [Some("156"); 2]);
-    // What it handed back is what it says, and no tool call.
     let report = "156\n\nAnswered by the haiku subagent";
     assert!(run.content.text.starts_with(report), "{run:?}");
     let tools: Vec<_> = run.content.tools.iter().map(|t| t.kind).collect();
@@ -338,19 +327,16 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     assert!(run.content.tools.is_empty());
 }
 
-/// A daemon that plays the turn of `agent_background`, and then `after` in the idle process.
 async fn in_background(after: &[String]) -> (Env, Client, i64) {
     in_background_then(after, None).await
 }
 
-/// The same; the turns after that say the lines `later` and go on for ever.
 async fn in_background_then(after: &[String], later: Option<&str>) -> (Env, Client, i64) {
     let lines = recorded("agent_background");
     let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
     plays(&lines[..=over.unwrap()], after, later).await
 }
 
-/// A daemon that plays a turn of the lines `turn`; then as [`in_background_then`].
 async fn plays(turn: &[String], after: &[String], later: Option<&str>) -> (Env, Client, i64) {
     let said = turn.join("\n");
     let dir = tempfile::tempdir().unwrap();
@@ -410,9 +396,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     let (env, mut c, reply) = in_background(&[]).await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Running);
-    // It is not idle: no limit ends it.
     setting(&mut c, "live_memory_mb", json!(0)).await;
-    // Its turn is over, but an update must not end it unasked.
     let v = c.call("daemon.version", json!({})).await;
     let counts = ["turns", "shells", "agents"].map(|k| v[k].as_u64());
     assert_eq!(counts, [Some(0), Some(0), Some(1)]);
@@ -436,7 +420,6 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     c.call("daemon.stop", json!({})).await;
 }
 
-/// The CLI's id of the agent in `agent_background`.
 fn background_agent() -> String {
     let started = recorded("agent_background")
         .into_iter()
@@ -456,7 +439,6 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     assert_eq!((card.agent_id, card.node_id), (Some(agent.id), reply));
     let answer = json!({"request_id": card.request_id, "decision": "allow"});
     c.call("permission.respond", answer).await;
-    // The process goes on, and the next message goes there, after the answer.
     c.start(reply, "next").await.unwrap();
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id != reply))
         .await;
@@ -468,8 +450,7 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     assert!(said[0].contains(r#""behavior":"allow""#));
 }
 
-/// Recorded: an agent in the background waits for one it started itself, and that one asks after the
-/// reply is over. The request names the inner one, and so does the card.
+/// Recorded: the request names the inner agent, and comes after the reply is over.
 #[tokio::test]
 async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
     let lines = recorded("agent_nested_ask");
@@ -507,8 +488,7 @@ fn request_id(line: &str) -> String {
     line["request_id"].as_str().unwrap().to_owned()
 }
 
-/// Stopping a later reply ends the agent that waits for an answer (`interrupt_agent_ask`): its request
-/// is taken back, and a yes after that is refused.
+/// Recorded (`interrupt_agent_ask`): the CLI takes the request back.
 #[tokio::test]
 async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
     let started = recorded("agent_background")
@@ -552,8 +532,6 @@ async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
     assert_eq!(env.log().matches("argv ").count(), 1, "in the same process");
 }
 
-/// The user says yes to an agent whose turn is over, and the process does not take it any more: it is
-/// stored as not said, and nobody is told "allowed" last.
 #[tokio::test]
 async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     let lines = recorded("agent_background");
@@ -574,7 +552,6 @@ async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
         "agent_id": background_agent(), "input": {"command": "ls"}}});
     let late = format!("{context}\n{}\n{ask}\n", assistant(agent_call, bash));
     std::fs::write(dir.join("late.ndjson"), late).unwrap();
-    // It answers for its context, and hears nothing after that. It ends when told to.
     let script = format!(
         "#!/bin/sh\ncd '{}'\nread -r prompt\ncat fixture.ndjson\necho\nread -r context\n\
          exec 0<&-\ncat late.ndjson\nwhile [ ! -e over ]; do sleep 0.02; done\n",

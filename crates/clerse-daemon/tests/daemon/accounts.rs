@@ -5,7 +5,6 @@ use clerse_protocol::{Account, EndReason, Event, PermissionMode, Replayed};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
-/// A second account in `env`: its own folder, and a `claude` that notes the folder it was given.
 async fn second_account(env: &Env, c: &mut Client) -> (i64, String) {
     let d = env.dir.path();
     let folder = d.join("claude-2").to_string_lossy().into_owned();
@@ -59,7 +58,6 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     assert_eq!(accounts.len(), 2, "an unsubscribed client hears of it");
 
     let home = directories::BaseDirs::new().unwrap().home_dir().to_owned();
-    // Refused, and nothing is stored.
     for (params, code) in [
         (json!({"driver": "claude", "name": "  "}), "bad_request"),
         (json!({"driver": "nope", "name": "X"}), "bad_request"),
@@ -87,7 +85,6 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
             json!({"driver": "claude", "name": "X", "config_dir": format!("{folder}/./")}),
             "already_exists",
         ),
-        // Account 1 again, under its folder's name and without one.
         (
             json!({"driver": "claude", "name": "X", "config_dir": home.join(".claude")}),
             "already_exists",
@@ -118,8 +115,6 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     assert_eq!(all[1], changed);
 }
 
-/// Commands and skills live in a login's settings folder: a branch on another account does not
-/// change what `/` lists in the rest of the chat.
 #[tokio::test]
 async fn each_account_keeps_its_own_commands() {
     let with = |command: &str| {
@@ -161,7 +156,6 @@ async fn each_account_keeps_its_own_commands() {
     assert_eq!(e.0, "not_found");
 }
 
-/// A turn and a side question on a login that is not there say which command helps, first.
 #[tokio::test]
 async fn an_account_without_a_login_says_how_to_sign_in() {
     let said = "Not logged in \u{b7} Please run /login";
@@ -234,8 +228,6 @@ async fn a_codex_that_does_not_start_fails_the_turn_in_words() {
     assert!(why.starts_with("cannot start Codex"), "{why}");
 }
 
-/// A chat stays on the account it last used; changing it starts a fresh session there with the
-/// history as text, because a session belongs to the account that made it.
 #[tokio::test]
 async fn a_turn_on_another_account_uses_its_cli_and_never_its_neighbours_session() {
     let env = Env::new("allow").await;
@@ -255,7 +247,6 @@ async fn a_turn_on_another_account_uses_its_cli_and_never_its_neighbours_session
         "its CLI ran with its folder: {log:?}"
     );
 
-    // An unknown account is refused before anything is stored.
     let e = c
         .try_call(
             "turn.send",
@@ -270,8 +261,6 @@ async fn a_turn_on_another_account_uses_its_cli_and_never_its_neighbours_session
     );
 }
 
-/// A chat that went to another account asks there, also before that one has a finished reply: the old
-/// one may be at its limit. Its branch and a description stay on the account whose session it is.
 #[tokio::test]
 async fn a_side_question_after_a_switch_runs_on_the_new_account() {
     let env = Env::with_aside("deny", "aside_A", "").await;
@@ -323,8 +312,6 @@ async fn a_side_question_after_a_switch_runs_on_the_new_account() {
     assert_eq!((question.account_id, answer.account_id), (second, second));
 }
 
-/// The new agent hears what was done, not only what was said; the chat keeps its mode, and neither
-/// the model nor the effort of the old agent goes along.
 #[tokio::test]
 async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
     let env = Env::new("allow").await;
@@ -358,8 +345,6 @@ async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
     assert_eq!(third.content.replayed, None, "it has the chat now");
 }
 
-/// Each agent has a list of its own, whose first task is number 1: going on in the old one, it would
-/// write over the tasks of the agent before. Moving back is a move too.
 #[tokio::test]
 async fn a_new_agents_first_task_does_not_replace_the_old_plan() {
     let env = Env::new("plan_tasks").await;
@@ -390,15 +375,12 @@ async fn a_new_agents_first_task_does_not_replace_the_old_plan() {
     let list = env.task_list(0);
     assert_eq!(env.task_list(1), format!("{list}-m{a1}"));
     assert_eq!(env.task_list(2), format!("{list}-m{a2}"));
-    // A side question to the agent that is there uses that agent's list.
     let ask = json!({"node_id": a3, "prompt": "why?"});
     let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
     c.aside_done(aside).await;
     assert_eq!(env.task_list(3), env.task_list(2));
 }
 
-/// The old account is at its limit, so the message is asked again on another (F48): as a turn sent there
-/// would be, but in the message's place. Without a word about it the message's own options hold.
 #[tokio::test]
 async fn a_message_asked_again_runs_on_what_the_resend_names() {
     let env = Env::new("allow").await;
@@ -410,7 +392,6 @@ async fn a_message_asked_again_runs_on_what_the_resend_names() {
     let (u2, a2) = c.turn_with(a1, "two", with).await;
     let a3 = c.turn(a2, "three").await;
 
-    // In the middle of the chat, on the first account: neither model nor effort goes along.
     let again = json!({"node_id": u2, "account_id": 1, "prompt": "two, edited"});
     let (u4, a4) = c.resent(again).await;
     let argv = env.argv(spawns(&env) - 1);
@@ -433,9 +414,7 @@ async fn a_message_asked_again_runs_on_what_the_resend_names() {
     assert!(node(u2).content.replaced && !node(a3).content.replaced);
     assert_eq!(node(a4).content.replayed, Some(Replayed { left_out: 0 }));
 
-    // Only a model: on the message's account, with no effort of its own.
     let (u5, _) = c.resent(json!({"node_id": u2, "model": "haiku"})).await;
-    // Nothing: as the message was asked.
     let (u6, _) = c.resent(json!({"node_id": u2})).await;
     let nodes = c.nodes(pid).await;
     let asked = |id: i64| {
@@ -446,7 +425,6 @@ async fn a_message_asked_again_runs_on_what_the_resend_names() {
     assert_eq!(asked(u5), (second, Some("haiku"), None));
     assert_eq!(asked(u6), (second, Some("opus"), Some("high")));
 
-    // What `turn.send` refuses is refused here, and nothing is stored.
     for (bad, why) in [
         (json!({"account_id": 99}), "not_found"),
         (json!({"model": "-x"}), "bad_request"),
