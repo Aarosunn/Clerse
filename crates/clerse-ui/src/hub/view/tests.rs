@@ -1579,6 +1579,16 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     );
 }
 
+/// menu.css `.ln`: a line's number stands in the line of its code, so both have one baseline.
+#[gpui::test]
+fn a_lines_number_is_as_tall_as_its_code(cx: &mut TestAppContext) {
+    let (_, cx) = open_waiting(cx);
+    cx.simulate_keystrokes("j");
+    cx.run_until_parked();
+    let number = cx.debug_bounds("wait-number-1").expect("the script's");
+    assert_eq!(f32::from(number.size.height), WAIT_CODE_LINE);
+}
+
 /// Pressed on "allow" of one request, let go over that of the next, which has come into its place and
 /// has the keys by then.
 #[gpui::test]
