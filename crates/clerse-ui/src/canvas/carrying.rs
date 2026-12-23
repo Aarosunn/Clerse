@@ -104,6 +104,7 @@ pub(crate) struct Arriving {
     chat: NodeId,
     what: Comes,
     to: Goes,
+    asked: Vec<Call>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -796,6 +797,10 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let refused = l.model.take_refused();
+        if (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(|c| refused.contains(c))) {
+            self.arriving = None;
+        }
         let Some(a) = &self.arriving else {
             return;
         };
@@ -960,7 +965,12 @@ fn put_down(
             _ => Goes::Free(rect),
         };
         let chat = c.chat;
-        *arriving = pull_out(l, &p.what).map(|what| Arriving { chat, what, to });
+        *arriving = pull_out(l, &p.what).map(|(what, asked)| Arriving {
+            chat,
+            what,
+            to,
+            asked,
+        });
         return arriving.is_some();
     }
     let Place::In(chat, target) = to else {
@@ -1023,7 +1033,7 @@ fn mover(d: &Drawn) -> Mover {
     }
 }
 
-fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
+fn pull_out(l: &mut Live, what: &Pull) -> Option<(Comes, Vec<Call>)> {
     let (calls, comes) = match what {
         Pull::Undock { head } => {
             let n = l.model.nodes.iter().find(|n| n.id == *head);
@@ -1052,9 +1062,9 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
         }
         Pull::Stays(_) => return None,
     };
-    let made = !calls.is_empty();
+    let asked = calls.clone();
     l.send_all(calls);
-    made.then_some(comes)
+    (!asked.is_empty()).then_some((comes, asked))
 }
 
 fn tile_card(

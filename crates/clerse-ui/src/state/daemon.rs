@@ -250,6 +250,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.never_written(req);
+        self.refused.push(call.clone());
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
@@ -541,8 +542,15 @@ impl Model {
         self.answered_all(call, ok, next)
     }
 
+    pub fn take_refused(&mut self) -> Vec<Call> {
+        std::mem::take(&mut self.refused)
+    }
+
     /// `next` with what has to go out for texts and values.
     fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
+        if !ok {
+            self.refused.push(call.clone());
+        }
         if ok {
             self.settle_lost_steps(call);
             self.tell_lost_clicks(call);

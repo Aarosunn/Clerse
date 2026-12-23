@@ -466,6 +466,7 @@ pub struct Model {
     /// `menu_refresh` sent a `project.list` whose answer loads the other projects instead of
     /// opening the current one.
     menu_list_pending: bool,
+    refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
     pub pick_folder: bool,
     /// The Views that answered `view.create` calls. The daemon may have handed back one that stood
@@ -633,6 +634,7 @@ impl Model {
             opened_at_chat: false,
             opened_on: Default::default(),
             menu_list_pending: false,
+            refused: vec![],
             subscribed: None,
             pick_folder: false,
             views_made: vec![],
