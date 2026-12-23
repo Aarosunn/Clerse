@@ -44,6 +44,7 @@ mod start;
 mod stream;
 mod tab_row;
 mod tips;
+mod unsent;
 mod versions;
 mod views;
 mod views_windows;

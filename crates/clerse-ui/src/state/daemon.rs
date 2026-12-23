@@ -217,7 +217,7 @@ impl Model {
 
     /// The nodes of `project` are in. A lost turn call from one of them has its message there and
     /// goes on as if it had been answered, or it never arrived and goes back to its text box.
-    fn settle_lost_sends(&mut self, project: ProjectId) {
+    pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let open = Some(project) == self.project;
             let nodes = match open {
@@ -246,7 +246,7 @@ impl Model {
 
     /// The asides of the open project are in: a lost question asked there is one of them, or it
     /// never arrived and goes back to its box.
-    fn settle_lost_asks(&mut self) {
+    pub(super) fn settle_lost_asks(&mut self) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let Call::AsideAsk { node_id, prompt } = &call else {
                 self.lost_sends.push((out, call));
