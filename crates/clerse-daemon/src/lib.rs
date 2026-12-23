@@ -53,6 +53,8 @@ pub fn find_agy() -> Option<PathBuf> {
 }
 pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
+pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,
@@ -61,9 +63,9 @@ pub struct Config {
     /// The `codex` of accounts that name none. If there is one and no account is Codex's, one is
     /// added. `None`: none was found; it is looked for again when an account needs it.
     pub codex_bin: Option<PathBuf>,
-    /// The `agy` (Antigravity) of accounts that name none. If there is one and no account is
-    /// Antigravity's, one is added. `None`: there is none, and it is not looked for again.
-    pub agy_bin: Option<PathBuf>,
+    /// Looks for the `agy` (Antigravity) of accounts that name none, each time one needs it. If there
+    /// is one at the start and no account is Antigravity's, one is added.
+    pub find_agy: FindBin,
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
@@ -124,7 +126,7 @@ pub(crate) struct App {
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
-    pub agy_bin: Option<PathBuf>,
+    pub(crate) find_agy: FindBin,
     pub(crate) codex: drivers::codex::shared::Connections,
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
@@ -566,7 +568,7 @@ impl App {
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
-            agy_bin: None,
+            find_agy: Arc::new(|| None),
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
@@ -645,7 +647,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         agent_server,
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
-        agy_bin: config.agy_bin,
+        find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         data_dir,
         ..App::idle(store)

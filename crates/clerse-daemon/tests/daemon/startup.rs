@@ -208,7 +208,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         db_path: d.join("other.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: d.join("transcripts"),
         agent_tools: None,
     };
@@ -236,7 +236,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         db_path: d.join("data/clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: d.join("transcripts"),
         agent_tools: None,
     };
@@ -384,7 +384,7 @@ async fn a_daemon_on_another_socket_is_refused_the_same_database() {
             db_path: d.join(db),
             claude_bin: "x".into(),
             codex_bin: None,
-            agy_bin: None,
+            find_agy: std::sync::Arc::new(|| None),
             transcripts_dir: d.join("transcripts"),
             agent_tools: None,
         };
@@ -410,7 +410,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };
@@ -436,7 +436,7 @@ async fn a_daemon_waits_for_one_that_is_stopping() {
             db_path: dir.path().join("clerse.db"),
             claude_bin: "x".into(),
             codex_bin: None,
-            agy_bin: None,
+            find_agy: std::sync::Arc::new(|| None),
             transcripts_dir: dir.path().join("transcripts"),
             agent_tools: None,
         };
@@ -465,7 +465,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         db_path: dir.path().join("clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };
@@ -495,7 +495,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         db_path: mine.join("clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
-        agy_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };

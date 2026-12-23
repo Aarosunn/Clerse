@@ -35,8 +35,8 @@ pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
         Driver::Codex => codex_bin(app, &a),
         Driver::Antigravity => agy_bin(app, &a).ok_or_else(|| {
             bad_request(format!(
-                "Antigravity is not installed: there is no `agy` for the account {}. Install it and \
-                 start the daemon again, or name it in the account",
+                "Antigravity is not installed: there is no `agy` for the account {}. Install it, or name \
+                 it in the account",
                 a.name
             ))
         })?,
@@ -104,7 +104,7 @@ pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, 
 }
 
 fn agy_bin(app: &App, a: &AccountRow) -> Option<PathBuf> {
-    (a.bin.as_ref().map(PathBuf::from)).or_else(|| app.agy_bin.clone())
+    (a.bin.as_ref().map(PathBuf::from)).or_else(|| (app.find_agy)())
 }
 
 fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
@@ -282,8 +282,8 @@ pub(crate) fn tell_news(app: &Arc<App>) {
 
 pub(crate) fn add_found(app: &Arc<App>) {
     for (bin, driver, name) in [
-        (&app.codex_bin, Driver::Codex, "Codex"),
-        (&app.agy_bin, Driver::Antigravity, "Antigravity"),
+        (app.codex_bin.clone(), Driver::Codex, "Codex"),
+        ((app.find_agy)(), Driver::Antigravity, "Antigravity"),
     ] {
         if bin.is_none() {
             continue;
