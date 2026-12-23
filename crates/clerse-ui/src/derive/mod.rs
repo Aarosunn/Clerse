@@ -414,7 +414,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let mut map = thread_map(&model.nodes);
+    let mut map = ui.windows.threads(&model.nodes);
     d.hidden = map.stand_in.keys().copied().collect();
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
     let index: HashMap<NodeId, usize> = model

@@ -170,7 +170,11 @@ struct Kept {
 
 /// The windows of the last derive.
 #[derive(Debug, Clone, Default)]
-pub struct Windows(RefCell<(Option<Outside>, HashMap<WinId, Kept>)>);
+pub struct Windows {
+    kept: RefCell<(Option<Outside>, HashMap<WinId, Kept>)>,
+    /// The threads, and the messages they were found in.
+    threads: RefCell<Option<(Vec<Shape>, Threads)>>,
+}
 
 /// A cache says nothing about the state it is in.
 impl PartialEq for Windows {
@@ -190,8 +194,22 @@ pub(super) struct Making<'a> {
 }
 
 impl Windows {
+    /// [`thread_map`]: the last one, while no message came, went or moved.
+    pub(super) fn threads(&self, nodes: &[Node]) -> Threads {
+        let shapes = || nodes.iter().map(Shape::of);
+        let mut last = self.threads.borrow_mut();
+        match &*last {
+            Some((of, threads)) if shapes().eq(of.iter().copied()) => threads.clone(),
+            _ => {
+                let threads = thread_map(nodes);
+                *last = Some((shapes().collect(), threads.clone()));
+                threads
+            }
+        }
+    }
+
     pub(super) fn making(&self, ctx: &Ctx, touched: Option<HashSet<NodeId>>) -> Making<'_> {
-        let (outside, was) = self.0.take();
+        let (outside, was) = self.kept.take();
         let now = Outside::of(ctx);
         Making {
             cache: self,
@@ -247,7 +265,7 @@ impl Making<'_> {
 
     /// All are made: they are what the next derive has.
     pub(super) fn done(self) {
-        self.cache.0.replace((Some(self.outside), self.now));
+        self.cache.kept.replace((Some(self.outside), self.now));
     }
 }
 

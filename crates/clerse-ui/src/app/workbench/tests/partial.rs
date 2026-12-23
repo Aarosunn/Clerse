@@ -187,6 +187,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
                 4 => c.title = Some(format!("Title {i}")),
                 5 => c.off_canvas = !c.off_canvas && n.parent_id.is_none(),
                 6 => c.docked = !c.docked && c.branch_of.is_some(),
+                7 if i == 3 || i == 9 => c.replaced = !c.replaced,
                 7 => c.hidden = !c.hidden,
                 8 => c.display_text = Some("said otherwise".into()),
                 _ => c.description = Some(format!("About {i}")),

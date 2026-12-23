@@ -76,6 +76,7 @@ pub(super) const ZERO: Rect = Rect {
     h: 0.,
 };
 
+#[derive(Debug, Clone)]
 pub(crate) struct Thread {
     /// The window id: the head's first attempt (the head itself unless its message was retried).
     pub(crate) head: NodeId,
@@ -87,6 +88,7 @@ pub(crate) struct Thread {
 }
 
 /// The threads to draw, and how nodes that are not drawn are reached.
+#[derive(Debug, Clone)]
 pub(crate) struct Threads {
     /// In tree order (see `threads`).
     pub(crate) list: Vec<Thread>,
@@ -96,6 +98,32 @@ pub(crate) struct Threads {
     pub(crate) groups: AttemptGroups,
 }
 
+/// All that [`thread_map`] reads of a message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Shape {
+    id: NodeId,
+    parent: Option<NodeId>,
+    resend_of: Option<NodeId>,
+    branch_of: Option<NodeId>,
+    branch: bool,
+    replaced: bool,
+    draft: bool,
+}
+
+impl Shape {
+    pub(super) fn of(n: &Node) -> Self {
+        Shape {
+            id: n.id,
+            parent: n.parent_id,
+            resend_of: n.content.resend_of,
+            branch_of: n.content.branch_of,
+            branch: n.is_branch(),
+            replaced: n.content.replaced,
+            draft: n.status == NodeStatus::Draft,
+        }
+    }
+}
+
 /// Threads in tree order (see `thread_map`).
 pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
     thread_map(nodes).list
@@ -103,7 +131,7 @@ pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
 
 /// Threads in tree order, each message at the attempt that stands (ADR 0024). `nodes` is in
 /// preorder (a parent before its children). A branch starts a thread of its own
-/// ([`Node::is_branch`]).
+/// ([`Node::is_branch`]). What it reads of a message is in [`Shape`].
 pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
