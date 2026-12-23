@@ -65,6 +65,31 @@ fn a_press_on_an_answer_never_ends_on_the_next_question(cx: &mut TestAppContext)
     assert_eq!((given(&wb, cx), responses(&sent(&wb, cx))), (1, vec![]));
 }
 
+/// The connection is back before its loss is told: a question that is still here takes its time from
+/// the daemon's list, and keeps the answer given so far.
+#[gpui::test]
+fn a_kept_question_takes_its_time_from_the_daemons_list(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx, 2);
+    press_key(cx, "1", false);
+    let asked = Call::EventsSubscribe { project_id: 1 };
+    let now = crate::chat::live::unix_ms();
+    for time in [(Some(now + 60_000), Some(now)), (None, None)] {
+        wb.update(cx, |t, _| {
+            let m = &mut t.live_mut().unwrap().model;
+            m.on_closed("gone");
+            m.on_connected();
+            let mut waits = m.permissions.clone();
+            (waits[0].deadline_ms, waits[0].counts_from) = time;
+            m.on_response(&asked, Ok(json!(waits)));
+            let [p] = &m.permissions[..] else {
+                panic!("{:?}", m.permissions)
+            };
+            assert_eq!((p.deadline_ms, p.counts_from), time);
+            assert_eq!(m.question_index(), 1);
+        });
+    }
+}
+
 /// `i` leads to the text box and is no answer.
 #[gpui::test]
 fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
