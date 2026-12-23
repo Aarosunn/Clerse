@@ -260,7 +260,7 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
 }
 
 /// Pids of the fake `claude` processes this env started, in order.
-fn fake_pids(env: &Env) -> Vec<u32> {
+pub fn fake_pids(env: &Env) -> Vec<u32> {
     env.log()
         .lines()
         .filter_map(|l| l.strip_prefix("pid ")?.parse().ok())

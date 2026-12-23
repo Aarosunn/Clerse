@@ -240,6 +240,12 @@ impl Translator {
         !self.quiet && (self.agents_open() || self.owed.iter().any(Owed::report_due))
     }
 
+    /// The agents that have ended and whose report has not been told in a whole turn.
+    pub(crate) fn untold(&self) -> Vec<String> {
+        let due = self.owed.iter().filter(|o| o.report_due());
+        due.map(|o| o.task.clone()).collect()
+    }
+
     /// An agent has ended, and the turn with its report is still to come.
     pub(crate) fn report_comes(&self) -> bool {
         self.begun.is_some() || self.owed.iter().any(|o| o.report_due() && !o.seen)

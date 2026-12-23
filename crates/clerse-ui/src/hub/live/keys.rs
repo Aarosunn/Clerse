@@ -21,18 +21,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         focus_sheet(st, key == "ctrl-l");
         return None;
     }
-    // A deny reason belongs to its request: if that request left (timed out, answered on the
-    // canvas) the box ends and its text is dropped. A key typed for the box (text, Enter) is
-    // spent on it, so it never answers the request that slid into the row; any other key acts
-    // on Waiting as shown.
-    if st.editing == Editing::Why && Ctx::new(live, st).exact().is_none() {
-        st.editing = Editing::None;
-        st.text.clear();
-        pin(st, live);
-        if typed(key) || key == "enter" {
-            return None;
-        }
-    }
     if st.editing == Editing::Spill {
         waiting::spill_key(st, live, key);
         return None;
