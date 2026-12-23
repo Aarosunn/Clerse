@@ -455,7 +455,121 @@ fn close(text: &str) -> (String, Vec<usize>) {
         return (s, fresh);
     }
     let (head, para) = text.split_at(tail.min(text.len()));
-    (format!("{head}{}", close_inline(para)), fresh)
+    let para = without_open_link(para);
+    (format!("{head}{}", close_inline(&para)), fresh)
+}
+
+/// `[text](htt`, a link still being written, is `text`; so is that of a picture.
+fn without_open_link(p: &str) -> Cow<'_, str> {
+    let b = p.as_bytes();
+    let mut open = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let run = fence_len(&p[i..], '`');
+                let after = i + run;
+                let Some(end) = code_end(&p[after..], run) else {
+                    break;
+                };
+                i = after + end;
+                continue;
+            }
+            b'[' => open.push(i),
+            b']' => {
+                let from = open.pop().filter(|_| b.get(i + 1) == Some(&b'('));
+                if let Some(from) = from
+                    && let Address::Open = address(&p[i + 2..])
+                {
+                    let before = &p[..from];
+                    let before = before.strip_suffix('!').unwrap_or(before);
+                    return format!("{before}{}", &p[from + 1..i]).into();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    p.into()
+}
+
+/// Where the code ends that a run of `run` backticks began.
+fn code_end(p: &str, run: usize) -> Option<usize> {
+    let mut i = 0;
+    while let Some(at) = p[i..].find('`') {
+        let n = fence_len(&p[i + at..], '`');
+        i += at + n;
+        if n == run {
+            return Some(i);
+        }
+    }
+    None
+}
+
+enum Address {
+    Open,
+    /// How long it is, with its `)`.
+    Whole(usize),
+    /// What stands there makes no link.
+    No,
+}
+
+/// `text` begins behind the `(` of a link. CommonMark: an address without blanks, or in `<>`, and a
+/// title in quotes or brackets may follow it.
+fn address(text: &str) -> Address {
+    let ends = |s: &str, end: char| {
+        let mut escaped = false;
+        s.find(|c| {
+            let is = c == end && !escaped;
+            escaped = c == '\\' && !escaped;
+            is
+        })
+    };
+    let whole = |rest: &str| match rest.chars().next() {
+        None => Address::Open,
+        Some(')') => Address::Whole(text.len() - rest.len() + 1),
+        Some(_) => Address::No,
+    };
+    let to = text.trim_start();
+    let after = if let Some(inner) = to.strip_prefix('<') {
+        match ends(inner, '>') {
+            Some(at) => &inner[at + 1..],
+            None if inner.contains('\n') => return Address::No,
+            None => return Address::Open,
+        }
+    } else {
+        let (mut depth, mut escaped) = (0, false);
+        let end = to.find(|c: char| {
+            let plain = !std::mem::take(&mut escaped);
+            match c {
+                '\\' => escaped = plain,
+                '(' if plain => depth += 1,
+                ')' if plain && depth == 0 => return true,
+                ')' if plain => depth -= 1,
+                _ => return c.is_whitespace(),
+            }
+            false
+        });
+        match end {
+            Some(at) => &to[at..],
+            None => return Address::Open,
+        }
+    };
+    let title = after.trim_start();
+    let close = match title.chars().next() {
+        Some(quote @ ('"' | '\'')) => quote,
+        Some('(') => ')',
+        _ => return whole(title),
+    };
+    if title.len() == after.len() {
+        return Address::No;
+    }
+    let inner = &title[1..];
+    match ends(inner, close) {
+        Some(at) => whole(inner[at + 1..].trim_start()),
+        None => Address::Open,
+    }
 }
 
 fn fence_len(s: &str, c: char) -> usize {
@@ -483,6 +597,13 @@ fn close_inline(p: &str) -> String {
     let mut i = 0;
     while i < n {
         let c = cs[i];
+        if code.is_none() && cs[i..].starts_with(&[']', '(']) {
+            let rest: String = cs[i + 2..].iter().collect();
+            if let Address::Whole(len) = address(&rest) {
+                i += 2 + rest[..len].chars().count();
+                continue;
+            }
+        }
         if !matches!(c, '`' | '*' | '_' | '~') {
             i += 1;
             continue;
