@@ -62,7 +62,14 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
         key("a", "always allow Bash in this project", false),
         key("n", "deny", false),
     ];
-    permission_card_with_soon(title, command, "41 s left", false, buttons, preview)
+    let ask = PermAsk {
+        title,
+        command,
+        time_left: "41 s left",
+        soon: false,
+        preview,
+    };
+    permission_card_with_soon(ask, buttons)
 }
 
 fn selected_body() -> Div {

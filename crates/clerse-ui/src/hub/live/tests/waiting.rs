@@ -122,7 +122,7 @@ fn j_and_k_move_the_open_row_and_stop_at_the_ends() {
     assert_eq!(
         o.buttons
             .iter()
-            .map(|b| (b.key.as_str(), b.label.as_str()))
+            .map(|b| (b.key.cap(), b.label.as_str()))
             .collect::<Vec<_>>(),
         [
             ("y", "allow once"),
@@ -167,7 +167,7 @@ fn a_holds_allow_always_and_names_the_tool_and_project() {
         .1
         .buttons
         .iter()
-        .find(|b| b.key == "a")
+        .find(|b| b.key == KeyBtn::Always)
         .cloned();
     assert_eq!(
         a.map(|b| b.label),
@@ -290,12 +290,7 @@ fn questions_are_only_denied_or_opened_here() {
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[0].text, "Which DB?");
     assert_eq!(w.rows[0].glyph, Glyph::Message);
-    let labels: Vec<_> = open_row(&w)
-        .1
-        .buttons
-        .iter()
-        .map(|b| b.key.clone())
-        .collect();
+    let labels: Vec<_> = open_row(&w).1.buttons.iter().map(|b| b.key.cap()).collect();
     assert_eq!(labels, ["n", "N", "↵"]);
     assert_eq!(
         key(&mut st, &l, "c"),
@@ -710,7 +705,7 @@ fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
         panic!("{:?}", o.details)
     };
     assert!(why.contains("the project's settings"), "{why}");
-    assert!(o.buttons.iter().all(|b| b.key != "a"));
+    assert!(o.buttons.iter().all(|b| b.key != KeyBtn::Always));
     key(&mut st, &l, "a");
     assert_eq!(sent(&mut st, &l), []);
 }
@@ -740,7 +735,7 @@ fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
     assert_eq!(lines, ["/w/a.rs", "/w/b.rs"]);
     assert_eq!(o.details, ["opens /srv for writing"]);
     assert_eq!(o.agent, "Codex");
-    let keys: String = o.buttons.iter().map(|b| b.key.as_str()).collect();
+    let keys: String = o.buttons.iter().map(|b| b.key.cap()).collect();
     assert_eq!(keys, "ynN↵");
 }
 

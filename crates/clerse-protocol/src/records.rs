@@ -138,6 +138,11 @@ impl Default for Project {
 /// Always the first collection, never deleted or moved. The migration seeds it with this id.
 pub const INBOX: CollectionId = 1;
 
+/// How long a request waits for its answer while `permission_timeout_secs` is not set.
+pub const PERMISSION_TIMEOUT_DEFAULT_SECS: u32 = 60;
+/// The longest `permission_timeout_secs`; the shortest is 1.
+pub const PERMISSION_TIMEOUT_MAX_SECS: u32 = 86_400;
+
 fn inbox() -> CollectionId {
     INBOX
 }

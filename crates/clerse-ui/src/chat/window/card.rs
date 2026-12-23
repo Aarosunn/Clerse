@@ -349,14 +349,12 @@ impl ThreadWindow {
                     .into_any_element()
             }
             Body::Image {
-                name,
-                media_type,
-                bytes,
+                name, media_type, ..
             } => {
                 let win = self.win.id;
                 let on = self.on_event.clone();
-                let label = crate::viewer::image_bar_label(name, &bytes.0);
-                let natural = crate::viewer::image_dimensions(&bytes.0);
+                let natural = self.picture_size();
+                let label = crate::viewer::image_bar_label(name, natural);
                 let content = match self.picture() {
                     Some(p) => gpui::img(p)
                         .size_full()

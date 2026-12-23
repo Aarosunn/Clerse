@@ -127,29 +127,12 @@ impl Rail {
 }
 
 fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
-    let vp = window.viewport_size();
     let leaving = d.on.is_none();
     let (pick, dismiss) = match d.on {
         Some((p, x)) => (Some(p), Some(x)),
         None => (None, None),
     };
-    let backdrop = dismiss.map(|dismiss| {
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("add-drawer-backdrop")
-                    .occlude()
-                    .flex_none()
-                    .w(vp.width)
-                    .h(vp.height)
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                        cx.stop_propagation();
-                        dismiss(w, cx)
-                    }),
-            ),
-        )
-        .with_priority(1)
-    });
+    let backdrop = dismiss.map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
     let rows = d.rows.into_iter().enumerate().map(|(i, r)| {
         let group = gpui::SharedString::from(format!("add-row-group-{i}"));
         let live = !r.disabled;

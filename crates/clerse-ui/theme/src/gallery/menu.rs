@@ -93,7 +93,7 @@ pub(super) fn menu_page() -> impl IntoElement {
                 div(),
             )),
     );
-    let buttons = spaced("buttons: primary, ghost, danger; the live count", 420., 10.)
+    let buttons = spaced("buttons: primary, ghost, danger", 420., 10.)
         .child(
             row()
                 .child(button("Open", ButtonKind::Primary).key("↵"))
@@ -103,8 +103,7 @@ pub(super) fn menu_page() -> impl IntoElement {
             row()
                 .child(button("Archive", ButtonKind::Ghost).key("d"))
                 .child(button("Delete", ButtonKind::Danger).key("x")),
-        )
-        .child(row().child(live_count(4)));
+        );
     let search = spaced("search field", 420., 10.).child(search_field_sized(
         "Search Recent",
         Some("/"),

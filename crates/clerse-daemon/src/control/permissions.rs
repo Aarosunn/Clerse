@@ -229,8 +229,6 @@ impl Drop for Asks {
     }
 }
 
-const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
-
 #[derive(Default)]
 pub struct Permissions {
     inner: Mutex<Inner>,
@@ -383,11 +381,11 @@ impl Ask {
     }
 }
 
-const MAX_TIMEOUT_SECS: f64 = 86_400.0;
-
 /// The `permission_timeout_secs` setting clamped to [1, 86400]; missing → default.
 fn timeout_secs(setting: Option<f64>) -> f64 {
-    setting.map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
+    let max = f64::from(clerse_protocol::PERMISSION_TIMEOUT_MAX_SECS);
+    let default = f64::from(clerse_protocol::PERMISSION_TIMEOUT_DEFAULT_SECS);
+    setting.map_or(default, |s| s.clamp(1.0, max))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
