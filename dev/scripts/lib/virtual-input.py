@@ -1,34 +1,18 @@
 #!/usr/bin/env python3
-"""A virtual pointer and keyboard for a (headless) wlroots compositor, driven line by line on stdin.
+"""A virtual pointer and keyboard for a headless wlroots compositor: virtual-input.py WIDTH HEIGHT (the layout's logical px).
 
-    virtual-input.py WIDTH HEIGHT     (the output layout's size in logical px)
+Prints `ready`, then reads commands on stdin, one a line, and answers each with `ok` once the compositor has handled it (the
+client may not have drawn the result yet) or `error: ...`:
+    move X Y | down B | up B      layout px, whole; B: left, middle or right
+    wheel DY | scroll DY          a mouse wheel, 15 for each notch | px of a touchpad (gpui makes 3 px of each); + is down
+    keys ARGS                     as wtype takes them, split as a shell would: a word, -k NAME, -M MOD / -m MOD (press /
+                                  release), -s MS a pause, -d MS the pause after each key (10); US keys, others are an error
 
-Commands, one per line; each is answered on stdout with `ok` once the compositor has handled it
-(a wl_display.sync round trip: the events are on their way to the client, which may not have
-drawn the result yet), or `error: ...`:
-    move X Y      put the pointer at X Y (layout px, integers): one absolute motion
-    down B / up B press / release button B: left, middle or right
-    wheel DY      a turn of a mouse wheel: 15 for each notch, as a real one sends (signed; positive scrolls down)
-    scroll DY     DY px of a touchpad's vertical scroll (gpui makes 3 px of each)
-    keys ARGS     type; ARGS as wtype takes them, split as a shell would (quotes keep spaces): a word is typed,
-                  -k NAME one key, -M MOD / -m MOD press / release a modifier, -s MS a pause, -d MS the pause after
-                  each key (10). A US keyboard: a character it does not have is an error, and nothing is typed.
-
-Why a device of our own: a headless sway has no input devices, so its seat has no pointer and
-clients never bind a wl_pointer. `swaymsg seat seat0 cursor set|press|release` is not enough
-even once a device exists: `cursor set` warps without a motion event, so while a button is held
-(sway's "down" state) the client gets no motion at all and a drag never moves (checked against
-gpui's WAYLAND_DEBUG log: only wl_pointer.frame() between press and release). Events sent by a
-zwlr_virtual_pointer_v1 go through the compositor's normal pointer path, drags included.
-
-Why one keyboard that stays, not a `wtype` per text: each wtype brings a new keyboard and keymap and takes them away
-again. The client drops keys while it switches, and forgets a button the pointer holds.
-
-Python 3.10+ (`match`), standard library only: it speaks the Wayland wire format (u32 words in the host's byte order; a
-message is object id, then size << 16 | opcode, then the arguments; strings are length-prefixed,
-NUL-ended and padded to 4 bytes). Prints `ready` once the device exists. Exits 0 when stdin closes or the
-compositor hangs up, 1 on a protocol error.
-"""
+A headless sway has no input devices. `swaymsg seat seat0 cursor set` warps without a motion event, so a client sees no
+drag; zwlr_virtual_pointer_v1 takes the normal path. One keyboard stays, because each wtype brings and removes a keymap, and
+the client drops keys while it switches.
+Python 3.10+, standard library only (it speaks the Wayland wire format). Exits 0 when stdin closes or the compositor hangs
+up, 1 on a protocol error."""
 
 import os
 import select
@@ -48,14 +32,13 @@ NOTCH = 15  # the axis value of one wheel notch (libinput: 15 degrees)
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 # zwp_virtual_keyboard_v1 request opcodes (virtual-keyboard-unstable-v1.xml)
 KEYMAP, KEY, MODIFIERS = 0, 1, 2
-# The keymap by name: the compositor compiles it and hands the client the whole of it.
 KEYMAP_TEXT = b"""xkb_keymap {
   xkb_keycodes { include "evdev+aliases(qwerty)" };
   xkb_types { include "complete" };
   xkb_compat { include "complete" };
   xkb_symbols { include "pc+us+inet(evdev)" };
 };\0"""
-MODS = {"shift": (1, 42), "ctrl": (4, 29), "alt": (8, 56), "logo": (64, 125)}  # xkb mask, key code
+MODS = {"shift": (1, 42), "ctrl": (4, 29), "alt": (8, 56), "logo": (64, 125)}
 ROWS = [  # US keys from their first key code: plain, with Shift
     (2, "1234567890-=", "!@#$%^&*()_+"),
     (16, "qwertyuiop[]", "QWERTYUIOP{}"),
@@ -63,11 +46,11 @@ ROWS = [  # US keys from their first key code: plain, with Shift
     (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
     (57, " ", " "),
 ]
-CHARS = {}  # character -> (key code, needs Shift)
+CHARS = {}
 for first, plain, shifted in ROWS:
     CHARS |= {ch: (first + i, True) for i, ch in enumerate(shifted)}
     CHARS |= {ch: (first + i, False) for i, ch in enumerate(plain)}
-NAMES = {  # xkb key names that are no single character
+NAMES = {
     "Escape": 1, "BackSpace": 14, "Tab": 15, "Return": 28, "Shift_L": 42, "Home": 102, "Up": 103, "Prior": 104,
     "Left": 105, "Right": 106, "End": 107, "Down": 108, "Next": 109, "Delete": 111,
     **{f"F{n}": 58 + n for n in range(1, 11)}, "F11": 87, "F12": 88,
@@ -127,12 +110,11 @@ class Connection:
         while len(buf) < n:
             chunk = self.sock.recv(n - len(buf))
             if not chunk:
-                sys.exit(0)  # the compositor hung up: nothing left to point at
+                sys.exit(0)
             buf += chunk
         return buf
 
     def event(self):
-        """The next event as (object, opcode, body); exits on wl_display.error."""
         obj, word = struct.unpack("=II", self.recv_exact(8))
         body = self.recv_exact((word >> 16) - 8)
         if obj == DISPLAY and word & 0xFFFF == 0:  # wl_display.error(object, code, message)
@@ -151,7 +133,6 @@ class Connection:
 
 
 def create_devices(c):
-    """The pointer and the keyboard on the default seat: their object ids."""
     registry = c.new_id()
     c.send(DISPLAY, 1, registry)  # wl_display.get_registry
     names = {}
@@ -177,7 +158,7 @@ def create_devices(c):
     c.send(manager, 0, 0, pointer)  # create_virtual_pointer(seat = null: the default seat, id)
     c.send(key_manager, 0, seat, keyboard)  # create_virtual_keyboard(seat, id)
     c.send_keymap(keyboard)
-    c.roundtrip()  # a refused bind or create arrives as wl_display.error before this returns
+    c.roundtrip()
     # The seat takes a keyboard as its own at its first key, and an app started before that gets no keymap.
     press(c, keyboard, NAMES["Shift_L"], 0, 0)
     c.roundtrip()
@@ -185,7 +166,6 @@ def create_devices(c):
 
 
 def press(c, keyboard, code, held, extra):
-    """One key down and up, with `extra` modifiers added to the `held` ones for it."""
     if extra & ~held:
         c.send(keyboard, MODIFIERS, held | extra, 0, 0, 0)
     c.send(keyboard, KEY, now_ms(), code, 1)
@@ -195,7 +175,6 @@ def press(c, keyboard, code, held, extra):
 
 
 def key_of(name):
-    """(key code, modifier mask) of a key name or a character; KeyError for one there is not."""
     if name in NAMES:
         return NAMES[name], 0
     code, shift = CHARS[NAMED_CHARS.get(name, name)]
@@ -203,7 +182,6 @@ def key_of(name):
 
 
 def parse_keys(text):
-    """The steps of a `keys` command, all checked before the first is sent: (verb, value)."""
     steps, words = [], iter(shlex.split(text))
     for word in words:
         match word:
@@ -238,7 +216,6 @@ def type_keys(c, keyboard, steps):
 
 
 def run(c, pointer, keyboard, width, height, line):
-    """Send one command's events; the error text for a bad command, else None."""
     if line.startswith("keys "):
         try:
             steps = parse_keys(line.removeprefix("keys "))
@@ -251,12 +228,12 @@ def run(c, pointer, keyboard, width, height, line):
         case ["down" | "up" as verb, button] if button in BUTTONS:
             c.send(pointer, BUTTON, now_ms(), BUTTONS[button], 1 if verb == "down" else 0)
         case ["wheel", dy] if is_int(dy.removeprefix("-")) and int(dy) and int(dy) % NOTCH == 0:
-            c.send(pointer, AXIS_SOURCE, 0)  # wheel
+            c.send(pointer, AXIS_SOURCE, 0)
             # axis_discrete(time, vertical = 0, wl_fixed value, notches). A wheel says its notches beside the
             # value; clients scroll by those (gpui drops a wheel's value without them).
             c.send(pointer, AXIS_DISCRETE, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF, (int(dy) // NOTCH) & 0xFFFFFFFF)
         case ["scroll", dy] if dy.lstrip("-").isdigit():
-            c.send(pointer, AXIS_SOURCE, 1)  # finger
+            c.send(pointer, AXIS_SOURCE, 1)
             # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
             c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
@@ -277,7 +254,7 @@ def main():
     while True:
         ready, _, _ = select.select([0, c.sock], [], [])
         if c.sock in ready:
-            c.event()  # only leftovers (delete_id); a hang-up or a protocol error ends the process
+            c.event()
             continue
         chunk = os.read(0, 4096)
         if not chunk:

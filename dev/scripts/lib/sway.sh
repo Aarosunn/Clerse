@@ -16,7 +16,6 @@
 
 sway_pid=
 
-# The render node of the boot GPU, or nothing.
 sway_render_node() {
   local dev
   for dev in /sys/class/drm/renderD*/device; do

@@ -24,7 +24,6 @@ export CLERSE_SOCKET="$work/clerse.sock"
 export CLERSE_DATA_DIR="$work/data"
 export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
 export CLERSE_CLAUDE_BIN="$fake_claude"
-# No Codex: the daemon would give the one on this computer an account.
 export CLERSE_CODEX_BIN=none
 export CLERSE_AGY_BIN=none
 unset CLERSE_NO_MOTION || true
@@ -42,7 +41,6 @@ cleanup() {
     kill "$daemon_pid" 2>/dev/null || true
     wait "$daemon_pid" 2>/dev/null || true
   fi
-  # Stop any daemon spawned by the UI on our private socket.
   stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
 }
@@ -160,7 +158,6 @@ case "$scenario" in
     keys -M ctrl n -m ctrl -s 400 -k Return
     wait_projects_1
     keys -k Return -s 300 "explain the canvas pipeline" -k Return
-    # Wait for the 800-chunk (~4000-token) stream to complete + FrameStats quiet flush.
     done_stream=0
     for _ in $(seq 120); do
       if [ -s "$work/stats.json" ] && jq -e '(.deltas // 0) >= 750 and .stream != null' "$work/stats.json" >/dev/null 2>&1; then
@@ -174,8 +171,6 @@ case "$scenario" in
     ;;
 
   drag)
-    # Only a live project can be arranged: three chats with a long reply each, seen from afar, and
-    # the first one dragged by its section's tab across the free canvas beside them.
     python3 "$perf_py" gen-stream "$work/stream.ndjson"
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=0
@@ -197,7 +192,6 @@ case "$scenario" in
     keys -k Return
     sleep 1
     pointer_start
-    # 600 glide steps * ~16 ms = ~10 s of continuous dragging.
     pointer_run "
       hover 170 33; down;
       glide 700 150 100; glide 1100 150 100; glide 1100 500 100; glide 600 500 100; glide 600 150 100; glide 170 33 100;
@@ -226,7 +220,6 @@ case "$scenario" in
     sleep 0.8
     keys -k Return
     sleep 2
-    # A step every 150 ms, less than a glide takes: the camera moves all the time.
     keys -d 150 "=============" -s 400 0 -s 600 "=============" -s 400 0
     sleep 1.2
     ;;
@@ -237,7 +230,6 @@ case "$scenario" in
     ;;
 esac
 
-# Let the 1 s FrameStats ticker flush the final snapshot before reading RSS and stats.
 sleep 1.1
 
 ui_pid=$(<"$work/ui.pid")

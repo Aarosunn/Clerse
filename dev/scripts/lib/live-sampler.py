@@ -2,20 +2,15 @@
 """Sampler and process counter for dev/scripts/lib/live.sh (functional passes of the real window).
 
   live-sampler.py run <out-dir> <work-dir> <sock> [interval-s]
-      every <interval-s> (default 10) appends a row to <out-dir>/samples.csv:
-        time (unix s), ui_rss_kb, daemon_rss_kb, ui_cpu_pct, claude_procs, state
-      reads the pids from <work-dir>/ui.pid and <work-dir>/daemon.pid (the files live.sh keeps current;
-      a pid file that is missing or empty means "not started yet" or "stopped on purpose": no check).
-      Every sample also captures the screen to <work-dir>/last.png (the one before it stays as
-      last-good.png). A pid that was alive and is gone (or a zombie) is a crash: the sampler copies the
-      two shots and the logs to <out-dir>/crash/, writes <out-dir>/FAILED with what died and when, keeps
-      sampling (so soak.md still has numbers) and does not report the same death twice.
-      Stops when <work-dir>/sampler.stop exists.
+      every <interval-s> (default 10) a row in <out-dir>/samples.csv and the screen in <work-dir>/last.png, for the
+      pids in <work-dir>/ui.pid and daemon.pid (missing or empty: no check), until <work-dir>/sampler.stop exists.
+      A pid that is gone, or a zombie, is a crash: the last two shots and the logs go to <out-dir>/crash/, a line to
+      <out-dir>/FAILED, once for each death; it goes on sampling.
   live-sampler.py claude-count <sock>
-      prints how many claude processes (the real binary, its wrappers, the fake) carry CLERSE_SOCKET=<sock>
-      in their environment: the ones the daemon of that session started, whoever their parent is now.
+      how many claude processes (the real binary, its wrappers, the fake) have CLERSE_SOCKET=<sock> in their
+      environment, whoever their parent is.
   live-sampler.py claude-pids <sock>
-      the same, one pid per line with its command line (for the leftover report).
+      the same, one pid a line with its command line.
 """
 import os
 import shutil
@@ -37,7 +32,6 @@ def read_pid(path):
 
 
 def proc_status(pid):
-    """(state letter, VmRSS kB) or None when the process is gone."""
     try:
         with open(f"/proc/{pid}/status") as f:
             text = f.read()
@@ -53,7 +47,6 @@ def proc_status(pid):
 
 
 def claude_processes(sock):
-    """[(pid, cmdline)] of claude-like processes whose environment names this session's socket."""
     want = f"CLERSE_SOCKET={sock}".encode()
     me = {os.getpid(), os.getppid()}
     found = []
@@ -81,7 +74,6 @@ def claude_processes(sock):
 
 
 def capture(work):
-    """grim inside the session's sway, to last.png (the previous one becomes last-good.png)."""
     last, good = f"{work}/last.png", f"{work}/last-good.png"
     tmp = f"{work}/sampler-shot.png"
     done = f"{work}/sampler-shot.done"
@@ -115,7 +107,7 @@ def run(out, work, sock, interval):
             f.write("time,ui_rss_kb,daemon_rss_kb,ui_cpu_pct,claude_procs,state\n")
     seen_alive = {"ui": False, "daemon": False}
     reported = set()
-    prev = {}  # pid -> (ticks, wall)
+    prev = {}
     while not os.path.exists(f"{work}/sampler.stop"):
         now = time.time()
         row = {}

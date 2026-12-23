@@ -21,8 +21,8 @@ from pathlib import Path
 from proc_cpu import CLK, cpu_ticks
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
-PACE = 0.4  # seconds between two rounds, at least: a debug build of the app has to keep up
-GONE = 120  # an app that is as many seconds behind counts as one that hangs
+PACE = 0.4
+GONE = 120
 FLAT = ("files", "threads", "children", "queued")
 
 
@@ -59,7 +59,6 @@ class Client:
         return self.events.pop(0) if self.events else self.line()
 
     def turn(self, node, prompt):
-        """The reply, once it has ended; whatever it asks is denied."""
         self.events.clear()
         reply = self.call("turn.send", node_id=node, prompt=prompt)["assistant_node"]["id"]
         while True:
@@ -99,15 +98,13 @@ def shell_fixture(output):
 
 
 def seed(work, chats):
-    """Chats of 20 replies in workspace 1, eight at a time."""
     Path(work, "text.ndjson").write_text("".join(json.dumps(line) + "\n" for line in text_fixture()))
     Path(work, "play.sh").write_text(f"export FAKE_CLAUDE_FIXTURE='{work}/text.ndjson'\n")
     first = Client(f"{work}/clerse.sock")
     first.call("project.add", path=f"{work}/project")
-    # 64 MB: a few idle processes, not one per chat.
     for key, most in (("live_memory_mb", 64), ("max_concurrent_turns", 12)):
         first.call("settings.set", scope="global", key=key, value=most)
-    left = iter(range(chats))  # shared: each chat goes to one of them
+    left = iter(range(chats))
     failed = []
 
     def fill():
@@ -128,7 +125,6 @@ def seed(work, chats):
         w.join()
     if failed:
         sys.exit(f"soak: the seed failed: {failed[0]}")
-    # A new connection: the daemon has let go of the first, which read nothing meanwhile.
     Client(f"{work}/clerse.sock").call("settings.set", scope="global", key="max_concurrent_turns", value=None)
 
 
@@ -141,10 +137,10 @@ class Soak:
         self.c.call("events.subscribe", project_id=1)
         self.rows = []
         self.t0 = time.time()
-        self.ignored = None  # a client that does not read
-        self.took = 0  # seconds the last round needed
+        self.ignored = None
+        self.took = 0
         self.hung = False
-        self.titles, self.shown = [], -1  # when each was given to the first chat, and the last one the app drew
+        self.titles, self.shown = [], -1
         self.write("text", text_fixture())
         output = self.work / "tasks/b.output"
         output.write_text("said by b\n")
@@ -157,7 +153,6 @@ class Soak:
         (self.work / f"{name}.ndjson").write_text("".join(json.dumps(line) + "\n" for line in lines))
 
     def plays(self, fixture, keep):
-        """From now on new processes play `fixture`; `keep`: they stay after their turn."""
         path = self.work / f"{fixture}.ndjson"
         if not path.exists():
             path = FIXTURES / f"{fixture}.ndjson"
@@ -167,7 +162,6 @@ class Soak:
             self.c.call("settings.set", scope="global", key="live_memory_mb", value=mb)
         self.last = self.c.call("branch.create", project_id=1)["id"]
 
-    # ---- one round of each phase
     def text(self, n):
         if n == 0:
             self.plays("text", True)
@@ -222,9 +216,7 @@ class Soak:
         self.last = self.c.turn(self.last, f"say something, {n}")
         self.c.call("chat.clear", node_id=self.last)
 
-    # ---- samples
     def queued(self):
-        """Bytes that wait in the socket, for either side to read them."""
         said = subprocess.run(["ss", "-xnH", "src", f"unix:{self.path}"], capture_output=True, text=True).stdout
         return sum(int(f[2]) + int(f[3]) for f in map(str.split, said.splitlines()) if len(f) > 3 and f[1] == "ESTAB")
 
@@ -257,7 +249,6 @@ class Soak:
             f.write(",".join(map(str, row.values())) + "\n")
 
     def look(self):
-        """Seconds the app is behind: the age of the oldest title it has not shown."""
         try:
             drawn = json.loads(Path(os.environ["CLERSE_UI_MAP"]).read_text())
         except (OSError, ValueError):
@@ -273,17 +264,15 @@ class Soak:
         self.titles.append(time.time())
 
     def catches_up(self):
-        """Seconds until the app shows a title given now."""
         self.give_title()
         began = time.time()
-        limit = 5 if self.hung else GONE  # once it was gone for so long, it is only looked at again
+        limit = 5 if self.hung else GONE
         while self.look() and time.time() < began + limit:
             time.sleep(0.05)
         self.hung = self.look() > 0
         return self.look() or time.time() - began
 
     def run_until(self, phases, until):
-        """All phases, again and again. Each time has the same new chats, so what one time leaves behind shows."""
         times = [{}]
         while time.time() + len(phases) * (self.secs + 5) < until or len(self.rows) == 0:
             start = len(self.rows)
@@ -310,7 +299,7 @@ class Soak:
                     self.sample(phase, n)
                     due = time.time() + 3
             self.rounds.append(n)
-            if self.ignored:  # or what the daemon keeps for it counts as the next phases'
+            if self.ignored:
                 self.ignored.sock.close()
                 self.ignored = None
             late = [r["app_behind_s"] for r in self.rows if r["phase"] == phase]
@@ -333,11 +322,10 @@ class Soak:
             for c in columns:
                 slope = 100 * line_slope([(r["rounds"], r[c]) for r in half])
                 cells.append(f"{slope:.1f} (at {half[-1][c]})")
-                # Flat: the second half never needs more than the first did, one aside for what comes and goes.
                 first = max(r[c] for r in rows[:len(rows) // 2])
                 least = min(r[c] for r in half[len(half) // 2:])
                 if phase == "deaf" and c == "queued":
-                    continue  # nobody reads them: the kernel's limit holds, and the daemon's memory shows the rest
+                    continue
                 if c.split("_")[-1] in FLAT and least > first + (65536 if c == "queued" else 1):
                     bad.append(f"{phase}: {c} went from {first} to {least}")
             out.append(f"| {phase} | {rows[-1]['rounds']} | " + " | ".join(cells) + " |")
@@ -352,7 +340,6 @@ class Soak:
 
 
 def line_slope(points):
-    """Of the straight line that fits best."""
     mx = sum(x for x, _ in points) / len(points)
     my = sum(y for _, y in points) / len(points)
     over = sum((x - mx) ** 2 for x, _ in points)
