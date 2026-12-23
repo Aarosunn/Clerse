@@ -371,6 +371,9 @@ impl Workbench {
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
         }
+        for (node, what) in m.answers_unsaved() {
+            at(node, what, &mut all);
+        }
         for call in m.never_sent() {
             match call {
                 Call::TurnSend {
@@ -577,6 +580,17 @@ impl Workbench {
                 }
                 m.sent_before(call, request, stood, newest);
                 self.kept.late.extend(late);
+                self.take_returned(cx);
+            }
+            What::Answer {
+                request,
+                lost,
+                field,
+                so_far,
+            } => {
+                m.answer_before(request, lost, field, so_far);
+                let calls = std::mem::take(&mut m.view_calls);
+                l.send_all(calls);
                 self.take_returned(cx);
             }
         }
