@@ -418,6 +418,7 @@ pub struct BladeRenderer {
     path_intermediate_texture_view: gpu::TextureView,
     path_intermediate_msaa_texture: Option<gpu::Texture>,
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
+    path_textures_new: bool,
     rendering_parameters: RenderingParameters,
 }
 
@@ -506,6 +507,7 @@ impl BladeRenderer {
             path_intermediate_texture_view,
             path_intermediate_msaa_texture,
             path_intermediate_msaa_texture_view,
+            path_textures_new: true,
             rendering_parameters,
         })
     }
@@ -588,6 +590,7 @@ impl BladeRenderer {
                 .unzip();
             self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
             self.path_intermediate_msaa_texture_view = path_intermediate_msaa_texture_view;
+            self.path_textures_new = true;
         }
     }
 
@@ -649,10 +652,13 @@ impl BladeRenderer {
         width: f32,
         height: f32,
     ) {
-        self.command_encoder
-            .init_texture(self.path_intermediate_texture);
-        if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-            self.command_encoder.init_texture(msaa_texture);
+        // A texture says once that nothing is in it.
+        if std::mem::take(&mut self.path_textures_new) {
+            self.command_encoder
+                .init_texture(self.path_intermediate_texture);
+            if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
+                self.command_encoder.init_texture(msaa_texture);
+            }
         }
 
         let target = if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {

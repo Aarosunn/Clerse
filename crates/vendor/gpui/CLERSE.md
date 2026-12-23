@@ -94,6 +94,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
   clears and resolves a picture as large as the window. Not done for macOS and Windows.
 - `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
+- `src/platform/blade/blade_renderer.rs` (`path_textures_new`): the intermediate pictures of paths are initialised when they are
+  made. 0.2.2 does it in every frame that has a path, a barrier each.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
