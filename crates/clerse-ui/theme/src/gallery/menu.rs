@@ -93,32 +93,19 @@ pub(super) fn menu_page() -> impl IntoElement {
                 div(),
             )),
     );
-    let buttons = spaced("buttons: primary, ghost, danger", 420., 10.)
-        .child(
-            row()
-                .child(button("Open", ButtonKind::Primary).key("↵"))
-                .child(button("Canvas", ButtonKind::Ghost).key("c")),
-        )
-        .child(
-            row()
-                .child(button("Archive", ButtonKind::Ghost).key("d"))
-                .child(button("Delete", ButtonKind::Danger).key("x")),
-        );
+    let buttons = spaced("buttons: plain, with an icon", 420., 10.).child(
+        row()
+            .child(button("Restart"))
+            .child(button("New canvas").icon(Icon::Plus).icon_size(14.)),
+    );
     let search = spaced("search field", 420., 10.).child(search_field_sized(
         "Search Recent",
         Some("/"),
         400.,
         TYPE_BODY,
     ));
-    let atoms = spaced("toggle, slider, meter, badge, dots, keycaps", 300., 10.)
-        .child(
-            row()
-                .gap(u(14.))
-                .child(toggle(true))
-                .child(toggle(false))
-                .child(badge(1))
-                .child(badge(12)),
-        )
+    let atoms = spaced("slider, meter, badge, dots, keycaps", 300., 10.)
+        .child(row().gap(u(14.)).child(badge(1)).child(badge(12)))
         .child(
             row()
                 .gap(u(12.))
@@ -133,8 +120,7 @@ pub(super) fn menu_page() -> impl IntoElement {
                 .gap(u(14.))
                 .child(dot(DotState::Waiting))
                 .child(dot(DotState::Running))
-                .child(dot(DotState::Idle))
-                .child(dot(DotState::Done)),
+                .child(dot(DotState::Idle)),
         )
         .child(
             row()
@@ -146,30 +132,22 @@ pub(super) fn menu_page() -> impl IntoElement {
         );
 
     let settings = group(
-        "sheet with one settings card: focused row (outline), plain row",
+        "sheet with one settings card: a focused row (outline)",
         700.,
     )
     .child(
         sheet().p(u(10.)).child(
-            settings_card()
-                .child(setting_row(
-                    "Approval timeout",
-                    "A pending request is denied when time runs out. 10 to 120 s.",
-                    row()
-                        .gap(u(14.))
-                        .child(slider(0.45, 202.))
-                        .child(mono(TYPE_LABEL, TEXT).child("60 s"))
-                        .into_any_element(),
-                    true,
-                    false,
-                ))
-                .child(setting_row(
-                    "Ask before network access",
-                    "Network tools wait for you.",
-                    toggle(true).into_any_element(),
-                    false,
-                    true,
-                )),
+            settings_card().child(setting_row(
+                "Approval timeout",
+                "A pending request is denied when time runs out. 10 to 120 s.",
+                row()
+                    .gap(u(14.))
+                    .child(slider(0.45, 202.))
+                    .child(mono(TYPE_LABEL, TEXT).child("60 s"))
+                    .into_any_element(),
+                true,
+                true,
+            )),
         ),
     );
 

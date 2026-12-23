@@ -233,7 +233,7 @@ impl Workbench {
                         .perform(crate::hub::live::Action::RestartDaemon(offer));
                 });
             });
-            let button = ui::button(offer.label(), ui::ButtonKind::Primary)
+            let button = ui::button(offer.label())
                 .icon(Icon::RotateCw)
                 .icon_size(14.)
                 .on_click(("canvas-restart", offer as usize), press);
@@ -319,7 +319,7 @@ impl Workbench {
                 v.clone()
             }
             None => {
-                let v = cx.new(|_| crate::hub::view::MenuView::live(scene));
+                let v = cx.new(|_| crate::hub::view::MenuView::new(scene));
                 cx.subscribe_in(
                     &v,
                     window,

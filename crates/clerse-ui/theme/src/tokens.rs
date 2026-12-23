@@ -73,9 +73,7 @@ pub const LINE_BRANCH_RADIUS: f32 = 14.;
 pub const WINDOW_HAIRLINE: u32 = 0x3B3634;
 pub const DIFF_NUM_W: f32 = 40.0;
 pub const DIFF_CODE_PAD: f32 = 10.0;
-pub const DIFF_WIN_W: f32 = 720.0;
 pub const DIFF_NIL_STRIPE: u32 = 0xFFFFFF06;
-pub const DIFF_ADDED_BG: u32 = 0x1F2A21;
 
 pub const RAIL_GROUP: u32 = 0x3B2E29;
 pub const RAIL_BUTTON: u32 = 0x3D302B;
@@ -137,7 +135,6 @@ pub const FOLD_RADIUS: f32 = 10.0;
 pub const FOLD_SHADOW_A: u32 = 0x00000066;
 pub const FOLD_SHADOW_Y: f32 = 6.;
 pub const FOLD_SHADOW_BLUR: f32 = 16.;
-pub const MIN_VIEW_W: f32 = 240.;
 
 pub const FOLLOW_SLACK: f32 = 40.;
 pub const PILL_WAITING_RING_A: u32 = 0x2A1A1280;
@@ -147,9 +144,7 @@ pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
 pub const CHECKBOX_FILL: u32 = 0xE1DBD2;
 pub const CHECKBOX_BORDER: u32 = 0x4D4744;
-pub const TOGGLE_ON: u32 = 0xDCD6CD;
 pub const SLIDER_TRACK: u32 = 0x35302E;
-pub const MINIMAP_TILE: u32 = 0x35302E;
 pub const MINIMAP_TILE_ACTIVE: u32 = 0x918A84;
 pub const MINIMAP_VIEWPORT: u32 = 0xA39C95;
 
@@ -161,7 +156,6 @@ pub const TAB_TIME_ON_ACCENT: u32 = 0xEBD3CB;
 pub const WINDOW_TAB_TAIL: f32 = 84.;
 
 pub const TEXT_PROSE: u32 = 0xDED8CF;
-pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
 
 pub const MINIMAP_TILE_IN_VIEW: u32 = 0x514B48;
 pub const RAISED_BUTTON_FILL: u32 = 0x3C3735;
@@ -212,8 +206,6 @@ pub const SECTION_TAB: f32 = 32.0;
 pub const SECTION_RADIUS: f32 = 22.0;
 pub const SECTION_LINE_WIDTH: f32 = 1.5;
 pub const TYPE_SECTION: f32 = 13.5;
-pub const TAB_STACK: f32 = 34.0;
-pub const STACK_STEP: f32 = 38.0;
 pub const PROSE_LINE: f32 = 1.58;
 pub const TYPE_BUBBLE: f32 = 15.0;
 pub const BUBBLE_LINE: f32 = 1.45;
@@ -327,7 +319,6 @@ pub const TYPE_TURN_TIME: f32 = 11.5;
 pub const TURN_TIME_ROOM: f32 = 25.;
 pub const TURN_TIME_DROP: f32 = 10.;
 
-pub const TYPE_MONO_DIFF: f32 = 11.0;
 pub const TYPE_TAB_META: f32 = 11.0;
 pub const TYPE_SETTING_DESC: f32 = 12.6;
 

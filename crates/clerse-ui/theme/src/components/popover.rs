@@ -67,7 +67,6 @@ pub struct PopoverRow {
     pub right: Option<SharedString>,
     pub selected: bool,
     pub disabled: bool,
-    pub dot: Option<DotState>,
 }
 
 pub fn popover_row(label: impl Into<SharedString>) -> PopoverRow {
@@ -90,10 +89,6 @@ impl PopoverRow {
         self.disabled = on;
         self
     }
-    pub fn dot(mut self, d: DotState) -> Self {
-        self.dot = Some(d);
-        self
-    }
 }
 
 type PickFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -105,7 +100,6 @@ pub struct Popover {
     anchor: AnyElement,
     rows: Vec<PopoverRow>,
     cursor: Option<usize>,
-    open: bool,
     below: bool,
     width: f32,
     nudge: (f32, f32),
@@ -124,7 +118,6 @@ pub fn popover(
         anchor: anchor.into_any_element(),
         rows,
         cursor: cursor.into(),
-        open: true,
         below: false,
         width: 200.,
         nudge: (0., 0.),
@@ -134,10 +127,6 @@ pub fn popover(
 }
 
 impl Popover {
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
     pub fn below(mut self) -> Self {
         self.below = true;
         self
@@ -195,7 +184,6 @@ impl Popover {
                     }),
                 )
             }))
-            .children(r.dot.map(dot))
             .child(
                 text(TYPE_LABEL, fg)
                     .flex_1()
@@ -264,16 +252,12 @@ pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> 
 }
 
 impl RenderOnce for Popover {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
-        let fade = close_fade(&self.id, self.open, window, cx);
-        if !self.open && fade.is_none() {
-            return wrap;
-        }
         let cursor = self.cursor;
         let gutter = self.rows.iter().any(|r| r.selected);
         let full = panel_h(self.rows.len());
-        let on_pick = self.on_pick.filter(|_| self.open);
+        let on_pick = self.on_pick;
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
             let disabled = r.disabled;
             let mut row = Self::list_row(i, r, gutter);
@@ -291,10 +275,11 @@ impl RenderOnce for Popover {
             row
         });
         let column = (div().w(u(self.width)).p(u(5.)).flex().flex_col()).children(rows);
-        let panel = unroll(panel_box(self.id, self.open).child(column), full, fade);
+        let panel = unroll(panel_box(self.id, true).child(column), full, None);
         let below = self.below;
-        let on_dismiss = self.on_dismiss.filter(|_| self.open);
-        let backdrop = on_dismiss.map(|f| backdrop(move |w, cx| f(w, cx), window));
+        let backdrop = self
+            .on_dismiss
+            .map(|f| backdrop(move |w, cx| f(w, cx), window));
         let corner = if below {
             Corner::TopLeft
         } else {

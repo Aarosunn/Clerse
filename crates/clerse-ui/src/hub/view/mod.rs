@@ -222,10 +222,6 @@ impl Tx {
 
 impl MenuView {
     pub fn new(scene: MenuScene) -> Self {
-        Self::live(scene)
-    }
-
-    pub fn live(scene: MenuScene) -> Self {
         Self {
             slide_from: side_state(&scene).unwrap_or_default(),
             scene,

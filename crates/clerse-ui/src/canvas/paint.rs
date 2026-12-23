@@ -642,9 +642,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         ui::Lane {
                             label: s.label.clone().into(),
                             count: s.count,
-                            detail: None,
-                            dot: ui::DotState::None,
-                            inset: 0.,
                             size: (r.w, r.h),
                         },
                     ))

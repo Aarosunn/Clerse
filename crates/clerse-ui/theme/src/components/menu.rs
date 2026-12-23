@@ -15,7 +15,6 @@ pub struct Column {
     pub name: SharedString,
     pub width: Option<f32>,
     pub strong: bool,
-    pub align_end: bool,
 }
 
 pub fn column(name: impl Into<SharedString>) -> Column {
@@ -23,22 +22,6 @@ pub fn column(name: impl Into<SharedString>) -> Column {
         name: name.into(),
         width: None,
         strong: false,
-        align_end: false,
-    }
-}
-
-impl Column {
-    pub fn width(mut self, w: f32) -> Self {
-        self.width = Some(w);
-        self
-    }
-    pub fn strong(mut self) -> Self {
-        self.strong = true;
-        self
-    }
-    pub fn end(mut self) -> Self {
-        self.align_end = true;
-        self
     }
 }
 
@@ -47,7 +30,6 @@ pub enum Cell {
     Text(SharedString),
     Mono(SharedString),
     Status(DotState, SharedString),
-    TwoLine(SharedString, SharedString),
     Empty,
 }
 
@@ -56,9 +38,6 @@ pub fn cell_text(t: impl Into<SharedString>) -> Cell {
 }
 pub fn cell_mono(t: impl Into<SharedString>) -> Cell {
     Cell::Mono(t.into())
-}
-pub fn cell_two_line(a: impl Into<SharedString>, b: impl Into<SharedString>) -> Cell {
-    Cell::TwoLine(a.into(), b.into())
 }
 
 pub fn settings_card() -> Div {

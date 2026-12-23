@@ -12,8 +12,6 @@ use gpui::{
 pub struct Prose {
     size: f32,
     color: u32,
-    chip: bool,
-    caret: bool,
     fade: Option<Fade>,
     line: f32,
     weight: FontWeight,
@@ -31,25 +29,10 @@ struct Part {
     link: bool,
 }
 
-impl Part {
-    fn new(text: SharedString, code: bool) -> Self {
-        Part {
-            text,
-            code,
-            bold: false,
-            italic: false,
-            strike: false,
-            link: false,
-        }
-    }
-}
-
 pub fn prose(size: f32) -> Prose {
     Prose {
         size,
         color: TEXT_PROSE,
-        chip: true,
-        caret: false,
         fade: None,
         line: PROSE_LINE,
         weight: WEIGHT_REGULAR,
@@ -68,24 +51,8 @@ impl Prose {
         self.line = l;
         self
     }
-    pub fn plain_code(mut self) -> Self {
-        self.chip = false;
-        self
-    }
-    pub fn caret(mut self, on: bool) -> Self {
-        self.caret = on;
-        self
-    }
     pub fn fade(mut self, f: Option<Fade>) -> Self {
         self.fade = f;
-        self
-    }
-    pub fn text(mut self, t: impl Into<SharedString>) -> Self {
-        self.parts.push(Part::new(t.into(), false));
-        self
-    }
-    pub fn code(mut self, t: impl Into<SharedString>) -> Self {
-        self.parts.push(Part::new(t.into(), true));
         self
     }
     pub fn inlines(mut self, inlines: &[Inline]) -> Self {
@@ -143,7 +110,7 @@ impl Prose {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
-            let t: SharedString = if part.code && self.chip {
+            let t: SharedString = if part.code {
                 format!("\u{202f}{}\u{202f}", part.text).into()
             } else {
                 part.text.clone()
@@ -168,7 +135,7 @@ impl Prose {
                 len: t.len(),
                 font,
                 color: color(c),
-                background_color: (part.code && self.chip).then(|| color(WINDOW_RAISED)),
+                background_color: part.code.then(|| color(WINDOW_RAISED)),
                 underline: part.link.then(|| gpui::UnderlineStyle {
                     thickness: gpui::px(1.),
                     color: Some(color(ACCENT_TEXT)),
@@ -209,7 +176,7 @@ impl RenderOnce for Prose {
         let layout = styled.layout().clone();
         let size = self.size;
         let trail = trail.map(|el| TrailAt {
-            layout: layout.clone(),
+            layout,
             at: end,
             first: gpui::px(size * MONO_ADVANCE * f32::from(window.rem_size()) / 16.),
             child: div()
@@ -219,26 +186,6 @@ impl RenderOnce for Prose {
                 .child(el)
                 .into_any_element(),
         });
-        let caret = self.caret.then(|| {
-            gpui::canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let Some(p) = layout.position_for_index(end) else {
-                        return;
-                    };
-                    let k = f32::from(window.rem_size()) / 16.;
-                    let lh = layout.line_height();
-                    let h = gpui::px(size * k);
-                    let at = gpui::point(p.x + gpui::px(1. * k), p.y + (lh - h) / 2.);
-                    window.paint_quad(gpui::fill(
-                        gpui::Bounds::new(at, gpui::size(gpui::px(2. * k), h)),
-                        color(ACCENT_TEXT),
-                    ));
-                },
-            )
-            .absolute()
-            .size_full()
-        });
         let d = div()
             .relative()
             .w_full()
@@ -246,7 +193,7 @@ impl RenderOnce for Prose {
             .font_family(ui_font())
             .text_size(u(self.size))
             .line_height(gpui::relative(self.line));
-        d.child(styled).children(caret).children(trail)
+        d.child(styled).children(trail)
     }
 }
 
@@ -395,10 +342,6 @@ pub fn reply_edit_mark(
         )
 }
 
-pub fn bubble(text_: &str, size: f32) -> Div {
-    bubble_with(SharedString::from(text_.to_string()), size)
-}
-
 pub const BUBBLE_MAX: f32 = 0.82;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -430,10 +373,6 @@ pub fn message_mark(m: MessageMark) -> Div {
     }
 }
 
-pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
-    bubble_marked(content, size, None)
-}
-
 pub fn bubble_capped(
     content: impl IntoElement,
     size: f32,
@@ -441,14 +380,6 @@ pub fn bubble_capped(
     max_w: f32,
 ) -> Div {
     bubble_box(content, size, mark).max_w(u(max_w))
-}
-
-pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .justify_end()
-        .child(bubble_fit(content, size, mark))
 }
 
 pub fn bubble_fit(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
@@ -592,16 +523,6 @@ pub struct ToolText<'a> {
     pub rest: &'a str,
     pub counts: &'a str,
     pub note: &'a str,
-}
-
-pub fn tool_row(
-    size: f32,
-    wrench: bool,
-    text: ToolText,
-    dash: Option<AnyElement>,
-    mark: ToolMark,
-) -> Div {
-    tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
 pub fn also_edited_line(size: f32, text: &str) -> Div {

@@ -7,9 +7,6 @@ pub const SLOW_MS: u64 = 260;
 pub fn fast() -> Duration {
     dur(FAST_MS)
 }
-pub fn base() -> Duration {
-    dur(BASE_MS)
-}
 
 pub fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(5)
@@ -26,15 +23,6 @@ pub const SPLASH_OUT_MS: u64 = SPLASH_OUT.total_ms();
 
 pub fn splash_out(t: f32) -> f32 {
     1. - SPLASH_OUT.at(t * SPLASH_OUT_MS as f32)
-}
-
-pub fn animate<E: IntoElement + 'static>(
-    el: E,
-    id: impl Into<ElementId>,
-    d: Duration,
-    f: impl Fn(E, f32) -> E + 'static,
-) -> AnyElement {
-    animate_eased(el, id, d, ease, f)
 }
 
 pub fn animate_eased<E: IntoElement + 'static>(

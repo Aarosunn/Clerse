@@ -134,7 +134,6 @@ pub enum DotState {
     Waiting,
     Running,
     Idle,
-    Done,
     OnAccent,
 }
 
@@ -151,7 +150,7 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
     match state {
         DotState::None => div().w(u(0.)),
         DotState::Waiting => d.bg(color(PRIMARY_WARM)),
-        DotState::Idle | DotState::Done => d.bg(color(TEXT_FAINT)),
+        DotState::Idle => d.bg(color(TEXT_FAINT)),
         DotState::OnAccent => d.bg(color(TEXT)),
         DotState::Running => div()
             .relative()
@@ -182,27 +181,6 @@ pub fn badge(n: u32) -> Div {
         .items_center()
         .justify_center()
         .child(SharedString::from(n.to_string()))
-}
-
-pub fn toggle(on: bool) -> Div {
-    let knob = div()
-        .size(u(15.))
-        .rounded_full()
-        .bg(color(if on { MENU_CARD } else { TEXT_HINT }));
-    let t = div()
-        .w(u(36.))
-        .h(u(21.))
-        .flex_none()
-        .rounded_full()
-        .px(u(3.))
-        .flex()
-        .items_center()
-        .bg(color(if on { TOGGLE_ON } else { KEYCAP_BORDER }));
-    if on {
-        t.justify_end().child(knob)
-    } else {
-        t.justify_start().child(knob)
-    }
 }
 
 pub fn slider(fraction: f32, width: f32) -> Div {
