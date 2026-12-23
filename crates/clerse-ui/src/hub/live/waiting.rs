@@ -209,14 +209,8 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
     let (lines, numbered) = match kind(r) {
-        Kind::Cmd => (steps(&command(r)), false),
-        Kind::Script => (
-            command(r)
-                .split('\n')
-                .map(|l| shell::line(l, true))
-                .collect(),
-            true,
-        ),
+        Kind::Cmd => (shell::steps(&command(r)), false),
+        Kind::Script => (shell::script(&command(r)), true),
         Kind::Path => (edit_lines(r, home, expanded), false),
         Kind::Url => {
             let url = plain_line(&str_of(&r.input, "url"));
@@ -348,32 +342,6 @@ fn diff_line(row: &DiffLine, lang: CodeLang) -> Vec<Tok> {
     let text = highlight(&row.text, lang).into_iter();
     std::iter::once(sign)
         .chain(text.map(|(t, said)| tok(said, tone(t))))
-        .collect()
-}
-
-/// A one-line command, one step per line: split at a space before `&&`, `||`, `|` or `;`
-/// (menu.js `/ (?=&&|\|\||\||;)/`), later steps indented two spaces.
-fn steps(cmd: &str) -> Vec<Vec<Tok>> {
-    let mut parts = vec![];
-    let mut start = 0;
-    for (i, _) in cmd.match_indices(' ') {
-        let next = &cmd[i + 1..];
-        if next.starts_with("&&") || next.starts_with('|') || next.starts_with(';') {
-            parts.push(&cmd[start..i]);
-            start = i + 1;
-        }
-    }
-    parts.push(&cmd[start..]);
-    parts
-        .into_iter()
-        .enumerate()
-        .map(|(i, step)| {
-            let mut line = shell::line(step, true);
-            if i > 0 {
-                line.insert(0, tok("  ", Tone::Plain));
-            }
-            line
-        })
         .collect()
 }
 
