@@ -335,8 +335,6 @@ fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow> {
     let scrolled = f32::from(tx.scroll.offset().y);
     let in_list = |at: f32| {
         let at = at + scrolled;
-        // gpui looks for the hovered row only when the pointer moves: a wheel can carry it out of
-        // the list.
         (list_h <= 0. || (at >= 0. && at + ICONS_DROP + ROW_H <= list_h)).then_some(at)
     };
     let top = match item {
