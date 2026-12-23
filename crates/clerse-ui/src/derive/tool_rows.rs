@@ -56,6 +56,8 @@ pub(super) fn tool_row(
         state: match (&t.result, t.is_error) {
             _ if stop.is_some() => ToolState::Stopped,
             (_, true) => ToolState::Failed,
+            // Some CLIs give a refused call a result like any other.
+            (Some(_), _) if rejected(t) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
             (None, _) if waits => ToolState::Waiting,
             (None, _) => ToolState::Running,
@@ -79,6 +81,7 @@ pub(super) fn said(t: &ToolCall) -> (String, String) {
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
         ToolKind::Read => ("Read".to_string(), target(&t.input)),
         ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
+        ToolKind::Question if !asked(&t.input).is_empty() => (ASKED.to_string(), asked(&t.input)),
         _ => (t.name.clone(), target(&t.input)),
     }
 }

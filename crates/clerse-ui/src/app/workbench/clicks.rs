@@ -324,8 +324,11 @@ impl Workbench {
                 self.sync(cx);
             }
             Source::Live(l) => {
-                // The model's selection moves to the window's last message; derive follows.
-                if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
+                // The model's selection moves to the window's last message; derive follows. A window
+                // that shows none (a new branch, a cleared chat) has its line all the same.
+                let node = last.and_then(|c| l.node_of_item.get(&c).copied());
+                let end = || l.model.line_of(id as NodeId).map(|line| line.tip);
+                if let Some(n) = node.or_else(end) {
                     l.model.select(Some(n));
                     l.dirty = true;
                     self.clicked = true;
@@ -333,6 +336,17 @@ impl Workbench {
                 }
             }
         }
+    }
+
+    /// Window `id` is the selected one, or will be once the scene has followed the selection.
+    fn is_selected(&self, id: WinId) -> bool {
+        let shown = self.scene.selected == Some(id);
+        self.live_ref().map_or(shown, |l| {
+            match l.model.live_selected().and_then(|n| l.win_of_node.get(&n)) {
+                Some(win) => *win == id,
+                None => shown,
+            }
+        })
     }
 
     /// Scroll window `w` so item `i` is visible.
@@ -531,8 +545,11 @@ impl Workbench {
         // Nothing hangs from a folded chat, and nothing in it has the keys.
         let btw = self.btw.panel.is_some();
         self.shut_left_popups();
-        if self.perm_reply.as_ref().is_some_and(|r| r.win == id) {
-            self.perm_reply = None;
+        if let Some(r) = self.perm_reply.take_if(|r| r.win == id) {
+            let words = r.input.read(cx).content.to_string();
+            if let Some(l) = self.live_mut() {
+                l.model.keep_words(&r.request_id, words);
+            }
         }
         if selected || btw {
             window.focus(&self.focus);
@@ -566,9 +583,13 @@ impl Workbench {
             }
             WinEvent::Type(id) => {
                 self.win_event(WinEvent::Select(id), window, cx);
-                let input = self.input.read(cx).focus.clone();
-                window.focus(&input);
-                self.adopt_focus(window, cx);
+                // There is one box, the selected window's: were that another one, the words would
+                // go to its chat.
+                if self.is_selected(id) {
+                    let input = self.input.read(cx).focus.clone();
+                    window.focus(&input);
+                    self.adopt_focus(window, cx);
+                }
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),
@@ -934,7 +955,7 @@ impl Workbench {
         let lit = (self.scene.windows.iter())
             .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
             .map(|w| w.id);
-        let Some((win, request_id, question, who)) = self.live_ref().and_then(|l| {
+        let Some((win, request_id, node, question, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             let question = crate::state::is_question(req).then(|| l.model.question_index());
             if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
@@ -948,6 +969,7 @@ impl Workbench {
             Some((
                 win,
                 req.request_id.clone(),
+                req.node_id,
                 question,
                 crate::derive::agent_name(req.driver),
             ))
@@ -973,6 +995,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id,
+            node,
             question,
             input,
             _sub,
@@ -1001,6 +1024,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id: String::new(),
+            node: 0,
             question: None,
             input,
             _sub,
@@ -1086,6 +1110,55 @@ impl Workbench {
         });
         window.focus(&self.focus);
         self.sync(cx);
+    }
+
+    /// The card under the open field is gone (timed out, taken back, answered elsewhere, no daemon):
+    /// what was typed goes to its chat's text box, and the caret with it, so what is typed on is not
+    /// lost and answers nothing. If the card only stands behind another, its words are there again.
+    pub(crate) fn leave_gone_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(r), Some(l)) = (&self.perm_reply, self.live_ref()) else {
+            return;
+        };
+        if r.request_id.is_empty() {
+            return;
+        }
+        let m = &l.model;
+        let waits = m.permissions.iter().any(|p| p.request_id == r.request_id);
+        let front = m.front_request() == Some(&r.request_id);
+        // Not front any more, or the question's option was clicked instead.
+        let there = (r.question).is_none_or(|at| front && m.question_index() == at);
+        if waits && there {
+            return;
+        }
+        let line = m.index_of(r.node).and_then(|_| m.own_line(r.node));
+        let win = line.map_or(r.node, |l| l.head) as WinId;
+        let on_screen = self.on_canvas() && self.windows.contains_key(&win);
+        let Some(r) = self.perm_reply.take() else {
+            return;
+        };
+        let field = r.input.read(cx);
+        let (words, caret) = (field.content.to_string(), field.caret());
+        let typing = field.focus.is_focused(window);
+        if waits {
+            if !front && let Some(l) = self.live_mut() {
+                l.model.keep_words(&r.request_id, words);
+            }
+            if typing {
+                window.focus(&self.focus);
+            }
+        } else if typing && on_screen {
+            self.win_event(WinEvent::Type(win), window, cx);
+            self.sync(cx);
+            let typed = self.input.read(cx).text().to_string();
+            self.input.update(cx, |i, cx| {
+                i.fill_at(crate::chat::queue::Message::in_front(&words, &typed), caret);
+                cx.notify();
+            });
+        } else if !words.trim().is_empty()
+            && let Some(l) = self.live_mut()
+        {
+            l.model.returned.push((r.node, words.into()));
+        }
     }
 
     /// Close the inline deny-reason box and return to the permission card options (M36).

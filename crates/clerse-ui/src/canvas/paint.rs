@@ -439,6 +439,8 @@ pub struct World<'a> {
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     /// Sections drawn somewhere other than their rect this frame (gliding).
     pub frames: &'a HashMap<SectionId, Rect>,
+    /// Views windows drawn somewhere other than their tile, or not whole yet (`Shown::views`).
+    pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     /// Views windows on their way into or out of their symbols (`canvas::motion`).
     pub flying: &'a [crate::canvas::motion::Flying],
     /// The canvas area on screen (window px), for culling.
@@ -595,7 +597,7 @@ fn in_hand(
             },
             ..v
         };
-        crate::views::window::element(&v, whole, true, views)
+        crate::views::window::element(&v, (v.tile(), 1.), whole, true, views)
     });
     let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e));
     let wins: Vec<_> = (h.windows.iter())
@@ -634,6 +636,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         rects,
         look,
         frames,
+        tiles,
         flying,
         screen,
         stream,
@@ -713,7 +716,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                                 };
                                 !lifted_views(v) && !flying.iter().any(away)
                             })
-                            .map(|v| crate::views::window::element(v, s.rect, accent, &mut views)),
+                            .map(|v| {
+                                let key = crate::canvas::motion::place(v);
+                                let tile = tiles.get(&key).copied().unwrap_or((v.tile(), 1.));
+                                crate::views::window::element(v, tile, rect, accent, &mut views)
+                            }),
                     )
                     .children(crate::views::window::symbols(
                         &t.symbols,

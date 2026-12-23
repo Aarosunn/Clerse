@@ -29,7 +29,7 @@ use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
-use crate::chat::note_editor::NoteEditor;
+use crate::chat::note_editor::{CHAT_MAX_H, COMPOSER_LINE, NoteEditor};
 use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
 
@@ -359,7 +359,8 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
-    /// What stands in the text box of a window without an editor (a new branch in the hand).
+    /// What stands in the text box of a window without the editor: what was typed in it before
+    /// another was selected, or the message of a new branch in the hand.
     pub(crate) draft: Option<SharedString>,
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.

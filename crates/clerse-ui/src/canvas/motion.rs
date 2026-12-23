@@ -67,6 +67,9 @@ pub struct Shown {
     pub look: HashMap<WinId, Look>,
     /// Sections drawn somewhere other than their rect.
     pub frames: HashMap<SectionId, Rect>,
+    /// Views windows drawn somewhere other than their tile, or not whole yet: the tile now (tab
+    /// included) and the opacity.
+    pub views: HashMap<Key, (Rect, f32)>,
     /// How far the glide of each gliding section is, eased (0..1).
     pub eased: HashMap<SectionId, f32>,
     /// Views windows on their way into or out of their symbols.
@@ -84,6 +87,8 @@ struct Glide {
     frame: Rect,
     /// Its windows where they were drawn.
     from: HashMap<WinId, Rect>,
+    /// Its Views windows' tiles where they were drawn.
+    tiles: HashMap<Key, Rect>,
     /// Windows that fade in.
     fade: HashSet<WinId>,
 }
@@ -162,6 +167,8 @@ pub struct Motion {
     frames: HashMap<SectionId, (NodeId, Rect)>,
     /// Each window as drawn last frame (unscaled), with its section.
     wins: HashMap<WinId, (Rect, Option<SectionId>)>,
+    /// Each Views window's tile as drawn last frame, by its place.
+    tiles: HashMap<Key, Rect>,
     lift: Option<Lift>,
     /// Each section's chat in the last scene.
     roots: HashMap<SectionId, NodeId>,
@@ -170,10 +177,15 @@ pub struct Motion {
 }
 
 /// A Views window: its chat and id.
-type Key = (NodeId, ViewsWindowId);
+pub type Key = (NodeId, ViewsWindowId);
 
 fn key(w: &ViewsWin) -> Key {
     (w.chat, w.id)
+}
+
+/// A Views window's place: the same whichever tab of its stack shows.
+pub fn place(w: &ViewsWin) -> Key {
+    (w.chat, w.place())
 }
 
 /// What a new scene came from ([`Motion::arrived`]).
@@ -251,6 +263,10 @@ impl Motion {
                 .filter(|(_, (_, sec))| *sec == Some(s.id))
                 .map(|(id, (r, _))| (*id, *r))
                 .collect();
+            let views = || s.tiled.iter().flat_map(|t| &t.views);
+            let tiles: HashMap<Key, Rect> = views()
+                .filter_map(|v| Some((place(v), *self.tiles.get(&place(v))?)))
+                .collect();
             let left = from.keys().any(|id| !to.contains_key(id));
             let came: Vec<WinId> = (to.keys())
                 .filter(|id| !from.contains_key(id))
@@ -259,19 +275,19 @@ impl Motion {
             let same = |a: Rect, b: Rect| a == b;
             let moved = !same(frame, s.rect)
                 || !came.is_empty()
-                || to.iter().any(|(id, r)| !same(from[id], *r));
+                || to.iter().any(|(id, r)| !same(from[id], *r))
+                || views().any(|v| tiles.get(&place(v)).is_some_and(|t| !same(*t, v.tile())));
             if !moved {
                 continue;
             }
             // Only pushed: the frame and every window moved by one delta, none resized.
             let (dx, dy) = (s.rect.x - frame.x, s.rect.y - frame.y);
+            let along = |f: Rect, r: Rect| (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h);
             let pushed = !left
                 && came.is_empty()
                 && (frame.w, frame.h) == (s.rect.w, s.rect.h)
-                && (to.iter()).all(|(id, r)| {
-                    let f = from[id];
-                    (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h)
-                });
+                && to.iter().all(|(id, r)| along(from[id], *r))
+                && views().all(|v| tiles.get(&place(v)).is_none_or(|t| along(*t, v.tile())));
             let ms = ms(if pushed {
                 motion::RELAX.ms
             } else {
@@ -295,6 +311,7 @@ impl Motion {
                     ms,
                     frame,
                     from,
+                    tiles,
                     fade,
                 },
             );
@@ -432,6 +449,16 @@ impl Motion {
         let mut out = Shown::default();
         // Each gliding section's frame now, and the eased progress.
         let mut at: HashMap<SectionId, (Rect, f32)> = HashMap::new();
+        let fading = |g: &Glide| {
+            let fade = ms(motion::TILE_FADE.ms);
+            let k = if fade <= 0. {
+                1.
+            } else {
+                ((now - g.t0) / fade).clamp(0., 1.) as f32
+            };
+            motion::ease_out(k)
+        };
+        let mut tiles = HashMap::new();
         for s in &scene.sections {
             if let Some(g) = self.glides.get(&s.id) {
                 let e = motion::ease_out_cubic(g.k(now));
@@ -440,6 +467,22 @@ impl Motion {
                 out.eased.insert(s.id, e);
                 if f != s.rect {
                     out.frames.insert(s.id, f);
+                }
+            }
+            for v in s.tiled.iter().flat_map(|t| &t.views) {
+                let (key, end) = (place(v), v.tile());
+                let (mut tile, mut opacity) = (end, 1.);
+                if let Some(g) = self.glides.get(&s.id) {
+                    match g.tiles.get(&key) {
+                        Some(from) => tile = lerp(*from, end, out.eased[&s.id]),
+                        // It comes with its cards.
+                        None if v.cards.iter().any(|c| g.fade.contains(c)) => opacity = fading(g),
+                        None => {}
+                    }
+                }
+                tiles.insert(key, tile);
+                if tile != end || opacity < 1. {
+                    out.views.insert(key, (tile, opacity));
                 }
             }
         }
@@ -459,13 +502,7 @@ impl Motion {
                 r = lerp(g.from.get(&id).copied().unwrap_or(r), r, e);
                 look.clip = clip(f, r);
                 if g.fade.contains(&id) {
-                    let fade = ms(motion::TILE_FADE.ms);
-                    let k = if fade <= 0. {
-                        1.
-                    } else {
-                        ((now - g.t0) / fade).clamp(0., 1.) as f32
-                    };
-                    look.opacity = motion::ease_out(k);
+                    look.opacity = fading(g);
                 }
             }
             wins.insert(id, (r, sec));
@@ -505,6 +542,7 @@ impl Motion {
         }
         out.moving = !self.glides.is_empty() || !self.flies.is_empty() || lift.is_some_and(|l| l.2);
         self.wins = wins;
+        self.tiles = tiles;
         self.frames = (scene.sections.iter())
             .filter(|s| s.tiled.is_some())
             .filter_map(|s| {
@@ -703,6 +741,44 @@ mod tests {
         m.finish();
         let landed = m.show(&a, rects(&a), 1010., ON);
         assert_eq!((landed.flying.len(), landed.rects), (0, rects(&a)));
+    }
+
+    /// A Views window's own box glides with its cards, at their pace, instead of standing at its
+    /// end place before them; one that is new comes in with them.
+    #[test]
+    fn a_views_windows_box_glides_with_its_cards() {
+        let ((a, card), (mut b, _)) = (views_scene(false), views_scene(false));
+        let end = r(530., 40., 100., 266.);
+        b.sections[0].tiled.as_mut().unwrap().views[0].frame = r(530., 66., 100., 240.);
+        b.windows[1].rect = r(534., 70., 92., 200.);
+        let mut m = run(&a, &b, ON);
+        let key = (1, 3);
+        let start = m.show(&b, rects(&b), 1000., ON);
+        assert_eq!(start.views[&key], (r(430., 40., 200., 266.), 1.));
+        let mid = m.show(&b, rects(&b), 1100., ON);
+        let (tile, card_now) = (mid.views[&key].0, mid.rects[1].1);
+        assert!(tile.x > 430. && tile.x < 530.);
+        assert!((card_now.x - tile.x - 4.).abs() < 0.01 && (tile.w - card_now.w - 8.).abs() < 0.01);
+        let landed = m.show(&b, rects(&b), 1260., ON);
+        assert!(landed.views.is_empty(), "{:?} at {end:?}", landed.views);
+
+        // Beside the same chat in a section as high as before: new, so it fades in.
+        let mut none = a.clone();
+        none.windows.truncate(1);
+        none.sections[0].tiled.as_mut().unwrap().views.clear();
+        let mut m = Motion::default();
+        m.arrived(&none, arrival(&[]), 0., ON);
+        m.show(&none, rects(&none), 0., ON);
+        let came = Arrival {
+            tiles_changed: true,
+            ..arrival(&[])
+        };
+        m.arrived(&a, came, 1000., ON);
+        let mid = m.show(&a, rects(&a), 1100., ON);
+        let (tile, opacity) = mid.views[&key];
+        assert_eq!(tile, r(430., 40., 200., 266.));
+        assert!(opacity > 0. && opacity < 1.);
+        assert_eq!(opacity, mid.look[&card].opacity);
     }
 
     /// A window that left its section is gone at once; the rest glides.
