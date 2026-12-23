@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 /// Review fix 4: an event tagged `NO_PROJECT` reaches every connection, subscribed or not,
 /// whatever the event; nothing else reaches one that has not subscribed.
@@ -299,18 +300,25 @@ impl Client {
     }
 }
 
-/// An app with a workspace, and in it a chat with its reply.
-fn with_chat(dir: &tempfile::TempDir) -> (Arc<App>, ProjectId, NodeId, NodeId) {
+/// A workspace, and in it a chat with its reply.
+fn chat_in(app: &App) -> (ProjectId, NodeId, NodeId) {
     use clerse_protocol::{NodeStatus, Role};
-    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-    let project = store.add_project("/p", "p").unwrap().id;
+    let project = app.store.add_project("/p", "p").unwrap().id;
     let add = |parent, role| {
-        let node = store.insert_node(project, parent, role, NodeStatus::Done, Default::default());
+        let (done, empty) = (NodeStatus::Done, Default::default());
+        let node = (app.store).insert_node(project, parent, role, done, empty);
         node.unwrap().id
     };
     let message = add(None, Role::User);
-    let reply = add(Some(message), Role::Assistant);
-    (App::for_test(store), project, message, reply)
+    (project, message, add(Some(message), Role::Assistant))
+}
+
+/// An app with a workspace, and in it a chat with its reply.
+fn with_chat(dir: &tempfile::TempDir) -> (Arc<App>, ProjectId, NodeId, NodeId) {
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let app = App::for_test(store);
+    let (project, message, reply) = chat_in(&app);
+    (app, project, message, reply)
 }
 
 /// Asks to run a command, and gives the id of the request.
@@ -373,9 +381,46 @@ async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
     assert_eq!(first.next().await, "1");
 }
 
-/// The Stop is for what the calls before it start, too.
+async fn is_stopped(slot: &crate::TurnSlot) -> bool {
+    let stopped = slot.cancel.notified();
+    tokio::time::timeout(Duration::ZERO, stopped).await.is_ok()
+}
+
+/// A Stop behind slow calls ends what runs, and what those start. A turn that another client has
+/// started there meanwhile is none of its business.
+#[tokio::test]
+async fn a_stop_ends_what_the_calls_before_it_start_and_no_later_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, message, reply) = with_chat(&dir);
+    let (_, other_message, other_reply) = chat_in(&app);
+    let runs = |head, reply| {
+        let slot = app.claim_turn(Some(head), 9).unwrap();
+        slot.writes(reply);
+        slot
+    };
+    let started = [Started::Reply(reply), Started::Reply(other_reply)];
+
+    let (ours, others) = (runs(message, reply), runs(other_message, other_reply));
+    stop_started(&app, Some(message), &started).unwrap();
+    assert!(
+        is_stopped(&ours).await && !is_stopped(&others).await,
+        "its window's"
+    );
+    stop_started(&app, None, &started).unwrap();
+    assert!(
+        is_stopped(&ours).await && is_stopped(&others).await,
+        "or all"
+    );
+    stop_started(&app, Some(message), &started[1..]).unwrap();
+    assert!(
+        !is_stopped(&ours).await,
+        "none of those before it has started this one"
+    );
+}
+
+/// Over the socket: the Stop acts at once, is answered once in its place, and spares a later turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stop_also_ends_the_turn_that_a_call_before_it_starts() {
+async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client() {
     let dir = tempfile::tempdir().unwrap();
     let (app, project, message, reply) = with_chat(&dir);
     let runs = |app: &Arc<App>| {
@@ -397,13 +442,12 @@ async fn a_stop_also_ends_the_turn_that_a_call_before_it_starts() {
     let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
     stopped.expect("at once");
     drop(slot);
-    let slot = runs(&app); // as if that had started it
+    let later = runs(&app); // of another client
     drop(held);
-    let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
-    stopped.expect("in its place as well");
     for id in ["1", "no 2", "3", "4"] {
         assert_eq!(client.next().await, id, "each is answered once");
     }
+    assert!(!is_stopped(&later).await, "it was sent after the Stop");
 }
 
 /// A client takes the events after an answer as newer than it.
@@ -437,4 +481,46 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     let changed = "project_updated";
     let want = ["2", "assistant_delta", changed, "3", changed, "4", "5"];
     assert_eq!(said, want);
+}
+
+/// The user says no to the folder's settings, or changes the login, and then allows an agent: it had
+/// started with what was there before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, _, reply) = with_chat(&dir);
+    let mut client = Client::of(&app);
+    for (method, params) in [
+        (
+            "folder.answer",
+            json!({"project_id": project, "claude": "no"}),
+        ),
+        ("account.update", json!({"account_id": 1, "name": "other"})),
+    ] {
+        let mut session = permissions::Asks::new(&app);
+        let request = asks(&app, &mut session, project, reply);
+        let held = hold(&app);
+        let slow = json!({"project_id": project, "state": "active"});
+        client.ask(1, "project.update", slow).await;
+        client.ask(2, method, params).await;
+        let yes = json!({"request_id": request, "decision": "allow"});
+        client.ask(3, "permission.respond", yes).await;
+        client.ask(4, "aside.cancel", json!({"aside_id": 99})).await;
+        assert_eq!(client.next().await, "4", "{method}: all are read by now");
+        assert_eq!(app.perms.pending().len(), 1, "{method}");
+        drop(held);
+        let mut answers = vec![];
+        while answers.len() < 3 {
+            let said = client.next().await;
+            if let Some(id) = said
+                .split(' ')
+                .next_back()
+                .and_then(|id| id.parse::<u64>().ok())
+            {
+                answers.push(id);
+            }
+        }
+        assert_eq!(answers, [1, 2, 3], "{method}");
+        assert!(app.perms.pending().is_empty(), "{method}");
+    }
 }
