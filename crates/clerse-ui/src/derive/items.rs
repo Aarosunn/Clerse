@@ -26,14 +26,7 @@ pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
 
 pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> Item {
     let said = n.content.error.as_deref().unwrap_or_default().trim();
-    let limited = match n.content.end {
-        Some(EndReason::RateLimited) => true,
-        Some(EndReason::CliError) => {
-            let lower = said.to_lowercase();
-            lower.contains("limit") || lower.contains("quota")
-        }
-        _ => false,
-    };
+    let limited = n.content.end == Some(EndReason::RateLimited);
     let at = n.content.finished_at.unwrap_or(n.created_at);
     let until = limited.then(|| limit::until(said, at, tz)).flatten();
     let more = last_words(said);
@@ -717,7 +710,7 @@ mod tests {
         for (end, said, says) in [
             ("rate_limited", codex, "23:41"),
             ("rate_limited", claude, "Dec 23, 3:00"),
-            ("cli_error", agy, "Dec 26, 3:23"),
+            ("rate_limited", agy, "Dec 26, 3:23"),
         ] {
             assert_eq!(row(end, said), (until(says), Some(said.into())));
         }
@@ -727,6 +720,11 @@ mod tests {
                 "cli_error",
                 "try again at 11:41 PM",
                 "try again at 11:41 PM",
+            ),
+            (
+                "cli_error",
+                "Context limit reached. Resets in 2h.",
+                "Context limit reached. Resets in 2h.",
             ),
         ] {
             assert_eq!(row(end, said), (says.into(), None));

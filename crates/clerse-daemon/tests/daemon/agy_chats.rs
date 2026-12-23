@@ -291,7 +291,7 @@ async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried()
     let c = &node.content;
     assert_eq!(
         (node.status, c.end),
-        (NodeStatus::Error, Some(EndReason::CliError))
+        (NodeStatus::Error, Some(EndReason::RateLimited))
     );
     let why = c.error.as_deref().unwrap();
     assert!(
