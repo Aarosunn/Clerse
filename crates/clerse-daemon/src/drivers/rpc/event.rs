@@ -1,6 +1,3 @@
-//! What the driver of a JSON-RPC agent says, and what the user can answer. Some of these types also
-//! read an agent's JSON.
-
 use super::AskNumber;
 use super::message::lenient;
 use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind, ToolStop};

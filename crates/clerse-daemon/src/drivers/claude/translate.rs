@@ -53,8 +53,6 @@ pub(crate) struct Translator {
     thought: Option<(String, bool)>,
     coming: Option<Coming>,
     model: Option<String>,
-    /// A message named the model that answered, which counts more than the one in `init` (ADR
-    /// 0013).
     model_answered: bool,
     tools_checked: bool,
     ask_context: bool,

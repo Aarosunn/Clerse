@@ -25,14 +25,14 @@ const MAX_MODULE_DOC: usize = 8;
 const LIMITS: [(&str, usize); 11] = [
     ("crates/clerse-protocol/src", 436),
     ("crates/clerse-protocol/tests", 2),
-    ("crates/clerse-daemon/src", 667),
-    ("crates/clerse-daemon/tests", 80),
+    ("crates/clerse-daemon/src", 394),
+    ("crates/clerse-daemon/tests", 70),
     ("crates/clerse-ui/src", 835),
     ("crates/clerse-ui/tests", 23),
     ("crates/clerse-ui/theme", 104),
     ("dev/clerse-tape", 14),
     ("dev/scripts", 353),
-    ("crates", 47),
+    ("crates", 44),
     ("dev", 0),
 ];
 const MAX_UNDER_LIMIT: usize = 25;

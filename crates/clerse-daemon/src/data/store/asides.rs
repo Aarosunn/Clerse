@@ -15,7 +15,6 @@ const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WH
             SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
 
 impl Store {
-    /// The cost of a call of the daemon's own (ADR 0014), as an `internal` btw that no list shows.
     pub fn record_internal_aside_cost(
         &self,
         project_id: ProjectId,

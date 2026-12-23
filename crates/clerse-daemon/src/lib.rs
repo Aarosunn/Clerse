@@ -84,8 +84,6 @@ pub(crate) struct App {
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
-    /// At most one per window and `max_turns` in all (ADR 0008), and beside them `max_agents` agents
-    /// that chats started (ADR 0031).
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,

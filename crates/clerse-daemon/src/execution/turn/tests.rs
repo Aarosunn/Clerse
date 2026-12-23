@@ -1439,7 +1439,6 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
         script.says.send(completed(false)).unwrap();
         tokio::time::sleep(Duration::from_secs(hour - 1)).await;
         script.says.send(DriverEvent::Ask(asks)).unwrap();
-        // The user takes his time.
         tokio::time::sleep(Duration::from_secs(hour * 3)).await;
         assert!(script.open());
         let ask = open_request(&app).await;

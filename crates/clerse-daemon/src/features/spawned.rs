@@ -30,11 +30,8 @@ const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
 const SAME_FAILURES: usize = 3;
-/// Of a reply (`node:<id>`): where in its text its last turn begins, if it had several.
 const ANSWER_FROM: &str = "answer_from";
 
-/// What the running reply of one CLI session called of the agent tools. Its turn writes here what it
-/// sees; the calls that come over the socket are held against it.
 #[derive(Default)]
 pub(crate) struct Calls {
     now: Mutex<Option<Now>>,
@@ -44,40 +41,30 @@ pub(crate) struct Calls {
 struct Now {
     reply: NodeId,
     setup: Setup,
-    /// Its calls of `spawn_agent` that have started nothing yet: id and input.
     made: VecDeque<(String, Value)>,
     cards: HashMap<String, Card>,
     told: HashSet<AgentId>,
 }
 
-/// What the user was asked about a call. It starts nothing before a yes, and nothing else than this.
 struct Card {
-    /// The call as the card showed it. Null: it did not.
     shown: Value,
-    /// What the card said of its start beside that. `None`: nothing could start.
     starts: Option<Starts>,
-    /// `None`: it waits.
     allowed: Option<bool>,
 }
 
-/// What a start comes to beside the words of its call: whose quota it uses, and with which model. Both
-/// can change while its card is open.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Starts {
     cli: Cli,
     model: Option<String>,
 }
 
-/// The parts of a call that say what starts ([`asked`]).
 const SAYS: [&str; 5] = ["name", "task", "account", "model", "effort"];
 
-/// A call of `spawn_agent`, taken: it starts one agent at most.
 struct Made {
     reply: NodeId,
     by: Setup,
     call: String,
     input: Value,
-    /// Its card's [`Card::starts`]; `None`: the user was not asked.
     shown: Option<Option<Starts>>,
 }
 
@@ -96,7 +83,6 @@ impl Calls {
         });
     }
 
-    /// One that was denied before its line came starts nothing.
     pub(crate) fn made(&self, id: &str, input: &Value) {
         if let Some(now) = &mut *self.now()
             && (now.cards.get(id)).is_none_or(|card| card.allowed != Some(false))
@@ -115,7 +101,6 @@ impl Calls {
         Some(parts.collect())
     }
 
-    /// Can come before the call itself.
     pub(crate) fn asked(&self, id: &str, shown: Value, starts: Option<Starts>) {
         if let Some(now) = &mut *self.now() {
             let card = Card {
@@ -127,8 +112,6 @@ impl Calls {
         }
     }
 
-    /// The user is asked about one of the calls, and the CLI does not say which: none that is there
-    /// starts anything.
     pub(crate) fn asked_of_one(&self) {
         if let Some(now) = &mut *self.now() {
             now.made.clear();
@@ -145,7 +128,6 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    /// Else a later call with the same task would start what this one named.
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
             now.made.retain(|(made, _)| made != id);
@@ -156,8 +138,6 @@ impl Calls {
         *self.now() = None;
     }
 
-    /// The reply's call that `input` came from, once its line is there and nothing waits for the user:
-    /// one with the same task, and of several the one that is the same in all. Err: why nothing starts.
     async fn take(&self, input: &Value) -> Result<Made, &'static str> {
         let found = async {
             loop {
@@ -284,7 +264,6 @@ pub(crate) fn starts(app: &App, by: &Setup, input: &Value) -> Result<Starts, Str
     Ok(Starts { cli, model })
 }
 
-/// `None`: the CLI picks.
 fn model_left_out(app: &App, by: &Setup, account: AccountId) -> Result<Option<String>, String> {
     if account == by.cli.account {
         return Ok(by.model.clone());
@@ -292,7 +271,6 @@ fn model_left_out(app: &App, by: &Setup, account: AccountId) -> Result<Option<St
     accounts::default_model(app, account).map_err(|e| e.message)
 }
 
-/// What the call `input` does not say in the user's words, a line each.
 pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
     let id = input["account"].as_i64().unwrap_or(by.cli.account);
     let accounts = accounts::list(app).unwrap_or_default();
@@ -351,8 +329,6 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
     }
 }
 
-/// Only agents of this window's present line (ADR 0031). `None`: those of this reply whose end it was
-/// not told.
 fn asked_about(
     app: &App,
     calls: &Calls,
@@ -423,7 +399,6 @@ fn stands(app: &App, a: &Agent) -> rusqlite::Result<Value> {
     Ok(said)
 }
 
-/// What it said in its last turn, which begins at `from`; if that is nothing, what it said before.
 fn answer(reply: &NodeContent, from: usize) -> Option<&str> {
     last_said_since(reply, from).or_else(|| last_said(reply))
 }
@@ -442,7 +417,6 @@ pub(crate) struct Spawned {
     steps: Vec<PlanTask>,
     pub other_cli: bool,
     pub held: Held,
-    /// [`ANSWER_FROM`]
     answer_from: usize,
 }
 
@@ -457,7 +431,6 @@ impl Spawned {
         }
     }
 
-    /// What it has said so far is not its answer: a turn with a report is to come.
     pub(crate) fn answers_later(&mut self, app: &App, reply: &Node) {
         self.answer_from = reply.content.text.len();
         let (scope, from) = (setting_scope(reply.id), json!(self.answer_from));
@@ -512,9 +485,7 @@ impl Spawned {
 }
 
 enum Told {
-    /// Who has its workspace open.
     Workspace,
-    /// It waits for the user, or did until now.
     Everyone,
 }
 
@@ -528,7 +499,6 @@ fn tell(app: &App, agent: &Agent, told: Told) {
     }
 }
 
-/// The turn that wrote `reply` died.
 pub(crate) fn settle(app: &App, reply: &Node) {
     let Some(id) = reply.content.agent_id else {
         return;
@@ -578,7 +548,6 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
     }
 }
 
-/// One that runs now counts as the same; any other call shows that it found something else to do.
 fn stuck(tools: &[ToolCall]) -> Option<String> {
     let last = tools.iter().rfind(|t| t.finished_at.is_some())?;
     let command = last.input["command"].as_str()?;

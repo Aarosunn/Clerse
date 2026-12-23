@@ -165,8 +165,6 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// ADR 0007. With the btw's answer and session, if it has them; else its question is asked again as a
-/// plain turn from the reply it forked.
 pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     static BRANCHING: Mutex<()> = Mutex::new(());
     let _one = BRANCHING.lock().unwrap_or_else(|e| e.into_inner());
@@ -730,7 +728,6 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
-    /// Saved every few seconds (ADR 0021).
     fn on_text(&mut self, text: String) {
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();

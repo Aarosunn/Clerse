@@ -1,5 +1,3 @@
-//! Views and links (ADR 0011).
-
 use crate::harness::{Client, Env, PNG_B64, last_stdin, setting};
 use clerse_protocol::{Event, Node, ViewState};
 use serde_json::{Value, json};
@@ -212,7 +210,6 @@ async fn a_reply_names_the_linked_views_that_a_lost_session_left_out() {
         let view = json!({"project_id": pid, "linked_id": root, "item": item});
         c.call("view.create", view).await;
     };
-    // As many as one message may have.
     for n in 0..20 {
         link(&mut c, &format!("note {n}"), format!("text {n};")).await;
     }
@@ -491,7 +488,6 @@ async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits
     for i in 0..5 {
         let item = json!({"kind": "note", "title": format!("n{i}"), "text": big});
         let id = make(&mut c, item).await["id"].as_i64().unwrap();
-        // This client reads only while it waits: take each large event before writing more.
         c.wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
             .await;
     }

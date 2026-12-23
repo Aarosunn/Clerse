@@ -176,7 +176,10 @@ fn an_edit_names_its_files_and_counts_what_does_not_fit() {
         told.ends_with(&format!(" and {} more (failed)", 300 - named)),
         "{told}"
     );
-    assert!(named > 3 && told.chars().count() <= MAX_LINE, "{told}");
+    assert!(
+        named > 3 && told.chars().count() <= MAX_LINE_CHARS,
+        "{told}"
+    );
 }
 
 #[test]
@@ -222,7 +225,7 @@ fn a_line_says_how_the_call_ended() {
     let mut t = ran(&"é ".repeat(500));
     t.is_error = true;
     assert!(line(&t).ends_with("… (failed)"), "{}", line(&t));
-    assert_eq!(line(&t).chars().count(), MAX_LINE);
+    assert_eq!(line(&t).chars().count(), MAX_LINE_CHARS);
 }
 
 #[test]

@@ -1,6 +1,3 @@
-//! What agents in the background found and their chat has not been told (`features/reports.rs`). A row of
-//! `settings` in the scope of the first message of the agent's own chat, so it goes with that chat.
-
 use super::{DbResult, Store};
 use clerse_protocol::{AgentId, NodeId};
 use rusqlite::{Connection, params};

@@ -145,8 +145,6 @@ fn card(
     })
 }
 
-/// `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files that are not those
-/// any more is no answer: the record says what to ask now (ADR 0032).
 pub fn answer(
     app: &App,
     id: ProjectId,

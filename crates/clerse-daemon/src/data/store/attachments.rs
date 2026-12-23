@@ -39,7 +39,6 @@ impl Store {
         })
     }
 
-    /// By reply, of those among `replies` that left some out.
     pub fn views_left_out(&self, replies: &[NodeId]) -> DbResult<HashMap<NodeId, Vec<ViewId>>> {
         let db = self.db();
         let mut stmt = db.prepare(
