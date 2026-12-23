@@ -774,3 +774,47 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     opens(&wb, cx, 1);
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
+
+/// Another branch at the same reply says the same, or the same line got the words with another file:
+/// that is not the queued message.
+#[gpui::test]
+fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
+    let sent_as = |branch: bool, file: Option<&str>| {
+        let mut n = said(4, Some(2), Role::User, "queued");
+        if branch {
+            n = heads_branch(n);
+        }
+        let refs = file.map(|name| {
+            json!([
+                {"id": 1, "kind": "file", "name": name, "size": 6},
+                {"id": 2, "kind": "note", "name": "Plan changes from a side question", "size": 9},
+            ])
+        });
+        n.content.attachments = serde_json::from_value(refs.unwrap_or(json!([]))).unwrap();
+        n
+    };
+    for (node, back) in [
+        (sent_as(true, Some("notes.txt")), true),
+        (sent_as(false, Some("other.txt")), true),
+        (sent_as(false, None), true),
+        (sent_as(false, Some("notes.txt")), false),
+    ] {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(node);
+        let (wb, cx) = app(cx, nodes);
+        let mut queue = waits("queued", false);
+        if let What::Held { messages, .. } = &mut queue {
+            messages[0].files.push(file());
+        }
+        finds(&wb, cx, vec![at(1, queue)]);
+        let kept = left(&wb, cx);
+        assert_eq!(kept.len(), usize::from(back), "{kept:?}");
+        if back {
+            assert!(
+                matches!(&kept[0].what, What::Draft { message, .. }
+                    if message.text == "queued" && message.files == [file()]),
+                "{kept:?}"
+            );
+        }
+    }
+}

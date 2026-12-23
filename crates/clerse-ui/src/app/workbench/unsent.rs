@@ -9,13 +9,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clerse_protocol::{Call, NodeStatus, ProjectId, Role, TurnOptions};
+use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
 
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::Keeper;
+use crate::chat::attach;
 use crate::chat::queue::{Held, Message};
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
@@ -570,11 +571,23 @@ impl Workbench {
         }
         let message = held.whole();
         // It was sent, and the app ended before it wrote that down.
+        let same_files = |n: &Node| {
+            let mut sent = n.content.attachments.iter();
+            let held = message.files.iter().all(|f| {
+                let (name, size) = attach::key(f);
+                (sent.next())
+                    .is_some_and(|a| (a.kind, &*a.name, a.size) == (f.kind, name, size as u64))
+            });
+            // Behind them are the daemon's own: linked Views and notes to the CLI.
+            held && sent.all(|a| a.view_id.is_some() || a.kind == AttachmentKind::Note)
+        };
         let sent = m.nodes.iter().any(|n| {
             n.parent_id == Some(reply.id)
                 && n.role == Role::User
                 && n.status != NodeStatus::Draft
                 && n.content.text.trim() == message.text.trim()
+                && same_files(n)
+                && m.own_line(n.id).is_some_and(|l| l.head as WinId == line)
         });
         if !sent {
             m.status = QUEUE_IS_BACK.into();
