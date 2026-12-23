@@ -1314,12 +1314,12 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     l.folders = vec![FolderAnswered {
         project_id: 2,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
     }];
     let start_anyway = FolderAnswered {
         project_id: 1,
         driver: clerse_protocol::Driver::Antigravity,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
     };
     l.folders.insert(0, start_anyway);
     let rows = perms(&l, &st).folders;
@@ -1328,7 +1328,7 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     let turned = Action::Send(Call::FolderAnswer {
         project_id: 2,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::No,
+        answer: FolderChoice::No,
         seen: None,
     });
     assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));

@@ -138,7 +138,7 @@ fn card(
     Ok(FolderSettings {
         project_id: id,
         driver,
-        claude,
+        answer: claude,
         changed: lines(&changed),
         seen: json!(seen).to_string(),
         ..shown(look)
@@ -208,7 +208,7 @@ pub fn answer(
         app.emit_to_all(Event::FolderAnswered(FolderAnswered {
             project_id: id,
             driver,
-            claude,
+            answer: claude,
         }));
     }
     app.folder_answered.notify_waiters();
@@ -239,7 +239,7 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
                 Some(FolderAnswered {
                     project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
                     driver,
-                    claude: Answer::parse(value)?.claude,
+                    answer: Answer::parse(value)?.claude,
                 })
             }),
         );
@@ -428,7 +428,7 @@ fn shown(look: files::Look) -> FolderSettings {
     let mut record = FolderSettings {
         project_id: 0,
         driver: Driver::default(),
-        claude: None,
+        answer: None,
         changed: vec![],
         seen: String::new(),
         files: vec![],
@@ -1015,7 +1015,7 @@ mod tests {
 
         fn yes(&self) {
             let said = self.say(FolderChoice::Yes, &self.card());
-            assert_eq!(said.claude, Some(FolderChoice::Yes), "{:?}", said.changed);
+            assert_eq!(said.answer, Some(FolderChoice::Yes), "{:?}", said.changed);
         }
 
         fn stored(&self) -> Answer {
@@ -1054,17 +1054,17 @@ mod tests {
         assert_eq!((&card.named, &card.changed), (&vec!["now".into()], &vec![]));
         d.write("now", "2");
         let again = d.say(yes, &card);
-        assert_eq!(again.claude, None);
+        assert_eq!(again.answer, None);
         let line = "now changed while this card was up. \
                     After a yes its changes are not asked about for a day";
         assert_eq!(again.changed, [line]);
         assert_eq!(
-            d.say(yes, &card).claude,
+            d.say(yes, &card).answer,
             None,
             "the first card is still old"
         );
         d.write("now", "3");
-        assert_eq!(d.say(yes, &again).claude, Some(yes), "once only");
+        assert_eq!(d.say(yes, &again).answer, Some(yes), "once only");
         for text in ["4", "5"] {
             d.write("now", text);
             assert_eq!(d.why(), "");
@@ -1077,11 +1077,11 @@ mod tests {
             d.why()
         );
         let late = d.say(yes, &again);
-        assert_eq!(late.claude, None, "that is not what the card showed");
+        assert_eq!(late.answer, None, "that is not what the card showed");
         d.write("now", "6");
         let until = |d: &Desk| d.stored().free_until["now"];
         let first = until(&d);
-        assert_eq!(d.say(yes, &late).claude, Some(yes), "he was told before");
+        assert_eq!(d.say(yes, &late).answer, Some(yes), "he was told before");
         assert_eq!(
             until(&d),
             first,
@@ -1097,7 +1097,7 @@ mod tests {
         assert!(d.why().contains("(now changed)"), "a no forgets it");
         let card = d.card();
         std::fs::remove_file(d.dir.path().join("now")).unwrap();
-        assert_eq!(d.say(yes, &card).claude, None, "the card named it");
+        assert_eq!(d.say(yes, &card).answer, None, "the card named it");
     }
 
     #[test]
@@ -1149,7 +1149,7 @@ mod tests {
         d.write(command, "Other words.");
         let again = d.say(FolderChoice::Yes, &card);
         assert_eq!(
-            d.say(FolderChoice::Yes, &again).claude,
+            d.say(FolderChoice::Yes, &again).answer,
             Some(FolderChoice::Yes)
         );
         d.write(command, "More words.");
@@ -1255,7 +1255,7 @@ mod tests {
             answer(&app, project.id, Driver::Claude, yes, seen).unwrap()
         };
         let before = card();
-        assert_eq!(yes(&before).claude, Some(FolderChoice::Yes));
+        assert_eq!(yes(&before).answer, Some(FolderChoice::Yes));
         assert_eq!(turn(), Ok(true));
 
         let hangs = app.folder_files.hang(dir.path());
@@ -1267,8 +1267,8 @@ mod tests {
         };
         assert!(said.contains("not be looked at within 3 seconds"), "{said}");
         let card_from_before = yes(&before);
-        assert_eq!(card_from_before.claude, None, "it is no answer to this");
-        assert_eq!(yes(&late).claude, Some(FolderChoice::Yes));
+        assert_eq!(card_from_before.answer, None, "it is no answer to this");
+        assert_eq!(yes(&late).answer, Some(FolderChoice::Yes));
         assert_eq!(turn(), Ok(true));
         assert_eq!(turn(), Ok(true), "as long as it is so");
 
@@ -1282,7 +1282,7 @@ mod tests {
         let after = card();
         assert_eq!(after.changed, ["this folder can be looked at again"]);
         assert_eq!(after.named, [files::FOLDER], "with its files");
-        assert_eq!(yes(&after).claude, Some(FolderChoice::Yes));
+        assert_eq!(yes(&after).answer, Some(FolderChoice::Yes));
         assert_eq!(turn(), Ok(true));
     }
 
@@ -1328,12 +1328,12 @@ mod tests {
         assert_eq!(no.code, ErrorCode::BadRequest, "nothing could keep it");
         let yes = say(Antigravity, FolderChoice::Yes).unwrap();
         assert_eq!(
-            (yes.driver, yes.claude),
+            (yes.driver, yes.answer),
             (Antigravity, Some(FolderChoice::Yes))
         );
         assert_eq!((turn(Antigravity), turn(Claude)), (Ok(true), Ok(false)));
         let told: Vec<_> = (list(&app).unwrap().iter())
-            .map(|a| (a.driver, a.claude))
+            .map(|a| (a.driver, a.answer))
             .collect();
         let want = [(Claude, FolderChoice::No), (Antigravity, FolderChoice::Yes)];
         assert_eq!(told, want);

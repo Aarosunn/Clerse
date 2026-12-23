@@ -36,7 +36,7 @@ fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
 
 fn taken(claude: &str) -> Value {
     let mut record = record();
-    record["claude"] = json!(claude);
+    record["answer"] = json!(claude);
     record
 }
 
@@ -58,7 +58,7 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     let answer = Call::FolderAnswer {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::No,
+        answer: FolderChoice::No,
         seen: Some("ab".into()),
     };
     assert_eq!(calls, std::slice::from_ref(&answer));
@@ -95,7 +95,7 @@ fn one_answer_lets_every_window_go_in_order() {
     let told = FolderAnswered {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(told), [send(2, "go\n\nand more"), retry]);
     assert_eq!(m.folder_answered(told), [], "never twice");
@@ -106,7 +106,7 @@ fn another_clients_answer_found_on_reading_sends_at_once() {
     let mut m = model();
     refuse(&mut m, &send(2, "go"));
     let mut answered = record();
-    answered["claude"] = json!("yes");
+    answered["answer"] = json!("yes");
     assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
 }
 
@@ -213,7 +213,7 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
         let told = FolderAnswered {
             project_id: 1,
             driver: clerse_protocol::Driver::Claude,
-            claude: FolderChoice::No,
+            answer: FolderChoice::No,
         };
         assert_eq!(m.folder_answered(told), [call]);
     }
@@ -287,7 +287,7 @@ fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     let told = |driver| FolderAnswered {
         project_id: 1,
         driver,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(told(Driver::Claude)), [send(2, "go")]);
     assert!(m.folder_card(|n| n == 4).is_some());
@@ -303,7 +303,7 @@ fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
     assert!(m.on_connected().contains(&GET));
     assert!(m.folder_card(|n| n == 2).is_some());
     let mut answered = record();
-    answered["claude"] = json!("yes");
+    answered["answer"] = json!("yes");
     assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
 }
 
@@ -331,7 +331,7 @@ fn an_agent_of_a_workspace_that_is_not_open_waits_in_the_hub() {
     m.folder_answered(FolderAnswered {
         project_id: 2,
         driver: Driver::Claude,
-        claude: FolderChoice::No,
+        answer: FolderChoice::No,
     });
     assert_eq!(waits(&m), [7]);
     let mut stopped = agent(7, 3, true);

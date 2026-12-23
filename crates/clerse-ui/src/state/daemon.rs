@@ -1378,16 +1378,16 @@ impl Model {
             Call::FolderAnswer {
                 project_id,
                 driver,
-                claude,
+                answer,
                 ..
             } => match parse(value) {
-                Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
+                Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
                     self.folder_read(&record)
                 }
                 _ => self.folder_answered(FolderAnswered {
                     project_id: *project_id,
                     driver: *driver,
-                    claude: *claude,
+                    answer: *answer,
                 }),
             },
             Call::FolderList {} => {

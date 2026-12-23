@@ -156,7 +156,7 @@ async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
     c.call("account.add", account).await;
     let (project, _) = c.setup(&env.proj()).await;
     let folder = c.call("folder.get", json!({ "project_id": project })).await;
-    let yes = json!({ "project_id": project, "claude": "yes", "seen": folder["seen"] });
+    let yes = json!({ "project_id": project, "answer": "yes", "seen": folder["seen"] });
     c.call("folder.answer", yes).await;
     let there = env.dir.path().join("moved");
     std::fs::rename(env.proj(), &there).unwrap();

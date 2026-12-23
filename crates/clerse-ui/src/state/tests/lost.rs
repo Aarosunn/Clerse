@@ -348,7 +348,7 @@ fn nothing_a_cli_may_do_is_sent_again() {
         Call::FolderAnswer {
             project_id: 1,
             driver: Driver::Claude,
-            claude: clerse_protocol::FolderChoice::Yes,
+            answer: clerse_protocol::FolderChoice::Yes,
             seen: None,
         },
         deny_and_stop,

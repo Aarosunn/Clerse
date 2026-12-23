@@ -702,7 +702,7 @@ async fn a_hook_that_a_codex_chat_wrote_runs_in_no_agent_it_starts() {
             std::fs::write(&settings, "{}").unwrap();
             let said = chat.c.call("folder.get", folder.clone()).await;
             let said = chat.c.call("folder.answer", shown(said, "yes")).await;
-            assert_eq!(said["claude"], "yes");
+            assert_eq!(said["answer"], "yes");
         }
         let reply = chat.start().await;
         let asked = chat.c.control_request().await;

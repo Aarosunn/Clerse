@@ -275,13 +275,14 @@ pub enum Call {
         driver: Driver,
     },
     /// → the same record. A yes to files that changed since the record `seen` is from is not taken: the
-    /// record has no `claude`. Antigravity takes only a yes (ADR 0032, 0035).
+    /// record has no `answer`. Antigravity takes only a yes (ADR 0032, 0035).
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
-        claude: FolderChoice,
+        #[serde(alias = "claude")]
+        answer: FolderChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<String>,
     },

@@ -800,11 +800,11 @@ fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContex
         let yes = Call::FolderAnswer {
             project_id: 1,
             driver,
-            claude: FolderChoice::Yes,
+            answer: FolderChoice::Yes,
             seen: Some("ab".into()),
         };
         assert_eq!(sent(&wb, cx), std::slice::from_ref(&yes), "{says}");
-        record["claude"] = json!("yes");
+        record["answer"] = json!("yes");
         let next = wb.update_in(cx, |t, w, cx| {
             let mut next = vec![];
             t.with_live(w, cx, |l| next = l.model.on_response(&yes, Ok(record)));
