@@ -549,6 +549,8 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
+    /// The project was opened at a chat, which is on screen wherever its camera was left.
+    pub opened_at_chat: bool,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -720,6 +722,7 @@ impl Model {
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            opened_at_chat: false,
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
