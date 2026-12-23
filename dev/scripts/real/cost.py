@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import time
@@ -321,9 +322,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         while time.monotonic() < deadline:
             ev = c.next_event(1.0)
             if ev is None:
-                if not cancelled_sent:
-                    cancelled_sent = True
-                    c.call("turn.cancel", {"node_id": chat2_root})
                 continue
             if not cancelled_sent and ev.get("event") == "assistant_delta" and ev.get("node_id") == a5:
                 cancelled_sent = True
@@ -333,6 +331,7 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 if node["id"] == a5 and node["status"] != "streaming":
                     n5 = node
                     break
+        assert cancelled_sent, f"T5: no text came within 30 s, so nothing was stopped in mid-stream: {n5}"
         assert n5 is not None and n5["status"] == "error" and n5["content"].get("end") == "cancelled", f"T5 unexpected: {n5}"
         time.sleep(0.5)
         lines5 = read_new_ndjson_lines(snap5)
@@ -524,7 +523,8 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 "(c) context.usage (T4 last completed)",
                 f"cli_ctx={'present' if cli_ctx else 'none'}",
                 f"daemon_ctx={'present' if got_ctx else 'none'}",
-                cli_ctx is None and got_ctx is None,
+                False,
+                "the CLI's context answer or the daemon's is missing: nothing to compare",
             )
 
         # --- (d) Usage report (global/usage.claude) vs CLI rate_limit_event ---
@@ -537,7 +537,7 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
 
         daemon_usage = c.call("settings.get", {"scope": "global", "key": "usage.claude"})
         if not expected_windows:
-            record("(d) usage.claude", "None", str(daemon_usage), daemon_usage is None)
+            record("(d) usage.claude", "rate_limit_event lines", str(daemon_usage), False, "the CLI printed none: nothing to compare")
         else:
             got_windows = (daemon_usage or {}).get("windows", {})
             ok_u = True
@@ -631,7 +631,7 @@ export CARGO_TARGET_DIR="{target_dir}"
 source "{REPO_ROOT}/dev/scripts/lib/live.sh"
 live_init "{live_out}"
 cp -a "{TMP_DIR}/data/." "$live_work/data/"
-trap live_stop EXIT
+trap live_end EXIT
 live_start
 live_still || true
 
@@ -694,6 +694,10 @@ capture "{SHOTS_DIR}/model.png"
     ui_exp = summary["ui_expected"]
     ui_checks: list[dict[str, Any]] = []
 
+    def has_word(want: str, text: str) -> bool:
+        """`$0` is not in `$0.05`, nor `5%` in `15%`."""
+        return re.search(rf"(?<![\w.,$]){re.escape(want)}(?![\w%]|[.,]\d)", text, re.IGNORECASE) is not None
+
     def rec(name: str, expected: str, actual: str, ok: bool) -> None:
         ui_checks.append({"check": name, "expected": expected, "actual": actual, "pass": ok})
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: expected={expected} | ocr={actual[:180]}", flush=True)
@@ -703,7 +707,7 @@ capture "{SHOTS_DIR}/model.png"
     if ui_exp["usage_pcts"]:
         usage_pct_txt = ocr_crop(usage_png, "60x100+1255+210")
         for k, pct in ui_exp["usage_pcts"].items():
-            rec(f"UI Usage ({k})", pct, usage_pct_txt, pct in usage_pct_txt)
+            rec(f"UI Usage ({k})", pct, usage_pct_txt, has_word(pct, usage_pct_txt))
     else:
         usage_txt = ocr_crop(usage_png, "880x700+478+120")
         rec("UI Usage (empty)", "No report yet", usage_txt, "No report yet" in usage_txt)
@@ -711,26 +715,26 @@ capture "{SHOTS_DIR}/model.png"
     # 2. Cost page total & Canvas table
     canvas_png = SHOTS_DIR / "canvas.png"
     cost_top_txt = ocr_crop(canvas_png, "880x260+478+110")
-    rec("UI Cost 30d total", ui_exp["total"], cost_top_txt, ui_exp["total"] in cost_top_txt)
+    rec("UI Cost 30d total", ui_exp["total"], cost_top_txt, has_word(ui_exp["total"], cost_top_txt))
 
     canvas_tbl_txt = ocr_crop(canvas_png, "800x65+520+815")
     for row in ui_exp["by_canvas"]:
         need = [row["name"], row["cost"], row["share"], row["tokens"]]
-        ok = all(x.lower() in canvas_tbl_txt.lower() for x in need)
+        ok = all(has_word(x, canvas_tbl_txt) for x in need)
         rec(f"UI Cost Canvas ({row['name']})", " ".join(need), canvas_tbl_txt, ok)
 
     # 3. Today's bar tooltip
     tip_png = SHOTS_DIR / "tooltip.png"
     tip_txt = ocr_crop(tip_png, "270x130+1010+475")
     need_tip = [ui_exp["today_cents"], ui_exp["avg_cents"]]
-    rec("UI Cost today tooltip", " ".join(need_tip), tip_txt, all(x in tip_txt for x in need_tip))
+    rec("UI Cost today tooltip", " ".join(need_tip), tip_txt, all(has_word(x, tip_txt) for x in need_tip))
 
     # 4. Section table (scrolled into view)
     sec_png = SHOTS_DIR / "section.png"
     sec_tbl_txt = ocr_crop(sec_png, "800x160+520+725")
     for row in ui_exp["by_chat"]:
         need = [row["name"], row["cost"], row["share"], row["tokens"]]
-        ok = all(x.lower() in sec_tbl_txt.lower() for x in need)
+        ok = all(has_word(x, sec_tbl_txt) for x in need)
         rec(f"UI Cost Section ({row['name']})", " ".join(need), sec_tbl_txt, ok)
 
     # 5. Model table (scrolled into view)
@@ -738,7 +742,7 @@ capture "{SHOTS_DIR}/model.png"
     mod_tbl_txt = ocr_crop(mod_png, "800x160+520+725")
     for row in ui_exp["by_model"]:
         need = [row["name"], row["cost"], row["share"], row["tokens"]]
-        ok = all(x.lower() in mod_tbl_txt.lower() for x in need)
+        ok = all(has_word(x, mod_tbl_txt) for x in need)
         rec(f"UI Cost Model ({row['name']})", " ".join(need), mod_tbl_txt, ok)
 
     return all(c["pass"] for c in ui_checks), ui_checks

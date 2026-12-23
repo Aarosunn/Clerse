@@ -109,6 +109,8 @@ def main():
         sys.exit(__doc__)
     if sys.argv[1] == "--check":
         texts = {p.name: p.read_text() for p in sorted(OUT.rglob("*")) if p.is_file()}
+        if not texts:
+            sys.exit(f"no files in {OUT}")
     else:
         raw = pathlib.Path(sys.argv[1])
         raws = {f"{new}.jsonl": raw / f"{old}.jsonl" for old, new in NAMES.items()}

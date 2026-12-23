@@ -9,10 +9,13 @@
 # the socket's queues. Build first (`cargo build`). <out>/soak.csv: the samples. <out>/growth.md: per phase the growth of
 # each per 100 rounds, over its second half, beside what the same rounds stored. Compare slopes, not end values: a chat
 # that is kept costs what its text costs, for ever. What has to be flat: files, threads, children, queues, and how far
-# the app is behind the events. Exits 1 when one of those is not, or when the app or the daemon died.
+# the app is behind the events; memory and the database have a most per 100 rounds (soak.py, MOST; a phase of 140
+# rounds and more is judged, growth.md names the others: on a busy machine 60 s can be too few). Exits 1 when one of those is not, when a turn ended in an error, when the app or the daemon
+# died, or when a process was left after the session.
 # --chats: the workspace has that many chats of 20 replies from the start: what a long run comes to, in minutes. Compare
 # app_cpu_ms and daemon_cpu_ms (per 100 rounds) and round_ms with a run without.
-# --until: all phases again and again until that time today. <out>/times.csv: what each time through left behind.
+# --until: all phases again and again until that time today. <out>/growth-<n>.md: each time through; <out>/times.csv: what each
+# left behind. Exits 1 when one of them had something that is not as it has to be.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: soak.sh <out-dir> [seconds per phase] [phase...]}
@@ -20,7 +23,7 @@ secs=${2:-120}
 shift $(($# > 2 ? 2 : $#))
 source "$root/dev/scripts/lib/live.sh"
 live_init "$out" || exit 1
-trap live_stop EXIT
+trap live_end EXIT
 # Each process of the fake asks this file what it is to play, so a phase needs no new daemon.
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"

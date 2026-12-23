@@ -47,8 +47,7 @@ e2e_end() {
     echo "$e2e_part: nodes: $(nodes)" >&2
     cp "$CLERSE_UI_MAP" "$live_out/failed-ui-map.json" 2>/dev/null
   fi
-  live_stop
-  [ "$rc" != 0 ] || [ ! -s "$live_out/FAILED" ] || { echo "$e2e_part: the app or the daemon died: $(<"$live_out/FAILED")" >&2; rc=1; }
+  live_stop || rc=1
   [ "$rc" != 0 ] || echo "$e2e_part: all checks passed in $SECONDS s"
   exit "$rc"
 }

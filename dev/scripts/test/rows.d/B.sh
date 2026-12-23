@@ -36,32 +36,22 @@ rowhook_B() {
   case "$B_IDS" in *" $1 "*) return 0 ;; esac
   b_world main
   # The app starts on the Hub: open the canvas of project 1 as reset_view does.
-  if [ "$B_RETURNED" = 1 ]; then B_RETURNED=; b_click_hub_row; b_click_hub_row; sleep 0.3; fi
+  if [ "$B_RETURNED" = 1 ]; then B_RETURNED=; hub_open; fi
 }
 B_RETURNED=
 # b_register <id>...: rows this file owns.
 b_register() { B_IDS+="$* "; }
 
-# b_click_hub_row: the Hub's first canvas row (a click selects it, the next opens it). Pressed only while the Hub
-# is on screen: on the canvas the same spot lies inside a chat, where a press can open a tool row's View.
-# It waits for one of the two screens to be drawn (a loaded machine needs seconds after a launch).
-b_click_hub_row() {
-  local i
-  for i in $(seq 20); do
-    b_wiggle; sleep 0.2
-    if hub_up; then click_on ws-row-0; sleep 1.2; return 0; fi
-    if c_canvas_up; then return 0; fi
-    sleep 0.3
-  done
+# hub_open: the Hub's first canvas. A press opens the row that is lit, which in an app that just started, or that came from
+# that canvas, is the first: one press has to open it.
+hub_open() {
+  live_canvas_ready && return 0
+  click_on ws-row-0 && until_ok 10 live_canvas_ready || not_ready "a press on the Hub's first canvas did not open it"
 }
-# b_open_hub_canvas: the app just started on the Hub; select the first canvas row and open it.
-b_open_canvas() {
-  pointer_start >/dev/null 2>&1 || true
-  b_click_hub_row; b_click_hub_row
-  b_canvas_settled || echo "rows B: the canvas did not open from the Hub" >&2
-}
+b_open_canvas() { hub_open && b_canvas_settled; }
 # b_canvas_settled: the chat's head stands at its fresh place and the dissolve from the Hub has ended.
-b_canvas_settled() { until_ok 8 live_canvas_ready && live_still; }
+# With the motion on the mark of an empty chat never rests, so only the places of things are compared.
+b_canvas_settled() { until_ok 8 live_canvas_ready && if [ -n "${LIVE_NO_MOTION:-}" ]; then live_still; else wait_still; fi || not_ready "the canvas is not on the screen, or does not come to rest"; }
 
 # b_answer_cards: allow every pending permission card over the socket; true once no turn streams.
 b_settle_turns() {
@@ -250,12 +240,9 @@ row_P11() { # editing as a new version with empty text keeps the current one and
   local before after r new
   before=$(nj '[.[] | select(.role == "user")] | length')
   r=$(q_err turn.resend "{\"node_id\":$B_USER,\"prompt\":\"\"}")
-  if [ -n "$r" ]; then
-    # the page's "new version with empty text" keeps the text: the daemon's call for that is a resend with no prompt
-    new=$(q turn.resend "{\"node_id\":$B_USER}" | jq -r .user_node.id)
-  else
-    new=$(q turn.resend "{\"node_id\":$B_USER}" | jq -r .user_node.id)
-  fi
+  jq -e '.code == "bad_request"' <<<"$r" >/dev/null || { b_settle_turns >/dev/null; fail "an empty prompt was not refused: ${r:-no error}"; return 1; }
+  # the page's "new version with empty text" keeps the text: the daemon's call for that is a resend with no prompt
+  new=$(q turn.resend "{\"node_id\":$B_USER}" | jq -r .user_node.id)
   b_settle_turns >/dev/null
   after=$(nj '[.[] | select(.role == "user")] | length')
   [ "$after" -gt "$before" ] || { fail "no attempt was added ($before -> $after)"; return 1; }
@@ -318,7 +305,6 @@ row_P17() { # btw: list, delete with restore, branch
   b_pw || return 1
   local a
   a=$(q aside.ask "{\"node_id\":$B_REPLY,\"prompt\":\"why\"}" | jq .id)
-  until_ok 20 bash -c "[ \"\$(source /dev/null; true)\" ] || true" >/dev/null 2>&1
   local i
   for i in $(seq 40); do [ "$(q aside.list '{"project_id":1}' | jq -r ".[] | select(.id == $a) | .status")" = done ] && break; sleep 0.5; done
   b_eq "the aside finished" "$(q aside.list '{"project_id":1}' | jq -r ".[] | select(.id == $a) | .status")" done || return 1
@@ -354,8 +340,10 @@ row_P19() { # collections: Inbox first, add, delete (canvases go to Inbox), reor
   q project.update "{\"project_id\":1,\"collection_id\":$c1}" >/dev/null
   q collection.delete "{\"collection_id\":$c1}" >/dev/null
   b_eq "the canvas went to the Inbox" "$(q project.list '{}' | jq '.[0].collection_id // 1')" 1 || return 1
-  q collection.delete "{\"collection_id\":1}" | grep -q . && true
-  b_eq "the Inbox is still first" "$(q collection.list '{}' | jq -r '.[0].name')" Inbox || return 1
+  local kept; kept=$(q collection.list '{}')
+  q_err collection.delete '{"collection_id":1}' | jq -e '.code == "inbox_locked"' >/dev/null || { fail "deleting the Inbox was not refused"; return 1; }
+  b_eq "the collections after that" "$(q collection.list '{}')" "$kept" || return 1
+  b_eq "the first one" "$(jq -r '.[0].name' <<<"$kept")" Inbox || return 1
   row_msg="add, reorder, delete moved the canvas to Inbox; Inbox first and not deletable; socket contract"
 }
 row_P20() { # sending in an archived canvas restores it; opening does not
@@ -399,14 +387,28 @@ row_P24() { # approval timeout and the on-timeout action
   b_eq "stored" "$(q settings.get '{"scope":"global","key":"permission_on_timeout"}')" '"stop"' || return 1
   q_err settings.set '{"scope":"global","key":"permission_on_timeout","value":"maybe"}' | jq -e '.code == "bad_request"' >/dev/null || { fail "an unknown action was accepted"; return 1; }
   q settings.set '{"scope":"global","key":"permission_on_timeout","value":null}' >/dev/null
-  local d i left
+  local d i left r end ends=
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
   q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp window)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   left=$(q events.subscribe '{"project_id":1}' | jq '(.[0].deadline_ms - .[0].requested_at) / 1000')
   b_settle_turns >/dev/null
-  row_msg="permission_on_timeout stop stored, junk refused, cleared; a card carries a ${left}s window (default 60); the timeout firing itself is not waited on here"
+  # and it fires: with 2 s, once as told to stop, once as told to go on
+  for i in '"stop"' null; do
+    end='["done","completed","timed_out"]'; [ "$i" = null ] || end='["error","cancelled","timed_out"]'
+    q settings.set "{\"scope\":\"global\",\"key\":\"permission_on_timeout\",\"value\":$i}" >/dev/null
+    q settings.set '{"scope":"global","key":"permission_timeout_secs","value":2}' >/dev/null
+    d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
+    r=$(q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp window)\"}" | jq .assistant_node.id)
+    until_ok 15 streaming_is0; pending_is 0 && streaming_is0; local over=$?
+    q settings.set '{"scope":"global","key":"permission_timeout_secs","value":null}' >/dev/null
+    q settings.set '{"scope":"global","key":"permission_on_timeout","value":null}' >/dev/null
+    [ "$over" = 0 ] || { b_settle_turns >/dev/null; fail "with a timeout of 2 s ($i) the turn still waited after 15 s"; return 1; }
+    b_eq "the turn whose card ran out ($i)" "$(nj ".[] | select(.id == $r) | [.status, .content.end, .content.tools[0].permission.outcome]")" "$end" || return 1
+    ends+=" $i: $end"
+  done
+  row_msg="junk refused; a card carries a ${left}s window (default 60); a timeout of 2 s fired:$ends"
 }
 
 # ---------------------------------------------------------------- text on the screen
@@ -446,8 +448,8 @@ toast_says() {
   capture "$live_work/toast.png" || return 1
   ocr "$live_work/toast.png" "$H_TOAST" | tr -s ' \n' ' ' | grep -qiF -- "$1"
 }
-# hclick <x> <y> <check...>: click until the check passes (a press right after a `keys` run is now and then lost).
-hclick() { local x=$1 y=$2; shift 2; gesture_until "$@" -- pc "$x" "$y" 0.6; }
+# hclick <x> <y> <check...>: one click, and the check passes.
+hclick() { local x=$1 y=$2; shift 2; gesture "$@" -- pc "$x" "$y" 0.6; }
 
 # ---------------------------------------------------------------- worlds for the Hub and Settings rows
 # b_hw: three canvases (project 1 holds a chat with a finished turn), the Collections Alpha, the app on the Hub.
@@ -600,7 +602,7 @@ row_S20() { # space marks, v a range, x cuts, Esc clears
   keys x -s 300; sleep 0.8
   wait_text 3 "cut" "$H_FOOT" || { fail "x cut nothing: footer $(screen_text "$H_FOOT")"; return 1; }
   keys -k Escape -s 300; sleep 0.8
-  wait_text 3 "3 of 3" "$H_FOOT" || true
+  wait_text 3 "Recent" "$H_FOOT" || { fail "the status line cannot be read: $(screen_text "$H_FOOT")"; return 1; }
   screen_has "marked" "$H_FOOT" && { fail "Esc left marks: $(screen_text "$H_FOOT")"; return 1; }
   row_msg="space showed 'marked', x showed 'cut', Esc cleared both from the status line (OCR)"
 }
@@ -663,7 +665,7 @@ b_cw() {
     live_launch_ui || return 1; sleep 1
     b_open_canvas
   else
-    b_canvas_settled || true
+    b_canvas_settled || return 1
   fi
 }
 zoom_now() { cvs | jq '.camera.zoom'; }
@@ -738,18 +740,19 @@ row_C7_trail() {
   # The stroke stays in the bare strip left of the chat's section (the section fits the canvas on open, so
   # its tab starts about x 190): a window under the pointer lets the stream go.
   pointer_move 100 800; sleep 3
-  local a b c
-  echo "C7 app env: $(tr '\0' ' ' </proc/$live_ui_pid/environ 2>/dev/null | grep -o 'CLERSE_NO_MOTION=[^ ]*\|CLERSE_CURSOR=[^ ]*' | tr '\n' ' ') pid=$live_ui_pid" >&2
+  local a b c strip=130x620+80+240 d_at_once d_later # px of that strip: the mark of the empty chat moves too
   a=$(snap c7-rest)
   pointer_move 110 800; pointer_glide 170 560 14; pointer_glide 100 300 14
   pointer_move 103 303; pointer_move 106 306; pointer_move 102 300
   b=$(snap c7-trail)
   cp "$a" "$live_out/rows/C7-rest.png"; cp "$b" "$live_out/rows/C7-trail.png"
-  [ "$(ae "$a" "$b")" -gt 60 ] || { fail "no trail after the pointer crossed the bare canvas ($(ae "$a" "$b") px)"; return 1; }
+  d_at_once=$(crop_ae "$a" "$b" "$strip")
+  [ "$d_at_once" -gt 60 ] || { fail "no trail after the pointer crossed the bare canvas ($d_at_once px)"; return 1; }
   sleep 1.6; pointer_move 102 300; sleep 0.3
   c=$(snap c7-later)
-  [ "$(ae "$a" "$c")" -lt "$(ae "$a" "$b")" ] || { fail "the trail did not fade ($(ae "$a" "$b") px at once, $(ae "$a" "$c") px 1.9 s later)"; return 1; }
-  row_msg="trail $(ae "$a" "$b" || true) px at once, $(ae "$a" "$c" || true) px 1.9 s later (fading); the splash on click is not driven"
+  d_later=$(crop_ae "$a" "$c" "$strip")
+  [ "$d_later" -lt "$d_at_once" ] || { fail "the trail did not fade ($d_at_once px at once, $d_later px 1.9 s later)"; return 1; }
+  row_msg="trail $d_at_once px at once, $d_later px 1.9 s later (fading); the splash on click is not driven"
 }
 row_C10() { # camera persists per workspace: a relaunch shows the same canvas
   b_cw fresh || return 1
@@ -773,7 +776,6 @@ row_C12() { # the Map starts folded to a tab; the tab opens it
   a=$(snap c12-a)
   pc 1543 965 0.8
   b=$(snap c12-b)
-  [ "$(ae "$a" "$b")" -gt 500 ] || { pc 1543 965 1; b=$(snap c12-b2); }
   [ "$(ae "$a" "$b")" -gt 500 ] || { fail "pressing the Map tab changed nothing ($(ae "$a" "$b") px)"; return 1; }
   row_msg="the Map tab shows at the bottom right and a press opens the map ($(ae "$a" "$b" || true) px)"
 }
@@ -784,7 +786,6 @@ row_C13() { # a press on the map pans the canvas
   c0=$(cvs | jq -c '.camera')
   pc 1390 910 1.5; sleep 1.5 # inside the open map (1332-1582 x 840-988), left of its middle
   c1=$(cvs | jq -c '.camera')
-  [ "$c0" != "$c1" ] || { pc 1390 910 1.5; sleep 1.5; c1=$(cvs | jq -c '.camera'); }
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
 }
@@ -890,11 +891,16 @@ row_C20() { # expand fills the screen; the same button restores
 }
 row_C32() { # a section has no fold: a press where its - was changes nothing
   b_sw || return 1
-  local before
+  local before drawn
   before=$(cvs | jq -c '.sections')
-  pc $(at "chat-section-$B_ROOT" 1 0 -20 -10) 1.2 # above the section's right end, beside its title
+  live_focus_composer || return 1
+  drawn=$(ui_names '^(win|chat-section)-[0-9]+$')
+  pointer_click $(at "chat-section-$B_ROOT" 1 0 -20 -10) || return 1 # above the section's right end, beside its title
+  wait_ui '.typing == null' || { fail "the press did not arrive: the text box still has the keyboard"; return 1; }
+  sleep 1.2
   b_eq "the sections after the press" "$(cvs | jq -c '.sections')" "$before" || return 1
-  row_msg="no fold button on the section"
+  b_eq "what is drawn after the press" "$(ui_names '^(win|chat-section)-[0-9]+$')" "$drawn" || return 1
+  row_msg="the press took the keyboard from the text box and changed nothing else"
 }
 
 # ---------------------------------------------------------------- Waiting and Settings rows (world hw)

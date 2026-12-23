@@ -14,7 +14,7 @@ out=${1:?usage: crowd.sh <out-dir>}
 source "$root/dev/scripts/lib/live.sh"
 export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
-trap live_stop EXIT
+trap live_end EXIT
 python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
 head -n 30 "$live_work/stream.ndjson" >"$live_work/dies.ndjson" # ends without a result: the process exits as a crashed one
 cat >"$live_work/claude.sh" <<SH

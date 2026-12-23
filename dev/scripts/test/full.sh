@@ -20,7 +20,8 @@ fi
 source "$root/dev/scripts/lib/live.sh"
 export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
-trap 'live_stop_ui; live_stop_daemon term; umount "$live_work/data"; live_stop' EXIT
+end() { local rc=$?; live_stop_ui; live_stop_daemon term; umount "$live_work/data"; (exit "$rc"); live_end; }
+trap end EXIT
 mount -t tmpfs -o size=4m tmpfs "$live_work/data" || { echo "full: no tmpfs in the namespace"; exit 3; }
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"
@@ -80,6 +81,7 @@ kept=$(q node.list '{"project_id":1}' | jq '[.[] | select(.content.end == "not_s
 [ "$(sqlite3 "$live_work/data/canvas.db" 'PRAGMA integrity_check')" = ok ] || bad "the database is damaged"
 until_ok 40 ui_responsive 5 || bad "no frame at the end"
 live_shot end.png
+alive "the end"
 cp "$live_work/data/daemon.log" "$live_out/" 2>/dev/null
 [ "$failed" = 1 ] || echo "PASS full"
 exit "$failed"

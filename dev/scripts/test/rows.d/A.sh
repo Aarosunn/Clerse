@@ -112,8 +112,15 @@ a_session() {
   trap 'live_stop' EXIT
   live_start || exit 1
   a_results() { echo "$A_RESULTS_DIR"; }
-  if declare -F "a_boot_$g" >/dev/null; then "a_boot_$g" || echo "rows A: boot of group $g failed" >&2; fi
-  for id in ${A_IDS[$g]}; do a_step "$id"; done
+  if ! declare -F "a_boot_$g" >/dev/null || "a_boot_$g"; then
+    for id in ${A_IDS[$g]}; do a_step "$id"; done
+  else
+    live_shot boot-failed.png
+    for id in ${A_IDS[$g]}; do
+      printf FAIL >"$A_RESULTS_DIR/$id.status"
+      printf 'not run: the session of group %s could not be prepared (%s)' "$g" "${row_msg:-see sess-$g/boot-failed.png}" >"$A_RESULTS_DIR/$id.msg"
+    done
+  fi
   live_stop
   trap - EXIT
 }
@@ -157,7 +164,7 @@ a_named() {
 
 # ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
 a_define cards "M8 M4 M5 M1 M6 M40 M3 M63 M57" ""
-a_boot_cards() { first_chat; pointer_start; }
+a_boot_cards() { first_chat && pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
 chat_field() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" ".[] | select(.id == \$c) | .content.$1 // \"\""; }
 
@@ -195,11 +202,7 @@ a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspa
   sleep 1.5
   b=$(snap crumb-b)
   [ "$(ae "$a" "$b")" -gt 800 ] || { fail "the workspace crumb did not open another screen ($(ae "$a" "$b") px)"; return 1; }
-  local i
-  for i in 1 2 3; do # back to the canvas: a click selects the Hub's chat row, the second opens it
-    live_canvas_ready && break
-    b_click_hub_row; b_click_hub_row
-  done
+  hub_open || return 1
   row_msg="title opens the switcher (Esc closes), the workspace crumb opens the Hub"
 }
 a_M5() { # a double click on the chat's tab renames it (Enter saves)
@@ -285,9 +288,7 @@ a_define tools "M29 M30 M31 M32" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_tools() {
   first_chat || return 1
   pointer_start
-  prompt hello || return 1
-  until_ok 20 streaming_is0
-  a_settle 40
+  prompt hello && until_ok 20 streaming_is0 && a_settle 40 || return 1
   sleep 3
 }
 # a_tool_rows: WxH+X+Y of the block of the reply that holds its tool rows.
@@ -305,7 +306,7 @@ rows_in_order() {
   done
 }
 a_M29() { # reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file
-  a_ocr_want 10 "$(a_tool_rows)" 'Read 2 files' || return 1
+  a_ocr_want 10 "$(a_tool_rows)" 'Read 2 files.{1,4}[1Il] ?search' || return 1
   a_ocr_has "$(a_tool_rows)" 'Edited 3 files' || { fail "no Edited 3 files row: $OCR_TEXT"; return 1; }
   rows_in_order 'Read 2 files' 'Edited 3 files' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
@@ -362,9 +363,7 @@ a_define plan "M41 M42 M45 M46 M49 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.nd
 a_boot_plan() {
   first_chat || return 1
   pointer_start
-  prompt plan || return 1
-  until_ok 25 streaming_is0
-  a_settle 40
+  prompt plan && until_ok 25 streaming_is0 && a_settle 40
 }
 # a_plan_open: the progress chip's card is open
 a_plan_open() { ui_box plan-dismiss >/dev/null || { click_on plan-pill && wait_rest plan-dismiss; } || { fail "the progress chip opened no card"; return 1; }; }
@@ -396,7 +395,7 @@ a_right_quiet() {
   read -r x y < <(at "$(cw)" 1 0.5 8 -120)
   pointer_move 300 800; sleep 1; a=$(snap rr-a)
   hover_on "$(cw)" 1 0.5 12 0; sleep 1.5; b=$(snap rr-b)
-  ! ui_box radial-fan/radial-views >/dev/null && [ "$(crop_ae "$a" "$b" "120x240+$x+$y")" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
+  is_gone radial-fan/radial-views && [ "$(crop_ae "$a" "$b" "120x240+$x+$y")" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
 }
 a_M45() { # the left edge radial: round buttons appear on rest and go when the pointer leaves; none on the right
   pointer_move 300 800; wait_gone radial-fan/radial-views || return 1
@@ -453,7 +452,7 @@ a_M63() { # a model change says the next message re-reads the chat
 
 # ---------------------------------------------------------------- group slow: one command that runs for 5 s
 a_define slow "M28" "FAKE_CLAUDE_FIXTURE=@fx/slow.ndjson FAKE_CLAUDE_DELAY_MS=2500"
-a_boot_slow() { first_chat; pointer_start; }
+a_boot_slow() { first_chat && pointer_start; }
 a_M28() { # a running tool row ticks: its seconds change between two captures
   prompt hello || return 1
   sleep 3.5
@@ -467,7 +466,7 @@ a_M28() { # a running tool row ticks: its seconds change between two captures
 
 # ---------------------------------------------------------------- group cmd: a card for a Bash command
 a_define cmd "M36 M37" "FAKE_CLAUDE_FIXTURE=@fx/bashcard.ndjson"
-a_boot_cmd() { first_chat; pointer_start; }
+a_boot_cmd() { first_chat && pointer_start; }
 a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
@@ -482,12 +481,14 @@ a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
 }
 a_M37() { # after the decision the row says "denied with a reply" and your words
   turn_done
-  a_ocr_want 15 760x160+440+250 'reply|risky' || return 1
+  a_ocr_want 15 "$(a_box "$(cw)")" 'denied with a reply' || return 1
+  grep -qiE 'you.{0,4}too risky' <<<"$OCR_TEXT" || { fail "the owner's words do not stand under the row: ${OCR_TEXT//$'\n'/ | }"; return 1; }
+  row_msg="the row says denied with a reply, and the words given stand under it"
 }
 
 # ---------------------------------------------------------------- group ask: a question card
 a_define ask "M38" "FAKE_CLAUDE_FIXTURE=@repo/ask.ndjson"
-a_boot_ask() { first_chat; pointer_start; }
+a_boot_ask() { first_chat && pointer_start; }
 a_M38() { # 1-9 answers; the card becomes "You chose: X"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no question card"; return 1; }
@@ -495,22 +496,23 @@ a_M38() { # 1-9 answers; the card becomes "You chose: X"
   a_ocr_want 10 760x200+440+250 'red or blue' || return 1
   keys 2
   until_ok 10 pending_is 0 || { fail "the question was still pending after 2"; return 1; }
-  a_ocr_want 15 760x240+440+230 'chose|Blue' || return 1
+  a_ocr_want 15 "$(a_box "$(cw)")" 'You chose.{0,4}Blue' || return 1
+  row_msg="2 answered the question; the card became \"You chose: Blue\""
 }
 
 # ---------------------------------------------------------------- group apierr: a failed turn
 a_define apierr "M39" "FAKE_CLAUDE_FIXTURE=@repo/api_error.ndjson"
-a_boot_apierr() { first_chat; pointer_start; }
+a_boot_apierr() { first_chat && pointer_start; }
 a_M39() { # a failed turn is a quiet row with its reason and Retry
   prompt hello || return 1
   until_ok 15 streaming_is0
-  a_ocr_want 15 760x160+440+230 'Failed|issue|Retry' || return 1
+  a_ocr_want 15 760x160+440+230 'Failed' || return 1
   a_ocr_has 760x160+440+230 'Retry' || { fail "no Retry on the failed row: $OCR_TEXT"; return 1; }
 }
 
 # ---------------------------------------------------------------- group bigdiff: a Write of 20 lines behind a card
 a_define bigdiff "M35" "FAKE_CLAUDE_FIXTURE=@fx/bigdiff.ndjson"
-a_boot_bigdiff() { first_chat; pointer_start; }
+a_boot_bigdiff() { first_chat && pointer_start; }
 a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
@@ -525,7 +527,7 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
 
 # ---------------------------------------------------------------- group agents: a subagent strip
 a_define agents "M43 M44" "FAKE_CLAUDE_FIXTURE=@repo/subagent.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=@repo/subagent.ndjson"
-a_boot_agents() { first_chat; pointer_start; }
+a_boot_agents() { first_chat && pointer_start; }
 agents_done() { q agent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
 a_M43() { # one finished agent: the chip in the chat's head counts it
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; }

@@ -27,7 +27,8 @@ live_init "$out" || exit 1
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh
-trap 'live_stop_other; live_stop' EXIT
+end() { local rc=$?; live_stop_other; (exit "$rc"); live_end; }
+trap end EXIT
 play() { # text | card: what the next processes of the fake do
   case $1 in
     text) echo "export FAKE_CLAUDE_FIXTURE='$root/dev/fixtures/claude/resume.ndjson' FAKE_CLAUDE_DELAY_MS=5" ;;
@@ -70,11 +71,11 @@ done_all() { until_ok "${1:-20}" streaming_is0; }
 stored() { q node.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.role == "user" and .content.text == $t)] | length'; }
 stored_is() { [ "$(stored "$1")" = "$2" ]; }
 # sees <A|B> <text> [times | some]: how often the chat's window there shows a text
-sees() { local n; on "$1" && { reads "${see_in:-win-$C}" "$2" 2>/dev/null || true; } && n=$({ grep -oiE -- "$2" <<<"$ui_read" || true; } | wc -l) && if [ "${3:-1}" = some ]; then [ "$n" -gt 0 ]; else [ "$n" = "${3:-1}" ]; fi; }
+sees() { local n; on "$1" && { reads "${see_in:-win-$C}" "$2" 2>/dev/null; [ -n "$ui_read" ]; } && n=$({ grep -oiE -- "$2" <<<"$ui_read" || true; } | wc -l) && if [ "${3:-1}" = some ]; then [ "$n" -gt 0 ]; else [ "$n" = "${3:-1}" ]; fi; }
 both_see() { local w; for w in A B; do until_ok 8 sees $w "$1" "${2:-1}" || { bad "$w does not show \"$1\" ${2:-once}: $(tr '\n' '|' <<<"$ui_read")"; return 1; }; done; }
 title_in() { ui_jq -r --argjson c "$C" '[.windows[] | select(.id == $c)][0].title'; }
 title_is() { on "$1"; [ "$(title_in)" = "$2" ]; }
-gone() { on "$1"; ! ui_box "$2" >/dev/null; }
+gone() { on "$1"; is_gone "$2"; }
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
 c_message() {
@@ -89,11 +90,13 @@ c_drafts() {
   sleep 0.5; live_shot drafts-both.png
   sees A "apricot half" && sees B "walnut half" || bad "a draft is not in its window"
   on B; keys -k Return; until_ok 8 stored_is "walnut half" 1 || bad "B's was not sent"
-  done_all; both_see "walnut half"
+  done_all || bad "B's turn did not end"
+  both_see "walnut half"
   sees A "apricot half" || bad "A's draft is gone"
   sees B "apricot half" 0 || bad "A's draft is in B"
   on A; live_focus_composer; keys -k Return; until_ok 8 stored_is "apricot half" 1 || bad "A's was not sent"
-  done_all; both_see "apricot half"
+  done_all || bad "A's turn did not end"
+  both_see "apricot half"
 }
 no_card() { gone A perm-card && gone B perm-card; }
 answers() { grep -c '"type":"control_response"' "$FAKE_CLAUDE_LOG"; }
@@ -129,7 +132,8 @@ c_both() {
   on A; live_focus_composer; keys "'left hand'"; on B; live_focus_composer; keys "'right hand'"
   keys -k Return; swaymsg -q "[pid=$pid_a] focus"; keys -k Return
   # The daemon takes one turn at a time for a chat: a message it refused is still in its box.
-  sleep 2; done_all; live_shot both-first.png
+  sleep 2; done_all || bad "the first of the two turns did not end"
+  live_shot both-first.png
   on A; stored_is "left hand" 1 || { echo "both: A's again"; keys -k Return; }
   on B; stored_is "right hand" 1 || { echo "both: B's again"; keys -k Return; }
   until_ok 15 stored_is "left hand" 1 || bad "A's: $(stored "left hand")"
@@ -167,7 +171,7 @@ c_move() {
 c_clear() {
   on A; live_focus_composer; keys "'/clear'" -s 400 -k Return -s 400
   live_shot clear-a.png
-  ! ui_box clear-confirm >/dev/null || keys -k Return
+  is_gone clear-confirm || keys -k Return
   until_ok 8 sees B "pancake" 0 || bad "B still shows the old text"
   until_ok 8 sees A "pancake" 0 || bad "A still shows the old text"
   live_shot clear-after.png
@@ -177,7 +181,8 @@ c_newchat() {
   click_on rail-New && click_on add-drawer/add-row-0 || return
   sleep 1; send "second chat" || return
   until_ok 8 stored_is "second chat" 1 || bad "not stored" || return
-  done_all; C=$(q node.list '{"project_id":1}' | jq '[.[] | select(.content.text == "second chat")][0].id')
+  done_all || bad "its turn did not end"
+  C=$(q node.list '{"project_id":1}' | jq '[.[] | select(.content.text == "second chat")][0].id')
   on B; until_ok 8 ui_is --argjson c "$C" 'any(.windows[]; .id == $c)' || bad "B has no window of it: $(ui_jq -c .windows)"
   live_shot newchat-after.png
 }

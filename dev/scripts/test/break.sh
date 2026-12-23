@@ -12,11 +12,11 @@
 # time is left the quick cases repeat as further rounds, so the sampler also sees a long-running session.
 # Each case ends with the same four checks, and any failed one makes the case FAIL with evidence:
 #   - the app and the daemon are still alive (the sampler's FAILED file stays empty),
-#   - the app draws a frame within 10 s of input (a pointer wiggle changes the screen),
+#   - the app draws a frame within 10 s of input (a pointer wiggle changes the canvas under it),
 #   - every message the case typed and sent is stored as a user node (none lost),
 #   - no assistant node is stuck `streaming` after the case's own wait.
 # A case <name>_kill is <name> with the daemon killed (SIGKILL) at its roughest moment and started again.
-# After the session, `claude` processes still carrying the session's socket are a FAIL ("leftover").
+# After the session, a process the daemon started that still runs is a FAIL ("leftover"). Exits 1 when any case failed.
 # <out>/break.csv: case,round,status,detail,shot. <out>/summary.md, <out>/soak.md, <out>/samples.csv.
 # Fake claude (default): the deny fixture replays (a Write card per turn) for card cases, a 800-chunk
 # stream fixture for streaming cases, a text-only one for the 400-message thread. --real: the real claude
@@ -74,10 +74,14 @@ if [ "$jobs" -gt 1 ]; then
         echo "session_$j,0,FAIL,\"the session did not start, see $j.log\","
       fi
     done
+    for c in "${cases[@]}"; do
+      grep -qs "^$c," "$out"/job*/break.csv || echo "$c,0,FAIL,\"its session ended before it\","
+    done
   } >"$out/break.csv"
   grep -v ',PASS,' "$out/break.csv" | tail -n +2
   echo "$(grep -c ',PASS,' "$out/break.csv") PASS, $(grep -c ',FAIL,' "$out/break.csv") FAIL: $out/break.csv"
-  exit 0
+  ! grep -q ',FAIL,' "$out/break.csv"
+  exit
 fi
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
@@ -203,7 +207,8 @@ ensure_window() { # a case that lost the window must not take the later ones wit
 }
 pending_gt0() { [ "$(pending_n)" != 0 ]; }
 pending_n() { q events.subscribe '{"project_id":1}' | jq length; }
-claude_n() { python3 "$root/dev/scripts/lib/live-sampler.py" claude-count "$CLERSE_SOCKET"; }
+claude_n() { live_sampler count "$live_work"; }
+claude_is() { [ "$(claude_n)" = "$1" ]; }
 # quiesce <seconds>: answer waiting cards with y until no turn streams. For 0.6 s after a card appears the app drops keys, Esc
 # in the text box too: y is pressed once the box is left, else it would be text.
 quiesce() {
@@ -219,7 +224,10 @@ streaming_started() { [ "$(streaming_count)" -ge 1 ]; }
 has_text() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
 focus_composer() { live_focus_composer; }
 undo_all() { keys -k Escape -s 300 -k u -k u -k u -k u; sleep 1; }
-resize_output() { swaymsg -q output HEADLESS-1 resolution "$1" 2>/dev/null; }
+# resize_output <W>x<H>: and the app has drawn itself in that size.
+resize_output() {
+  swaymsg -q output HEADLESS-1 resolution "$1" && wait_ui ".size == [${1%x*}, ${1#*x}]" 20 || { fail "the app was not drawn at $1"; return 1; }
+}
 
 # ---------------------------------------------------------------- cases
 c_fast_typing() {
@@ -267,19 +275,24 @@ press_stop() { click_on "win-$(root_id)/composer-stop"; }
 last_stopped() { nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "error"'; }
 c_stop_midstream() { # the stop square, then ctrl+c in the text box
   profile slow
-  local t by
+  local t by left=
   for by in square ctrl-c; do
     t=$(stream_prompt)
     send_msg "$t"
     until_ok 20 streaming_started || { fail "no stream started (for $by)"; return 1; }
     sleep 1.5
+    claude_is 1 || { fail "$(claude_n) processes counted while a reply streams, not 1"; return 1; }
     if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else focus_composer; keys -M ctrl c -m ctrl; fi
     until_ok 10 streaming_is0 || { fail "$by did not stop the turn"; return 1; }
     last_stopped || { fail "$by: the turn ran to its end, it was not stopped"; return 1; }
-    sleep 4
-    [ "$(claude_n)" = 0 ] || { fail "$(claude_n) claude process(es) still run 4 s after $by"; return 1; }
+    # The one process of the chat may wait for the next message; told to keep none, it goes.
+    [ "$(claude_n)" -le 1 ] || { fail "$(claude_n) processes of one chat run after $by"; return 1; }
+    q settings.set '{"scope":"global","key":"live_memory_mb","value":0}' >/dev/null
+    until_ok 5 claude_is 0 || left="$(live_sampler left "$live_work")"
+    q settings.set '{"scope":"global","key":"live_memory_mb","value":null}' >/dev/null
+    [ -z "$left" ] || { fail "after $by, 5 s after the daemon was told to keep no process, there runs: $left"; return 1; }
   done
-  detail="the stop square and ctrl+c each stopped a streaming turn; no claude process left"
+  detail="the stop square and ctrl+c each stopped a streaming turn; its process went when none was to be kept"
 }
 secpos_not() { [ "$(secpos)" != "$1" ]; }
 c_drag_outside() { # let go beside the app's window (a 400 px strip of bare output is made on its right), then at its corner
@@ -351,11 +364,9 @@ c_resize_during_drag() {
   find_tab || return 1
   pointer_hover $TX $TY; sleep 0.4; pointer_down
   pointer_glide 800 200 8
-  resize_output 1300x800
-  sleep 1
+  resize_output 1300x800 || { resize_output 1600x1000; pointer_up; return 1; }
   pointer_glide 780 220 6
-  resize_output 1600x1000
-  sleep 1
+  resize_output 1600x1000 || { pointer_up; return 1; }
   pointer_glide 700 150 6
   pointer_up
   sleep 1.5
@@ -368,9 +379,7 @@ c_resize_during_stream() {
   t=$(stream_prompt)
   send_msg "$t"
   until_ok 20 streaming_started || { fail "no stream started"; return 1; }
-  resize_output 1100x700; sleep 1.5
-  resize_output 1900x1100; sleep 1.5
-  resize_output 1600x1000
+  resize_output 1100x700 && resize_output 1900x1100 && resize_output 1600x1000 || { swaymsg -q output HEADLESS-1 resolution 1600x1000; return 1; }
   quiesce 90 || { fail "the stream did not end after the resizes"; return 1; }
   detail="output resized three times while a reply streamed; the turn ended"
 }
@@ -555,7 +564,8 @@ agree() { [ "$(drawn_branches)" = "$(branch_heads)" ]; }
 leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null' "${1:-}"; }; } # [seconds]
 select_window() { click_on "win-$1/composer-box" && wait_ui "any(.windows[]; .id == $1 and .selected)"; }
 streaming_is() { [ "$(streaming_count)" = "$1" ]; }
-no_stop_drawn() { [ -z "$(ui_names 'composer-stop$')" ]; }
+none_drawn() { local names; names=$(ui_names "$1") && [ -z "$names" ]; } # <regex of names>
+no_stop_drawn() { none_drawn 'composer-stop$'; }
 follows() { # the app draws a title given over the socket
   local t="t$RANDOM"
   q chat.update "{\"node_id\":$(root_id),\"title\":\"$t\",\"by\":\"owner\"}" >/dev/null
@@ -596,7 +606,7 @@ killed() {
   [ "$(pending_n)" = 0 ] || { fail "a request still waits after the restart"; return 1; }
   [ "$(q shell.running '{}')" = "[]" ] || { fail "a shell is said to run after the restart: $(q shell.running '{}')"; return 1; }
   until_ok 10 no_stop_drawn || { fail "the app still offers Stop after the restart"; return 1; }
-  [ -z "$(ui_names 'perm-card$')" ] || { fail "the app still draws a card after the restart"; return 1; }
+  none_drawn 'perm-card$' || { fail "the app still draws a card after the restart"; return 1; }
   until_ok 10 agree || { fail "the app draws the branches $(drawn_branches), the daemon has $(branch_heads)"; return 1; }
 }
 # goes_on: the first chat takes a message and answers it.
@@ -760,17 +770,17 @@ warmup() {
   profile text
   send_msg warmup
   until_ok 20 has_text warmup || { echo "break: the warm-up message was not stored" >&2; return 1; }
-  quiesce 30
-  profile default
+  quiesce 30 || { echo "break: the warm-up turn did not end" >&2; return 1; }
+  profile default || { echo "break: the daemon did not start again" >&2; return 1; }
   sleep 2
 }
-warmup
 record() { # case status detail shot
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
   printf '%s,%s,%s,"%s",%s\n' "$1" "$round" "$2" "$d" "${4:-}" >>"$live_out/break.csv"
   echo "[$2] $1 (round $round) $d" >&2
 }
+warmup || { record warmup FAIL "no chat with content to work on: no case was run" ""; exit 1; }
 lost_messages() { # texts typed and sent that are no longer a user node; they are dropped from the list so one loss fails one case
   local t lost= keep=$live_work/sent.keep
   : >"$keep"
@@ -781,14 +791,13 @@ lost_messages() { # texts typed and sent that are no longer a user node; they ar
   mv "$keep" "$live_work/sent.txt"
   echo "$lost"
 }
-recover() { # a dead app or daemon: start it again so later cases run
-  if ! live_pids_alive; then
-    [ -n "$live_daemon_pid" ] && kill -0 "$live_daemon_pid" 2>/dev/null || live_start_daemon || true
-    [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null || { : >"$live_work/ui.pid"; live_launch_ui || true; }
-  fi
+recover() { # a dead app or daemon: start it again so later cases run, and judge them by themselves
+  [ -n "$live_daemon_pid" ] && kill -0 "$live_daemon_pid" 2>/dev/null || live_start_daemon || true
+  [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null || relaunch_ui || true
+  live_forget
 }
 run_case() {
-  local name=$1 fn=c_$1 rc shot="break/$1-$round.png" lost why
+  local name=$1 fn=c_$1 rc shot="break/$1-$round.png" lost why died=
   detail=
   ensure_window || echo "break: no window before $name" >&2
   ui_idle 30 || echo "break: the app was still busy 30 s before $name" >&2
@@ -799,7 +808,7 @@ run_case() {
   live_shot "$shot" 2>/dev/null
   cp "$CLERSE_UI_MAP" "$live_out/${shot%.png}.map.json" 2>/dev/null
   why=
-  if live_failed; then why="the app or the daemon crashed (FAILED: $(tail -n1 "$live_out/FAILED"))"; fi
+  if live_failed || ! live_pids_alive; then died=1 why="the app or the daemon crashed ($(tail -n1 "$live_out/FAILED" 2>/dev/null))"; fi
   if [ -z "$why" ] && ! ui_responsive 10; then
     # Evidence for the report: a busy app that catches up is a different finding from one that never draws again.
     local t0=$SECONDS
@@ -813,7 +822,7 @@ run_case() {
     [ "$(streaming_count)" = 0 ] || { why="a turn is stuck streaming 20 s after the case"; live_stuck "$name round $round: $why"; }
   fi
   if [ $rc = 0 ] && [ -z "$why" ]; then record "$name" PASS "$detail" "$shot"; else record "$name" FAIL "${detail:+$detail; }$why" "$shot"; fi
-  if live_failed; then recover; fi
+  if [ -n "$died" ]; then recover; fi
 }
 
 end=$(($(date +%s) + minutes * 60))
@@ -832,11 +841,12 @@ live_stop
 trap - EXIT
 if [ -s "$live_out/leftover.txt" ]; then
   round=0
-  record leftover_processes FAIL "claude processes still running after the session: $(wc -l <"$live_out/leftover.txt") (listed in leftover.txt, then stopped)" ""
+  record leftover_processes FAIL "processes still running after the session: $(wc -l <"$live_out/leftover.txt") (listed in leftover.txt, then stopped)" ""
 else
   round=0
-  record leftover_processes PASS "no claude process left after the session ended" ""
+  record leftover_processes PASS "no process of the daemon left after the session ended" ""
 fi
+if live_failed; then record session FAIL "$(tail -n1 "$live_out/FAILED")" ""; fi
 {
   echo "# Break pass: $(basename "$live_out") ($([ -n "$real" ] && echo real || echo fake) claude, $minutes min budget, $rounds rounds)"
   echo
@@ -848,3 +858,4 @@ fi
   echo "See soak.md for memory, CPU, crashes, stuck turns and leftover processes."
 } >"$live_out/summary.md"
 cat "$live_out/summary.md"
+! grep -q ',FAIL,' "$live_out/break.csv"

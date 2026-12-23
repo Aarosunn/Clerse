@@ -13,7 +13,7 @@
 # or, where the outcome is purely visual and has a stable look, on the screen: "this click changed the
 # screen, Esc brought it back pixel for pixel" (`opens_and_closes`). Each row writes <out>/rows/<id>.png and a
 # line to <out>/rows.csv: id,status,detail,shot with status PASS / FAIL / NOT-AUTOMATED. A failing row never
-# stops the run; a crashed app marks the rows after it FAIL "not run". <out>/summary.md and <out>/soak.md are
+# stops the run (it exits 1 then, as it does when a process was left after a session); a crashed app marks the rows after it FAIL "not run". <out>/summary.md and <out>/soak.md are
 # written at the end. Rows are ordered so one session flows (chat, tools, cards, modes, branch, Views, drags,
 # folds, Hub, Settings); with row ids given only those run, each preparing what it needs.
 #
@@ -67,8 +67,12 @@ row_units=(
 )
 for f in "$(dirname "$0")"/rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
-# summary <what the sessions were>: <out>/summary.md from <out>/rows.csv
+# summary <what the sessions were>: <out>/summary.md from <out>/rows.csv. 1 when a row failed, the app or the daemon died,
+# or a process was left.
 summary() {
+  local died left
+  died=$(find "$out" -name 'FAILED*' -size +0)
+  left=$(find "$out" -name leftover.txt -size +0)
   {
     echo "# Rows pass: $(basename "$out") ($1)"
     echo
@@ -77,11 +81,13 @@ summary() {
     echo "## Failures"
     awk -F, 'NR > 1 && $2 == "FAIL"' "$out/rows.csv" | sed 's/^/- /'
     echo
-    for f in "$out"/FAILED "$out"/*/FAILED; do [ ! -e "$f" ] || echo "- a crash: $f"; done
+    [ -z "$died" ] || sed 's/^/- a crash: /' <<<"$died"
+    [ -z "$left" ] || sed 's/^/- processes left after the session: /' <<<"$left"
     echo
     echo "See soak.md (of each session) for memory/CPU, crashes and leftover processes."
   } >"$out/summary.md"
   cat "$out/summary.md"
+  ! grep -qE '^[^,]*,FAIL,' "$out/rows.csv" && [ -z "$died$left" ]
 }
 if [ "$jobs" -gt 1 ]; then
   all=$(cut -f1 "$root/dev/scripts/test/rows.d/rows.txt")
@@ -110,7 +116,7 @@ if [ "$jobs" -gt 1 ]; then
     done
   } >"$out/rows.csv"
   summary "fake claude, ${#unit[@]} sessions, $jobs side by side"
-  exit 0
+  exit
 fi
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
@@ -154,17 +160,18 @@ row() {
     record "$id" FAIL "not run: the app or the daemon crashed earlier (see FAILED, crash/)" ""
     return 0
   fi
-  row_msg=
+  row_msg= row_late=
   row_id=$id
-  if "$fn"; then
+  if "$fn" && [ -z "$row_late" ]; then
     sleep 0.3
     row_take_shot "$shot"
+    [ -z "${LIVE_KEEP_MAPS:-}" ] || cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json"
     record "$id" PASS "${row_msg:-ok}" "$shot"
   else
     sleep 0.3
     row_take_shot "$shot"
     cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null # the names there were
-    record "$id" FAIL "${row_msg:-check failed}" "$shot"
+    record "$id" FAIL "${row_late:+$row_late; }${row_msg:-check failed}" "$shot"
     row_clean
   fi
   keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
@@ -210,54 +217,42 @@ fi
 # and run in order, so only the checks after them wait longer.
 ui_wait=5
 [ -z "$real" ] || ui_wait=45
-# pc X Y [settle]: hover, a pause (a press straight after a `keys` run is lost), press, release, settle.
+# pc X Y [settle]: hover, a pause, press, release, settle.
 pc() { pointer_hover "$1" "$2"; sleep 0.5; pointer_down; sleep 0.08; pointer_up; sleep "${3:-0.7}"; }
 chat() { root_id "${1:-1}"; }
 cvs() { q canvas.get '{"project_id":1}'; }
 snap() { capture "$live_work/$1.png"; echo "$live_work/$1.png"; }
 # ae <a.png> <b.png>: number of pixels that differ (fuzz 6 %), 0 when identical.
 ae() { magick compare -metric AE -fuzz 6% "$1" "$2" null: 2>&1 | awk '{print int($1)}'; }
-# gesture_until <check...> -- <gesture...>: run the gesture, up to three times, until the check passes. A press
-# right after a `keys` run is now and then not delivered (the client binds its pointer again), which leaves
-# the state as it was; a gesture that did take effect is never run again, the check sees it.
-gesture_until() {
-  local i check=()
+# gesture <check...> -- <gesture...>: once the canvas stands still, run the gesture, once, and wait for the check. What it did
+# not do is a fault of the app: a second try would hide a lost press.
+gesture() {
+  local check=()
   while [ "$1" != -- ]; do check+=("$1"); shift; done
   shift
-  for i in 1 2 3; do
-    "$@"
-    until_ok 3 "${check[@]}" 2>/dev/null && return 0
-  done
-  return 1
+  wait_still && "$@" && until_ok 5 "${check[@]}" 2>/dev/null
 }
-# opens_and_closes <what-it-does...>: run it, the screen must change by more than $OC_MIN px (300); then
-# $OC_CLOSE (Esc) must bring the screen back to within 300 px of how it was. Both ends of that comparison are
-# taken settled (c_settle: the pointer parked on bare ground, two captures alike): the app draws only on input,
-# so a single capture can be a frame behind, and a pointer left on a button draws its hover.
+# not_ready <what>: a wait for the screen ran out. The row goes on, and cannot pass any more.
+row_late=
+not_ready() { row_late=$*; return 1; }
+# opens_and_closes <what-it-does...>: run it, once: the screen must change by more than $OC_MIN px (300) within 5 s; then
+# $OC_CLOSE (Esc), once, must bring the screen back to within 300 px of how it was, within 5 s. The first picture is taken
+# settled (c_settle: the pointer parked on bare ground, two captures alike): a pointer left on a button draws its hover.
 OC_MIN=300
 OC_CLOSE="keys -k Escape -s 300"
+oc_changed() { [ "$(ae "$1" "$(snap oc-after)")" -gt "$OC_MIN" ]; }
+oc_back() { live_park; [ "$(ae "$1" "$(snap oc-back)")" -le 300 ]; }
 opens_and_closes() {
-  local before after back
-  c_settle
+  local before
+  c_settle || return
   before=$(snap oc-before)
-  local tries
-  for tries in 1 2 3; do
-    "$@" || return 1
-    sleep 0.8
-    after=$(snap oc-after)
-    [ "$(ae "$before" "$after")" -gt "$OC_MIN" ] && break
-  done
-  [ "$(ae "$before" "$after")" -gt "$OC_MIN" ] || { fail "the screen did not change ($(ae "$before" "$after") px, 3 tries)"; return 1; }
-  for tries in 1 2 3; do
-    $OC_CLOSE
-    sleep 0.8
-    c_settle
-    back=$(snap oc-back)
-    [ "$(ae "$before" "$back")" -le 300 ] && break
-  done
-  [ "$(ae "$before" "$back")" -le 300 ] || {
-    cp "$before" "$live_out/rows/$row_id-before.png"; cp "$back" "$live_out/rows/$row_id-after-esc.png"
-    fail "Esc did not bring the screen back ($(ae "$before" "$back") px differ)"; return 1
+  "$@" || return 1
+  until_ok 5 oc_changed "$before" || { fail "the screen did not change ($(ae "$before" "$live_work/oc-after.png") px)"; return 1; }
+  c_settle || return
+  $OC_CLOSE
+  until_ok 5 oc_back "$before" || {
+    cp "$before" "$live_out/rows/$row_id-before.png"; cp "$live_work/oc-back.png" "$live_out/rows/$row_id-after-esc.png"
+    fail "Esc did not bring the screen back ($(ae "$before" "$live_work/oc-back.png") px differ)"; return 1
   }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
@@ -416,17 +411,20 @@ s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a 
   local n=$(user_count)
   compose || return 1; keys / -s 800 "$slash_model" -s 400
   keys -k Return
-  sleep 1
+  wait_for picker-panel "$ui_wait" || { fail "/model opened no picker"; return 1; }
   live_shot rows/M64-model.png
-  keys -k Escape -s 300 -k Escape -s 300
+  keys -k Escape
+  wait_gone picker-panel || { fail "Esc did not close the picker of /model"; return 1; }
+  keys -k Escape -s 300
   [ "$(user_count)" = "$n" ] || { fail "a / command went out as a turn"; return 1; }
 }
 s_M65() { # terminal-only command: said not supported, never sent
   local n=$(user_count)
   compose || return 1; keys /vim -s 500
   keys -k Return
-  sleep 1
-  [ -z "$real" ] || wait_text "$ui_wait" "supported in" 460x50+720+765 || { fail "no \"not supported\" note after /vim on screen"; return 1; }
+  local x y w h
+  read -r x y w h < <(ui_box "$(cw)/composer-box") || return 1
+  wait_text "$ui_wait" "vim is not supported in" "${w%.*}x40+${x%.*}+$((${y%.*} - 36))" || { fail "no \"not supported\" note over the text box after /vim: ${OCR_TEXT:-}"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
   # Leave the box empty: the app keeps unsent text over its own restart (ADR 0036). Before the Escape, which leaves the box.
@@ -492,7 +490,7 @@ s_M15() { # copy puts the message text on the clipboard
   hover_msg && click_on "$(cw)/copy-$(chat)-0" || { fail "no copy button under the message"; return 1; }
   sleep 1
   local got
-  got=$(swaymsg -t get_tree >/dev/null; WAYLAND_DISPLAY=$(<"$live_work/wayland-display") wl-paste 2>/dev/null)
+  got=$(live_clipboard) || return 1
   [ "$got" = "hello" ] || { fail "clipboard holds \"$got\", not the message"; return 1; }
 }
 
@@ -502,8 +500,7 @@ s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text
   # the fitted view stands at 83 %: the first press goes to 90 %, the next to 100 %
   { press_zoom bar-ZoomIn zoom_near 0.9 && press_zoom bar-ZoomIn zoom_near 1.0; } || { fail "+ did not take the zoom to ~1.0 (now $(cvs | jq .camera.zoom))"; return 1; }
   press_zoom bar-ZoomOut zoom_near 0.9 || { fail "- did not take the zoom to ~0.9 (now $(cvs | jq .camera.zoom))"; return 1; }
-  press_zoom bar-ZoomIn zoom_near 1.0 && press_zoom bar-ZoomIn zoom_near 1.1 || true
-  press_zoom bar-ZoomIn zoom_near 1.25 || true
+  press_zoom bar-ZoomIn zoom_near 1.0 && press_zoom bar-ZoomIn zoom_near 1.1 && press_zoom bar-ZoomIn zoom_near 1.25 || { fail "+ did not take the zoom to ~1.25 (now $(cvs | jq .camera.zoom))"; return 1; }
   local before after
   before=$(cvs | jq '.camera.zoom')
   press_zoom bar-ZoomReset zoom_not "$before" || { fail "the % button did not change the zoom ($before)"; return 1; }
@@ -527,7 +524,6 @@ s_C4() { # middle-button drag pans
   local x0 x1
   x0=$(cvs | jq -c '[.camera.x, .camera.y]')
   pointer_drag 300 600 420 560 middle; sleep 1.5
-  [ "$x0" != "$(cvs | jq -c '[.camera.x, .camera.y]')" ] || { pointer_drag 300 600 420 560 middle; sleep 1.5; }
   x1=$(cvs | jq -c '[.camera.x, .camera.y]')
   pointer_drag 420 560 300 600 middle; sleep 1
   [ "$x0" != "$x1" ] || { fail "camera stayed $x0 after a middle drag"; return 1; }
@@ -623,12 +619,6 @@ s_C27() { # u takes the gutter drag back
   row_msg="chat_w $w0 -> $w1"
   keys -M ctrl r -m ctrl; sleep 1
 }
-s_C32() { # a section has no fold: a press where its `-` was changes nothing
-  local before
-  before=$(cvs | jq -c '.sections')
-  pointer_click $(at "$(csec)" 1 0 -20 -10); sleep 1.2 # above the section's right end, beside its title
-  [ "$(cvs | jq -c '.sections')" = "$before" ] || { fail "a press right of the section's tab changed it"; return 1; }
-}
 
 # ---- Views
 s_V13() { # o on the cursor's reply opens its tool row as a View
@@ -654,9 +644,11 @@ s_V7() { # the rail's Add drawer opens; Esc closes it
 }
 
 # ---- daemon restart: the app reconnects, state comes back (C10, C33, P14)
+sections_saved() { cvs | jq -e '(.sections // []) != []' >/dev/null; }
 s_RESTART() {
   local before after cam0 cam1
   before=$(q node.list '{"project_id":1}' | jq length)
+  sections_saved || { drag_to "$(csec)/section-title" 40,0 && until_ok 5 sections_saved; } || { fail "a drag of the section's title saved no section"; return 1; }
   cam0=$(cvs | jq -c '.sections')
   live_stop_daemon kill
   sleep 2
@@ -667,8 +659,10 @@ s_RESTART() {
   [ "$before" = "$after" ] || { fail "nodes $before before the restart, $after after"; return 1; }
   cam1=$(cvs | jq -c '.sections')
   [ "$cam0" = "$cam1" ] || { fail "sections changed over the restart"; return 1; }
-  live_canvas_ready || true
-  row_msg="$after nodes and the saved sections came back; app reconnected"
+  local title=t$RANDOM
+  q chat.update "{\"node_id\":$(chat),\"title\":\"$title\",\"by\":\"owner\"}" >/dev/null
+  wait_ui "any(.sections[]; .title == \"$title\")" 20 || { fail "the app does not follow the new daemon"; return 1; }
+  row_msg="$after nodes and the saved sections came back; the app shows what the new daemon says"
 }
 s_C33() { s_RESTART; }
 
@@ -739,7 +733,6 @@ row M19 s_M19
 row M50 s_M50
 unreliable C21 s_C21 "the gutter drag saved no section in the proof runs"
 unreliable C27 s_C27 "depends on C21"
-unreliable C32 s_C32 "the section fold press was lost in the proof runs"
 reset_view # `o` acts on the message cursor, which earlier rows leave anywhere; a relaunch puts it on the last reply
 row V13 s_V13
 row V7 s_V7

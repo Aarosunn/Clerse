@@ -66,9 +66,11 @@ const inPage = async (size) => {
     add(`card ${i}: chain hover keeps the chain icon`, shown.length === 1 && !shown[0].classList.contains("ul") && R(shown[0]).width > 6, shown.map(s => s.getAttribute("class") || "chain"));
   }
   /* scrolled text stays under the seam line: the body clips its own content */
-  { const body = cards().map(v => v.querySelector(".tp-body")).find(b => b.scrollHeight > b.clientHeight + 4);
-    if (body) { body.scrollTop = 60; await sleep(80); add("scrolled card: content clipped inside the box", /auto|scroll|hidden/.test(cs(body).overflowY) && body.scrollTop > 0, cs(body).overflowY + " " + body.scrollTop); body.scrollTop = 0; }
-    else add("scrolled card: content clipped inside the box", true, "no card overflows at this size"); }
+  { const body = cards().map(v => v.querySelector(".tp-body")).find(Boolean), filler = document.createElement("div");
+    filler.style.cssText = "height:3000px;flex:none"; if (body) body.append(filler);
+    if (body && body.scrollHeight > body.clientHeight + 4) { body.scrollTop = 60; await sleep(80); add("scrolled card: content clipped inside the box", /auto|scroll|hidden/.test(cs(body).overflowY) && body.scrollTop > 0, cs(body).overflowY + " " + body.scrollTop); body.scrollTop = 0; }
+    else add("scrolled card: content clipped inside the box", false, body ? "a card with 3000px of content does not overflow" : "no card on screen");
+    filler.remove(); }
 
   /* 6. the Views window's buttons: add, minimise (to a round symbol at the section's top right), close. A section itself does not fold (owner 2026-12-21) */
   const vpmin = document.querySelector(".vpanel .vpmin"), vpx = document.querySelector(".vpanel .vpx"), sym = () => document.querySelector(".psection .vsym:not([hidden])"), vptab = document.querySelector(".vpanel .vptab");
