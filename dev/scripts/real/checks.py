@@ -771,15 +771,12 @@ def scenario_20_errors(h: DaemonHarness) -> str:
     c.call("events.subscribe", {"project_id": pid_gone})
     root_b = c.call("branch.create", {"project_id": pid_gone})["id"]
     os.rename(gone, moved)
-    moved_err = ""
     try:
         sb = c.call("turn.send", {"node_id": root_b, "prompt": "Reply ok"})
         ab = sb["assistant_node"]["id"]
         nb, _ = c.wait_turn(ab, timeout=30.0)
-        assert nb["status"] == "error", f"expected error when folder moved, got {nb}"
-        moved_err = f"node_error:{nb['content'].get('end')}"
-    except RpcError as e:
-        moved_err = f"rpc_error:{e.code}"
+        moved_err = nb["content"].get("end")
+        assert (nb["status"], moved_err) == ("error", "spawn_failed"), f"expected spawn_failed when the folder is gone, got {nb}"
     finally:
         # Re-subscribe back to proj2
         c.call("events.subscribe", {"project_id": pid})
