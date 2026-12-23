@@ -240,17 +240,13 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     }
 }
 
+pub(crate) const EDITED_PATH: [&str; 2] = ["file_path", "notebook_path"];
+
 pub(crate) fn target(input: &Value) -> String {
-    [
-        "file_path",
-        "notebook_path",
-        "command",
-        "path",
-        "pattern",
-        "url",
-    ]
-    .iter()
-    .map(|k| str_of(input, k))
+    EDITED_PATH
+        .iter()
+        .chain(&["command", "path", "pattern", "url"])
+        .map(|k| str_of(input, k))
     .find(|s| !s.is_empty())
     .unwrap_or_default()
 }

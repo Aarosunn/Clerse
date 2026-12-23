@@ -328,7 +328,7 @@ fn beside(input: &Value, empty: bool) -> Vec<String> {
     let mut lines = vec![];
     let mut shown = edit_pairs(input).1.to_vec();
     shown.extend(
-        ["file_path", "notebook_path"]
+        EDITED_PATH
             .into_iter()
             .find(|key| text(key).is_some_and(|path| !path.is_empty())),
     );
