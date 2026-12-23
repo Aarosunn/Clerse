@@ -862,6 +862,8 @@ fn own_words_are_offered_where_the_cli_takes_them() {
 fn gone(id: &str, outcome: PermissionOutcome) -> Event {
     Event::PermissionResolved {
         request_id: id.into(),
+        node_id: None,
+        agent_id: None,
         allowed: outcome == PermissionOutcome::Allowed,
         reason: "gone".into(),
         outcome: Some(outcome),
