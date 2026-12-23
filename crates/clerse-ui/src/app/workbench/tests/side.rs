@@ -117,7 +117,7 @@ fn dash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     });
 }
 
-fn open_list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: SideKey) {
+pub(super) fn open_list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: SideKey) {
     wb.update(cx, |t, cx| t.toggle_side_list(key, cx));
     settle(wb, cx);
 }

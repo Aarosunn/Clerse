@@ -16,8 +16,8 @@ use clerse_theme::{
     tokens::*,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, IntoElement, MouseButton, Pixels, Render,
-    ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
+    Pixels, Render, ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::app::ui_state::ComposerView;

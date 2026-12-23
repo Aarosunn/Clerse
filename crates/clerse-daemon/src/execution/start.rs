@@ -25,7 +25,7 @@ use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
 pub(crate) use own::{AgentTask, start_agent_turn};
-pub(in crate::execution) use own::{NoPlace, own_place, start_own_turn};
+pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
 use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};

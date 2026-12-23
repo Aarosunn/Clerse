@@ -127,6 +127,7 @@ fn tab_row_demo(few: bool) -> impl IntoElement {
 /// The list of a chat's agents, with one of each state, and two started by another one.
 fn side_list_demo() -> Div {
     let row = |depth, mark, name: &str, now: &str, on| SideRow {
+        id: 0,
         depth,
         mark,
         name: s(name),
@@ -145,6 +146,9 @@ fn side_list_demo() -> Div {
         row(0, SideMark::Done, "Explorer", "Three call sites", false),
         row(0, SideMark::Failed, "Writer", "No such file", false),
     ];
+    let rows = (rows.into_iter().zip(0..))
+        .map(|(r, id)| SideRow { id, ..r })
+        .collect();
     let words = SideWords {
         title: "Agents",
         note: s("1 running \u{b7} 12m"),

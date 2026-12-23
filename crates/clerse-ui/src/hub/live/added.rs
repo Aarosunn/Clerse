@@ -88,6 +88,7 @@ pub fn add_answered(st: &mut MenuState, call: &Call) -> Option<Adding> {
 /// keys, on `p`.
 pub fn added(st: &mut MenuState, live: &Live, p: &Project, before: Adding) {
     st.opening = None;
+    st.close_reply(&live.pending);
     match st.layer {
         Layer::Settings => close_settings(st),
         Layer::Waiting => close_waiting(st),

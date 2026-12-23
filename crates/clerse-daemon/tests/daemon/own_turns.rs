@@ -4,6 +4,7 @@
 use crate::harness::{
     Client, Env, ask_line, init_line, perm_of, result_line, spawns, tool_result_line, tool_use_line,
 };
+use crate::sessions::fake_pids;
 use clerse_protocol::{
     AgentStatus, EndReason, Event, Node, NodeStatus, PermissionOutcome, Role, ShellStatus,
 };
@@ -34,6 +35,12 @@ fn says(text: &str) -> String {
     .to_string()
 }
 
+fn agent_says(call: &str, text: &str) -> String {
+    let mut line: Value = serde_json::from_str(&says(text)).unwrap();
+    line["parent_tool_use_id"] = call.into();
+    line.to_string()
+}
+
 /// A first turn that leaves the agents `a1`, `a2` and the shell `b1` running. The CLI's own turns are
 /// `own`, later ones of ours `later`.
 async fn env(own: &[String], later: &[String]) -> Env {
@@ -58,6 +65,9 @@ async fn env_with(own: &[String], later: &[String], extra: &str) -> Env {
             ),
         });
         lines.push(started(task, &id, kind));
+        if kind == "local_agent" {
+            lines.push(agent_says(&id, &format!("Found by {task}.")));
+        }
         lines.push(tool_result_line(&id));
     }
     lines.push(over("started", 0.01));
@@ -428,6 +438,59 @@ async fn a_turn_that_may_not_go_on_is_interrupted() {
         assert_eq!(c.nodes(pid).await.len(), before);
         let shells = c.call("shell.running", json!({})).await;
         assert_eq!(shells.as_array().unwrap().len(), 1, "that one goes on");
+    }
+}
+
+/// What an agent found is not lost with the turn that would have told it: the next message has it, and
+/// only that one. Whether that turn had no right to run, or its process ended before it began.
+#[tokio::test]
+async fn a_report_that_was_not_told_goes_with_the_next_message() {
+    for dies in [false, true] {
+        let delay = if dies {
+            "FAKE_CLAUDE_OWN_DELAY_MS=60000"
+        } else {
+            ""
+        };
+        let env = env_with(&asking(), &short("Yours."), delay).await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let mode = |m: &str| json!({"node_id": root, "mode": m});
+        c.call("chat.set_mode", mode("bypass")).await;
+        let first = c.turn(root, "start").await;
+        if !dies {
+            c.call("chat.set_mode", mode("auto")).await;
+        }
+        let mut ended = async |call: &str, status: AgentStatus| {
+            let is = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.tool_call_id == call && agent.status == status);
+            let Event::AgentUpdated { agent } = c.wait_event(is).await else {
+                unreachable!()
+            };
+            agent
+        };
+        end(&env, "a1");
+        let agent = ended("toolu_a1", AgentStatus::Done).await;
+        assert_eq!(agent.answer.as_deref(), Some("Found by a1."));
+        if dies {
+            unsafe { libc::kill(fake_pids(&env)[0] as i32, libc::SIGKILL) };
+        }
+        ended("toolu_a2", AgentStatus::Stopped).await;
+
+        let second = c.turn(first, "go on").await;
+        let third = c.turn(second, "and on").await;
+        let nodes = c.nodes(pid).await;
+        assert!(nodes.iter().all(|n| !n.content.woken));
+        let notes = |reply: i64| -> Vec<String> {
+            let of = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+            let message = of(of(reply).parent_id.unwrap());
+            (message.content.attachments.iter().map(|a| a.name.clone())).collect()
+        };
+        assert_eq!(notes(second), ["Agent \u{201c}Job a1\u{201d} finished"]);
+        assert_eq!(notes(third), [""; 0]);
+        let log = env.log();
+        let sent = log.lines().filter(|l| l.contains(r#""type":"user""#));
+        let heard: Vec<&str> = sent.filter(|l| l.contains("Found by a1.")).collect();
+        assert_eq!(heard.len(), 1, "{log}");
+        assert!(heard[0].contains("go on"));
     }
 }
 

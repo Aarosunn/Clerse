@@ -87,7 +87,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
     };
     let tag = r.has_branch.then(|| {
         text(HISTORY_TAG_FONT, HISTORY_TAG_TEXT)
-            .id(ElementId::NamedInteger("btw-tag".into(), i as u64))
+            .id(ElementId::NamedInteger("btw-tag".into(), id as u64))
             .debug_selector(move || format!("btw-tag-{id}"))
             .font_weight(WEIGHT_SEMIBOLD)
             .mt(u(7.))
@@ -110,7 +110,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
         .rounded(u(8.))
         .cursor_pointer()
         .hover(|s| s.bg(color(HISTORY_ROW_HOVER)))
-        .id(ElementId::NamedInteger("btw-row".into(), i as u64))
+        .id(ElementId::NamedInteger("btw-row".into(), id as u64))
         .debug_selector(move || format!("btw-row-{id}"))
         .on_click(send(BtwAction::Toggle))
         .child(
@@ -150,7 +150,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
                 if danger { HISTORY_DELETE } else { TEXT },
                 WEIGHT_SEMIBOLD,
             )
-            .id(ElementId::NamedInteger(key.into(), i as u64))
+            .id(ElementId::NamedInteger(key.into(), id as u64))
             .debug_selector(move || key.to_string())
             .px(u(10.))
             .py(u(4.))
@@ -170,7 +170,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
                     markdown(&r.full, VIEWS_ROW_TEXT)
                         .color(BTW_ANSWER)
                         .line(1.5)
-                        .id(ElementId::NamedInteger("btw-full".into(), i as u64)),
+                        .id(ElementId::NamedInteger("btw-full".into(), id as u64)),
                 ),
             )
             .child(

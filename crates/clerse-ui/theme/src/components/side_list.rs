@@ -89,6 +89,8 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideRow {
+    /// Whose row it is, among those of the list.
+    pub id: i64,
     /// How many steps it is set in: it was started by the last row above it with one less.
     pub depth: usize,
     pub mark: SideMark,
@@ -237,7 +239,7 @@ fn list_row(
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
     let stop = r.stop.then(|| {
-        quiet_button(format!("side-stop-{i}"), "Stop", SIDE_NOTE)
+        quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE)
             .mt(u(-2.))
             .mr(u(-4.))
             .on_click(move |_, w, cx| {
@@ -247,7 +249,7 @@ fn list_row(
     });
     let lines = div().flex_1().min_w_0().flex().flex_col().gap(u(2.));
     div()
-        .id(("side-row", i))
+        .id(ElementId::NamedInteger("side-row".into(), r.id as u64))
         .debug_selector(move || format!("side-row-{i}"))
         .flex()
         .flex_none()

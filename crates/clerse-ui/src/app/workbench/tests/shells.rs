@@ -52,6 +52,36 @@ fn answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: u64, text: &
     settle(wb, cx);
 }
 
+/// Stop is pressed on a command that then ends, and the next one's row comes into its place.
+#[gpui::test]
+fn a_press_on_stop_never_ends_on_the_next_command(cx: &mut TestAppContext) {
+    use super::requests::{let_go_on, press_on};
+    let run = |id| shell(id, ShellStatus::Running);
+    let (wb, cx) = open_with(vec![run(3), run(4)], cx);
+    super::side::open_list(&wb, cx, CHAT);
+    sent(&wb, cx);
+    let place = |cx: &mut VisualTestContext, sel| cx.debug_bounds(sel).expect(sel);
+    let mut stops = ["side-stop-3", "side-stop-4"];
+    stops.sort_by_key(|s| (place(cx, s).origin.y / px(1.)) as i32);
+    let [upper, lower] = stops;
+    let at = place(cx, upper).center();
+    press_on(cx, upper);
+    let ended = if upper == "side-stop-3" { 3 } else { 4 };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let shell = shell(ended, ShellStatus::Stopped);
+        l.model.apply(Event::ShellUpdated { shell });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert!(
+        place(cx, lower).contains(&at),
+        "it stands in the other one's place"
+    );
+    let_go_on(cx, lower);
+    assert_eq!(sent(&wb, cx), []);
+}
+
 /// The line of the command opens its output, which is read on once a second; Stop asks the daemon,
 /// the x does not.
 #[gpui::test]

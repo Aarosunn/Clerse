@@ -449,7 +449,7 @@ fn stands(app: &App, a: &Agent) -> rusqlite::Result<Value> {
     Ok(said)
 }
 
-fn cut(answer: &str) -> String {
+pub(crate) fn cut(answer: &str) -> String {
     if answer.len() <= MAX_ANSWER {
         return answer.to_owned();
     }
