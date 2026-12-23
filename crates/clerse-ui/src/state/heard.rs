@@ -115,19 +115,40 @@ impl Model {
             of.push(req.node_id);
             Some(of)
         };
+        // What a View shows of a call (`None`: any) of message `id` counts in the chat it is linked to.
+        let shown = |id: NodeId, call: Option<&str>| -> Vec<NodeId> {
+            let of_it = self.views.iter().filter(|v| {
+                let shows = v.item.tool_use_id.as_deref();
+                v.item.node_id == Some(id)
+                    && shows.is_some_and(|t| call.is_none_or(|call| call == t))
+            });
+            of_it.filter_map(|v| v.linked_id).collect()
+        };
         match ev {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                Some(match node.content.agent_id {
+                let mut chats = match node.content.agent_id {
                     None => vec![node.id],
                     Some(_) => of(node.id),
-                })
+                };
+                chats.extend(shown(node.id, None));
+                Some(chats)
+            }
+            Event::ToolUse {
+                node_id, id: call, ..
+            }
+            | Event::ToolResult {
+                node_id,
+                tool_use_id: call,
+                ..
+            } => {
+                let mut chats = of(*node_id);
+                chats.extend(shown(*node_id, Some(call)));
+                Some(chats)
             }
             Event::AssistantDelta { node_id, .. }
             | Event::ThinkingDelta { node_id, .. }
             | Event::Compaction { node_id, .. }
             | Event::ContextFill { node_id, .. }
-            | Event::ToolUse { node_id, .. }
-            | Event::ToolResult { node_id, .. }
             | Event::ToolOutput { node_id, .. }
             | Event::Result { node_id, .. }
             | Event::PlanUpdated { node_id, .. } => Some(of(*node_id)),

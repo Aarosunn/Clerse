@@ -43,6 +43,7 @@ pub fn update_chat(
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
+    let _order = app.clear_changes();
     // The first attempt at a retried message keeps the chat's or branch's name.
     let node_id = app.store.first_attempt(node_id).map_err(internal)?;
     let node = app
@@ -79,7 +80,7 @@ pub fn update_chat(
     let mut changed = false;
     let node = app
         .store
-        .patch_node(node_id, |node| {
+        .patch_visible_node(node_id, |node| {
             let before = node.content.clone();
             let c = &mut node.content;
             if let Some(t) = p.title {
@@ -125,6 +126,7 @@ pub fn update_reply(
     hidden: Option<bool>,
     display_text: Option<String>,
 ) -> Result<Node, RpcError> {
+    let _order = app.clear_changes();
     crate::execution::start::not_hidden(app, node_id)?;
     if let Some(ref dt) = display_text
         && dt.chars().count() > MAX_DISPLAY_TEXT
@@ -168,6 +170,7 @@ pub fn update_reply(
 /// message's version switcher. Persisted in the branch head's `content.docked`; emits
 /// `node_updated` when changed.
 pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
+    let _order = app.clear_changes();
     crate::execution::start::not_hidden(app, node_id)?;
     let head = crate::features::mode::window_head(&app.store, node_id)?;
     let mut changed = false;

@@ -1093,13 +1093,19 @@ fn switching_projects_clears_per_project_node_maps() {
 
 /// The daemon goes between an undo and its answer. What it lists once it is back says whether the
 /// branch or View came back: then it is `u` or `ctrl-r` that takes the step, and neither is lost.
+/// What the workspace had when it was last left says nothing of it.
 #[test]
 fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
     let node_list = Call::NodeList { project_id: 1 };
     let view_list = Call::ViewList { project_id: 1 };
-    for came_back in [true, false] {
+    for (came_back, went_away) in [(true, false), (false, false), (true, true), (false, true)] {
         let mut m = model();
         let nodes = m.nodes.clone();
+        if went_away {
+            m.open_project(2);
+            m.open_project(1);
+            m.on_response(&node_list, Ok(json!(nodes)));
+        }
         let mut left = nodes.clone();
         left.retain(|n| n.id != 2);
         let delete = Call::NodeDelete { node_id: 2 };

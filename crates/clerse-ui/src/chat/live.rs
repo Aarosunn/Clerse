@@ -424,7 +424,7 @@ impl Live {
 }
 
 /// [`Model::touches`] of the answer to `call`.
-fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
+pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
         Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
         Call::UsageRefresh { .. } => Some(vec![]),
