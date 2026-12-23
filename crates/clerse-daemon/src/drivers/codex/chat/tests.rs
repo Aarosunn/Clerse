@@ -658,12 +658,17 @@ async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
     };
     let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
     let over = ("item/completed", json!({ "item": item }));
-    for (meanwhile, heard) in [
+    // With one place the yes waits for that, with more it waits in the queue.
+    let places = [1, 8];
+    let cases = [
         (updated("b"), Some("accept")),
         (updated("evil"), None),
         (over, Some("decline")),
-    ] {
-        let mut chat = chat_with_queue(Limits::default(), 1).await;
+    ];
+    for (places, (meanwhile, heard)) in
+        (places.iter()).flat_map(|n| cases.iter().map(move |case| (*n, case.clone())))
+    {
+        let mut chat = chat_with_queue(Limits::default(), places).await;
         chat.runs("x").await;
         let started = json!({ "item": item });
         chat.codex.tells("item/started", "t", started).await;
@@ -674,7 +679,7 @@ async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
         assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
         let ask = chat.ask().await;
         assert_eq!(ask.allow, Allow::Always);
-        // Codex does not read: this fills the queue, and the yes waits behind it.
+        // Codex does not read, so the yes waits behind this.
         let connection = chat.codex.connection.clone();
         tokio::spawn(async move { connection.models().await });
         tokio::task::yield_now().await;
@@ -701,6 +706,33 @@ async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
             chat.allow(again.id);
             assert_eq!(chat.codex.sent().await, decision(5, "accept"));
         }
+    }
+}
+
+/// Codex does not read, and nothing more can wait for it: a no gets there all the same, also the one
+/// in place of a yes that could not go out.
+#[tokio::test]
+async fn a_no_finds_its_way_past_a_full_queue() {
+    let limits = Limits {
+        request: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let mut chat = chat_with_queue(limits, 1).await;
+    chat.runs("x").await;
+    for (id, yes) in [(5, false), (6, true)] {
+        chat.codex.asks(id, "t").await;
+        let ask = chat.ask().await.id;
+        let connection = chat.codex.connection.clone();
+        tokio::spawn(async move { connection.models().await });
+        tokio::task::yield_now().await;
+        if yes {
+            chat.allow(ask);
+            assert_eq!(chat.yes_not_said(ask).await, "told no");
+        } else {
+            chat.deny(ask, No::Plain);
+        }
+        assert_eq!(chat.codex.beside().await, decision(id, "decline"));
+        assert_eq!(chat.codex.sent().await["method"], "model/list");
     }
 }
 
