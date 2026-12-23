@@ -25,10 +25,21 @@ impl Workbench {
         let reply = (self.perm_reply.as_ref())
             .filter(|r| r.input.read(cx).focus.is_focused(window))
             .map(|r| r.win);
-        let edit = || Some(self.msg_edit.as_ref().filter(|e| e.focused(window, cx))?.win());
+        let edit = || {
+            Some(
+                self.msg_edit
+                    .as_ref()
+                    .filter(|e| e.focused(window, cx))?
+                    .win(),
+            )
+        };
         let about = || {
             let e = self.about_edit.as_ref()?;
-            e.editor.read(cx).focus.is_focused(window).then_some(e.win())
+            e.editor
+                .read(cx)
+                .focus
+                .is_focused(window)
+                .then_some(e.win())
         };
         let btw = || Some(self.btw.panel.as_ref()?.win).filter(|_| self.btw_focused(window, cx));
         let note = || {
@@ -36,7 +47,11 @@ impl Workbench {
             let (id, _) = windows.find(|(_, w)| w.read(cx).note_focused(window, cx))?;
             Some(*id)
         };
-        let win = reply.or_else(edit).or_else(about).or_else(btw).or_else(note);
+        let win = reply
+            .or_else(edit)
+            .or_else(about)
+            .or_else(btw)
+            .or_else(note);
         win.map(Field::Of)
     }
 

@@ -85,7 +85,9 @@ fn a_press_low_in_a_note_puts_the_words_there(cx: &mut TestAppContext) {
     assert!(!chat_has_colour(&wb, cx) && views(&wb, cx)[0].sel);
     // Beside the text, in the page's own margin, too.
     into_box(&wb, cx);
-    let b = cx.debug_bounds(sel(format!("win-{}", view_win(3)))).unwrap();
+    let b = cx
+        .debug_bounds(sel(format!("win-{}", view_win(3))))
+        .unwrap();
     click(cx, gpui::point(b.left() + px(6.), b.center().y));
     cx.simulate_input("s");
     assert_eq!(
@@ -100,7 +102,9 @@ fn a_note_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
     assert!(chat_has_colour(&wb, cx) && !views(&wb, cx)[0].sel);
     let editor = wb.read_with(cx, |t, cx| t.windows[&view_win(3)].read(cx).note_focus(cx));
-    let b = cx.debug_bounds(sel(format!("win-{}", view_win(3)))).unwrap();
+    let b = cx
+        .debug_bounds(sel(format!("win-{}", view_win(3))))
+        .unwrap();
     click(cx, gpui::point(b.center().x, b.top() + px(60.)));
     draw(cx);
     assert!(cx.update(|w, _| editor.unwrap().is_focused(w)));
@@ -202,9 +206,8 @@ fn the_field_of_an_edited_message_passes_the_colour(cx: &mut TestAppContext) {
     draw(cx);
     wb.update_in(cx, |t, w, cx| t.start_msg_edit(1, 0, w, cx));
     settle(&wb, cx);
-    let editing = |cx: &mut VisualTestContext| {
-        cx.update(|w, app| wb.read(app).msg_edit_focused(w, app))
-    };
+    let editing =
+        |cx: &mut VisualTestContext| cx.update(|w, app| wb.read(app).msg_edit_focused(w, app));
     assert!(wb.read_with(cx, |t, _| t.msg_edit.is_some()));
     assert_eq!((editing(cx), chat_has_colour(&wb, cx)), (true, true));
     into_window(cx, view_win(3), 20.);
