@@ -254,7 +254,7 @@ fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
     let made_at = head.content.branch_of.and_then(|m| ctx.index.get(&m));
     let text = (ctx.ui.unsent.get(&head.id).map(String::as_str))
         .or(made_at.map(|&m| ctx.model.nodes[m].content.text.as_str()));
-    crate::markdown::parse(text.unwrap_or_default(), false).into()
+    markdown::written(text.unwrap_or_default()).into()
 }
 
 /// The word of docked branch `t`, which has no window: what its window's `Win::branch` would say.
@@ -374,7 +374,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     let (blocks, files) = match unsent {
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
-                            parsed(n.id, 0, &n.content.text, false),
+                            written_by_you(n.id, &n.content.text),
                             // Not the cards linked to the chat: each shows its link itself.
                             (n.content.attachments.iter())
                                 .filter(|a| a.view_id.is_none())

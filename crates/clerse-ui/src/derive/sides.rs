@@ -353,7 +353,7 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
         .filter(|n| !n.content.replaced)
     {
         let rows = match n.role {
-            Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
+            Role::User => vec![Item::user(written_by_you(n.id, &n.content.text))],
             Role::Assistant => {
                 let mut rows = reply_rows(ctx, n, None, &Left::Words);
                 rows.extend(quiet::line(ctx.model, n, ctx.now_ms).map(Item::Quiet));
@@ -372,8 +372,7 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
 /// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
 fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
-    let text = |piece, s| parsed(-a.id, piece, s, false);
-    let mut items = vec![Item::user(text(0, asked_of(model, a)))];
+    let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a)))];
     // The last calls, the newest last; the one being made is the newest while it runs.
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
@@ -399,7 +398,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
                 why: first_line(answer),
                 more: last_words(answer),
             },
-            _ => Item::reply(text(1, answer), vec![], false),
+            _ => Item::reply(parsed(-a.id, 0, answer, false), vec![], false),
         });
     }
     if mark == SideMark::Stopped {

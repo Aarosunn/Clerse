@@ -238,9 +238,9 @@ fn relative_time_words() {
 }
 
 #[test]
-fn messages_are_parsed_as_markdown() {
+fn replies_are_parsed_as_markdown_and_your_messages_stand_as_written() {
     let mut nodes = chain();
-    nodes[0].content.text = "Do **this** with `x`".into();
+    nodes[0].content.text = "Do **this**:\n- with `x`".into();
     nodes[1].content.text = "Plan:\n\n- one\n- **two**\n\n```rust\nfn a() {}\n```".into();
     // The last reply is still arriving: its open `**` is closed, no raw marker is left.
     nodes[3].content.text = "so far **bol".into();
@@ -252,12 +252,9 @@ fn messages_are_parsed_as_markdown() {
     };
     assert_eq!(
         u,
-        &[Block::Paragraph(vec![
-            Span::plain("Do "),
-            Span::plain("this").bold(),
-            Span::plain(" with "),
-            Span::plain("x").code(),
-        ])]
+        &[Block::Paragraph(vec![Span::plain(
+            "Do **this**:\n- with `x`"
+        )])]
     );
     let Item::Assistant {
         blocks, streaming, ..
