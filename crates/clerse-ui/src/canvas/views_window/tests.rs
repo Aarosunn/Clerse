@@ -105,6 +105,10 @@ fn a_new_view_goes_to_the_window_used_last() {
     let mut o = open(&[], &[10, 20]);
     o.resting = vec![70];
     assert_eq!(tiles(&drawn(&s, &o)), [SectionTile::Views(2)]);
+    (o.views, o.resting) = (vec![10], vec![20, 70]);
+    minimise(&mut s, 1, false);
+    let now = drawn(&s, &o).layout;
+    assert_eq!(minimised(&now, &o), [(2, 1)], "its only card is minimised");
 }
 
 #[test]

@@ -245,6 +245,48 @@ fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_window_whose_last_card_is_minimised_leaves_its_symbol(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let status = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    for id in [1, 2] {
+        assert_eq!(shown(&wb, cx).1.len(), 0);
+        assert!(!status(cx).contains("round symbol"));
+        wb.update(cx, |t, cx| t.minimise(view_win(id), cx));
+        let mut v = a_view(id, tool_item(&wb, cx, id as usize - 1));
+        v.state = ViewState::Minimised;
+        view_answer(&wb, cx, v);
+    }
+    let (wins, symbols, _) = shown(&wb, cx);
+    assert_eq!((wins.len(), symbols.len(), symbols[0].cards), (0, 1, 2));
+    let said = status(cx);
+    assert!(
+        said.starts_with("Views minimised with its 2 cards"),
+        "{said}"
+    );
+    sent(&wb, cx);
+    let id = crate::canvas::views_window::window_id(1, symbols[0].id);
+    click_on(cx, Box::leak(format!("views-symbol-{id}").into_boxed_str()));
+    let opens = |state| {
+        let to =
+            move |c: &Call| matches!(c, Call::ViewUpdate { state: Some(s), .. } if *s == state);
+        move |calls: Vec<Call>| calls.iter().filter(|c| to(c)).count()
+    };
+    assert_eq!(opens(ViewState::Open)(sent(&wb, cx)), 2);
+    let (wins, symbols, lit) = shown(&wb, cx);
+    assert_eq!((wins.len(), symbols.len(), lit), (1, 0, true));
+    assert!(has_card(&wb, cx, 1) && has_card(&wb, cx, 2));
+    cx.simulate_keystrokes("u");
+    assert_eq!(
+        opens(ViewState::Minimised)(sent(&wb, cx)),
+        2,
+        "one step takes both back"
+    );
+}
+
+#[gpui::test]
 fn a_card_that_cannot_be_seen_is_brought_to_sight(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
     assert!(!has_card(&wb, cx, 1));
