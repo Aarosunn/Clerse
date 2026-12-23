@@ -7,7 +7,7 @@ use super::super::wire::{Access, Open, ThreadOptions, Turn};
 use super::*;
 use crate::drivers::rpc::inbox::Patience;
 use crate::drivers::rpc::inbox::inbox;
-use crate::drivers::rpc::link::{self, Peer};
+use crate::drivers::rpc::link::{self, Lines, Peer};
 use crate::drivers::rpc::message::NOT_SERVED;
 use crate::drivers::rpc::message::REFUSED;
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
 /// A connection whose Codex is played by the test.
 pub(in super::super) struct Played {
     pub connection: Arc<Connection>,
-    lines: mpsc::Receiver<String>,
+    lines: Lines,
     refused: mpsc::UnboundedReceiver<String>,
 }
 
@@ -90,6 +90,19 @@ impl Played {
 
     pub async fn sent(&mut self) -> Value {
         let line = timeout(SOON, self.lines.recv()).await.expect("a line");
+        serde_json::from_str(&line.unwrap()).unwrap()
+    }
+
+    /// Reads the yes that `answer` sends: until then it does not count as said.
+    async fn hears(&mut self, answer: impl Future<Output = Result<(), Error>>) -> Value {
+        let (said, heard) = tokio::join!(answer, self.sent());
+        assert_eq!(said, Ok(()));
+        heard
+    }
+
+    /// The next line that went out beside the queue.
+    pub async fn beside(&mut self) -> Value {
+        let line = timeout(SOON, self.refused.recv()).await.expect("a line");
         serde_json::from_str(&line.unwrap()).unwrap()
     }
 
@@ -584,15 +597,15 @@ async fn an_edit_that_was_not_shown_cannot_be_allowed() {
             continue;
         }
         let ask = ask.id;
-        let connection = &codex.connection;
-        let answered = chat.answer(connection, ask, Answer::Allow).await;
+        let connection = codex.connection.clone();
+        let answered = chat.answer(&connection, ask, Answer::Allow);
         if allowed {
-            assert_eq!(answered, Ok(()));
-            assert_eq!(codex.sent().await["result"]["decision"], "accept");
+            let heard = codex.hears(answered).await;
+            assert_eq!(heard["result"]["decision"], "accept");
             continue;
         }
-        assert_eq!(answered, Err(Error::WrongAnswer), "{diff:?}");
-        assert!(codex.lines.try_recv().is_err(), "nothing was sent");
+        assert_eq!(answered.await, Err(Error::WrongAnswer), "{diff:?}");
+        assert!(codex.lines.is_empty(), "nothing was sent");
         let connection = &codex.connection;
         let denied = chat.answer(connection, ask, Answer::Deny).await;
         assert_eq!(denied, Ok(()));
@@ -689,11 +702,10 @@ async fn an_old_card_cannot_answer_another_ask() {
     assert_eq!(connection.answer("a", old, &Answer::Allow).await, gone);
     assert_eq!(connection.answer("b", old, &Answer::Allow).await, gone);
     assert_eq!(connection.answer("c", new, &Answer::Allow).await, gone);
-    assert!(second.lines.try_recv().is_err(), "nothing was approved");
-    let connection = &second.connection;
-    assert_eq!(connection.answer("b", new, &Answer::Allow).await, Ok(()));
+    assert!(second.lines.is_empty(), "nothing was approved");
+    let connection = second.connection.clone();
+    let sent = (second.hears(connection.answer("b", new, &Answer::Allow))).await;
     assert_eq!(connection.answer("b", new, &Answer::Deny).await, gone);
-    let sent = second.sent().await;
     assert_eq!(sent, json!({ "id": 0, "result": { "decision": "accept" } }));
     // Codex confirms with its own id; the chat hears which ask that was.
     let resolved = json!({ "requestId": 0 });
@@ -932,9 +944,9 @@ async fn an_ask_is_never_lost() {
     codex.asks(2, "nobody").await;
     assert_eq!(codex.refusals(), [json!(2)], "although the queue is full");
     assert_eq!(codex.sent().await["id"], "full");
-    let answered = codex.connection.answer("t", ask, &Answer::Allow).await;
-    assert_eq!(answered, Ok(()));
-    assert_eq!(codex.sent().await["id"], 1);
+    let connection = codex.connection.clone();
+    let heard = codex.hears(connection.answer("t", ask, &Answer::Allow));
+    assert_eq!(heard.await["id"], 1);
 
     // One we cannot read.
     let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
@@ -953,9 +965,16 @@ async fn an_ask_is_never_lost() {
     assert_eq!(codex.refusals(), [json!(5)]);
 }
 
+/// With one place it waits for that, with more it waits in the queue.
 #[tokio::test]
-async fn a_yes_that_waited_for_its_place_does_not_follow_a_stop() {
-    let mut codex = play(Limits::default(), 1);
+async fn a_yes_that_waited_does_not_follow_a_stop() {
+    for places in [1, 8] {
+        a_yes_after_a_stop(places).await;
+    }
+}
+
+async fn a_yes_after_a_stop(places: usize) {
+    let mut codex = play(Limits::default(), places);
     let mut events = codex.opens("t").await;
     let started = activity("c", "started");
     codex.tells("item/started", "t", started).await;
@@ -969,17 +988,20 @@ async fn a_yes_that_waited_for_its_place_does_not_follow_a_stop() {
         connection.shared.link.send(full).await.unwrap();
         let mut yes = Box::pin(connection.answer("t", ask, &Answer::Allow));
         let waits = timeout(Duration::from_millis(20), &mut yes).await;
-        assert!(waits.is_err(), "no place yet");
-        let stop = |state: &mut State| state.turns.get_mut("t").unwrap().stopped = true;
-        stop(&mut connection.shared.state());
+        assert!(waits.is_err(), "Codex does not read");
+        let stop = |stopped| {
+            let turns = &mut connection.shared.state().turns;
+            turns.get_mut("t").unwrap().stopped = stopped;
+        };
+        stop(true);
         assert_eq!(codex.sent().await["id"], "full");
-        let late = timeout(SOON, yes).await.unwrap();
-        assert_eq!(late, Err(Error::AskGone), "from {from}");
-        codex.is_quiet().await;
+        let (late, ()) = tokio::join!(timeout(SOON, yes), codex.is_quiet());
+        assert_eq!(late.unwrap(), Err(Error::AskGone), "from {from}");
         // A no does no harm.
         let no = connection.answer("t", ask, &Answer::Deny).await;
         assert_eq!(no, Ok(()));
         assert_eq!(codex.sent().await["id"], id);
+        stop(false);
     }
 }
 

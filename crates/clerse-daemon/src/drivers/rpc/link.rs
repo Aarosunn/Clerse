@@ -5,7 +5,7 @@
 //!
 //! Every request has a time limit. Lines to the agent wait in a bounded queue, except refusals
 //! (one short line for each request of the agent): the reader must never wait to refuse, and no
-//! refusal may be lost.
+//! refusal may be lost, the user's own neither ([`Link::deny`]).
 
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
@@ -196,7 +196,7 @@ pub struct Link {
     patience: Mutex<Patience>,
     /// How long the line is that the reader is at. Only the reader uses it.
     line_bytes: AtomicUsize,
-    outgoing: mpsc::Sender<String>,
+    outgoing: mpsc::Sender<Outgoing>,
     refusals: mpsc::UnboundedSender<String>,
     next: AtomicI64,
     /// Locked before a driver's own state (see [`Link::call`]), so never while holding that.
@@ -208,7 +208,13 @@ pub struct Link {
 /// A place in the queue to the agent: sending cannot fail or wait any more.
 pub struct Place<'a> {
     link: &'a Link,
-    permit: mpsc::Permit<'a, String>,
+    permit: mpsc::Permit<'a, Outgoing>,
+}
+
+enum Outgoing {
+    Line(String),
+    /// Made when the agent gets it. `None`: it is not to be said any more.
+    Late(Box<dyn FnOnce() -> Option<String> + Send>),
 }
 
 impl Place<'_> {
@@ -219,7 +225,15 @@ impl Place<'_> {
     /// Sends several messages with nothing in between.
     pub fn send_all(self, messages: impl IntoIterator<Item = Value>) {
         let lines = messages.into_iter().map(|m| self.link.line(m)).collect();
-        self.permit.send(lines);
+        self.permit.send(Outgoing::Line(lines));
+    }
+
+    /// Sends what `make` says at the moment the agent gets it: the queue can be long, and what was
+    /// right when it was queued need not be then. `make` runs in the writer.
+    pub fn send_late(self, make: impl FnOnce() -> Option<Value> + Send + 'static) {
+        let versioned = self.link.versioned;
+        let line = move || make().map(|message| line(versioned, message));
+        self.permit.send(Outgoing::Late(Box::new(line)));
     }
 }
 
@@ -234,8 +248,30 @@ impl Drop for Waiting<'_> {
 
 /// The ends of the queues that the writer reads.
 pub(in crate::drivers) struct Written {
-    pub lines: mpsc::Receiver<String>,
+    pub lines: Lines,
     pub refusals: mpsc::UnboundedReceiver<String>,
+}
+
+pub(in crate::drivers) struct Lines(mpsc::Receiver<Outgoing>);
+
+impl Lines {
+    /// The next line, for the agent to get now. Cancel safe.
+    pub async fn recv(&mut self) -> Option<String> {
+        loop {
+            let line = match self.0.recv().await? {
+                Outgoing::Line(line) => Some(line),
+                Outgoing::Late(make) => make(),
+            };
+            if line.is_some() {
+                return line;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl Link {
@@ -261,7 +297,7 @@ impl Link {
             commands: tokio::sync::Notify::new(),
         };
         let written = Written {
-            lines,
+            lines: Lines(lines),
             refusals: refused,
         };
         (link, written)
@@ -284,13 +320,8 @@ impl Link {
         self.line_bytes.load(Ordering::Relaxed)
     }
 
-    fn line(&self, mut message: Value) -> String {
-        if self.versioned {
-            message["jsonrpc"] = json!("2.0");
-        }
-        let mut line = message.to_string();
-        line.push('\n');
-        line
+    fn line(&self, message: Value) -> String {
+        line(self.versioned, message)
     }
 
     pub fn exit(&self) -> Option<Exit> {
@@ -367,7 +398,8 @@ impl Link {
             message["params"] = params;
         }
         let answered = async {
-            let sent = self.outgoing.send(self.line(message)).await;
+            let line = Outgoing::Line(self.line(message));
+            let sent = self.outgoing.send(line).await;
             // A writer that is gone means the process is going: the exit drops `reply`.
             drop(sent);
             replied.await
@@ -419,6 +451,15 @@ impl Link {
         let _ = self.refusals.send(self.line(answer));
     }
 
+    /// Sends the user's no to a request of the agent, which waits until it hears one: beside the
+    /// queue if that is full. Never waits.
+    pub fn deny(&self, answer: Value) {
+        match self.outgoing.try_reserve() {
+            Ok(permit) => Place { link: self, permit }.send(answer),
+            Err(_) => self.refuse_with(answer),
+        }
+    }
+
     pub fn refuse_unserved(&self, id: RequestId, method: &str) {
         eprintln!(
             "clerse-daemon: warn: {}: refused its request {method}",
@@ -447,6 +488,15 @@ impl Link {
             ..Calls::default()
         };
     }
+}
+
+fn line(versioned: bool, mut message: Value) -> String {
+    if versioned {
+        message["jsonrpc"] = json!("2.0");
+    }
+    let mut line = message.to_string();
+    line.push('\n');
+    line
 }
 
 /// The process of a connection.
@@ -603,8 +653,10 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
 async fn write_lines(mut stdin: ChildStdin, mut written: Written) {
     loop {
         let line = tokio::select! {
-            line = written.lines.recv() => line,
+            // A no that found the queue full goes before the words about it, which wait for a place.
+            biased;
             line = written.refusals.recv() => line,
+            line = written.lines.recv() => line,
         };
         let Some(line) = line else { return };
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {

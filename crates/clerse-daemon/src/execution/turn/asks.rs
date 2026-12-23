@@ -9,6 +9,7 @@ use crate::execution::reply;
 use crate::features::spawned::Spawned;
 use crate::features::{agent_tools, spawned};
 use clerse_protocol::{PermissionOutcome, ToolPermission};
+use serde_json::Value;
 
 impl Turn {
     /// The request (and its answer) that came before the call `tool_id`.
@@ -65,6 +66,7 @@ impl Turn {
         let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
         let shown = ours.then(|| a.input.clone());
         let mut start = shown.clone();
+        let starts = |input: Option<&Value>| spawned::starts(&self.app, &self.setup, input?).ok();
         if let Some(calls) = &self.calls {
             match &a.tool_id {
                 Some(call) => {
@@ -72,8 +74,8 @@ impl Turn {
                     let said = calls.said(call).filter(|_| !ours);
                     a.details
                         .extend(said.iter().map(|s| format!("it is about this call: {s}")));
-                    calls.asked(call, shown.unwrap_or_default());
                     start = start.or(said);
+                    calls.asked(call, shown.unwrap_or_default(), starts(start.as_ref()));
                 }
                 None if a.agent.is_none() && a.tool == agent_tools::SERVER => calls.asked_of_one(),
                 None => {}

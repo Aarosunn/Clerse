@@ -5,7 +5,8 @@ use super::super::wire::{
     Incoming, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, parse_line,
     parse_unread,
 };
-use super::{Message, OpenAsk, Routed, Shared, State, edit};
+use super::state::{OpenAsk, edit};
+use super::{Message, Routed, Shared, State};
 use crate::drivers::rpc::AskNumber;
 use crate::drivers::rpc::inbox::{End as ThreadEnd, Slot};
 use crate::drivers::rpc::link::{Exit, Link, Peer};

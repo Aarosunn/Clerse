@@ -10,6 +10,7 @@ use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::Setup;
 use crate::execution::start::{AgentTask, start_agent_turn};
+use crate::features::accounts::Cli;
 use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
 use crate::features::agents::{MAX_RECENT_TOOLS, format_tool_label, last_said, last_words};
 use crate::features::{accounts, folder, mode, plan};
@@ -61,8 +62,18 @@ struct Now {
 struct Card {
     /// The call as the card showed it. Null: it did not.
     shown: Value,
+    /// What the card said of its start beside that. `None`: nothing could start.
+    starts: Option<Starts>,
     /// `None`: it waits.
     allowed: Option<bool>,
+}
+
+/// What a start comes to beside the words of its call: whose quota it uses, and with which model. Both
+/// can change while its card is open.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Starts {
+    cli: Cli,
+    model: Option<String>,
 }
 
 /// The parts of a call that say what starts ([`asked`]).
@@ -74,6 +85,8 @@ struct Made {
     by: Setup,
     call: String,
     input: Value,
+    /// Its card's [`Card::starts`]; `None`: the user was not asked.
+    shown: Option<Option<Starts>>,
 }
 
 impl Calls {
@@ -113,12 +126,16 @@ impl Calls {
         Some(parts.collect())
     }
 
-    /// The user is asked whether the call `id` may run, and sees `shown`. Can come before the call
-    /// itself.
-    pub(crate) fn asked(&self, id: &str, shown: Value) {
+    /// The user is asked whether the call `id` may run, and sees `shown` and what `starts` with it.
+    /// Can come before the call itself.
+    pub(crate) fn asked(&self, id: &str, shown: Value, starts: Option<Starts>) {
         if let Some(now) = &mut *self.now() {
-            let allowed = None;
-            now.cards.insert(id.to_owned(), Card { shown, allowed });
+            let card = Card {
+                shown,
+                starts,
+                allowed: None,
+            };
+            now.cards.insert(id.to_owned(), card);
         }
     }
 
@@ -190,7 +207,8 @@ impl Calls {
         let (call, input) = now.made.remove(at)?;
         // A hook of the CLI can change a call before the user is asked, and the reply's line stays.
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
-        if now.cards.get(&call).is_some_and(other) {
+        let card = now.cards.get(&call);
+        if card.is_some_and(other) {
             return Some(Err(
                 "the user was shown something else than this reply asked for: nothing was started",
             ));
@@ -198,6 +216,7 @@ impl Calls {
         Some(Ok(Made {
             reply: now.reply,
             by: now.setup.clone(),
+            shown: card.map(|card| card.starts.clone()),
             call,
             input,
         }))
@@ -256,20 +275,36 @@ fn asked(app: &App, made: &Made) -> Result<AgentTask, String> {
     let (model, effort) = (text(input, "model")?, text(input, "effort")?);
     let accounts = accounts::list(app).map_err(|e| e.message)?;
     check_choice(&accounts, account, model, effort)?;
-    let model = match model {
-        Some(model) => Some(model.to_owned()),
-        None => model_left_out(app, &made.by, account)?,
-    };
+    let starts = starts(app, &made.by, input)?;
+    if (made.shown.as_ref()).is_some_and(|shown| shown.as_ref() != Some(&starts)) {
+        return Err(
+            "the account or its default model was changed after the user was asked: nothing was \
+             started. Call again, and the user is asked about it as it is now"
+                .into(),
+        );
+    }
+    let Starts { cli, model } = starts;
     Ok(AgentTask {
         reply: made.reply,
         by: made.by.clone(),
         call: made.call.clone(),
         name: name.chars().take(MAX_NAME).collect(),
         task: task.to_owned(),
-        account,
+        cli,
         model,
         effort: effort.map(str::to_owned),
     })
+}
+
+/// What would start now with the call `input` of the chat `by`.
+pub(crate) fn starts(app: &App, by: &Setup, input: &Value) -> Result<Starts, String> {
+    let account = number(input, "account")?.unwrap_or(by.cli.account);
+    let model = match text(input, "model")? {
+        Some(model) => Some(model.to_owned()),
+        None => model_left_out(app, by, account)?,
+    };
+    let cli = accounts::cli(app, account).map_err(|e| e.message)?;
+    Ok(Starts { cli, model })
 }
 
 /// The model of an agent on `account` whose call names none: that of the chat `by`, or the default of
@@ -568,7 +603,6 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::drivers::Purpose;
-    use crate::features::accounts::Cli;
 
     fn setup() -> Setup {
         Setup {
@@ -630,11 +664,11 @@ mod tests {
         let on = |account: i64| json!({"task": "count", "account": account});
         let any = json!({"task": "count"});
         calls.begin(7, &setup());
-        calls.asked("a", on(1)); // before the call itself
+        calls.asked("a", on(1), None); // before the call itself
         for (id, account) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
             calls.made(id, &on(account));
         }
-        calls.asked("b", on(2));
+        calls.asked("b", on(2), None);
         assert_eq!(
             calls.take(&on(4)).await.unwrap().call,
             "d",
@@ -651,7 +685,7 @@ mod tests {
         calls.ended("e"); // the CLI did not call us
         assert!(calls.take(&any).await.is_err());
 
-        calls.asked("f", on(1));
+        calls.asked("f", on(1), None);
         calls.answered("f", false);
         calls.made("f", &on(1));
         assert!(calls.take(&any).await.is_err(), "denied before its line");
@@ -677,7 +711,7 @@ mod tests {
             let mut card = line.clone();
             card[key] = shown;
             calls.made(id, &line);
-            calls.asked(id, card);
+            calls.asked(id, card, None);
             calls.answered(id, true);
             let why = calls.take(&line).await.err().unwrap();
             assert!(why.contains("something else"), "{key}: {why}");
@@ -689,9 +723,59 @@ mod tests {
         row["prompt"] = "count".into();
         calls.made("d", &row);
         assert_eq!(calls.said("d"), Some(line.clone()));
-        calls.asked("d", line.clone());
+        calls.asked("d", line.clone(), None);
         calls.answered("d", true);
         assert_eq!(calls.take(&line).await.unwrap().call, "d");
+    }
+
+    /// Between the card and the start another login or model became what the call comes to: the user
+    /// said yes to something else.
+    #[tokio::test]
+    async fn a_start_that_came_to_mean_something_else_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
+        let app = App::for_test(store);
+        let folder = |name: &str| Some(dir.path().join(name).to_str().unwrap().to_owned());
+        let second = accounts::add(&app, Default::default(), "Two".into(), None, folder("two"));
+        let id = second.unwrap().id;
+        let by = setup();
+        let calls = Calls::default();
+        calls.begin(7, &by);
+        let model = |name: &str| {
+            let set = app.store.set_setting("global", "model", &json!(name));
+            set.unwrap();
+        };
+        let line = json!({"name": "n", "task": "count", "account": id});
+        let named = json!({"name": "n", "task": "count", "account": id, "model": "opus"});
+        let changes: [(&str, &Value, &dyn Fn(), bool); 4] = [
+            ("nothing", &line, &|| {}, true),
+            ("model", &line, &|| model("haiku"), false),
+            (
+                "a model that is not used",
+                &named,
+                &|| model("sonnet"),
+                true,
+            ),
+            (
+                "login",
+                &named,
+                &|| {
+                    accounts::update(&app, id, None, None, folder("three")).unwrap();
+                },
+                false,
+            ),
+        ];
+        for (what, input, change, goes) in changes {
+            calls.made("a", input);
+            calls.asked("a", input.clone(), starts(&app, &by, input).ok());
+            calls.answered("a", true);
+            change();
+            let made = calls.take(input).await.unwrap();
+            match asked(&app, &made) {
+                Ok(task) => assert!(goes && task.cli.account == id, "{what}"),
+                Err(why) => assert!(!goes && why.contains("Call again"), "{what}: {why}"),
+            }
+        }
     }
 
     /// The card says what the call leaves out.

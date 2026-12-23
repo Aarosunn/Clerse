@@ -63,6 +63,28 @@ async fn a_deadline_passed_while_the_computer_slept_ends_the_wait() {
     assert!(!wait_for_deadline(HOUR, || 0, || false).await, "answered");
 }
 
+/// The computer slept through the deadline, and a click comes before the timer has looked.
+#[tokio::test]
+async fn an_answer_after_the_deadline_is_too_late() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    for decision in [Decision::AllowAlways, Decision::Allow, Decision::Deny] {
+        let (turn_tx, mut turn_rx) = unbounded_channel();
+        let ask = bash_ask("r", PermissionMode::Auto);
+        on_request(&app, pid, asst, turn_tx, ask);
+        let id = app.perms.pending()[0].request_id.clone();
+        let mut open = app.perms.lock();
+        open.pending.get_mut(&id).unwrap().req.deadline_ms = now_ms();
+        drop(open);
+        let answer = respond(&app, &id, decision, None, None);
+        assert_eq!(answer.unwrap_err().code, ErrorCode::NotFound);
+        let (update, line) = next(&mut turn_rx);
+        assert_eq!(update.unwrap().outcome, PermissionOutcome::TimedOut);
+        assert!(line.unwrap().contains("Timed out waiting"));
+        assert!(app.perms.pending().is_empty() && turn_rx.try_recv().is_err());
+    }
+    assert_eq!(app.store.allow_rules().unwrap(), []);
+}
+
 /// What the turn gets next: the outcome for its node, and the line Claude would read.
 fn next(turn: &mut UnboundedReceiver<Decided>) -> (Option<PermUpdate>, Option<String>) {
     let decided = turn.try_recv().expect("the turn is told");

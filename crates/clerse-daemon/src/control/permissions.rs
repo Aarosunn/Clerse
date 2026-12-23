@@ -598,6 +598,19 @@ pub fn respond(
     updated_input: Option<Value>,
     message: Option<String>,
 ) -> Result<(), RpcError> {
+    // The timer reads the clock now and then, and not while the computer sleeps: this answer can be
+    // first, and comes too late all the same.
+    let now = now_ms();
+    let is_late = |p: &Pending| p.req.deadline_ms <= now;
+    let late = app
+        .perms
+        .lock()
+        .pending
+        .get(request_id)
+        .is_some_and(is_late);
+    if late {
+        on_timeout_expired(app, request_id);
+    }
     let outcome = match decision {
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
         Decision::Deny => PermissionOutcome::Denied,
