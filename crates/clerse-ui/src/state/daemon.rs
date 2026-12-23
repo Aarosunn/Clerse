@@ -1520,6 +1520,7 @@ impl Model {
                     t.finished_at = finished_at;
                     t.files = files;
                 }
+                self.settle_lost_answers();
             }
             Event::ToolOutput { .. } => {}
             Event::ControlRequest(req) => {

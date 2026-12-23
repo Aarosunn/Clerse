@@ -7,6 +7,7 @@ use clerse_protocol::{
     ProjectId,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::unsent::{Made, Unsent, What};
 use super::{HalfGiven, Model, Ticks};
@@ -24,6 +25,9 @@ pub struct LostAnswer {
     made: Option<(Made, Made)>,
     decision: Decision,
     reason: Option<String>,
+    /// To questions, by their text.
+    #[serde(default)]
+    answers: Option<Map<String, Value>>,
     /// All the user wrote in it, also in answers to questions.
     words: String,
     /// It went out whole, so the daemon can have it.
@@ -46,11 +50,12 @@ impl Model {
             request_id: id,
             decision,
             message,
-            ..
+            updated_input,
         } = call
         else {
             return;
         };
+        let answers = updated_input.as_ref().and_then(|i| i.get("answers"));
         let words = self.sent_words.get(id).map(|(_, words)| words);
         let request = self.permissions.iter().find(|p| p.request_id == *id);
         if let (Some(words), Some(request)) = (words.filter(|w| !w.is_empty()), request) {
@@ -63,6 +68,7 @@ impl Model {
                 made: self.made(request.node_id),
                 decision: *decision,
                 reason: message.clone(),
+                answers: answers.and_then(Value::as_object).cloned(),
                 words: words.clone(),
                 written: false,
                 agent_asked: false,
@@ -248,20 +254,27 @@ impl LostAnswer {
         if !self.written {
             return Some(Fate::NotThere);
         }
-        let (status, permission) = nodes.find_map(|n| {
+        let (status, tool, permission) = nodes.find_map(|n| {
             let its = match self.agent_id {
                 Some(_) => n.content.agent_id == self.agent_id,
                 None => n.id == self.node_id,
             };
             let mut tools = n.content.tools.iter().filter(|_| its);
             let tool = tools.find(|t| Some(&t.id) == self.tool_use_id.as_ref())?;
-            Some((n.status, tool.permission.as_ref()?))
+            Some((n.status, tool, tool.permission.as_ref()?))
         })?;
         let there = match permission.outcome {
             PermissionOutcome::Pending if status == NodeStatus::Streaming => {
                 return Some(Fate::Open);
             }
-            PermissionOutcome::Allowed => self.decision != Decision::Deny,
+            // Another window's answer can have won.
+            PermissionOutcome::Allowed => {
+                let ours = self.answers.as_ref();
+                match ours.map(|ours| super::answer::answered_so(tool, ours)) {
+                    Some(None) if status == NodeStatus::Streaming => return Some(Fate::Open),
+                    same => same.flatten() == Some(true),
+                }
+            }
             PermissionOutcome::Denied => {
                 self.decision == Decision::Deny && permission.message == self.reason
             }
