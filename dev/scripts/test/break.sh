@@ -152,6 +152,16 @@ look_for_tab() { TX= TY=; read -r TX TY < <(at "$(tab)" 2>/dev/null); [ -n "$TX"
 drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
 # tab_corner: where the section title begins, also where the edge of the canvas cuts it off (its middle moves then).
 tab_corner() { ui_jq -r --arg path "$(tab)" '.marks[] | select(.path == $path) | .bounds[:2] | map(round) | @tsv'; }
+# whole_title: scroll the canvas until all of the section title shows (undo can leave it half above the edge): the app lets
+# nobody drag a title to there again, so a drag back would not end where it began.
+whole_title() {
+  local i
+  for i in $(seq 10); do
+    ui_is --arg path "$(tab)" '.marks[] | select(.path == $path) | .bounds[1] >= 20' && return 0
+    pointer_hover 250 500; pointer_wheel -15; wait_rest "$(tab)" || return
+  done
+  return 1
+}
 # tab_at X Y: the chat's section title begins at X,Y (to 2 px).
 tab_at() {
   local x y
@@ -319,6 +329,7 @@ c_drag_20x() {
   profile default
   local a b i x y
   ensure_window
+  whole_title || { fail "the section title does not come on the screen whole"; return 1; }
   find_tab || return 1
   x=$TX y=$TY
   drag_seen $x $y $((x + 200)) $((y + 103)) || { fail "the control drag did not move the window: this case proved nothing"; return 1; }
