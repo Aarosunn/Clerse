@@ -156,7 +156,6 @@ fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
     }
 }
 
-/// The same while another workspace is open: the words wait in the box of the old chat.
 #[gpui::test]
 fn a_branch_refused_from_another_workspace_gives_the_words_to_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -390,8 +389,6 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     }
 }
 
-/// Other Views come while a new note is on its way, before its answer and before its own event: the
-/// keys and the words go to the note that was made for the click.
 #[gpui::test]
 fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
     for own_first in [false, true] {
@@ -404,7 +401,6 @@ fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
             panic!("{made:?}")
         };
         cx.simulate_input("on");
-        // One another window made, as empty as this one.
         view_answer(&wb, cx, a_view(3, item.clone()));
         cx.simulate_input("e ");
         if own_first {
@@ -534,8 +530,6 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
 }
 
-/// A picker opened in the box of a branch on its way: its files are the branch's, or go where the
-/// words of a refused one go.
 #[gpui::test]
 fn files_picked_for_a_branch_on_its_way_follow_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

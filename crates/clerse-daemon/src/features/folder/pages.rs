@@ -18,15 +18,11 @@ use super::{
 };
 
 const MAX_LOOKED_AT: usize = 5000;
-/// For Antigravity's, which are all shown.
 const MAX_SHOWN_FILES: usize = 500;
-/// So many more are not looked into, but a change of one is seen.
 const MAX_CROWD: usize = 20_000;
 const TOO_MANY: &str = "holds more files than are looked at: some can run commands too";
 const FAR_TOO_MANY: &str = "holds far more files than are looked at: some can run commands too, and a \
                             change of the last ones does not ask again";
-/// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts,
-/// also one that a later CLI adds.
 const WITHOUT_RIGHTS: [&str; 29] = [
     "name",
     "description",
@@ -64,11 +60,9 @@ pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 
 #[derive(Default)]
 pub(super) struct Shelf {
-    /// Also the links and folders that cannot be followed or looked into.
     pub places: Vec<Place>,
     pub brought: Vec<Named>,
     pub unseen: Vec<Unseen>,
-    /// Real paths.
     walked: HashSet<PathBuf>,
 }
 
@@ -78,7 +72,6 @@ pub(super) struct Unseen {
     pub print: String,
 }
 
-/// Of the entries beyond `left` none is read, but a change of a file among them is seen.
 struct Crowd {
     left: usize,
     beyond: usize,
@@ -94,7 +87,6 @@ impl Crowd {
         }
     }
 
-    /// True: it is one of those beyond.
     fn is_over(&mut self) -> bool {
         match self.left.checked_sub(1) {
             Some(left) => self.left = left,
@@ -185,7 +177,6 @@ fn claude_folders(folder: &Path, roots: &Roots) -> Vec<PathBuf> {
 
 #[derive(Clone)]
 struct Dir {
-    /// Where it stands in the workspace. Links may lead there.
     path: PathBuf,
     real: PathBuf,
 }
@@ -201,11 +192,9 @@ impl Shelf {
         });
     }
 
-    /// A link out of the folder is named and not followed: it can lead to anything of the user's.
     fn own(&mut self, folder: &Path, within: &Path, path: PathBuf, way: Way, kind: Kind) {
         match way {
             Way::Nothing => {}
-            // Said once of a folder on the way there.
             Way::Unsure(unsure) if path.starts_with(&unsure.at) => {
                 self.cannot(unsure.at.clone(), unsure);
             }
@@ -232,7 +221,6 @@ impl Shelf {
         }
     }
 
-    /// `is_registered`: of the files only the JSON ones ([`Shelf::registered`]).
     fn fill_own(
         &mut self,
         steps: &Steps,
@@ -259,7 +247,7 @@ impl Shelf {
             crowd = Crowd::new(MAX_LOOKED_AT);
             top.clone_from(&real);
         }
-        let mut seen = HashSet::from([real.clone()]); // a link can lead back
+        let mut seen = HashSet::from([real.clone()]);
         let path = top.clone();
         let mut next = VecDeque::from([Dir { path, real }]);
         'all: while let Some(dir) = next.pop_front() {
@@ -301,9 +289,6 @@ impl Shelf {
         self.walked.extend(seen);
     }
 
-    /// The folders and further files that a JSON file in one of [`OWN_FOLDERS`] of `up` names (`plugins.json`:
-    /// `{"entries": [{"path": "tools"}], "inherits": "more.json"}`), seen from `up`, as agy does, and from the
-    /// file. Of these folders only the JSON files count: the rest can be the project's own code.
     fn registered(&mut self, steps: &Steps, folder: &Path, up: &Path, within: &Path) {
         let tops = OWN_FOLDERS.map(|name| up.join(name));
         let is_top = |p: &&Place| {
@@ -318,7 +303,7 @@ impl Shelf {
             for word in registers(&file) {
                 for base in [Some(up), file.parent()].into_iter().flatten() {
                     match way(steps, base, word.as_ref()) {
-                        Way::To(real, _) if !real.starts_with(within) => {} // agy leaves it out
+                        Way::To(real, _) if !real.starts_with(within) => {}
                         Way::To(real, meta) if meta.is_file() => {
                             let is_more = is_json(&real) || is_json(word.as_ref());
                             if is_more && done.insert(real.clone()) {
@@ -336,7 +321,6 @@ impl Shelf {
         }
     }
 
-    /// Level by level, so that what lies deep never keeps out what lies in front.
     fn fill(&mut self, steps: &Steps, folder: &Path, up: &Path, of: &str) {
         let skills = of == "skills";
         let top = Path::new(".claude").join(of);
@@ -349,7 +333,6 @@ impl Shelf {
         };
         let top = up.join(top);
         let mut crowd = Crowd::new(MAX_LOOKED_AT);
-        // The same folder counts again where its files mean something else.
         let mut seen = HashSet::from([(real.clone(), None)]);
         let path = top.clone();
         let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
@@ -405,7 +388,6 @@ impl Shelf {
                         self.cannot(dir.path, unsure);
                         break;
                     }
-                    // Whatever its name says: it may be a folder for the CLI.
                     Way::Unsure(unsure) => {
                         self.cannot(path, unsure);
                         continue;
@@ -448,7 +430,6 @@ fn is_json(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
-/// All texts in its `entries` and `inherits`, or all that it says if we cannot read it.
 fn registers(file: &Path) -> Vec<String> {
     let mut json = vec![];
     let read = open(file).and_then(|f| f.take(MAX_SHOWN + 1).read_to_end(&mut json));
@@ -484,12 +465,10 @@ fn is_page(path: &Path, skills: bool) -> bool {
     }
 }
 
-/// Which endings the CLI takes is not documented.
 fn workflow(path: &Path) -> Option<Kind> {
     (!is_page(path, false)).then_some(Kind::Workflow)
 }
 
-/// The first name below the plugin's folder: with it goes what a file there means.
 fn part_of(plugin: &Path, path: &Path) -> Option<OsString> {
     let inside = path.strip_prefix(plugin).ok()?;
     Some(inside.iter().next()?.to_owned())
@@ -520,9 +499,7 @@ fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Acts {
-    /// The whole front matter if it gives a right, then the commands that run when the file is opened.
     pub text: String,
-    /// What of it can name a file that runs.
     pub words: Vec<String>,
 }
 
@@ -531,7 +508,6 @@ pub(super) struct Acts {
 pub(super) fn acts(raw: &str) -> Option<Acts> {
     let count = |of: &str| of.matches("```!").count() + of.matches("!`").count();
     let bare = without_arguments(raw);
-    // UTF-16 for one, which the CLI may read; or a command that only shows when the arguments are gone.
     if raw.contains('\0') || count(&bare) > count(raw) {
         let text = raw.replace('\0', "");
         let words = text.lines().chain(bare.lines());
@@ -548,7 +524,6 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
         }
         None => front = "",
     }
-    // Also in a front matter without rights: for the CLI it can end earlier.
     for at in (commands(raw).into_iter()).filter(|at| at.end > front.len()) {
         let command = &raw[at];
         let of_it = command.replace("```!", " ");
@@ -559,7 +534,6 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
     (!text.is_empty()).then_some(Acts { text, words })
 }
 
-/// With nothing where the CLI fills something in: `$1`, `$ARGUMENTS[0]`, `${name}`.
 fn without_arguments(raw: &str) -> String {
     let is_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
     let behind = |part: &'_ str, open: char, close: char| -> Option<usize> {
@@ -586,8 +560,6 @@ fn is_space(c: char) -> bool {
     c.is_whitespace() || c.is_control() || c == '\u{feff}'
 }
 
-/// With the lines around it. It ends at the first line that is a `---` for every reader; one right below the
-/// first ends it for some only.
 fn front_matter(raw: &str) -> &str {
     let mut end = 0;
     for (i, line) in raw.split_inclusive('\n').enumerate() {
@@ -603,8 +575,6 @@ fn front_matter(raw: &str) -> &str {
     &raw[..end]
 }
 
-/// `None`: plainly none. That is nothing but keys of [`WITHOUT_RIGHTS`] at the left edge, between two lines
-/// `---` with no other: only a line at the left edge can set something, in any YAML.
 fn rights(front: &str) -> Option<Acts> {
     if front.is_empty() {
         return None;
@@ -623,7 +593,6 @@ fn rights(front: &str) -> Option<Acts> {
             .strip_suffix("---")?;
         inner.ends_with('\n').then_some(inner)
     });
-    // Ends a line, or is a space, for some readers only.
     let is_odd = |c: char| {
         c.is_control() && c != '\n' && c != '\t'
             || matches!(c, '\u{feff}' | '\u{2028}' | '\u{2029}')
@@ -661,7 +630,6 @@ fn rights(front: &str) -> Option<Acts> {
     counts.then_some(Acts { text, words })
 }
 
-/// Its letters only and small. `None`: it is not plainly `key: value`.
 fn key(line: &str) -> Option<String> {
     let (name, value) = line.split_once(':')?;
     let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
@@ -671,8 +639,6 @@ fn key(line: &str) -> Option<String> {
     (is_plain && !is_more).then(|| name.replace(['-', '_'], "").to_ascii_lowercase())
 }
 
-/// What the CLI runs when it opens the file: blocks that begin with ```!, and !`…` behind a space or at the
-/// start of a line or of the text behind the front matter. A `$` in the word before can stand for a space.
 fn commands(raw: &str) -> Vec<Range<usize>> {
     let end = |from: usize, mark: &str| raw[from..].find(mark).map(|at| from + at + mark.len());
     let blocks = raw

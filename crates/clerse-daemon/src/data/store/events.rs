@@ -11,8 +11,6 @@ impl Store {
         Ok(())
     }
 
-    /// (control_request payload, permission_resolved payload), newest first.
-    /// An auto-allow has no control_request, so it is not here.
     pub fn resolved_permissions(
         &self,
         since: i64,

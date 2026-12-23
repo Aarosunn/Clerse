@@ -11,7 +11,6 @@ use crate::state::OpenedOn;
 const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
-    /// Once the workspace's layout has loaded. `c`: the canvas area.
     pub(crate) fn restore_camera(&mut self, c: Rect) {
         let mut section = self.selected_section();
         let sel = self.scene.selected;
@@ -111,6 +110,12 @@ impl Workbench {
             this.update(cx, |t, cx| t.save_camera_now(at, cx)).ok();
         })
         .detach();
+    }
+
+    pub(crate) fn save_camera_at_end(&mut self, cx: &mut Context<Self>) {
+        if let Some(at) = self.cam_pending {
+            self.save_camera_now(at, cx);
+        }
     }
 
     fn save_camera_now(&mut self, at: (f32, f32, f32), cx: &mut Context<Self>) {

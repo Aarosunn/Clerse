@@ -39,7 +39,6 @@ pub async fn chat(lines: &[String], extra: &str) -> Env {
     Env::build(dir, path.to_str().unwrap(), extra).await
 }
 
-/// A second account, whose `claude` prints `lines` and logs to its own file ([`log_of`]).
 pub async fn second_account(env: &Env, c: &mut Client, lines: &[String], extra: &str) -> i64 {
     let d = env.dir.path();
     let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
@@ -91,7 +90,6 @@ pub struct Mcp {
 }
 
 impl Mcp {
-    /// Started from the command line `argv`, whose last argument is the settings of our server.
     pub async fn start(argv: &str) -> Mcp {
         let (_, config) = argv.split_once("--mcp-config ").expect("it has the tools");
         let config: Value = serde_json::from_str(config).unwrap();
@@ -120,7 +118,6 @@ impl Mcp {
         mcp
     }
 
-    /// `None`: the daemon closed the connection.
     async fn ask(&mut self, method: &str, params: Value) -> Option<Value> {
         let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let line = format!("{line}\n");
@@ -130,7 +127,6 @@ impl Mcp {
         Some(said["result"].clone())
     }
 
-    /// Err: what the tool says is wrong.
     pub async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
         let params = json!({"name": tool, "arguments": input});
         let said = (self.ask("tools/call", params).await).ok_or("closed")?;
@@ -148,7 +144,6 @@ impl Mcp {
     }
 }
 
-/// Sends `prompt` and waits until the reply has made `calls` tool calls. Returns the reply.
 pub async fn calls(c: &mut Client, node: i64, prompt: &str, calls: usize) -> i64 {
     let sent = c.start(node, prompt).await.unwrap();
     let reply = sent["assistant_node"]["id"].as_i64().unwrap();
@@ -675,8 +670,6 @@ async fn a_childs_ask_that_nobody_answers_is_denied_and_stops_nothing() {
     assert_eq!(work["turns"], json!(1), "its chat's reply goes on");
 }
 
-/// Its chat is in no window, and the reply that started it waits for its answer: so its question does
-/// not wait, whatever the setting says.
 #[tokio::test]
 async fn a_childs_question_is_handed_back_when_its_time_is_over() {
     let input = json!({"name": "n", "task": "t", "account": 2});
@@ -783,8 +776,6 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
 
 const LATER: &str = "I've started a subagent and report when it is done.";
 
-/// A chat whose agent has left its work to `jobs`, agents of its CLI in the background that run until
-/// [`end`], and has said [`LATER`] in a turn that is over. Returns the chat's reply and the agent.
 async fn left_to(jobs: &[&str], extra: &str) -> (Env, Client, Mcp, i64, i64) {
     let input = count_files(2);
     let held = [init_line(), spawn_line("t1", input.clone())];
@@ -817,7 +808,6 @@ async fn left_to(jobs: &[&str], extra: &str) -> (Env, Client, Mcp, i64, i64) {
     let reply = calls(&mut c, root, "go", 1).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
     let id = mcp.spawn(&input).await.unwrap();
-    // The driver asks for the context when it has read the end of the turn.
     let read = || !(log_of(&env, "stdin ").iter()).any(|l| l.contains("get_context_usage"));
     until("its first turn is over", || !read()).await;
     let now = mcp.call("agent_result", json!({"wait_secs": 0})).await;
@@ -825,7 +815,6 @@ async fn left_to(jobs: &[&str], extra: &str) -> (Env, Client, Mcp, i64, i64) {
     (env, c, mcp, reply, id)
 }
 
-/// Whatever ended the agent: its process is gone, it counts no more, and its record stays as it is.
 async fn over_for_good(env: &Env, c: &mut Client, agent: &Agent) {
     all_gone(env).await;
     let work = c.call("daemon.version", json!({})).await;

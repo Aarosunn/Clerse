@@ -374,9 +374,7 @@ pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
 
 #[gpui::test]
 fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let (wb, cx) = open_family(cx);
     tell(&wb, cx, cut(3, false, 1));
     wb.update(cx, |t, _| t.cut_lines.clear());

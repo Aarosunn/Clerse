@@ -17,7 +17,8 @@ const STARTUP: &str = concat!(
 );
 const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
-/// Cargo names it only to the integration tests of this package.
+/// Cargo names it only to the integration tests of this package:
+/// https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-crates
 fn fake_acp() -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let mut places = test.ancestors().map(|d| d.join("clerse-fake-acp"));

@@ -4,7 +4,7 @@
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
 use crate::drivers::json::is_whole;
-use crate::drivers::process::{KillTree, MAX_LINE_BYTES, Read, STDERR_TAIL_BYTES, read_line};
+use crate::drivers::process::{KillTree, MAX_LINE_BYTES, Read, StderrTail, read_line};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -12,8 +12,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, Command};
+use tokio::io::{AsyncRead, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -22,17 +22,11 @@ const OUTGOING_QUEUE: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// From being queued to its reply.
     pub request: Duration,
-    /// It can load a long conversation and start MCP servers.
     pub open: Duration,
-    /// For stopping a turn or the process, before harder means.
     pub stop: Duration,
-    /// How long a chat's full queue may hold back the others until its owner has caught up by half
-    /// a queue. Well below `stop`: a reply to an interrupt waits behind it.
     pub stall: Duration,
     pub queue: usize,
-    /// Bytes of the lines those came in, all together.
     pub queue_bytes: usize,
 }
 
@@ -51,10 +45,8 @@ impl Default for Limits {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exit {
-    /// E.g. `exit status: 1`.
     pub status: String,
     pub stderr_tail: String,
-    /// We closed the connection.
     pub asked: bool,
 }
 
@@ -69,28 +61,20 @@ pub enum Error {
         method: &'static str,
     },
     Closed(Exit),
-    /// The reply lacks what we need.
     BadReply {
         method: &'static str,
     },
-    /// The list has more pages than we read.
     TooLong {
         method: &'static str,
     },
-    /// The ask was answered before, or needs no answer any more.
     AskGone,
-    /// This ask cannot take that answer; it is still open.
     WrongAnswer,
     NotOpen,
-    /// It allows more than was asked for.
     WrongMode(String),
-    /// In words. The conversation was given up again.
     OtherRights(Vec<String>),
 }
 
 impl Error {
-    /// One that reads a request into a list of the methods it knows calls a new one an "invalid
-    /// request" (serde's words, so an agent in Rust).
     pub fn not_served(&self) -> bool {
         let Self::Refused { method, error } = self else {
             return false;
@@ -145,7 +129,6 @@ pub trait Peer: Send + Sync + 'static {
 
     fn receive(self: &Arc<Self>, line: &[u8]) -> impl Future<Output = ()> + Send;
 
-    /// Of a line that is too long only the `start` and the `end` were kept.
     fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) -> impl Future<Output = ()> + Send {
         match unread(start, end) {
             Line::UnreadRequest(id) => self.link().refuse_unread(id),
@@ -154,15 +137,12 @@ pub trait Peer: Send + Sync + 'static {
         async {}
     }
 
-    /// [`Link::exit`] is set. Tells everyone who waits.
     fn ended(&self, exit: &Exit);
 }
 
-/// Runs in the reader before the caller of a request gets its reply.
 type OnReply = Box<dyn FnOnce(&Value) + Send>;
 
 struct Pending {
-    /// `None`: there is an answer, but it cannot be read.
     reply: oneshot::Sender<Option<Result<Value, RpcError>>>,
     on_reply: Option<OnReply>,
 }
@@ -175,22 +155,18 @@ struct Calls {
 
 pub struct Link {
     pub(super) agent: &'static str,
-    /// Does this agent want `"jsonrpc": "2.0"` in every message?
     versioned: bool,
     pub limits: Limits,
     patience: Mutex<Patience>,
-    /// How long the line is that the reader is at.
     line_bytes: AtomicUsize,
     outgoing: mpsc::Sender<Outgoing>,
     refusals: mpsc::UnboundedSender<String>,
     next: AtomicI64,
-    /// Locked before a driver's own state (see [`Link::call`]), so never while holding that.
     calls: Mutex<Calls>,
     kill: tokio::sync::Notify,
     commands: tokio::sync::Notify,
 }
 
-/// A place in the queue to the agent: sending cannot fail or wait any more.
 pub struct Place<'a> {
     link: &'a Link,
     permit: mpsc::Permit<'a, Outgoing>,
@@ -198,7 +174,6 @@ pub struct Place<'a> {
 
 enum Outgoing {
     Line(String),
-    /// Made when the agent gets it. `None`: it is not to be said any more.
     Late(Box<dyn FnOnce() -> Option<String> + Send>),
 }
 
@@ -207,13 +182,11 @@ impl Place<'_> {
         self.send_all([message]);
     }
 
-    /// With nothing in between.
     pub fn send_all(self, messages: impl IntoIterator<Item = Value>) {
         let lines = messages.into_iter().map(|m| self.link.line(m)).collect();
         self.permit.send(Outgoing::Line(lines));
     }
 
-    /// `make` runs in the writer, when the agent gets it.
     fn send_late(self, make: impl FnOnce() -> Option<Value> + Send + 'static) {
         let versioned = self.link.versioned;
         let line = move || make().map(|message| line(versioned, message));
@@ -221,7 +194,6 @@ impl Place<'_> {
     }
 }
 
-/// Forgets a request whose caller is gone.
 struct Waiting<'a>(&'a Link, i64);
 
 impl Drop for Waiting<'_> {
@@ -238,7 +210,6 @@ pub(in crate::drivers) struct Written {
 pub(in crate::drivers) struct Lines(mpsc::Receiver<Outgoing>);
 
 impl Lines {
-    /// Cancel safe.
     pub async fn recv(&mut self) -> Option<String> {
         loop {
             let line = match self.0.recv().await? {
@@ -322,7 +293,6 @@ impl Link {
         self.kill.notify_one();
     }
 
-    /// The agent may start a command, or one has ended.
     pub fn command_changes(&self) {
         self.commands.notify_one();
     }
@@ -350,8 +320,6 @@ impl Link {
         self.call(method, params, None, self.limits.request).await
     }
 
-    /// `on_reply` runs in the reader when the agent agrees, before the next line is read and while
-    /// the request still counts as open: once this future is dropped it can no longer run.
     pub async fn call(
         &self,
         method: &'static str,
@@ -376,7 +344,6 @@ impl Link {
         let answered = async {
             let line = Outgoing::Line(self.line(message));
             let sent = self.outgoing.send(line).await;
-            // A writer that is gone means the process is going: the exit drops `reply`.
             drop(sent);
             replied.await
         };
@@ -389,12 +356,10 @@ impl Link {
         }
     }
 
-    /// False: nobody waits for it any more.
     pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) -> bool {
         self.answered(id, Some(result))
     }
 
-    /// Its caller hears so now, not after its time limit.
     pub fn replied_unread(&self, id: &RequestId) {
         self.answered(id, None);
     }
@@ -415,19 +380,14 @@ impl Link {
         true
     }
 
-    /// The agent goes on without what it asked for. Never waits.
     pub fn refuse(&self, id: RequestId, code: i64, why: &str) {
         self.refuse_with(json!({ "id": id, "error": { "code": code, "message": why } }));
     }
 
-    /// An answer that says no, as the agent's protocol has it. Never waits.
     pub fn refuse_with(&self, answer: Value) {
         let _ = self.refusals.send(self.line(answer));
     }
 
-    /// Sends the user's yes. What it is a yes to can change while it waits for the agent to read,
-    /// so `take` says only when it is written what to send, or why it does not count any more.
-    /// `Ok`: it was sent.
     pub async fn allow(
         &self,
         take: impl FnOnce() -> Result<Value, Error> + Send + 'static,
@@ -442,11 +402,9 @@ impl Link {
             let _ = tell.send(said);
             yes
         });
-        // Dropped with the queue: the process has ended.
         told.await.unwrap_or_else(|_| Err(self.closed()))
     }
 
-    /// `e`, or if an ask is gone because the process is: that.
     pub fn why(&self, e: Error) -> Error {
         match e {
             Error::AskGone => self.exit().map_or(e, Error::Closed),
@@ -454,7 +412,6 @@ impl Link {
         }
     }
 
-    /// Beside the queue if that is full: the agent waits until it hears a no. Never waits.
     pub fn deny(&self, answer: Value) {
         match self.outgoing.try_reserve() {
             Ok(permit) => Place { link: self, permit }.send(answer),
@@ -483,7 +440,6 @@ impl Link {
     }
 
     fn finish(&self, exit: Exit) {
-        // Dropping the rest wakes the waiting: `exit` must be there first, so under one lock.
         *self.calls() = Calls {
             exit: Some(exit),
             ..Calls::default()
@@ -501,20 +457,16 @@ fn line(versioned: bool, mut message: Value) -> String {
 }
 
 pub struct Running {
-    /// Dropped: the supervisor ends the process.
     _stop: oneshot::Sender<()>,
-    /// Only tests wait for it.
     _supervisor: JoinHandle<()>,
     pid: Option<u32>,
 }
 
 impl Running {
-    /// When it was started. It may have ended since: see [`Link::exit`].
     pub fn pid(&self) -> Option<u32> {
         self.pid
     }
 
-    /// Closes its stdin, then kills what is left after [`Limits::stop`].
     #[cfg(test)]
     pub async fn close(self) {
         drop(self._stop);
@@ -549,6 +501,7 @@ pub fn start<P: Peer>(
         return Err(Error::Spawn("no pipes".into()));
     };
     let (link, written) = Link::new(agent, versioned, limits, OUTGOING_QUEUE);
+    let tail = StderrTail::default();
     let peer = Arc::new(peer(link));
     let (stop, stopped) = oneshot::channel();
     let supervisor = tokio::spawn(supervise(
@@ -557,7 +510,8 @@ pub fn start<P: Peer>(
             child,
             writer: tokio::spawn(write_lines(stdin, written)),
             reader: tokio::spawn(read_lines(stdout, MAX_LINE_BYTES, peer.clone())),
-            stderr: tokio::spawn(read_tail(stderr)),
+            stderr: tail.keep(stderr),
+            tail,
         },
         peer.clone(),
         stopped,
@@ -571,12 +525,12 @@ pub fn start<P: Peer>(
 }
 
 struct Process {
-    /// Before the child, which alone is killed when it is dropped: then nobody knows its children.
     tree: KillTree,
     child: Child,
     writer: JoinHandle<()>,
     reader: JoinHandle<()>,
-    stderr: JoinHandle<String>,
+    stderr: JoinHandle<()>,
+    tail: StderrTail,
 }
 
 async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::Receiver<()>) {
@@ -586,6 +540,7 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         writer,
         mut reader,
         stderr,
+        tail,
     } = process;
     let link = peer.link();
     let limit = link.limits.stop;
@@ -595,7 +550,6 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         let look = tree.look_at();
         tokio::select! {
             _ = child.wait() => {}
-            // Its output closed: it is ending, or useless.
             _ = &mut reader => read_all = true,
             _ = link.kill.notified() => {
                 asked = true;
@@ -613,34 +567,26 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         }
         break;
     }
-    // It may end before what it started does.
     tree.note();
-    // Closes its stdin, which is how it is asked to end.
     writer.abort();
     tokio::select! {
         _ = timeout(limit, child.wait()) => {}
         _ = link.kill.notified() => {}
     }
-    // After this the id may be reused.
     tree.kill();
     tree.forget();
     let status = match child.wait().await {
         Ok(status) => status.to_string(),
         Err(e) => e.to_string(),
     };
-    // What it wrote before it ended still counts. A process that left the group could hold the
-    // pipes open.
     if !read_all && timeout(limit, &mut reader).await.is_err() {
         reader.abort();
     }
     let abort = stderr.abort_handle();
-    let stderr_tail = match timeout(limit, stderr).await {
-        Ok(tail) => tail.unwrap_or_default(),
-        Err(_) => {
-            abort.abort();
-            String::new()
-        }
-    };
+    if timeout(limit, stderr).await.is_err() {
+        abort.abort();
+    }
+    let stderr_tail = tail.text();
     let exit = Exit {
         status,
         stderr_tail,
@@ -653,8 +599,6 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
 async fn write_lines(mut stdin: ChildStdin, mut written: Written) {
     loop {
         let line = tokio::select! {
-            // A no that found the queue full goes before the words about it, which wait for a
-            // place.
             biased;
             line = written.refusals.recv() => line,
             line = written.lines.recv() => line,
@@ -676,28 +620,15 @@ pub(in crate::drivers) async fn read_lines<P: Peer>(
     loop {
         match read_line(&mut stdout, &mut line, max).await {
             Ok(Read::Whole) => peer.receive(&line).await,
-            // How the process ended says more than half a line does.
             Ok(Read::Last) if !is_whole(&line) => return,
             Ok(Read::Last) => peer.receive(&line).await,
             Ok(Read::TooLong { end }) => peer.receive_cut(&line, &end).await,
             Ok(Read::End) | Err(_) => return,
         }
-        // One long line must not keep its memory for good.
         if line.capacity() > 1024 * 1024 {
             line = Vec::new();
         }
     }
-}
-
-async fn read_tail(mut stderr: ChildStderr) -> String {
-    let mut tail = Vec::new();
-    let mut part = [0; 4096];
-    while let Ok(n @ 1..) = stderr.read(&mut part).await {
-        tail.extend_from_slice(&part[..n]);
-        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
-        tail.drain(..excess);
-    }
-    String::from_utf8_lossy(&tail).into_owned()
 }
 
 #[cfg(test)]

@@ -1,5 +1,3 @@
-//! Side questions (btw, `aside.*`) and the branches made from them.
-
 use crate::harness::{
     Client, Env, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
     sid_of, text_start_line, tool_result_line, tool_use_line,
@@ -181,7 +179,6 @@ async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text()
 
 #[tokio::test]
 async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_text() {
-    // Not a recording, see the turn test.
     a_missed_aside_is_rerun_once("gone_uuid").await;
 }
 
@@ -784,8 +781,6 @@ async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
     assert_eq!(c.nodes(pid).await.len(), 2, "nothing made (root + a1)");
 }
 
-/// A side question whose Claude has left it to two agents in the background and has said so. The first
-/// has reported, the second works.
 async fn aside_left_to_agents(extra: &str) -> (Env, Client, i64, i64) {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, lines: &[String]| {

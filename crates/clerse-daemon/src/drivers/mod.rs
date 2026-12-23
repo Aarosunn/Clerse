@@ -39,7 +39,6 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-/// Why `prompt` is not sent to a chat of this CLI: it would be plain text to it.
 pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
     match driver {
         Driver::Antigravity => acp::no_command(prompt),
@@ -53,105 +52,67 @@ pub(crate) fn copies_sessions(driver: Driver) -> bool {
     driver != Driver::Antigravity
 }
 
-/// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
-/// owner: the turn that runs in it, else the pool.
 pub(crate) trait Session {
-    /// Cancel safe. `Gone`: the conversation is over and its process, if it was its own, reaped;
-    /// every later call says so again.
     async fn next(&mut self) -> Result<DriverEvent, Gone>;
-    /// Starts a turn: one [`DriverEvent::TurnEnd`] follows, or `Gone`. Never called while a turn of
-    /// ours runs, and only with a `setup` that fits. `NotSent`: open another session. A new one
-    /// always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
-    /// The only way to say yes, and no driver can make a [`Verdict`]. Nothing is sent for an ask
-    /// that is not open any more.
     fn answer(&mut self, verdict: Verdict);
-    /// `why` goes to the CLI.
     fn refuse(&mut self, ask: AskId, why: &str);
-    /// Asks the CLI to end the running turn; without one, to end the agents that work, after which
-    /// nothing wakes it until the next message.
     fn interrupt(&mut self) -> Stop;
-    /// Does an agent work in it that an interrupt would end, or is the turn with its report still
-    /// to come?
     fn agents_open(&self) -> bool {
         false
     }
-    /// Is only the CLI's turn with an agent's report still to come?
     fn report_due(&self) -> bool {
         false
     }
-    /// Its process has ended, though what that said last may still be unread. False also where the
-    /// driver cannot tell.
     fn has_exited(&mut self) -> bool {
         false
     }
-    /// The agents that have ended and whose report the model has not had, by the CLI's ids for them.
-    /// Not those the user stopped.
     fn untold(&self) -> Vec<String> {
         vec![]
     }
-    /// [`DriverEvent::Background`] says when it has ended.
     fn stop_task(&mut self, task: &str);
-    /// At any time, before the first message too; read on for the answer. A driver whose CLI has
-    /// none drops the question.
     fn ask(&mut self, _question: Question) {}
-    /// Ends all that its turns left running, for a session nobody goes on with, and says what
-    /// became of it. A process of its own takes all that with it.
     async fn end_left(&mut self) -> Vec<BackgroundLine> {
         Vec::new()
     }
-    /// Does something it left running go on, or may it, when the session is dropped?
     fn leaves(&self) -> bool {
         false
     }
-    /// Ends the conversation with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
-    /// After `Gone`: why the turn it had may still run, in a process that other sessions share.
     fn may_run(&self) -> Option<&'static str> {
         None
     }
-    /// As [`Self::kill`], but the CLI may end what it runs itself first.
     async fn close(self)
     where
         Self: Sized,
     {
     }
-    /// May an idle session whose last turn ran as `was` run one as `wanted`?
     fn fits(was: &Setup, wanted: &Setup) -> bool;
-    /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
-    /// The sessions of its process, if that one can have several.
     fn users(&self) -> Option<Users> {
         None
     }
-    /// Where its turns note what they call of the agent tools.
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         None
     }
 }
 
-/// The process keeps one, each of its sessions a clone.
 #[derive(Clone, Default)]
 pub(crate) struct Users(Arc<()>);
 
 impl Users {
-    /// `own`: how many clones are not a session, beside the process's.
     pub(crate) fn sessions(&self, own: usize) -> usize {
         Arc::strong_count(&self.0).saturating_sub(1 + own)
     }
 }
 
-/// What a CLI can say without a turn, so that it costs nothing. Dropped: there is no answer.
 pub(crate) enum Question {
     Usage(oneshot::Sender<Vec<UsageWindow>>),
-    /// Not about a turn that begins meanwhile.
     Context(oneshot::Sender<ContextNow>),
-    /// Only as the first question of a session opened to be asked.
     Models(oneshot::Sender<ModelList>),
 }
 
 pub(crate) enum Stop {
-    /// Read on until the turn's end. A CLI that takes longer than this is killed.
     Asked(Duration),
     MustKill,
 }
@@ -163,15 +124,11 @@ pub(crate) struct Setup {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub purpose: Purpose,
-    /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
-    /// If its driver has a way to give them ([`agent_tools::give`]).
     pub agent_tools: bool,
-    /// Those the folder brings along (ADR 0032). Only Claude's driver can leave them out.
     pub own_settings: bool,
 }
 
-/// Says who decides about its tools.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Purpose {
     Chat {
@@ -210,7 +167,6 @@ pub(crate) struct Prompt {
     pub attachments: Vec<AttachmentInput>,
 }
 
-/// Why there is no session any more, or never was one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Gone {
     pub reason: EndReason,
@@ -237,7 +193,6 @@ pub(crate) enum AnySession {
     Script(script::ScriptSession),
 }
 
-/// [`ask_all`] with one question.
 pub(crate) async fn ask_once<T>(
     app: &Arc<App>,
     setup: &Setup,
@@ -249,8 +204,6 @@ pub(crate) async fn ask_once<T>(
     ask_all(app, setup, origin, [question(tell)], answer).await?
 }
 
-/// Asks a CLI started only for that. It is ended as soon as `answers` is through; `None`: it did
-/// not start. The caller sets the time limit.
 pub(crate) async fn ask_all<T>(
     app: &Arc<App>,
     setup: &Setup,
@@ -276,11 +229,14 @@ pub(crate) async fn ask_all<T>(
     }
 }
 
-/// A process that is started in a folder that is gone fails as if its program was missing, and a CLI that
-/// starts elsewhere says nothing of the folder.
-fn folder_is_there(folder: &Path) -> Result<(), Gone> {
+fn folder_is_there(folder: &Path, driver: Driver) -> Result<(), Gone> {
     let shown = folder.display();
+    let speaks_json = matches!(driver, Driver::Codex | Driver::Antigravity);
     let message = match folder.metadata() {
+        Ok(there) if there.is_dir() && speaks_json && folder.to_str().is_none() => format!(
+            "The name of the folder {shown} is not UTF-8, and {driver:?} is told its folder in JSON, \
+             which has no place for that. Rename the folder, then send again."
+        ),
         Ok(there) if there.is_dir() => return Ok(()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             format!("The folder {shown} cannot be opened: {e}")
@@ -309,22 +265,18 @@ macro_rules! each {
 }
 
 impl AnySession {
-    /// May wait for the CLI; dropping it ends whatever it had started.
     pub(crate) async fn open(
         app: &Arc<App>,
         setup: &Setup,
         origin: &Origin,
     ) -> Result<AnySession, Gone> {
-        folder_is_there(&setup.cwd)?;
+        folder_is_there(&setup.cwd, setup.cli.driver)?;
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
                 let mut now = setup.clone();
-                // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
                 if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
-                    // The user said yes and is waiting for this reply: it does not go on without
-                    // them.
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(Gone {
                             reason: EndReason::CliError,
@@ -343,7 +295,6 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
-            // A chat of its own may have written there since the message was let through.
             Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
                 Err(Gone {
                     reason: EndReason::CliError,
@@ -362,8 +313,6 @@ impl AnySession {
         }
     }
 
-    /// Unix ms: since when it has the files of its folder as they were then. `None`: it reads them
-    /// anew.
     pub(crate) fn files_since(&self) -> Option<i64> {
         match self {
             AnySession::Claude(s) => Some(s.opened_at()),
@@ -461,5 +410,27 @@ impl AnySession {
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
         each!(self, s => s.agent_calls())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn a_folder_whose_name_is_not_utf8_is_refused_where_it_would_be_sent_as_json() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir(&folder).unwrap();
+        for driver in [Driver::Codex, Driver::Antigravity] {
+            let gone = folder_is_there(&folder, driver).unwrap_err();
+            assert_eq!(gone.reason, EndReason::SpawnFailed);
+            assert!(gone.message.contains("not UTF-8"), "{}", gone.message);
+        }
+        assert_eq!(folder_is_there(&folder, Driver::Claude), Ok(()));
+        let named = root.path().join("café");
+        std::fs::create_dir(&named).unwrap();
+        assert_eq!(folder_is_there(&named, Driver::Codex), Ok(()));
     }
 }

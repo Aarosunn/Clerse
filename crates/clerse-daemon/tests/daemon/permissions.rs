@@ -1,5 +1,3 @@
-//! The permission bridge: ask, allow always, deny, timeouts, inbox, and the permission modes.
-
 use crate::harness::{
     Client, Env, ask_line, clerse_now, delta_line, init_line, perm_of, result_line, spawns,
     text_start_line, tool_result_line, tool_use_line, wire_code,
@@ -243,7 +241,6 @@ async fn allow_always_is_never_remembered_for_questions() {
     }
 }
 
-/// What the real CLI asked in the recording `name`, in its order.
 fn recorded_asks(name: &str) -> Vec<Value> {
     let path = format!(
         "{}/../../dev/fixtures/claude/{name}.ndjson",
@@ -456,7 +453,6 @@ async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
     );
 }
 
-/// What reads a setting would stop at a value of another type, so it is refused with what it must be.
 #[tokio::test]
 async fn a_setting_of_the_wrong_type_is_refused() {
     let env = Env::new("deny").await;
@@ -489,8 +485,6 @@ async fn a_setting_of_the_wrong_type_is_refused() {
     }
 }
 
-/// A question waits; a client that comes back sees it so. Turned to "Don't wait" by another client,
-/// everybody hears its deadline, then the CLI that the user is away, and the reply ends well.
 #[tokio::test]
 async fn a_question_waits_until_another_client_says_it_should_not() {
     let env = Env::new("ask").await;

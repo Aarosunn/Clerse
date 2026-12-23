@@ -81,8 +81,6 @@ def read_new_ndjson_lines(before: dict[str, int]) -> list[tuple[str, dict[str, A
 
 
 def cli_turn_cost(result_msg: dict[str, Any]) -> float:
-    """CLI's own cost for one turn: sum of model_usage_since_last_result[*].costUSD,
-    falling back to total_cost_usd."""
     muslr = result_msg.get("model_usage_since_last_result")
     if isinstance(muslr, dict) and muslr:
         vals = [entry.get("costUSD") for entry in muslr.values() if isinstance(entry, dict)]
@@ -108,7 +106,6 @@ def cli_turn_usage(result_msg: dict[str, Any]) -> dict[str, int] | None:
 
 
 def cli_rate_limit_windows(msg: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Mirror of daemon parser.rs parse_rate_limit."""
     info = msg.get("rate_limit_info")
     if not isinstance(info, dict):
         return {}
@@ -590,7 +587,6 @@ def ocr_crop(png_path: Path, crop: str | None = None) -> str:
 
 
 def run_ui_checks(daemon_bin: Path, summary: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
-    """The app (lib/live.sh, fake claude) on TMP_DIR/data: shots of Usage and Cost, read back by OCR."""
     target_dir = daemon_bin.parent.parent
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
     live_out = TMP_DIR / "live-out"
@@ -608,36 +604,29 @@ trap live_end EXIT
 live_start
 live_still || true
 
-# Open Settings (gear icon at 1566,32)
 pointer_click 1566 32
 sleep 1.2
 live_still || true
 
-# Navigate to Usage (index 2: ctrl+h then j j)
 keys -M ctrl h -m ctrl -s 250 j -s 250 j -s 400
 sleep 1.0
 live_still || true
 capture "{SHOTS_DIR}/usage.png"
 
-# Navigate to Cost (one more j)
 keys j -s 400
 sleep 1.2
 live_still || true
 capture "{SHOTS_DIR}/canvas.png"
 
-# Hover today's bar (rightmost column of the 30-day chart inside the settings sheet)
-# Do NOT call live_still here: live_still moves the pointer to (720,700), dismissing the tooltip.
 pointer_hover 1292 560
 sleep 0.5
 pointer_move 1294 560
 sleep 0.8
 capture "{SHOTS_DIR}/tooltip.png"
 
-# Move pointer off chart so tooltip hides
 pointer_move 900 750
 sleep 0.3
 
-# Cycle Where it went -> Section, then scroll down so all rows are visible
 keys c -s 400
 sleep 0.6
 pointer_hover 900 750
@@ -648,7 +637,6 @@ pointer_move 902 750
 sleep 0.6
 capture "{SHOTS_DIR}/section.png"
 
-# Cycle Where it went -> Model, ensure scrolled down
 keys c -s 400
 sleep 0.6
 pointer_hover 900 750
@@ -668,7 +656,6 @@ capture "{SHOTS_DIR}/model.png"
     ui_checks: list[dict[str, Any]] = []
 
     def has_word(want: str, text: str) -> bool:
-        """`$0` is not in `$0.05`, nor `5%` in `15%`."""
         return re.search(rf"(?<![\w.,$]){re.escape(want)}(?![\w%]|[.,]\d)", text, re.IGNORECASE) is not None
 
     def rec(name: str, expected: str, actual: str, ok: bool) -> None:

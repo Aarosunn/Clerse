@@ -1,8 +1,3 @@
-//! A CLI that breaks: one line of its turn comes damaged, or the process dies there
-//! (`src/bin/fake/damage.rs`). Tried at every line of a turn that asks for permission. However it
-//! breaks: the turn ends, or a Stop ends it; an end that is an error says why; no request is left
-//! open; and the next message in the same chat gets its answer.
-
 use crate::codex_chats::{
     ASKS_AND_IS_DENIED, SAYS_PINEAPPLE, START, STARTS_A_THREAD, codex_bin, script,
 };
@@ -39,7 +34,6 @@ fn at_each(
 
 const DAEMONS: usize = 8;
 
-/// A thread for each daemon: the n-th line of a Codex is then the same one every time.
 fn breaks(cli: Cli, cases: &[Vec<Case>]) {
     let cases = &cases.concat();
     std::thread::scope(|threads| {
@@ -225,7 +219,6 @@ const END: usize = LINES - 1;
 const SOME: [usize; 9] = [0, 1, 6, 20, ASK - 1, ASK, ASK + 1, END - 1, END];
 const CODEX_ASK: usize = 13;
 const CODEX_END: usize = 27;
-/// What a thread is not used without: four replies, and what rights it has.
 const CODEX_OPENS: [usize; 5] = [0, 1, 2, 3, 4];
 const CODEX_SOME: [usize; 9] = [0, 2, 4, 9, 12, CODEX_ASK, 14, 26, CODEX_END];
 
@@ -236,7 +229,6 @@ fn a_damaged_line_of_claude_does_not_hold_the_turn() {
     let cases = [
         at_each("bytes", 0..LINES, &[]),
         at_each("twice", SOME, &[]),
-        // The id of the ask is in the half that comes: Claude is told no.
         at_each("cut", 0..LINES, &[]),
         at_each("long", [0, 6, ASK, END], &[]),
     ];
@@ -268,10 +260,8 @@ fn a_damaged_line_of_codex_does_not_hold_the_turn() {
     let cases = [
         at_each("bytes", 0..=CODEX_END, &[]),
         at_each("twice", 0..=CODEX_END, &[]),
-        // Nothing is sent before Codex has said what the thread may do.
         at_each("cut", 0..=CODEX_END, &[4]),
         at_each("long", [4, 6, CODEX_ASK, CODEX_END], &[4]),
-        // An end that does not say of which thread is nobody's.
         at_each("type", 0..=CODEX_END, &[4, CODEX_END]),
     ];
     breaks(Cli::Codex, &cases);
@@ -282,9 +272,7 @@ fn a_lost_line_of_codex_costs_no_more_than_the_line() {
     let needed = [&CODEX_OPENS[..], &[CODEX_ASK, CODEX_END]].concat();
     let cases = [
         at_each("drop", 0..=CODEX_END, &needed),
-        // The reply about the rights may come after the rights.
         at_each("swap", 0..CODEX_END, &[0, 1, 2, 4, CODEX_ASK]),
-        // Half a line is none before the next one comes.
         at_each("glue", 0..=CODEX_END, &[0, 1, 2, 4, CODEX_ASK, CODEX_END]),
     ];
     breaks(Cli::Codex, &cases);

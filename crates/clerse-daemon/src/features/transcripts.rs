@@ -10,7 +10,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Default: `<home>/.claude/projects`.
 pub const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
 /// ADR 0015.
@@ -19,7 +18,11 @@ pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub fn transcripts_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os(TRANSCRIPTS_DIR_ENV)
+    transcripts_dir_from(std::env::var_os(TRANSCRIPTS_DIR_ENV))
+}
+
+fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(p) = variable
         && !p.is_empty()
     {
         return PathBuf::from(p);
@@ -265,8 +268,6 @@ pub(crate) struct SweepReport {
     pub refused: usize,
 }
 
-/// `root`: the transcripts of Claude's default folder; an account with its own folder has them in
-/// `projects` there. The files of other CLIs are left alone.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
     let rows: Vec<ReplacedSession> = match store.list_replaced_sessions() {
@@ -287,11 +288,17 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
-        if row.driver != Driver::Claude {
-            continue;
-        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
+            continue;
+        }
+        if row.driver != Driver::Claude {
+            if let Err(e) = store.remove_replaced_session(row.id) {
+                eprintln!(
+                    "clerse-daemon: transcript sweep could not remove the row {} of another CLI: {e}",
+                    row.id
+                );
+            }
             continue;
         }
         if current.contains(&row.session_id) {

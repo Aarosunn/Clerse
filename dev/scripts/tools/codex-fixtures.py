@@ -82,7 +82,6 @@ def last_number(but):
 
 
 def untee(raw):
-    """The entries of a tee's file as a recorder writes them, without those it left empty."""
     out = []
     for entry in map(json.loads, raw.splitlines()):
         if entry["d"] not in "<>" or not (out or entry.get("m") == "turn/start"):
@@ -93,7 +92,7 @@ def untee(raw):
         elif "re" in entry:
             msg = {"id": entry["rid"], **result}
         elif "p" in entry:
-            own = {k: v for k, v in entry["p"].items() if k != "_delta_len"}  # a note of the tee
+            own = {k: v for k, v in entry["p"].items() if k != "_delta_len"}
             msg = {"method": entry["m"], "params": own}
             if entry.get("id") is not None:
                 msg["id"] = entry["id"]

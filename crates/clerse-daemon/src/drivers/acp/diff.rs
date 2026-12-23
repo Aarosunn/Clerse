@@ -5,14 +5,9 @@ use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_PATCH_BYTES};
 use clerse_protocol::{FileChange, FilePatch, PatchHunk};
 use std::collections::HashMap;
 
-/// Unchanged lines around a change.
 const CONTEXT: usize = 3;
-/// With more changed lines the changed part is shown as removed and added whole: the search costs
-/// the square of it in memory.
 const MAX_CHANGES: usize = 500;
 
-/// One entry per file: an edit in several places comes as several diffs. Without hunks over the
-/// limit.
 pub(super) fn file_patches(diffs: &[Diff]) -> Vec<FilePatch> {
     (patches_within(MAX_PATCH_BYTES, diffs).into_iter())
         .map(file_patch)
@@ -30,7 +25,6 @@ pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
     }
 }
 
-/// Whatever their size: the user decides on them.
 pub(super) fn asked_patches(diffs: &[Diff]) -> Vec<AskedPatch> {
     patches_within(usize::MAX, diffs)
 }
@@ -47,7 +41,6 @@ fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<AskedPatch> {
         }
         let found = fits.then_some(found);
         match patches.iter_mut().find(|p| p.path == diff.path) {
-            // Half a patch would look like the whole.
             Some(patch) => {
                 patch.hunks = patch.hunks.take().zip(found).map(|(mut all, more)| {
                     all.extend(more);
@@ -68,7 +61,6 @@ fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<AskedPatch> {
 }
 
 fn hunks(old: &str, new: &str) -> Vec<PatchHunk> {
-    // With their line ends, so that a missing last one is a change too.
     let old: Vec<&str> = old.split_inclusive('\n').collect();
     let new: Vec<&str> = new.split_inclusive('\n').collect();
     let start = (old.iter().zip(&new)).take_while(|(a, b)| a == b).count();
@@ -83,12 +75,10 @@ fn hunks(old: &str, new: &str) -> Vec<PatchHunk> {
 
     let mut hunks: Vec<PatchHunk> = Vec::new();
     let (mut i, mut j) = (0, 0);
-    // Where the last hunk ends if nothing more changes, as an index into `lines`.
     let mut until = 0;
     let mut next_change = next_changes(&lines);
     for (at, sign) in lines.iter().enumerate() {
         let change = next_change.next().expect("one per line");
-        // One that would begin right after the last one goes on with it.
         if change <= at + CONTEXT && (hunks.is_empty() || at > until) {
             hunks.push(PatchHunk {
                 old_start: i as u32 + 1,
@@ -111,7 +101,6 @@ fn hunks(old: &str, new: &str) -> Vec<PatchHunk> {
     hunks
 }
 
-/// The index of the first changed line from there on (`usize::MAX / 2`: none).
 fn next_changes(lines: &[u8]) -> impl Iterator<Item = usize> {
     let mut next = usize::MAX / 2;
     let mut all: Vec<usize> = (lines.iter().enumerate().rev())
@@ -145,7 +134,6 @@ fn changes(old: &[&str], new: &[&str]) -> Vec<u8> {
         return whole();
     }
 
-    // reach[k]: how far into `a` the best path on diagonal `k` (= x - y) gets with `d` changes.
     let max = MAX_CHANGES.min(a.len() + b.len()) as isize;
     let at = |k: isize| (k + max + 1) as usize;
     let mut reach = vec![0isize; 2 * max as usize + 3];

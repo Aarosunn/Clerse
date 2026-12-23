@@ -19,12 +19,10 @@ impl Workbench {
         clerse_theme::motion::since(self.clock).as_secs_f64() * 1e3
     }
 
-    /// To turn pointer positions into canvas px with ([`Camera::snapped`]).
     pub(crate) fn drawn_camera(&self) -> Camera {
         (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
     }
 
-    /// World px. `None`: a window standing free.
     pub(crate) fn selected_section(&self) -> Option<Rect> {
         let sel = self.scene.selected?;
         let id = (self.scene.windows.iter()).find(|w| w.id == sel)?.section?;
@@ -134,7 +132,6 @@ impl Workbench {
         picture_zoom(self.drawn_camera().zoom, glide, self.zooming.is_some())
     }
 
-    /// `dir`: above 0 in, below 0 out, 0 back to 100%.
     pub(crate) fn zoom_step(&mut self, dir: f32, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
@@ -189,7 +186,6 @@ impl Workbench {
         self.on_canvas() && self.expanded.is_none()
     }
 
-    /// Screen px of the canvas as drawn.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !self.pans() {
             return;
@@ -295,7 +291,6 @@ impl Workbench {
         self.last_canvas = Some(c);
     }
 
-    /// The offsets are px of the drawn content.
     pub(crate) fn rescale_scrolls(&self, from: f32, to: f32, cx: &mut Context<Self>) {
         let ratio = quantize_zoom(to) / quantize_zoom(from);
         if ratio == 1. {
@@ -304,7 +299,6 @@ impl Workbench {
         for e in self.windows.values() {
             let s = &e.read(cx).scroll;
             s.set_offset(s.offset() * ratio);
-            // A held thumb turns the pointer's way into px of the scale it was drawn at.
             if e.read(cx).holds_thumb() {
                 e.update(cx, |_, cx| cx.notify());
             }

@@ -17,19 +17,15 @@ pub(crate) struct ScriptSession {
     questions: UnboundedSender<Question>,
     asks: usize,
     pub users: Option<Users>,
-    /// A Stop while it asks has to kill it.
     pub deaf_while_it_asks: bool,
     pub agents_open: bool,
     pub report_due: Arc<AtomicBool>,
-    /// Killed, it is over only once the other end is dropped.
     pub dies: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
-    /// What became of what it left running, and whether that is over.
     left: (Vec<BackgroundLine>, bool),
     _alive: Arc<()>,
 }
 
-/// The test's end of a [`ScriptSession`]. Dropping `says` ends the CLI.
 pub(crate) struct Script {
     pub says: UnboundedSender<DriverEvent>,
     pub stdin: UnboundedReceiver<String>,

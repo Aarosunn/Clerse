@@ -40,7 +40,6 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
     assert!(codex.connection.shared.state().turns.is_empty());
 }
 
-/// Every order of five starts, ends and commands, some without an id.
 #[test]
 fn the_connection_and_the_translator_have_the_same_turn() {
     let started = |id: &str| ThreadEvent::TurnStarted { turn_id: id.into() };
@@ -70,7 +69,6 @@ fn the_connection_and_the_translator_have_the_same_turn() {
             let message = Message::Event(event.clone());
             let thread_id = "t".to_owned();
             translator.push(Routed { thread_id, message }, &mut Default::default());
-            // A command before its turn's start: only the connection has a turn by then, without an id.
             let turn = state.turns.get("t").map(|turn| turn.id.as_str());
             let known = translator.turn("t");
             assert_eq!(
@@ -157,8 +155,6 @@ impl Played {
             .unwrap()
     }
 
-    /// Returns what was sent for it, but for the looks at the config and the MCP servers.
-    /// `settings`: what Codex reports after a change (`null`: nothing).
     async fn opens_as(
         &mut self,
         thread: &str,
@@ -280,8 +276,6 @@ pub(in super::super) fn turn(id: &str, status: &str) -> Value {
     json!({ "turn": { "id": id, "status": status } })
 }
 
-/// One turn that leaves `old` in the background, then one that is stopped while `approved`
-/// (without a `processId`) and `named` run.
 async fn stopped_turn(codex: &mut Played) -> ThreadEvents {
     let events = codex.opens("t").await;
     codex.tells("turn/started", "t", turn("x", "")).await;
@@ -432,7 +426,6 @@ async fn one_command_is_ended_and_no_other() {
 #[tokio::test]
 async fn a_codex_that_cannot_end_one_command_ends_all() {
     let list = "thread/backgroundTerminals/list";
-    // As the real one words it: "Invalid request: unknown variant `...`, expected one of ...".
     let variant = format!("Invalid request: unknown variant `{list}`, expected one of `x`");
     for (code, message) in [(NOT_SERVED, "?"), (REFUSED, &variant)] {
         let mut codex = play(Limits::default(), 8);
@@ -441,7 +434,6 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
         codex.serves(list, unknown).await;
         let clean = "thread/backgroundTerminals/clean";
         codex.serves(clean, json!({ "result": {} })).await;
-        // The command of the turn before went with them.
         let told = loop {
             match next_end(&mut events).await {
                 Message::Event(_) => {}
@@ -452,7 +444,6 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
     }
 }
 
-/// It would show no row for the command that runs on.
 #[tokio::test]
 async fn a_chat_that_does_not_hear_of_a_command_that_runs_on_loses_its_thread() {
     let limits = Limits {
@@ -470,7 +461,6 @@ async fn a_chat_that_does_not_hear_of_a_command_that_runs_on_loses_its_thread() 
     let terminate = "thread/backgroundTerminals/terminate";
     let refusal = json!({ "error": { "code": REFUSED, "message": "no" } });
     codex.serves(terminate, refusal).await;
-    // The thread is given up, and so the command is ended again.
     assert_eq!(terminated(&mut codex, 1).await, ["1"]);
     for _ in 0..3 {
         assert!(events.next().await.is_ok());
@@ -478,7 +468,6 @@ async fn a_chat_that_does_not_hear_of_a_command_that_runs_on_loses_its_thread() 
     assert_eq!(events.next().await, Err(ThreadEnd::TooSlow));
 }
 
-/// What is on a page that nobody read would count as gone.
 #[tokio::test]
 async fn a_list_without_an_end_is_an_error() {
     let mut codex = play(Limits::default(), 8);
@@ -708,7 +697,6 @@ async fn many_stuck_chats_hold_the_reader_for_a_short_time_in_all() {
             codex.tells("warning", &n.to_string(), text).await;
         }
     }
-    // One by one it would be 4 s.
     assert!(since.elapsed() < Duration::from_secs(2));
     for mut chat in chats {
         assert!(chat.next().await.is_ok());
@@ -726,7 +714,6 @@ async fn a_chat_that_catches_up_gets_its_time_back() {
     let mut codex = play(limits, 8);
     let mut chat = codex.opens("t").await;
     let text = json!({ "message": "m" });
-    // Three times 0.4 s: more than the limit in all, but it catches up each time.
     for _ in 0..3 {
         for _ in 0..2 {
             codex.tells("warning", "t", text.clone()).await;
@@ -748,7 +735,6 @@ async fn an_old_card_cannot_answer_another_ask() {
     let mut events = first.opens("a").await;
     first.asks(0, "a").await;
     let old = ask_of(&mut events).await;
-    // Another process: Codex counts from 0 again.
     let mut second = play(Limits::default(), 8);
     let (mut b, _c) = (second.opens("b").await, second.opens("c").await);
     second.asks(0, "b").await;
@@ -917,7 +903,6 @@ async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
         input: Vec::new(),
         model: None,
         effort: None,
-        access: None,
     };
     let started = codex.connection.start_turn(&message).await;
     assert!(
@@ -1142,7 +1127,6 @@ async fn a_chat_that_reads_slowly_loses_its_place_too() {
     };
     let mut codex = play(limits, 8);
     let mut events = codex.opens("t").await;
-    // Each wait is far below the limit; together they are not.
     let reader = tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(20)).await;

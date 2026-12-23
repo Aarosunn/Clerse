@@ -1,6 +1,3 @@
-//! Chat and workspace metadata: names, descriptions, archive, collections, what a reply shows,
-//! canvas layout, closing and deleting.
-
 use crate::harness::{Client, Env, two_turns};
 use clerse_protocol::{EndReason, Event, Node};
 use serde_json::{Value, json};

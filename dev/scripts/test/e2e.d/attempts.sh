@@ -21,7 +21,7 @@ send agents
 agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }
 until_ok 30 agent_done || fail "agents: no finished subagent after the message; list: $(agents_of)"
 until_ok 30 last_reply_done || fail "agents: the reply did not finish"
-reads() { # reads <name> <regex>: the text drawn in what shows of <name>
+reads() {
   local x y w h
   read -r x y w h < <(ui_box "$1") && capture "$live_work/reads.png" || return
   magick "$live_work/reads.png" -crop "$(printf '%.0fx%.0f+%.0f+%.0f' "$w" "$h" "$x" "$y")" +repage -resize 400% \
@@ -67,7 +67,7 @@ shot agents-closed
 agents_id=$(asked agents)
 resent_once() { nodes_ok "[.[] | select(.content.resend_of == $agents_id)] | length == 1"; }
 windows_before=$(ui_jq -c '[.windows[].id]')
-row() { ui_names "^$w0/$1-$chat0-[0-9]+\$" | sed -n "$2"; }   # row <msg | reply> <first (1p) or last ($p)>
+row() { ui_names "^$w0/$1-$chat0-[0-9]+\$" | sed -n "$2"; }
 message=$(row msg '$p')
 retry=$message/retry-${message##*/msg-}
 hover_on "$message" 0.98 0.5

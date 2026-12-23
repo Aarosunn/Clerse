@@ -157,7 +157,6 @@ fn the_entrypoint_override_is_honoured() {
 async fn an_inherited_entrypoint_is_replaced() {
     let mut cmd = Command::new("sh");
     cmd.args(["-c", "printf %s \"$CLAUDE_CODE_ENTRYPOINT\""]);
-    // Stands for the daemon's own environment.
     cmd.env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
     let out = finish_command(cmd, Path::new("/")).output().await.unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "clerse");

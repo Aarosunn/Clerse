@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use crate::state::side_windows::SideKind;
 
-/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
 pub type StackId = u32;
@@ -14,10 +13,8 @@ pub struct Scene {
     pub windows: Vec<Win>,
     pub links: Vec<Link>,
     pub selected: Option<WinId>,
-    /// The colour is at a Views window (`ViewsWin::sel`), not at the selected window.
     pub views_lit: bool,
     pub zoom_percent: u32,
-    /// Pending approvals badge on the rail.
     pub inbox: u32,
     pub minimap: bool,
     pub sample_data: bool,
@@ -39,7 +36,6 @@ impl Scene {
         from.is_none() || from != tiled(l.to_win)
     }
 
-    /// Window `w` is a chat or branch tiled in its chat's section. A chat alone in it is not.
     pub fn tiled(&self, w: &Win) -> bool {
         let tiles = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_none());
         w.kind == WinKind::Thread
@@ -60,7 +56,6 @@ impl Scene {
     }
 }
 
-/// A chat in full screen, drawn at `rect` (canvas px) while its own `Win::rect` stays.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Expanded {
     pub win: WinId,
@@ -83,15 +78,12 @@ pub struct Section {
     pub dot: Dot,
     pub label_inset: f32,
     pub rect: Rect,
-    /// A chat's section, drawn with its folder tab; `None`: a plain labelled fill.
     pub tiled: Option<Tiled>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
-    /// The chat's root node.
     pub chat: clerse_protocol::NodeId,
-    /// The window of a chat that stands alone in it, untiled (`section::alone`).
     pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
     pub gutters: Vec<crate::canvas::section::Gutter>,
@@ -99,7 +91,6 @@ pub struct Tiled {
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
 }
 
-/// Canvas px.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -120,33 +111,23 @@ pub struct Win {
     pub section: Option<SectionId>,
     pub kind: WinKind,
     pub title: String,
-    /// Small word beside the title of a window that is not a chat: "p. 4", "+18 −2".
     pub meta: Option<String>,
     pub status: TabStatus,
     pub turn_time: Option<String>,
-    /// With the CLI it holds for. `None`: not a chat.
     pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
     pub folded: bool,
-    /// Back to front in the order of `Scene::windows`; the last one has the body.
     pub stack: Option<StackId>,
     pub dimmed: bool,
-    /// A window of a chat other than the selected one: recoloured to clay.
     pub clay: bool,
-    /// A View card opened from the selected window.
     pub own: bool,
-    /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
-    /// The View clicked last, not [`Scene::selected`].
     pub picked: bool,
     pub linked: bool,
-    /// Of its content, relative to the canvas.
     pub scale: f32,
     pub branch: Option<String>,
-    /// Which window of the engine a thread window is (`chat::pane`); `None`: a View card.
     pub pane: Option<crate::chat::pane::WindowKind>,
     pub rect: Rect,
     pub body: Body,
-    /// `None`: no description row.
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
 }
@@ -242,13 +223,10 @@ impl Win {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
-    /// Empty: no row.
     pub text: String,
     pub agent: gpui::SharedString,
-    /// The chat's agent can be asked to write it.
     pub describes: bool,
     pub by_agent: bool,
-    /// A `chat.describe` is out.
     pub rewriting: bool,
 }
 
@@ -268,10 +246,8 @@ pub enum WinKind {
     Note,
 }
 
-/// The live ones are a guess from what has streamed: the protocol has no phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabStatus {
-    /// Not a chat, or nothing sent yet.
     None,
     Thinking,
     Reading,
@@ -282,7 +258,6 @@ pub enum TabStatus {
     Waiting,
     Failed,
     Stopped,
-    /// When the last message was.
     Idle(String),
 }
 
@@ -328,7 +303,6 @@ pub enum Dot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiffBanner {
     pub text: String,
-    /// Not when the user rejected it.
     pub failed: bool,
 }
 
@@ -384,17 +358,13 @@ pub enum Body {
         before: Vec<DiffLine>,
         after: Vec<DiffLine>,
     },
-    /// One file's edits. The rows have the CLI's line numbers, else numbers from 1 in the edit's
-    /// own text.
     Unified {
         path: String,
         rows: std::sync::Arc<[DiffLine]>,
         banner: Option<DiffBanner>,
         new_file: bool,
-        /// Separate changes: a MultiEdit has several.
         hunks: usize,
     },
-    /// `first`: the first line's number.
     Code {
         lines: std::sync::Arc<[String]>,
         lang: CodeLang,
@@ -408,29 +378,23 @@ pub enum Body {
         lines: std::sync::Arc<[String]>,
         footer: Option<String>,
     },
-    /// Board card.
     Summary {
         spans: Vec<Span>,
         streaming: bool,
-        /// First footer part: "writing", "running 0:48", "1 h ago".
         meta: String,
-        /// Second footer part, plain: "4 messages".
         note: Option<String>,
         added: Option<String>,
         removed: Option<String>,
     },
-    /// `plan`: the daemon's. `mine`: the user's own items, stored as the tab's text.
     Progress {
         plan: Vec<PlanStep>,
         mine: Vec<(String, bool)>,
     },
-    /// `media_type`: `image/png|jpeg|gif|webp`.
     Image {
         name: String,
         media_type: String,
         bytes: ImageBytes,
     },
-    /// `text`: what the daemon last stored.
     Note {
         text: String,
     },
@@ -467,7 +431,6 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub number: u32,
-    /// A context line's number in the new file, where it differs from `number` (the old one).
     pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
@@ -501,14 +464,11 @@ pub enum DiffKind {
     Added,
     Removed,
     Context,
-    /// The "n unchanged lines" row between two hunks; only `text` is shown.
     Gap,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// `attempts`: the versions beside it, outermost first (ADR 0024). `unsent`: a branch that has
-    /// no message yet.
     User {
         blocks: Blocks,
         files: Vec<clerse_protocol::AttachmentRef>,
@@ -523,55 +483,41 @@ pub enum Item {
     },
     Tool(ToolRow),
     ToolGroup(ToolGroup),
-    /// Finished tool lines minimised, with no sentence before them to carry their wrenches.
     ToolsFolded(Vec<Item>),
-    /// In place of the thread's last Task tool line.
     Plan(Vec<PlanStep>),
-    /// The dismissed plan.
     PlanNote {
         done: usize,
         total: usize,
     },
-    /// How long it ran, if known.
     Stopped(Option<String>),
-    /// Nothing has come of the running reply for some minutes, or a command's output cannot be read.
     Quiet(String),
-    /// `more`: the last lines of what the CLI said.
     Failed {
         why: String,
         more: Option<String>,
     },
     Permission(PermissionCard),
-    /// `bool`: a message or a click waits, so there is a "Not now".
     Folder(std::sync::Arc<FolderCard>, bool),
-    /// Left by a finished reply: no CLI waits, an option is the next message.
     Question {
         question: String,
         options: Vec<String>,
     },
-    /// Claude went on by itself, with what woke it.
     Woken(String),
-    /// Another account from here on, or a session that was not told all of the chat.
     NowOn(String),
     Compacted(String),
-    /// `told`: the model knows.
     ShellEnded {
         shell: clerse_protocol::ShellId,
         text: String,
         told: bool,
         agent: String,
     },
-    /// It still runs with rights that its chat no longer has.
     ShellRights {
         shell: clerse_protocol::ShellId,
         text: String,
     },
-    /// `stop`: the reply's chat, and how many agents a Stop there ends.
     AgentRights {
         text: String,
         stop: Option<(clerse_protocol::NodeId, usize)>,
     },
-    /// `n`: counted from the command's start.
     Output {
         n: u64,
         line: std::sync::Arc<str>,
@@ -580,9 +526,7 @@ pub enum Item {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct After {
-    /// Done of total.
     pub plan: Option<(usize, usize)>,
-    /// The floating plan; `None` too when it was dismissed or pinned to a View.
     pub card: Option<Vec<PlanStep>>,
     pub tools: Vec<Item>,
 }
@@ -597,7 +541,6 @@ impl Item {
         }
     }
 
-    /// Done of total.
     pub fn plan_note(&self) -> Option<(usize, usize)> {
         match self {
             Item::PlanNote { done, total } => Some((*done, *total)),
@@ -662,11 +605,9 @@ impl From<PlanState> for clerse_theme::components::PlanMark {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolState {
     Running,
-    /// On a permission card.
     Waiting,
     Done,
     Failed,
-    /// Its turn is over and no result came.
     Stopped,
 }
 
@@ -678,20 +619,14 @@ impl ToolState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
-    /// Bright lead: "$", "Edit", "Read", "Search", or the tool's name.
     pub verb: String,
     pub target: String,
-    /// Lines changed by an edit: "+22 −4"; how a command ended: "exit 1", "12 passed ·".
     pub stat: Option<String>,
-    /// How long it ran ("1.2s"): only for a tool this UI saw start and finish.
     pub time: Option<String>,
     pub state: ToolState,
-    /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
     pub index: usize,
     pub opens: bool,
-    /// Another window that also edited this file.
     pub also: Option<AlsoEdited>,
-    /// Left running in the background.
     pub background: Option<SideKind>,
 }
 
@@ -731,7 +666,6 @@ pub struct ToolGroup {
     pub state: ToolState,
     pub rows: Vec<ToolRow>,
     pub open: bool,
-    /// A file in it was also edited elsewhere.
     pub warn: Option<String>,
 }
 
@@ -750,7 +684,6 @@ pub struct FolderCard {
     pub driver: clerse_protocol::Driver,
     pub parts: Vec<FolderPart>,
     pub question: gpui::SharedString,
-    /// What was read of the folder ([`clerse_protocol::FolderSettings::seen`]): the answer is about that.
     pub seen: gpui::SharedString,
 }
 
@@ -763,28 +696,21 @@ pub struct FolderPart {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermissionCard {
     pub request_id: String,
-    /// Which of its questions it shows.
     pub question: usize,
     pub title: String,
     pub command: String,
-    /// The keys answer this one; the others wait for a click.
     pub active: bool,
-    /// `command` stands on rows of its own, not beside the title.
     pub whole: bool,
-    /// Until its deadline; `None`: it waits for the user.
     pub seconds_left: Option<u32>,
     pub options: Vec<PermOption>,
     pub files: std::sync::Arc<[AskFile]>,
-    /// All rows of `files` show.
     pub open: bool,
-    /// What else an allow covers.
     pub details: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskFile {
     pub path: String,
-    /// "new" or "deleted".
     pub change: Option<&'static str>,
     pub added: usize,
     pub removed: usize,
@@ -805,12 +731,9 @@ impl PermissionCard {
 pub struct PermOption {
     pub key: String,
     pub label: String,
-    /// Stands for `label` on a card too narrow for it, whose tooltip then has the whole.
     pub short: Option<String>,
-    /// What the button's tooltip says, on a card of any width; it begins with `label`.
     pub tip: Option<String>,
     pub primary: bool,
-    /// `None`: only one can be picked.
     pub picked: Option<bool>,
 }
 
@@ -821,27 +744,21 @@ pub enum Composer {
         placeholder: gpui::SharedString,
         mode: &'static str,
         context_tokens: String,
-        /// 0.0..=1.0
         context_fill: f32,
-        /// A branch: the share that was there before its first message, if known.
         context_base: Option<f32>,
         context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
-        /// Empty: nobody picked one.
         effort: String,
-        /// Those that a Stop here ends.
         agents: usize,
     },
     Compact {
         placeholder: String,
     },
-    /// A background shell.
     Absent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkKind {
-    /// A window made by a message, not linked: no line is drawn.
     Attachment,
     Branch,
     ViewLinked,
@@ -851,9 +768,7 @@ pub enum LinkKind {
 pub struct Link {
     pub kind: LinkKind,
     pub from_win: WinId,
-    /// Into the source thread's items,
     pub from_item: usize,
-    /// and that item's attachments.
     pub from_attachment: Option<usize>,
     pub to_win: WinId,
 }

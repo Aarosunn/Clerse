@@ -15,7 +15,6 @@ use tokio::time::timeout;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 const HOUR: i64 = 60 * 60 * 1000;
-/// How long another question to the same process waits for this answer.
 pub(crate) const LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -60,7 +59,6 @@ pub(crate) fn keep(app: &App, a: &Account) {
     }
 }
 
-/// A time further away than a day was set by a wrong clock.
 fn due(said: Option<&ModelsSaid>, build: Option<&str>, now: i64) -> bool {
     said.is_none_or(|s| {
         s.build.as_deref() != build || !(now + 1..=now + DAY).contains(&s.ask_again_at)
@@ -73,7 +71,6 @@ pub(crate) struct Asking {
     build: Option<String>,
 }
 
-/// `None`: they are known, or it is being asked.
 pub(crate) fn begin(app: &Arc<App>, cli: &Cli) -> Option<Asking> {
     if cli.driver != Driver::Claude {
         return None;
@@ -100,7 +97,6 @@ impl Drop for Asking {
 }
 
 impl Asking {
-    /// `None`: it did not say; the last list of the same build still holds then.
     pub(crate) fn heard(self, list: Option<ModelList>) {
         let (app, id) = (&self.app, self.cli.account);
         let _order = app.account_changes();

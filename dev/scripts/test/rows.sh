@@ -35,8 +35,6 @@ export LIVE_NO_MOTION=1
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
 [ -z "$real" ] || live_real_guard test/rows.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "$@"
-# --jobs: the rows that share a world and run in one session, a string of ids each. rows.d/A.sh adds its groups; a row
-# named in none goes with the flow of this file.
 row_units=(
   "P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P17 P18 P19 P20 P21 P22 P24"
   "S5 S6 S8 S19"
@@ -55,8 +53,6 @@ row_units=(
 )
 for f in "$(dirname "$0")"/rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
 want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
-# summary <what the sessions were>: <out>/summary.md from <out>/rows.csv. 1 when a row failed, the app or the daemon died,
-# or a process was left.
 summary() {
   local died left
   died=$(find "$out" -name 'FAILED*' -size +0)
@@ -89,7 +85,7 @@ if [ "$jobs" -gt 1 ]; then
   done | sort -k1,1rn -k2 | cut -d' ' -f2); do
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
     for id in ${unit[$u]}; do dir_of[$id]=$u; done
-    # shellcheck disable=SC2086 # the ids of the session
+    # shellcheck disable=SC2086
     "$0" "$out/$u" ${unit[$u]} >"$out/$u.log" 2>&1 &
   done
   wait
@@ -114,7 +110,7 @@ live_start || exit 1
 row_msg=
 row_id=
 crashed=
-record() { # id status detail shot
+record() {
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
   printf '%s,%s,"%s",%s\n' "$1" "$2" "$d" "${4:-}" >>"$live_out/rows.csv"
@@ -122,19 +118,15 @@ record() { # id status detail shot
 }
 done_rows=" "
 fail() { row_msg=$*; return 1; }
-# row_take_shot <file>: the shot of a row. A step that ran in a session of its own (rows.d/A.sh) leaves the shot
-# it took in row_shot; any other step is shot here, now.
 row_shot=
 row_take_shot() {
   if [ -n "$row_shot" ] && [ -r "$row_shot" ]; then cp "$row_shot" "$live_out/$1"; else live_shot "$1" 2>/dev/null; fi
   row_shot=
 }
-# row <id> <step-function>: run the step, shoot, record.
 row() {
   local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
   declare -F "row_$id" >/dev/null && fn=row_$id
-  # rowgate_<name> <id> prints the reason when a step of dev/scripts/test/rows.d/ is not reliable headless
   local why
   for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
     if why=$("$h" "$id") && [ -z "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then done_rows+="$id "; na "$id" "step row_$id exists but was not reliable in the proof runs: $why"; return 0; fi
@@ -162,7 +154,6 @@ row() {
   fi
   keys -k Escape -s 200 2>/dev/null
 }
-# row_clean: after a row that failed: no turn of the first chat runs and the text box is empty.
 row_clean() {
   [ -n "$(chat 2>/dev/null)" ] || return 0
   if ! streaming_is0; then
@@ -171,15 +162,11 @@ row_clean() {
   fi
   live_focus_composer 2>/dev/null && keys -M ctrl a -m ctrl -k BackSpace
 } 2>/dev/null
-# unreliable <id> <step> <reason>: NOT-AUTOMATED with the reason, unless LIVE_INCLUDE_UNRELIABLE=1 or rows.d/ has a step for it.
 unreliable() {
-  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
-# na <id> <reason>
 na() { want "$1" || return 0; done_rows+="$1 "; record "$1" NOT-AUTOMATED "$2" ""; }
 
-# With --real a prompt that needs a card names the tool, the others ask for one word and no tool.
 p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_model=mo pick_model=k
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
@@ -191,28 +178,21 @@ if [ -n "$real" ]; then
   slash_model=model
 fi
 
-# ui_wait: seconds a check on the app's reaction may take.
 ui_wait=5
 [ -z "$real" ] || ui_wait=45
-# pc X Y [settle]: hover, a pause, press, release, settle.
 pc() { pointer_hover "$1" "$2"; sleep 0.5; pointer_down; sleep 0.08; pointer_up; sleep "${3:-0.7}"; }
 chat() { root_id "${1:-1}"; }
 cvs() { q canvas.get '{"project_id":1}'; }
 snap() { capture "$live_work/$1.png"; echo "$live_work/$1.png"; }
-# ae <a.png> <b.png>: number of pixels that differ (fuzz 6 %), 0 when identical.
 ae() { magick compare -metric AE -fuzz 6% "$1" "$2" null: 2>&1 | awk '{print int($1)}'; }
-# gesture <check...> -- <gesture...>: once the canvas stands still, run the gesture, once, and wait for the check.
 gesture() {
   local check=()
   while [ "$1" != -- ]; do check+=("$1"); shift; done
   shift
   wait_still && "$@" && until_ok 5 "${check[@]}" 2>/dev/null
 }
-# not_ready <what>: a wait for the screen ran out: the row goes on, and cannot pass.
 row_late=
 not_ready() { row_late=$*; return 1; }
-# opens_and_closes <what-it-does...>: run it, once: the screen must change by more than $OC_MIN px (300) within 5 s; then
-# $OC_CLOSE (Esc), once, must bring it back to within 300 px of how it was, within 5 s.
 OC_MIN=300
 OC_CLOSE="keys -k Escape -s 300"
 oc_changed() { [ "$(ae "$1" "$(snap oc-after)")" -gt "$OC_MIN" ]; }
@@ -240,7 +220,6 @@ user_is() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role 
 user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and (.content.text | contains($t)))' >/dev/null; }
 compose() { live_focus_composer || { fail "the composer did not take the keys"; return 1; }; }
 answer() { live_answer_card "$1"; until_ok 10 pending_is 0 || { fail "the card was still pending after $1"; return 1; }; }
-# turn_done: no turn is streaming and no card waits. In fake mode a turn waits on its card: y answers it.
 turn_done() {
   local i n=40
   [ -z "$real" ] || n=160
@@ -250,7 +229,6 @@ turn_done() {
   done
   fail "a turn did not finish in $((n / 2)) s"; return 1
 }
-# prompt <text>: the composer sends it and is left; waits for the user node and (fake) its card; leaves the card.
 prompt() {
   live_send_leave "$1"
   until_ok 10 user_is "$1" || { fail "the message \"$1\" was not stored; nodes: $(nodes)"; return 1; }
@@ -260,7 +238,6 @@ first_chat() {
   [ -n "$(chat)" ] && return 0
   live_add_project || return 1
 }
-# retitle_first: with --real, the title the fake run derives from its first prompt.
 retitle_first() {
   [ -n "$real" ] || return 0
   q chat.update "{\"node_id\":$(chat),\"title\":\"hello\",\"by\":\"owner\"}" >/dev/null
@@ -268,10 +245,9 @@ retitle_first() {
 
 cw() { echo "win-$(chat)"; }
 csec() { echo "chat-section-$(chat)"; }
-# hover_msg: the pointer on the first message, its buttons shown (retry-, edit-, copy-, branch-<chat>-0).
 hover_msg() { hover_on "$(cw)/msg-$(chat)-0" 0.98 0.5 && wait_for "$(cw)/retry-$(chat)-0"; }
 
-s_M33() { # the card for a Write, y allows once
+s_M33() {
   first_chat || return 1
   prompt "$p_hello" || return 1
   retitle_first
@@ -283,7 +259,7 @@ s_M33() { # the card for a Write, y allows once
   turn_done || return 1
   row_msg="card answered by y; claude got the allow"
 }
-s_M34() { # the card carries its deadline (60 s default) that the countdown counts down to
+s_M34() {
   prompt "$p_second" || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   local left
@@ -291,7 +267,7 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   [ "${left%.*}" -ge 10 ] && [ "${left%.*}" -le 120 ] || { fail "deadline window $left s is outside 10-120 s"; return 1; }
   row_msg="deadline window $left s"
 }
-s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
+s_M69() {
   pending_is 1 || { first_chat && prompt "$p_second" && until_ok 15 pending_is 1; } || { fail "no turn that waits"; return 1; }
   compose || return 1
   keys -k Escape -s 400
@@ -305,13 +281,13 @@ s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so do
   stopped "the stop square" || return 1
   row_msg="Esc left the waiting turn running; ctrl+c stopped it, the stop square stopped the next one"
 }
-stopped() { # <what was used>: no turn streams; else cancel it so the next rows have a quiet chat
+stopped() {
   until_ok 6 streaming_is0 && return 0
   q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
   fail "$1 did not stop a turn that waits on a permission card (daemon turn.cancel does)"
   return 1
 }
-s_M73() { # what one types never answers a card: neither right after a send, nor after an Enter pressed as the card appears
+s_M73() {
   local text="yes and any day too" tip
   live_send card-one && until_ok 10 user_is card-one || { fail "the first message was not sent"; return 1; }
   wait_for perm-card && sleep 0.9
@@ -327,14 +303,14 @@ s_M73() { # what one types never answers a card: neither right after a send, nor
   answer n || return 1
   row_msg="the card stayed unanswered and \"$text\" stood in the box: after a send, and after an Enter in the card's first moment"
 }
-typed_not_answered() { # <how>: the card still waits and the whole text is in the composer, which is emptied
+typed_not_answered() {
   local whole=
   until_ok 10 reads "$(cw)/composer-box/note-field" "$text" 2>/dev/null && whole=1
   pending_is 1 || { fail "$1: the text answered the card (claude got: $(grep -ao '"behavior":"[a-z]*"' "$FAKE_CLAUDE_LOG" | tail -n 1))"; return 1; }
   [ -n "$whole" ] || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace
 }
-s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
+s_M70() {
   prompt "$p_third" || return 1
   until_ok 15 pending_is 1 && live_card_takes_keys || { fail "no card"; return 1; }
   compose || return 1; keys queued-one -k Return
@@ -348,13 +324,13 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   turn_done || return 1
   row_msg="queued while busy, sent at turn end"
 }
-s_M67() { # Shift+Enter is a newline, Enter sends
+s_M67() {
   compose || return 1; keys aaa -M shift -k Return -m shift bbb -k Return
   until_ok 10 user_has bbb || { fail "message not stored; users: $(users)"; return 1; }
   q node.list '{"project_id":1}' | jq -e 'any(.[]; .role == "user" and (.content.text == "aaa\nbbb"))' >/dev/null || { fail "text is not \"aaa\\nbbb\": $(users)"; return 1; }
   turn_done || return 1
 }
-s_M68() { # Up walks the sent messages; Enter sends the recalled one again
+s_M68() {
   local n last
   n=$(user_count)
   compose || return 1; keys -k Up -s 300 -k Up
@@ -368,12 +344,12 @@ s_M68() { # Up walks the sent messages; Enter sends the recalled one again
   turn_done || return 1
   row_msg="Up Up Enter sent an earlier message again: $last"
 }
-s_M66() { # @ lists project files; Enter picks, the message holds the path
+s_M66() {
   compose || return 1; keys "@hel" -s 1500 -k Return -s 300 " look" -k Return
   until_ok 10 user_has "@hello.txt" || { fail "no stored message with @hello.txt: $(users)"; return 1; }
   turn_done || return 1
 }
-s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a turn
+s_M64() {
   local n=$(user_count)
   compose || return 1; keys / -s 800 "$slash_model" -s 400
   keys -k Return
@@ -384,7 +360,7 @@ s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a 
   keys -k Escape -s 300
   [ "$(user_count)" = "$n" ] || { fail "a / command went out as a turn"; return 1; }
 }
-s_M65() { # terminal-only command: said not supported, never sent
+s_M65() {
   local n=$(user_count)
   compose || return 1; keys /vim -s 500
   keys -k Return
@@ -401,7 +377,7 @@ s_M65() { # terminal-only command: said not supported, never sent
 }
 box_kept() { grep -qsF -- "$1" "$CLERSE_DATA_DIR"/unsent/*/unsent.json; }
 box_not_kept() { ! box_kept "$1"; }
-s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
+s_M56() {
   local c=$(chat) m
   pointer_start
   for m in bypass auto; do
@@ -410,8 +386,7 @@ s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
   done
   row_msg="auto -> bypass -> auto stored by the daemon"
 }
-s_P16() { s_M56; }
-s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses it
+s_M62() {
   live_focus_composer
   opens_and_closes keys -M ctrl m -m ctrl || return 1
   keys -M ctrl m -m ctrl -s 800 "$pick_model" -s 300 -k Return
@@ -422,7 +397,7 @@ s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses 
   [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
 }
 s_M61() { OC_MIN=150; opens_and_closes click_on "$(cw)/composer-context"; local rc=$?; OC_MIN=300; return $rc; }
-s_M58() { # + menu: New note makes a note View
+s_M58() {
   local n
   n=$(q view.list '{"project_id":1}' | jq length)
   click_on "$(cw)/composer-attach" && wait_for popover-row-3 || { fail "+ opened no menu"; return 1; }
@@ -432,14 +407,14 @@ s_M58() { # + menu: New note makes a note View
   row_msg="New note: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind: .item.kind, state}]')"
 }
 
-s_M14() { # hover shows retry / edit / copy / branch
+s_M14() {
   local a b
   pointer_move 700 600; sleep 0.8; a=$(snap h-a)
   hover_msg || { fail "hovering the first message showed no buttons"; return 1; }
   sleep 0.5; b=$(snap h-b)
   [ "$(ae "$a" "$b")" -gt 10 ] || { fail "hovering the first message showed no action row"; return 1; }
 }
-s_M17() { # retry keeps both attempts: a new user node with the same text under the same parent
+s_M17() {
   local before after
   before=$(q node.list '{"project_id":1}' | jq length)
   hover_msg && click_on "$(cw)/retry-$(chat)-0" || { fail "no retry button under the message"; return 1; }
@@ -449,7 +424,7 @@ s_M17() { # retry keeps both attempts: a new user node with the same text under 
   turn_done || return 1
   row_msg="retry made an attempt: $(q node.list '{"project_id":1}' | jq -c '[.[] | select(.content.resend_of != null) | .id]')"
 }
-s_M15() { # copy puts the message text on the clipboard
+s_M15() {
   command -v wl-paste >/dev/null || { fail "wl-paste missing"; return 1; }
   hover_msg && click_on "$(cw)/copy-$(chat)-0" || { fail "no copy button under the message"; return 1; }
   sleep 1
@@ -459,7 +434,7 @@ s_M15() { # copy puts the message text on the clipboard
 }
 
 zoom_near() { local z; z=$(cvs | jq '.camera.zoom'); awk -v z="$z" -v w="$1" 'BEGIN { exit !(z > w - 0.06 && z < w + 0.06) }'; }
-s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text)
+s_C2() {
   { press_zoom bar-ZoomIn zoom_near 0.9 && press_zoom bar-ZoomIn zoom_near 1.0; } || { fail "+ did not take the zoom to ~1.0 (now $(cvs | jq .camera.zoom))"; return 1; }
   press_zoom bar-ZoomOut zoom_near 0.9 || { fail "- did not take the zoom to ~0.9 (now $(cvs | jq .camera.zoom))"; return 1; }
   press_zoom bar-ZoomIn zoom_near 1.0 && press_zoom bar-ZoomIn zoom_near 1.1 && press_zoom bar-ZoomIn zoom_near 1.25 || { fail "+ did not take the zoom to ~1.25 (now $(cvs | jq .camera.zoom))"; return 1; }
@@ -470,10 +445,9 @@ s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text
   zoom_near 1.0 || { fail "the % button took the zoom from $before to $after; the row says 100 %"; return 1; }
   row_msg="+ / - moved the saved zoom; % took $before back to $after"
 }
-# press_zoom <button> <check...>: one press, then the saved zoom holds the check (it is saved once the camera rests).
 press_zoom() { click_on "$1" && until_ok "$ui_wait" "${@:2}"; }
 zoom_not() { local z; z=$(cvs | jq '.camera.zoom'); [ "$z" != "$1" ]; }
-s_C5() { # Shift+L pans a quarter screen
+s_C5() {
   local x0 x1
   x0=$(cvs | jq '.camera.x')
   keys -M shift l -m shift; sleep 1.5
@@ -482,7 +456,7 @@ s_C5() { # Shift+L pans a quarter screen
   row_msg="camera x $x0 -> $x1"
   keys -M shift h -m shift; sleep 1.5
 }
-s_C4() { # middle-button drag pans
+s_C4() {
   local x0 x1
   x0=$(cvs | jq -c '[.camera.x, .camera.y]')
   pointer_drag 300 600 420 560 middle; sleep 1.5
@@ -491,61 +465,9 @@ s_C4() { # middle-button drag pans
   [ "$x0" != "$x1" ] || { fail "camera stayed $x0 after a middle drag"; return 1; }
   row_msg="camera $x0 -> $x1"
 }
-s_C12() { # Map tab opens the map; its `-` folds it
-  OC_CLOSE="click_on minimap-hide"
-  opens_and_closes click_on minimap-open
-  local rc=$?
-  OC_CLOSE="keys -k Escape -s 300"
-  return $rc
-}
 sec_saved() { [ "$(cvs | jq '[.sections[]?] | length')" -ge 1 ]; }
-s_C18() { # drag the chat's tab row: the section is saved at the new place; u undoes it (C11)
-  local a b
-  a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  drag_to "$(csec)/section-title" -100,60; until_ok "$ui_wait" sec_saved
-  sleep 1
-  b=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  [ "$b" != "[]" ] && [ "$a" != "$b" ] || { fail "no moved section saved (was $a, now $b)"; return 1; }
-  row_msg="section $a -> $b"
-  S_MOVED=$b
-}
-s_C11() { # u puts the chat back
-  local a
-  keys -k Escape -s 300 u; sleep 1.5
-  a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  [ "$a" != "${S_MOVED:-x}" ] || { fail "u did not undo the move ($a)"; return 1; }
-  keys -M ctrl r -m ctrl; sleep 1.5
-  [ "$(cvs | jq -c '[.sections[]? | [.x,.y]]')" = "${S_MOVED:-x}" ] || { fail "ctrl+r did not redo the move"; return 1; }
-  keys -k Escape -s 300 u; sleep 1.5
-  row_msg="undo and redo of the chat move"
-}
-s_C14() { # a new chat is min(860, W-140) x min(900, H-200) at home zoom
-  local w h
-  w=$(cvs | jq '[.sections[]?][0].w'); h=$(cvs | jq '[.sections[]?][0].h')
-  [ "${w%.*}" -ge 800 ] && [ "${w%.*}" -le 900 ] || { fail "section width $w"; return 1; }
-  row_msg="saved section ${w}x${h}"
-}
-s_C19() { # the corner handle resizes the chat; a double click restores the default size
-  local a b
-  a=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
-  drag_to "$(csec)/section-Corner" 78,29; sleep 1.5
-  b=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
-  [ "$a" != "$b" ] || { fail "size stayed $a after the corner drag"; return 1; }
-  row_msg="size $a -> $b"
-  keys -k Escape -s 200 u; sleep 1
-}
-s_C20() { # expand: the window fills the screen; the same button restores
-  local z0 z1 a
-  z0=$(cvs | jq '.camera.zoom')
-  click_on "$(cw)/win-max-frame-$(chat)" && wait_ui "any(.windows[]; .id == $(chat) and .expanded)" || { fail "the arrows did not expand the chat"; return 1; }
-  wait_still
-  a=$(snap exp-a)
-  click_on "$(cw)/win-max-frame-$(chat)" && wait_ui 'all(.windows[]; .expanded | not)' || { fail "the arrows did not put the chat back"; return 1; }
-  wait_still
-  [ "$(ae "$a" "$(snap exp-b)")" -gt 300 ] || { fail "expanding changed nothing"; return 1; }
-}
 
-s_M19() { # b opens a branch draft; the prompt makes a branch node under the reply
+s_M19() {
   keys -k Escape -s 300 b; sleep 1
   compose || return 1; keys "'branch one'" -k Return
   until_ok 10 user_is "branch one" || { fail "no branch node: $(nodes)"; return 1; }
@@ -556,32 +478,15 @@ s_M19() { # b opens a branch draft; the prompt makes a branch node under the rep
   row_msg="branch node $BR"
 }
 BR=
-s_M50() { # a branch's mode is its own: the chat's later change does not reach it
+s_M50() {
   local c=$(chat)
   [ -n "$BR" ] || { fail "no branch to look at (M19)"; return 1; }
   q chat.set_mode "{\"node_id\":$c,\"mode\":\"bypass\"}" >/dev/null
   mode_is "$BR" auto || { fail "branch mode is $(q chat.get_mode "{\"node_id\":$BR}")"; return 1; }
   q chat.set_mode "{\"node_id\":$c,\"mode\":\"auto\"}" >/dev/null
 }
-s_C21() { # the chat and its branch are one section: saving it after one gutter drag
-  local sec
-  drag_to "$(csec)/gutter-0" -100,0 || { fail "no gutter between the chat and its branch"; return 1; }
-  pointer_move 4 500; sleep 1.5
-  sec=$(cvs | jq -c '[.sections[]?][0] | {root, chat_w, tree}')
-  [ "$(cvs | jq '[.sections[]?] | length')" -ge 1 ] || { fail "no section saved after the gutter drag"; return 1; }
-  row_msg="section saved: $sec"
-}
-s_C27() { # u takes the gutter drag back
-  local w0 w1
-  w0=$(cvs | jq '[.sections[]?][0].chat_w')
-  keys -k Escape -s 300 u; sleep 1.5
-  w1=$(cvs | jq '[.sections[]?][0].chat_w')
-  [ "$w0" != "$w1" ] || { fail "chat_w stayed $w0 after u"; return 1; }
-  row_msg="chat_w $w0 -> $w1"
-  keys -M ctrl r -m ctrl; sleep 1
-}
 
-s_V13() { # o on the cursor's reply opens its tool row as a View
+s_V13() {
   local n
   if [ -n "$real" ]; then
     click_on "$(cw)/composer-box" 0.5 0.3
@@ -594,7 +499,7 @@ s_V13() { # o on the cursor's reply opens its tool row as a View
   until_ok 6 views_n_gt "$n" ||
     { fail "o opened no View"; return 1; }
 }
-s_V7() { # the rail's Add drawer opens; Esc closes it
+s_V7() {
   OC_MIN=120
   opens_and_closes click_on rail-New
   local rc=$?
@@ -622,19 +527,10 @@ s_RESTART() {
   wait_ui "any(.sections[]; .title == \"$title\")" 20 || { fail "the app does not follow the new daemon"; return 1; }
   row_msg="$after nodes and the saved sections came back; the app shows what the new daemon says"
 }
-s_C33() { s_RESTART; }
 
-s_S17() { # logo opens the Hub; click a row selects, click again opens the canvas
-  click_on rail-Home && wait_ui '.view == "Menu"' || { fail "the logo did not open the Hub"; return 1; }
-  wait_rest ws-row-0
-  live_shot rows/S17-hub.png
-  click_on ws-row-0
-  until_ok "$ui_wait" live_canvas_ready || { fail "the click on the selected row did not open the canvas"; return 1; }
-}
 s_S4() { opens_and_closes keys '?'; }
 s_S31() { opens_and_closes click_on rail-Settings; }
 
-# reset_view: the saved camera and layout put back, the app relaunched, the canvas opened from the Hub.
 reset_view() {
   [ -z "${only_b:-}" ] || return 0
   live_stop_ui
@@ -663,7 +559,7 @@ row M64 s_M64
 row M65 s_M65
 reset_view
 row M56 s_M56
-row P16 s_P16
+row P16 s_M56
 row M62 s_M62
 row M61 s_M61
 row M58 s_M58
@@ -675,26 +571,25 @@ row C2 s_C2
 row C5 s_C5
 row C4 s_C4
 reset_view
-unreliable C12 s_C12 "the map opens, but its fold press did not close it in the proof runs"
-unreliable C18 s_C18 "a chat dragged in a session whose project had no saved layout saved no section; the same drag saved one after a relaunch only sometimes"
-unreliable C11 s_C11 "depends on C18"
-unreliable C14 s_C14 "reads the section C18 saves"
-unreliable C19 s_C19 "reads the section C18 saves"
-unreliable C20 s_C20 "the expand press was lost in the proof runs"
+row C12 row_C12
+row C18 row_C18
+row C11 row_C11
+row C14 row_C14
+row C19 row_C19
+row C20 row_C20
 reset_view
 row M19 s_M19
 row M50 s_M50
-unreliable C21 s_C21 "the gutter drag saved no section in the proof runs"
-unreliable C27 s_C27 "depends on C21"
+row C21 row_C21
+row C27 row_C27
 reset_view
 row V13 s_V13
 row V7 s_V7
-row C33 s_C33
-unreliable S17 s_S17 "the Hub row spot (340,260) opened the canvas on the first click in some runs"
+row C33 s_RESTART
+row S17 row_S17
 row S4 s_S4
 row S31 s_S31
 
-# Reason classes. A row id listed in no class is recorded with the generic reason.
 reason_for() {
   case $1 in
     P1|P2|P3|P4|P5|P6|P7|P8|P9|P10|P11|P12|P13|P15|P17|P18|P19|P20|P21|P22|P24)

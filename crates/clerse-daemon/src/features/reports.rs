@@ -1,8 +1,3 @@
-//! What agents in the background found, when their process could not tell the chat (ADR 0023): it ended
-//! first, or its turn with the report had no right to run. The next message takes it along as a note.
-//!
-//! What is owed, and which messages told it: `data/store/reports.rs`.
-
 use crate::App;
 use crate::data::store::Step;
 use crate::drivers::AnySession;
@@ -12,14 +7,11 @@ use crate::features::shells::fenced;
 use crate::features::spawned::cut;
 use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, Role, RpcError};
 
-/// A report that a new message is about to take along.
 pub(crate) struct Report {
     pub agent: AgentId,
-    /// The note's name and text; `None`: the message is asked again, and brings the note it had.
     pub note: Option<(String, String)>,
 }
 
-/// `session` tells nothing any more: notes the reports of `agents`, its own, that are still due in it.
 pub(crate) fn owe(app: &App, session: &AnySession, agents: &TurnAgents) {
     for task in session.untold() {
         if let Some(id) = agents.named(&task) {
@@ -28,8 +20,6 @@ pub(crate) fn owe(app: &App, session: &AnySession, agents: &TurnAgents) {
     }
 }
 
-/// The reports for a message that goes on after `line`, since the last `/clear`, and in which nobody
-/// has told them yet. `resent`: it asks that one again, with what that brought.
 pub(crate) fn owed(
     app: &App,
     line: &[Step],
@@ -55,14 +45,10 @@ pub(crate) fn owed(
     Ok(reports)
 }
 
-/// Beside the note stands what Claude's CLI writes when it opens a session again whose agent was
-/// still at work: status `failed`, `Background agent "…" didn't finish before the previous session
-/// ended`. Claude believes that one unless it is named.
 const FALSE_NOTICE: &str = "The notice that it \"didn't finish before the previous session ended\" \
      (status \"failed\") is wrong for this agent: it did finish. What it changed and what it reported \
      stand.\n\n";
 
-/// The name and the text of the note that tells how `agent` ended.
 fn note(app: &App, agent: &Agent) -> Result<(String, String), RpcError> {
     let nodes = app.store.agent_nodes(agent.id).map_err(internal)?;
     let reply = nodes.iter().rfind(|n| n.role == Role::Assistant);
@@ -177,8 +163,6 @@ mod tests {
         }
     }
 
-    /// Each line of the chat that has the agent takes its report once: a branch too, and a message in
-    /// the place of the one that had it. Not what comes before the agent.
     #[test]
     fn each_line_of_the_chat_takes_a_report_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -214,7 +198,6 @@ mod tests {
             status: AgentStatus::Done,
             ..agent
         };
-        // Neither the agent's end nor that its report is owed can be written at first.
         app.store.hide_table("settings", true);
         app.store.hide_table("agents", true);
         let _ = app.store.save_agent(&done, Some("a1"));
@@ -225,7 +208,6 @@ mod tests {
         assert!(at(root, None).is_empty());
         let reports = at(starts, None);
         assert!(reports[0].note.is_some());
-        // The message is told with the mark that it has the report, or it is not stored.
         let stored = app.store.list_visible_nodes(project).unwrap().len();
         app.store.hide_table("settings", true);
         assert!(message(starts, &[agent.id]).is_err());

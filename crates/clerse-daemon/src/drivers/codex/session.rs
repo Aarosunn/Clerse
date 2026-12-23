@@ -38,9 +38,6 @@ impl Session {
         self.messages.thread_id()
     }
 
-    /// The only caller of [`Connection::answer`]: only the translator knows whether the user could
-    /// see all that `Allow` allows, because an edit's diff is not in its ask. Looks now; the
-    /// connection looks again when the yes is written.
     pub fn answer(
         &self,
         connection: &Arc<Connection>,
@@ -59,8 +56,6 @@ impl Session {
         }
     }
 
-    /// A turn that was not announced here is an [`Event::SelfTurn`]. Before the request, because
-    /// the turn can start before its reply.
     pub fn sent(&mut self) {
         self.translator.sent(true);
     }
@@ -69,7 +64,6 @@ impl Session {
         self.translator.sent(false);
     }
 
-    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Event, ThreadEnd> {
         loop {
             if let Some(event) = self.ready.pop_front() {

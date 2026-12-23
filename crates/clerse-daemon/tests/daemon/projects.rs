@@ -1,5 +1,3 @@
-//! Workspaces: archive, restore, moving many at once, and the canvas layout each keeps.
-
 use crate::harness::{Client, Env, wire_code};
 use clerse_protocol::{ErrorCode, Event};
 use serde_json::{Value, json};

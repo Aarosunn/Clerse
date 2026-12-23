@@ -24,8 +24,7 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
 PACE = 0.4
 GONE = 120
 FLAT = ("files", "threads", "children", "queued")
-# kB per 100 rounds, for a phase of JUDGED rounds and more: in a shorter one the allocator's steps are larger than what is kept.
-MOST = {"daemon_kb": 4000, "app_kb": 6000, "db_kb": 900, "wal_kb": 200}
+MOST_KB_PER_100_ROUNDS = {"daemon_kb": 4000, "app_kb": 6000, "db_kb": 900, "wal_kb": 200}
 JUDGED = 140
 
 
@@ -37,7 +36,7 @@ class Client:
         self.rest = b""
         self.events = []
         self.n = 0
-        self.failed = 0  # turns that ended in an error
+        self.failed = 0
 
     def line(self):
         while b"\n" not in self.rest:
@@ -314,7 +313,6 @@ class Soak:
             print(f"soak: {phase}: {n} rounds, the app was up to {self.behind[phase]:.1f} s behind", flush=True)
 
     def growth(self, phases, samples, name="growth.md"):
-        """The file `name`, of one time through the phases. Returns what is not as it has to be."""
         columns = self.columns()
         out = ["# Growth per 100 rounds, over the second half of each phase", "",
                "| phase | rounds | " + " | ".join(columns) + " |", "|---" * (len(columns) + 2) + "|"]
@@ -331,8 +329,8 @@ class Soak:
             for c in columns:
                 slope = 100 * line_slope([(r["rounds"], r[c]) for r in half])
                 cells.append(f"{slope:.1f} (at {half[-1][c]})")
-                if rows[-1]["rounds"] >= JUDGED and slope > MOST.get(c, slope):
-                    bad.append(f"{phase}: {c} grew by {slope:.0f} per 100 rounds, the most is {MOST[c]}")
+                if rows[-1]["rounds"] >= JUDGED and slope > MOST_KB_PER_100_ROUNDS.get(c, slope):
+                    bad.append(f"{phase}: {c} grew by {slope:.0f} per 100 rounds, the most is {MOST_KB_PER_100_ROUNDS[c]}")
                 first = max(r[c] for r in rows[:len(rows) // 2])
                 least = min(r[c] for r in half[len(half) // 2:])
                 if phase == "deaf" and c == "queued":

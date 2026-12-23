@@ -63,7 +63,6 @@ impl Store {
             .collect()
     }
 
-    /// Also sets `updated_at` and `call` of `v`.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
@@ -101,7 +100,6 @@ impl Store {
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
-/// What `item` shows, when its reply is one `node.list` leaves out.
 fn unlisted_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
     let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
         return Ok(None);

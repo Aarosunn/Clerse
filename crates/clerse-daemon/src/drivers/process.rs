@@ -1,7 +1,8 @@
 pub mod guard;
 
 use std::collections::{HashMap, HashSet};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
@@ -24,7 +25,6 @@ pub(crate) const SCRUBBED_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
     "CLAUDE_SECURESTORAGE_CONFIG_DIR",
 ];
-/// `CLERSE_*` keeps the agent and its commands from finding our socket.
 const SCRUBBED_ENV_PREFIXES: &[&str] = &[
     "CLAUDE_CODE_API_KEY_",
     "CLAUDE_CODE_GATEWAY_TOKEN_",
@@ -49,12 +49,8 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
     }
 }
 
-/// A child, the leader of its process group, and everything it started; dropped, it kills them all.
-/// `claude` runs each command in a session of its own: those are found by their parent, while that one
-/// lives. Without `/proc` only the group is killed.
 pub(crate) struct KillTree {
     root: Option<Proc>,
-    /// They are ended too if the child is dead by the time of the kill.
     seen: Vec<Proc>,
     look: Option<(Instant, Duration)>,
 }
@@ -66,14 +62,12 @@ const LAST_WAIT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Proc {
     pid: i32,
-    /// In clock ticks since the start of the system. `None`: not known here.
     started: Option<u64>,
 }
 
 struct Row {
     proc: Proc,
     parent: i32,
-    /// Not reaped yet: what it started has another parent already.
     ended: bool,
 }
 
@@ -102,7 +96,6 @@ impl KillTree {
         }
     }
 
-    /// Remembers what runs in it now, for a child that may end before it is killed.
     pub(crate) fn note(&mut self) {
         let mut known = self.known();
         let mut below = descendants(&known, &rows());
@@ -122,7 +115,6 @@ impl KillTree {
         self.look = Some((Instant::now() + FIRST_LOOK, FIRST_LOOK * LOOK_FACTOR));
     }
 
-    /// When its owner has to call [`Self::look`].
     pub(crate) fn look_at(&self) -> Option<Instant> {
         self.look.map(|(at, _)| at)
     }
@@ -147,8 +139,6 @@ impl KillTree {
         tree.iter().for_each(|p| p.signal(libc::SIGKILL));
     }
 
-    /// The whole tree, stopped, so that nobody in it starts another one, or ends and frees its id,
-    /// while the rest is looked up. The guard knows each before it is stopped.
     fn stop(&self) -> Vec<Proc> {
         let mut tree = self.known();
         if !tree.iter().any(Proc::runs) {
@@ -176,7 +166,6 @@ impl KillTree {
         tree
     }
 
-    /// False: nobody ends them if this process dies.
     fn tell_guard(&self, more: &[Proc], ending: bool) -> bool {
         let others = [&self.seen, more].concat();
         (self.root).is_some_and(|root| guard::knows(root, &others, ending))
@@ -193,8 +182,6 @@ impl KillTree {
         (self.seen, self.look) = (vec![], None);
     }
 
-    /// The group outlives the child as long as somebody is in it. If the id went to another
-    /// process, it was empty.
     fn signal_group(&self, signal: i32) {
         let Some(root) = self.root else { return };
         if row(root.pid).is_some_and(|now| root.started.is_some() && now.proc != root) {
@@ -250,6 +237,7 @@ fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
 
 /// Bytes used by each process and all it started, as PSS: RSS counts shared memory in each. One
 /// that cannot be read is missing. Reads `/proc`: not for a task that must not wait.
+/// proc_pid_smaps_rollup(5).
 pub(crate) fn memory(pids: &[u32]) -> HashMap<u32, u64> {
     let all = rows();
     let of = |pid: u32| {
@@ -319,6 +307,32 @@ fn row(_pid: i32) -> Option<Row> {
     None
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct StderrTail(Arc<Mutex<Vec<u8>>>);
+
+impl StderrTail {
+    pub(crate) fn keep(
+        &self,
+        mut stderr: impl AsyncRead + Unpin + Send + 'static,
+    ) -> JoinHandle<()> {
+        let tail = self.0.clone();
+        tokio::spawn(async move {
+            let mut part = [0; 4096];
+            while let Ok(n @ 1..) = stderr.read(&mut part).await {
+                let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+                tail.extend_from_slice(&part[..n]);
+                let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+                tail.drain(..excess);
+            }
+        })
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let tail = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&tail).into_owned()
+    }
+}
+
 pub(crate) struct AbortOnDrop<T = ()>(pub(crate) JoinHandle<T>);
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -329,16 +343,11 @@ impl<T> Drop for AbortOnDrop<T> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Read {
     Whole,
-    /// The output ended without a line end.
     Last,
-    /// With its last [`LINE_END_BYTES`].
-    TooLong {
-        end: Vec<u8>,
-    },
+    TooLong { end: Vec<u8> },
     End,
 }
 
-/// Without its line end. Of a line over `max` bytes only the start is kept.
 pub(crate) async fn read_line(
     from: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
@@ -375,6 +384,25 @@ pub(crate) async fn read_line(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_stderr_tail_can_be_read_while_something_still_holds_stderr_open() {
+        use tokio::io::AsyncWriteExt;
+        let (mut writes, reads) = tokio::io::duplex(64);
+        let tail = super::StderrTail::default();
+        let task = tail.keep(reads);
+        let long = "x".repeat(super::STDERR_TAIL_BYTES);
+        writes.write_all(long.as_bytes()).await.unwrap();
+        writes.write_all(b"boom").await.unwrap();
+        let read = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while !tail.text().ends_with("boom") {
+                tokio::task::yield_now().await;
+            }
+        });
+        read.await.expect("the tail before stderr closes");
+        assert_eq!(tail.text().len(), super::STDERR_TAIL_BYTES);
+        assert!(!task.is_finished());
+    }
+
     use super::*;
     use tokio::io::BufReader;
 
@@ -422,7 +450,6 @@ mod tests {
             (child, started)
         }
 
-        /// Killed is not gone yet: whoever inherits it has to reap it.
         async fn all_gone(procs: &[Proc]) {
             let gone = |p: &Proc| {
                 let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.pid));

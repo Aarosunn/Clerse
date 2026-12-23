@@ -1,9 +1,5 @@
-//! Views: files, edits and what an agent did, as cards.
-
 use super::*;
 
-/// V1 + V16: Views come from the daemon. Each is its own card named by its item; a minimised
-/// or closed one is not drawn at all.
 #[test]
 fn a_view_is_one_card_named_by_its_item_and_leaves_when_minimised_or_closed() {
     use clerse_protocol::ViewState;
@@ -24,7 +20,6 @@ fn a_view_is_one_card_named_by_its_item_and_leaves_when_minimised_or_closed() {
     let (edit, ls) = (win(&d, view1()), win(&d, clerse_ui::viewer::view_win(2)));
     assert_eq!((edit.kind, edit.title.as_str()), (WinKind::Diff, "a.rs"));
     assert_eq!((ls.kind, ls.title.as_str()), (WinKind::Terminal, "ls"));
-    // Each card keeps its tool's line from its margin icon.
     for v in [1, 2] {
         let to = clerse_ui::viewer::view_win(v);
         assert_eq!(d.scene.links.iter().filter(|l| l.to_win == to).count(), 1);
@@ -48,7 +43,6 @@ fn a_view_is_one_card_named_by_its_item_and_leaves_when_minimised_or_closed() {
     }
 }
 
-/// The added lines of a diff card.
 fn rows_of(body: &Body) -> Vec<&str> {
     let Body::Unified { rows, .. } = body else {
         panic!("{body:?}")
@@ -59,9 +53,6 @@ fn rows_of(body: &Body) -> Vec<&str> {
         .collect()
 }
 
-/// V1: two edits of one file are one View whose item is the newer edit: the daemon answers the
-/// second `view.create` with the same View, and its event replaces the card's diff. Edits with
-/// nothing between them are one line in the chat and one diff (artifact `editLines`).
 #[test]
 fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
     let mut nodes = chain();
@@ -93,7 +84,6 @@ fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
         .count();
     assert_eq!(cards, 1, "one card");
     assert_eq!(rows_of(&win(&d, view1()).body), ["first", "second"]);
-    // With words between them each has its own line, and the newer one's diff is its own.
     m.nodes[3].content.text = "First. Then.".into();
     m.nodes[3].content.tools[0].text_offset = Some(6);
     m.nodes[3].content.tools[1].text_offset = Some(12);
@@ -101,7 +91,6 @@ fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
     assert_eq!(rows_of(&win(&d, view1()).body), ["second"]);
 }
 
-/// A chat's agents show as a chip in its head: neither the chat nor its section moves for them.
 #[test]
 fn a_chats_agents_take_no_room_until_their_window_opens() {
     use clerse_protocol::{Agent, AgentStatus};
@@ -142,8 +131,6 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
     assert_eq!(win(&after, 1).rect, win(&before, 1).rect);
 }
 
-/// V21: a diff card knows if its edit writes a whole new file, how many changes it holds, and
-/// says why a refused edit changed nothing.
 #[test]
 fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
     let mut nodes = chain();
@@ -210,8 +197,6 @@ fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
     );
 }
 
-/// V17: a Read's result is Claude's numbered listing; the card takes the numbers off and draws its
-/// own gutter, starting at the first line's number.
 #[test]
 fn a_read_card_is_its_files_lines_from_the_first_number() {
     let mut nodes = chain();

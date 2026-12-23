@@ -4,24 +4,20 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// JSON-RPC's "method not found" and "invalid request".
 pub const NOT_SERVED: i64 = -32601;
 pub const REFUSED: i64 = -32600;
 
-/// One that does not fit `T` becomes `T::default()`.
 pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     d: D,
 ) -> Result<T, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
 }
 
-/// A field of an ask that the user must see before they allow it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Shown<T> {
     #[default]
     Absent,
     Is(T),
-    /// It is there, in a shape we do not know.
     Unreadable,
 }
 
@@ -47,7 +43,6 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
     }
 }
 
-/// The agent's requests and ours count separately.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RequestId {
@@ -80,9 +75,7 @@ pub enum Line {
         method: String,
         params: Value,
     },
-    /// The agent waits for an answer to something we could not read.
     UnreadRequest(RequestId),
-    /// An answer to one of our requests that we could not read.
     UnreadReply(RequestId),
     Broken,
 }
@@ -105,7 +98,6 @@ pub fn read(line: &[u8]) -> Line {
     let m = match serde_json::from_slice::<Envelope>(line) {
         Ok(m) => m,
         Err(_) => match mend(line).and_then(|line| serde_json::from_str::<Envelope>(&line).ok()) {
-            // What is asked must be shown as it is, so a request is not mended.
             Some(m) if m.id.is_none() || m.method.is_none() => m,
             _ => return unread(line, line),
         },
@@ -128,8 +120,6 @@ pub fn read(line: &[u8]) -> Line {
     }
 }
 
-/// Nested too deep, or so long that only its `start` and `end` were kept. The id can stand before
-/// the long part (Codex) or after it (agy).
 pub fn unread(start: &[u8], end: &[u8]) -> Line {
     #[derive(Default)]
     struct Head {
@@ -149,7 +139,6 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
                     "id" => self.id = fields.next_value()?,
                     name => {
                         self.method |= name == "method";
-                        // Skips any depth.
                         fields.next_value::<IgnoredAny>()?;
                     }
                 }
@@ -158,7 +147,6 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
         }
     }
     let mut head = Head::default();
-    // An error only says where the readable part ends; what came before it counts.
     let _ = serde_json::Deserializer::from_slice(start).deserialize_map(&mut head);
     match head.id.or_else(|| last_id(end)) {
         Some(id) if head.method => Line::UnreadRequest(id),
@@ -167,7 +155,6 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
     }
 }
 
-/// If it stands before the part of `line` that cannot be read.
 pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
     struct Find<'a> {
         path: &'a [&'a str],
@@ -208,12 +195,10 @@ pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
         path,
         found: &mut found,
     };
-    // An error only says where the readable part ends; what came before it counts.
     let _ = find.deserialize(&mut serde_json::Deserializer::from_slice(line));
     found
 }
 
-/// `…,"id":7}`. Only the message itself can close there.
 fn last_id(end: &[u8]) -> Option<RequestId> {
     const KEY: &[u8] = b"\"id\":";
     let end = end.trim_ascii_end().strip_suffix(b"}")?;

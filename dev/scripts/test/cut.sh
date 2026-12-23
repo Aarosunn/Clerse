@@ -40,7 +40,7 @@ cat >"$live_work/ask.ndjson" <<'JSON'
 {"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}
 {"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s"}
 JSON
-play() { # text | ask
+play() {
   case $1 in
     text) echo "export FAKE_CLAUDE_FIXTURE='$root/dev/fixtures/claude/resume.ndjson' FAKE_CLAUDE_DELAY_MS=5" ;;
     ask) echo "export FAKE_CLAUDE_FIXTURE='$live_work/ask.ndjson' FAKE_CLAUDE_DELAY_MS=5" ;;
@@ -68,14 +68,13 @@ done_all() { until_ok "${1:-20}" streaming_is0; }
 user_n() { [ "$(q node.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.role == "user" and .status != "draft" and .content.text == $t)] | length')" = "$2" ]; }
 aside_n() { [ "$(q aside.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.question == $t)] | length')" = "$2" ]; }
 box() { reads "$1" "${2:0:10}" 2>/dev/null; }
-# settled: it is cut, and the app has read everything again.
 settled() {
   until_ok 10 is_cut || bad "the call never came" || return
   until_ok 10 back || bad "the app did not come back" || return
   sleep 1; live_shot "$when-back.png"
 }
 back() { tac "$live_work/cut.log" | sed "/ \(after\|before\)$/q" | grep -q "^canvas.get"; }
-empty() { ! box composer-box "$1" && [ -n "$ui_read" ]; } # read, and something else is in it: its placeholder
+empty() { ! box composer-box "$1" && [ -n "$ui_read" ]; }
 
 c_send() {
   local t="$when plum"
@@ -122,7 +121,7 @@ c_btw() {
   keys -k Escape -s 300 -k Escape
 }
 answers() { grep -c '"type":"control_response"' "$FAKE_CLAUDE_LOG"; }
-ask() { play ask; live_send "ask $case $when"; wait_for perm-card 10 && live_card_takes_keys && sleep 0.7; }
+ask() { play ask; live_send "ask $case $when"; wait_for perm-card 10 && live_card_takes_keys && sleep "$live_grace"; }
 answered_once() { [ "$(($(answers) - had))" = 1 ]; }
 c_yes() {
   local had; had=$(answers)
@@ -130,7 +129,7 @@ c_yes() {
   cut permission.respond; keys y; settled || return
   if [ "$when" = before ]; then
     ui_box perm-card >/dev/null || bad "the card is gone" || return
-    live_card_takes_keys; sleep 0.7; keys y
+    live_card_takes_keys; sleep "$live_grace"; keys y
   fi
   wait_gone perm-card || bad "the card stays"
   done_all || bad "the turn did not end"
@@ -142,7 +141,7 @@ c_no() {
   keys r; sleep 0.5; cut permission.respond; keys "'$t'" -k Return; settled || return
   if [ "$when" = before ]; then
     ui_box perm-card >/dev/null || bad "the card is gone" || return
-    live_card_takes_keys; sleep 0.7; keys r; sleep 0.5
+    live_card_takes_keys; sleep "$live_grace"; keys r; sleep 0.5
     box perm-card "$t" || bad "the reason is not there again: $ui_read" || return
     live_shot "$when-again.png"
     keys -k Return

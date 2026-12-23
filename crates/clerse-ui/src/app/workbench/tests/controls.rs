@@ -1,6 +1,3 @@
-//! Everything that shows a pointing hand in the windows and panel that take their parts over from the
-//! chat window is pressed, each in a world of its own, and has to do something.
-
 use super::shells::open_with as open_shells;
 use super::side::{agent, open_answered, settle};
 use super::*;
@@ -12,14 +9,11 @@ use gpui::Bounds;
 
 type World<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
-/// What is open. The last `bool`: tool lines are minimised.
 #[derive(Debug, Clone)]
 enum Shown {
     Agent(std::ops::Range<usize>, bool),
-    /// How it ended.
     Record(AgentStatus, bool),
     Command,
-    /// With this answer open.
     Btw(i64),
 }
 
@@ -63,7 +57,6 @@ fn edit(id: &str, file: &str) -> serde_json::Value {
     json!({"id": id, "name": "Edit", "kind": "edit", "input": input, "result": "ok"})
 }
 
-/// The messages of agent 10, with a row of every kind that a reply can have.
 fn messages() -> Vec<Node> {
     let said = |id: i64, role, text: &str| {
         let mut n = node(id, (id > 50).then_some(id - 1), role);
@@ -99,7 +92,6 @@ fn messages() -> Vec<Node> {
     ]
 }
 
-/// One that runs shows its minutes, and those change by themselves.
 fn ended(id: i64, name: &str) -> Agent {
     Agent {
         status: AgentStatus::Done,
@@ -108,8 +100,6 @@ fn ended(id: i64, name: &str) -> Agent {
     }
 }
 
-/// Agent 10's window over `of` its messages, beside a chat that edited the same file. With the first
-/// of them it asks for permission.
 fn agents(cx: &mut TestAppContext, of: std::ops::Range<usize>, minimised: bool) -> World<'_> {
     let first = of.start == 0;
     let inner = Agent {
@@ -143,7 +133,6 @@ fn agents(cx: &mut TestAppContext, of: std::ops::Range<usize>, minimised: bool) 
     (wb, cx)
 }
 
-/// An agent of which only its record is known: no messages of its own.
 fn recorded(cx: &mut TestAppContext, status: AgentStatus, minimised: bool) -> World<'_> {
     let ended = Agent {
         status,
@@ -170,7 +159,6 @@ fn commands(cx: &mut TestAppContext) -> World<'_> {
     (wb, cx)
 }
 
-/// The panel with its history, one answer open.
 fn btw(cx: &mut TestAppContext, open: i64) -> World<'_> {
     let aside = |id: i64, status, branch_node_id| Aside {
         id,
@@ -215,10 +203,8 @@ fn side_bounds(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Bounds<Pix
     })
 }
 
-/// The pointer goes to the first point, which may bring a control out, and presses at the second.
 type Press = (Point<Pixels>, Point<Pixels>);
 
-/// What there is to notice after a press, or after none.
 fn outcome(
     (wb, cx): World,
     press: Option<Press>,
@@ -240,8 +226,6 @@ fn outcome(
     seen
 }
 
-/// All that shows a pointing hand while the pointer goes down the middle, but for the tab that is
-/// shown already.
 fn controls(shown: &Shown, cx: &mut TestAppContext) -> Vec<(String, Press)> {
     let (wb, cx) = shown.open(cx);
     let within = shown.bounds((&wb, cx));
@@ -275,7 +259,6 @@ fn all_work(shown: Shown, cx: &mut TestAppContext) -> Vec<String> {
     controls.into_iter().map(|(name, _)| name).collect()
 }
 
-/// The kind of a row that an agent's window can have with something to press on it.
 fn pressed(item: &Item) -> Option<&'static str> {
     match item {
         Item::User { .. } => Some("task"),

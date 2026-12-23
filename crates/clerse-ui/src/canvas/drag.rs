@@ -16,20 +16,15 @@ use crate::canvas::section::{self, Drawn, GutterId};
 use crate::chat::live::Live;
 use crate::state::Model;
 
-/// Canvas px of a moved window that stay on screen across.
 pub const REACH_X: f32 = 140.;
-/// Its top stays this far below the screen's top,
 pub const REACH_TOP: f32 = 4.;
-/// and this far above its bottom.
 pub const REACH_BOTTOM: f32 = 48.;
-/// Screen px.
 pub const MOVE_SLOP: f32 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldEnd {
     None,
     Ended,
-    /// Its release must not also fire a head click.
     Moved,
 }
 
@@ -75,14 +70,12 @@ const DEFAULT_LAYOUT: &str = "default section layout";
 pub struct SectionHold {
     pub grip: Grip,
     pub pressed: Drawn,
-    /// The pointer where it was pressed (screen px).
     pub from: Point<Pixels>,
     pub heading: Heading,
     pub moved: bool,
 }
 
 impl SectionHold {
-    /// `d`: canvas px from the press; `view`: the canvas on the screen, in canvas px.
     pub fn at(&self, d: (f32, f32), view: Rect) -> SectionLayout {
         let s = &self.pressed.layout;
         let by = (f64::from(d.0), f64::from(d.1));
@@ -105,7 +98,6 @@ impl SectionHold {
     }
 }
 
-/// In canvas px. A `view` too small for it keeps the low bound.
 pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
     let clamp = |v: f32, lo: f32, hi: f32| v.max(lo).min(hi.max(lo));
     (
@@ -118,7 +110,6 @@ pub fn movable(w: &Win) -> bool {
     w.kind == WinKind::Thread
 }
 
-/// While drawn, sets the cursor of the whole window, over any element's own.
 pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -128,7 +119,6 @@ pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
     .size_0()
 }
 
-/// `was`: the changed one before the gesture, for the undo.
 pub fn arrange(
     model: &mut Model,
     sections: &[Drawn],
@@ -141,7 +131,6 @@ pub fn arrange(
     model.arrange(&drawn, &new, Some(label))
 }
 
-/// `was`: the changed one before the gesture, for the undo.
 pub fn moves(
     sections: &[Drawn],
     was: &[SectionLayout],
@@ -159,7 +148,6 @@ pub fn moves(
     (drawn, new)
 }
 
-/// `false`: nothing changed. "New chat" has no node to save a place under: its box stays in the UI.
 pub(crate) fn arrange_live(
     l: &mut Live,
     was: &SectionLayout,
@@ -372,7 +360,6 @@ impl Workbench {
         l.dirty = true;
         if now != *was {
             arrange_live(l, was, now, mover, s.grip.label());
-            // As while it is held: a fast drag can end before a frame was drawn of it.
             self.keep_camera = true;
         }
     }

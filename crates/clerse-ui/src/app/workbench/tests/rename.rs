@@ -114,7 +114,6 @@ fn open_field(
     (wb, cx, id, b)
 }
 
-/// Once the daemon has answered.
 fn saved_title(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> String {
     let calls = sent(wb, cx);
     super::windows::answer_updates(wb, cx, &calls);
@@ -220,7 +219,6 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
-    // Blur only fires in an active window.
     cx.update(|w, _| w.activate_window());
     incoming(
         &wb,

@@ -10,17 +10,14 @@ use clerse_protocol::EndReason;
 use serde_json::Value;
 use std::time::Duration;
 
-/// How long its CLI may say nothing at all: as long as an idle process is kept.
 pub(crate) const SILENT_FOR: Duration = Duration::from_secs(DEFAULT_IDLE_SECS);
 const NO_REPORT: &str = "An agent it had left work to in the background ended without a report, so \
                          this is not its whole answer.";
 const SILENT: &str = "An agent it had left work to in the background gave no sign for an hour and was \
                       ended, so this is not its whole answer.";
 
-/// Its cost, usage and denials are those of the turns that are over and not told yet.
 #[derive(Default)]
 pub(crate) struct Held {
-    /// Of the last turn. `None`: one runs.
     end: Option<TurnEnd>,
     cost: Option<f64>,
     usage: Value,
@@ -28,7 +25,6 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// `None`: it is held back. `base`: what the session had cost before the turn.
     pub(crate) fn turn_over(
         &mut self,
         turn: TurnEnd,
@@ -59,7 +55,6 @@ impl Held {
         self.end.is_some()
     }
 
-    /// The end to tell when no further turn comes. `None`: one can come, or runs.
     pub(crate) fn left_alone(
         &mut self,
         session: &AnySession,
@@ -92,7 +87,6 @@ impl Held {
         };
     }
 
-    /// Once: for a run that ends without the end of a turn.
     pub(crate) fn take_cost(&mut self) -> Option<f64> {
         self.cost.take()
     }

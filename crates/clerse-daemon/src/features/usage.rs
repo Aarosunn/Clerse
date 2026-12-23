@@ -37,7 +37,6 @@ impl Asked {
             .or_default())
     }
 
-    /// True: nobody else is told to ask until [`Self::end`].
     fn begin(&self, cli: &Cli, now: Instant) -> bool {
         self.login(cli, |l| {
             let last = l.asked.max(l.reported);
@@ -56,8 +55,6 @@ impl Asked {
     }
 }
 
-/// A window that `windows` names replaces the one with the same id, the others stay. `older`: `prev`
-/// has a report from after these, so they only add. `None` when nothing changed.
 fn merge(
     account_id: AccountId,
     prev: Option<AccountUsage>,
@@ -88,8 +85,6 @@ fn merge(
     (prev.as_ref() != Some(&next)).then_some(next)
 }
 
-/// `change` gives `None`: it stays. A process started before its account got another folder still
-/// speaks of the old login: that is not kept.
 fn change(app: &App, cli: &Cli, change: impl FnOnce(Option<AccountUsage>) -> Option<AccountUsage>) {
     let account = cli.account;
     let _guard = app.account_changes();

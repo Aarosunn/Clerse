@@ -20,7 +20,6 @@ fn a_damaged_line_still_ends_the_turn_or_gets_its_answer() {
     assert_eq!(parse_line(&ask[..80]), [unread]);
     let glued = format!("{}{result}", &ask[..20]);
     assert_eq!(parse_line(&glued), parse_line(result));
-    // JavaScript cut the text inside an emoji.
     let half = result.replace("Hi", r"Hi\ud83d");
     let [CliEvent::Result { text, .. }] = &parse_line(&half)[..] else {
         panic!("no result");
@@ -176,7 +175,6 @@ fn control_response_parses_success_and_error() {
     );
 }
 
-/// Seen with 2.1.356.
 #[test]
 fn a_compaction_says_that_it_runs_and_what_came_of_it() {
     let status = |rest: &str| {
@@ -260,7 +258,6 @@ fn junk_and_unknown_lines_are_ignored() {
     );
 }
 
-/// The recordings hold only the empty patch of a new file.
 #[test]
 fn an_edits_structured_patch_rides_its_tool_result() {
     let file = |patch: Value| {
@@ -569,7 +566,6 @@ fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
     }
 }
 
-/// Recorded: the type `rule` with `projectSettings`, and `subcommandResults` (CLI 2.1.356).
 #[test]
 fn an_ask_rule_is_read_wherever_the_cli_says_that_one_asks() {
     let read = |why: &Value| {

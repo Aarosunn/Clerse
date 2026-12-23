@@ -10,10 +10,6 @@
 # (kill, then wait). Returns 1 with sway's log on stderr when no IPC socket appears in 10 s;
 # <who> names the caller in that message.
 
-# sway draws on the GPU the app picks (`crates/clerse-ui/src/app/gpu.rs`: the one the firmware showed the
-# boot screen on). With two GPUs wlroots may take the other one, and frames passed between them arrive
-# torn. WLR_RENDER_DRM_DEVICE or WLR_RENDERER in the environment wins.
-
 sway_pid=
 
 sway_render_node() {

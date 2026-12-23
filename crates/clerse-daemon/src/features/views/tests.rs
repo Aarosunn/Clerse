@@ -838,7 +838,6 @@ fn an_empty_image_view_is_filled_later_and_a_loose_one_can_be_tiled_again() {
     assert_eq!(update(&f.app, v.id, tile).unwrap().place, None);
 }
 
-/// Claude was not told of a View whose reply could not be read, as if it was deleted.
 #[test]
 fn a_view_that_cannot_be_read_is_an_error_and_not_left_out() {
     let f = Fixture::new();
@@ -880,7 +879,6 @@ fn a_view_that_cannot_be_read_is_an_error_and_not_left_out() {
     }
 }
 
-/// `node.list` leaves out an agent's messages.
 #[test]
 fn a_view_of_an_agents_call_brings_the_call() {
     let f = Fixture::new();
@@ -927,13 +925,10 @@ fn a_view_of_an_agents_call_brings_the_call() {
     assert_eq!(told, [Some("two files".to_owned())]);
 }
 
-/// The delete of a branch told of its Views as they were when it began: one that another client had
-/// deleted meanwhile came back on the screen.
 #[test]
 fn the_last_word_on_a_deleted_view_is_its_delete() {
     let f = Fixture::new();
     let reply = f.node(None, Role::Assistant, NodeContent::default());
-    // So many that the list is read for a while.
     let ids: Vec<ViewId> = (0..2000)
         .map(|_| {
             let item = ViewItem {
@@ -955,7 +950,6 @@ fn the_last_word_on_a_deleted_view_is_its_delete() {
             delete(&f.app, *id).unwrap();
         }
     });
-    // Only the oldest events are lost, so each View's last one is there if any is.
     let mut last = HashMap::new();
     loop {
         match events.try_recv().map(|(_, event)| event) {
