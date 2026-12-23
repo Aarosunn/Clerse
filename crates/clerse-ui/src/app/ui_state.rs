@@ -124,6 +124,14 @@ pub struct Row {
     pub disabled: bool,
 }
 
+/// What was picked in the windows of a workspace that is not open, and what their boxes say of it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Picks {
+    choice: HashMap<WinId, TurnOptions>,
+    cache_reset: HashSet<WinId>,
+    bypass_off: HashSet<WinId>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Controls {
     /// The open popover and the thread whose composer it belongs to.
@@ -250,6 +258,15 @@ impl Controls {
             _ => return None,
         };
         ATTACH_ROWS.get(i).copied()
+    }
+
+    /// Another workspace opens, in which `there` was picked: the picks of the one that is left.
+    pub fn change_picks(&mut self, there: Picks) -> Picks {
+        Picks {
+            choice: std::mem::replace(&mut self.choice, there.choice),
+            cache_reset: std::mem::replace(&mut self.cache_reset, there.cache_reset),
+            bypass_off: std::mem::replace(&mut self.bypass_off, there.bypass_off),
+        }
     }
 
     /// Drop per-window choices for windows that no longer exist.

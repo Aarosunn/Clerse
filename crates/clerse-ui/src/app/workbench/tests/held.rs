@@ -450,27 +450,14 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
     let (wb, cx) = busy_live(cx);
     cx.simulate_input("then run the tests");
     cx.simulate_keystrokes("enter");
-    let open = |cx: &mut VisualTestContext, project_id, nodes: Vec<clerse_protocol::Node>| {
-        wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| drop(l.model.open_project(project_id)));
-            // The list is still on its way.
-            t.with_live(w, cx, |_| {});
-            t.with_live(w, cx, |l| {
-                let list = Call::NodeList { project_id };
-                let next = l.model.on_response(&list, Ok(json!(nodes)));
-                l.send_all(next);
-            });
-        });
-        draw(cx);
-    };
     let mut other = node(20, None, Role::User);
     other.project_id = 2;
-    open(cx, 2, vec![other]);
+    open_workspace(&wb, cx, 2, &[other]);
     assert_eq!(held(&wb, cx), ["then run the tests"]);
     sent(&wb, cx);
     // Its reply ended meanwhile.
     let there = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
-    open(cx, 1, there);
+    open_workspace(&wb, cx, 1, &there);
     let calls = sent(&wb, cx);
     let turns: Vec<_> = (calls.iter())
         .filter(|c| matches!(c, Call::TurnSend { .. }))
@@ -480,6 +467,34 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
         "{calls:?}"
     );
     assert!(held(&wb, cx).is_empty());
+}
+
+/// It goes out with what was picked for it, not with what the chat ran on before.
+#[gpui::test]
+fn a_held_message_keeps_its_picks_while_another_workspace_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    let picked = clerse_protocol::TurnOptions {
+        account_id: Some(2),
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    wb.update(cx, |t, _| t.controls.seed(1, picked.clone()));
+    cx.simulate_input("then run the tests");
+    cx.simulate_keystrokes("enter");
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open_workspace(&wb, cx, 2, &[other]);
+    sent(&wb, cx);
+    let there = [node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    open_workspace(&wb, cx, 1, &there);
+    let calls = sent(&wb, cx);
+    let options = calls.iter().find_map(|c| match c {
+        Call::TurnSend { options, .. } => Some(options),
+        _ => None,
+    });
+    assert_eq!(options, Some(&picked), "{calls:?}");
+    let next = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(next, picked, "and so does the next one");
 }
 
 /// A chat beside [`busy_live`]'s: 10 asks, 11 answers.

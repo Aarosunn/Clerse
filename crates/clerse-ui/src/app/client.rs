@@ -7,7 +7,7 @@
 //! ponytail: blocking writes on the UI thread; move them to a writer thread if a
 //! stalled daemon ever freezes the window.
 
-use crate::state::no_daemon::{Age, NoDaemon, age_of};
+use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
     Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
 };
@@ -101,9 +101,6 @@ pub struct Finder {
     /// An old daemon was stopped for ours. Done once per app: if the one we start is old too, the
     /// two would take turns forever.
     replaced: bool,
-    /// "Restart now" was offered: pressed, it ends what the old daemon still does. No other button
-    /// may.
-    may_end_work: bool,
     /// This app has worked with a daemon.
     connected: bool,
     /// Ours, not answering yet.
@@ -121,7 +118,6 @@ impl Default for Finder {
         Finder {
             may_start: true,
             replaced: false,
-            may_end_work: false,
             connected: false,
             started: None,
             failure: None,
@@ -133,30 +129,29 @@ impl Default for Finder {
 
 impl Finder {
     /// Connect to a daemon of this version, starting it if need be. An older one is stopped first,
-    /// if it is idle or the user said to; a newer one never. `pressed`: the button beside the
-    /// reason given last ([`NoDaemon::button`]). Blocks up to seconds. A daemon that takes long to
+    /// if it is idle or the user said to ([`Press::RestartNow`]); a newer one never. `pressed`: the
+    /// button pressed since the last try began. Blocks up to seconds. A daemon that takes long to
     /// start is looked at again by the next try; one that refuses to (data of a newer Clerse, say)
     /// gives its own reason.
-    pub fn find(&mut self, socket: &Path, pressed: bool) -> Result<Connection, NoDaemon> {
+    pub fn find(&mut self, socket: &Path, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
         self.find_with(socket, pressed, start_daemon)
     }
 
     fn find_with(
         &mut self,
         socket: &Path,
-        pressed: bool,
+        pressed: Option<Press>,
         start: impl Fn(&Path) -> Result<Started, String>,
     ) -> Result<Connection, NoDaemon> {
-        let end_work = pressed && self.may_end_work;
-        if pressed {
+        if pressed.is_some() {
             self.may_start = true;
             self.replaced = false;
             self.failure = None;
+        }
+        if pressed == Some(Press::GoOn) {
             self.put_aside = None;
         }
-        let found = self.look(socket, end_work, start);
-        self.may_end_work = matches!(found, Err(NoDaemon::Old { .. }));
-        found
+        self.look(socket, pressed == Some(Press::RestartNow), start)
     }
 
     fn look(

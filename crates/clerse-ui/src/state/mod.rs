@@ -465,8 +465,8 @@ pub struct Model {
     pub(super) closed: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
     unreachable: Option<NoDaemon>,
-    /// "Restart now" or "Try again" was pressed: the connection loop takes this before its next try.
-    pub restart_daemon: bool,
+    /// The button beside that reason was pressed: the connection loop takes this before its next try.
+    pub pressed: Option<Press>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
     /// The menu's cursor, screen and text fields (`hub::live`).
@@ -490,6 +490,8 @@ pub struct Model {
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
+    /// The workspace this connection asked the events of. Each connection starts without any.
+    pub(super) subscribed: Option<ProjectId>,
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
@@ -631,7 +633,7 @@ impl Model {
             error_status: None,
             closed: None,
             unreachable: None,
-            restart_daemon: false,
+            pressed: None,
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
@@ -645,6 +647,7 @@ impl Model {
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,
+            subscribed: None,
             pick_folder: false,
             views_refused: 0,
             views_made: vec![],
@@ -985,7 +988,7 @@ impl TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
-pub use no_daemon::NoDaemon;
+pub use no_daemon::{NoDaemon, Press};
 
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.

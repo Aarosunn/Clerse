@@ -116,7 +116,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
         })
     };
     // The first look begins here, beside the window's first frame: neither waits for the other.
-    let mut looking = look(cx.background_executor(), Finder::default(), false);
+    let mut looking = look(cx.background_executor(), Finder::default(), None);
     cx.spawn_in(window, async move |this, cx| {
         let mut paused = None;
         // Tells the model when a lost connection is not made good within a second.
@@ -162,10 +162,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
             if !wait.is_zero() {
                 cx.background_executor().timer(wait).await;
             }
-            let pressed = this.update(cx, |v, _| {
-                v.live_mut()
-                    .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
-            });
+            let pressed = this.update(cx, |v, _| v.live_mut().and_then(|l| l.model.pressed.take()));
             let Ok(pressed) = pressed else {
                 return; // window closed
             };

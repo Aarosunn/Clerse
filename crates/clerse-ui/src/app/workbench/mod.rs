@@ -163,6 +163,10 @@ pub struct Workbench {
     /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
     /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
+    /// The workspace whose drafts and picks the text box has now ([`Workbench::change_workspace`]),
+    /// and what waits in the others.
+    pub(crate) workspace: Option<clerse_protocol::ProjectId>,
+    pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     /// Prompts sent in this session, oldest first, per chat (a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -540,6 +544,8 @@ impl Workbench {
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            workspace: None,
+            left: HashMap::new(),
             history: HashMap::new(),
             hidden: HashSet::new(),
             cursor: None,
@@ -645,6 +651,7 @@ impl Workbench {
         self.adopt_focus(window, cx);
         if let Some(l) = self.live_mut() {
             f(l);
+            self.change_workspace(cx);
             self.pump_queue(cx);
             self.after_model(window, cx);
         }
@@ -654,6 +661,15 @@ impl Workbench {
     pub fn view(&self) -> View {
         self.live_ref().map_or(View::Canvas, |l| l.model.view)
     }
+}
+
+/// What waits in a workspace while another one is open. (The drafts of its chats are in
+/// `Workbench::drafts`.)
+#[derive(Default)]
+pub(crate) struct Left {
+    picks: crate::app::ui_state::Picks,
+    /// Typed in the "New chat" of a workspace without a chat.
+    new_chat: crate::chat::queue::Message,
 }
 
 #[derive(Clone, Copy)]
