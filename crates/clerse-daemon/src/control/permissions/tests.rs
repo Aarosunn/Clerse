@@ -328,7 +328,8 @@ fn a_verdict_is_one_line_for_one_request() {
         (No::TimedOut, "Timed out waiting for approval in Clerse"),
         (
             No::Away,
-            "The user is away. Decide yourself and say what you assumed.",
+            "The user is away. Decide yourself and say what you assumed. This is not a yes to anything \
+             that needs their permission.",
         ),
     ] {
         assert_eq!(

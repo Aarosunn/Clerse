@@ -521,7 +521,7 @@ async fn a_question_waits_until_another_client_says_it_should_not() {
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes.last().unwrap().status, NodeStatus::Done);
     assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::TimedOut);
-    let says = r#""message":"The user is away. Decide yourself and say what you assumed.""#;
+    let says = r#""message":"The user is away. Decide yourself and say what you assumed. This is not a yes to anything that needs their permission.""#;
     assert!(env.log().contains(says), "log:\n{}", env.log());
 }
 
