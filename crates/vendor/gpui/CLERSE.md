@@ -114,6 +114,9 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
+- `src/text_system/line_layout.rs` (`FrameCache::wrapped_lines`): a wrapped line is found by its text, whatever width it was
+  wrapped to, and only wrapped again for another. 0.2.2 shapes it again for each new width: all text of a window, in each
+  frame in which it is resized.
 - `Cargo.toml`, `src/platform/linux/text_system.rs`: cosmic-text's `shape-run-cache` is on, and
   trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
   line made its own shaping plan each time the line changed: a paragraph being written cost more
