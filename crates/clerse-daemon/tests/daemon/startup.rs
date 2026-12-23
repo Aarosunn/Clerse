@@ -5,6 +5,8 @@ use crate::harness::{Env, perm_of, wire_code};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
 use serde_json::json;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,6 +31,20 @@ async fn projects_start_empty_and_add_is_idempotent() {
         .try_call("project.add", json!({"path": env.proj().join("nope")}))
         .await;
     assert_eq!(missing.unwrap_err().0, "bad_request");
+}
+
+/// The CLIs are told their folder as text: one whose name is none would become another folder.
+#[tokio::test]
+async fn a_folder_whose_name_is_no_text_is_refused() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let odd = env.dir.path().join(OsStr::from_bytes(b"odd-\xff"));
+    std::fs::create_dir(&odd).unwrap();
+    let link = env.dir.path().join("link");
+    std::os::unix::fs::symlink(&odd, &link).unwrap();
+    let refused = c.try_call("project.add", json!({"path": link})).await;
+    assert_eq!(refused.unwrap_err().0, "bad_request");
+    assert_eq!(c.call("project.list", json!({})).await, json!([]));
 }
 
 /// A new workspace is announced, also to a connection that has subscribed to none (a Hub with no

@@ -55,21 +55,15 @@ pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
 
 /// `global/max_agents`: 0 (no chat can start one) to [`MAX_AGENTS`], the default.
-pub(crate) fn max_agents(app: &App) -> usize {
-    let set = app.store.get_setting("global", "max_agents").ok().flatten();
-    let n = set.and_then(|v| v.as_u64()).unwrap_or(MAX_AGENTS);
-    n.min(MAX_AGENTS) as usize
+pub(crate) fn max_agents(app: &App) -> Result<usize, RpcError> {
+    let set: Option<u64> = app.store.global("max_agents").map_err(internal)?;
+    Ok(set.map_or(MAX_AGENTS, |n| n.min(MAX_AGENTS)) as usize)
 }
 
 /// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`] (ADR 0008).
-fn max_turns(app: &App) -> usize {
-    app.store
-        .get_setting("global", "max_concurrent_turns")
-        .ok()
-        .flatten()
-        .and_then(|v| v.as_u64())
-        .unwrap_or(DEFAULT_TURNS)
-        .clamp(1, MAX_TURNS) as usize
+fn max_turns(app: &App) -> Result<usize, RpcError> {
+    let set: Option<u64> = (app.store.global("max_concurrent_turns")).map_err(internal)?;
+    Ok(set.unwrap_or(DEFAULT_TURNS).clamp(1, MAX_TURNS) as usize)
 }
 
 /// `turn.send`: validate, create the user + assistant nodes, start the turn in the background.
@@ -366,7 +360,7 @@ fn claim(
             // Another message may have gone on from there, and been answered, since `find` looked.
             place.head = None;
         }
-        let slot = app.claim_turn(place.head, max_turns(app))?;
+        let slot = app.claim_turn(place.head, max_turns(app)?)?;
         not_hidden(app, place.target.id)?; // `node.delete` finds the slot, or was first
         if place.target.status == NodeStatus::Streaming {
             // Its turn may have ended since `find` read it, and will not say so again.

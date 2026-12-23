@@ -418,12 +418,61 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
     let variant = format!("Invalid request: unknown variant `{list}`, expected one of `x`");
     for (code, message) in [(NOT_SERVED, "?"), (REFUSED, &variant)] {
         let mut codex = play(Limits::default(), 8);
-        let _events = stopped_turn(&mut codex).await;
+        let mut events = stopped_turn(&mut codex).await;
         let unknown = json!({ "error": { "code": code, "message": message } });
         codex.serves(list, unknown).await;
         let clean = "thread/backgroundTerminals/clean";
         codex.serves(clean, json!({ "result": {} })).await;
+        // The command of the turn before went with them.
+        let told = loop {
+            match next_end(&mut events).await {
+                Message::Event(_) => {}
+                message => break message,
+            }
+        };
+        assert_eq!(told, Message::OthersEnded(1));
     }
+}
+
+/// It would show no row for the command that runs on.
+#[tokio::test]
+async fn a_chat_that_does_not_hear_of_a_command_that_runs_on_loses_its_thread() {
+    let limits = Limits {
+        queue: 3,
+        request: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let mut codex = play(limits, 8);
+    let mut events = codex.opens("t").await;
+    codex.tells("turn/started", "t", turn("x", "")).await;
+    let started = command("c", Some("1"));
+    codex.tells("item/started", "t", started).await;
+    let end = turn("x", "interrupted");
+    codex.tells("turn/completed", "t", end).await;
+    let terminate = "thread/backgroundTerminals/terminate";
+    let refusal = json!({ "error": { "code": REFUSED, "message": "no" } });
+    codex.serves(terminate, refusal).await;
+    // The thread is given up, and so the command is ended again.
+    assert_eq!(terminated(&mut codex, 1).await, ["1"]);
+    for _ in 0..3 {
+        assert!(events.next().await.is_ok());
+    }
+    assert_eq!(events.next().await, Err(ThreadEnd::TooSlow));
+}
+
+/// What is on a page that nobody read would count as gone.
+#[tokio::test]
+async fn a_list_without_an_end_is_an_error() {
+    let mut codex = play(Limits::default(), 8);
+    let connection = codex.connection.clone();
+    let page = json!({ "result": { "data": [], "nextCursor": "c" } });
+    let (listed, ()) = tokio::join!(connection.left_running("t"), async {
+        for _ in 0..MAX_PAGES {
+            let list = "thread/backgroundTerminals/list";
+            codex.serves(list, page.clone()).await;
+        }
+    });
+    assert!(matches!(listed, Err(Error::TooLong { .. })), "{listed:?}");
 }
 
 #[tokio::test]

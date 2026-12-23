@@ -25,12 +25,20 @@
 //! **Sharp text.** A layer is rendered with its origin on a device pixel and stands on one, so it
 //! only ever moves by whole device pixels and every glyph stays the one rasterized for it.
 //!
+//! **Zoom.** While a zoom moves ([`Window::with_glyph_zoom`]) everything in a view keeps its
+//! proportions, so its layer is placed at another scale instead of rendered ([`CachedView::scale_at`]):
+//! boxes, lines and the glyph pictures it has are drawn larger or smaller. It is rendered when it
+//! needs glyph pictures of another size, when the zoom has gone some way ([`SCALES`]), when it is
+//! notified, and when the zoom rests, which puts everything on whole pixels again. An edge that was on a whole pixel stays on one meanwhile,
+//! and a line of 1 px keeps its width, as the layout would have it.
+//!
 //! **Positions.** Closures in a view keep the bounds they saw when it was rendered. A listener in a
 //! layer that has moved since is therefore called with the event (and `Window::mouse_position`)
-//! moved back by as much. A press, a release or a drop first renders the view under the pointer
-//! where it now is, so what it does with a position is right on the canvas too. The same happens
-//! once nothing has moved for [`REST`]; then hover is worked out again, as in a browser after
-//! scrolling.
+//! put back to where that was. A press, a release or a drop first renders the view under the pointer
+//! where it now is, so what it does with a position is right on the canvas too. A wheel does so if
+//! the view is at another scale: how far it can scroll is in px of what was rendered. The same
+//! happens once nothing has moved for [`REST`]; then hover is worked out again, as in a browser
+//! after scrolling.
 //!
 //! **Animations.** What only paints and never changes the layout ([`crate::live`]) is not part of
 //! the finished scene: the layer keeps its painter and its place in the drawing order, and calls it
@@ -48,21 +56,89 @@
 
 use crate::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, DrawOrder, DrawPhase,
-    ElementStateKey,
-    EntityId, Frame, GlobalElementId, HitTest, HitboxBehavior, LineLayouts, MouseMoveEvent, Pixels,
-    PlatformInput, Point, Scene, Size, TextStyle, Window, point, px, size,
+    ElementStateKey, EntityId, Frame, GlobalElementId, HitTest, HitboxBehavior, LayoutId, LineLayouts, MouseMoveEvent, Pixels,
+    PlatformInput, Point, Scene, ScenePlace, Size, TextStyle, Window, point, px, size,
 };
 use collections::FxHashSet;
 use std::{
     cell::{OnceCell, RefCell},
     mem,
-    ops::Range,
+    ops::{Range, RangeInclusive},
     rc::Rc,
     time::Duration,
 };
 
 /// How long the layers have to stand still before the one under the pointer is rendered in place.
 const REST: Duration = Duration::from_millis(100);
+
+/// How far the scale a layer is drawn at may be from the one it was rendered at. A line of 1 px is
+/// that at every scale, so a table of 30 rows laid out again at 87% ends 4 px further down than it
+/// was drawn: with more between two renders, the end of a zoom would show as a jump.
+const SCALES: RangeInclusive<f32> = 1. / 1.151..=1.151;
+
+/// Where a view that was drawn once stands now: what was at `p` is at `p * scale + offset`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// How far the point (0, 0) of the window at that time has moved.
+    pub offset: Point<Pixels>,
+    /// How many times as large it is.
+    pub scale: f32,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Point::default().into()
+    }
+}
+
+impl From<Point<Pixels>> for Placement {
+    fn from(offset: Point<Pixels>) -> Self {
+        Placement { offset, scale: 1. }
+    }
+}
+
+impl Placement {
+    /// Where `p` is now.
+    pub fn point(&self, p: Point<Pixels>) -> Point<Pixels> {
+        p.map(|v| v * self.scale) + self.offset
+    }
+
+    /// Where `bounds` are now.
+    pub fn bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds {
+            origin: self.point(bounds.origin),
+            size: bounds.size.map(|v| v * self.scale),
+        }
+    }
+
+    /// What is at `p` now was there.
+    pub(crate) fn undo(&self, p: Point<Pixels>) -> Point<Pixels> {
+        (p - self.offset).map(|v| v / self.scale)
+    }
+
+    /// Of something at `inner` in a view that stands here itself.
+    fn around(&self, inner: Placement) -> Placement {
+        Placement {
+            offset: self.point(inner.offset),
+            scale: self.scale * inner.scale,
+        }
+    }
+
+    fn on_screen(&self, scale_factor: f32) -> ScenePlace {
+        let offset = self.offset.scale(scale_factor);
+        ScenePlace {
+            // Both ends of a move are whole device pixels; rounding only drops the error of the
+            // way there.
+            offset: if self.scale == 1. {
+                offset.map(|v| v.round())
+            } else {
+                offset
+            },
+            scale: self.scale,
+            hairline: px(1.).scale(scale_factor),
+        }
+    }
+}
 
 /// The clip inside a layer: none. What is around the layer cuts it when it is placed.
 const UNCLIPPED: ContentMask<Pixels> = ContentMask {
@@ -91,8 +167,8 @@ pub(crate) struct Layer {
 pub(crate) struct PlacedLayer {
     view: EntityId,
     layer: Rc<Layer>,
-    /// How far it stands from where it was rendered.
-    offset: Point<Pixels>,
+    /// Where it stands from where it was rendered.
+    place: Placement,
     clip: Bounds<Pixels>,
     /// It lies above this many hitboxes of the frame.
     hitboxes: usize,
@@ -102,7 +178,9 @@ pub(crate) struct PlacedLayer {
 #[derive(Clone)]
 pub(crate) struct LivePaint {
     paint: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
+    /// Its bounds in the view it is in, and where that view stands.
     bounds: Bounds<Pixels>,
+    place: Placement,
     clip: ContentMask<Pixels>,
     opacity: f32,
     order: DrawOrder,
@@ -121,9 +199,11 @@ pub(crate) struct PaintedLayer {
 pub(crate) struct CachedView {
     layer: Rc<Layer>,
     key: LayerKey,
-    /// Where the layer was rendered, and how far from there it stood in the last frame.
+    /// Where the layer was rendered, and where from there it stood in the last frame.
     origin: Point<Pixels>,
-    offset: Point<Pixels>,
+    place: Placement,
+    /// Its size before that was rounded.
+    exact_size: Option<Size<Pixels>>,
     accessed_entities: FxHashSet<EntityId>,
     /// Index in [`Frame::layers`] of the frame being drawn.
     placed: usize,
@@ -159,6 +239,13 @@ pub(crate) struct Fit {
     pub within: Pixels,
 }
 
+impl LayerKey {
+    /// The rem size its glyph pictures are made for.
+    fn picture_rem(&self) -> Pixels {
+        self.rem_size * self.glyph_zoom
+    }
+}
+
 impl PartialEq for Fit {
     /// The same up to what adding up the same lengths from another start can change.
     fn eq(&self, other: &Self) -> bool {
@@ -189,6 +276,28 @@ impl CachedView {
             && self.layer.scene.get().is_some()
             && (origin == self.origin || self.layer.frame.borrow().tooltip_requests.is_empty())
     }
+
+    /// How many times as large the layer is to be drawn, for a frame of a zoom in which the view has
+    /// `key` and `exact_size`; `None` if more than its scale differs, or the size of the
+    /// pictures its glyphs are drawn from.
+    fn scale_at(&self, key: &LayerKey, exact_size: Option<Size<Pixels>>) -> Option<f32> {
+        if key.glyph_zoom == 1. {
+            return None;
+        }
+        let scale = key.rem_size / self.key.rem_size;
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.02);
+        let (was, is) = (self.exact_size?, exact_size?);
+        let stands = SCALES.contains(&scale)
+            && near(was.width * scale, is.width)
+            && near(was.height * scale, is.height)
+            && near(self.key.picture_rem(), key.picture_rem())
+            && self.key.scale_factor == key.scale_factor
+            && self.key.text_style == key.text_style
+            && !self.layer.has_popups
+            && self.layer.scene.get().is_some()
+            && self.layer.frame.borrow().tooltip_requests.is_empty();
+        stands.then_some(scale)
+    }
 }
 
 impl Window {
@@ -199,10 +308,12 @@ impl Window {
         id: &GlobalElementId,
         view: EntityId,
         bounds: Bounds<Pixels>,
+        layout_id: LayoutId,
         cx: &mut App,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
-        self.prepaint_layer(id, view, bounds, None, None, cx, |origin, window, cx| {
+        let exact = Some(self.exact_layout_bounds(layout_id, bounds.origin));
+        self.prepaint_layer(id, view, bounds, exact, None, None, cx, |origin, window, cx| {
             window.counters.views += 1;
             let mut element = render(window, cx);
             element.layout_as_root(bounds.size.into(), window, cx);
@@ -240,7 +351,7 @@ impl Window {
         cx: &mut App,
         prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
-        self.prepaint_layer(id, view, bounds, Some(fit), fresh, cx, prepaint)
+        self.prepaint_layer(id, view, bounds, None, Some(fit), fresh, cx, prepaint)
     }
 
     fn layer_key(&self, size: Size<Pixels>, fit: Option<Fit>) -> LayerKey {
@@ -260,6 +371,7 @@ impl Window {
         id: &GlobalElementId,
         view: EntityId,
         bounds: Bounds<Pixels>,
+        exact: Option<Bounds<Pixels>>,
         fit: Option<Fit>,
         fresh: Option<Used>,
         cx: &mut App,
@@ -277,7 +389,21 @@ impl Window {
         self.with_element_state::<CachedView, _>(id, |cached, window| {
             let mut text = LineLayouts::default();
             if let Some(mut cached) = cached {
-                if !changed && cached.key == key && cached.can_stand_at(origin) {
+                let exact_size = exact.map(|exact| exact.size);
+                let place = if changed {
+                    None
+                } else if cached.key == key {
+                    (cached.can_stand_at(origin)).then(|| (origin - cached.origin).into())
+                } else if let Some(scale) = cached.scale_at(&key, exact_size) {
+                    // To where it stands exactly: from frame to frame its rounded place would shake.
+                    exact.map(|exact| Placement {
+                        offset: exact.origin - cached.origin.map(|v| v * scale),
+                        scale,
+                    })
+                } else {
+                    None
+                };
+                if let Some(place) = place {
                     window.counters.reused_views += 1;
                     cx.entities.extend_accessed(&cached.accessed_entities);
                     let nodes = window.rendered_frame.dispatch_tree.nodes_in_view(view);
@@ -289,10 +415,9 @@ impl Window {
                     if has_focus {
                         window.next_frame.focus = window.focus;
                     }
-                    let offset = origin - cached.origin;
-                    window.layers_moved |= offset != cached.offset;
-                    cached.offset = offset;
-                    cached.placed = window.place_layer(view, &cached.layer, offset);
+                    window.layers_moved |= place != cached.place;
+                    cached.place = place;
+                    cached.placed = window.place_layer(view, &cached.layer, place);
                     return (None, cached);
                 }
                 text = cached.layer.text.take().for_next_render();
@@ -334,12 +459,13 @@ impl Window {
                 .deferred_draws
                 .append(&mut frame.deferred_draws);
             let layer = Rc::new(layer);
-            let placed = window.place_layer(view, &layer, Point::default());
+            let placed = window.place_layer(view, &layer, Placement::default());
             let cached = CachedView {
                 layer,
                 key,
                 origin,
-                offset: Point::default(),
+                place: Placement::default(),
+                exact_size: exact.map(|exact| exact.size),
                 accessed_entities,
                 placed,
             };
@@ -380,9 +506,8 @@ impl Window {
             });
             let mut lifted = None;
             if let Some(scene) = layer.scene.get() {
-                // Both ends are whole device pixels; rounding only drops the error of the way there.
-                let offset = cached.offset.scale(scale_factor).map(|v| v.round());
-                lifted = (frame.scene).insert_layer(scene.clone(), offset, clip, opacity);
+                let place = cached.place.on_screen(scale_factor);
+                lifted = (frame.scene).insert_layer(scene.clone(), place, clip, opacity);
             }
             let mut painted = layer.frame.borrow_mut();
             frame.tab_stops.replay(&painted.tab_stops.insertion_history);
@@ -390,7 +515,7 @@ impl Window {
                 .window_control_hitboxes
                 .extend(painted.window_control_hitboxes.iter().cloned());
             if let Some(mut handler) = painted.input_handlers.pop() {
-                handler.set_offset(cached.offset);
+                handler.set_place(cached.place);
                 handler.layer = Some(layer.clone());
                 frame.input_handlers.push(handler);
             }
@@ -399,7 +524,7 @@ impl Window {
             window.place_marks(&cached, opacity);
             if let Some(lifted) = lifted {
                 for painter in live {
-                    window.place_live(painter, cached.offset, lifted, opacity);
+                    window.place_live(painter, cached.place, lifted, opacity);
                 }
             }
             ((), cached)
@@ -479,8 +604,8 @@ impl Window {
         let placed = painted.marks.iter().map(|mark| crate::Mark {
             name: mark.name.clone(),
             depth: mark.depth + around,
-            bounds: mark.bounds + cached.offset,
-            visible: (mark.visible + cached.offset).intersect(&clip),
+            bounds: cached.place.bounds(mark.bounds),
+            visible: cached.place.bounds(mark.visible).intersect(&clip),
             opacity: mark.opacity * opacity,
         });
         self.next_frame.marks.extend(placed);
@@ -501,27 +626,29 @@ impl Window {
         let painter = LivePaint {
             paint,
             bounds,
+            place: Placement::default(),
             clip,
             opacity: self.element_opacity(),
             order: self.next_frame.scene.reserve(visible),
         };
-        self.place_live(painter, Point::default(), 0, 1.);
+        self.place_live(painter, Placement::default(), 0, 1.);
     }
 
-    /// Hands `painter` to the frame or layer around: moved by `offset`, drawn `lifted` orders later
-    /// and faded by `opacity`.
+    /// Hands `painter` to the frame or layer around, in which its own stands at `place`: drawn
+    /// `lifted` orders later and faded by `opacity`.
     fn place_live(
         &mut self,
         mut painter: LivePaint,
-        offset: Point<Pixels>,
+        place: Placement,
         lifted: DrawOrder,
         opacity: f32,
     ) {
-        painter.bounds.origin += offset;
-        painter.clip.bounds.origin += offset;
+        painter.place = place.around(painter.place);
+        painter.clip.bounds = place.bounds(painter.clip.bounds);
         painter.clip = painter.clip.intersect(&self.content_mask());
         // Out of sight it rests: it would ask for frames in which nothing changes.
-        if (painter.clip.bounds.intersect(&painter.bounds)).is_empty() {
+        let bounds = painter.place.bounds(painter.bounds);
+        if painter.clip.bounds.intersect(&bounds).is_empty() {
             return;
         }
         painter.order += lifted;
@@ -540,13 +667,28 @@ impl Window {
         mem::swap(&mut frame.scene, &mut frame.live_scene);
         self.painting_live = true;
         for painter in &painters {
+            let LivePaint { place, clip, .. } = painter;
+            // At another scale it paints as it did in its view, and that is placed as the view is.
+            let scaled = place.scale != 1.;
+            let (bounds, mask) = if scaled {
+                (painter.bounds, UNCLIPPED)
+            } else {
+                (place.bounds(painter.bounds), clip.clone())
+            };
+            let before = self.next_frame.scene.painted_so_far();
             self.next_frame.scene.push_reserved(painter.order);
-            self.content_mask_stack.push(painter.clip.clone());
+            self.content_mask_stack.push(mask);
             let around = mem::replace(&mut self.element_opacity, painter.opacity);
-            (painter.paint)(painter.bounds, self, cx);
+            (painter.paint)(bounds, self, cx);
             self.element_opacity = around;
             self.content_mask_stack.pop();
             self.next_frame.scene.pop_reserved();
+            if scaled {
+                let scale_factor = self.scale_factor();
+                let clip = clip.bounds.scale(scale_factor);
+                let place = place.on_screen(scale_factor);
+                self.next_frame.scene.place_painted(before, place, clip);
+            }
         }
         self.painting_live = false;
         let frame = &mut self.next_frame;
@@ -571,12 +713,12 @@ impl Window {
         true
     }
 
-    /// How far `view` stands from where it was last rendered, if it is a cached view or inside one.
-    /// Positions in the window that its elements wrote down then (their `bounds`) are off by this
-    /// much now.
-    pub fn cached_view_offset(&self, view: EntityId) -> Point<Pixels> {
+    /// Where `view` stands from where it was last rendered, if it is a cached view or inside one:
+    /// it says where a position in the window that its elements wrote down then (their `bounds`)
+    /// is now.
+    pub fn cached_view_place(&self, view: EntityId) -> Placement {
         let path = self.rendered_frame.dispatch_tree.view_path(view);
-        self.rendered_frame.offset_along(&path)
+        self.rendered_frame.place_along(&path)
     }
 
     /// Runs `f` with everything it adds to the frame going to `layer`.
@@ -606,7 +748,7 @@ impl Window {
             .swap_layouts(&mut layer.text.borrow_mut());
     }
 
-    fn place_layer(&mut self, view: EntityId, layer: &Rc<Layer>, offset: Point<Pixels>) -> usize {
+    fn place_layer(&mut self, view: EntityId, layer: &Rc<Layer>, place: Placement) -> usize {
         let clip = self.content_mask().bounds;
         let frame = &mut self.next_frame;
         frame
@@ -615,7 +757,7 @@ impl Window {
         frame.layers.push(PlacedLayer {
             view,
             layer: layer.clone(),
-            offset,
+            place,
             clip,
             hitboxes: frame.hitboxes.len(),
         });
@@ -693,16 +835,26 @@ impl Window {
     }
 
     /// Before `event` reaches the view under the pointer: renders it where it stands, if it has
-    /// moved and the event is one that acts on a position.
+    /// moved and the event is one that acts on a position, or on a length if it is scaled.
     pub(crate) fn settle_layer_under_pointer(&mut self, event: &PlatformInput, cx: &mut App) {
+        let moved: fn(&Placement) -> bool = |place| *place != Placement::default();
+        let scaled: fn(&Placement) -> bool = |place| place.scale != 1.;
         let settles = match event {
-            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) => true,
-            PlatformInput::MouseMove(event) => {
-                event.pressed_button.is_none() && self.layers_at_rest(cx)
+            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) => moved,
+            PlatformInput::MouseMove(event)
+                if event.pressed_button.is_none() && self.layers_at_rest(cx) =>
+            {
+                moved
             }
-            _ => false,
+            // With one of these keys a wheel does not scroll: it is a step of the zoom itself.
+            PlatformInput::ScrollWheel(event)
+                if !event.modifiers.control && !event.modifiers.platform =>
+            {
+                scaled
+            }
+            _ => return,
         };
-        if settles && let Some(view) = self.rendered_frame.moved_view_at(self.mouse_position()) {
+        if let Some(view) = (self.rendered_frame).view_at(self.mouse_position(), settles) {
             self.mark_view_dirty(view);
             self.draw(cx).clear();
         }
@@ -798,11 +950,11 @@ impl Window {
             )
         };
         let mouse_position = self.mouse_position;
-        self.mouse_position = mouse_position - placed.offset;
-        if placed.offset == Point::default() {
+        self.mouse_position = placed.place.undo(mouse_position);
+        if placed.place == Placement::default() {
             self.call_listeners(&mut listeners, &layers, event, phase, cx);
         } else {
-            let event = event.moved(Point::default() - placed.offset);
+            let event = event.placed(|position| placed.place.undo(position));
             self.call_listeners(&mut listeners, &layers, &event, phase, cx);
         }
         self.mouse_position = mouse_position;
@@ -886,7 +1038,7 @@ impl Frame {
             end = placed.hitboxes;
             if placed.clip.contains(&position) {
                 let frame = placed.layer.frame.borrow();
-                if !frame.collect_hits(position - placed.offset, hits, hover_count) {
+                if !frame.collect_hits(placed.place.undo(position), hits, hover_count) {
                     return false;
                 }
             }
@@ -894,25 +1046,24 @@ impl Frame {
         own(0..end, hits, hover_count)
     }
 
-    /// The innermost view at `position` that has moved since it was rendered, or has a view around
-    /// it that has.
-    fn moved_view_at(&self, position: Point<Pixels>) -> Option<EntityId> {
-        let placed = self.layers.iter().rev().find(|placed| {
+    /// The innermost view at `position` whose place since it was rendered is as `is` asks, or that
+    /// of a view around it.
+    fn view_at(&self, position: Point<Pixels>, is: fn(&Placement) -> bool) -> Option<EntityId> {
+        let (placed, inside, position) = self.layers.iter().rev().find_map(|placed| {
             let frame = placed.layer.frame.borrow();
-            placed.clip.contains(&position)
-                && !frame.hit_test(position - placed.offset).ids.is_empty()
+            let inside = placed.place.undo(position);
+            (placed.clip.contains(&position) && !frame.hit_test(inside).ids.is_empty())
+                .then_some((placed, frame, inside))
         })?;
-        let inside = placed.layer.frame.borrow();
-        (inside.moved_view_at(position - placed.offset))
-            .or_else(|| (placed.offset != Point::default()).then_some(placed.view))
+        (inside.view_at(position, is)).or_else(|| is(&placed.place).then_some(placed.view))
     }
 
-    /// How far the layers of the views in `path` stand from where they were rendered, together.
-    fn offset_along(&self, path: &[EntityId]) -> Point<Pixels> {
+    /// Where the views in `path` stand from where they were rendered, together.
+    fn place_along(&self, path: &[EntityId]) -> Placement {
         let Some(placed) = self.layers.iter().find(|placed| path.contains(&placed.view)) else {
-            return Point::default();
+            return Placement::default();
         };
-        placed.offset + placed.layer.frame.borrow().offset_along(path)
+        (placed.place).around(placed.layer.frame.borrow().place_along(path))
     }
 
     /// The style of the cursor: one set for the whole window, else that of the frontmost hitbox
@@ -960,7 +1111,7 @@ impl Frame {
             .rev()
             .find_map(|placed| {
                 let bounds = placed.layer.frame.borrow().debug_bounds(selector)?;
-                Some(bounds + placed.offset)
+                Some(placed.place.bounds(bounds))
             })
             .or_else(|| self.debug_bounds.get(selector).copied())
     }

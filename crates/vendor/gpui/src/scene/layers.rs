@@ -14,20 +14,122 @@ use super::{
     DrawOrder, MonochromeSprite, PaintSurface, Path, PathVertex, PolychromeSprite, Primitives,
     Quad, Scene, Shadow, Underline,
 };
-use crate::{Bounds, ContentMask, Point, ScaledPixels, point};
+use crate::{Bounds, ContentMask, Point, ScaledPixels, point, size};
 use std::rc::Rc;
 
 /// A finished scene, and where it stands in the scene that holds it.
 pub(crate) struct SceneLayer {
     scene: Rc<Scene>,
-    offset: Point<ScaledPixels>,
+    stands: Standing,
+    /// The draw order of the lowest primitive.
+    order: DrawOrder,
+}
+
+/// How the primitives of a layer are drawn in the scene that holds it.
+pub(super) struct Standing {
+    place: ScenePlace,
     /// Set only when something in the layer reaches out of it.
     clip: Option<Bounds<ScaledPixels>>,
     opacity: f32,
-    /// The draw order of the lowest primitive.
-    order: DrawOrder,
     /// Where its shadows are drawn with it, if not everywhere ([`Scene::drop_shadows`]).
     shadows_in: Option<Bounds<ScaledPixels>>,
+}
+
+/// Where a finished scene is drawn: what it has at `p` is at `p * scale + offset`.
+#[derive(Clone, Copy)]
+pub(crate) struct ScenePlace {
+    pub offset: Point<ScaledPixels>,
+    pub scale: f32,
+    /// How wide a line of 1 px is, which has that width at every scale.
+    pub hairline: ScaledPixels,
+}
+
+impl From<Point<ScaledPixels>> for ScenePlace {
+    fn from(offset: Point<ScaledPixels>) -> Self {
+        ScenePlace {
+            offset,
+            scale: 1.,
+            hairline: ScaledPixels(1.),
+        }
+    }
+}
+
+impl ScenePlace {
+    fn point(&self, p: Point<ScaledPixels>) -> Point<ScaledPixels> {
+        if self.scale == 1. {
+            return p + self.offset;
+        }
+        p.map(|v| v * self.scale) + self.offset
+    }
+
+    fn bounds(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        Bounds {
+            origin: self.point(b.origin),
+            size: b.size.map(|v| v * self.scale),
+        }
+    }
+
+    /// As [`Self::bounds`], but edges the layout had put on whole pixels are on whole ones again:
+    /// a box stays sharp, and a line of 1 px is never between two.
+    fn snapped(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        if self.scale == 1. {
+            return b + self.offset;
+        }
+        let side = |from: ScaledPixels, length: ScaledPixels, offset: ScaledPixels| {
+            let start = from.0 * self.scale + offset.0;
+            if from.0.fract() != 0. || length.0.fract() != 0. {
+                return (ScaledPixels(start), self.thickness(length));
+            }
+            let end = start + length.0 * self.scale;
+            if self.is_hairline(length) {
+                let middle = (start + end) / 2.;
+                return (ScaledPixels((middle - length.0 / 2.).round()), length);
+            }
+            let whole = (end.round() - start.round()).max(length.0.min(1.));
+            (ScaledPixels(start.round()), ScaledPixels(whole))
+        };
+        let (x, width) = side(b.origin.x, b.size.width, self.offset.x);
+        let (y, height) = side(b.origin.y, b.size.height, self.offset.y);
+        Bounds {
+            origin: point(x, y),
+            size: size(width, height),
+        }
+    }
+
+    /// What anything within `b` is drawn within.
+    fn reach(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        let reach = self.snapped(b);
+        if self.scale == 1. {
+            return reach;
+        }
+        Bounds::from_corners(
+            reach.origin.map(|v| v.floor()),
+            reach.bottom_right().map(|v| v.ceil()),
+        )
+    }
+
+    fn is_hairline(&self, thickness: ScaledPixels) -> bool {
+        (thickness.0 - self.hairline.0).abs() < 0.001
+    }
+
+    fn thickness(&self, thickness: ScaledPixels) -> ScaledPixels {
+        if self.is_hairline(thickness) {
+            return thickness;
+        }
+        thickness * self.scale
+    }
+
+    fn shadow(&self, shadow: &Shadow) -> Shadow {
+        Shadow {
+            bounds: self.bounds(shadow.bounds),
+            content_mask: ContentMask {
+                bounds: self.snapped(shadow.content_mask.bounds),
+            },
+            blur_radius: shadow.blur_radius * self.scale,
+            corner_radii: shadow.corner_radii.map(|r| *r * self.scale),
+            ..shadow.clone()
+        }
+    }
 }
 
 /// Neighbours in a sorted list that have one draw order and, for sprites, one texture.
@@ -114,18 +216,19 @@ impl MergeBuffers {
 }
 
 impl Scene {
-    /// Draws a finished scene above everything inserted so far that it overlaps: moved by
-    /// `offset`, cut to `clip` (in the coordinates of this scene) and faded by `opacity`. Returns
+    /// Draws a finished scene above everything inserted so far that it overlaps: at `place`,
+    /// cut to `clip` (in the coordinates of this scene) and faded by `opacity`. Returns
     /// how much later than in `scene` itself everything in it is drawn; `None` if none of it shows.
     pub fn insert_layer(
         &mut self,
         scene: Rc<Scene>,
-        offset: Point<ScaledPixels>,
+        place: impl Into<ScenePlace>,
         clip: Bounds<ScaledPixels>,
         opacity: f32,
     ) -> Option<DrawOrder> {
-        let reach = scene.reach? + offset;
-        let blurred = scene.blurred_reach? + offset;
+        let place = place.into();
+        let reach = place.reach(scene.reach?);
+        let blurred = place.reach(scene.blurred_reach?);
         let visible = reach.intersect(&clip);
         if visible.is_empty() || opacity <= 0. {
             return None;
@@ -136,12 +239,14 @@ impl Scene {
         let drawn = blurred.intersect(&clip);
         self.add_reach(visible, drawn);
         let mut layer = SceneLayer {
-            clip: (!blurred.is_contained_within(&clip)).then_some(clip),
             scene,
-            offset,
-            opacity,
+            stands: Standing {
+                place,
+                clip: (!blurred.is_contained_within(&clip)).then_some(clip),
+                opacity,
+                shadows_in: None,
+            },
             order,
-            shadows_in: None,
         };
         self.drop_shadows(&mut layer, visible, drawn);
         self.layers.push(layer);
@@ -163,7 +268,8 @@ impl Scene {
         drawn: Bounds<ScaledPixels>,
     ) {
         let scene = layer.scene.clone();
-        let (cast, offset) = (&scene.drawn.shadows, layer.offset);
+        let cast = &scene.drawn.shadows;
+        let Standing { place, opacity, .. } = layer.stands;
         // A pixel more than the box: the outline of a path is drawn up to there, and is the layer's.
         let around = visible.dilate(ScaledPixels(1.));
         if drawn.is_contained_within(&around) {
@@ -193,12 +299,10 @@ impl Scene {
                 ),
             };
             let shadows = |piece: Bounds<ScaledPixels>| {
-                cast.iter().filter(move |s| {
-                    let area = s.drawn_area() + offset;
-                    !area.intersect(&piece).is_empty()
-                })
+                (cast.iter().map(move |s| place.shadow(s)))
+                    .filter(move |s| !s.drawn_area().intersect(&piece).is_empty())
             };
-            let own = |s: &Shadow| layer.order + s.order - 1;
+            let own = |s: Shadow| layer.order + s.order - 1;
             let Some(top) = shadows(strip).map(own).max() else {
                 continue;
             };
@@ -240,17 +344,66 @@ impl Scene {
                 self.primitive_bounds.insert_at(piece, under);
                 self.painted.shadows.extend(shadows(piece).map(|s| Shadow {
                     order: under + 1,
-                    bounds: s.bounds + layer.offset,
                     content_mask: ContentMask {
-                        bounds: (s.content_mask.bounds + layer.offset).intersect(&piece),
+                        bounds: s.content_mask.bounds.intersect(&piece),
                     },
-                    color: s.color.opacity(layer.opacity),
-                    ..s.clone()
+                    color: s.color.opacity(opacity),
+                    ..s
                 }));
             }
             rest = left;
         }
-        layer.shadows_in = (rest != drawn).then_some(rest);
+        layer.stands.shadows_in = (rest != drawn).then_some(rest);
+    }
+
+    /// Puts what was painted since `from` ([`Self::painted_so_far`]) at `place`, cut to `clip`.
+    pub fn place_painted(
+        &mut self,
+        from: [usize; 7],
+        place: ScenePlace,
+        clip: Bounds<ScaledPixels>,
+    ) {
+        let at = Standing {
+            place,
+            clip: Some(clip),
+            opacity: 1.,
+            shadows_in: None,
+        };
+        let mut from = from.into_iter();
+        macro_rules! place {
+            ($($list:ident),*) => {
+                $({
+                    let list = &mut self.painted.$list;
+                    let painted = list.split_off(from.next().unwrap_or(0));
+                    list.extend(painted.iter().filter_map(|primitive| {
+                        primitive.placed(&at, primitive.order(), &mut self.buffers)
+                    }));
+                })*
+            };
+        }
+        place!(
+            shadows,
+            quads,
+            paths,
+            underlines,
+            monochrome_sprites,
+            polychrome_sprites,
+            surfaces
+        );
+    }
+
+    /// How many primitives of each kind are painted.
+    pub fn painted_so_far(&self) -> [usize; 7] {
+        let painted = &self.painted;
+        [
+            painted.shadows.len(),
+            painted.quads.len(),
+            painted.paths.len(),
+            painted.underlines.len(),
+            painted.monochrome_sprites.len(),
+            painted.polychrome_sprites.len(),
+            painted.surfaces.len(),
+        ]
     }
 
     /// Moves the painted primitives and those of the layers into `drawn`, in drawing order.
@@ -316,21 +469,21 @@ fn merge<P: Placed>(
         let list = &of(&layer.scene).0[run.start as usize..run.end as usize];
         drawn.extend(
             list.iter()
-                .filter_map(|primitive| primitive.placed(layer, run.order, buffers)),
+                .filter_map(|primitive| primitive.placed(&layer.stands, run.order, buffers)),
         );
     }
     drop(painted);
     buffers.runs = runs;
 }
 
-impl SceneLayer {
+impl Standing {
     /// The mask of a primitive that now stands at `bounds`; `None` if the clip hides all of it.
     fn mask(
         &self,
         mask: &ContentMask<ScaledPixels>,
         bounds: &Bounds<ScaledPixels>,
     ) -> Option<ContentMask<ScaledPixels>> {
-        let mut mask = mask.bounds + self.offset;
+        let mut mask = self.place.snapped(mask.bounds);
         if let Some(clip) = &self.clip {
             mask = mask.intersect(clip);
             if mask.intersect(bounds).is_empty() {
@@ -353,7 +506,7 @@ pub(super) trait Placed: Sized {
     /// A copy where the layer stands, or `None` if the layer's clip hides it.
     fn placed(
         &self,
-        layer: &SceneLayer,
+        at: &Standing,
         order: DrawOrder,
         buffers: &mut MergeBuffers,
     ) -> Option<Self>;
@@ -364,18 +517,17 @@ impl Placed for Shadow {
         self.order
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
-        let mut content_mask = layer.mask(&self.content_mask, &bounds)?;
-        if let Some(rest) = &layer.shadows_in {
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let shadow = at.place.shadow(self);
+        let mut content_mask = at.mask(&self.content_mask, &shadow.bounds)?;
+        if let Some(rest) = &at.shadows_in {
             content_mask.bounds = content_mask.bounds.intersect(rest);
         }
         Some(Shadow {
             order,
-            bounds,
             content_mask,
-            color: self.color.opacity(layer.opacity),
-            ..self.clone()
+            color: self.color.opacity(at.opacity),
+            ..shadow
         })
     }
 }
@@ -385,14 +537,16 @@ impl Placed for Quad {
         self.order
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let bounds = at.place.snapped(self.bounds);
         Some(Quad {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
-            background: self.background.opacity(layer.opacity),
-            border_color: self.border_color.opacity(layer.opacity),
+            content_mask: at.mask(&self.content_mask, &bounds)?,
+            background: self.background.opacity(at.opacity),
+            border_color: self.border_color.opacity(at.opacity),
+            corner_radii: self.corner_radii.map(|r| *r * at.place.scale),
+            border_widths: self.border_widths.map(|w| at.place.thickness(*w)),
             ..self.clone()
         })
     }
@@ -405,17 +559,17 @@ impl Placed for Path<ScaledPixels> {
 
     fn placed(
         &self,
-        layer: &SceneLayer,
+        at: &Standing,
         order: DrawOrder,
         buffers: &mut MergeBuffers,
     ) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
-        let content_mask = layer.mask(&self.content_mask, &bounds)?;
+        let bounds = at.place.bounds(self.bounds);
+        let content_mask = at.mask(&self.content_mask, &bounds)?;
         buffers.vertices_used += 1;
         let mut vertices = buffers.vertices.pop().unwrap_or_default();
         vertices.clear();
         vertices.extend(self.vertices.iter().map(|vertex| PathVertex {
-            xy_position: vertex.xy_position + layer.offset,
+            xy_position: at.place.point(vertex.xy_position),
             st_position: vertex.st_position,
             content_mask: content_mask.clone(),
         }));
@@ -425,9 +579,9 @@ impl Placed for Path<ScaledPixels> {
             bounds,
             content_mask,
             vertices,
-            color: self.color.opacity(layer.opacity),
-            start: self.start + layer.offset,
-            current: self.current + layer.offset,
+            color: self.color.opacity(at.opacity),
+            start: at.place.point(self.start),
+            current: at.place.point(self.current),
             contour_count: self.contour_count,
         })
     }
@@ -438,13 +592,15 @@ impl Placed for Underline {
         self.order
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let mut bounds = at.place.bounds(self.bounds);
+        bounds.size.height = at.place.thickness(self.bounds.size.height);
         Some(Underline {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
-            color: self.color.opacity(layer.opacity),
+            content_mask: at.mask(&self.content_mask, &bounds)?,
+            color: self.color.opacity(at.opacity),
+            thickness: at.place.thickness(self.thickness),
             ..self.clone()
         })
     }
@@ -459,20 +615,20 @@ impl Placed for MonochromeSprite {
         self.tile.texture_id.index
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
-        // The transformation works on window coordinates, `p -> R p + t`. For the moved sprite to
-        // land `offset` further on, `t` has to grow by `offset - R offset`.
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let bounds = at.place.bounds(self.bounds);
+        // The transformation works on window coordinates, `p -> R p + t`. What it gave at `p` has to be
+        // at `s p + o` now, so `t` becomes `s t + o - R o`.
         let mut transformation = self.transformation;
         let [[a, b], [c, d]] = transformation.rotation_scale;
-        let (x, y) = (layer.offset.x.0, layer.offset.y.0);
-        transformation.translation[0] += x - (a * x + b * y);
-        transformation.translation[1] += y - (c * x + d * y);
+        let (x, y) = (at.place.offset.x.0, at.place.offset.y.0);
+        let [t_x, t_y] = transformation.translation.map(|t| t * at.place.scale);
+        transformation.translation = [t_x + x - (a * x + b * y), t_y + y - (c * x + d * y)];
         Some(MonochromeSprite {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
-            color: self.color.opacity(layer.opacity),
+            content_mask: at.mask(&self.content_mask, &bounds)?,
+            color: self.color.opacity(at.opacity),
             transformation,
             ..self.clone()
         })
@@ -488,13 +644,14 @@ impl Placed for PolychromeSprite {
         self.tile.texture_id.index
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let bounds = at.place.bounds(self.bounds);
         Some(PolychromeSprite {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
-            opacity: self.opacity * layer.opacity,
+            content_mask: at.mask(&self.content_mask, &bounds)?,
+            opacity: self.opacity * at.opacity,
+            corner_radii: self.corner_radii.map(|r| *r * at.place.scale),
             ..self.clone()
         })
     }
@@ -505,12 +662,12 @@ impl Placed for PaintSurface {
         self.order
     }
 
-    fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
-        let bounds = self.bounds + layer.offset;
+    fn placed(&self, at: &Standing, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
+        let bounds = at.place.bounds(self.bounds);
         Some(PaintSurface {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
+            content_mask: at.mask(&self.content_mask, &bounds)?,
             ..self.clone()
         })
     }
@@ -822,5 +979,50 @@ mod tests {
             path.vertices.as_ptr()
         };
         assert_eq!(frame(1.), frame(2.));
+    }
+
+    /// What is drawn at another scale: boxes that touch still do, on whole pixels; a line of 1 px
+    /// keeps that width, and what stood between two pixels still may.
+    #[test]
+    fn a_scaled_layer_keeps_its_proportions() {
+        // At 100% a layer only ever moves by whole pixels.
+        for percent in (50..200).filter(|percent| *percent != 100) {
+            let place = ScenePlace {
+                offset: point(px(3.3), px(-7.6)),
+                scale: percent as f32 / 100.,
+                hairline: px(1.),
+            };
+            let upper = place.snapped(rect(10., 10., 30., 21.));
+            let lower = place.snapped(rect(10., 31., 30., 9.));
+            assert_eq!(upper.bottom(), lower.top(), "at {percent}%");
+            assert_eq!(upper.bottom().0.fract(), 0.);
+            let line = place.snapped(rect(10., 31., 30., 1.));
+            assert_eq!(line.size.height, px(1.), "at {percent}%");
+            assert_eq!(line.top().0.fract(), 0.);
+            assert_eq!(place.thickness(px(1.)), px(1.));
+            assert_eq!(place.thickness(px(2.)), px(2. * place.scale));
+            let loose = rect(10.25, 31.5, 30.5, 9.);
+            assert_eq!(place.snapped(loose), place.bounds(loose));
+            assert!(upper.is_contained_within(&place.reach(rect(10., 10., 30., 21.))));
+        }
+    }
+
+    /// Painted at another scale in a place that was kept: the same primitives, in the same order.
+    #[test]
+    fn what_was_painted_since_can_be_placed() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(0., 0., 0.1));
+        let before = scene.painted_so_far();
+        scene.insert_primitive(quad(20., 40., 0.2));
+        scene.insert_primitive(quad(90., 40., 0.3));
+        let place = ScenePlace {
+            offset: point(px(100.), px(0.)),
+            scale: 0.5,
+            hairline: px(1.),
+        };
+        scene.place_painted(before, place, rect(0., 0., 130., 100.));
+        scene.finish();
+        let places: Vec<_> = scene.drawn.quads.iter().map(|q| q.bounds).collect();
+        assert_eq!(places, [rect(0., 0., 10., 10.), rect(110., 20., 5., 5.)], "the clip hides one");
     }
 }

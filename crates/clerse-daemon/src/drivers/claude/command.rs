@@ -5,7 +5,7 @@ use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given, SERVER};
-use clerse_protocol::PermissionMode;
+use clerse_protocol::{PermissionMode, RpcError};
 use serde_json::json;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -24,14 +24,14 @@ run `claude` once to log in, then send again.";
 /// The `claude` of an account that names none: the `global/claude_bin` setting, else the daemon's own
 /// (`CLERSE_CLAUDE_BIN`), else the installed one. Looked up for each process, so installing it
 /// needs no restart of the daemon.
-pub(crate) fn claude_bin(app: &App) -> PathBuf {
-    if let Some(bin) = setting_str(app, "claude_bin") {
-        return bin.into();
+pub(crate) fn claude_bin(app: &App) -> Result<PathBuf, RpcError> {
+    if let Some(bin) = setting_str(app, "claude_bin")? {
+        return Ok(bin.into());
     }
     if app.claude_bin != Path::new(CLAUDE) {
-        return app.claude_bin.clone();
+        return Ok(app.claude_bin.clone());
     }
-    installed(CLAUDE, &[])
+    Ok(installed(CLAUDE, &[]))
 }
 
 /// The installed CLI called `name`: on `PATH`, else in the usual folders, else in `more`.

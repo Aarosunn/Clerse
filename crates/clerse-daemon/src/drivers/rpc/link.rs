@@ -86,6 +86,10 @@ pub enum Error {
     BadReply {
         method: &'static str,
     },
+    /// The list has more pages than we read.
+    TooLong {
+        method: &'static str,
+    },
     /// The ask was answered before, or needs no answer any more.
     AskGone,
     /// This ask cannot take that answer; it is still open.
@@ -131,6 +135,7 @@ impl Error {
                 }
             }
             Self::BadReply { method } => format!("{agent} answered {method} with nothing usable"),
+            Self::TooLong { method } => format!("{agent}'s answer to {method} has no end"),
             Self::AskGone => "this request needs no answer any more".into(),
             Self::WrongAnswer => "this request cannot take that answer".into(),
             Self::NotOpen => "no chat has this conversation open".into(),
