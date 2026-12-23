@@ -265,7 +265,7 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     if let Some(head) = place.head {
         mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
     }
-    let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
+    let stored = store(app, &mut place, &mut plan, asked.attachments, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
 
