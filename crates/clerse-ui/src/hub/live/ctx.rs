@@ -110,8 +110,17 @@ pub(super) fn workspaces(live: &Live) -> Vec<Ws<'_>> {
 /// Whether the filter's `words` (lower case) are in the canvas's name or in the title of one of
 /// its chats, as those show on its tabs.
 fn hit(w: &Ws, words: &str) -> bool {
-    let holds = |label: &str| label.to_lowercase().contains(words);
-    words.is_empty() || holds(&w.p.name) || (w.threads.iter()).any(|t| t.is_chat && holds(&t.title))
+    named(w, words) || chat_hit(w, words).is_some()
+}
+
+fn named(w: &Ws, words: &str) -> bool {
+    w.p.name.to_lowercase().contains(words)
+}
+
+/// The last message of the newest chat of `w` with `words` in its title.
+fn chat_hit(w: &Ws, words: &str) -> Option<NodeId> {
+    let hits = (w.threads.iter()).filter(|t| t.is_chat && t.title.to_lowercase().contains(words));
+    hits.max_by_key(|t| t.last)?.nodes.last().map(|n| n.id)
 }
 
 /// The derived view of `Live` under a `MenuState`: filtered lists and resolved cursors.
@@ -162,6 +171,12 @@ impl<'a> Ctx<'a> {
 
     pub(super) fn ws(&self) -> Option<&Ws<'a>> {
         self.sel.map(|i| &self.all[i])
+    }
+
+    /// The chat the filter found `w` by, when its name does not have the words.
+    pub(super) fn found_chat(&self, w: &Ws) -> Option<NodeId> {
+        let words = self.s.filter.as_deref()?.to_lowercase();
+        (!named(w, &words)).then(|| chat_hit(w, &words))?
     }
 
     /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order).

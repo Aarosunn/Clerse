@@ -47,7 +47,18 @@ pub(super) struct MdSpan {
 /// long reply), or a blank this tall standing for messages out of view.
 pub(super) enum Row {
     Item(usize, Option<MdSpan>),
-    Blank(f32),
+    Blank(f64),
+}
+
+/// A frame's children of the scroll list.
+pub(super) struct Planned {
+    rows: Vec<Row>,
+    /// Room for the messages above the first of them, with the gap: the list has it outside its
+    /// layout ([`ScrollHandle::set_room_above`]).
+    above: f64,
+    /// Some of it is blank: runs of messages or blocks of a long reply that the list leaves out, one of
+    /// which may be what shows if gpui lands the list far from the planned offset.
+    blanks: bool,
 }
 
 /// What a thread's list keeps between frames.
@@ -64,17 +75,25 @@ pub(super) struct ThreadList {
     blocks: BlockHeights,
     blocks_found: BlocksFound,
     /// How much taller the blanks above the view in a long reply are than in the last frame.
-    blocks_moved: f32,
+    blocks_moved: f64,
     /// How much lower than its padding the list starts, less than a device pixel: when messages above
     /// the view turn out taller, it scrolls by whole device pixels to keep what shows in place, and
     /// this takes up the rest. So what shows stands as far between two pixels as before, and none of
     /// its lines moves against the next.
-    lead: f32,
+    lead: f64,
+    /// Where the last frame that asked for another by [`redraw_after_jump`] was to land and landed.
+    jumped: Rc<Cell<Option<(Pixels, Pixels)>>>,
     /// The long reply whose blocks had their turn in the last frame ([`ThreadList::rest`]).
     turn: Option<RowId>,
 }
 
 impl ThreadList {
+    #[cfg(test)]
+    pub(super) fn first_row_is(&mut self, h: f32, key: RowId) {
+        let basis = self.basis.expect("the list was drawn");
+        self.heights.laid(basis, key, h, false);
+    }
+
     /// Take the heights the last frame laid out, in the list and beside it.
     fn harvest(&mut self, scroll: &ScrollHandle) {
         if let Some(basis) = self.basis {
@@ -99,7 +118,7 @@ impl ThreadList {
                 self.heights.grow(basis, key, by);
             }
             if at == Laid::Above {
-                self.blocks_moved += by;
+                self.blocks_moved += f64::from(by);
             }
         }
     }
@@ -163,9 +182,7 @@ impl ThreadList {
 
     /// This frame's children of the scroll list as `plan` lays them out from `tops` (each
     /// message's top below the view's), with the blocks to build of each long reply in or within
-    /// the overdraw margin of `frame`'s view (blocks `block_gap` apart). Also whether any of it
-    /// is blank: runs of messages or blocks of a long reply that the list leaves out, one of
-    /// which may be what shows if gpui lands the list far from the planned offset.
+    /// the overdraw margin of `frame`'s view (blocks `block_gap` apart).
     fn rows(
         &self,
         (basis, frame): (Basis, Frame),
@@ -174,10 +191,10 @@ impl ThreadList {
         items: &[Item],
         keys: &[RowId],
         block_gap: f32,
-    ) -> (Vec<Row>, bool) {
+    ) -> Planned {
         let (view, margin) = (frame.view, frame.view * OVERDRAW);
         let mut blanks = false;
-        let rows = (plan.parts.iter())
+        let mut rows: Vec<_> = (plan.parts.iter())
             .map(|part| match part {
                 Part::Item(i) => {
                     let top = tops.get(*i).copied().unwrap_or(0.);
@@ -193,7 +210,16 @@ impl ThreadList {
                 }
             })
             .collect();
-        (rows, blanks)
+        let mut above = 0.;
+        if let Some(Row::Blank(h)) = rows.first() {
+            above = h + f64::from(frame.gap);
+            rows.remove(0);
+        }
+        Planned {
+            rows,
+            above,
+            blanks,
+        }
     }
 
     /// Bring the heights to this frame's rows: a height is good for the version it was taken at.
@@ -232,11 +258,19 @@ fn long_reply(it: &Item) -> Option<&[Block]> {
 
 /// A plan goes by the offset the list is expected to land on; gpui settles the real one when it
 /// lays the list out, and asks for no further draw. Placed after the list, this sees where it
-/// landed: `margin` or more from the plan, blanks may be in view, so the window draws once more.
-fn redraw_after_jump(scroll: ScrollHandle, planned: Pixels, margin: Pixels) -> AnyElement {
+/// landed: `margin` or more from the plan, blanks may be in view, so the window draws once more; but
+/// not when the last time (`jumped`) it was the same, or it would for ever.
+fn redraw_after_jump(
+    scroll: ScrollHandle,
+    planned: Pixels,
+    margin: Pixels,
+    jumped: Rc<Cell<Option<(Pixels, Pixels)>>>,
+) -> AnyElement {
     canvas(
         move |_, window, cx| {
-            if (scroll.offset().y - planned).abs() >= margin {
+            let landed = scroll.offset().y;
+            let jump = ((landed - planned).abs() >= margin).then_some((planned, landed));
+            if jumped.replace(jump) != jump && jump.is_some() {
                 redraw(window, cx);
             }
         },
@@ -347,11 +381,15 @@ impl ThreadWindow {
         reading_column(self.body_width(), self.expanded.is_some())
     }
 
-    /// The scroll container holding `children`, `lead` px lower than its padding, with the Body clamp
+    /// The scroll container holding `children`, `above` px lower than its padding, with the Body clamp
     /// probe outside it.
-    fn scroll_area(&self, children: Vec<AnyElement>, big: bool, lead: f32) -> gpui::Div {
+    fn scroll_area(&self, children: Vec<AnyElement>, big: bool, above: f64) -> gpui::Div {
         let id = self.win.id;
         let pads = self.list_pads(big);
+        let pixel = f64::from(self.scale_factor);
+        let room = (above * pixel).floor().max(0.);
+        self.scroll.set_room_above(room as u32);
+        let part = (above - room / pixel) as f32;
         let list = div()
             .id(("scroll", id as usize))
             .size_full()
@@ -363,7 +401,7 @@ impl ThreadWindow {
             .pl(u(pads.left))
             .pr(u(pads.right))
             // No bottom padding: the end mark's row holds the room under the last message.
-            .pt(px(pads.top * self.laid_out_zoom + lead));
+            .pt(px(pads.top * self.laid_out_zoom + part));
         div()
             .relative()
             .child(probe(&self.anchors, Anchor::Body(id)))
@@ -391,7 +429,7 @@ impl ThreadWindow {
         let pads = self.list_pads(big);
         let laid_out = f32::from(self.scroll.bounds().size.height);
         let mut frame = Frame {
-            pad_top: pads.top * k + list.lead,
+            pad_top: (f64::from(pads.top * k) + list.lead) as f32,
             // The mark after the last message is part of the space below it.
             pad_bottom: (pads.bottom + pads.gap + pads.mark) * k,
             gap: pads.gap * k,
@@ -404,11 +442,15 @@ impl ThreadWindow {
         let mut from = self.scroll.offset();
         let moved =
             list.heights.shift(frame, from.y.into()) + std::mem::take(&mut list.blocks_moved);
-        let by = ((moved - list.lead) * self.scale_factor).round() / self.scale_factor;
-        list.lead += by - moved;
-        frame.pad_top = pads.top * k + list.lead;
+        // In device pixels.
+        let pixel = f64::from(self.scale_factor);
+        let by = ((moved - list.lead) * pixel).round();
+        list.lead += by / pixel - moved;
+        frame.pad_top = (f64::from(pads.top * k) + list.lead) as f32;
         if by != 0. && !self.follow_tail {
-            from.y -= px(by);
+            // It is drawn scrolled by whole ones; a part of one, far down, is not exact, and
+            // would sometimes round it to the next.
+            from.y = px((((f64::from(from.y) * pixel).round() - by) / pixel) as f32);
             self.scroll.set_offset(from);
         }
         let card = self.first_card();
@@ -445,7 +487,7 @@ impl ThreadWindow {
 
         let draw =
             |i: usize, md: Option<MdSpan>, drawn: bool| self.item(items, i, big, column, md, drawn);
-        let (planned, blanks) = list.rows(
+        let planned = list.rows(
             (basis, frame),
             &plan,
             &tops,
@@ -454,7 +496,7 @@ impl ThreadWindow {
             block_gap,
         );
         let mut rows: Vec<AnyElement> = vec![];
-        for row in planned {
+        for row in planned.rows {
             let el = match row {
                 Row::Item(i, md) => {
                     if card == Some(i) {
@@ -478,7 +520,7 @@ impl ThreadWindow {
                         self.arriving(i, &items[i], big, draw(i, md, true)),
                     )
                 }
-                Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
+                Row::Blank(h) => div().flex_none().h(px(h as f32)).into_any_element(),
             };
             rows.push(el);
         }
@@ -496,7 +538,6 @@ impl ThreadWindow {
                 )
                 .into_any_element(),
         );
-        let lead = list.lead;
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
@@ -517,8 +558,11 @@ impl ThreadWindow {
                 .absolute()
                 .size_0()
         });
-        let recheck = blanks.then(|| redraw_after_jump(self.scroll.clone(), px(at), px(margin)));
-        self.scroll_area(rows, big, lead)
+        let recheck = planned.blanks.then(|| {
+            let jumped = list.jumped.clone();
+            redraw_after_jump(self.scroll.clone(), px(at), px(margin), jumped)
+        });
+        self.scroll_area(rows, big, list.lead + planned.above)
             .children(beside)
             .children(more)
             .children(recheck)
@@ -564,11 +608,14 @@ mod tests {
         let plan = list.heights.plan(FRAME, 0., None, |_| 1);
         assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");
         let tops = list.heights.tops(FRAME, 0.);
-        let (rows, blanks) = list.rows((BASIS, FRAME), &plan, &tops, &items, &[key], 10.);
-        let Row::Item(0, Some(md)) = &rows[0] else {
+        let planned = list.rows((BASIS, FRAME), &plan, &tops, &items, &[key], 10.);
+        let Row::Item(0, Some(md)) = &planned.rows[0] else {
             panic!("the reply is built by blocks");
         };
         assert!(md.span.is_some(), "only the blocks near the top are built");
-        assert!(blanks, "its other blocks are blanks a jump can land on");
+        assert!(
+            planned.blanks,
+            "its other blocks are blanks a jump can land on"
+        );
     }
 }

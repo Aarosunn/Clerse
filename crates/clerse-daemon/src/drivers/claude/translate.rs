@@ -6,16 +6,21 @@
 //!
 //! # Turns the CLI starts by itself
 //!
-//! When something in the background ends, the CLI starts a turn to tell the model, unasked. It is
-//! interrupted as it begins ([`Out::interrupt`]) and nothing of it is told but its cost. Recorded
+//! When something in the background ends, the CLI starts a turn to tell the model, unasked. Recorded
 //! 2026-12-22 (CLI 2.1.355): its `init` comes within 0.1 s of the end, or of our turn's `result`; its
 //! own `result` has an `origin`; each ended task has such a turn. Until it came, the task is `owed`.
-//! Its `init` looks like any other: when a message of ours crossed with it, what comes is kept back
-//! until its `result` says whose it was.
 //!
-//! Not while an agent works in the background: an interrupt of any turn ends every one of them
-//! (`interrupt_agents.ndjson`). Then the turn is told, from [`DriverEvent::Woken`] on, and nothing is
-//! kept back.
+//! For a shell it is interrupted as it begins ([`Out::interrupt`]) and nothing of it is told but its
+//! cost. Its `init` looks like any other: when a message of ours crossed with it, what comes is kept
+//! back until its `result` says whose it was.
+//!
+//! It is told instead, from [`DriverEvent::Woken`] on, and nothing is kept back ([`Translator::tells`]):
+//! - when an agent's report is due: the reply that started it promised the answer;
+//! - while an agent works in the background: an interrupt of any turn ends every one of them
+//!   (`interrupt_agents.ndjson`).
+//!
+//! An agent that hands its report over (CLI 2.1.356) has two turns, and the second is empty: an `init`
+//! and a `result`. So such a turn is told only once anything else of it comes.
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
@@ -58,6 +63,18 @@ struct Owed {
     /// It ended in the turn that runs.
     in_turn: bool,
     woke: Woke,
+    /// An agent, or a kind of task we do not know.
+    agent: bool,
+    /// The turn with the agent's report was there, or nobody wants it any more.
+    reported: bool,
+    /// The model was asked something since, or its turn has begun or is late: it is not waited for.
+    seen: bool,
+}
+
+impl Owed {
+    fn report_due(&self) -> bool {
+        self.agent && !self.reported
+    }
 }
 
 #[derive(Default)]
@@ -102,6 +119,10 @@ pub(crate) struct Translator {
     /// The agents among it, as the CLI last listed them.
     agents: HashSet<String>,
     owed: Vec<Owed>,
+    /// The `init` of a turn the CLI started by itself, of which nothing else has come: it may be empty.
+    begun: Option<CliEvent>,
+    /// The user has stopped all that went on here: until the next message no turn of the CLI's own is told.
+    quiet: bool,
     /// A turn the CLI started by itself runs, and was interrupted.
     own: bool,
     /// A turn the CLI started by itself runs, and is told.
@@ -179,7 +200,12 @@ impl Translator {
 
     /// The CLI runs a turn by itself.
     pub(crate) fn own_turn(&self) -> bool {
-        self.own || self.woken
+        self.own || self.woken || self.begun.is_some()
+    }
+
+    /// One has begun, and it is not known yet whether there is anything in it.
+    pub(crate) fn own_turn_begun(&self) -> bool {
+        self.begun.is_some()
     }
 
     /// It does, and that turn is told.
@@ -201,7 +227,37 @@ impl Translator {
 
     /// The CLI is about to start a turn by itself.
     pub(crate) fn own_turn_due(&self) -> bool {
-        !self.owed.is_empty()
+        self.owed.iter().any(|o| !o.seen)
+    }
+
+    /// A turn of the CLI's own that begins now is a reply.
+    fn tells(&self) -> bool {
+        !self.quiet && (self.agents_open() || self.owed.iter().any(Owed::report_due))
+    }
+
+    /// An agent has ended, and the turn with its report is still to come.
+    pub(crate) fn report_comes(&self) -> bool {
+        self.begun.is_some() || self.owed.iter().any(|o| o.report_due() && !o.seen)
+    }
+
+    /// The same, with nothing else going on.
+    pub(crate) fn waits_for_report(&self) -> bool {
+        !self.in_turn && !self.own_turn() && self.report_comes()
+    }
+
+    /// It did not come in time. If it still does, it is told.
+    pub(crate) fn report_is_late(&mut self) {
+        self.owed.iter_mut().for_each(|o| o.seen |= o.agent);
+    }
+
+    /// The user's Stop: what agents had to report is not wanted any more. `interrupted`: it was written,
+    /// and so ends every agent too.
+    pub(crate) fn stopped(&mut self, interrupted: bool) {
+        self.owed.iter_mut().for_each(|o| o.reported |= o.agent);
+        self.quiet |= interrupted;
+        if interrupted && self.begun.take().is_some() {
+            self.own = true;
+        }
     }
 
     /// That turn did not come: the model was told another way.
@@ -236,6 +292,11 @@ impl Translator {
                 CliEvent::Result {
                     origin: Some(_), ..
                 } => {} // the CLI's: what was kept is dropped
+                // Only empty ones of the CLI's are due, and this one is not.
+                CliEvent::Requesting if self.owed.iter().all(|o| o.reported) => {
+                    self.sure = true;
+                    kept.into_iter().for_each(|e| self.push(e, out));
+                }
                 // Ours ends, or waits for an answer: it cannot be kept back any longer.
                 CliEvent::Result { .. }
                 | CliEvent::CanUseTool(_)
@@ -251,9 +312,21 @@ impl Translator {
                 }
             }
         }
+        if of_a_turn
+            && !says_nothing(&ev)
+            && let Some(init) = self.begun.take()
+        {
+            if self.tells() {
+                self.wake(out);
+                self.push(init, out);
+            } else if !matches!(ev, CliEvent::Result { .. }) {
+                (self.own, out.interrupt) = (true, true);
+                return None;
+            }
+        }
         match &ev {
             CliEvent::Result { origin, .. } if self.woken && !self.held => {
-                self.had_its_turn(origin.as_ref());
+                self.had_its_turn(origin.as_ref(), false);
                 return Some(ev);
             }
             CliEvent::Result { origin, .. } if self.woken || origin.is_some() => {
@@ -265,7 +338,7 @@ impl Translator {
                     && !self.opened
                     && !self.sure
                     && self.own_turn_due()
-                    && !self.agents_open() =>
+                    && !self.tells() =>
             {
                 self.unsure = Some(vec![ev]);
                 return None;
@@ -278,7 +351,10 @@ impl Translator {
         match ev {
             CliEvent::Result { .. } => self.own_turn_over(&ev, out),
             _ if self.own => {}
-            _ if self.agents_open() => {
+            CliEvent::Init { .. } if self.tells() || self.owed.iter().any(|o| o.agent) => {
+                self.begun = Some(ev);
+            }
+            _ if self.tells() => {
                 self.wake(out);
                 return Some(ev);
             }
@@ -292,19 +368,36 @@ impl Translator {
         let held = self.held;
         self.begin();
         (self.in_turn, self.woken, self.held) = (false, true, held);
-        let by = self.owed.first();
-        let woke = by.map_or(Woke::Unknown, |o| o.woke.clone());
-        out.events.push_back(DriverEvent::Woken(woke));
-        if let Some(task) = by.map(|o| o.task.clone()) {
-            background(BackgroundLine::Told { task }, out);
-        }
+        let Some(by) = self.owed.iter_mut().find(|o| !o.reported) else {
+            out.events.push_back(DriverEvent::Woken(Woke::Unknown));
+            return;
+        };
+        by.seen = true;
+        out.events.push_back(DriverEvent::Woken(by.woke.clone()));
+        let task = by.task.clone();
+        background(BackgroundLine::Told { task }, out);
     }
 
-    /// The turn for the end of a task was there.
-    fn had_its_turn(&mut self, origin: Option<&Origin>) {
+    /// The turn for the end of a task was there; `empty`: with nothing in it.
+    fn had_its_turn(&mut self, origin: Option<&Origin>, empty: bool) {
         match origin {
-            // A hand-over names no run: the turn for the agent's end is still to come.
-            Some(origin) => (self.owed).retain(|o| origin.run.is_none() || o.run != origin.run),
+            Some(Origin { run: Some(run), .. }) => {
+                self.owed.retain_mut(|o| {
+                    // Its report has not come: it still may.
+                    let stays = empty && o.report_due();
+                    let of_it = o.run.as_ref() == Some(run);
+                    o.seen |= of_it;
+                    !of_it || stays
+                });
+            }
+            // An agent has handed its report over: the turn for its end, an empty one, is still to come.
+            Some(Origin { from, .. }) => {
+                let of = |o: &&mut Owed| from.as_ref().is_none_or(|from| *from == o.task);
+                let mut due = self.owed.iter_mut().filter(|o| o.report_due());
+                if let Some(o) = due.find(of) {
+                    (o.reported, o.seen) = (true, false);
+                }
+            }
             None => drop(self.owed.drain(..self.owed.len().min(1))),
         }
     }
@@ -320,7 +413,8 @@ impl Translator {
         };
         // A message that crossed with it has yet to begin.
         (self.own, self.woken, self.opened) = (false, false, false);
-        self.had_its_turn(origin.as_ref());
+        self.begun = None;
+        self.had_its_turn(origin.as_ref(), says_nothing(result));
         let cost = *turn_cost_usd;
         out.events.push_back(DriverEvent::OwnTurn { cost });
     }
@@ -555,21 +649,41 @@ impl Translator {
                 exit_code,
                 output,
             } => {
-                self.agents.remove(&task);
-                self.foreground.remove(&task);
-                let Some(was) = self.background.remove(&task) else {
-                    return; // it ran in the foreground
+                let listed = self.agents.remove(&task);
+                let in_front = self.foreground.remove(&task).is_some();
+                let was = match self.background.remove(&task) {
+                    Some(was) => was,
+                    // Only the CLI's list had it.
+                    None if listed && !in_front => Task {
+                        by_agent: false,
+                        shell: false,
+                        title: String::new(),
+                    },
+                    None => return, // it ran in the foreground
                 };
                 // Recorded: a stopped one gives no turn.
                 if status != ShellStatus::Stopped && !was.by_agent {
+                    if was.shell {
+                        // The next turn is for this one: an agent that ended before had its turn, or
+                        // was told of in another.
+                        let before = self.owed.iter_mut().filter(|o| o.seen);
+                        before.for_each(|o| o.reported |= o.agent);
+                    }
                     self.owed.push(Owed {
                         task: task.clone(),
                         run,
                         in_turn: self.in_turn || self.woken,
-                        woke: Woke::Task {
-                            shell: was.shell,
-                            title: was.title,
-                            failed: status == ShellStatus::Failed,
+                        agent: !was.shell,
+                        reported: !was.shell && self.quiet,
+                        seen: false,
+                        woke: if was.title.is_empty() && !was.shell {
+                            Woke::Unknown
+                        } else {
+                            Woke::Task {
+                                shell: was.shell,
+                                title: was.title,
+                                failed: status == ShellStatus::Failed,
+                            }
                         },
                     });
                 }
@@ -584,11 +698,18 @@ impl Translator {
             CliEvent::AgentsOpen(ids) => self.agents = ids.into_iter().collect(),
             CliEvent::Requesting => {
                 if self.in_turn || self.woken {
+                    let ours = self.in_turn;
                     // What woke the CLI stays until its turn is over: the `result` names it.
-                    let told = self.owed.extract_if(.., |o| o.in_turn || self.in_turn);
-                    for o in told.filter(|o| o.in_turn) {
-                        background(BackgroundLine::Told { task: o.task }, out);
+                    let told = |o: &Owed| o.in_turn || ours;
+                    for o in self.owed.iter_mut().filter(|o| told(o) && !o.seen) {
+                        o.seen = true;
+                        if o.in_turn {
+                            let task = o.task.clone();
+                            background(BackgroundLine::Told { task }, out);
+                        }
                     }
+                    // An agent's report may have a turn of its own all the same: not recorded.
+                    self.owed.retain(|o| o.agent || !told(o));
                 }
             }
             CliEvent::Result {
@@ -692,6 +813,15 @@ fn started_in_background(task: &str, started: &TaskStartedLine) -> CliEvent {
 
 fn background(line: BackgroundLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Background(line));
+}
+
+/// The end of a turn without words, calls and cost.
+fn says_nothing(ev: &CliEvent) -> bool {
+    matches!(
+        ev,
+        CliEvent::Result { text, is_error: false, aborted: false, turn_cost_usd, .. }
+            if text.is_empty() && turn_cost_usd.is_none_or(|c| c <= 0.0)
+    )
 }
 
 /// Something only a turn prints: outside of one, the CLI woke up by itself. A late context answer,

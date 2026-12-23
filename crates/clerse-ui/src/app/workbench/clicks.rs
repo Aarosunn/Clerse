@@ -22,16 +22,15 @@ impl Workbench {
                     } else {
                         self.add_open = true;
                         self.add_leaving = false;
-                        // The rail click already blurred the composer: leave Insert with it.
-                        self.focus_canvas(window, cx);
+                        self.leave_box(window, cx);
                     }
                     cx.notify();
                 }
                 return;
             }
             R::Keys => {
-                // Out of the composer first: the next key closes the sheet, it is not text.
-                self.leave_composer(window, cx);
+                // Out of the box first: the next key closes the sheet, it is not text.
+                self.leave_box(window, cx);
                 if let Some(l) = self.live_mut() {
                     l.model.help = !l.model.help;
                     cx.notify();
@@ -42,9 +41,9 @@ impl Workbench {
             R::Home | R::Clerse => return self.crumb_home(window, cx),
             R::Inbox | R::Settings => {}
         }
-        // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
-        // would, the draft stays) and act (F verify4 25b/25d).
-        self.leave_composer(window, cx);
+        // A click is explicit, unlike a key typed into the composer: leave the composer (the draft
+        // stays) and act (F verify4 25b/25d).
+        self.leave_box(window, cx);
         self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
@@ -63,18 +62,15 @@ impl Workbench {
         }
     }
 
-    /// A click on chrome while the composer or a note editor has the keys: out of it first, as Esc
-    /// would. Insert mode counts even when the press already took the focus (the keys would be text).
-    fn leave_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.note_focused(window, cx) {
-            window.focus(&self.focus);
+    /// A click elsewhere takes the keys from the field that has them, and does no more. It is no Esc
+    /// ([`Self::focus_canvas`]), which answers what waits: it declines a question, says "not now" for
+    /// the folder, drops a new name.
+    pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        if let Some(l) = self.live_mut() {
+            l.model.leave_box();
         }
-        let typing = self
-            .live_ref()
-            .is_some_and(|l| l.model.mode == Mode::Insert);
-        if typing || self.input.read(cx).focus.is_focused(window) {
-            self.focus_canvas(window, cx);
-        }
+        self.after_model(window, cx);
     }
 
     /// Close the Add drawer: it slides back into the rail, then is gone.
@@ -186,7 +182,7 @@ impl Workbench {
 
     /// Crumb workspace name: the menu's home (`tab`).
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_composer(window, cx);
+        self.leave_box(window, cx);
         self.model_step("tab", window, cx);
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
@@ -601,7 +597,7 @@ impl Workbench {
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
-            WinEvent::Mode(id) => self.step_mode(id, window, cx),
+            WinEvent::Mode(id, by) => self.step_mode(id, &by, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
@@ -859,6 +855,18 @@ impl Workbench {
             self.start_perm_reply(Some(win), window, cx);
             return;
         }
+        // Where several answers go, the words in the open field are one of them.
+        if key != "n"
+            && self.live_ref().is_some_and(|l| l.model.takes_several())
+            && let Some(r) = self.perm_reply.take()
+        {
+            let text = r.input.read(cx).content.to_string();
+            if let (Some(at), Some(l)) = (r.question, self.live_mut()) {
+                l.model.answer_in_words(&r.request_id, at, &text);
+                l.dirty = true;
+            }
+            window.focus(&self.focus);
+        }
         self.model_key(key, false, window, cx);
     }
 
@@ -978,8 +986,10 @@ impl Workbench {
         };
         // One that did not reach the daemon is there again.
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
+        let several = self.live_ref().is_some_and(|l| l.model.takes_several());
         let input = cx.new(|cx| {
             let hint = match question {
+                Some(_) if several => "Your answer (Enter adds it, Esc goes back)".into(),
                 Some(_) => "Your answer (Enter sends it, Esc goes back)".into(),
                 None => format!("Tell {who} why"),
             };

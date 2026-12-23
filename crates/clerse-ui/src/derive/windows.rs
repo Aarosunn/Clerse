@@ -1,7 +1,7 @@
 //! Window builders: View windows, threads and their windows, tab status.
 
 use super::*;
-use clerse_protocol::{AccountId, Shell};
+use clerse_protocol::{AccountId, Agent, Shell};
 use clerse_theme::components::Attempts;
 use std::cell::OnceCell;
 
@@ -52,7 +52,7 @@ pub(super) struct Ctx<'a> {
     pub(super) selected_win: Option<WinId>,
     /// The background shells each reply started, and the calls that started an agent.
     pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
-    pub(super) agent_calls: HashSet<(NodeId, &'a str)>,
+    pub(super) agent_calls: HashMap<(NodeId, &'a str), &'a Agent>,
     /// The model of each account's newest reply, once a thread without a reply asks.
     pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
 }
@@ -702,7 +702,10 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         pinned,
         &mine,
         &model.question_answers,
-        |t| t.kind == ToolKind::Agent && ctx.agent_calls.contains(&(n.id, t.id.as_str())),
+        |t| {
+            let started = t.kind == ToolKind::Agent;
+            started.then(|| ctx.agent_calls.get(&(n.id, t.id.as_str())).copied())?
+        },
         left,
         shells,
         &ctx.clock,
@@ -825,8 +828,7 @@ fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
         let from = nodes.iter().find(|n| n.id == id);
         from.is_some_and(|n| now.is_none() || session(n).is_none() || session(n) == now)
     };
-    let running =
-        |a: &&clerse_protocol::Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
+    let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
     model.agents_of(root).iter().filter(running).count()
 }
 

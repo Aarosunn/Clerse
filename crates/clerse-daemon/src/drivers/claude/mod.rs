@@ -63,3 +63,12 @@ pub(crate) fn aliases() -> ModelList {
         older: vec![],
     }
 }
+
+/// `list` with the models of [`aliases`] first, in that order: a picker shows both lists, one after the
+/// other, and only the names may change. Then the others, as the CLI has them.
+pub(crate) fn in_order(mut list: ModelList) -> ModelList {
+    let known = aliases().offered;
+    let place = |m: &Model| known.iter().position(|k| k.id == m.id);
+    (list.offered).sort_by_key(|m| place(m).unwrap_or(known.len()));
+    list
+}

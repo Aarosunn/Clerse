@@ -1,6 +1,7 @@
 //! Selection, stepping, modes, the permission queue and node upsert / reorder.
 
 use super::*;
+use lost::Of;
 
 /// What a window shows, from its first message to its last ([`Model::line_of`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +181,19 @@ impl Model {
         }
     }
 
+    /// A click took the keys from the text box: what Esc typed there does, and nothing where none
+    /// was typed in. A card that waits gets the keys, not an answer.
+    pub fn leave_box(&mut self) {
+        match self.mode {
+            Mode::Insert | Mode::AddProject => self.set_mode(Mode::Normal),
+            Mode::Modal if self.prev_mode != Mode::Normal => {
+                self.prev_mode = Mode::Normal;
+                self.disarm();
+            }
+            Mode::Modal | Mode::Normal => {}
+        }
+    }
+
     /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     pub(super) fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
@@ -262,6 +276,7 @@ impl Model {
 
     pub(super) fn reset_question(&mut self) {
         self.option_cursor = 0;
+        self.ticked = Ticks::default();
         self.answers.clear();
         self.answers_of = None;
     }
@@ -273,15 +288,16 @@ impl Model {
             return;
         }
         let now = self.front_request().map(str::to_owned);
-        let (cursor, answers) = (now.as_ref())
+        let (cursor, answers, ticked) = (now.as_ref())
             .and_then(|id| self.answers_kept.remove(id))
             .unwrap_or_default();
         let cursor = std::mem::replace(&mut self.option_cursor, cursor);
         let answers = std::mem::replace(&mut self.answers, answers);
+        let ticked = std::mem::replace(&mut self.ticked, ticked);
         if let Some(was) = std::mem::replace(&mut self.answers_of, now)
             && self.permissions.iter().any(|p| p.request_id == was)
         {
-            self.answers_kept.insert(was, (cursor, answers));
+            self.answers_kept.insert(was, (cursor, answers, ticked));
         }
     }
 
@@ -295,15 +311,18 @@ impl Model {
     /// Insert or replace a node, then restore preorder. A new version of a message under the same
     /// parent stays where it is: a reply sends many, and an order costs a look at every message.
     pub(super) fn upsert(&mut self, node: Node) {
-        match self.index_of(node.id) {
+        let id = node.id;
+        match self.index_of(id) {
             Some(i) if self.nodes[i].parent_id == node.parent_id => {
                 self.nodes[i] = node;
+                self.heard_of(|of| matches!(of, Of::Chat(n, _) if *n == id));
                 self.sync_modal();
                 return;
             }
             Some(i) => self.nodes[i] = node,
             None => self.nodes.push(node),
         }
+        self.heard_of(|of| matches!(of, Of::Chat(n, _) if *n == id));
         self.reorder();
     }
 

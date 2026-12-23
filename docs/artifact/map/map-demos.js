@@ -194,7 +194,7 @@
       x.fit(x.win.__chats.cur); await x.wait(700);
     } },
 
-    "cv-fold": { title: "Fold the Views, or fill the screen", async play(x) {
+    "cv-fold": { title: "Minimise the Views, or fill the screen", async play(x) {
       await x.D.prefillSimple(); await x.wait(900);
       await x.click(x.$(".vpanel .vpmin"), 1100);
       await x.click(x.$(".vsym:not([hidden])"), 900);

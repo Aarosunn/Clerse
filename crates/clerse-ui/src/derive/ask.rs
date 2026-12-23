@@ -377,11 +377,8 @@ fn rest(value: &Value, shown: &[&str], place: &str, lines: &mut Vec<String>) {
         match (key.as_str(), value) {
             _ if known || value.is_null() => {}
             ("replace_all" | "multiSelect", Value::Bool(false)) => {}
-            // The card has an answer for it.
-            ("optional", Value::Bool(true)) => {}
-            ("multiSelect", Value::Bool(true)) => {
-                lines.push(format!("{place}takes more than one answer, this card one"));
-            }
+            // The card has rows for it.
+            ("optional" | "multiSelect", Value::Bool(true)) => {}
             ("replace_all", Value::Bool(true)) => {
                 lines.push(format!(
                     "{place}in every place of the file that has this text"
@@ -596,14 +593,7 @@ mod tests {
         more["options"][0]["preview"] = json!("p");
         let mut said = lines(json!([plain, more]));
         said.sort();
-        assert_eq!(
-            said,
-            [
-                why,
-                "question 2: option 1: preview = \"p\"",
-                "question 2: takes more than one answer, this card one",
-            ]
-        );
+        assert_eq!(said, [why, "question 2: option 1: preview = \"p\""]);
     }
 
     /// The model writes the input: a part that no row shows must not go by unsaid.

@@ -207,7 +207,7 @@ pub enum WinEvent {
     /// The Choose button of an empty image or file card: pick the file that fills it.
     Choose(WinId),
     /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
-    Mode(WinId),
+    Mode(WinId, PillClick),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
     /// Own item `i` of a View's progress tab: tick or untick it.
@@ -424,11 +424,13 @@ pub struct ThreadWindow {
     unfolded: Option<(u64, std::time::Instant)>,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
-    /// Inline deny-reason input open inside a Bash permission card (M36).
     /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
     /// other tabs.
     pub(crate) tab_row: ui::TabRowPlace,
+    /// Inline deny-reason input open inside a Bash permission card (M36).
     pub perm_reply: Option<Entity<TextInput>>,
+    /// The caret is in this window's text box: a card says that its keys wait for Esc.
+    pub(crate) in_box: bool,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ are open).
@@ -722,6 +724,7 @@ impl ThreadWindow {
             unfolded: None,
             tab_row: Default::default(),
             perm_reply: None,
+            in_box: false,
             reply_meta: vec![],
             can_close_chat: false,
             lit_line: None,
@@ -797,6 +800,12 @@ impl ThreadWindow {
 
     /// Screen px per design px inside this window at its last draw (canvas zoom times the
     /// window's own scale, each rem quantised as drawn).
+    /// The first message, out of view, was laid out `h` px tall.
+    #[cfg(test)]
+    pub(crate) fn first_row_is(&self, h: f32) {
+        self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
+    }
+
     #[cfg(test)]
     pub(crate) fn drawn_scale(&self) -> f32 {
         crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.
@@ -1114,6 +1123,7 @@ use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, message_field};
+pub use draw::PillClick;
 
 #[cfg(test)]
 mod tests;

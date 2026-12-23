@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::state::sentence;
-use clerse_protocol::Shell;
+use clerse_protocol::{Agent, Shell};
 
 /// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -177,6 +177,7 @@ pub(super) fn card(
         key: key.into(),
         label: label.into(),
         primary,
+        picked: None,
     };
     let seconds_left = clock.seconds_to(req.deadline_ms);
     let who = match req.driver {
@@ -225,10 +226,30 @@ pub(super) fn card(
             })
             .collect();
         let other = q.options.len();
+        let ticks = front.then_some(&model.ticked);
+        let words = ticks.and_then(|p| p.words.as_deref());
         options.extend(q.typed.then(|| {
             let at_cursor = front && other == model.option_cursor;
-            opt(&(other + 1).to_string(), "Other\u{2026}", at_cursor)
+            let label = words.map_or("Other\u{2026}".into(), plain_text);
+            opt(&(other + 1).to_string(), &label, at_cursor)
         }));
+        if q.several {
+            // "leave it empty" is no answer among others.
+            let ticked = |i: usize| ticks.is_some_and(|p| p.options.contains(&i));
+            for (i, o) in options.iter_mut().enumerate() {
+                o.picked = match i {
+                    i if i == other => Some(words.is_some()),
+                    i if q.optional && i + 1 == other => None,
+                    i => Some(ticked(i)),
+                };
+            }
+            let at_cursor = front && options.len() == model.option_cursor;
+            let done = match ticks.is_some_and(|p| p.none) {
+                true => "done: nothing is picked yet",
+                false => "done",
+            };
+            options.push(opt("enter", done, at_cursor));
+        }
         options.push(decline);
         return PermissionCard {
             title: plain_text(&q.question),
@@ -356,7 +377,7 @@ pub(super) fn reply_pieces<'a>(
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn reply_items(
+pub(super) fn reply_items<'a>(
     n: &Node,
     said: Vec<(usize, Item)>,
     ui: &UiState,
@@ -364,7 +385,7 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
-    started: impl Fn(&ToolCall) -> bool,
+    agent_of: impl Fn(&ToolCall) -> Option<&'a Agent>,
     left: &Left,
     shells: &[&Shell],
     clock: &Clock,
@@ -401,7 +422,7 @@ pub(super) fn reply_items(
             index: i,
             opens: false,
             also: None,
-            shell: None,
+            background: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -453,7 +474,10 @@ pub(super) fn reply_items(
             }
         }
         let mut row = tool_row(n, i, t, pending, clock);
-        row.opens |= started(t);
+        if let Some(a) = agent_of(t) {
+            row.opens = true;
+            show_agent(&mut row, t, a);
+        }
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
         }
@@ -534,8 +558,8 @@ pub(super) fn asked(input: &Value) -> String {
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
-    let vals: Vec<&str> = map.values().filter_map(Value::as_str).collect();
-    (!vals.is_empty()).then(|| vals.join(", "))
+    let said = chosen(map, &questions_in(input));
+    (!said.is_empty()).then_some(said)
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {
@@ -743,7 +767,7 @@ mod tests {
                 index: 0,
                 opens: true,
                 also: None,
-                shell: None,
+                background: None,
             })
         };
         let words = || {
@@ -997,7 +1021,7 @@ mod tests {
             index,
             opens: true,
             also: None,
-            shell: None,
+            background: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
@@ -1131,7 +1155,7 @@ mod tests {
             false,
             &[],
             &answers,
-            |_| false,
+            |_| None,
             &Left::Nothing,
             &[],
             &Clock::at(0),

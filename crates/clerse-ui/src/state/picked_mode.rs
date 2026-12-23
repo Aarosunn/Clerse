@@ -8,6 +8,7 @@ use clerse_protocol::{
 };
 
 use super::{Model, daemon::turn_from};
+use crate::chat::window::PillClick;
 
 /// A message typed in an empty project: sent once `branch.create` has made its chat.
 #[derive(Debug, Clone)]
@@ -43,8 +44,19 @@ impl Model {
         of.map(|(_, (mode, _))| mode).unwrap_or_default()
     }
 
-    pub fn set_first_mode(&mut self, mode: PermissionMode, account: Option<AccountId>) {
+    /// The user picked `mode` in this (empty) project's window, for the CLI of `account`.
+    pub fn set_first_mode(
+        &mut self,
+        _by: &PillClick,
+        mode: PermissionMode,
+        account: Option<AccountId>,
+    ) {
         self.picked_mode.first = self.project.map(|p| (p, (mode, account)));
+    }
+
+    /// The first chat of this (empty) project will be in Auto.
+    pub fn leave_first_bypass(&mut self) {
+        self.picked_mode.first = None;
     }
 
     /// The mode of window `head`: the one picked for it that is still to be set, else the stored
@@ -68,10 +80,32 @@ impl Model {
     /// last message). Its next turn waits for the answer.
     pub fn pick_mode(
         &mut self,
+        _by: &PillClick,
         node_id: NodeId,
         mode: PermissionMode,
         account_id: Option<AccountId>,
     ) -> Vec<Call> {
+        self.send_mode(node_id, mode, account_id)
+    }
+
+    /// The window of `node` goes to Auto without a pick: its next turn is another CLI's.
+    pub fn leave_bypass(&mut self, node_id: NodeId) -> Vec<Call> {
+        self.send_mode(node_id, PermissionMode::Auto, None)
+    }
+
+    /// The only place that sends a mode: a pick, Auto, or a pick that was still to be set.
+    fn send_mode(
+        &mut self,
+        node_id: NodeId,
+        mode: PermissionMode,
+        account_id: Option<AccountId>,
+    ) -> Vec<Call> {
+        // What is still to be set is the newest: else a Bypass that was ended would be set after all
+        // if this call is lost.
+        let due = self.picked_mode.due.keys().copied();
+        if let Some(head) = due.into_iter().find(|h| self.one_window(*h, node_id)) {
+            self.picked_mode.due.insert(head, (mode, account_id));
+        }
         self.picked_mode.asked.push(node_id);
         // A turn that waits for an older pick of this window waits for this one.
         let mut held = std::mem::take(&mut self.picked_mode.held);
@@ -117,7 +151,7 @@ impl Model {
     /// The mode still to be set for the new chat `id`, on its way now.
     pub(super) fn set_due_mode(&mut self, id: NodeId) -> Vec<Call> {
         match self.picked_mode.due.get(&id) {
-            Some(&(mode, account)) => self.pick_mode(id, mode, account),
+            Some(&(mode, account)) => self.send_mode(id, mode, account),
             None => vec![],
         }
     }
@@ -151,7 +185,7 @@ impl Model {
             return vec![call];
         };
         self.picked_mode.held.push((node, call));
-        self.pick_mode(node, mode, account)
+        self.send_mode(node, mode, account)
     }
 
     /// The turns that wait for their chat's mode.

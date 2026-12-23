@@ -1008,6 +1008,11 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let indented = broken("    SendMode::Continue =>", 18., cx);
     assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
     assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    // The room at the end of a piece of inline code stays with it.
+    assert_eq!(
+        broken("ab \u{202f}cdefg\u{202f}", 9., cx),
+        ["ab ", "\u{202f}cdefg\u{202f}"]
+    );
     assert_eq!(
         broken("src/views/input.rs", 12., cx),
         ["src/views/", "input.rs"]
@@ -1144,6 +1149,62 @@ fn a_view_that_changes_draws_only_what_differs_in_it(cx: &mut TestAppContext) {
     assert_eq!(turn(&page, cx, |p| p.lead += 0.4), [1; 5], "rounded anew");
     assert_eq!(shapes(cx), shaped + 2, "of the lines known before");
     checked_scene(cx);
+}
+
+/// A column this many px tall, which counts how often it is drawn, and is `off` px taller every other
+/// time.
+#[derive(Clone)]
+struct Tall {
+    height: f32,
+    off: f32,
+    draws: Rc<Cell<usize>>,
+}
+
+impl PartialEq for Tall {
+    fn eq(&self, other: &Self) -> bool {
+        self.height == other.height
+    }
+}
+
+struct Tower(Tall);
+
+impl Render for Tower {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let tall = kept("tall", px(300.), self.0.clone(), |tall, _, _| {
+            let draw = tall.draws.get();
+            tall.draws.set(draw + 1);
+            let height = tall.height + (draw % 2) as f32 * tall.off;
+            let parts = (0..60).map(|_| div().flex_none().h(px(height / 60.)));
+            div().flex().flex_col().children(parts).into_any_element()
+        });
+        let column = div().absolute().top(px(-40.3)).w(px(300.));
+        div()
+            .size_full()
+            .child(column.flex().flex_col().child(tall))
+    }
+}
+
+/// One that is never as tall as it was in the frame before asks for another frame once, not for ever.
+#[gpui::test]
+fn a_kept_element_that_never_fits_comes_to_rest(cx: &mut TestAppContext) {
+    let draws = Rc::new(Cell::new(0));
+    let tall = Tall {
+        height: 100.,
+        off: 30.,
+        draws: draws.clone(),
+    };
+    let (tower, cx) = cx.add_window_view(|_, _| Tower(tall));
+    cx.run_until_parked();
+    for height in [120., 140., 160.] {
+        let before = draws.get();
+        tower.update(cx, |tower, cx| {
+            tower.0.height = height;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let drawn = draws.get() - before;
+        assert!((1..=4).contains(&drawn), "{height} px: drawn {drawn} times");
+    }
 }
 
 /// Whatever changes around them: where they stand, how they are rounded and how high they are is

@@ -178,6 +178,8 @@ pub(crate) enum CliEvent {
 pub(crate) struct Origin {
     /// The ended task's `run_id`; not on a hand-over.
     pub run: Option<String>,
+    /// The task of the agent that hands over.
+    pub from: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -707,6 +709,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
             origin: match v["origin"]["kind"].as_str() {
                 Some("task-notification" | "peer") => Some(Origin {
                     run: s(&v["origin"]["runId"]),
+                    from: s(&v["origin"]["from"]),
                 }),
                 _ => None,
             },

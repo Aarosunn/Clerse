@@ -38,7 +38,7 @@ use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::popups::after_close;
-use crate::state::{BtwMode, Mode};
+use crate::state::BtwMode;
 
 /// The open btw panel.
 pub(crate) struct Panel {
@@ -323,12 +323,7 @@ impl Workbench {
             return;
         }
         // The box takes the keys in Normal mode: leave the composer first.
-        if self
-            .live_ref()
-            .is_some_and(|l| l.model.mode == Mode::Insert)
-        {
-            self.model_key("escape", false, window, cx);
-        }
+        self.leave_box(window, cx);
         let input = cx
             .new(|cx| NoteEditor::composer("Ask something about this chat", btw_box(), window, cx));
         self.btw.unsent.extend(self.btw.typed(cx));

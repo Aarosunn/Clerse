@@ -43,10 +43,8 @@ pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
 /// A running call in a few words: "npm test", "Read src/a.rs", "Agent Explore the store".
 fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
     if t.kind == ToolKind::Agent {
-        let known = model.agent_of_call(n.id, &t.id).map(|a| &a.description);
-        let task = known.filter(|d| !d.is_empty()).cloned();
-        let task = task.unwrap_or_else(|| str_of(&t.input, "description"));
-        return plain_line(format!("Agent {task}").trim_end());
+        let task = tool_rows::agent_task(t, model.agent_of_call(n.id, &t.id));
+        return format!("Agent {task}").trim_end().into();
     }
     let (verb, target) = tool_rows::said(t);
     let words = match (verb.as_str(), target.trim()) {

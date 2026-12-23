@@ -237,15 +237,17 @@ impl Live {
     /// Sends calls that only read: nothing shown changes by asking, unless they do not get out.
     pub fn ask(&mut self, calls: Vec<Call>) {
         // Undo tokens, given back as each call is written or fails. A test's outbox is answered
-        // by call (`Model::on_response`), so its handed-out calls stay unsent.
-        let tokens = if cfg!(test) && self.conn.is_none() {
+        // by call (`Model::on_response`), so its handed-out calls stay unsent. With the daemon away
+        // it is as in the app: they are not written.
+        let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
+        let tokens = if outbox {
             vec![None; calls.len()]
         } else {
             self.model.batch_tokens(&calls)
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if self.conn.is_none() {
+            if outbox {
                 self.outbox.push(call);
                 continue;
             }
@@ -257,11 +259,12 @@ impl Live {
                 Ok(req) => self.model.on_sent(req, token),
                 Err(e) => {
                     self.dirty = true;
-                    self.model.on_unwritten(&call, token); // prompts come back
+                    let again = self.model.on_unwritten(&call, token); // prompts come back
                     match e.kind() {
-                        ErrorKind::NotConnected => self.model.set_error("not connected".into()),
+                        ErrorKind::NotConnected => self.model.not_connected(&call, again),
                         // As if it had been on its way: `Incoming::Closed` is among what waits.
-                        ErrorKind::BrokenPipe => {}
+                        ErrorKind::BrokenPipe if again => {}
+                        ErrorKind::BrokenPipe => self.model.lost_click(&call),
                         _ => self.model.set_error(format!("send failed: {e}")),
                     }
                 }

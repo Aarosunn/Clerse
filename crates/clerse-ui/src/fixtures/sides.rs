@@ -36,9 +36,13 @@ pub fn model() -> Model {
         started(
             "b",
             "Write the tests for a permission that times out.",
-            None,
+            Some("Async agent launched successfully."),
         ),
-        started("c", "Trace what a restart does to a pending request.", None),
+        started(
+            "c",
+            "Trace what a restart does to a pending request.",
+            Some("Async agent launched successfully."),
+        ),
         started("d", "Read the release notes.", None),
     ];
     let task = |subject: &str, status| PlanTask {

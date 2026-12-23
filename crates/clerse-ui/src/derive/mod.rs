@@ -27,7 +27,9 @@ use crate::canvas::{layout, views_window};
 use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
-use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
+use crate::state::{
+    Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions, questions_in,
+};
 use crate::terminal_text::shown;
 use crate::viewer;
 

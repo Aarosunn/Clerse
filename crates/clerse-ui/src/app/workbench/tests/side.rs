@@ -1,6 +1,7 @@
 //! A chat's agents: the chip in its head, the list it opens, and the window with a tab for each.
 //! None of it is sent but where the window stands (`canvas.set`).
 use super::*;
+use crate::canvas::scene::ToolState;
 use crate::chat::side::side_win;
 use crate::chat::window::SideHit;
 use crate::state::side_windows::{SideKey, SideKind};
@@ -676,6 +677,52 @@ fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
     });
     settle(&wb, cx);
     assert_eq!(shows(cx).3, "Three call sites");
+}
+
+/// The CLI answers the call at once; the line says how the agent stands, and changes when that does.
+#[gpui::test]
+fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) {
+    let runs = agent(10, 2, "Count the lines");
+    let (wb, cx) = open_with(vec![runs.clone()], cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.tools = serde_json::from_value(json!([
+            {"id": "t10", "name": "Agent", "kind": "agent", "input": {}, "result": "launched",
+             "started_at": 1, "finished_at": 400},
+        ]))
+        .unwrap();
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    let line = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!("a thread")
+            };
+            let row = items.iter().find_map(|it| match it {
+                Item::Tool(r) => Some((r.target.clone(), r.note(), r.state)),
+                _ => None,
+            });
+            row.expect("its line")
+        })
+    };
+    let task = || "Count the lines".to_string();
+    let running = "running in background".to_string();
+    assert_eq!(line(cx), (task(), running, ToolState::Running));
+    let agent = Agent {
+        status: AgentStatus::Done,
+        ended_at: Some(runs.started_at + 42_000),
+        ..runs
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
 }
 
 /// An agent that another agent started stands under that one in the chat's list, a step further in,

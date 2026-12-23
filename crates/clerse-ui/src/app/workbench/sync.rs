@@ -496,6 +496,7 @@ impl Workbench {
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
             self.msg_edit = None;
         }
+        self.keep_steps(&ids, cx);
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         if let Source::Live(l) = &self.source {
@@ -607,6 +608,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
+            let in_box = full && self.in_box;
             let perm_reply = self
                 .perm_reply
                 .as_ref()
@@ -795,6 +797,10 @@ impl Workbench {
                     != perm_reply.as_ref().map(Entity::entity_id)
                 {
                     t.perm_reply = perm_reply;
+                    changed = true;
+                }
+                if t.in_box != in_box {
+                    t.in_box = in_box;
                     changed = true;
                 }
                 if let Some(rm) = reply_meta

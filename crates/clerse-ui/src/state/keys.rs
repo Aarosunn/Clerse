@@ -1,14 +1,12 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use lost::Of;
 use std::path::Path;
 
 /// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
-    let own = |q: Question| match answers.get(&q.question) {
-        Some(Value::String(said)) if q.options.iter().all(|o| o.0 != *said) => Some(said.clone()),
-        _ => None,
-    };
+    let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
     questions(req).into_iter().filter_map(own).collect()
 }
 
@@ -116,6 +114,7 @@ impl Model {
     /// The accounts are `accounts` now: every project's agents are read again.
     pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
         self.accounts = accounts;
+        self.heard_of(|of| matches!(of, Of::Account(_)));
         let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
             .chain(self.project)
             .collect();
@@ -359,8 +358,77 @@ impl Model {
                 {
                     vec![call]
                 }
+                // Settings > Permissions: a folder's own Claude settings.
+                Call::FolderAnswer { .. } => vec![call],
                 Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
-                _ => vec![],
+                // Not the Hub's to send. Every call is named here, so that a new one has to be sorted.
+                Call::ProjectList { .. }
+                | Call::ProjectUpdateMany { .. }
+                | Call::CollectionList { .. }
+                | Call::CollectionMove { .. }
+                | Call::CollectionDelete { .. }
+                | Call::CollectionRestore { .. }
+                | Call::ChatUpdate { .. }
+                | Call::ChatCanvas { .. }
+                | Call::ReplyUpdate { .. }
+                | Call::ProjectAdd { .. }
+                | Call::NodeList { .. }
+                | Call::NodeDelete { .. }
+                | Call::NodeRestore { .. }
+                | Call::BranchCreate { .. }
+                | Call::BranchDock { .. }
+                | Call::TurnSend { .. }
+                | Call::AsideAsk { .. }
+                | Call::AsideList { .. }
+                | Call::AsideCancel { .. }
+                | Call::AsideDelete { .. }
+                | Call::AsideRestore { .. }
+                | Call::AsideBranch { .. }
+                | Call::CanvasGet { .. }
+                | Call::CanvasSet { .. }
+                | Call::ViewList { .. }
+                | Call::ViewCreate { .. }
+                | Call::ViewUpdate { .. }
+                | Call::ViewDelete { .. }
+                | Call::ViewRestore { .. }
+                | Call::AttachmentGet { .. }
+                | Call::TurnResend { .. }
+                | Call::TurnRestore { .. }
+                | Call::ContextUsage { .. }
+                | Call::ContextRefresh { .. }
+                | Call::PlanGet { .. }
+                | Call::TurnCancel { .. }
+                | Call::EventsSubscribe { .. }
+                | Call::InboxList { .. }
+                | Call::AllowRuleList { .. }
+                | Call::AllowRuleDelete { .. }
+                | Call::AllowRuleRestore { .. }
+                | Call::FolderGet { .. }
+                | Call::FolderList { .. }
+                | Call::SettingsGet { .. }
+                | Call::SettingsSet { .. }
+                | Call::AccountList { .. }
+                | Call::AccountModels { .. }
+                | Call::UsageLimits { .. }
+                | Call::UsageRefresh { .. }
+                | Call::UsageCost { .. }
+                | Call::ChatCommands { .. }
+                | Call::DaemonVersion { .. }
+                | Call::DaemonStop { .. }
+                | Call::AgentList { .. }
+                | Call::AgentNodes { .. }
+                | Call::ShellList { .. }
+                | Call::ShellRunning { .. }
+                | Call::ShellOutput { .. }
+                | Call::ShellTell { .. }
+                | Call::ChatDescribe { .. }
+                | Call::ChatSetMode { .. }
+                | Call::ChatGetMode { .. }
+                | Call::ChatClear { .. }
+                | Call::ProjectFiles { .. } => {
+                    self.menu.say(format!("Not sent: {}", method_name(&call)));
+                    vec![]
+                }
             },
         }
     }
@@ -557,6 +625,9 @@ impl Model {
         let Some(q) = qs.get(self.answers.len()) else {
             return vec![];
         };
+        if q.several {
+            return self.key_several(req, q, key);
+        }
         let count = q.options.len();
         // "Other…" is the row after the options.
         let rows = count + usize::from(q.typed);
@@ -583,8 +654,6 @@ impl Model {
             self.own_words = true;
             return vec![];
         }
-        // ponytail: multiSelect questions take one option; add toggling if claude
-        // starts asking multi-select ones in practice.
         let said = match q.optional && i + 1 == count {
             true => Value::Null,
             false => Value::String(q.options[i].0.clone()),
@@ -593,8 +662,67 @@ impl Model {
         self.answer(req, q, said, chosen)
     }
 
-    /// Question `at` of the front request `id` is answered with `text`, the user's own words. Nothing if
-    /// another card or question stands there by now: the words were not meant for that.
+    /// A key on `q`, which takes several answers: a number, or Space on the cursor's row, ticks a
+    /// row or takes the tick off; Enter, or Space on the last row ("Done"), sends what is ticked.
+    fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
+        let count = q.options.len();
+        let done = count + usize::from(q.typed);
+        let row = match key {
+            "j" | "down" => {
+                self.option_cursor = (self.option_cursor + 1).min(done);
+                return vec![];
+            }
+            "k" | "up" => {
+                self.option_cursor = self.option_cursor.saturating_sub(1);
+                return vec![];
+            }
+            "enter" => done,
+            " " => self.option_cursor,
+            k => match k.parse::<usize>() {
+                Ok(n) if (1..=done).contains(&n) => n - 1,
+                _ => return vec![],
+            },
+        };
+        self.option_cursor = row;
+        self.ticked.none = false;
+        if q.optional && row + 1 == count {
+            let label = q.options[row].0.clone();
+            return self.answer(req, q, Value::Null, label);
+        }
+        if row < count {
+            if !self.ticked.options.remove(&row) {
+                self.ticked.options.insert(row);
+            }
+            return vec![];
+        }
+        if row < done {
+            match self.ticked.words.take() {
+                // They are there when the row is picked again.
+                Some(words) => self.keep_words(&req.request_id, words),
+                None => self.own_words = true,
+            }
+            return vec![];
+        }
+        let picked = self.ticked.options.iter().map(|&i| q.options[i].0.clone());
+        let said: Vec<String> = picked.chain(self.ticked.words.clone()).collect();
+        if said.is_empty() {
+            self.ticked.none = true;
+            return vec![];
+        }
+        self.answer(req, q, said.into(), String::new())
+    }
+
+    /// Whether the question the front card shows takes several answers.
+    pub fn takes_several(&self) -> bool {
+        let q = |r| questions(r).into_iter().nth(self.answers.len());
+        (self.front().filter(|r| is_question(r)))
+            .and_then(q)
+            .is_some_and(|q| q.several)
+    }
+
+    /// Question `at` of the front request `id` is answered with `text`, the user's own words; where
+    /// several answers go they are one of them, ticked. Nothing if another card or question stands
+    /// there by now: the words were not meant for that.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
         self.front_moved();
@@ -603,6 +731,15 @@ impl Model {
             return vec![];
         };
         match questions(&req).get(at) {
+            Some(q) if q.typed && q.several => {
+                match q.options.iter().position(|o| o.0 == words) {
+                    Some(same) => drop(self.ticked.options.insert(same)),
+                    None => self.ticked.words = Some(words.into()),
+                }
+                self.ticked.none = false;
+                self.option_cursor = q.options.len() + 1;
+                vec![]
+            }
             Some(q) if q.typed => self.answer(&req, q, Value::String(words.into()), words.into()),
             _ => vec![],
         }
@@ -618,6 +755,7 @@ impl Model {
         chosen: String,
     ) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
+        self.ticked = Ticks::default();
         self.option_cursor = 0;
         if self.answers.len() < questions(req).len() {
             return vec![]; // next question
@@ -627,12 +765,7 @@ impl Model {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
         if let Some(tid) = &req.tool_use_id {
-            let summary: String = self
-                .answers
-                .values()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let summary = super::chosen(&self.answers, &questions(req));
             self.question_answers.insert(
                 tid.clone(),
                 if summary.is_empty() {
@@ -690,10 +823,14 @@ impl Model {
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
         // Of an answer that is on its way the daemon says what became of it.
-        let kept = self.answers_kept.remove(id).map(|(_, answers)| answers);
+        let kept = self.answers_kept.remove(id);
         if !self.sent_words.contains_key(id) {
-            let answers = kept.as_ref().or(was_front.then_some(&self.answers));
-            words.extend(answers.map_or(vec![], |a| own_words_in(a, req)));
+            let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
+            let so_far = kept.or(was_front.then_some((&self.answers, &self.ticked)));
+            if let Some((answers, ticked)) = so_far {
+                words.extend(own_words_in(answers, req));
+                words.extend(ticked.words.clone());
+            }
         }
         words.extend(crate::hub::live::request_left(
             &mut self.menu,
@@ -729,14 +866,26 @@ impl Model {
             self.lost_reasons.insert(id.into(), (node, reason.into()));
         }
         let last = questions(req).pop();
-        if self.front_request() == Some(id)
-            && let Some(last) = last
-        {
-            let said = self.answers.remove(&last.question);
-            // What the user wrote is there again when "Other…" is picked again.
-            if let Some(Value::String(words)) = said
-                && last.options.iter().all(|o| o.0 != words)
-            {
+        // Another card may stand in front by now.
+        let (answers, ticked) = match self.answers_kept.get_mut(id) {
+            Some((_, answers, ticked)) => (answers, ticked),
+            None if self.answers_of.as_deref() == Some(id) => (&mut self.answers, &mut self.ticked),
+            None => return,
+        };
+        if let Some(last) = last {
+            let said = answers.remove(&last.question);
+            let words = said.as_ref().and_then(|said| own_words_to(&last, said));
+            if let Some(Value::Array(all)) = said {
+                // Ticked as they were: only "Done" is asked again.
+                let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
+                let options = all.iter().filter_map(place).collect();
+                *ticked = Ticks {
+                    options,
+                    words,
+                    none: false,
+                };
+            } else if let Some(words) = words {
+                // What the user wrote is there again when "Other…" is picked again.
                 self.lost_reasons.insert(id.into(), (node, words));
             }
         }
@@ -778,4 +927,14 @@ impl Model {
     pub fn question_index(&self) -> usize {
         self.answers.len()
     }
+}
+
+/// The user's own words in `said`, the answer to `q`: what is none of its options.
+fn own_words_to(q: &Question, said: &Value) -> Option<String> {
+    let all = match said {
+        Value::Array(all) => &all[..],
+        one => std::slice::from_ref(one),
+    };
+    let own = |said: &&str| q.options.iter().all(|o| o.0 != *said);
+    (all.iter().filter_map(Value::as_str).find(own)).map(str::to_string)
 }

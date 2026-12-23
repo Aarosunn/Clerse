@@ -389,7 +389,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
             index: 0,
             opens: false,
             also: None,
-            shell: None,
+            background: None,
         }));
     }
     if let Some(answer) = answer_of(model, a) {

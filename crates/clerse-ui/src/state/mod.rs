@@ -178,6 +178,38 @@ pub struct Question {
     pub optional: bool,
     /// It may be answered in the user's own words.
     pub typed: bool,
+    /// It takes several answers: its rows are ticked, and "Done" sends them.
+    pub several: bool,
+}
+
+/// What is ticked for a question that takes several answers, until it is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ticks {
+    /// By place in [`Question::options`].
+    pub options: std::collections::BTreeSet<usize>,
+    /// The user's own words, "Other\u{2026}".
+    pub words: Option<String>,
+    /// Enter came with nothing ticked: the card says why nothing went out.
+    pub none: bool,
+}
+
+/// `answers` to `qs` as one reads them. The user's own words stand in quotes: a comma in them does not
+/// begin another answer.
+pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let mut all = vec![];
+    for (question, said) in answers {
+        let q = qs.iter().find(|q| q.question == *question);
+        let own = |said: &str| q.is_some_and(|q| q.options.iter().all(|o| o.0 != said));
+        let said = match said {
+            Value::Array(several) => &several[..],
+            one => std::slice::from_ref(one),
+        };
+        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
+            true => format!("\u{201c}{s}\u{201d}"),
+            false => s.to_string(),
+        }));
+    }
+    all.join(", ")
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -192,7 +224,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 }
 
 /// The questions in a `question` call's input.
-fn questions_in(input: &Value) -> Vec<Question> {
+pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
     let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
@@ -211,6 +243,7 @@ fn questions_in(input: &Value) -> Vec<Question> {
                 options,
                 optional,
                 typed: q.get("typed").and_then(Value::as_bool) == Some(true),
+                several: q.get("multiSelect").and_then(Value::as_bool) == Some(true),
             }
         })
         .collect()
@@ -331,10 +364,12 @@ pub struct Model {
     pub option_cursor: usize,
     /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
     pub own_words: bool,
+    /// The ticks of the front request's question, when it takes several answers.
+    pub ticked: Ticks,
     answers: Map<String, Value>,
     /// The request those two are for, and those of cards that gave way to another one meanwhile.
     answers_of: Option<String>,
-    answers_kept: HashMap<String, (usize, Map<String, Value>)>,
+    answers_kept: HashMap<String, (usize, Map<String, Value>, Ticks)>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
@@ -392,8 +427,17 @@ pub struct Model {
     /// The `view.create`s of texts by another window that ours went over, until each is made;
     /// whether it is on its way.
     other_texts: Vec<(Call, bool)>,
-    /// What has to go out for those two.
+    /// What has to go out for those two, and for `again`.
     pub(crate) view_calls: Vec<Call>,
+    /// Values the user set that did not get to the daemon, or nobody knows (`state::lost`).
+    again: Vec<lost::Again>,
+    /// Other calls that got no answer, until a list tells whether they were done.
+    lost_clicks: Vec<lost::LostClick>,
+    /// Those that were not since the connection broke, and whether that is sure.
+    lost_said: Vec<(&'static str, bool)>,
+    /// Names of chats and branches the daemon refused, for their fields; whether it was the one in
+    /// the tab.
+    pub(crate) names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
     abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
@@ -528,6 +572,8 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
+    /// The project was opened at a chat, which is on screen wherever its camera was left.
+    pub opened_at_chat: bool,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -614,6 +660,7 @@ impl Model {
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
+            ticked: Ticks::default(),
             answers: Map::new(),
             answers_of: None,
             answers_kept: HashMap::new(),
@@ -660,6 +707,10 @@ impl Model {
             sent_words: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
+            again: vec![],
+            lost_clicks: vec![],
+            lost_said: vec![],
+            names_back: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -698,6 +749,7 @@ impl Model {
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            opened_at_chat: false,
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
@@ -1108,6 +1160,7 @@ mod folder;
 mod heard;
 mod keys;
 pub mod looks;
+mod lost;
 mod nav;
 pub mod no_daemon;
 mod notes;

@@ -67,6 +67,29 @@ fn the_filter_keeps_canvases_whose_name_or_chat_holds_its_text() {
     assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
 }
 
+/// A canvas the filter found by a chat's title opens at that chat, the newest of several; one
+/// found by its name, or without a filter, where one was last.
+#[test]
+fn a_canvas_found_by_a_chat_opens_at_that_chat() {
+    let mut ns = turn(1, None, "dark mode", NOW - 9 * MIN);
+    ns.extend(turn(3, None, "Dark mode again", NOW - 5 * MIN));
+    ns.extend(turn(5, None, "tests", NOW));
+    let l = live(vec![(project(1, "alpha", 0), ns)]);
+    let opened = |typed: &[&str]| {
+        let mut st = MenuState::default();
+        keys(&mut st, &l, typed);
+        match key(&mut st, &l, "enter") {
+            Some(Action::Open { project: 1, node }) => node,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(opened(&["/", "d", "a", "r", "k", "down"]), Some(4));
+    assert_eq!(opened(&["/", "t", "e", "s", "down"]), Some(6));
+    assert_eq!(opened(&["/", "a", "l", "p", "down"]), None);
+    assert_eq!(opened(&["/", "down"]), None);
+    assert_eq!(opened(&[]), None);
+}
+
 /// Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc
 /// never leaves the Hub list"). In the field it clears and closes the filter; on the list it
 /// closes an open filter (after range, marks and cut, H4a), then does nothing. Enter or Down

@@ -415,6 +415,84 @@ fn ask_user_question_answers_with_the_picked_label() {
     );
 }
 
+/// A question that takes several answers: a row is ticked and the tick taken off again, nothing goes
+/// out before Enter, and then all that is ticked, as a list in the order of the rows.
+#[test]
+fn a_question_that_takes_several_answers_waits_for_enter() {
+    let two = json!({"questions": [
+        {"question": "Which?", "multiSelect": true,
+            "options": [{"label": "A"}, {"label": "B, C"}, {"label": "D"}]},
+        {"question": "And?", "options": [{"label": "E"}]},
+    ]});
+    let asked = |input: &Value| {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q",
+            "AskUserQuestion",
+            input.clone(),
+        )));
+        m
+    };
+    let answers = |calls: &[Call]| match calls {
+        [
+            Call::PermissionRespond {
+                updated_input: Some(v),
+                ..
+            },
+        ] => v["answers"].clone(),
+        _ => panic!("{calls:?}"),
+    };
+    let mut m = asked(&two);
+    assert!(m.takes_several());
+    assert!(m.key("enter").is_empty(), "nothing is ticked");
+    assert!(m.ticked.none && m.question_index() == 0);
+    // 3, then 1 by the cursor, 2 on and off and on.
+    assert!(press(&mut m, &["3", "k", "k", " ", "2", "2", "2"]).is_empty());
+    assert_eq!(m.ticked.options, [0, 1, 2].into());
+    assert!(!m.ticked.none);
+    assert!(press(&mut m, &["1", "enter"]).is_empty());
+    assert!(m.question_index() == 1 && !m.takes_several());
+    assert_eq!(m.ticked, Ticks::default());
+    assert_eq!(
+        answers(&m.key("1")),
+        json!({"Which?": ["B, C", "D"], "And?": "E"})
+    );
+
+    // Own words are one of them: written, taken off, written again, sent from the last row.
+    let one = json!({"questions": [two["questions"][0]]});
+    let mut m = asked(&one);
+    m.key("4");
+    assert!(std::mem::take(&mut m.own_words));
+    assert!(m.answer_in_words("q", 0, " mine ").is_empty());
+    assert_eq!(m.ticked.words.as_deref(), Some("mine"));
+    m.key("4");
+    assert_eq!((m.own_words, m.ticked.words.clone()), (false, None));
+    assert_eq!(m.take_lost_reason("q").as_deref(), Some("mine"));
+    m.answer_in_words("q", 0, "mine");
+    // What reads as an option is that option.
+    m.answer_in_words("q", 0, "D");
+    let sent = m.key(" ");
+    assert_eq!(answers(&sent), json!({"Which?": ["D", "mine"]}));
+    // The daemon did not get it: ticked as before.
+    m.not_answered("q", None);
+    assert_eq!(m.ticked.options, [2].into());
+    assert_eq!(answers(&m.key("enter")), json!({"Which?": ["D", "mine"]}));
+
+    // It times out: the ticked words are not lost.
+    let mut m = asked(&one);
+    m.answer_in_words("q", 0, "mine");
+    m.key("1");
+    m.drop_permission("q");
+    let back: Vec<_> = m.returned.iter().map(|(_, w)| w.text.as_str()).collect();
+    assert_eq!(back, ["mine"]);
+
+    // One that needs no answer has a row for that.
+    let mut left = one.clone();
+    left["questions"][0]["optional"] = json!(true);
+    let calls = press(&mut asked(&left), &["1", "4"]);
+    assert_eq!(answers(&calls), json!({"Which?": null}));
+}
+
 /// A form of Antigravity's: what need not be answered has a row of its own for that.
 #[test]
 fn an_optional_question_can_be_left_empty() {
@@ -1045,4 +1123,73 @@ fn words_on_a_card_behind_another_one_go_to_the_box_too() {
     m.apply(gone("y", PermissionOutcome::TimedOut));
     assert_eq!(m.returned, [(2, "neither".into())]);
     assert_eq!(m.front_request(), Some("x"));
+}
+
+/// What is ticked waits with its card too, and an answer that did not arrive while another card is
+/// in front is ticked again on its own.
+#[test]
+fn ticks_stay_with_their_card() {
+    let one = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    let ask = |id: &str, node_id| {
+        let mut r = permission(id, "AskUserQuestion", one.clone());
+        r.node_id = node_id;
+        Event::ControlRequest(r)
+    };
+    let come = |m: &mut Model| {
+        m.apply(Event::NodeCreated {
+            node: node(9, None, Role::User),
+        });
+        assert_eq!(m.front_request(), Some("x"));
+    };
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    m.key("2");
+    m.answer_in_words("y", 0, "mine");
+    come(&mut m);
+    assert_eq!(m.ticked, Ticks::default());
+    m.key("1");
+    m.drop_permission("x");
+    assert_eq!(m.ticked.options, [1].into());
+    assert_eq!(m.ticked.words.as_deref(), Some("mine"));
+
+    // Its card goes away behind the other one: the words are not lost.
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    m.answer_in_words("y", 0, "mine");
+    come(&mut m);
+    m.drop_permission("y");
+    assert_eq!(m.returned.len(), 1);
+    assert_eq!(m.returned[0].1.text, "mine");
+
+    // Sent, not arrived, and not in front any more.
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    assert_eq!(press(&mut m, &["2", "enter"]).len(), 1);
+    come(&mut m);
+    m.not_answered("y", None);
+    m.drop_permission("x");
+    assert_eq!(
+        (m.question_index(), m.ticked.options.clone()),
+        (0, [1].into())
+    );
+}
+
+/// Own words stand in quotes among the answers: a comma in them does not begin another one.
+#[test]
+fn own_words_are_quoted_in_what_was_chosen() {
+    let ask = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "Capers"}]}]});
+    let mut m = model();
+    let mut ask = permission("q", "AskUserQuestion", ask);
+    ask.tool_use_id = Some("t".into());
+    m.apply(Event::ControlRequest(ask));
+    m.key("1");
+    m.answer_in_words("q", 0, "tofu, a little");
+    m.key("enter");
+    let said: Vec<_> = m.question_answers.values().collect();
+    assert_eq!(said, ["Capers, \u{201c}tofu, a little\u{201d}"]);
 }

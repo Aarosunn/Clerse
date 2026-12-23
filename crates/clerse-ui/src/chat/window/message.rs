@@ -309,12 +309,13 @@ impl ThreadWindow {
                                 key,
                                 label.clone(),
                                 k == 0,
+                                None,
                                 click,
                             ))
                             .into_any_element()
                     })
                     .collect();
-                ui::question_card(question, "", false, rows).into_any_element()
+                ui::question_card(question, None, "", false, rows).into_any_element()
             }
             Item::Folder(f, later) => {
                 use clerse_protocol::{
@@ -358,17 +359,17 @@ impl ThreadWindow {
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key. Only
-                // the front card, which has the cursor, has the open field of "Other…", the row
-                // before "decline".
+                // the front card, which has the cursor, has the open field of "Other…", the last
+                // row with a number.
                 let has_cursor = p.options.iter().any(|o| o.primary);
                 let field = (self.perm_reply.as_ref()).filter(|_| has_cursor);
-                let other = p.options.len().saturating_sub(2);
+                let other = p.options.iter().rposition(|o| o.key.parse::<u32>().is_ok());
                 let rows = p
                     .options
                     .iter()
                     .enumerate()
                     .map(|(k, o)| {
-                        if let Some(input) = field.filter(|_| k == other) {
+                        if let Some(input) = field.filter(|_| Some(k) == other) {
                             let input = input.clone().into_any_element();
                             return ui::question_field(o.key.clone(), input).into_any_element();
                         }
@@ -382,6 +383,7 @@ impl ThreadWindow {
                             o.key.clone(),
                             o.label.clone(),
                             primary,
+                            o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
                                     f(e, w, cx)
@@ -397,7 +399,8 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(
                     &p.title,
-                    &ui::perm_timeout_label(p.seconds_left),
+                    p.takes_several().then_some(self.in_box),
+                    &ui::perm_timeout_label(p.seconds_left, self.in_box),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
                 )
@@ -446,7 +449,7 @@ impl ThreadWindow {
                     ui::permission_card_reply(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
                         ui::perm_timeout_soon(p.seconds_left),
                         facts,
                         input.clone().into_any_element(),
@@ -458,7 +461,7 @@ impl ThreadWindow {
                     ui::permission_card_with_soon(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
                         facts,
