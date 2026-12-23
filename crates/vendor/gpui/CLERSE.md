@@ -73,6 +73,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   enlarges least, which makes a chain of lines painted from top to bottom: 1,000 lines of code went through 4.1 million
   nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
   random places cost about five times what they did; nothing we paint is like that.
+- `src/text_system/line_layout.rs`: which lines belong to a kept part is looked up in a set, not in a list.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
