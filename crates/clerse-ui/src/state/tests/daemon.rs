@@ -1571,3 +1571,48 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
         assert_eq!(after(outcome, reason, None), said);
     }
 }
+
+/// A new note from a menu is a step: `u` took back the one before it instead. A View made with
+/// something in it is none: the daemon may have handed back one that stood already.
+#[test]
+fn u_takes_back_a_new_note() {
+    let mut m = model();
+    m.connected = true;
+    m.view = View::Canvas;
+    let make = |text: Option<&str>| {
+        let mut item = clerse_protocol::ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: text.map(Into::into),
+            media_type: None,
+            data: None,
+        };
+        if text == Some("fn main() {}") {
+            item.kind = clerse_protocol::ViewKind::File;
+        }
+        Call::ViewCreate {
+            project_id: 1,
+            node_id: None,
+            linked_id: None,
+            state: Default::default(),
+            item,
+        }
+    };
+    let answered = |m: &mut Model, call: &Call, id: i64| {
+        let Call::ViewCreate { item, .. } = call else {
+            unreachable!()
+        };
+        let view = json!({"id": id, "project_id": 1, "node_id": null, "linked_id": null,
+            "state": "open", "item": item, "created_at": 0, "updated_at": 0});
+        m.on_response(call, Ok(view));
+        assert!(m.views.iter().any(|v| v.id == id), "read");
+    };
+    answered(&mut m, &make(Some("")), 7);
+    answered(&mut m, &make(Some("fn main() {}")), 8);
+    assert_eq!(m.undo(), [Call::ViewDelete { view_id: 7 }]);
+    assert_eq!(m.status, "undid new note");
+    assert_eq!(m.redo(), [Call::ViewRestore { view_id: 7 }]);
+}
