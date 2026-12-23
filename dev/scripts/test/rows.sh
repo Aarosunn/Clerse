@@ -141,18 +141,18 @@ row() {
   row_msg= row_late=
   row_id=$id
   if "$fn" && [ -z "$row_late" ]; then
-    sleep 0.3
+    screen_still 2
     row_take_shot "$shot"
     [ -z "${LIVE_KEEP_MAPS:-}" ] || cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json"
     record "$id" PASS "${row_msg:-ok}" "$shot"
   else
-    sleep 0.3
+    screen_still 2
     row_take_shot "$shot"
     cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null
     record "$id" FAIL "${row_late:+$row_late; }${row_msg:-check failed}" "$shot"
     row_clean
   fi
-  keys -k Escape -s 200 2>/dev/null
+  keys -k Escape 2>/dev/null
 }
 row_clean() {
   [ -n "$(chat 2>/dev/null)" ] || return 0
@@ -183,6 +183,12 @@ ui_wait=5
 pc() { pointer_hover "$1" "$2"; screen_still 1; pointer_down; pointer_up; screen_still "${3:-1}"; }
 chat() { root_id "${1:-1}"; }
 cvs() { q canvas.get '{"project_id":1}'; }
+cam_saved() {
+  local cam
+  ui_is '.moving | not' && cam=$(cvs | jq -c '[.camera.x, .camera.y, .camera.zoom]') || return 1
+  ui_jq -e --argjson c "$cam" '((.zoom - $c[2]) | fabs) < 0.0001 and ((.cam[0] - $c[0]) | fabs) < 0.2
+    and ((.cam[1] - $c[1]) | fabs) < 0.2' >/dev/null 2>&1
+}
 snap() { capture "$live_work/$1.png"; echo "$live_work/$1.png"; }
 ae() { magick compare -metric AE -fuzz 6% "$1" "$2" null: 2>&1 | awk '{print int($1)}'; }
 gesture() {
@@ -194,7 +200,7 @@ gesture() {
 row_late=
 not_ready() { row_late=$*; return 1; }
 OC_MIN=300
-OC_CLOSE="keys -k Escape -s 300"
+OC_CLOSE="keys -k Escape"
 oc_changed() { [ "$(ae "$1" "$(snap oc-after)")" -gt "$OC_MIN" ]; }
 oc_back() { live_park; [ "$(ae "$1" "$(snap oc-back)")" -le 300 ]; }
 opens_and_closes() {
@@ -225,7 +231,7 @@ turn_done() {
   [ -z "$real" ] || n=160
   for i in $(seq "$n"); do
     if [ "$(streaming_count)" = 0 ]; then return 0; fi
-    if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then live_answer_card y; sleep 1; else sleep 0.5; fi
+    if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then live_answer_card y; until_ok 3 pending_is 0; else sleep 0.5; fi
   done
   fail "a turn did not finish in $((n / 2)) s"; return 1
 }
@@ -253,7 +259,6 @@ s_M33() {
   retitle_first
   until_ok 15 pending_is 1 || { fail "no permission card after the first prompt"; return 1; }
   q events.subscribe '{"project_id":1}' | jq -e '.[0].tool_name == "Write"' >/dev/null || { fail "the card is not for Write"; return 1; }
-  sleep 1
   answer y || return 1
   [ "$(allows)" -ge 1 ] || { [ -n "$real" ] || { fail "claude did not receive an allow"; return 1; }; }
   turn_done || return 1
@@ -290,11 +295,11 @@ stopped() {
 s_M73() {
   local text="yes and any day too" tip
   live_send card-one && until_ok 10 user_is card-one || { fail "the first message was not sent"; return 1; }
-  wait_for perm-card && sleep 0.9
+  wait_for perm-card && wait_ui .card_takes_keys 2
   keys "'$text'"
   typed_not_answered "typing on after a send" || return 1
   answer n || return 1
-  until_ok 15 streaming_is0; sleep 0.5
+  until_ok 15 streaming_is0
   tip=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
   q turn.send "{\"node_id\":$tip,\"prompt\":\"card-two\"}" >/dev/null
   wait_for perm-card || { fail "no second card"; return 1; }
@@ -317,7 +322,7 @@ s_M70() {
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
   pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
-  keys -k Escape -s 300
+  keys -k Escape
   answer y || return 1
   until_ok $([ -n "$real" ] && echo 60 || echo 20) user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
   until_ok 15 pending_is 1 || true
@@ -333,8 +338,7 @@ s_M67() {
 s_M68() {
   local n last
   n=$(user_count)
-  compose || return 1; keys -k Up -s 300 -k Up
-  sleep 0.5
+  compose || return 1; keys -k Up -k Up; screen_still 2
   keys -k Return
   until_ok 10 users_gt "$n" ||
     { fail "Up, Up, Enter sent nothing: $(users)"; return 1; }
@@ -345,24 +349,24 @@ s_M68() {
   row_msg="Up Up Enter sent an earlier message again: $last"
 }
 s_M66() {
-  compose || return 1; keys "@hel" -s 1500 -k Return -s 300 " look" -k Return
+  compose || return 1; keys "@hel" && screen_still 3 && keys -k Return && screen_still 2 && keys " look" -k Return
   until_ok 10 user_has "@hello.txt" || { fail "no stored message with @hello.txt: $(users)"; return 1; }
   turn_done || return 1
 }
 s_M64() {
   local n=$(user_count)
-  compose || return 1; keys / -s 800 "$slash_model" -s 400
+  compose || return 1; keys / && screen_still 2 && keys "$slash_model" && screen_still 2
   keys -k Return
   wait_for picker-panel "$ui_wait" || { fail "/model opened no picker"; return 1; }
   live_shot rows/M64-model.png
   keys -k Escape
   wait_gone picker-panel || { fail "Esc did not close the picker of /model"; return 1; }
-  keys -k Escape -s 300
+  keys -k Escape
   [ "$(user_count)" = "$n" ] || { fail "a / command went out as a turn"; return 1; }
 }
 s_M65() {
   local n=$(user_count)
-  compose || return 1; keys /vim -s 500
+  compose || return 1; keys /vim && screen_still 2
   keys -k Return
   local x y w h
   read -r x y w h < <(ui_box "$(cw)/composer-box") || return 1
@@ -371,9 +375,9 @@ s_M65() {
   live_shot rows/M65-note.png
   # ADR 0036: the app keeps unsent text over its own restart.
   until_ok 5 box_kept /vim || { fail "/vim is not in the file of unsent text"; return 1; }
-  keys -M ctrl a -m ctrl -k BackSpace -s 200
+  keys -M ctrl a -m ctrl -k BackSpace
   until_ok 5 box_not_kept /vim || { fail "/vim is still in the box after BackSpace"; return 1; }
-  keys -k Escape -s 200
+  keys -k Escape
 }
 box_kept() { grep -qsF -- "$1" "$CLERSE_DATA_DIR"/unsent/*/unsent.json; }
 box_not_kept() { ! box_kept "$1"; }
@@ -382,17 +386,15 @@ s_M56() {
   pointer_start
   for m in bypass auto; do
     click_on "win-$c/win-mode-frame-$c" && until_ok "$ui_wait" mode_is "$c" "$m" || { fail "pill click did not store $m"; return 1; }
-    sleep 0.5
   done
   row_msg="auto -> bypass -> auto stored by the daemon"
 }
 s_M62() {
   live_focus_composer
   opens_and_closes keys -M ctrl m -m ctrl || return 1
-  keys -M ctrl m -m ctrl -s 800 "$pick_model" -s 300 -k Return
-  sleep 0.8
+  keys -M ctrl m -m ctrl && screen_still 2 && keys "$pick_model" -k Return; screen_still 2
   prompt "$p_model" || return 1
-  [ -n "$real" ] || { sleep 1; grep -q -- '--model' "$FAKE_CLAUDE_LOG" || { fail "no --model in claude's argv"; return 1; }; }
+  [ -n "$real" ] || { until_ok 5 grep -q -- '--model' "$FAKE_CLAUDE_LOG" || { fail "no --model in claude's argv"; return 1; }; }
   turn_done || return 1
   [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
 }
@@ -409,9 +411,9 @@ s_M58() {
 
 s_M14() {
   local a b
-  pointer_move 700 600; sleep 0.8; a=$(snap h-a)
+  pointer_move 700 600; screen_still 2; a=$(snap h-a)
   hover_msg || { fail "hovering the first message showed no buttons"; return 1; }
-  sleep 0.5; b=$(snap h-b)
+  screen_still 2; b=$(snap h-b)
   [ "$(ae "$a" "$b")" -gt 10 ] || { fail "hovering the first message showed no action row"; return 1; }
 }
 s_M17() {
@@ -427,7 +429,8 @@ s_M17() {
 s_M15() {
   command -v wl-paste >/dev/null || { fail "wl-paste missing"; return 1; }
   hover_msg && click_on "$(cw)/copy-$(chat)-0" || { fail "no copy button under the message"; return 1; }
-  sleep 1
+  copied() { [ "$(live_clipboard)" = hello ]; }
+  until_ok 3 copied
   local got
   got=$(live_clipboard) || return 1
   [ "$got" = "hello" ] || { fail "clipboard holds \"$got\", not the message"; return 1; }
@@ -450,25 +453,25 @@ zoom_not() { local z; z=$(cvs | jq '.camera.zoom'); [ "$z" != "$1" ]; }
 s_C5() {
   local x0 x1
   x0=$(cvs | jq '.camera.x')
-  keys -M shift l -m shift; sleep 1.5
+  keys -M shift l -m shift; until_ok 5 cam_saved
   x1=$(cvs | jq '.camera.x')
   [ "$x0" != "$x1" ] || { fail "camera x stayed $x0 after Shift+L"; return 1; }
   row_msg="camera x $x0 -> $x1"
-  keys -M shift h -m shift; sleep 1.5
+  keys -M shift h -m shift; until_ok 5 cam_saved
 }
 s_C4() {
   local x0 x1
   x0=$(cvs | jq -c '[.camera.x, .camera.y]')
-  pointer_drag 300 600 420 560 middle; sleep 1.5
+  pointer_drag 300 600 420 560 middle; until_ok 5 cam_saved
   x1=$(cvs | jq -c '[.camera.x, .camera.y]')
-  pointer_drag 420 560 300 600 middle; sleep 1
+  pointer_drag 420 560 300 600 middle; until_ok 5 cam_saved
   [ "$x0" != "$x1" ] || { fail "camera stayed $x0 after a middle drag"; return 1; }
   row_msg="camera $x0 -> $x1"
 }
 sec_saved() { [ "$(cvs | jq '[.sections[]?] | length')" -ge 1 ]; }
 
 s_M19() {
-  keys -k Escape -s 300 b; sleep 1
+  keys -k Escape b
   compose || return 1; keys "'branch one'" -k Return
   until_ok 10 user_is "branch one" || { fail "no branch node: $(nodes)"; return 1; }
   q node.list '{"project_id":1}' | jq -e '. as $n | any($n[]; .content.text == "branch one" and (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' >/dev/null ||
@@ -495,7 +498,7 @@ s_V13() {
     turn_done || return 1
   fi
   n=$(q view.list '{"project_id":1}' | jq length)
-  keys -k Escape -s 300 o; sleep 1.5
+  keys -k Escape o
   until_ok 6 views_n_gt "$n" ||
     { fail "o opened no View"; return 1; }
 }
@@ -514,7 +517,7 @@ s_RESTART() {
   sections_saved || { drag_to "$(csec)/section-title" 40,0 && until_ok 5 sections_saved; } || { fail "a drag of the section's title saved no section"; return 1; }
   cam0=$(cvs | jq -c '.sections')
   live_stop_daemon kill
-  sleep 2
+  wait_for canvas-no-daemon
   live_shot rows/RESTART-offline.png
   live_start_daemon || { fail "daemon did not restart"; return 1; }
   sleep 4
@@ -537,8 +540,7 @@ reset_view() {
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_launch_ui || return 1
   click_on ws-row-0
-  until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2
-  sleep 1
+  until_ok 10 live_canvas_ready && wait_still || echo "rows: the canvas did not come back after reset_view" >&2
 }
 
 only_b=1
