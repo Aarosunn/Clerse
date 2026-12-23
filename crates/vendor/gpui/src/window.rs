@@ -3333,6 +3333,20 @@ impl Window {
         (engine.exact_size(layout_id)).map(|v| px(v / scale_factor))
     }
 
+    /// Where the given LayoutId, rounded to `origin`, stood before that, and its size.
+    pub(crate) fn exact_layout_bounds(
+        &mut self,
+        layout_id: LayoutId,
+        origin: Point<Pixels>,
+    ) -> Bounds<Pixels> {
+        let pixel = px(1. / self.scale_factor());
+        let past = |v: Pixels| if v < pixel / 2. { v } else { v - pixel };
+        Bounds {
+            origin: origin + self.layout_fraction(layout_id).map(past),
+            size: self.exact_layout_size(layout_id),
+        }
+    }
+
     /// How much of a column the given LayoutId takes, with its margins, before it was rounded to
     /// device pixels.
     ///

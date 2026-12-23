@@ -1,4 +1,5 @@
-//! The five scenarios of `dev/scripts/tools/perf.sh`, a zoom over long replies, and changes, files
+//! The five scenarios of `dev/scripts/tools/perf.sh`, zooms over long replies and over
+//! 20 windows, and changes, files
 //! and outputs of 5,000 lines, for a fixed number of frames, counted instead of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
 //! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
 //! numbers are the same on every machine and under any load. `working` and
@@ -286,6 +287,27 @@ fn long_reply() -> String {
             )
         })
         .collect()
+}
+
+/// Twenty windows are zoomed under the fingers, from 90% to 30% and back, a percent a frame.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn zoom_tiles(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("perf-tiles-20").unwrap(), cx);
+    sized(cx);
+    let at = point(px(800.), px(500.));
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, at.map(f32::from), cx));
+        cx.run_until_parked();
+    };
+    to(cx, 0.9);
+    let mut zooms = Vec::with_capacity(FRAMES);
+    count("zoom-tiles", cx, |i, cx| {
+        to(cx, 0.3 + (i as f32 + 1. - 60.).abs() / 100.);
+        zooms.push(wb.read_with(cx, |t, _| t.camera.zoom));
+    });
+    zooms.dedup();
+    assert_eq!(zooms.len(), FRAMES, "every step zoomed");
 }
 
 /// A chat of two long replies is zoomed from 200% to 100% and back, a step a frame.

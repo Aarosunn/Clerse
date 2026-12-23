@@ -38,7 +38,7 @@ pub(crate) mod scap_screen_capture;
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Font, FontId, FontMetrics, FontRun,
-    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, Layer, LineLayout, Pixels, PlatformInput,
+    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, Layer, LineLayout, Pixels, Placement, PlatformInput,
     Point, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
     ShapedRun, SharedString, Size, SvgRenderer, SvgSize, SystemWindowTab, Task, TaskLabel, Window,
     WindowControlArea, hash, point, px, size,
@@ -868,7 +868,7 @@ pub(crate) struct PlatformInputHandler {
     /// The layer the handler was painted in, which wants it back for the next frame.
     pub(crate) layer: Option<Rc<Layer>>,
     /// How far that layer stands from the positions the handler knows.
-    offset: Point<Pixels>,
+    place: Placement,
 }
 
 #[cfg_attr(
@@ -884,12 +884,12 @@ impl PlatformInputHandler {
             cx,
             handler,
             layer: None,
-            offset: Point::default(),
+            place: Placement::default(),
         }
     }
 
-    pub fn set_offset(&mut self, offset: Point<Pixels>) {
-        self.offset = offset;
+    pub(crate) fn set_place(&mut self, place: Placement) {
+        self.place = place;
     }
 
     fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
@@ -969,7 +969,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
             .flatten()?;
-        Some(bounds + self.offset)
+        Some(self.place.bounds(bounds))
     }
 
     #[allow(dead_code)]
@@ -992,12 +992,12 @@ impl PlatformInputHandler {
             window,
             cx,
         )?;
-        Some(bounds + self.offset)
+        Some(self.place.bounds(bounds))
     }
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
-        let point = point - self.offset;
+        let point = self.place.undo(point);
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()
