@@ -584,6 +584,16 @@
   .play .tflash { color: #9DB38C; transition: opacity .5s; }
   .play .tflash.gone { opacity: 0; }
   .play .tperm-said { color: #C9BBB5; font-size: 13px; }
+  .play .tperm-d { color: #B8ABA5; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; } .play .tperm-d + .tperm-d { margin-top: -5px; }
+  /* A typed answer, answers to tick, and the row that ends them. */
+  .play .tq .tq-opts i { flex: none; box-sizing: border-box; display: grid; place-items: center; width: 13px; height: 13px; border: 1px solid #4D4744; border-radius: 4px; } .play .tq .tq-opts i.on { border: 0; background: #E1DBD2; color: #1D1918; } .play .tq .tq-opts i svg { width: 10px; height: 10px; }
+  .play .cwin .tq .tq-opts button kbd { background: #45403D; color: #E9DDD8; } .play .cwin .tq .tq-opts button.at kbd, .play .tq-own kbd { background: #D7754F; color: #1E1D1C; } .play .tq kbd.wide { padding: 0 5px; }
+  .play .tq-own { display: flex; align-items: center; gap: 9px; padding-left: 5px; } .play .tq-own input { all: unset; box-sizing: border-box; flex: 1; min-width: 0; padding: 5px 10px; border-radius: 7px; background: rgba(0, 0, 0, .28); color: var(--text); font: 13.5px/1.45 var(--win-ui, var(--ui)); caret-color: #E0A08C; } .play .tq-own input::placeholder { color: #8A7F7A; }
+  /* A folder's own settings: what would run, then three plain answers. */
+  .play .tfold-c { margin: 6px 0 4px 19px; } .play .tfold-c .tperm-d { display: flex; flex-direction: column; gap: 4px; margin: 0; } .play .tfold-c pre { margin: 0; padding: 5px 8px; border-radius: 4px; background: rgba(0, 0, 0, .25); color: #F1E3C8; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .play .tfold-b { display: flex; flex-wrap: wrap; gap: 4px 6px; } .play .cwin .tfold-b button { padding: 4px 10px; border-radius: 6px; color: #B8ABA5; font: 12.5px var(--win-ui, var(--ui)); } .play .cwin .tfold-b button:hover, .play .cwin .tfold-b button:focus-visible { background: rgba(0, 0, 0, .25); color: #F1E3C8; } .play .cwin .tfold-b button:first-child { background: #D7754F; color: #1E1D1C; font-weight: 500; }
+  /* The line above the text box, right of the branch's tab: what just happened to this window's messages. */
+  .cstat { position: absolute; right: 0; top: -22px; max-width: 66%; padding: 0 4px 0 12px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #7B7570; font: 12px/18px var(--ui); } .cstat b { color: #D9736A; font-weight: 400; margin-right: 6px; } .cwin.empty .cstat { display: none; }
   /* Minimised tool: a wrench after the sentence before it; its time and check sit at that line's right end. */
   .play .tunfold { visibility: hidden; }
   .play .tfold { opacity: .35; transition: opacity .15s; }
@@ -1485,6 +1495,7 @@
             <div class="cwin-msgs" id="demo-msgs"></div>
             <div class="ccomposer">
               <div class="cbranch">main<svg class="cb-curve" viewBox="0 0 36 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C8.4 0 11.2 7.3 14 17S20.8 34 30.4 34H36V34H0Z"/></svg></div>
+              <div class="cstat" id="demo-stat" aria-live="polite" hidden></div>
               <div class="cchips" id="demo-chips" hidden></div>
               <div class="ccue" id="demo-cue" hidden>Next message re-reads the chat (cache reset)</div>
               <textarea class="cinput" id="demo-input" rows="1" placeholder="Reply, or press / for commands" aria-label="Message to Claude"></textarea>
@@ -2525,7 +2536,8 @@
   const CMDS = {
     run: { cmd: "cargo test -p clerse-daemon", secs: 3.2, ok: true, meta: "12 passed", out: ["   Compiling clerse-daemon v0.1.0", "    Finished test [unoptimized + debuginfo] target(s) in 2.71s", "     Running unittests src/lib.rs", "running 12 tests", "test store::tests::branch_is_second_child ... ok", "test store::tests::children_in_order ... ok", "test ipc::tests::unknown_method_is_error ... ok", "...", "test result: ok. 12 passed; 0 failed; 0 ignored"] },
     fail: { cmd: "cargo test -p clerse-ui", secs: 2.6, ok: false, meta: "1 failed", out: ["running 31 tests", "test composer::tests::send_as_switch ... FAILED", "", "failures:", "---- composer::tests::send_as_switch stdout ----", "thread 'composer::tests::send_as_switch' panicked at src/composer.rs:418:9:", "expected the Continue/Branch switch, found none", "", "test result: FAILED. 30 passed; 1 failed; 0 ignored"] },
-    ask: { cmd: "rm -rf target/shots/old", secs: 0.9, ok: true, flash: "cleared", meta: "removed 48 files", out: ["removed 48 files from target/shots/old"] },
+    ask: { cmd: "rm -rf target/shots/old", says: "Remove the old screenshots", secs: 0.9, ok: true, flash: "cleared", meta: "removed 48 files", out: ["removed 48 files from target/shots/old"] },
+    push: { ask: true, rule: "a rule in the project's settings (.claude/settings.json)", says: "Push the branch", cmd: "git push origin timeouts", secs: 1.4, ok: true, flash: "pushed", meta: "1 commit", out: ["To github.com:example/clerse.git", "   3f1c2aa..9be0d17  timeouts -> timeouts"] },
     clean: { ask: true, cmd: "cargo clean", secs: 0.9, ok: true, flash: "cleaned", meta: "removed 2104 files", out: ["     Removed 2104 files, 1.3GiB total"] },
   };
   // Tool lines. Live rows run inline. A finished line can be minimised (its dash) to a wrench after the
@@ -3670,6 +3682,9 @@
   /* one message of yours, one paragraph of a reply. bb and bp: the names a branch's messages always had (demo.js, checks) */
   const newAsk = text => { const b = document.createElement("div"); b.className = W.br ? "bubble bb" : "bubble"; b.textContent = text; b.dataset.text = text; dMsgs.insertBefore(b, dBox); return b; };
   const newSay = (text = "") => { const p = document.createElement("p"); p.className = W.br ? "prose bp" : "prose"; p.textContent = text; dMsgs.insertBefore(p, dBox); return p; };
+  /* t: the words above the text box; they go with the next send or by themselves. keep: they stay until something else is said */
+  const cStat = $("demo-stat"); let statOff = 0;
+  const stat = (t, keep) => { clearTimeout(statOff); cStat.hidden = !t; cStat.textContent = cStat.title = t || ""; if (!t) return; cStat.style.background = getComputedStyle(cStat.closest(".cwin-body")).backgroundColor; say(t); if (!keep) statOff = setTimeout(() => stat(""), 12000); };
   let permMode = "auto";
   const pBtn = $("perm-mode");
   const setPerm = m => { permMode = m; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.title = PMODES[m] + " \u00b7 click to change"; pBtn.setAttribute("aria-label", "Permission mode: " + PMODES[m]); pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
@@ -4078,16 +4093,18 @@
     st.className = "tst ok"; st.textContent = "\u2713"; tm.innerHTML = countsHtml(c);
     done("done", `+${c[0]} \u2212${c[1]}`); return "ok";   /* no auto View: the row opens the diff when clicked */
   };
+  const COVERS = { Bash: "any command, also outside its folder", Edit: "any file, also outside its folder" };
+  const coversLine = t => `<div class="tperm-d">always allow ${t} in this project: ${COVERS[t]}, in all its chats and by their agents, until removed in the Hub</div>`;
   const askEdit = (el, e) => {   // the command permission card, with the diff instead of a command line
     const card = document.createElement("div"); card.className = "tperm";
-    card.innerHTML = `<div class="tperm-q"><span>Claude wants to ${e.kind === "new" ? "create" : "edit"} <code></code></span><span class="tperm-t"></span></div><div class="tperm-diff"></div>`
-      + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow edits</button><button type="button" data-k="n"><kbd>n</kbd>reject</button><button type="button" data-k="d"><kbd>d</kbd>defer</button></div>`;
+    card.innerHTML = `<div class="tperm-q"><span>Claude wants to ${e.kind === "new" ? "create" : "edit"} <code></code></span><span class="tperm-t"></span></div><div class="tperm-diff"></div>${coversLine("Edit")}`
+      + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow Edit in this project</button><button type="button" data-k="n"><kbd>n</kbd>reject</button><button type="button" data-k="d"><kbd>d</kbd>defer</button></div>`;
     card.querySelector("code").textContent = e.path.split("/").pop();
     const pv = card.querySelector(".tperm-diff"), lang = /\.rs$/.test(e.path) ? "rust" : "", ls = editLines(e);
     ls.slice(0, 9).forEach(l => { const d = document.createElement("div"); d.className = "dl " + (l[0] === "+" ? "add" : l[0] === "-" ? "del" : ""); d.innerHTML = `<b>${l[0] === " " ? "" : l[0] === "-" ? "\u2212" : "+"}</b><span>${highlight(l.slice(1), lang)}</span>`; pv.appendChild(d); });
     if (ls.length > 9) { const m = document.createElement("div"); m.className = "tperm-more"; m.textContent = `\u2026 ${ls.length - 9} more lines`; pv.appendChild(m); }
     el.appendChild(card); toEnd();
-    dInput.blur(); setMode("request"); setStatus("waiting for you"); say("edit approval: y allow once, a always allow edits, n reject, d defer");
+    dInput.blur(); setMode("request"); setStatus("waiting for you"); say("edit approval: y allow once, a always allow Edit in this project, n reject, d defer");
     const tleft = card.querySelector(".tperm-t"), LIMIT = 60, t0 = performance.now(); let countdown = 0;
     return new Promise((res, rej) => {
       const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); };
@@ -4133,18 +4150,19 @@
       st.className = "tst off"; st.textContent = "\u2026"; tm.textContent = "waiting";
       const card = document.createElement("div"); card.className = "tperm";
       card.innerHTML = `<div class="tperm-q"><span>Claude wants to run <code></code></span><span class="tperm-t"></span></div>`
-        + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow Bash</button><button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="d"><kbd>d</kbd>defer</button><button type="button" data-k="r"><kbd>r</kbd>deny and tell Claude why</button></div>`
+        + (c.by ? `<div class="tperm-d">asked by its agent \u201c${c.by}\u201d</div>` : "") + (c.rule ? `<div class="tperm-d">asks because: ${c.rule} wants this asked every time, even if Bash is always allowed</div>` : coversLine("Bash")) + (c.says ? `<div class="tperm-d">Claude says: ${c.says}</div>` : "")
+        + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button>${c.rule ? "" : `<button type="button" data-k="a"><kbd>a</kbd>always allow Bash in this project</button>`}<button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="d"><kbd>d</kbd>defer</button><button type="button" data-k="r"><kbd>r</kbd>deny and tell Claude why</button></div>`
         + `<div class="tperm-reply" hidden><textarea rows="1" placeholder="Tell Claude why" aria-label="Reply to Claude"></textarea><div class="tperm-ra"><small>Enter sends the reply and denies \u00b7 Esc backs out</small><button type="button" data-r="back">Back</button><button type="button" data-r="send" class="go">Send and deny</button></div></div>`;
       card.querySelector("code").textContent = c.cmd; el.appendChild(card); toEnd();
       const keys = card.querySelector(".tperm-keys"), rbox = card.querySelector(".tperm-reply"), rta = rbox.querySelector("textarea"), tleft = card.querySelector(".tperm-t");
-      dInput.blur(); setMode("request"); setStatus("waiting for you"); say("permission: y allow once, a always allow Bash, n deny, d defer, r deny and tell Claude why");
+      dInput.blur(); setMode("request"); setStatus("waiting for you"); say(`permission: y allow once, ${c.rule ? "" : "a always allow Bash in this project, "}n deny, d defer, r deny and tell Claude why`);
       const LIMIT = 60, t0 = performance.now();      // ponytail: the app's timeout setting; 60 s here
       let countdown = 0;
       const answer = await new Promise((res, rej) => {
         const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); };
         tick(); countdown = setInterval(tick, 250);
         pendingAsk = {
-          res, rej, id: c.id, replying: false,
+          res, rej, id: c.id, replying: false, once: !!c.rule,
           reply() { this.replying = true; keys.hidden = true; rbox.hidden = false; rta.focus(); setMode("insert"); },
           back() { this.replying = false; rbox.hidden = true; keys.hidden = false; rta.blur(); setMode("request"); },
         };
@@ -4187,7 +4205,7 @@
   docOn("keydown", ev => {
     if (!pendingAsk || asker() !== P || pendingAsk.replying || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.target.matches?.("textarea, input")) return;   // typing somewhere else: the keys are text there
-    const k = ev.key.toLowerCase(); if (k.length !== 1 || !"yandr".includes(k)) return;
+    const k = ev.key.toLowerCase(); if (k.length !== 1 || !"yandr".includes(k) || k === "a" && pendingAsk.once) return;
     ev.preventDefault(); ev.stopPropagation();
     if (k === "r") { if (pendingAsk.reply) pendingAsk.reply(); } else pendingAsk.res({ k });
   }, true);
@@ -4382,8 +4400,12 @@
     question: async () => {
       await sayLine("One test still expects the Continue/Branch switch. It can go a few ways.");
       const pick = await askChoice("Which should I do?", ["Update the test to match the new composer", "Bring the switch back", "Leave both for now"]);
-      await sayLine(pick === 0 ? "Updating the test. It will check that Enter continues and that the switch is gone." : pick === 1 ? "Bringing the switch back. I'll restore it next to the mode tag and leave the test as it is." : "Leaving both. The test stays red until you decide.");
+      await sayLine(pick === null ? "No answer, so I'm taking the first: the test follows the new composer. Tell me if you want it the other way." : typeof pick === "string" ? `Understood: \u201c${pick}\u201d. I'll do it that way.` : pick === 0 ? "Updating the test. It will check that Enter continues and that the switch is gone." : pick === 1 ? "Bringing the switch back. I'll restore it next to the mode tag and leave the test as it is." : "Leaving both. The test stays red until you decide.");
     },
+    "question several": async () => {
+      await sayLine("Before I change the timeout, one thing to settle.");
+      const said = await askChoice("Which tools should get their own timeout?", ["Bash", "Edit", "Web pages and searches"], true);
+      await sayLine(said ? `${said.length > 1 ? "Each of them gets" : "It gets"} a setting of its own; everything else keeps the default.` : "No answer, so I'm giving only Bash its own timeout. That is the one that waits longest."); },
     error: async () => { await sayLine("That went through on the second try. The first one hit an overloaded API before anything ran, so nothing needs undoing."); },
     subagents: async () => { agCast(P, { stuck: 10 }); await sayLine("Started three agents: a reviewer, a test runner and an explorer."); },   /* preview only; the test runner gets stuck after 10 s */
     subagent: async () => SCRIPTS.subagents(),
@@ -4392,10 +4414,11 @@
       agCast(P, { ask: true }); await sayLine("Started three agents: a reviewer, a test runner and an explorer.");
       const a = P.ags.list[1]; while (a.s === "run" && !a.answer && P.ags.list.includes(a)) await scriptWait(120);
       if (!a.answer) await sayLine("The test runner wants to clean the build first.");
-      const ans = a.answer ? "ya".includes(a.answer.k) ? "ok" : "no" : await runCmd({ ...CMDS.clean, id: "clean", asked: x => a.w.pane.answer("clean", x) });
+      const ans = a.answer ? "ya".includes(a.answer.k) ? "ok" : "no" : await runCmd({ ...CMDS.clean, id: "clean", by: a.name, asked: x => a.w.pane.answer("clean", x) });
       await sayLine(ans === "ok" ? "Allowed. The test runner carries on." : "Not allowed. The test runner carries on without it."); },
     "subagent ask": async () => SCRIPTS["subagents ask"](),
     ask: async () => { await sayLine("The old screenshots are stale, so I'll clear them first."); await sayLine(afterAsk(await runCmd("ask"))); },
+    "ask rule": async () => { await sayLine("The tests pass, so I'll push the branch."); const r = await runCmd("push"); await sayLine(r === "ok" ? "Pushed. This project asks before every push, so the next one asks again." : "Okay, the branch stays on this machine."); },
     turn: async () => { await sayLine("First, how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id. Now the tests."); await runCmd("run"); await sayLine("The daemon is fine. Clearing stale screenshots needs your okay."); await sayLine(afterAsk(await runCmd("ask")) + " Last, the UI tests."); await runCmd("fail"); await sayLine("One failure, in a test that still expects the old switch."); },
   };
   // The turn timer: starts when a message goes out, ticks in the tab, settles under the reply.
@@ -4423,27 +4446,66 @@
     newSay("That was every state the header can show.");
     win.classList.remove("busy"); demo.phase = "idle"; setStatus("just now"); stopTurnClock(); toEnd();
   };
-  // nx: question. Claude asks; the card takes 1 2 3 or a click, then shrinks to what you chose.
+  /* nx: question. Claude asks; the card takes a number, the arrows and Enter, a click, or an answer you type. several: tick any, then done.
+     It waits for you; with Settings > Permissions > Questions on "Don't wait" it runs out, and Claude decides itself (null). */
   let offKey = () => {};
-  const askChoice = (q, opts) => new Promise(res => {
-    const card = document.createElement("div"); card.className = "tperm tq";
-    card.innerHTML = `<div class="tperm-q"><span></span></div><div class="tq-opts">${opts.map((o, i) => `<button type="button" data-i="${i}"><kbd>${i + 1}</kbd><span></span></button>`).join("")}</div>`;
-    card.querySelector(".tperm-q span").textContent = q; card.querySelectorAll(".tq-opts span").forEach((sp, i) => { sp.textContent = opts[i]; });
-    dMsgs.insertBefore(card, dBox); toEnd(); dInput.blur(); setMode("request"); setStatus("waiting for you"); say("Claude asks: 1 2 3 or click an answer");
-    const done = i => {
-      offKey();
-      card.className = "tperm-said"; card.textContent = `You chose: ${opts[i]}`; setMode("normal"); setStatus("writing"); res(i);
-    };
+  const TICK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>`;
+  const askChoice = (q, opts, several) => new Promise(res => {
+    const card = document.createElement("div"), other = opts.length, last = several ? other + 1 : other, on = new Set(); let at = 0, own = "", typing = false, none = false, clock = 0;
+    card.className = "tperm tq"; card.innerHTML = `<div class="tperm-q"><span></span><span class="tperm-t" hidden></span></div>${several ? `<div class="tperm-d">Pick one or more: 1-9 or Space, then Enter</div>` : ""}<div class="tq-opts"></div>`;
+    card.querySelector(".tperm-q span").textContent = q; const rows = card.querySelector(".tq-opts"), left = card.querySelector(".tperm-t");
+    const draw = () => {
+      rows.replaceChildren(...[...opts, own || "Other\u2026", ...(several ? [none ? "done: nothing is picked yet" : "done"] : [])].map((t, i) => {
+        if (i === other && typing) { const w = document.createElement("div"); w.className = "tq-own"; w.innerHTML = `<kbd>${i + 1}</kbd><input type="text" aria-label="Your answer" placeholder="Your answer (Enter ${several ? "adds" : "sends"} it, Esc goes back)">`; return w; }
+        const b = document.createElement("button"), tick = several && i < last; b.type = "button"; b.dataset.i = i; b.classList.toggle("at", i === at && !typing);
+        b.innerHTML = `<kbd${i > other ? ' class="wide"' : ""}>${i > other ? "enter" : i + 1}</kbd>${tick ? `<i${(i === other ? own : on.has(i)) ? ' class="on"' : ""}>${(i === other ? own : on.has(i)) ? TICK : ""}</i>` : ""}<span></span>`;
+        b.querySelector("span").textContent = t; return b; }));
+      if (typing) rows.querySelector("input").focus({ preventScroll: true });
+      toEnd(); };
+    const done = (i, words) => {
+      offKey(); clearInterval(clock); card.className = "tperm-said"; card.textContent = words ? `You chose: ${words}` : q; setMode("normal"); setStatus("writing"); res(i); };
+    const pick = i => { at = i; none = false;
+      if (i === other) { if (several && own) own = ""; else typing = true; }
+      else if (i > other) { const said = [...[...on].sort().map(k => opts[k]), ...(own ? [own] : [])]; if (said.length) { done(said, said.join(", ")); return; } none = true; }
+      else if (several) { if (!on.delete(i)) on.add(i); }
+      else { done(i, opts[i]); return; }
+      draw(); };
     const onKey = ev => {
-      if (!card.isConnected) { offKey(); return; }
-      if (asker() !== P) return;
-      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
-      const i = "123456789".indexOf(ev.key); if (i < 0 || i >= opts.length) return;
-      ev.preventDefault(); ev.stopPropagation(); done(i);
-    };
+      if (!card.isConnected || !card.matches(".tq")) { offKey(); clearInterval(clock); return; }
+      if (ev.target.closest?.(".tq-own") && card.contains(ev.target)) {
+        ev.stopPropagation(); const t = ev.target.value.trim();
+        if (ev.key === "Escape") { ev.preventDefault(); typing = false; draw(); }
+        else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); if (!t) return; if (several) { own = t; typing = false; at = last; draw(); } else done(t, t); }
+        return; }
+      if (asker() !== P || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
+      const k = ev.key, n = "123456789".indexOf(k), to = k === "j" || k === "ArrowDown" ? 1 : k === "k" || k === "ArrowUp" ? -1 : 0;
+      if (!to && !(n >= 0 && n <= other) && k !== "Enter" && !(k === " " && several)) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (to) { at = Math.max(0, Math.min(last, at + to)); draw(); } else pick(n >= 0 ? n : k === "Enter" && several ? last : at); };
+    dMsgs.insertBefore(card, dBox); draw(); toEnd(); dInput.blur(); setMode("request"); setStatus("waiting for you"); say("Claude asks: a number or a click answers, Other takes your own words");
+    if (window.ClerseMenu?.waits === false) { const t0 = performance.now(), tick = () => { if (!card.isConnected || !card.matches(".tq")) { clearInterval(clock); return; } const s = Math.max(0, 60 - (performance.now() - t0) / 1000); left.hidden = false; left.textContent = `times out in ${Math.ceil(s)}s`; left.classList.toggle("soon", s <= 10); if (!s) { done(null); stat("no answer in time: the agent decides"); } }; clock = setInterval(tick, 250); tick(); }
     offKey = docOn("keydown", onKey, true);
-    card.querySelector(".tq-opts").addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) done(+b.dataset.i); });
+    rows.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) pick(+b.dataset.i); });
   });
+  /* A folder's own settings, asked before its hooks and servers may run. The message waits; "Not now" sends nothing and gives the text back. */
+  const FOLDER = { claude: { t: "This folder has its own Claude settings", parts: [["Why it asks again: .mcp.json is new"], ["Hook PreToolUse Bash \u00b7 .claude/settings.json", "node ./scripts/check-command.js --deny 'git push --force'"], ["Hook Stop \u00b7 .claude/settings.json", "make lint"], ["MCP server db \u00b7 .mcp.json", "npx -y @example/db-server\nenv: DB_URL"], ["Allowed without asking \u00b7 .claude/settings.json", "Bash(cargo:*)"], ["Names these files. What they hold is not shown here", "scripts/check-command.js"]],
+      q: "Use them? 2 hooks, 1 MCP server, 1 allow rule. Hooks and servers run by themselves, without a card.", b: ["Yes, use them", "No, leave them out", "Not now"],
+      n: "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and leaves out the folder's hooks, MCP servers, allow rules, skills and commands, CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked again only when one of these files is new or changed. The answer can be changed in Settings." },
+    antigravity: { t: "This folder has files that Antigravity reads by itself", parts: [["Hook PreToolUse \u00b7 .agents/hooks.json", "node ./scripts/check-command.js"], ["MCP server db \u00b7 .agents/mcp_config.json", "npx -y @example/db-server\nenv: DB_URL"]],
+      q: "Start anyway? Antigravity reads these itself; Clerse cannot switch them off. What they start may run without a card.", b: ["Start anyway", "Not now"],
+      n: "What you sent waits for the answer. Not now sends nothing and puts it back in its text box. Asked again only when one of these files is new or changed; an AGENTS.md or GEMINI.md, only when it is new." } };
+  const askFolder = async (b, text) => {   /* b: the message that waits; null: one waits already (opened from the Hub) */
+    const F = FOLDER[ACCTS[acctOf(modelName.textContent)].icon] || FOLDER.claude, card = document.createElement("div"); card.className = "tperm tfold-c";
+    card.innerHTML = `<span></span>${F.parts.map(p => `<div class="tperm-d"><span></span>${p[1] ? "<pre></pre>" : ""}</div>`).join("")}<span class="tfold-q"></span><div class="tfold-b">${F.b.map((t, i) => `<button type="button" data-i="${i}">${t}</button>`).join("")}</div><div class="tperm-d"><span></span></div>`;
+    card.firstChild.textContent = F.t; card.querySelector(".tfold-q").textContent = F.q; card.lastChild.firstChild.textContent = F.n;
+    F.parts.forEach((p, i) => { const d = card.querySelectorAll(".tperm-d")[i]; d.firstChild.textContent = p[0]; if (p[1]) d.lastChild.textContent = p[1]; });
+    Object.assign(demo, { phase: "script", t: 0 }); demo.tok++; win.classList.add("busy"); dMsgs.insertBefore(card, dBox); toEnd(true); setStatus("waiting for you");
+    const i = await new Promise(res => { folderNo = i => res(i ?? F.b.length - 1); card.addEventListener("click", ev => { const k = ev.target.closest("[data-i]"); if (k) res(+k.dataset.i); }); }); folderNo = null; card.remove();
+    if (i < 0) return;
+    const not = i === F.b.length - 1; if (F === FOLDER.claude && !not) { const row = window.ClerseMenu?.foldersShown?.()[0]; if (row) row[1] = i === 0; }
+    if (not) { Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("just now", Date.now() - 6e4); if (b) b.remove(); dInput.value = dInput.value.trim() ? text + "\n\n" + dInput.value : text; grow(); say("not sent: the text is back in the box"); if (front()) dInput.focus(); return; }
+    startTurnClock(); setStatus("thinking"); runScript("folder", undefined, async () => { await sayLine(i === 0 && F === FOLDER.claude ? "The folder's hooks and its db server are on for this turn. Each command I run is checked by its script first." : F === FOLDER.claude ? "Working without the folder's hooks, servers and rules. I still read its CLAUDE.md." : "Started. Antigravity reads this folder's hooks and servers by itself."); }); };
+  let folderNo = null;
   const runError = async b => {   // "demo error": the first try fails, Retry (or r on the line) asks again and works
     if (b._tried) { runScript("error"); return; }
     Object.assign(demo, { phase: "script", t: 0 }); say("demo error: this turn will fail");
@@ -4477,7 +4539,8 @@
   // resumes it. Growth without a scroll event leaves the flag as it was.
   let follow = true;
   let msgsH = 0;   /* the list's height when follow was last right: a scroll event that arrives while the window is being resized says nothing about the reader */
-  dMsgs.addEventListener("scroll", () => { if (dMsgs.clientHeight === msgsH) follow = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40; }, { passive: true });
+  let lastTop = 0;   /* only a move up lets go of the end: the event of our own scroll can come after the next line was added */
+  dMsgs.addEventListener("scroll", () => { const up = dMsgs.scrollTop < lastTop; lastTop = dMsgs.scrollTop; if (dMsgs.clientHeight === msgsH) follow = dMsgs.scrollHeight - dMsgs.scrollTop - dMsgs.clientHeight < 40 || follow && !up; }, { passive: true });
   const toEnd = force => { if (force === true) follow = true; if (follow) dMsgs.scrollTop = dMsgs.scrollHeight; };
   new ResizeObserver(() => { msgsH = dMsgs.clientHeight; toEnd(); }).observe(dMsgs);   /* a chat resting at its end stays there when its window changes size (a tile stacked under it, zoom in full screen), as a branch does */
   // Queued message: a tray fused to the top of the text box ("Next  text  edit  x"). More sends stack in it as
@@ -4536,7 +4599,7 @@
     window.ClerseMenu?.noteSend?.();   /* sending restores an archived canvas to Recent */
     if (demo.phase !== "idle") { if (!again && nx("queue")) { queueAdd(text); return; } say("one turn at a time: your text is kept until this answer finishes"); return; }
     const line = lineAt(dMsgs), hole = !again && line && dMsgs.querySelector(":scope > .bdraft");   /* line: the branch this message goes to, which can be one shown in place: you continue what you see. hole: it has no message yet, this is its first */
-    $("demo-cue").hidden = true;   /* the cache cue lasts until the next send */
+    stat(""); $("demo-cue").hidden = true;   /* the cache cue lasts until the next send */
     // The first message of a new chat: the composer and the mark leave the middle for their usual
     // places. Measure them before and after, then slide each from where it was to where it is.
     const first = !again && win.classList.contains("empty"), was = first && !reduced ? [comp, dBox].map(el => el.getBoundingClientRect()) : null;
@@ -4562,8 +4625,9 @@
     const how = `${modelName.textContent} ${effortName.textContent}`;
     if (/\bdemo full\b/i.test(text) && nx("ctx")) { demo.ctxFull = !demo.ctxFull; ctxMeter(); setTimeout(() => ctxOpen(true), 300); say(demo.ctxFull ? "context nearly full: amber, auto-compact soon (send demo full again to go back)" : "context back to the sample"); }
     if (/\bdemo status\b/i.test(text)) { runStatusDemo(); return; }
+    if (/\bdemo folder\b/i.test(text)) { askFolder(b, text.trim()); return; }
     if (/\bdemo error\b/i.test(text) && nx("fail")) { runError(b); return; }
-    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
+    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
     if (reduced) {                                   // no motion: the answer is simply there
@@ -4611,6 +4675,7 @@
   };
   // Stop: what was written stays, unfinished tools are marked, the time under the reply says it was stopped.
   const stopTurn = () => {
+    if (folderNo) { folderNo(); return; }   /* the same as Not now */
     planPause();
     if (queued) queueBack("stopped: the queued message is back in the text box, not sent");
     demo.tok++; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
@@ -4626,15 +4691,15 @@
   const halt = () => {
     plan.items = []; plan.dismissed = false; planRender(); planOpen(false);
     if (queued) { queued.el.remove(); queued = null; }
-    demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
+    demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } folderNo?.(-1); stat("");
     Object.assign(demo, { phase: "idle", t: 0, typing: null, words: 0, prose: null, end: null });
     mact.classList.remove("show"); maFor = null; clearAttached();
     dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus(""); paintLogo(dm);
   };
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
-  const P = { SCRIPTS, ags, shs, wake, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
+  const P = { SCRIPTS, ags, shs, wake, stat, askFolder, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
     mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd, working, settle,
-    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, setPerm, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
+    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, setPerm, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq, :scope > .tfold-c"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
   return P;
   };
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
@@ -5530,7 +5595,7 @@
   /* its permission question: the real card in its own messages. The window that started it may show the same question ("subagents ask"): the first answer counts for both */
   const agAsk = async a => { const K = a.w.pane; await K.sayLine("The build folder has files from an older compiler, so I want to clean it first.");
     if (a.P.perm() !== "bypass") agSet(a, "perm");
-    const r = await K.runCmd({ ...CMDS.clean, ask: a.s === "perm", id: "clean", asked: x => { a.answer = x; agSet(a, "run"); a.P.answer("clean", x); } });
+    const r = await K.runCmd({ ...CMDS.clean, ask: a.s === "perm", id: "clean", by: a.name, asked: x => { a.answer = x; agSet(a, "run"); a.P.answer("clean", x); } });
     if (r === "ok") { a.calls++; agDraw(a.P); } else await K.sayLine("Then I'll test with the build folder as it is."); };
   /* what one window shows of its agents */
   const agChip = P => {
