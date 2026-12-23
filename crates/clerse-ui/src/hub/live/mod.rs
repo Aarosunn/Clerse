@@ -84,7 +84,7 @@ use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
 use waiting::*;
-pub use waiting::{open_waiting, timed_out};
+pub use waiting::{open_waiting, request_left, timed_out};
 
 /// The Cost page's agent tag: a `CostReport` does not say which account a cost is of.
 pub const AGENT: &str = "Claude Code";
@@ -224,6 +224,9 @@ pub enum Editing {
     Filter,
     /// `N` in Waiting: the reason sent with the deny (the open row's reply box).
     Why,
+    /// The request of that box left while it was typed in: what is typed on goes to its chat's text
+    /// box ([`MenuState::spill`]), so it answers no other request. Any other key ends it.
+    Spill,
     /// The sidebar's name field: a new collection's name.
     Collection,
     /// An account's name, in its header on Settings > Usage.
@@ -268,6 +271,8 @@ pub struct MenuState {
     pub filter: Option<String>,
     /// Deny-reason, model, collection-name or account-name text.
     pub text: String,
+    /// What was typed for a request that left, and the message that asked ([`Editing::Spill`]).
+    pub spill: Option<(clerse_protocol::NodeId, String)>,
     /// The sidebar shows icons only (`[`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
     /// The window is under the 960 px break, where the sidebar shows icons unless the user opens
@@ -330,6 +335,18 @@ impl MenuState {
             text: text.into(),
             serial: self.serial(),
         });
+    }
+
+    /// The words of [`Self::spill`] once nobody types on; `shown`: the Hub is.
+    pub fn take_spill(&mut self, shown: bool) -> Option<(clerse_protocol::NodeId, String)> {
+        let typing = shown && self.layer == Layer::Waiting && self.editing == Editing::Spill;
+        if typing {
+            return None;
+        }
+        if self.editing == Editing::Spill {
+            self.editing = Editing::None;
+        }
+        (self.spill.take()).filter(|(_, words)| !words.trim().is_empty())
     }
 
     /// A new serial for a toast or a copy.

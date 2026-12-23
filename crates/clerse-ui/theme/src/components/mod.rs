@@ -49,6 +49,7 @@ mod tooltip;
 mod trail;
 mod views_list;
 mod views_window;
+mod whole_text;
 mod window;
 mod window_head;
 
@@ -104,12 +105,15 @@ pub use window::*;
 use crate::tokens::*;
 use gpui::{Div, FontWeight, Styled, div, relative};
 
+/// The height of a line of text, a multiple of its size.
+const LINE: f32 = 1.25;
+
 /// A div that lays out text in the UI font: `size` in design px, `c` a token colour.
 pub fn text(size: f32, c: u32) -> Div {
     div()
         .font_family(ui_font())
         .text_size(u(size))
-        .line_height(relative(1.25))
+        .line_height(relative(LINE))
         .text_color(color(c))
         .whitespace_nowrap()
 }
