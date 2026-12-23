@@ -743,6 +743,11 @@ pub enum Item {
         shell: clerse_protocol::ShellId,
         text: String,
     },
+    /// The same of an agent. `stop`: a Stop in the chat of this reply ends that many agents, all of its.
+    AgentRights {
+        text: String,
+        stop: Option<(clerse_protocol::NodeId, usize)>,
+    },
     /// Line `n` of a background command's output, counted from its start.
     Output { n: u64, line: std::sync::Arc<str> },
 }
@@ -965,6 +970,8 @@ pub struct FolderPart {
 /// The "Allow Claude to run this command?" card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermissionCard {
+    /// Which request a click on it answers.
+    pub request_id: String,
     pub title: String,
     pub command: String,
     /// The keys answer this one ([`crate::state::Model::front`]); the others wait for a click.
@@ -1035,7 +1042,7 @@ pub enum Composer {
         model: String,
         /// The effort level that goes with it, as the box names it. Empty: nobody picked one.
         effort: String,
-        /// Agents that a Stop in this window ends too.
+        /// Agents that a Stop in this window ends, beside the turn if one runs.
         agents: usize,
     },
     /// Every other window: just a reply box.

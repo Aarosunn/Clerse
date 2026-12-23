@@ -595,7 +595,9 @@ impl Workbench {
                 self.leave_coming(cx);
                 self.step_mode(id, &by, window, cx)
             }
-            WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Decide(id, _, request, key) => {
+                self.click_decision(id, &request, key, window, cx)
+            }
             WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Folder(id, driver, choice) => {
@@ -701,6 +703,10 @@ impl Workbench {
         }
         if let ToolClick::StopShell(id) = c {
             return self.stop_shell(id, cx);
+        }
+        if let ToolClick::StopAgents(reply) = c {
+            let node_id = Some(reply);
+            return self.with_shells(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
         }
         let Source::Live(l) = &mut self.source else {
             return;
@@ -818,7 +824,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A click on a decision of the canvas request card at (`win`, `item`) answers that card, whichever
+    /// A click on a decision of request `id`'s card in window `win` answers that request, whichever
     /// one the keys answer and whoever has them (in the composer a key is text; a click on the
     /// button is not). Not while a popover or the keys sheet is over it, nor just after the cards of
     /// that window changed: another one stands under the pointer then. Question card options
@@ -826,7 +832,7 @@ impl Workbench {
     pub(crate) fn click_decision(
         &mut self,
         win: WinId,
-        item: usize,
+        id: &str,
         key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -841,13 +847,10 @@ impl Workbench {
         if l.model.view != View::Canvas || l.model.help || l.model.shell_ask.is_some() {
             return;
         }
-        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
-            return;
-        };
         let was = l.model.selected;
         let why = if l.cards_just_came(win) {
             Some("nothing answered: this card had only just come, click again")
-        } else if !l.model.pick_card(&id) {
+        } else if !l.model.pick_card(id) {
             Some("nothing answered: that request does not wait any more")
         } else {
             None
@@ -881,7 +884,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let calls = l.model.click_card(&id, key);
+        let calls = l.model.click_card(id, key);
         let own_words = std::mem::take(&mut l.model.own_words);
         l.send_all(calls);
         l.sync_guard();
@@ -1006,6 +1009,7 @@ impl Workbench {
         }) else {
             return;
         };
+        self.leave_coming(cx);
         // One that did not reach the daemon is there again.
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let several = self.live_ref().is_some_and(|l| l.model.takes_several());

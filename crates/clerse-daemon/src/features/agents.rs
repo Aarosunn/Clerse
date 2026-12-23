@@ -47,13 +47,13 @@ pub(crate) struct TurnAgents {
 /// How many of a process's agents run, as counted in [`App::agents_running`]. Taken out of it when
 /// dropped: nobody waits for what no process runs.
 #[derive(Default)]
-struct Counted {
+pub(crate) struct Counted {
     all: Arc<AtomicU32>,
     mine: u32,
 }
 
 impl Counted {
-    fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
+    pub(crate) fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
         all.fetch_add(n, Ordering::SeqCst); // first, so that nobody sees too few
         let was = std::mem::replace(
             self,

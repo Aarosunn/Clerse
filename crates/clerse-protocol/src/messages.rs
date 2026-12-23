@@ -170,7 +170,7 @@ pub enum Call {
     BranchDock { node_id: NodeId, docked: bool },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per window (a chat, or a branch
-    /// of it), at most `global/max_concurrent_turns` (default 2) in all; otherwise `busy`
+    /// of it), at most `global/max_concurrent_turns` (default 10) in all; otherwise `busy`
     /// (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
@@ -638,6 +638,9 @@ pub struct RpcError {
     pub code: ErrorCode,
     /// Display text only: clients branch on `code`.
     pub message: String,
+    /// With `folder_question`: the CLI that the turn would start, whose files the question is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<Driver>,
 }
 
 impl RpcError {
@@ -645,6 +648,15 @@ impl RpcError {
         RpcError {
             code,
             message: message.into(),
+            driver: None,
+        }
+    }
+
+    /// The user has to say first whether `driver` may start with the folder's files.
+    pub fn folder_question(driver: Driver, message: impl Into<String>) -> RpcError {
+        RpcError {
+            driver: Some(driver),
+            ..RpcError::new(ErrorCode::FolderQuestion, message)
         }
     }
 }
@@ -665,7 +677,7 @@ pub enum ErrorCode {
     AlreadyExists,
     /// The workspace's folder has files that the chat's CLI (Claude, Antigravity) takes settings from,
     /// and the user has not said whether to start with them: nothing was started or stored.
-    /// `folder.get` and `folder.answer` with that `driver`, then send again.
+    /// `folder.get` and `folder.answer` with the error's `driver`, then send again.
     FolderQuestion,
     /// Another connection has stored that canvas since this one last read or stored it: nothing was
     /// stored. `canvas.get`, then the change again on top of it.

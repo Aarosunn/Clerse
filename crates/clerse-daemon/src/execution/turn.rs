@@ -44,7 +44,7 @@ pub(crate) fn per_turn_cost(
 
 /// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
 /// no loop is waiting): take it, without waiting.
-fn stop_pending(cancel: &Notify) -> bool {
+pub(in crate::execution) fn stop_pending(cancel: &Notify) -> bool {
     let stop = std::pin::pin!(cancel.notified());
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     stop.poll(&mut cx).is_ready()
@@ -429,6 +429,8 @@ impl Turn {
                     break if failed { Left::Spent } else { Left::Free };
                 }
                 said = session.next() => {
+                    let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                    self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
                     let mut ev = match said {
                         Ok(ev) => ev,

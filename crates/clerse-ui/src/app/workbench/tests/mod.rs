@@ -16,6 +16,7 @@ mod antigravity;
 mod attempts;
 mod bystanders;
 mod canvas_input;
+mod cards;
 mod clear;
 mod composer;
 mod description;

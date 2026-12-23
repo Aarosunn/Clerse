@@ -40,6 +40,7 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 
 /// The most `global/max_concurrent_turns` can be set to.
 pub(crate) const MAX_TURNS: u64 = 12;
+const DEFAULT_TURNS: u64 = 10;
 
 /// The most agents that chats start themselves can run at once, and how many may unless
 /// `global/max_agents` says less (ADR 0031).
@@ -60,14 +61,15 @@ pub(crate) fn max_agents(app: &App) -> usize {
     n.min(MAX_AGENTS) as usize
 }
 
-/// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`], default 2 (the quota guard, ADR 0008).
+/// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`] (ADR 0008).
 fn max_turns(app: &App) -> usize {
     app.store
         .get_setting("global", "max_concurrent_turns")
         .ok()
         .flatten()
         .and_then(|v| v.as_u64())
-        .map_or(2, |n| n.clamp(1, MAX_TURNS) as usize)
+        .unwrap_or(DEFAULT_TURNS)
+        .clamp(1, MAX_TURNS) as usize
 }
 
 /// `turn.send`: validate, create the user + assistant nodes, start the turn in the background.

@@ -278,7 +278,8 @@ impl ThreadWindow {
             | Item::NowOn(_)
             | Item::Compacted(_)
             | Item::ShellEnded { .. }
-            | Item::ShellRights { .. } => {
+            | Item::ShellRights { .. }
+            | Item::AgentRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
@@ -376,8 +377,10 @@ impl ThreadWindow {
                         }
                         // The open field is what the keys are for.
                         let primary = field.is_none() && option_role(o) == OptionRole::Primary;
-                        let on = decision_key(p, o)
-                            .map(|key| (key, self.emit_click(WinEvent::Decide(id, i, key))));
+                        let on = decision_key(p, o).map(|key| {
+                            let on = WinEvent::Decide(id, i, p.request_id.clone(), key);
+                            (key, self.emit_click(on))
+                        });
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
                         let row = ui::question_option(
                             ("decide", k),
@@ -441,7 +444,7 @@ impl ThreadWindow {
                                 o.label.clone(),
                                 primary,
                                 !p.active,
-                                self.emit_click(WinEvent::Decide(id, i, key)),
+                                self.emit_click(WinEvent::Decide(id, i, p.request_id.clone(), key)),
                             ))
                             .into_any_element()
                     })

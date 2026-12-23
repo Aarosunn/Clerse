@@ -2,7 +2,7 @@
 //! that started it, in the list and window of its chat (`derive::sides`), in the Hub, and on the
 //! quiet line its chat gets when it ended by itself, or runs with rights that the chat gave up.
 
-use clerse_protocol::{PermissionMode, Shell, ShellStatus};
+use clerse_protocol::{AgentStatus, PermissionMode, Shell, ShellStatus};
 use clerse_theme::components::SideMark;
 
 use super::*;
@@ -138,33 +138,73 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
 /// The quiet lines of the commands of Codex that a turn in Bypass left running in a chat that is in
 /// Bypass no more: each keeps the rights it was started with (ADR 0029). `chain`: all nodes of the
 /// chat, those before a `/clear` too; `shown`: what is on screen. They stand under the newest reply
-/// that is written, all at its index. Claude's need no line: they end or stay with its own process.
+/// that is written, all at its index. A command of Claude's needs no line, only its agents do
+/// ([`agents_old_rights`]).
 pub(super) fn old_rights(
     model: &Model,
     head: NodeId,
     chain: &[&Node],
     shown: &[&Node],
 ) -> Vec<(usize, Item)> {
-    let given_up = (model.known_mode(head)).is_some_and(|m| m != PermissionMode::Bypass);
-    let root = model.root_of(head).filter(|_| given_up);
-    let written = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
-    let Some((root, at)) = root.zip(shown.iter().rposition(written)) else {
+    let Some((root, at)) = gave_bypass_up(model, head, shown) else {
         return vec![];
-    };
-    let find = |id: NodeId| chain.iter().find(|n| n.id == id);
-    let bypassed = |s: &&Shell| {
-        let asked = find(s.parent_node_id).and_then(|reply| find(reply.parent_id?));
-        asked.is_some_and(|n| n.content.permission_mode == Some(PermissionMode::Bypass))
-            && model.driver_of(s.parent_node_id) == Driver::Codex
     };
     (model.shells_of(root).iter())
         .filter(|s| s.status == ShellStatus::Running)
-        .filter(bypassed)
+        .filter(|s| began_in_bypass(model, Driver::Codex, s.parent_node_id, chain))
         .map(|s| {
             let text = format!("{} still runs with the rights of Bypass", command_line(s));
             (at, Item::ShellRights { shell: s.id, text })
         })
         .collect()
+}
+
+/// The chat of the window `head` if that is in Bypass no more, and the index of the newest reply shown
+/// that is written.
+fn gave_bypass_up(model: &Model, head: NodeId, shown: &[&Node]) -> Option<(NodeId, usize)> {
+    let given_up = (model.known_mode(head)).is_some_and(|m| m != PermissionMode::Bypass);
+    let root = model.root_of(head).filter(|_| given_up)?;
+    let written = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
+    Some((root, shown.iter().rposition(written)?))
+}
+
+/// `reply` is one of `cli` in this window, to a message that was sent in Bypass.
+fn began_in_bypass(model: &Model, cli: Driver, reply: NodeId, chain: &[&Node]) -> bool {
+    let find = |id: NodeId| chain.iter().find(|n| n.id == id);
+    let asked = find(reply).and_then(|reply| find(reply.parent_id?));
+    asked.is_some_and(|n| n.content.permission_mode == Some(PermissionMode::Bypass))
+        && model.driver_of(reply) == cli
+}
+
+/// The same for the agents of Claude that work on in a process which was started in Bypass (ADR 0023). A
+/// Stop ends all agents of the chat, so there is one, under the last line; none while a reply runs, which
+/// it would end instead. Those that the daemon runs have a mode of their own.
+pub(super) fn agents_old_rights(
+    model: &Model,
+    head: NodeId,
+    chain: &[&Node],
+    shown: &[&Node],
+) -> Vec<(usize, Item)> {
+    let Some((root, at)) = gave_bypass_up(model, head, shown) else {
+        return vec![];
+    };
+    let mut lines: Vec<_> = (model.agents_of(root).iter())
+        .filter(|a| a.status == AgentStatus::Running && a.account_id.is_none())
+        .filter(|a| began_in_bypass(model, Driver::Claude, a.parent_node_id, chain))
+        .map(|a| {
+            let name = match plain_line(&a.description) {
+                n if n.is_empty() => "An agent".to_owned(),
+                n => format!("Agent \u{201c}{n}\u{201d}"),
+            };
+            let text = format!("{name} still works with the rights of Bypass");
+            (at, Item::AgentRights { text, stop: None })
+        })
+        .collect();
+    let tip = chain.last().filter(|n| n.status != NodeStatus::Streaming);
+    if let (Some((_, Item::AgentRights { stop, .. })), Some(tip)) = (lines.last_mut(), tip) {
+        *stop = Some((tip.id, windows::agents_a_stop_ends(model, chain)));
+    }
+    lines
 }
 
 #[cfg(test)]

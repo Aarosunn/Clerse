@@ -449,3 +449,161 @@ fn a_list_of_nodes_is_read_as_nodes() {
     assert!(matches!(read(&line, &lists), Ok(Incoming::Msg(_))));
     assert!(lists.lock().unwrap().is_empty());
 }
+
+/// A connection to a daemon that is there and reads nothing: its end of it, for the test to read.
+fn standing(
+    limits: Limits,
+) -> (
+    Conn,
+    UnboundedReceiver<Incoming>,
+    UnixStream,
+    tempfile::TempDir,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (conn, rx) = Link::open(&path).unwrap().run_with(limits).unwrap();
+    (conn, rx, listener.accept().unwrap().0, dir)
+}
+
+fn soon(most: usize) -> Limits {
+    Limits {
+        most,
+        patience: Duration::from_millis(200),
+    }
+}
+
+/// A message of `size` bytes, more than a socket holds from a few 100 KB on.
+fn message(node_id: i64, size: usize) -> Call {
+    Call::TurnSend {
+        node_id,
+        prompt: "x".repeat(size),
+        options: Default::default(),
+        attachments: vec![],
+    }
+}
+
+fn next(rx: &mut UnboundedReceiver<Incoming>) -> Option<Incoming> {
+    futures::executor::block_on(futures::StreamExt::next(rx))
+}
+
+const MB: usize = 1024 * 1024;
+
+/// The window goes on at once, whatever waits. The daemon gets all of it in order when it goes on.
+#[test]
+fn a_daemon_that_stands_still_does_not_hold_the_window() {
+    let (mut conn, mut rx, daemon, _dir) = standing(soon(100 * MB));
+    let calls = [message(1, 3 * MB), Call::ProjectList {}, message(2, 2 * MB)];
+    let since = Instant::now();
+    for call in &calls {
+        conn.send(call.clone()).unwrap();
+    }
+    assert!(since.elapsed() < Duration::from_secs(10));
+    assert!(matches!(next(&mut rx), Some(Incoming::Stuck(true))));
+
+    let mut lines = BufReader::new(&daemon).lines();
+    for call in &calls {
+        let got: Request = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert!(got.call == *call);
+    }
+    assert!(matches!(next(&mut rx), Some(Incoming::Stuck(false))));
+}
+
+/// A call that the socket has room for is not read either.
+#[test]
+fn a_small_call_that_nobody_reads_is_said_too() {
+    let (mut conn, mut rx, mut daemon, _dir) = standing(soon(MB));
+    conn.send(Call::ProjectList {}).unwrap();
+    assert!(matches!(next(&mut rx), Some(Incoming::Stuck(true))));
+    std::io::Read::read(&mut daemon, &mut [0; 1024]).unwrap();
+    assert!(matches!(next(&mut rx), Some(Incoming::Stuck(false))));
+}
+
+/// A daemon that reads now and then is slow, not gone.
+#[test]
+fn a_daemon_that_reads_late_is_not_said_to_stand() {
+    let (mut conn, mut rx, mut daemon, _dir) = standing(Limits {
+        most: 100 * MB,
+        patience: Duration::from_secs(2),
+    });
+    conn.send(message(1, 2 * MB)).unwrap();
+    let mut some = vec![0; 128 * 1024];
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(250));
+        std::io::Read::read_exact(&mut daemon, &mut some).unwrap();
+    }
+    assert!(rx.try_recv().is_err());
+}
+
+/// What is known about each call when the daemon goes away: a line it got in part it did not get.
+#[test]
+fn a_call_that_still_waited_is_known_not_to_have_arrived() {
+    let (mut conn, mut rx, daemon, _dir) = standing(soon(100 * MB));
+    let calls = [
+        Call::ProjectList {},
+        message(1, 3 * MB),
+        Call::ProjectList {},
+    ];
+    for call in &calls {
+        conn.send(call.clone()).unwrap();
+    }
+    assert!(matches!(next(&mut rx), Some(Incoming::Stuck(true))));
+    drop(daemon);
+    assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
+    let open = conn.drain();
+    assert!(open.iter().map(|o| &o.call).eq(&calls));
+    assert!(open.iter().map(|o| o.written).eq([true, false, false]));
+    let error = conn.send(Call::ProjectList {}).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+}
+
+/// Too much waits: the app hangs up. The daemon still reads what it has, then closes, and only then
+/// is the connection gone for the app.
+#[test]
+fn the_app_hangs_up_when_too_much_waits() {
+    let (mut conn, mut rx, daemon, _dir) = standing(soon(4 * MB));
+    conn.send(Call::ProjectList {}).unwrap();
+    conn.send(message(1, 3 * MB)).unwrap();
+    let error = conn.send(message(2, 3 * MB)).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(said) = rx.try_recv() {
+        assert!(matches!(said, Incoming::Stuck(_)));
+    }
+
+    let mut all = String::new();
+    std::io::Read::read_to_string(&mut &daemon, &mut all).unwrap();
+    let whole: Vec<&str> = all.split_inclusive('\n').collect();
+    assert!(whole[0].ends_with('\n') && !whole[1].ends_with('\n'));
+    drop(daemon);
+    while !matches!(next(&mut rx), Some(Incoming::Closed(_))) {}
+    assert!(conn.drain().iter().map(|o| o.written).eq([true, false]));
+}
+
+/// One call is taken whatever its size: the daemon is the one to refuse it.
+#[test]
+fn a_single_call_is_never_too_much() {
+    let (mut conn, _rx, _daemon, _dir) = standing(soon(MB));
+    conn.send(message(1, 3 * MB)).unwrap();
+}
+
+#[test]
+fn the_end_of_the_app_waits_for_the_last_call_but_not_for_ever() {
+    let (mut conn, _rx, daemon, _dir) = standing(soon(100 * MB));
+    conn.send(message(1, 3 * MB)).unwrap();
+    let reads = std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(&daemon).read_line(&mut line).unwrap();
+        (line.ends_with('\n'), daemon)
+    });
+    conn.finish(Duration::from_secs(20));
+    drop(conn);
+    assert!(reads.join().unwrap().0);
+
+    let (mut conn, _rx, _daemon, _dir) = standing(soon(100 * MB));
+    conn.send(message(1, 3 * MB)).unwrap();
+    let since = Instant::now();
+    conn.finish(Duration::from_millis(300));
+    conn.finish(Duration::from_secs(20));
+    assert!(since.elapsed() < Duration::from_secs(10));
+}

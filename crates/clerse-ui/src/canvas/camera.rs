@@ -10,6 +10,10 @@ use crate::canvas::scene::{Rect, WinId};
 /// Gap kept between a revealed window and the canvas edge or a popout.
 const MARGIN: f32 = 16.;
 
+/// What [`reveal`] may keep clear of the canvas beside and above or below a rect: one that leaves less
+/// room than this may not come on the screen whole.
+pub const REVEAL_SPARE: (f32, f32) = (2. * MARGIN, 2. * MARGIN + CRUMB_DEPTH + BAR_DEPTH);
+
 /// Pan step (dx, dy) that brings world rect `r` fully into the canvas's clear part: inside the
 /// canvas `c`, below the crumb popout and above the bottom bar and the minimap where they overlap
 /// it horizontally (at their fitted sizes, `fit::popouts`; `minimap` = asked for). (0, 0) when it

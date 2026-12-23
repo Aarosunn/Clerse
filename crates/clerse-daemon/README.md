@@ -54,7 +54,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
 - **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60, clamped to 1..86400 s).
 - **`busy`**: one turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns`
-  (1-12, default 2) in all (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
+  (1-12, default 10) in all (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
 - **"another clerse daemon is already listening"**: something answers on the socket. A dead
   socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.
 - **Slow client**: once it has missed an event (more than 4096 behind) it is disconnected, also in the

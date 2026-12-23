@@ -198,6 +198,11 @@ impl Translator {
         line
     }
 
+    /// No turn of ours runs, and none that is told.
+    pub(crate) fn idle(&self) -> bool {
+        !self.in_turn && !self.woken
+    }
+
     /// The CLI runs a turn by itself.
     pub(crate) fn own_turn(&self) -> bool {
         self.own || self.woken || self.begun.is_some()
@@ -719,7 +724,7 @@ impl Translator {
                             background(BackgroundLine::Told { task }, out);
                         }
                     }
-                    // An agent's report may have a turn of its own all the same: not recorded.
+                    // An agent's report may have a turn of its own all the same: until this one is over.
                     self.owed.retain(|o| o.agent || !told(o));
                 }
             }
@@ -759,6 +764,14 @@ impl Translator {
                         },
                     }
                 };
+                // Of an agent that ended in this turn the model was told in it, and no other turn follows
+                // (recorded 2026-12-22, CLI 2.1.356), unless the request that told it has failed.
+                let failed = matches!(end, End::Failed { .. });
+                self.owed.retain_mut(|o| {
+                    let had = o.report_due() && o.in_turn && o.seen;
+                    o.seen &= !(had && failed);
+                    !had || failed
+                });
                 if !self.model_answered && end != End::SessionGone {
                     self.model(model, out);
                 }
@@ -827,12 +840,12 @@ fn background(line: BackgroundLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Background(line));
 }
 
-/// The end of a turn without words, calls and cost.
+/// The end of a turn without words and calls. It can have a cost: what other agents have spent since the
+/// last `result`.
 fn says_nothing(ev: &CliEvent) -> bool {
     matches!(
         ev,
-        CliEvent::Result { text, is_error: false, aborted: false, turn_cost_usd, .. }
-            if text.is_empty() && turn_cost_usd.is_none_or(|c| c <= 0.0)
+        CliEvent::Result { text, is_error: false, aborted: false, .. } if text.is_empty()
     )
 }
 

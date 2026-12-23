@@ -2,7 +2,7 @@
 
 use super::side::{agent, open_answered, settle};
 use super::*;
-use clerse_protocol::{ErrorCode, FolderChoice, RpcError};
+use clerse_protocol::{Driver, FolderChoice, RpcError};
 
 /// "go" is sent from window 1 and refused; its card is drawn.
 pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -25,7 +25,7 @@ pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
     });
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            let why = RpcError::new(ErrorCode::FolderQuestion, "ask");
+            let why = RpcError::folder_question(Driver::Claude, "ask");
             let next = l.model.on_response(call, Err(why));
             assert_eq!(
                 next,
@@ -80,6 +80,67 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [no]);
+}
+
+/// The chat runs on an account that another window added, and this one has not heard of: the card is
+/// about the CLI that the daemon names.
+#[gpui::test]
+fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for id in [1, 2] {
+        let mut node = wb.read_with(cx, |t, _| {
+            t.live_ref().unwrap().model.message(id).unwrap().clone()
+        });
+        node.account_id = 99;
+        let is = Event::NodeUpdated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(is)));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [call @ Call::TurnSend { .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let driver = Driver::Antigravity;
+    let get = Call::FolderGet {
+        project_id: 1,
+        driver,
+    };
+    let mut record = json!({"project_id": 1, "driver": driver, "seen": "ab",
+        "files": ["AGENTS.md"], "found": [], "problems": []});
+    let why = RpcError::folder_question(driver, "ask");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            assert_eq!(
+                l.model.on_response(call, Err(why)),
+                std::slice::from_ref(&get)
+            );
+            l.model.on_response(&get, Ok(record.clone()));
+        })
+    });
+    draw(cx);
+    draw(cx);
+    read_it(cx);
+    click(cx, "folder-yes-1");
+    let yes = Call::FolderAnswer {
+        project_id: 1,
+        driver,
+        claude: FolderChoice::Yes,
+        seen: Some("ab".into()),
+    };
+    assert_eq!(sent(&wb, cx), std::slice::from_ref(&yes));
+    record["claude"] = json!("yes");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            assert_eq!(
+                l.model.on_response(&yes, Ok(record)),
+                calls,
+                "sent once more"
+            );
+        })
+    });
 }
 
 #[gpui::test]

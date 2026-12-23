@@ -124,6 +124,17 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     .size_full()
 }
 
+/// Whether enough of a request card shows for a key to answer it, one way: `seen` of its `len`, in
+/// `room` px. All of it (the command and the buttons); where that and the `spare` round it have no
+/// room, half of what can show.
+pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
+    let need = match len + spare <= room {
+        true => len - 1., // the layout rounds
+        false => len.min(room) / 2.,
+    };
+    seen > 0. && seen >= need
+}
+
 /// What the mouse asks of the workbench. Each one is what a key already does (`app::bind_keys`),
 /// on an explicit window instead of the selected one.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,8 +161,9 @@ pub enum WinEvent {
     Attachment(WinId, usize, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
-    /// An option of the request card at message `item`: its decision key (y / a / n / d).
-    Decide(WinId, usize, &'static str),
+    /// An option of a request's card at message `item`: the request, whatever stands there by now, and
+    /// the decision key (y / a / n / d).
+    Decide(WinId, usize, String, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
     /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
@@ -412,6 +424,8 @@ pub struct ThreadWindow {
     /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
     /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
+    /// Nothing stands in the text box this frame, and nothing is attached.
+    pub(super) box_empty: bool,
     /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
     pub(super) composer_drawn: Option<ComposerView>,
     /// How the composer answers the last send, and how many there were.
@@ -481,7 +495,7 @@ impl WinEvent {
         match self {
             E::Message(_, i)
             | E::Attachment(_, i, _)
-            | E::Decide(_, i, _)
+            | E::Decide(_, i, ..)
             | E::Answer(_, i, _)
             | E::Copy(_, i)
             | E::Edit(_, i)
@@ -723,6 +737,7 @@ impl ThreadWindow {
             sends: (0, None),
             suggest_ghost: None,
             composer_drawn: None,
+            box_empty: true,
             queue_slide: 0,
             hold: None,
             held,
@@ -760,13 +775,14 @@ impl ThreadWindow {
     }
 
     /// The part of the request card at item `i` that shows (px, where the window was drawn), when that
-    /// is at least half of what can.
+    /// is all of it; of one with no room for that ([`shows_enough`]) half of what can.
     pub(crate) fn card_shows(&self, i: usize) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&i)?;
         let body = self.scroll.bounds();
         let seen = card.intersect(&body);
-        let can = card.size.height.min(body.size.height);
-        (seen.size.height > gpui::px(0.) && seen.size.height * 2. >= can).then_some(seen)
+        let [len, seen_len, room] =
+            [card, seen, body].map(|b: Bounds<Pixels>| f32::from(b.size.height));
+        shows_enough(seen_len, len, room, room * 0.1).then_some(seen)
     }
 
     /// What the keys do on card `p`.
@@ -1122,7 +1138,8 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::NowOn(_)
         | Item::Compacted(_)
         | Item::ShellEnded { .. }
-        | Item::ShellRights { .. } => 1,
+        | Item::ShellRights { .. }
+        | Item::AgentRights { .. } => 1,
         Item::Failed { why, .. } => rows(why),
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,

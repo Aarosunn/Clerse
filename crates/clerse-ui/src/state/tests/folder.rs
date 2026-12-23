@@ -13,7 +13,8 @@ fn send(node_id: NodeId, prompt: &str) -> Call {
 }
 
 fn refuse(m: &mut Model, call: &Call) -> Vec<Call> {
-    m.on_response(call, Err(RpcError::new(ErrorCode::FolderQuestion, "ask")))
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "ask");
+    m.on_response(call, Err(why))
 }
 
 const GET: Call = Call::FolderGet {
@@ -70,6 +71,21 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     assert_eq!(m.on_response(&answer, Ok(taken("no"))), [send(2, "go")]);
     assert!(m.folder_card(|_| true).is_none());
     assert_eq!(m.folders.len(), 1);
+}
+
+/// The app never picks a CLI by itself: a question it cannot show gives the message back.
+#[test]
+fn a_question_about_no_known_cli_gives_the_message_back() {
+    use clerse_protocol::Driver;
+    for about in [None, Some(Driver::Unknown), Some(Driver::Codex)] {
+        let mut m = model();
+        let mut why = RpcError::new(ErrorCode::FolderQuestion, "say first");
+        why.driver = about;
+        assert_eq!(m.on_response(&send(2, "go"), Err(why)), [], "{about:?}");
+        assert_eq!(m.returned, [(2, "go".into())], "{about:?}");
+        assert!(m.status.contains("Say first"), "{}", m.status);
+        assert!(m.folder_asks.is_empty());
+    }
 }
 
 #[test]
@@ -260,23 +276,14 @@ fn agents_that_wait_for_the_folder_ask_once() {
 fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     use clerse_protocol::Driver;
     let mut m = asked();
-    m.accounts = crate::fixtures::accounts();
-    let agy = (m.accounts.iter()).find(|a| a.driver == Driver::Antigravity);
-    let picked = clerse_protocol::TurnOptions {
-        account_id: Some(agy.unwrap().id),
-        ..Default::default()
-    };
-    let other = Call::TurnSend {
-        node_id: 4,
-        prompt: "there".into(),
-        options: picked,
-        attachments: vec![],
-    };
+    let other = send(4, "there");
     let get = Call::FolderGet {
         project_id: 1,
         driver: Driver::Antigravity,
     };
-    assert_eq!(refuse(&mut m, &other), std::slice::from_ref(&get));
+    let why = RpcError::folder_question(Driver::Antigravity, "ask");
+    let read = m.on_response(&other, Err(why));
+    assert_eq!(read, std::slice::from_ref(&get));
     let mut its = record();
     its["driver"] = json!("antigravity");
     m.on_response(&get, Ok(its));

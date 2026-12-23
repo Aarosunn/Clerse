@@ -6,7 +6,19 @@ use lost::Of;
 /// The connection is back, the workspace takes long.
 pub(super) const READING: &str = "reading the chats again…";
 
+/// The daemon is there and does not read.
+const STUCK: &str = "clerse-daemon does not answer — what you do waits for it";
+
 impl Model {
+    /// The daemon has stopped reading (`on`), or goes on.
+    pub fn on_stuck(&mut self, on: bool) {
+        if on {
+            self.notice(STUCK.into());
+        } else if self.status == STUCK {
+            self.status.clear();
+        }
+    }
+
     /// Called after (re)connecting: start from the project list. With the menu on screen the
     /// list's answer also loads the other projects (see `on_response`). Back within the second
     /// after [`Self::on_closed`], what was on screen stays there until the lists replace it.
@@ -80,6 +92,7 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.on_stuck(false);
         self.lost_said.clear();
         // A change of the canvas that was on its way goes on top of what the daemon has then.
         // Not where the camera was alone: another window's look at it stands.
@@ -237,7 +250,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.lost(req);
-        self.lost_click(call);
+        self.lost_click(call, true);
         self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
@@ -249,6 +262,21 @@ impl Model {
             )),
             None => self.on_send_failed(call),
         }
+    }
+
+    /// Request `req` (`call`) still waited to be written when the connection ended: the daemon never
+    /// got it. As [`Self::on_unwritten`] and [`Self::lost_click`].
+    pub fn on_never_written(&mut self, req: u64, call: &Call) {
+        let entry = self.undo.entry_of(req);
+        if self.goes_again(call, entry) {
+            self.undo.goes_again(req);
+            return self.set_again(call, entry);
+        }
+        self.undo.never_written(req);
+        self.turn_answered(call);
+        self.path_back(call);
+        self.on_send_failed(call);
+        self.lost_click(call, false);
     }
 
     /// The nodes of `project` are in. A lost turn call from one of them has its message there and
@@ -820,7 +848,7 @@ impl Model {
             // Not refused for good: it waits for the user's answer about the folder.
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
-                    && let Some(calls) = self.keep_for_folder(call) =>
+                    && let Some(calls) = self.keep_for_folder(call, e.driver) =>
             {
                 self.new_refused(call);
                 return calls;

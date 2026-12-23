@@ -298,6 +298,11 @@ impl Controls {
         self.set_bypass_off(win, false);
     }
 
+    /// The box of `win` says that its Bypass is off, so that the next message goes in Auto.
+    pub fn says_bypass_off(&self, win: WinId) -> bool {
+        self.bypass_off.contains(&win)
+    }
+
     /// What the box of `win` says about its next message.
     fn cue(&self, win: WinId, own: &Own) -> Option<String> {
         let bypass = self.bypass_off.contains(&win).then(|| {

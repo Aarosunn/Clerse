@@ -305,6 +305,32 @@ fn a_request_meanwhile_gets_none_of_the_keys(cx: &mut TestAppContext) {
     assert!(responses(&sent(&wb, cx)).is_empty());
 }
 
+/// Q9: the field of a card that was clicked meanwhile keeps the keys: the window that comes then took them
+/// in the middle of a word.
+#[gpui::test]
+fn a_cards_field_keeps_the_keys_when_the_branch_comes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    incoming(&wb, cx, request("r1", 1));
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    let button = super::requests::decision_of(&wb, cx, "r1", "r");
+    click_on(cx, button);
+    cx.simulate_input("not in ma");
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    cx.simulate_input("in");
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(turns(&calls).is_empty(), "{calls:?}");
+    let said = calls.iter().find_map(|c| match c {
+        Call::PermissionRespond { message, .. } => message.clone(),
+        _ => None,
+    });
+    assert_eq!(said.as_deref(), Some("not in main"), "{calls:?}");
+}
+
 /// The app ends before the daemon has answered: the words are for the chat the user came from.
 #[gpui::test]
 fn words_for_a_branch_on_its_way_outlive_the_app(cx: &mut TestAppContext) {

@@ -101,11 +101,16 @@ pub(crate) trait Session {
     fn answer(&mut self, verdict: Verdict);
     /// Answers an ask with no, without asking the user: `why` goes to the CLI.
     fn refuse(&mut self, ask: AskId, why: &str);
-    /// Asks the CLI to end the running turn and to keep the conversation.
+    /// Asks the CLI to end the running turn and to keep the conversation; without one, to end the agents
+    /// that work ([`Self::agents_open`]), after which nothing wakes it until the next message.
     fn interrupt(&mut self) -> Stop;
     /// Does an agent work in it that an interrupt would end, or may one, by what only the driver knows?
     /// Or has one just ended, and the CLI's turn with its report is still to come?
     fn agents_open(&self) -> bool {
+        false
+    }
+    /// Has an agent just ended, and is the CLI's turn with its report still to come?
+    fn report_due(&self) -> bool {
         false
     }
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
@@ -410,6 +415,10 @@ impl AnySession {
 
     pub(crate) fn agents_open(&self) -> bool {
         each!(self, s => s.agents_open())
+    }
+
+    pub(crate) fn report_due(&self) -> bool {
+        each!(self, s => s.report_due())
     }
 
     pub(crate) fn stop_task(&mut self, task: &str) {

@@ -77,6 +77,8 @@ pub(super) struct LostClick {
     what: &'static str,
     /// The answer that tells whether it was done.
     told_by: Option<Call>,
+    /// It may have got to the daemon.
+    arrived: bool,
 }
 
 fn name(text: &str, by: Author) -> Value {
@@ -713,13 +715,15 @@ impl Model {
         }
     }
 
-    /// `call` went out and got no answer. If it is a click, the daemon's lists tell what became of it.
-    pub fn lost_click(&mut self, call: &Call) {
+    /// `call` got no answer. If it is a click, the daemon's lists tell what became of it. `arrived`:
+    /// it may have got there.
+    pub fn lost_click(&mut self, call: &Call, arrived: bool) {
         if let Some(what) = self.once(call) {
             self.lost_clicks.push(LostClick {
                 call: call.clone(),
                 what,
                 told_by: self.told_by(call),
+                arrived,
             });
         }
     }
@@ -731,6 +735,8 @@ impl Model {
         }
         for c in std::mem::take(&mut self.lost_clicks) {
             match &c.told_by {
+                Some(by) if by == call && !c.arrived => self.not_done(c.what, true),
+                None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, !c.arrived),
                 Some(by) if by == call => {
                     // A request that waits no more was answered, or it ended with the daemon.
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
@@ -739,7 +745,6 @@ impl Model {
                         self.not_done(c.what, !done);
                     }
                 }
-                None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, false),
                 _ => self.lost_clicks.push(c),
             }
         }

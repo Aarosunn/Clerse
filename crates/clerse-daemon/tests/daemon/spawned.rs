@@ -297,6 +297,9 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
         none.contains("no agent whose answer you do not have"),
         "{none}"
     );
+    // No numbers is as good as none given, and nothing to wait for.
+    let empty = json!({"agents": [], "wait_secs": 100});
+    assert_eq!(mcp.call("agent_result", empty).await.unwrap_err(), none);
     let again = json!({"agents": [id], "wait_secs": 0});
     assert_eq!(
         mcp.call("agent_result", again).await.unwrap()["agents"][0]["answer"],
@@ -329,6 +332,8 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
     assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(3)));
 
     // Two turns at once are allowed: the chat's is one.
+    let two = json!({"scope": "global", "key": "max_concurrent_turns", "value": 2});
+    c.call("settings.set", two).await;
     let other = c.new_chat(pid).await;
     c.start(other, "hi").await.unwrap();
     let third = c.new_chat(pid).await;

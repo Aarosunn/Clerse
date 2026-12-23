@@ -1446,6 +1446,12 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
         json!(["folder_question", "conflict"])
     );
+    let asks = RpcError::folder_question(Driver::Antigravity, "ask");
+    let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity"});
+    assert_eq!(serde_json::to_value(&asks).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<RpcError>(wire).unwrap(), asks);
+    let other = serde_json::to_value(RpcError::new(ErrorCode::Busy, "no")).unwrap();
+    assert_eq!(other, json!({"code": "busy", "message": "no"}));
 }
 
 /// H7b: the always-allowed tools are listed, removed and put back by id; the list event

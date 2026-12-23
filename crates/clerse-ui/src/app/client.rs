@@ -1,12 +1,12 @@
 //! The socket to the daemon: NDJSON over a Unix stream (see `clerse_protocol`).
 //!
 //! A reader thread turns each line into a `ServerMsg` and pushes it into a
-//! channel the window drains on its foreground task. Writes go straight to a
-//! clone of the stream from the UI thread; they are small and the daemon reads
-//! continuously, so they don't block in practice.
-//! ponytail: blocking writes on the UI thread; move them to a writer thread if a
-//! stalled daemon ever freezes the window.
+//! channel the window drains on its foreground task. Another one writes
+//! ([`writer`]): the window waits for neither.
 
+mod writer;
+
+use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
     Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
@@ -30,6 +30,8 @@ pub enum Incoming {
     /// read straight to what it is: as a [`ServerMsg`] every message is a tree of values first, and
     /// what is kept of it lies scattered between the freed pieces of that.
     Nodes(u64, Vec<Node>),
+    /// The daemon has stopped reading (true), or goes on.
+    Stuck(bool),
     /// The reader hit EOF or an error; the connection is gone.
     Closed(String),
 }
@@ -41,7 +43,7 @@ impl Incoming {
 }
 
 pub struct Conn {
-    writer: UnixStream,
+    writer: Writer,
     next_id: u64,
     /// Calls waiting for their response, by request id.
     pending: HashMap<u64, Call>,
@@ -49,10 +51,18 @@ pub struct Conn {
     lists: Lists,
 }
 
+/// A call that has no answer.
+pub struct Open {
+    pub id: u64,
+    pub call: Call,
+    /// The daemon was sent all of it.
+    pub written: bool,
+}
+
 type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
-    /// Write `call`; returns its request id (the response carries it back).
+    /// `call` goes out after those before it; returns its request id (the response carries it back).
     pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
@@ -65,17 +75,28 @@ impl Conn {
         {
             lists.insert(id);
         }
-        self.writer.write_all(line.as_bytes())?;
+        self.writer.push(id, line)?;
         self.pending.insert(id, call);
         Ok(id)
     }
 
-    /// Requests that never got an answer (the socket closed under them), with their ids, in the
-    /// order they were sent.
-    pub fn drain(&mut self) -> Vec<(u64, Call)> {
-        let mut all: Vec<_> = self.pending.drain().collect();
-        all.sort_by_key(|(id, _)| *id);
+    /// Requests that never got an answer (the socket closed under them), in the order they were
+    /// made.
+    pub fn drain(&mut self) -> Vec<Open> {
+        let last = self.writer.written();
+        let open = |(id, call)| Open {
+            id,
+            call,
+            written: id <= last,
+        };
+        let mut all: Vec<_> = self.pending.drain().map(open).collect();
+        all.sort_by_key(|o| o.id);
         all
+    }
+
+    /// The app ends: waits until all is written, for `patience` at most.
+    pub fn finish(&self, patience: Duration) {
+        self.writer.finish(patience);
     }
 
     /// Requests without an answer yet, with their ids.
@@ -459,19 +480,30 @@ impl Link {
         }
     }
 
-    /// Go on with this daemon: from here a thread reads what it sends.
+    /// Go on with this daemon: from here one thread reads what it sends and one writes.
     fn run(self) -> std::io::Result<Connection> {
+        self.run_with(Limits::default())
+    }
+
+    fn run_with(self, limits: Limits) -> std::io::Result<Connection> {
         self.writer.set_read_timeout(None)?;
         let (tx, rx) = unbounded();
         let lists = Lists::default();
         let asked = lists.clone();
+        let told = tx.clone();
+        let stuck = move |on| {
+            told.unbounded_send(Incoming::Stuck(on)).ok();
+        };
+        let (writer, writing) = Writer::start(self.writer, limits, stuck)?;
         std::thread::spawn(move || {
             let deliver = |msg| tx.unbounded_send(msg).is_ok();
             let reason = read_loop(self.reader, &asked, deliver);
+            // Before the window hears of the end: by then it is known what was written.
+            writing.join();
             let _ = tx.unbounded_send(Incoming::Closed(reason));
         });
         let conn = Conn {
-            writer: self.writer,
+            writer,
             next_id: self.next_id,
             pending: HashMap::new(),
             lists,

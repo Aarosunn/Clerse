@@ -87,6 +87,8 @@ pub(crate) struct Running {
     /// By the CLI's id. Those that ended stay: the model can hear of it later in the same turn.
     tasks: HashMap<String, Task>,
     busy: Busy,
+    /// 1 while [`Self::report_due`].
+    due: agents::Counted,
     stop: mpsc::UnboundedSender<String>,
     stops: mpsc::UnboundedReceiver<String>,
 }
@@ -110,6 +112,7 @@ impl Running {
             project_id,
             tasks: HashMap::new(),
             busy: Busy::default(),
+            due: Default::default(),
             stop,
             stops,
         }
@@ -117,6 +120,13 @@ impl Running {
 
     pub(crate) fn busy(&self) -> &Busy {
         &self.busy
+    }
+
+    /// An agent has ended, and the CLI is about to tell what it found: that counts as an agent that works
+    /// ([`App::work`]), or an update could stop the daemon before the report. Said for each event of the
+    /// session before it is handled: the event can end what counted until then.
+    pub(crate) fn report_due(&mut self, due: bool) {
+        self.due.set(&self.app.agents_running, u32::from(due));
     }
 
     /// The next task the user wants ended, by the CLI's id. Cancel safe; never `None`.

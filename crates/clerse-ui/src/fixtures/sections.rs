@@ -3,9 +3,9 @@
 
 use super::*;
 use clerse_protocol::{
-    Allow, Call, CanvasLayout, ErrorCode, Event, FileChange, FilePatch, NodeId, PatchHunk,
-    PermissionRequest, PlanTask, RpcError, SectionLayout, SectionTile, TaskStatus, TileSide,
-    ToolCall, View, ViewsWindow,
+    Allow, Call, CanvasLayout, Event, FileChange, FilePatch, NodeId, PatchHunk, PermissionRequest,
+    PlanTask, RpcError, SectionLayout, SectionTile, TaskStatus, TileSide, ToolCall, View,
+    ViewsWindow,
 };
 use serde_json::json;
 
@@ -153,7 +153,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
         options: Default::default(),
         attachments: vec![],
     };
-    let why = RpcError::new(ErrorCode::FolderQuestion, "");
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "");
     m.on_response(&send, Err(why));
     let hook = |name: &str, text: &str| {
         json!({

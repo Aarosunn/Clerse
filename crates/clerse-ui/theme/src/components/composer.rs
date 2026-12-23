@@ -133,8 +133,10 @@ pub struct FullComposer {
     pub model: SharedString,
     /// The effort level shown dim beside the model name ("High", UX `.ceff`); empty: none.
     pub effort: SharedString,
-    /// A turn of this chat is running: the send button is a stop square.
+    /// There is something to stop: the send button is a stop square.
     pub busy: bool,
+    /// A turn of this chat is running.
+    pub turn: bool,
     /// How many agents of this chat work: a Stop ends them too, and the stop square says so.
     pub agents: usize,
     /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
@@ -354,10 +356,11 @@ const SEND_PRESS_SCALE: f32 = 0.9;
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
-/// What a Stop ends beside the reply, if anything.
-fn stop_tip(agents: usize) -> Option<String> {
+/// What a Stop ends beside the reply (`turn`), if anything.
+fn stop_tip(turn: bool, agents: usize) -> Option<String> {
     let s = if agents == 1 { "" } else { "s" };
-    (agents > 0).then(|| format!("Stop, also ends {agents} agent{s}"))
+    let what = if turn { "Stop, also ends" } else { "Stop" };
+    (agents > 0).then(|| format!("{what} {agents} agent{s}"))
 }
 
 fn send_button_full(busy: bool, quiet: bool) -> Div {
@@ -695,6 +698,7 @@ struct Controls {
     model: SharedString,
     effort: SharedString,
     busy: bool,
+    turn: bool,
     agents: usize,
     quiet: bool,
     off: bool,
@@ -705,7 +709,7 @@ struct Controls {
 impl PartialEq for Controls {
     fn eq(&self, other: &Self) -> bool {
         let all = |c: &Self| {
-            let (busy, quiet, off) = (c.busy, c.quiet, c.off);
+            let (busy, quiet, off) = ((c.busy, c.turn), c.quiet, c.off);
             (c.agents, busy, quiet, off, c.on.is_some())
         };
         all(self) == all(other)
@@ -831,7 +835,7 @@ fn controls(
         &on,
         |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
     );
-    let send = match stop_tip(st.agents).filter(|_| st.busy) {
+    let send = match stop_tip(st.turn, st.agents).filter(|_| st.busy) {
         Some(tip) => div()
             .id("composer-stop-tip")
             .flex_none()
@@ -960,6 +964,7 @@ impl RenderOnce for Composer {
             model: st.model,
             effort: st.effort,
             busy: st.busy,
+            turn: st.turn,
             agents: st.agents,
             quiet: st.quiet,
             off,
@@ -1082,8 +1087,9 @@ mod tests {
 
     #[test]
     fn stop_names_what_else_it_ends() {
-        assert_eq!(stop_tip(0), None);
-        assert_eq!(stop_tip(1).unwrap(), "Stop, also ends 1 agent");
-        assert_eq!(stop_tip(2).unwrap(), "Stop, also ends 2 agents");
+        assert_eq!(stop_tip(true, 0), None);
+        assert_eq!(stop_tip(true, 1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(stop_tip(true, 2).unwrap(), "Stop, also ends 2 agents");
+        assert_eq!(stop_tip(false, 2).unwrap(), "Stop 2 agents");
     }
 }
