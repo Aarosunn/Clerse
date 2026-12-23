@@ -267,7 +267,7 @@ impl Finder {
     }
 }
 
-fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
+pub(crate) fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind::{ConnectionRefused, NotFound};
     match e.kind() {
         NotFound | ConnectionRefused => {

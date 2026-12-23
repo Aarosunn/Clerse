@@ -178,8 +178,7 @@ fn the_recording_is_understood() {
         (agent.name.as_str(), agent.version.as_str()),
         ("Antigravity ACP Server", "1.6.0")
     );
-    assert!(agent.images && agent.embedded && agent.resume && agent.fork && agent.close);
-    assert!(agent.forks_at_message());
+    assert!(agent.resume && agent.close);
 
     let opened = &messages[1]["result"];
     assert!(Open::New.opened(opened).is_some());
@@ -231,31 +230,18 @@ fn requests_have_the_shape_of_the_protocol() {
         access: Access::Auto,
         mcp_servers: Vec::new(),
     };
-    let fork = Open::Fork {
-        session_id: "s".into(),
-        message_id: Some("m".into()),
-    };
-    let (method, params) = fork.request(&options);
-    assert_eq!(method, "session/fork");
-    let at = json!({ "jetbrains": { "air": { "fork": { "messageId": "m" } } } });
-    let expected = json!({ "sessionId": "s", "cwd": "/p", "mcpServers": [], "_meta": at });
-    assert_eq!(params, expected);
     let resume = Open::Resume {
         session_id: "s".into(),
     };
-    assert_eq!(resume.request(&options).0, "session/resume");
+    let (method, params) = resume.request(&options);
+    assert_eq!(method, "session/resume");
+    let expected = json!({ "sessionId": "s", "cwd": "/p", "mcpServers": [] });
+    assert_eq!(params, expected);
     assert_eq!(resume.opened(&json!({})).as_deref(), Some("s"));
-    assert_eq!(fork.opened(&json!({})), None);
-    let image = Input::Image {
-        mime: "image/png".into(),
-        data: "AA==".into(),
-    };
+    assert_eq!(Open::New.opened(&json!({})), None);
     assert_eq!(
-        prompt("s", &[Input::Text("hi".into()), image]),
-        json!({ "sessionId": "s", "prompt": [
-            { "type": "text", "text": "hi" },
-            { "type": "image", "mimeType": "image/png", "data": "AA==" },
-        ] })
+        prompt("s", "hi"),
+        json!({ "sessionId": "s", "prompt": [{ "type": "text", "text": "hi" }] })
     );
 }
 

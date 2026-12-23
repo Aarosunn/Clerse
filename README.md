@@ -1,7 +1,7 @@
 <p align="center"><b>Clerse</b><br>An infinite canvas for working with coding agents</p>
 
-<p align="center"><img src="docs/media/app-canvas.png" width="900" alt="Clerse on 2026-12-04: a chat, branches, a diff and a permission card on one canvas"></p>
-<p align="center"><sub>The Clerse app (Rust + GPUI) on its built-in sample workspace, on 2026-12-04; the windows and buttons look different now.</sub></p>
+<p align="center"><img src="docs/media/app-canvas.png" width="900" alt="Clerse: a chat with a permission card, two branches of it and a diff in a Views window, all on one canvas"></p>
+<p align="center"><sub>The Clerse app (Rust + GPUI): a chat that asks before it runs a command, two branches of it, and a diff beside them.</sub></p>
 
 Clerse is a local desktop app for coding agents: Claude Code, Codex and, basics only, Antigravity (Gemini). It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude`, `codex` and `agy` CLIs** under your own login.
 
@@ -13,23 +13,23 @@ A terminal chat with an agent is one long scroll, and a retry or a side question
 
 <p align="center"><img src="docs/media/problem.gif" width="800" alt="Hunting for four answers in a terminal scroll, then the same chat laid out as a map"></p>
 
-The clips below come from an early design preview (2026-12-04), so details differ from the app; the text says what the app does. They are sped up 1.5 to 3.5×.
+The picture above and the clips below show the app itself. The replies in them are written by us and played by stand-in CLIs, so their speed says nothing about a model. The clips are sped up 1.1 to 1.6×.
 
 **Tools, plans and diffs as windows.** Tool calls stream live in the chat. Click one to open its diff, file or output as a card in a Views window beside the chat; nothing opens by itself. A tool that needs your approval shows a permission card in its chat.
 
-<p align="center"><img src="docs/media/turns.gif" width="800" alt="Design preview: a reply, tools running, a plan and a diff beside the chat, a permission card"></p>
+<p align="center"><img src="docs/media/turns.gif" width="800" alt="A reply with a plan and two edits, the diff opened beside the chat, then a test command allowed on its permission card"></p>
 
-**Side questions that don't derail the chat.** Ask "btw, what does clamp do?" while a turn is running. The answer appears in a panel beside the chat and does not enter it. You can turn it into a real branch later.
+**Side questions that don't derail the chat.** Press `B` while a reply is running (or use `+`) and ask, for example, what a 429 means. The answer appears in a panel beside the chat and does not enter it. You can turn it into a real branch later.
 
-<p align="center"><img src="docs/media/btw.gif" width="800" alt="Design preview: a side question asked and answered while the main chat keeps running"></p>
+<p align="center"><img src="docs/media/btw.gif" width="800" alt="A side question asked and answered in a panel while the chat's reply keeps running"></p>
 
-**Branches side by side.** Branch from any message and go on in both chats; two replies can run at once (a setting, up to 12). Retry or edit a message and the new turn takes the old one's place; undo brings the old one back. The clip shows one prompt starting three attempts, which the app does not do: you start each branch yourself.
+**Branches side by side.** Branch from any message and go on in both chats; ten replies can run at once by default (a setting, up to 12). Retry or edit a message and the new turn takes the old one's place; undo brings the old one back.
 
-<p align="center"><img src="docs/media/branches.gif" width="800" alt="Design preview: three branches of one chat run side by side and one is kept"></p>
+<p align="center"><img src="docs/media/branches.gif" width="800" alt="A chat is branched, and the branch and the chat both reply at the same time, side by side"></p>
 
-**Claude and Codex, several accounts.** Every message can go to another model, effort or account: pick it under the text box. The models are the ones each CLI names itself. When the account changes, the chat so far goes along as text, shortened if it is long; the chat then says how many older messages were left out. The app does not draw pictures as this clip does.
+**Claude and Codex, several accounts.** Every message can go to another model, effort or account: pick it under the text box. The models are the ones each CLI names itself. When the account changes, the chat so far goes along as text, shortened if it is long; the chat then says how many older messages were left out.
 
-<p align="center"><img src="docs/media/codex.gif" width="800" alt="Design preview: a chat with a Codex branch beside it"></p>
+<p align="center"><img src="docs/media/codex.gif" width="800" alt="A chat that began with Claude is switched to Codex, which reads it, edits a file and shows the diff"></p>
 
 **Agents and background commands.** A chip in a chat's head lists the agents it started; a round button at its left lists the commands it left running. Click one to read along. With our `spawn_agent` tool a Claude or Codex chat can also start agents on any of your Claude and Codex accounts, at most 3 at once in all.
 

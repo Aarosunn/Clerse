@@ -100,7 +100,7 @@
 .play .cwin.insec[data-mk] .ctab > :is(b, span) { display: none !important; }
 .play .cwin.insec[data-mk] .ctab:not([data-name])::after, .play #win.insec[data-mk] .ctab:not([data-name])::after { content: "Claude"; position: relative; }
 .play .cwin.insec[data-mk="codex"] .ctab:not([data-name])::after, .play #win.insec[data-mk="codex"] .ctab:not([data-name])::after { content: "Codex"; }
-.play .cwin.insec[data-mk="gemini"] .ctab:not([data-name])::after, .play #win.insec[data-mk="gemini"] .ctab:not([data-name])::after { content: "Gemini"; }
+.play .cwin.insec[data-mk="gemini"] .ctab:not([data-name])::after, .play #win.insec[data-mk="gemini"] .ctab:not([data-name])::after { content: "Antigravity"; }
 /* an agent's shape: circle, square, triangle */
 .play .mk-ag, .play .cwin[data-mk] .ctab::before { content: ""; position: relative; z-index: 1; flex: none; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: currentColor; }
 .play .mk-ag[data-ag="codex"], .play .cwin[data-mk="codex"] .ctab::before { border-radius: 1.5px; }
@@ -154,7 +154,7 @@
 .play .cwin .mk-file { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; margin: -3px -6px; padding: 3px 6px; border-radius: 7px; font: 12px var(--mono); }
 .play .cwin .mk-file:is(:hover, :focus-visible) { background: rgba(0, 0, 0, .25); }
 .play .mk-votes { display: flex; flex-direction: column; gap: 5px; }
-.play .mk-vote { display: grid; grid-template-columns: 17px 54px 88px 1fr; align-items: baseline; font: 13px/19px var(--ui); color: #c9bbb5; }
+.play .mk-vote { display: grid; grid-template-columns: 17px 82px 88px 1fr; align-items: baseline; font: 13px/19px var(--ui); color: #c9bbb5; }
 .play .mk-vote b { color: #e9ddd8; font-weight: 600; }
 .play .mk-vote .mk-pill { align-self: center; line-height: 19px; }
 .play .mk-vote .mk-ag { align-self: center; margin: 0; color: #aca69f; }

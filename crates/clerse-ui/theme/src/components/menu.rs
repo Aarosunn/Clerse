@@ -59,9 +59,6 @@ pub fn cell_text(t: impl Into<SharedString>) -> Cell {
 pub fn cell_mono(t: impl Into<SharedString>) -> Cell {
     Cell::Mono(t.into())
 }
-pub fn cell_status(d: DotState, t: impl Into<SharedString>) -> Cell {
-    Cell::Status(d, t.into())
-}
 pub fn cell_two_line(a: impl Into<SharedString>, b: impl Into<SharedString>) -> Cell {
     Cell::TwoLine(a.into(), b.into())
 }

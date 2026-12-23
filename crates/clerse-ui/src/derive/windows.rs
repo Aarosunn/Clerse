@@ -556,7 +556,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         id,
         on_line,
         BoxOf {
-            chat_root,
+            daemon,
             nodes: &visible_nodes,
             forked_from: is_branch
                 .then(|| own.first().and_then(|n| n.parent_id))
@@ -764,7 +764,7 @@ fn ended_row(model: &Model, n: &Node) -> Option<Item> {
 }
 
 struct BoxOf<'a> {
-    chat_root: Option<&'a Node>,
+    daemon: Option<DaemonWindow>,
     nodes: &'a [&'a Node],
     /// A branch: the message it goes on from.
     forked_from: Option<NodeId>,
@@ -788,7 +788,7 @@ fn composer(
 ) -> Composer {
     let model = ctx.model;
     let BoxOf {
-        chat_root,
+        daemon,
         nodes,
         forked_from,
     } = of;
@@ -815,14 +815,10 @@ fn composer(
     let alike = || newest_context(model, fill?.0.content.model.as_deref()?);
     let sized = snapshot.or_else(alike);
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
-    let linked = chat_root.map_or(0, |r| {
-        (viewer::linked_tokens(model, r.id).iter())
-            .map(|(_, t)| t)
-            .sum()
-    });
+    let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
+    let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
     let sent = nodes.last().map_or_else(Default::default, |tip| {
-        let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
         crate::state::inherited_options(tip.id, node)
     });
     let label = thread_model_label(ctx, nodes, sent.model);
@@ -939,10 +935,9 @@ fn about(
     }
 }
 
-/// Walking back from `tip`: the head the daemon's answer named for the nearest node
-/// ([`DaemonWindow`]). With nothing named, a guess: the first attempt of the chain's first message.
-/// Only the daemon knows its boundaries (an old branch or fork can sit inside a thread), so no call
-/// is ever named by the guess.
+/// Walking back from `tip`: the head the daemon named for the nearest node ([`DaemonWindow`]), else a
+/// guess: the first attempt of the chain's first message. Never name a call by the guess: a branch
+/// inside a thread can be a window of its own in the daemon.
 fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
     for n in chain.iter().rev() {
         if let Some(head) = model.daemon_window(n.id) {

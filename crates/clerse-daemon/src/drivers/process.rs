@@ -50,10 +50,8 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
 }
 
 /// A child, the leader of its process group, and everything it started; dropped, it kills them all.
-/// `claude` runs each command in a session of its own, so the group is not enough: the others are
-/// found by parent, which only works while that one lives. Without `/proc` only the group is
-/// killed. Keep it before the [`tokio::process::Child`] in a struct: that kills the child when
-/// dropped, and this must come first.
+/// `claude` runs each command in a session of its own: those are found by their parent, while that one
+/// lives. Without `/proc` only the group is killed.
 pub(crate) struct KillTree {
     root: Option<Proc>,
     /// They are ended too if the child is dead by the time of the kill.

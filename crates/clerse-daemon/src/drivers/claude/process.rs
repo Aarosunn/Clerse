@@ -24,7 +24,8 @@ pub(crate) struct Printed(pub String, pub OwnedSemaphorePermit);
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Live {
-    tree: KillTree, // before the child, see there
+    /// Before the child, which alone is killed when it is dropped: then nobody knows its children.
+    tree: KillTree,
     pub child: Child,
     /// A task writes them, so a stalled process cannot block us.
     tx: mpsc::UnboundedSender<Line>,

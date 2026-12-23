@@ -647,12 +647,14 @@ impl gpui::Render for Ask {
         gpui::div()
             .w(gpui::px(self.1))
             .child(clerse_theme::components::permission_card_with_soon(
-                &self.0.title,
-                &self.0.command,
-                "",
-                false,
+                clerse_theme::components::PermAsk {
+                    title: &self.0.title,
+                    command: &self.0.command,
+                    time_left: "",
+                    soon: false,
+                    preview,
+                },
                 vec![],
-                preview,
             ))
     }
 }

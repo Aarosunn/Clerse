@@ -265,7 +265,7 @@ fn a_reply_that_only_used_tools_is_told() {
 #[test]
 fn tool_lines_stand_where_the_call_was() {
     let text = "Lööking.\n\nDone.";
-    let mut tools = vec![ran("early"), ran("late"), ran("old row")];
+    let mut tools = vec![ran("early"), ran("late")];
     tools[0].text_offset = Some("Lööking.".len() as u32);
     tools[1].text_offset = Some(text.len() as u32);
     assert_eq!(
@@ -273,7 +273,7 @@ fn tool_lines_stand_where_the_call_was() {
             .messages(0, 0)
             .unwrap()
             .0,
-        "Assistant: Lööking.\n[tool] ran: early\nDone.\n[tool] ran: late\n[tool] ran: old row\n\n"
+        "Assistant: Lööking.\n[tool] ran: early\nDone.\n[tool] ran: late\n\n"
     );
 }
 

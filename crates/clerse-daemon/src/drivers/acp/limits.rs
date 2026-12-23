@@ -1,6 +1,7 @@
 //! `agy usage --json`: a process of its own that runs no turn.
 
 use super::command::Launch;
+use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::drivers::process::KillTree;
 use clerse_protocol::UsageWindow;
 use serde::Deserialize;
@@ -45,8 +46,8 @@ fn window(group: &Value, b: Bucket) -> UsageWindow {
     let resets = b.reset_time.and_then(|t| t.parse::<jiff::Timestamp>().ok());
     UsageWindow {
         label: match &b.window[..] {
-            "5h" => "Current session".into(),
-            "weekly" => "This week".into(),
+            "5h" => SESSION_LIMIT.into(),
+            "weekly" => WEEK_LIMIT.into(),
             _ if b.name.is_empty() => "Limit".into(),
             _ => b.name,
         },

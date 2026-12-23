@@ -8,9 +8,10 @@ use super::connection::{AskNumber, Message, Routed};
 use super::diff::{asked_patches, file_patches};
 use super::wire::{
     AgentActivity, Answer, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item,
-    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
+    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, goes_on,
 };
 use crate::drivers::claude::{kept_output, truncate};
+use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use clerse_protocol::{Driver, UsageWindow};
 use serde_json::{Value, json};
@@ -56,8 +57,8 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
 /// By its length, in the words of Claude's two.
 pub(super) fn usage_window(w: LimitWindow) -> UsageWindow {
     let length = |minutes: u32| match minutes {
-        300 => "Current session".to_owned(),
-        10_080 => "This week".to_owned(),
+        300 => SESSION_LIMIT.to_owned(),
+        10_080 => WEEK_LIMIT.to_owned(),
         m if m % 1440 == 0 => format!("{} days", m / 1440),
         m if m % 60 == 0 => format!("{} hours", m / 60),
         m => format!("{m} minutes"),
@@ -133,6 +134,11 @@ impl Translator {
                 };
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn turn(&self, thread: &str) -> Option<&str> {
+        self.threads.get(thread)?.turn.as_deref()
     }
 
     /// `None`: it is not open.
@@ -234,19 +240,13 @@ impl Thread {
         }
     }
 
-    /// Kept in step with `State::note` of the connection.
     fn turn_start(&mut self, turn_id: String, out: &mut VecDeque<Event>) {
-        match &self.turn {
-            Some(now) if same_turn(now, &turn_id) => {
-                if !turn_id.is_empty() {
-                    self.turn = Some(turn_id);
-                }
+        // Without a turn, what came just before belongs to the new one.
+        if let Some(now) = &mut self.turn {
+            if goes_on(now, &turn_id) {
                 return;
             }
-            // The end of the turn before was lost.
-            Some(_) => self.close(false, out),
-            // What came just before belongs to it.
-            None => {}
+            self.close(false, out);
         }
         self.base = self.total;
         self.turn = Some(turn_id.clone());

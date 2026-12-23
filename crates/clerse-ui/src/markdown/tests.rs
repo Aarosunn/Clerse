@@ -321,6 +321,30 @@ fn streaming_closes_fences() {
     assert_eq!(close_open("**a\n\nb"), "**a\n\nb");
 }
 
+#[test]
+fn a_link_on_its_way_shows_its_text_and_not_its_address() {
+    for link in [
+        "[the **docs**](http://x.y/a_(b)_c \"a *title\")",
+        "[the **docs**](<http://x.y/a b> 'it')",
+        "![the **docs**](pic\\).png)",
+    ] {
+        let whole = format!("see {link} and");
+        let from = whole.find("](").unwrap() + 2;
+        let to = 4 + link.len();
+        for at in from..to {
+            let got = parse(&whole[..at], true);
+            assert_eq!(got, parse("see the **docs**", false), "{}", &whole[..at]);
+        }
+        assert_eq!(parse(&whole[..to], true), parse(&whole[..to], false));
+    }
+    assert_eq!(parse("**[a](x", true), parse("**a**", false));
+    assert_eq!(parse("**[é](/_é) b", true), parse("**[é](/_é) b**", false));
+    for no_link in ["f[0](a b", "f[0](\"a\" b", "`f[0](a", "\\[a](b", "a](b"] {
+        let shown = text_of(&parse(no_link, true));
+        assert!(shown.contains("]("), "{no_link}: {shown}");
+    }
+}
+
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {

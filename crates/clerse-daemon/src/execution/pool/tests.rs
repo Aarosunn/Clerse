@@ -554,12 +554,54 @@ async fn agents_that_do_not_stop_end_with_their_process() {
         scripts.push(script);
         heads.push(head);
     }
-    Pool::stop_agents(&app, heads[0]);
-    Pool::stop_agents(&app, heads[2]);
+    Pool::stop_agents(&app, heads[0]).unwrap();
+    Pool::stop_agents(&app, heads[2]).unwrap();
     until(|| !scripts[0].open()).await;
     assert_eq!(scripts[0].stdin.try_recv().as_deref(), Ok("interrupt"));
     assert!(scripts[1].open() && scripts[2].open());
     assert!(scripts[1].stdin.try_recv().is_err() && scripts[2].stdin.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_says_when_it_cannot_tell_whose_agents_run_and_stops_those_it_knows() {
+    let (dir, app) = app(&[]);
+    let mut scripts = vec![];
+    let mut chats = vec![];
+    for (pid, agents_open) in [(1, true), (2, true), (3, false)] {
+        let (head, tip) = chat(&app);
+        let (mut session, script) = script::session(pid);
+        session.agents_open = agents_open;
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: head,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(&app, whose, live(&app, session));
+        scripts.push(script);
+        chats.push((head, tip));
+    }
+    let db = rusqlite::Connection::open(dir.path().join("pool.db")).unwrap();
+    let parent = |of: NodeId, to: &str| {
+        let set = format!("UPDATE nodes SET parent_id = {to} WHERE id = {of}");
+        db.execute_batch(&set).unwrap();
+    };
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    let [(first, _), (second, unread), (_, no_agents)] = chats[..] else {
+        unreachable!()
+    };
+    parent(unread, "'x'");
+    assert!(Pool::stop_agents(&app, first).is_err());
+    until(|| !scripts[0].open()).await;
+    assert_eq!(scripts[0].stdin.try_recv().as_deref(), Ok("interrupt"));
+    assert!(scripts[1].stdin.try_recv().is_err(), "it can be another's");
+
+    parent(unread, &second.to_string());
+    parent(no_agents, "'x'");
+    Pool::stop_agents(&app, second).expect("no agents run in the one that cannot be read");
+    until(|| !scripts[1].open()).await;
+    assert!(scripts[2].open());
 }
 
 #[tokio::test(start_paused = true)]
@@ -711,7 +753,7 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
         }
         assert_eq!(told, 1);
         if stopped {
-            Pool::stop_agents(&app, message);
+            Pool::stop_agents(&app, message).unwrap();
             tokio::time::sleep(Duration::from_millis(10)).await;
             assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
         }

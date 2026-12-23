@@ -1,5 +1,4 @@
 //! A window's rows, each with a stable id and a content version.
-//!
 //! - `id` names the same message, reply or tool line wherever it stands: folding tool lines and new
 //!   turns shift the indices.
 //! - `version` is new whenever something `ThreadWindow::item` reads from the scene about that row

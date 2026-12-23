@@ -1,7 +1,6 @@
 use super::super::session::Session;
-use super::super::translate::Event;
-use super::super::wire::Granted;
-use super::super::wire::{Access, Open, ThreadOptions, Turn};
+use super::super::translate::{Event, Translator};
+use super::super::wire::{Access, Granted, Item, Open, ThreadOptions, Turn};
 use super::*;
 use crate::drivers::rpc::inbox::Patience;
 use crate::drivers::rpc::inbox::inbox;
@@ -39,6 +38,49 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
     let empty = ThreadEvent::TurnCompleted(Turn::default());
     assert_eq!(ended.message, Message::Event(empty));
     assert!(codex.connection.shared.state().turns.is_empty());
+}
+
+/// Every order of five starts, ends and commands, some without an id.
+#[test]
+fn the_connection_and_the_translator_have_the_same_turn() {
+    let started = |id: &str| ThreadEvent::TurnStarted { turn_id: id.into() };
+    let ended = |id: &str| {
+        ThreadEvent::TurnCompleted(Turn {
+            id: id.into(),
+            ..Turn::default()
+        })
+    };
+    let command: Item =
+        serde_json::from_value(json!({ "type": "commandExecution", "id": "c" })).unwrap();
+    let mut kinds: Vec<_> = ["", "a", "b"]
+        .into_iter()
+        .flat_map(|id| [started(id), ended(id)])
+        .collect();
+    kinds.push(ThreadEvent::ItemStarted(command));
+    for order in 0..kinds.len().pow(5) {
+        let (mut state, mut translator) = (State::default(), Translator::new("t"));
+        let mut told = Vec::new();
+        for place in 0..5 {
+            let event = &kinds[order / kinds.len().pow(place) % kinds.len()];
+            told.push(event);
+            state.note("t", event);
+            if let ThreadEvent::TurnCompleted(turn) = event {
+                state.end_turn("t", turn);
+            }
+            let message = Message::Event(event.clone());
+            let thread_id = "t".to_owned();
+            translator.push(Routed { thread_id, message }, &mut Default::default());
+            // A command before its turn's start: only the connection has a turn by then, without an id.
+            let turn = state.turns.get("t").map(|turn| turn.id.as_str());
+            let known = translator.turn("t");
+            assert_eq!(
+                turn.unwrap_or_default(),
+                known.unwrap_or_default(),
+                "{told:?}"
+            );
+            assert!(turn.is_some() || known.is_none(), "{told:?}");
+        }
+    }
 }
 
 pub(in super::super) struct Played {

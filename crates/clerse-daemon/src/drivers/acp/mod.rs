@@ -2,35 +2,7 @@
 //! recordings: `dev/fixtures/agy/`). ACP has no "turn started" and no turn id: a turn lasts from
 //! `session/prompt` to its reply; a second prompt while one runs steers it, and the turn then ends
 //! with the last reply.
-//!
-//! How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
-//! - Recorded: `initialize`, `session/new` and `resume` with modes, models and options, `close`,
-//!   `set_config_option`, `prompt` to `end_turn` with and without token counts, the updates for text,
-//!   tool calls (an edit with its diff, commands with their output), mode, options, commands, title and
-//!   usage; `agy usage --json`.
-//! - Not recorded, but named in agy's own changelog or program: `fork` (with
-//!   `_meta.jetbrains.air.fork.messageId`, since 1.5.28), `prompt` as steering, `cancel` (which also
-//!   stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`,
-//!   forms for questions, the update for thought, error -32002 for a session that is gone.
-//! - Only from the public protocol: the exact fields of all those, the other stop reasons, and the
-//!   `plan` update (agy's program has no such message).
-//!
-//! Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat`
-//! ran without an ask; a write outside it failed in agy's sandbox, without an ask too.
-//!
-//! Not proven, because only a real turn can show it:
-//! - that a resumed session still knows what was said: it was taken, but the quota was used up;
-//! - that `cancel` stops a turn;
-//! - that it takes `reject_once`, a `cancelled` outcome and our error reply as a refusal;
-//! - which keys the input of an ask has: a command is looked for under a few names, and the whole input
-//!   goes along in `Ask::details`;
-//! - whether the diff of a change holds the whole file or a part (a new file is whole). Line numbers
-//!   count from the start of the text it sends, so for a part they are too low;
-//! - whether a command in Auto can reach the daemon's socket;
-//! - whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
-//! - whether it runs a folder's hooks and starts its servers when nobody marked the folder as trusted, and
-//!   whether with `session/new` already (`features/folder/pages.rs::own_shelf` has the files, from its guide);
-//! - whether both replies of a steered turn count the same tokens (we take the larger count).
+//! What no recording proves: docs/spec/DRIVERS.md §9.
 
 use crate::App;
 use crate::features::accounts::Cli;
@@ -65,6 +37,12 @@ pub(crate) fn capabilities() -> Capabilities {
         // Not built, or not known to work.
         ..Capabilities::default()
     }
+}
+
+/// Why `prompt` is not sent: agy would take it for plain text.
+pub(crate) fn no_command(prompt: &str) -> Option<String> {
+    let first = prompt.split_whitespace().next()?;
+    (first == "/compact").then(|| format!("{first} is not available with Antigravity"))
 }
 
 /// Only once a session of it was opened: what `agy usage` does in a login that is signed out is not

@@ -4,7 +4,7 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 
 **Where it stands (2026-12-22).** The table says what Claude and Codex do now. Sections 1 to 5 are the proposal as it was written: "Today" there means 2026-12-21, before the run. Where the proposal and the code differ, the code and its ADR win.
 
-- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), Antigravity chats, basics only (ADR 0035, which says what a real turn has proven), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
+- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`; how to add a CLI: §8), accounts (ADR 0025), Codex chats (ADR 0029), Antigravity chats, basics only (ADR 0035; what no real turn has proven: §9), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
 - Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start, one turn and the end without quota in `dev/fixtures/agy/`.
 - What the recordings showed differently from the text below: Codex saves a folder it opens as trusted in the user's config; it asks questions in normal mode as an `agentMessage` with `questions`, and the turn then ends; `gpt-6-luna` keeps no plan list; its interrupt leaves a running command alive in the background; an ephemeral fork needs `excludeTurns: true`. A running Claude takes an interrupt, another mode and another model without a restart, sends its thinking as text only with `--thinking-display summarized`, and starts a paid turn by itself when a background shell ends.
 
@@ -382,3 +382,133 @@ Built as recommended, unless the row says otherwise: 1, 3, 4, 6, 7, 8 (ADR 0023,
 **Biggest risk:** permissions. The same card and the same button mean "run this tool" on Claude and often "leave the sandbox" on the others. Get decisions 4-6 right before the first non-Claude turn runs in a real project.
 
 **Second risk:** change. Two of the three interfaces move fast, and one is an alpha. Fixtures per version, the "unknown messages are ignored" rule and a visible CLI version in Settings keep a break small and easy to find.
+
+## 8. Adding a CLI
+
+A driver turns what its CLI prints into `DriverEvent`s, and `Prompt`, `Verdict` and the rest into what its CLI reads. The turn runner (`execution/turn.rs`) reads the events and writes the node; between two turns the pool (`execution/pool.rs`) has the session and reads on. The permission bridge (`control/permissions.rs`) alone decides about an ask. A driver stores nothing, sends no protocol event, and does not know what a node is.
+
+1. `Driver` in the protocol gets its name, `features/accounts.rs` how its binary is found.
+2. A folder in `drivers/` with its `impl Session`. Keep the part that reads lines pure (as `claude/translate.rs`): recordings of the real CLI are then its tests.
+3. A variant in `AnySession`, an arm in `open` and in `fits`, in `capabilities` and in `models`. A new kind of event is a new variant of `DriverEvent`: the matches on it have no `_` arm, so the compiler lists every place that has to decide about it.
+
+What the compiler does not check:
+
+- The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
+- The mode comes from `Purpose::Chat` and from nowhere else. A side question has none: what it asks for is refused, and its session gets no flag that allows a tool.
+- Every ask of the CLI becomes a `DriverEvent::Ask`, or a no. A yes needs a `Verdict`, and is for that one call: never tell a CLI "always".
+- `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
+- What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the CLI started by itself, and keep what runs in the background, does so and says `DriverEvent::OwnTurn`; `DriverEvent::SelfTurn` costs the session.
+- All a CLI leaves running is told as `DriverEvent::Background`: a session with something running is not idle.
+- Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+
+## 9. What no recording proves
+
+Only a run of the real CLI can. The recordings and what each shows: the `README.md` in `dev/fixtures/codex/` and `dev/fixtures/agy/`.
+
+### Codex
+
+Not proven:
+
+- that it takes our error reply as a refusal;
+- that an approved command survives an interrupt and is then in `backgroundTerminals/list` (the recorded one had no ask), and what `terminate` answers for one that has ended;
+- how a Codex without `terminate` refuses it (we take -32601, and -32600 "unknown variant");
+- what `command` holds in a `writeStdin` ask (we show it, and it can only be denied);
+- what `_meta` holds in an MCP ask (we show it as it is, but for the names in `asks::OF_THE_CALL` when the call is ours), whether Codex asks about our tools in that way or by a question, and that the call has begun before (`item/started`);
+- that a subagent's asks name its own thread, and that an old subagent is announced as `interacted` after a restart;
+- that a subagent's turn can be interrupted like any other;
+- that a resumed thread sends refused asks again;
+- that the folder stays unmarked after the first message of a widened thread, and that edits work in it without an ask (nothing was sent when that was tried);
+- that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what `mcpServerStatus/list` says of a server that is off. The schema has the word `disabled`, and also null; that counts as on, so with it every side question would be refused;
+- how Codex refuses a fork of a thread it does not have (we take any refusal);
+- that the id of a question which approves an MCP tool starts with `asks::APPROVAL_ID` (read in the binary);
+- that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
+- that a `turn/start` without a reply in time does not run later: do not blindly send it again.
+
+Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `dev/fixtures/codex/`. Not in a recording, only in the schema: file, permission and MCP asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a compaction we asked for, which is a turn with an id of its own and no items, and can be forked after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
+
+### Antigravity
+
+How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
+
+- Recorded: `initialize`, `session/new` and `resume` with modes, models and options, `close`, `set_config_option`, `prompt` to `end_turn` with and without token counts, the updates for text, tool calls (an edit with its diff, commands with their output), mode, options, commands, title and usage; `agy usage --json`.
+- Not recorded, but named in agy's own changelog or program: `fork` (with `_meta.jetbrains.air.fork.messageId`, since 1.5.28), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
+- Only from the public protocol: the exact fields of all those, the other stop reasons, and the `plan` update (agy's program has no such message).
+
+Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat` ran without an ask; a write outside it failed in agy's sandbox, without an ask too.
+
+Not proven, because only a real turn can show it:
+
+- that a resumed session still knows what was said: it was taken, but the quota was used up;
+- that `cancel` stops a turn;
+- that it takes `reject_once`, a `cancelled` outcome and our error reply as a refusal;
+- which keys the input of an ask has: a command is looked for under a few names, and the whole input goes along in `Ask::details`;
+- whether the diff of a change holds the whole file or a part (a new file is whole). Line numbers count from the start of the text it sends, so for a part they are too low;
+- whether a command in Auto can reach the daemon's socket;
+- whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
+- whether it runs a folder's hooks and starts its servers when nobody marked the folder as trusted, and whether with `session/new` already (`features/folder/pages.rs::own_shelf` has the files, from its guide);
+- whether both replies of a steered turn count the same tokens (we take the larger count).
+
+## 10. The stand-in CLIs
+
+`clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp` (`crates/clerse-daemon/src/bin/`) replay a recording in place of the real CLI, for tests and development. They never spend quota.
+
+### `clerse-fake-claude`
+
+- `FAKE_CLAUDE_FIXTURE`: ndjson to replay; default: the embedded deny fixture.
+- `FAKE_CLAUDE_DELAY_MS`: pause between lines.
+- `FAKE_CLAUDE_LOG`: append argv + every stdin line.
+- `FAKE_CLAUDE_RESUMED_FIXTURE`: ndjson used instead when argv has `--resume`: a resume miss.
+- `FAKE_CLAUDE_CONTEXT`: answer to the daemon's `get_context_usage` request, which arrives after `result`: a path to a `control_response` JSON file (its `request_id` is replaced by the request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
+- `FAKE_CLAUDE_USAGE`: what it says to `get_usage`: a path to the JSON that stands in the answer's `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
+- `FAKE_CLAUDE_MODELS`: what it says to `initialize`: as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`, whose account is made up.
+- `FAKE_CLAUDE_ASIDE_FIXTURE`: ndjson used instead when argv has `--permission-prompts`: a btw.
+- `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE`: a btw's fixture when argv also has `--resume`: a resume miss.
+- `FAKE_CLAUDE_NO_READ`: set: never read stdin, just sleep: a process that stalls its writer.
+- `FAKE_CLAUDE_HOLD`: set: a fixture that ends without `result` keeps the process up until stdin closes, as a CLI still thinking; unset, it exits 2 like a crashed one.
+- `FAKE_CLAUDE_DEAF`: set: never answer an `interrupt`.
+- `FAKE_CLAUDE_IDLE_FIXTURE`: ndjson written once, 400 ms after the first context answer, with no user message pending: output of an idle process, e.g. `bg_idle.ndjson`; with `FAKE_CLAUDE_CONTEXT=silent`: at once, instead of that answer.
+- `FAKE_CLAUDE_LATER_FIXTURE`: ndjson used instead from a process's second turn on.
+- `FAKE_CLAUDE_SHELLS`: a folder: a background task the fixture starts (`task_started` with `is_backgrounded`) runs until the file `<task>.end` is there, which holds its exit code. Its end is told as the real CLI does (recorded 2026-12-22, CLI 2.1.355): at once, and with a turn of the CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too, without a turn. What runs is listed at every change (`background_tasks_changed`), and an `interrupt` ends every agent among it (recorded: `interrupt_agents.ndjson`).
+- `FAKE_CLAUDE_OWN_FIXTURE`: ndjson replayed as such a turn of the CLI's own, from its `init` on.
+- `FAKE_CLAUDE_HANDBACK`: set: an agent that ends hands its report over: that turn's origin is a `peer`, and an empty one follows; recorded 2026-12-22, CLI 2.1.356.
+- `FAKE_CLAUDE_OWN_DELAY_MS`: pause before each turn of the CLI's own.
+- `FAKE_CLAUDE_OWN_SIGN`: a file: no turn of the CLI's own begins before it is there.
+- `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
+
+It reads the prompt line (requests before it are answered, as the real CLI does) and replays the fixture; after each `control_request` it blocks until the matching `control_response` arrives; after `result` it answers context requests and, like the real CLI (recorded: `multiturn.ndjson`), replays the fixture again for every further `user` line on stdin, in the same session (same `session_id`) until stdin EOF, then exits 0. An `interrupt` during a turn ends it as the real CLI does (recorded 2026-12-22, CLI 2.1.354): its `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is `aborted_streaming`; the process then takes the next message. While it waits for an answer (recorded: `interrupt_ask.ndjson`, `interrupt_agent_ask.ndjson`): it takes the request back first and fails the call, or ends the agent that asked. Between turns it ends the agents, and no turn follows. Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI always writes one; a fork resumes at it with `--resume-session-at`).
+
+### `clerse-fake-codex`
+
+- `FAKE_CODEX_FIXTURE`: a recording from `dev/fixtures/codex/`.
+- `FAKE_CODEX_LOG`: append argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line.
+- `FAKE_CODEX_DELAY_MS`: pause between lines.
+- `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
+- `FAKE_CODEX_REFUSE`: those that are always refused.
+- `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.
+- `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
+
+A recording is cut into steps: one line the client sent, and all that Codex wrote until the client's next line. A line on stdin plays the first unplayed step with the same method (one for the same thread first), under the request's own id. So a client may leave out steps or mix two threads, but it gets a turn's rest only by doing what the recording did (answer the ask, interrupt, steer).
+
+It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Five methods are answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no server; and `thread/settings/update`, which gives a thread started here the sandbox that is asked for and reports all of its rights, in the real one's words. Three are answered as in `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says `terminated: true` only for one of those. The end that the real one tells after it comes only from a step.
+
+### `clerse-fake-acp`
+
+- `FAKE_ACP_FIXTURE`: a recording from `dev/fixtures/agy/`, or a script in its format.
+- `FAKE_ACP_LOG`: append argv, the names of `GEMINI_*` / `GOOGLE_*` / `ANTIGRAVITY_*` / `AGY_*` / `CLERSE_*` variables, and every stdin line.
+- `FAKE_ACP_SILENT`: comma-separated methods that get no answer.
+- `FAKE_ACP_EXIT_ON`: a method that makes it write to stderr and exit 7.
+- `FAKE_ACP_USAGE`: a file with the answer to `usage --json`; without it that fails.
+
+It plays as `clerse-fake-codex` does: a line on stdin plays the first unplayed step with the same method (one for the same session first), or the step that answers the same ask. One thing differs. In ACP the reply to a prompt comes after the answers to its asks, so in a later step: a reply gets the id that the client really used for the request, whichever step it is in.
+
+It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Two methods are answered without a step because no recording has them: `session/close`, and `session/set_config_option`, which changes the setting in what the session was opened with and returns all of them. A copy whose recorded reply names no settings has those of its original.
+
+### `FAKE_BREAK`: a damaged line
+
+`FAKE_BREAK` names a file that holds `<n> <how>`: what happens to the `n`-th line (from 0) of the first process that finds it; that process removes it, so the next one is whole. The damaged line says first what it is and whose, as the real CLIs do, so its first half does too, whatever order `serde_json` was built to write.
+
+- `cut`: only its first half comes, with a line end. `glue`: without one.
+- `bytes`: a byte in its middle is no UTF-8. `long`: it is 50 MB long. `type`: its texts are numbers.
+- `drop`: it does not come. `twice`: it comes twice. `swap`: it comes after the next one.
+- `mute`: nothing comes any more and nothing is read, but the process stays.
+- `dies`: half of it comes, then words on stderr and exit code 3. `quiet`: the same without words. `leaves`: exit code 0 before it. `killed`: SIGKILL before it. `orphan`: as `dies`, and a child holds its stdout and stderr open.

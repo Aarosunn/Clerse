@@ -330,13 +330,18 @@ fn perf_large_views() -> Scene {
     let rect = r(40., 80., 1520., 840.);
     let windows = (1..).zip(bodies).map(|(id, (kind, w, body))| {
         let (row, right) = ((id - 1) / 2, id % 2 == 0);
-        let at = r(
+        let rect = r(
             if !right { 60. } else { 780. },
             120. + 410. * row as f32,
             w,
             360.,
         );
-        win(id, 1, kind, "large", None, Dot::None, at, body)
+        let at = Place {
+            id,
+            section: 1,
+            rect,
+        };
+        win(at, kind, "large", None, Dot::None, body)
     });
     let crumbs = crumbs("Large Views", "main");
     let section = sec(1, "Large Views", None, rect);

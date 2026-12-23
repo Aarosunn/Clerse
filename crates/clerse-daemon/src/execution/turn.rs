@@ -13,7 +13,7 @@ use crate::features::spawned::{Calls, Spawned};
 use crate::features::{folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
     ProjectId, ViewId,
 };
 use std::collections::HashMap;
@@ -88,7 +88,7 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) slot: Option<TurnSlot>,
     pub(in crate::execution) cancel: Arc<Notify>,
     pub(in crate::execution) asks: Asks,
-    /// The turn is over; until then its process is kept for the context answer.
+    /// Set when the turn is over: how long its process still waits for the context answer.
     pub(in crate::execution) ctx_deadline: Option<Instant>,
     /// What a new session is sent if the one it goes on from is gone.
     pub(in crate::execution) retry: Option<Retry>,
@@ -366,7 +366,7 @@ impl Turn {
                     break Left::Stopped;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
-                Some(decided) = self.asks.decided() => {
+                decided = self.asks.decided() => {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -375,7 +375,7 @@ impl Turn {
                         session.answer(verdict);
                     }
                 }
-                Some(task) = self.running.stop_asked() => session.stop_task(&task),
+                task = self.running.stop_asked() => session.stop_task(&task),
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() =>
                 {
@@ -463,14 +463,15 @@ impl Turn {
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
-            let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, session.opened_at());
+            let old_files = (session.files_since())
+                .is_some_and(|at| folder::answered_since(&self.app, self.project_id, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
-            // The branch was deleted after its turn was over and before its session was idle.
-            if self.app.store.is_hidden(self.node.id).unwrap_or(false) {
+            // The branch was deleted after its turn was over and before its session was idle, or that
+            // cannot be read: without its session the next turn resumes from the store.
+            if self.app.store.is_hidden(self.node.id).unwrap_or(true) {
                 self.app.live.end_resting(|tip| tip == self.node.id);
             }
         } else {
@@ -502,8 +503,7 @@ impl Turn {
             || self.agents.any_runs()
             || session.agents_open()
             || self.app.runs_agents(self.node.id);
-        let window = self.slot.as_ref().and_then(TurnSlot::window);
-        !agents && window.is_some() && self.app.cancel_turns(window)
+        !agents && self.slot.is_some() && self.app.cancel_turn_of(self.node.id)
     }
 
     /// A `node.restore` can part the reply from the window the turn began in.

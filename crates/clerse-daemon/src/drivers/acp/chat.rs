@@ -9,7 +9,7 @@ use super::session::Session as Conversation;
 use super::shared::NAME;
 use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion};
 use super::wire::{
-    ASK_MODE, Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
+    ASK_MODE, Access, Answer, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
 };
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
@@ -602,7 +602,7 @@ impl AcpSession {
             let is_over = |e: &Error| matches!(e, Error::AskGone | Error::Closed(_));
             if is_no {
                 let unheard = match words {
-                    Some(text) => connection.steer(&session, &[Input::Text(text)]).await.err(),
+                    Some(text) => connection.steer(&session, &text).await.err(),
                     None => None,
                 };
                 return Done::Answered(match (no.await, unheard) {
@@ -687,11 +687,11 @@ impl Session for AcpSession {
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
         let text = text(prompt);
         (self.worked, self.is_command) = (false, text.starts_with('/'));
-        let (now, input) = (self.settings.clone(), [Input::Text(text)]);
+        let now = self.settings.clone();
         self.work.spawn(async move {
             let sent = async {
                 let now = connection.configure(&session, now, &options).await?;
-                connection.prompt(&session, &input).await?;
+                connection.prompt(&session, &text).await?;
                 Ok(now)
             };
             Done::Sent(sent.await)

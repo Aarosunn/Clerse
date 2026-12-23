@@ -990,10 +990,11 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     };
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
-    if !app.cancel_turns(Some(head)) {
-        execution::pool::Pool::stop_agents(app, head);
+    let found = app.find_windows();
+    if app.cancel_turns(Some(head)) {
+        return Ok(());
     }
-    Ok(())
+    execution::pool::Pool::stop_agents(app, head).and(found)
 }
 
 /// Not whatever runs there by now: that can be a later turn, of another client.

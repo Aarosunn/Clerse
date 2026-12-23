@@ -149,9 +149,9 @@ impl Asks {
         on_request(&self.app, project_id, node_id, self.tx.clone(), ask);
     }
 
-    /// What was decided next. Cancel safe; never `None`.
-    pub(crate) async fn decided(&mut self) -> Option<Decided> {
-        self.rx.recv().await
+    /// What was decided next. Cancel safe.
+    pub(crate) async fn decided(&mut self) -> Decided {
+        self.rx.recv().await.expect("we hold a sender")
     }
 
     /// What was decided for the turn's calls and not taken yet. Its open requests are dropped, and
@@ -228,8 +228,6 @@ impl Drop for Asks {
         }
     }
 }
-
-const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
 
 #[derive(Default)]
 pub struct Permissions {
@@ -383,11 +381,11 @@ impl Ask {
     }
 }
 
-const MAX_TIMEOUT_SECS: f64 = 86_400.0;
-
 /// The `permission_timeout_secs` setting clamped to [1, 86400]; missing → default.
 fn timeout_secs(setting: Option<f64>) -> f64 {
-    setting.map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
+    let max = f64::from(clerse_protocol::PERMISSION_TIMEOUT_MAX_SECS);
+    let default = f64::from(clerse_protocol::PERMISSION_TIMEOUT_DEFAULT_SECS);
+    setting.map_or(default, |s| s.clamp(1.0, max))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

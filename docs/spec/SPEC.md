@@ -83,7 +83,7 @@ Do not build until asked; keep the seam.
 - Worktree per branch: the driver takes a cwd per spawn; needs an ADR (§4.3) and a bridge guard for edits outside the folder.
 - Memory backends: the prompt-assembly step in `execution/history.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
-- Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in the doc of `drivers/mod.rs`.
+- Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in DRIVERS.md §8.
 - Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.

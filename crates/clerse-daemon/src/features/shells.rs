@@ -109,9 +109,9 @@ impl Running {
         self.due.set(&self.app.agents_running, u32::from(due));
     }
 
-    /// Cancel safe; never `None`.
-    pub(crate) async fn stop_asked(&mut self) -> Option<String> {
-        self.stops.recv().await
+    /// Cancel safe.
+    pub(crate) async fn stop_asked(&mut self) -> String {
+        self.stops.recv().await.expect("we hold a sender")
     }
 
     /// `reply`: the last one in this session. `tools`: its calls and those of its agents. `turn`: it
@@ -766,7 +766,7 @@ mod tests {
         start(&mut running, "b1", reply);
         let id = list(&app, reply).unwrap()[0].id;
         let driver = async {
-            let task = running.stop_asked().await.unwrap();
+            let task = running.stop_asked().await;
             let why = "it cannot".to_owned();
             running.on_line(BackgroundLine::NotEnded { task, why }, reply, &[], false);
         };
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(stopped.unwrap_err().message, "it cannot");
         assert_eq!(get(&app, id).unwrap().status, ShellStatus::Running);
         let ends = async {
-            running.stop_asked().await.unwrap();
+            running.stop_asked().await;
             drop(running);
         };
         let (stopped, ()) = tokio::join!(stop(&app, id), ends);

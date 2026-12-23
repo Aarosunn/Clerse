@@ -7,13 +7,11 @@ use std::slice::Iter;
 use std::sync::Arc;
 
 /// The top-level blocks of a text; a clone copies none of them.
-///
-/// They are in two lists. A reply on its way changes at its end only: what stands before that is
-/// `done`, one list that all later versions of the text share, and each word makes only `rest`
-/// anew. A reply that is shown up to some word shares what shows whole in the same way.
 #[derive(Clone, Debug, Default)]
 pub struct Blocks {
+    /// What no later word of a reply changes: all its versions share this list.
     done: Option<Done>,
+    /// Made anew with each word.
     rest: Option<Arc<[Block]>>,
 }
 

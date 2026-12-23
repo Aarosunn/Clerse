@@ -631,25 +631,7 @@ impl RenderOnce for ContextPopup {
             anchored().position(self.at).anchor(Corner::BottomRight)
         };
         let on_dismiss = self.on_close.filter(|_| self.open);
-        let vp = window.viewport_size();
-        let backdrop = on_dismiss.map(|f| {
-            deferred(
-                anchored()
-                    .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-                    .child(
-                        div()
-                            .id("ctx-backdrop")
-                            .occlude()
-                            .w(vp.width)
-                            .h(vp.height)
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                                cx.stop_propagation();
-                                f(w, cx)
-                            }),
-                    ),
-            )
-            .with_priority(1)
-        });
+        let backdrop = on_dismiss.map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
         div()
             .children(backdrop)
             .child(deferred(placed.snap_to_window().child(panel)).with_priority(2))

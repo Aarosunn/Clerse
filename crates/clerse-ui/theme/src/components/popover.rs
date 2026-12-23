@@ -1,18 +1,5 @@
-//! ```ignore
-//! pub struct PopoverRow { pub label: SharedString, pub right: Option<SharedString>,
-//!                         pub selected: bool, pub disabled: bool }
-//! pub fn popover_row(label: impl Into<SharedString>) -> PopoverRow;   // + .right(s) .selected(b) .disabled(b)
-//! pub fn popover(id: impl Into<ElementId>, anchor: impl IntoElement,
-//!                rows: Vec<PopoverRow>, cursor: impl Into<Option<usize>>) -> Popover;
-//! impl Popover {
-//!     pub fn open(self, open: bool) -> Self;      // closed: renders only the anchor (default open)
-//!     pub fn below(self) -> Self;                 // default opens upward, left edges aligned
-//!     pub fn width(self, design_px: f32) -> Self; // default 200
-//!     pub fn on_pick(self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self;
-//!     pub fn on_dismiss(self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self; // click outside
-//!     // (outside clicks land on a transparent backdrop: they close it and reach nothing else)
-//! }
-//! ```
+//! A list of rows that opens above its anchor, or [`below`](Popover::below) it, left edges aligned. A
+//! click outside closes it and reaches nothing else.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -251,6 +238,7 @@ pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> g
     })
 }
 
+/// Over the whole window: a press outside what is open closes it and reaches nothing else.
 pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
     deferred(
@@ -260,6 +248,7 @@ pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Win
                 div()
                     .id("popover-backdrop")
                     .occlude()
+                    .flex_none()
                     .w(vp.width)
                     .h(vp.height)
                     .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {

@@ -1,20 +1,6 @@
 //! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
-//! the daemon holds it as [`AnySession`] and knows no CLI beyond that.
-//!
-//! What the compiler does not check:
-//! - The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own
-//!   `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
-//! - The mode comes from [`Purpose::Chat`] and from nowhere else. A side question has none: what it
-//!   asks for is refused, and its session gets no flag that allows a tool.
-//! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
-//!   for that one call: never tell a CLI "always".
-//! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
-//! - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the
-//!   CLI started by itself, and keep what runs in the background, does so and says
-//!   [`DriverEvent::OwnTurn`]; [`DriverEvent::SelfTurn`] costs the session.
-//! - All a CLI leaves running is told as [`DriverEvent::Background`]: a session with something
-//!   running is not idle.
-//! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that. What a driver has to hold that
+//! the compiler does not check, and how to add a CLI: docs/spec/DRIVERS.md §8.
 
 use crate::App;
 use crate::control::permissions::Verdict;
@@ -55,9 +41,10 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
 
 /// Why `prompt` is not sent to a chat of this CLI: it would be plain text to it.
 pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
-    let first = prompt.split_whitespace().next()?;
-    (driver == Driver::Antigravity && first == "/compact")
-        .then(|| format!("{first} is not available with Antigravity"))
+    match driver {
+        Driver::Antigravity => acp::no_command(prompt),
+        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+    }
 }
 
 /// Does [`Origin::Fork`] open a copy? If not, only a turn that follows the session's last one may
@@ -375,13 +362,14 @@ impl AnySession {
         }
     }
 
-    /// Unix ms. Of a Claude: it has the folder's files as they were then.
-    pub(crate) fn opened_at(&self) -> i64 {
+    /// Unix ms: since when it has the files of its folder as they were then. `None`: it reads them
+    /// anew.
+    pub(crate) fn files_since(&self) -> Option<i64> {
         match self {
-            AnySession::Claude(s) => s.opened_at(),
-            AnySession::Codex(_) | AnySession::Acp(_) => i64::MAX,
+            AnySession::Claude(s) => Some(s.opened_at()),
+            AnySession::Codex(_) | AnySession::Acp(_) => None,
             #[cfg(test)]
-            AnySession::Script(_) => 0,
+            AnySession::Script(_) => Some(0),
         }
     }
 

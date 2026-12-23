@@ -234,18 +234,11 @@ fn perm_place(card: Div) -> Div {
         .child(card)
 }
 
-pub fn permission_card_with_soon(
-    title: &str,
-    command: &str,
-    time_left: &str,
-    soon: bool,
-    buttons: Vec<AnyElement>,
-    preview: Option<AnyElement>,
-) -> Div {
+pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div {
     perm_place(
         perm_box()
-            .child(perm_header(title, command, time_left, soon))
-            .children(preview)
+            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
+            .children(ask.preview)
             .child(
                 div()
                     .flex()
@@ -256,10 +249,6 @@ pub fn permission_card_with_soon(
                     .children(buttons),
             ),
     )
-}
-
-fn perm_whole(what: SharedString) -> Div {
-    perm_texts(vec![what])
 }
 
 fn perm_texts(texts: Vec<SharedString>) -> Div {
@@ -292,7 +281,7 @@ pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files
         .flex()
         .flex_col()
         .gap(u(4.))
-        .children(whole.map(perm_whole))
+        .children(whole.map(|w| perm_texts(vec![w])))
         .children(details.into_iter().enumerate().map(line))
         .children(
             (files.into_iter().enumerate())
@@ -367,13 +356,17 @@ pub fn question_card(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What a card asks about.
+pub struct PermAsk<'a> {
+    pub title: &'a str,
+    pub command: &'a str,
+    pub time_left: &'a str,
+    pub soon: bool,
+    pub preview: Option<AnyElement>,
+}
+
 pub fn permission_card_reply(
-    title: &str,
-    command: &str,
-    time_left: &str,
-    soon: bool,
-    preview: Option<AnyElement>,
+    ask: PermAsk,
     input: AnyElement,
     on_back: impl Fn(&mut Window, &mut App) + 'static,
     on_send: impl Fn(&mut Window, &mut App) + 'static,
@@ -421,8 +414,8 @@ pub fn permission_card_reply(
         );
     perm_place(
         perm_box()
-            .child(perm_header(title, command, time_left, soon))
-            .children(preview)
+            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
+            .children(ask.preview)
             .child(reply_box),
     )
 }
