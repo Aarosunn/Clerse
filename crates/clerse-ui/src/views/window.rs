@@ -353,6 +353,9 @@ impl Workbench {
                     Some(k) if k == key => None,
                     _ => Some(key),
                 };
+                // The list has the keys: Esc closes it.
+                window.focus(&self.focus);
+                self.adopt_focus(window, cx);
                 cx.notify();
             }
             ViewsWinHit::Minimise => self.minimise_views(key, cx),

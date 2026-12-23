@@ -779,7 +779,11 @@ impl Render for Workbench {
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
             // An open popover likewise owns the keys (`popover_key`).
             .key_context(
-                if self.controls.open.is_some() || self.add_open || self.switcher.is_some() || help
+                if self.controls.open.is_some()
+                    || self.add_open
+                    || self.views_menu.is_some()
+                    || self.switcher.is_some()
+                    || help
                 {
                     POPOVER
                 } else if menu_shown {
