@@ -323,8 +323,11 @@ impl Workbench {
             && self.controls.open.is_none()
             && self.renaming.is_none()
             && self.about_edit.is_none();
+        // Keys that are promised to the box go there with the next frame: until then the focus says
+        // where they were.
         if (typing || on_canvas)
             && let Some(l) = self.live_mut()
+            && !l.model.keys_to_box
         {
             let was = l.model.mode;
             l.model.keys_moved(typing);
