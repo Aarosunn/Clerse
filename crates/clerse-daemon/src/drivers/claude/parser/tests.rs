@@ -178,6 +178,47 @@ fn control_response_parses_success_and_error() {
     );
 }
 
+/// The lines of a `/compact` and of one the CLI made by itself (recorded, CLI 2.1.356).
+#[test]
+fn a_compaction_says_that_it_runs_and_what_came_of_it() {
+    let status = |rest: &str| {
+        let line = format!(r#"{{"type":"system","subtype":"status","session_id":"s",{rest}}}"#);
+        parse_line(&line)
+    };
+    let told = |now| vec![CliEvent::Compacting(now)];
+    assert_eq!(
+        status(r#""status":"compacting","compact_output_chars":0"#),
+        told(Compacting::Began)
+    );
+    let unsized_done = Compacting::Done {
+        before: None,
+        after: None,
+    };
+    assert_eq!(
+        status(r#""status":null,"compact_result":"success""#),
+        told(unsized_done)
+    );
+    assert_eq!(
+        status(r#""status":null,"compact_result":"failed","compact_error":"too_few_groups""#),
+        told(Compacting::Failed)
+    );
+    assert_eq!(status(r#""status":null,"compact_result":"brand_new""#), []);
+    assert_eq!(status(r#""status":null,"compact_result":7"#), []);
+    let boundary = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":67590,"post_tokens":17679,"duration_ms":13397}}"#;
+    assert_eq!(
+        parse_line(boundary),
+        told(Compacting::Done {
+            before: Some(67_590),
+            after: Some(17_679),
+        })
+    );
+    // Without its sizes it happened all the same.
+    assert_eq!(
+        parse_line(r#"{"type":"system","subtype":"compact_boundary"}"#),
+        told(unsized_done)
+    );
+}
+
 #[test]
 fn junk_and_unknown_lines_are_ignored() {
     assert_eq!(parse_line("not json"), vec![]);

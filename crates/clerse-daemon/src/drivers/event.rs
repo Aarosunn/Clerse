@@ -26,6 +26,8 @@ pub(crate) enum DriverEvent {
     Thinking(String),
     /// A piece of text or thinking is whole (a moment to save). Also ends an open thought.
     BlockEnd,
+    /// The CLI summarises the chat to make room, or has.
+    Compaction(Compacting),
     ToolStart(ToolStart),
     /// A piece of a running call's output. [`Self::ToolEnd`] has what is kept of it.
     ToolOutput {
@@ -73,6 +75,17 @@ pub(crate) enum DriverEvent {
     Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compacting {
+    Began,
+    /// The model goes on from a summary. Can come twice for one: the sizes with the second.
+    Done {
+        before: Option<u64>,
+        after: Option<u64>,
+    },
+    Failed,
 }
 
 /// What made the CLI start a turn by itself.

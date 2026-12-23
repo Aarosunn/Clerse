@@ -2,7 +2,7 @@
 
 use crate::data::store::ModelList;
 use crate::drivers::event::{
-    CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    CommandMeta, Compacting, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
 use crate::drivers::json;
@@ -146,6 +146,9 @@ pub(crate) enum CliEvent {
     },
     /// The CLI asks the model (again): what ended before this line is in the question.
     Requesting,
+    /// `system` / `status` `compacting`, how that ended (`compact_result`), and `compact_boundary`,
+    /// which has the sizes.
+    Compacting(Compacting),
     /// Subagent summary metadata carried on the spawn's top-level `tool_result` line
     /// (`tool_use_result`: `agentId`, `agentType`, `resolvedModel`, `totalToolUseCount`, ...).
     SubagentResult(SubagentResultLine),
@@ -552,6 +555,27 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
         }
         "system" if v["subtype"] == "status" && v["status"] == "requesting" => {
             out.push(CliEvent::Requesting);
+        }
+        "system" if v["subtype"] == "status" && v["status"] == "compacting" => {
+            out.push(CliEvent::Compacting(Compacting::Began));
+        }
+        // Any word but these two is a newer CLI's: what happened is not known.
+        "system" if v["subtype"] == "status" && v["compact_result"].is_string() => {
+            match v["compact_result"].as_str() {
+                Some("success") => out.push(CliEvent::Compacting(Compacting::Done {
+                    before: None,
+                    after: None,
+                })),
+                Some("failed") => out.push(CliEvent::Compacting(Compacting::Failed)),
+                _ => {}
+            }
+        }
+        "system" if v["subtype"] == "compact_boundary" => {
+            let sizes = &v["compact_metadata"];
+            out.push(CliEvent::Compacting(Compacting::Done {
+                before: sizes["pre_tokens"].as_u64(),
+                after: sizes["post_tokens"].as_u64(),
+            }));
         }
         "stream_event" => {
             let ev = &v["event"];

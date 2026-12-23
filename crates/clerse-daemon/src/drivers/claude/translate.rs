@@ -363,6 +363,12 @@ impl Translator {
                 self.model_answered = true;
                 self.model(Some(m), out);
             }
+            // Outside a turn there is no reply that it belongs to.
+            CliEvent::Compacting(now) => {
+                if self.in_turn || self.woken {
+                    out.events.push_back(DriverEvent::Compaction(now));
+                }
+            }
             CliEvent::ThinkingStart => {
                 // Its whole block did not come: the one before ends all the same.
                 if matches!(self.thought, Some((_, true))) {
@@ -727,6 +733,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::BackgroundOutput { .. }
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
+        | CliEvent::Compacting(_)
         | CliEvent::SubagentResult(_) => false,
     }
 }

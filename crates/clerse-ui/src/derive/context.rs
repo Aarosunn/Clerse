@@ -47,6 +47,21 @@ fn look(c: &ContextCategory) -> (u32, Icon) {
     }
 }
 
+/// `u` once the chat takes `after` tokens of the window: the rest of it is as it was. `None`: `u` does
+/// not say how much of it the chat was.
+pub(super) fn compacted(u: &ContextUsage, after: u64) -> Option<ContextUsage> {
+    let mut u = u.clone();
+    let rows = u.categories.as_mut()?;
+    let chat = (rows.iter_mut()).find(|c| c.id.as_deref() == Some("messages"))?;
+    let gone = chat.tokens.checked_sub(after)?;
+    chat.tokens = after;
+    u.total_tokens = u.total_tokens.saturating_sub(gone);
+    if let Some(free) = (rows.iter_mut()).find(|c| c.kind == ContextKind::Free) {
+        free.tokens += gone;
+    }
+    Some(u)
+}
+
 /// The panel for one chat.
 ///
 /// `snapshot` is the daemon's breakdown at the end of the last finished turn; without it the

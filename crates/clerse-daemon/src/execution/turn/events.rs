@@ -21,6 +21,7 @@ impl Turn {
             DriverEvent::Text(t) => reply::push_text(&self.app, &mut self.node, t),
             DriverEvent::Thinking(t) => reply::push_thinking(&self.app, &mut self.node, t),
             DriverEvent::BlockEnd => reply::end_block(&self.app, &mut self.node),
+            DriverEvent::Compaction(now) => reply::compact(&self.app, &mut self.node, now),
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             // Not saved: the call's result has what is kept of it.
             DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {

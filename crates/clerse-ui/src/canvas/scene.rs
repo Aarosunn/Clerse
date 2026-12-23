@@ -350,6 +350,8 @@ pub enum TabStatus {
     Running,
     /// Live: text is streaming.
     Writing,
+    /// Live: the CLI summarises the chat to make room.
+    Compacting,
     /// A permission request or question of this chat waits for the user.
     Waiting,
     /// The last turn ended in an error.
@@ -370,6 +372,7 @@ impl TabStatus {
                 | TabStatus::Editing
                 | TabStatus::Running
                 | TabStatus::Writing
+                | TabStatus::Compacting
         )
     }
 
@@ -382,6 +385,7 @@ impl TabStatus {
             TabStatus::Editing => "editing",
             TabStatus::Running => "running",
             TabStatus::Writing => "writing",
+            TabStatus::Compacting => "compacting",
             TabStatus::Waiting => "waiting for you",
             TabStatus::Failed => "failed",
             TabStatus::Stopped => "stopped",
@@ -719,6 +723,9 @@ pub enum Item {
     /// Another account answers from here on, or a new session was not told all of the chat: a thin
     /// line above the message ("now on Codex", "12 older messages left out").
     NowOn(String),
+    /// The CLI summarises the chat here, or has: a thin line in the reply ("compacting", "Claude
+    /// summarised the chat so far").
+    Compacted(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {

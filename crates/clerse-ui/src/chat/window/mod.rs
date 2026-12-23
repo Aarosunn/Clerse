@@ -1030,7 +1030,8 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         | TabStatus::Reading
         | TabStatus::Editing
         | TabStatus::Running
-        | TabStatus::Writing => Some(Pill::Live),
+        | TabStatus::Writing
+        | TabStatus::Compacting => Some(Pill::Live),
     }
 }
 
@@ -1079,6 +1080,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Quiet(_)
         | Item::Woken(_)
         | Item::NowOn(_)
+        | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Failed { why, .. } => rows(why),

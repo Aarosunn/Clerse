@@ -6,9 +6,10 @@
 use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
-use crate::drivers::event::{ToolEnd, ToolStart};
+use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use clerse_protocol::{
-    Event, Node, NodeId, PermissionOutcome, RpcError, Thinking, ToolCall, ToolPermission,
+    Compaction, Event, Node, NodeId, PermissionOutcome, RpcError, Thinking, ToolCall,
+    ToolPermission,
 };
 
 pub(crate) fn save(app: &App, node: &Node) {
@@ -74,6 +75,51 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
             started_at,
         },
     );
+}
+
+/// The CLI summarises the chat where the reply stands now, or has.
+pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
+    thought_over(node);
+    let at = now_ms();
+    let c = &mut node.content;
+    let here = Compaction {
+        text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
+        tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
+        started_at: at,
+        ..Default::default()
+    };
+    // Its own news, not a second one's: that begins with a word of its own.
+    let same = (c.compactions.last()).is_some_and(|last| {
+        let place = |c: &Compaction| (c.text_offset, c.tools_before);
+        let sized = last.before_tokens.is_some() || last.after_tokens.is_some();
+        match now {
+            Compacting::Began => last.finished_at.is_none(),
+            Compacting::Failed => last.finished_at.is_none(),
+            Compacting::Done { .. } => place(last) == place(&here) && !last.failed && !sized,
+        }
+    });
+    if !same {
+        if now == Compacting::Failed {
+            return; // nobody was told that it began
+        }
+        c.compactions.push(here);
+    }
+    let index = c.compactions.len() - 1;
+    let last = &mut c.compactions[index];
+    if now != Compacting::Began {
+        last.finished_at.get_or_insert(at.max(last.started_at));
+    }
+    last.failed = now == Compacting::Failed;
+    if let Compacting::Done { before, after } = now {
+        (last.before_tokens, last.after_tokens) = (before, after);
+    }
+    let event = Event::Compaction {
+        node_id: node.id,
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        compaction: last.clone(),
+    };
+    save(app, node);
+    app.emit(node.project_id, event);
 }
 
 pub(crate) fn end_block(app: &App, node: &mut Node) {

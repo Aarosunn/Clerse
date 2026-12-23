@@ -1214,6 +1214,8 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
 mod ask;
 mod attachment;
 mod attempts;
+#[cfg(test)]
+mod compacted_tests;
 mod context;
 mod docked;
 mod folder;
@@ -1251,8 +1253,8 @@ pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
-pub(crate) use sides::agent_text;
 pub use sides::Sides;
+pub(crate) use sides::agent_text;
 use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
 pub(crate) use windows::written;

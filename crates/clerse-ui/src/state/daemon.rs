@@ -1442,6 +1442,22 @@ impl Model {
                     }
                 }
             }
+            Event::Compaction {
+                node_id,
+                index,
+                compaction,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.status = NodeStatus::Streaming;
+                    let known = &mut n.content.compactions;
+                    let at = index as usize;
+                    if at < known.len() {
+                        known[at] = compaction;
+                    } else if at == known.len() {
+                        known.push(compaction);
+                    } // else one before it was missed: `node_updated` has them all
+                }
+            }
             Event::ToolUse {
                 node_id,
                 id,

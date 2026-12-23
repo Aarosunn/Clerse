@@ -665,7 +665,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         })
         .collect();
     let last = pieces.len() - 1;
-    let said = (pieces.into_iter().enumerate())
+    let mut said: Vec<(usize, Item)> = (pieces.into_iter().enumerate())
         .map(|(k, (at, text))| {
             let it = Item::Assistant {
                 blocks: parsed(n.id, k, text, streaming && k == last),
@@ -676,6 +676,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
             (at, it)
         })
         .collect();
+    put_compactions(&mut said, n, streaming, model.agent_of(n.id));
     let mine: Vec<&PermissionRequest> = model
         .permissions
         .iter()
@@ -696,6 +697,52 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         shells,
         &ctx.clock,
     )
+}
+
+/// Where in the reply `n` of `who` its chat was summarised, a line stands among its pieces `said`. A
+/// reply that is nothing else (`/compact`) is the line alone.
+fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &str) {
+    let mut any = false;
+    for c in &n.content.compactions {
+        let Some(words) = compacted(c, runs && compacting(c, n), who) else {
+            continue;
+        };
+        any = true;
+        let at = c.tools_before as usize;
+        // Before what was said after the last call, unless that was said already.
+        let call = at.checked_sub(1).and_then(|i| n.content.tools.get(i));
+        let after = c.text_offset > call.and_then(|t| t.text_offset).unwrap_or(0);
+        let place = said.partition_point(|(k, it)| {
+            *k < at || *k == at && (after || matches!(it, Item::Compacted(_)))
+        });
+        said.insert(place, (at, Item::Compacted(words)));
+    }
+    if any && !runs && n.content.tools.is_empty() {
+        said.retain(|(_, it)| !matches!(it, Item::Assistant { blocks, .. } if blocks.is_empty()));
+    }
+}
+
+/// The CLI is at `c` now, in the running reply `n`: nothing came after it, whether or not it said how
+/// that ended.
+fn compacting(c: &clerse_protocol::Compaction, n: &Node) -> bool {
+    c.finished_at.is_none()
+        && c.text_offset as usize == n.content.text.len()
+        && c.tools_before as usize == n.content.tools.len()
+}
+
+/// What the line of `c` says, which `runs` or not. `None`: it changed nothing.
+fn compacted(c: &clerse_protocol::Compaction, runs: bool, who: &str) -> Option<String> {
+    if c.failed {
+        return None;
+    }
+    if c.finished_at.is_none() {
+        return runs.then(|| "compacting\u{2026}".to_string());
+    }
+    let sizes = match (c.before_tokens, c.after_tokens) {
+        (Some(a), Some(b)) => format!(", {} to {} tokens", format_tokens(a), format_tokens(b)),
+        _ => String::new(),
+    };
+    Some(format!("{who} summarised the chat so far{sizes}"))
 }
 
 /// The reply a plan stands at when no tool line says so (a CLI other than Claude's sends its plan
@@ -751,6 +798,14 @@ fn composer(
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
     // window); without one, the header-only meter from the last `result` event.
     let snapshot = (nodes.iter().rev().find_map(|n| model.context.get(&n.id))).or(base);
+    // The chat was summarised since: what the CLI said of that is newer than its last full answer.
+    let since = (nodes.iter().rev()).take_while(|n| !model.context.contains_key(&n.id));
+    let after = since
+        .flat_map(|n| n.content.compactions.iter().rev())
+        .filter(|c| c.finished_at.is_some() && !c.failed)
+        .find_map(|c| c.after_tokens);
+    let compacted = (snapshot.zip(after)).and_then(|(u, after)| context::compacted(u, after));
+    let snapshot = compacted.as_ref().or(snapshot);
     let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
         (!nodes.is_empty())
             .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
@@ -893,6 +948,9 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, clock: &Clock) -> TabSt
         return TabStatus::Waiting;
     }
     if let Some(n) = nodes.iter().find(|n| n.status == NodeStatus::Streaming) {
+        if (n.content.compactions.last()).is_some_and(|c| compacting(c, n)) {
+            return TabStatus::Compacting;
+        }
         return match n.content.tools.last() {
             None if n.content.text.is_empty() => TabStatus::Thinking,
             Some(t) if t.result.is_none() => match t.kind {

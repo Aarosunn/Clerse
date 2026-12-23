@@ -790,6 +790,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::Text(_) => "text",
                 DriverEvent::Thinking(_) => "thinking",
                 DriverEvent::BlockEnd => "end",
+                DriverEvent::Compaction(_) => "compact",
                 DriverEvent::ToolStart(t) => &t.name,
                 DriverEvent::ToolEnd(t) if t.is_error => "failed",
                 DriverEvent::ToolEnd(_) => "done",
