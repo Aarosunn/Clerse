@@ -66,6 +66,15 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 25. **From the notes, windows:** an agent's window is gone after reopening Clerse; Waiting looks empty while the 5 seconds run; a folder question with several typed messages shows only the first; minimising some cards leaves no sign.
 26. **From the notes, seen once:** a message of 58 KB was drawn empty.
 27. **From the notes, not settled:** the cost of an empty Claude turn may count twice; an image from a linked View may be dropped for Antigravity when its session cannot be resumed; a slow call may hold up all windows.
+28. **Found on 23 December with the real Claude** (seen, not looked up further):
+    - After you refuse an agent's request in your own words, the chat above does not know it and offers to undo the agent's work.
+    - "Stop" while `/compact` and a question wait puts both into the text box as one text; Enter then sends them as one. Fix: ask again as two turns.
+    - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop one.
+    - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight. A question of a hook adds two lines "Clerse does not know this part".
+    - "No, leave them out" also drops the folder's `ask` rules, and the card does not say so. The tip of Bypass says "no permission prompts at all", but `ask` rules still show cards.
+    - `/clear` while Claude's own agents work: they go on, but no window shows them. A permission request of before the `/clear` is only in Waiting.
+    - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent. Tables ignore how columns are aligned.
+    - The status line can show another chat's news. The agents' chip counts stopped agents as done.
 
 ## 3. Jobs an agent can do alone
 Size S: up to two hours. Size M: one long sitting. Best value first. Before you start:
@@ -111,6 +120,11 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 34. **The compiler checks that every call is answered** (M). `crates/clerse-daemon/src/communication/socket.rs:1418` would panic for calls answered elsewhere. Split them by type. Proof: no `unreachable!` left there. Apart from 2, 31, 33.
 35. **Scrolling without a named source works after a wheel** (S). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1776`. Forget the source at the end of each scroll frame. Proof: move the rule into a small function with a test, run `dev/scripts/test/gpui.sh`, note it in `crates/vendor/gpui/CLERSE.md`.
 36. **A card can be renamed in a second window at the first try** (S). When another window changed the same View card, this window already shows the change, but its first rename or new file is refused and has to be done again. `crates/clerse-ui/src/state/notes.rs`, `card_refused`; the check is in `crates/clerse-daemon/src/features/views.rs`, `update`. After the Views are read again, send the change once more, laid over the fresh card with `undo::merge_item`. Proof: a test with two windows: both changes stand; a second refusal is told.
+37. **A text read piece by piece looks like the text read whole** (M). The random test `markdown::tests::a_text_read_on_is_the_text_read_whole` found a mix of list marks and a half-written link address that is formatted differently while the reply is still being written. The input is below. Write it as a normal test first. Until then the random test can fail now and then. Apart from 12.
+    ```
+    pieces = ["word", "***", "word", "```", "```", "* other", "\n", "- ", "- [x] done", "    ", "  more of it", "- [x] done", "\n\n", "\n", "[", "    ", ":", "  ", "    ", "\r\n", "<b>", "- [x] done", "- [x] done", "  ", "``", "    ", "  ", " ", "  ", "*", " ", "`````", "- item", "**", "  ", "  ", "- [x] done", "* other", "``", "\r\n", "    ", "2. two", "](", "***"]
+    steps = [3, 1, 3, 3, 2, 3, 3, 1, 8, 3, 1, 1]
+    ```
 
 ## 4. Bigger work and new features
 Wished for or put off earlier. Each needs a short plan first.

@@ -1,4 +1,4 @@
-# Clerse v0.2.0 (draft release notes)
+# Clerse v0.2.0: release notes
 
 ## New
 - **Codex** as a second agent, with the same chats and permission cards. **Antigravity** (Gemini), basics only.
