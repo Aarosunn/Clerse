@@ -1,5 +1,4 @@
-//! `/clear` keeps every window in place (ADR 0015 amendment): the branches it cuts loose stay tiles
-//! of the section, and only what hung from the cleared window closes.
+//! ADR 0015.
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
@@ -17,7 +16,6 @@ fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
     n
 }
 
-/// What the daemon makes of [`branch`] when window `from` is cleared.
 pub(super) fn cut(id: NodeId, docked: bool, from: NodeId) -> Event {
     let mut n = branch(id, false);
     n.parent_id = None;
@@ -33,8 +31,6 @@ pub(super) fn cleared(node_id: NodeId) -> Event {
     }
 }
 
-/// Chat 1 -> 2 with an open branch 3 -> 4, a docked one 5 -> 6 and a Views window with a card made
-/// in the chat and one made in branch 3. The chat is selected.
 fn open_family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -79,7 +75,6 @@ fn tell(wb: &Entity<Workbench>, cx: &mut VisualTestContext, e: Event) {
     draw(cx);
 }
 
-/// Every window and section with its rect, and where the camera is going.
 type Stand = (Vec<(WinId, Rect)>, Vec<Rect>, (f32, f32, f32));
 
 fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Stand {
@@ -95,8 +90,6 @@ fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Stand {
     })
 }
 
-/// REF `P9-clear`: camera and every rect are what they were, after each of the daemon's events;
-/// also when the answer to `chat.clear`, which empties the chat too, comes before them.
 #[gpui::test]
 fn clear_moves_no_rect(cx: &mut TestAppContext) {
     moves_no_rect(cx, [cut(3, false, 1), cut(5, true, 1), cleared(1)]);
@@ -122,7 +115,6 @@ fn moves_no_rect(cx: &mut TestAppContext, events: [Event; 3]) {
         let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         assert_eq!(chat.title, "New chat");
     });
-    // The branch says what became of its message, and has an x in place of the dash.
     for (sel, drawn) in [
         ("win-cut-frame-3", true),
         ("win-close-frame-3", true),
@@ -132,7 +124,6 @@ fn moves_no_rect(cx: &mut TestAppContext, events: [Event; 3]) {
     }
 }
 
-/// What is typed in it goes to its own chat, not to the one whose section it stands in.
 #[gpui::test]
 fn a_send_in_a_branch_cut_loose_names_its_own_node(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -157,13 +148,11 @@ fn a_send_in_a_branch_cut_loose_names_its_own_node(cx: &mut TestAppContext) {
     assert_eq!(to, [4]);
 }
 
-/// Its x closes its chat; `u` brings the tile back where it was. The chat it stood by is selected.
 #[gpui::test]
 fn closing_a_branch_cut_loose_and_undo_bring_its_tile_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
     tell(&wb, cx, cut(3, false, 1));
     tell(&wb, cx, cleared(1));
-    // The only chat has no x: the branch is no second one.
     let closes = |id: WinId, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&id].read(cx).can_close_chat)
     };
@@ -185,8 +174,6 @@ fn closing_a_branch_cut_loose_and_undo_bring_its_tile_back(cx: &mut TestAppConte
     assert_eq!(stand(&wb, cx).0, before);
 }
 
-/// The chat a branch was cut from closes: the branch, which may still run, gets a section, stored
-/// where no other is. The chat comes back: so does the tile.
 #[gpui::test]
 fn the_old_chat_closes_and_its_branch_has_a_section_until_it_is_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -218,8 +205,6 @@ fn the_old_chat_closes_and_its_branch_has_a_section_until_it_is_back(cx: &mut Te
     assert_eq!(rects(cx), before);
 }
 
-/// The section made wider before the clear: that undo step names the section by its chat, which
-/// it still is after it.
 #[gpui::test]
 fn a_change_of_the_section_before_the_clear_is_undone_after_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -254,8 +239,6 @@ fn a_change_of_the_section_before_the_clear_is_undone_after_it(cx: &mut TestAppC
     assert_eq!(stand(&wb, cx).0, before);
 }
 
-/// A branch shown in place at a counter: `/clear` typed there clears the window, not the branch.
-/// The branch goes with its message, and the cleared window keeps the selection and its place.
 #[gpui::test]
 fn clear_with_a_branch_in_place_clears_the_window_that_shows_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -284,8 +267,6 @@ fn clear_with_a_branch_in_place_clears_the_window_that_shows_it(cx: &mut TestApp
     });
 }
 
-/// The left list and the side question of the cleared window close, another window's stay; a
-/// second `chat_cleared` of the same epoch closes nothing.
 #[gpui::test]
 fn a_clear_closes_what_hangs_from_that_window_only_and_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -316,16 +297,12 @@ fn a_clear_closes_what_hangs_from_that_window_only_and_once(cx: &mut TestAppCont
     assert!(!btw(cx));
 }
 
-/// `ms` later, and a draw.
 fn later(cx: &mut VisualTestContext, ms: u64) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(ms));
     draw(cx);
 }
 
-/// REF `P9-clear`: with an open branch the old thread, its title and the branch's old label last
-/// for the 700 ms its line takes; then the empty chat comes, its box from where the composer was.
-/// With motion off the first frame has the end state.
 #[gpui::test]
 fn a_clear_plays_out_and_with_motion_off_is_there_at_once(cx: &mut TestAppContext) {
     plays_out(cx, [cut(3, false, 1), cleared(1)]);
@@ -363,7 +340,6 @@ pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     }
     let old = held(cx)[&1].clone();
     assert_ne!(old.as_ref(), "New chat");
-    // The messages are gone after 278 ms; the thread is still the old one, to the last ms.
     later(cx, 300);
     assert_eq!(title(cx), Some((Some(old.clone()), 0.)));
     assert_eq!(shown(cx), [true, false], "the label goes last");
@@ -373,15 +349,12 @@ pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     assert!(held(cx).is_empty(), "the empty chat is there");
     assert_eq!(title(cx), Some((None, 0.)));
     assert_eq!(shown(cx), [false, true]);
-    // It starts as the thread's box did, but for its larger type: 15.5 px, not 14, a line 1.5
-    // times that. The boxes' feet are in one place, so its text starts that much higher.
     let k = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).drawn_scale());
     let low = 15.5 * 1.5 * k;
     let foot = foot - (15.5 - 14.) * 1.5 * k;
     let near = |a: f32, b: f32| (a - b).abs() < 1.;
     assert!(near(box_top(cx), foot), "{} at {foot}", box_top(cx));
     assert!(near(height(cx), low), "{} is {low}", height(cx));
-    // On its way its place and its height go by one curve.
     let e = clerse_theme::motion::CLEAR_COMPOSER.at(300.);
     let way = |from: f32, to: f32| from + (to - from) * e;
     later(cx, 300);
@@ -399,7 +372,6 @@ pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     assert!(middle < foot - 100., "from {foot} to {middle}");
 }
 
-/// No open branch: nothing waits for a line.
 #[gpui::test]
 fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
@@ -418,8 +390,6 @@ fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppCon
     assert!(!holds(cx));
 }
 
-/// The daemon stores a branch's first message as its description; the page's line does not change
-/// when `/clear` cuts the branch loose. What Claude or the owner wrote shows as it is.
 #[gpui::test]
 fn a_branch_cut_loose_keeps_its_line(cx: &mut TestAppContext) {
     let (wb, cx) = open_family(cx);
@@ -442,7 +412,6 @@ fn a_branch_cut_loose_keeps_its_line(cx: &mut TestAppContext) {
     let first = branch(3, false).content.text;
     tell(&wb, cx, stored(&first, clerse_protocol::Author::Agent));
     assert_eq!(line(cx), before);
-    // Its field opens with that line; closed as it was, it saves nothing.
     sent(&wb, cx);
     wb.update_in(cx, |t, w, cx| {
         t.start_about_edit(3, w, cx);
@@ -458,21 +427,14 @@ fn a_branch_cut_loose_keeps_its_line(cx: &mut TestAppContext) {
     }
 }
 
-/// How the next message of a chat just cleared reaches the app.
 #[derive(Clone, Copy, PartialEq)]
 enum Arrives {
-    /// Event by event, a frame after each, all before the old thread has gone.
     InTheHold,
-    /// Event by event, while the empty chat's box is on its way.
     OnTheWay,
-    /// With `/clear` itself, all before the app draws once.
     AtOnce,
-    /// While the Hub covers the canvas, so the window is not drawn.
     NotDrawn,
 }
 
-/// The message after `/clear` shows, however it arrives: sent, answered and done while the motion
-/// plays. Only the app's own frames are drawn here: nothing asks for one but what it notifies.
 #[gpui::test]
 fn the_next_message_shows_when_it_comes_in_the_hold(cx: &mut TestAppContext) {
     next_message_shows(cx, Arrives::InTheHold);
@@ -549,7 +511,6 @@ fn next_message_shows(cx: &mut TestAppContext, how: Arrives) {
         }
     }
     cx.next_frame();
-    // The old thread is held at most as long as its branch's line takes.
     for _ in 0..8 {
         pass(cx, 100);
     }
@@ -572,7 +533,6 @@ fn next_message_shows(cx: &mut TestAppContext, how: Arrives) {
     });
 }
 
-/// `ms` later, and the frames the app itself asked for.
 fn pass(cx: &mut VisualTestContext, ms: u64) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(ms));

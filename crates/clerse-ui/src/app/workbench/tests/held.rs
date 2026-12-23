@@ -1,6 +1,5 @@
 use super::*;
 
-/// A live workbench with window 1's reply (node 2) streaming and the composer open.
 fn busy_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -49,7 +48,6 @@ fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
-    // Both used to land in the held tray and go out later as a paid turn.
     let (wb, cx) = busy_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_description());
     cx.simulate_input("what this chat is");
@@ -60,7 +58,6 @@ fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut T
         "{calls:?}"
     );
     assert!(held(&wb, cx).is_empty());
-    // The composer is open again for a side question while the reply still streams.
     cx.simulate_keystrokes("enter");
     wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_btw());
     cx.simulate_input("why?");
@@ -93,9 +90,6 @@ fn the_held_text_is_sent_to_the_tail_when_the_turn_is_done(cx: &mut TestAppConte
     assert!(held(&wb, cx).is_empty());
 }
 
-/// A held message of a chat closed meanwhile is never sent into it (a paid turn
-/// nobody sees); it goes back to that chat's text box.
-/// Both windows fully in view at the camera's target (where a glide ends).
 fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b: WinId) {
     draw(cx);
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
@@ -117,7 +111,6 @@ fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b:
     });
 }
 
-/// The camera far away from everything (a manual pan).
 fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
     wb.update(cx, |t, _| {
@@ -126,11 +119,9 @@ fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     });
 }
 
-/// `b` shows the new branch with the window it forks from when both fit.
 #[gpui::test]
 fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // Tall and wide enough for the chat and the branch under it, shifted right (both 860 wide).
     cx.simulate_resize(gpui::size(px(2400.), px(2400.)));
     pan_away(&wb, cx);
     wb.update(cx, |t, _| {
@@ -144,8 +135,6 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
     both_in_view(&wb, cx, 1, branch);
 }
 
-/// C25: a View the user asked for tiles in its chat's section and the camera
-/// fits the section (UX page `refit`), so it shows with the chat.
 #[gpui::test]
 fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -275,7 +264,6 @@ fn a_stopped_turn_returns_the_held_text_unsent(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
     cx.simulate_input("held");
     cx.simulate_keystrokes("enter");
-    // The daemon's cancel ends the turn as an error with the typed reason `cancelled`.
     turn_ends(
         &wb,
         cx,
@@ -289,8 +277,6 @@ fn a_stopped_turn_returns_the_held_text_unsent(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "held");
 }
 
-/// M69: the stop takes a moment. What was held before it is back in the box at once; what is sent
-/// after it goes out when the turn is over, though that is no normal end.
 #[gpui::test]
 fn a_message_sent_right_after_a_stop_goes_out_when_the_turn_is_over(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -348,7 +334,6 @@ fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
 }
 
-/// Two messages wait, the second with a file, and "half" stands in the box. Then the x.
 fn cleared(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -374,9 +359,6 @@ fn a_file() -> clerse_protocol::AttachmentInput {
     }
 }
 
-/// F52: the x of the queue is one click beside "edit". Undo brings all of it back, by ctrl-z in the
-/// box and by `u` on the canvas: in order, in front of what was queued since, with its files, and it
-/// goes out on what was picked.
 #[gpui::test]
 fn undo_brings_a_cleared_queue_back(cx: &mut TestAppContext) {
     for on_canvas in [false, true] {
@@ -420,7 +402,6 @@ fn undo_brings_a_cleared_queue_back(cx: &mut TestAppContext) {
     }
 }
 
-/// The line names the key that does it where the keys are.
 #[gpui::test]
 fn a_queue_cleared_from_the_canvas_names_u(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -433,8 +414,6 @@ fn a_queue_cleared_from_the_canvas_names_u(cx: &mut TestAppContext) {
     assert_eq!(held(&wb, cx), ["one"]);
 }
 
-/// The reply ended, or was stopped, before the undo: nothing goes out by itself, the messages are in
-/// the text box.
 #[gpui::test]
 fn a_cleared_queue_whose_reply_is_over_comes_back_to_the_box(cx: &mut TestAppContext) {
     for stopped in [false, true] {
@@ -455,8 +434,6 @@ fn a_cleared_queue_whose_reply_is_over_comes_back_to_the_box(cx: &mut TestAppCon
     }
 }
 
-/// Redo takes out what undo brought back, and nothing that was queued since. In the box ctrl-z is the
-/// text's own as soon as that changed.
 #[gpui::test]
 fn redo_clears_the_same_messages_again(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -472,8 +449,6 @@ fn redo_clears_the_same_messages_again(cx: &mut TestAppContext) {
     assert_eq!(held(&wb, cx), ["three"]);
 }
 
-/// M69: ctrl-c in the composer stops the running turn only when nothing is selected there; with a
-/// selection it copies.
 #[gpui::test]
 fn ctrl_c_stops_a_running_turn_unless_text_is_selected(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -498,8 +473,6 @@ fn ctrl_c_stops_a_running_turn_unless_text_is_selected(cx: &mut TestAppContext) 
     );
 }
 
-/// M69: a turn that waits on a request card stops like any other: by ctrl-c on the canvas, by
-/// ctrl-c in the text box and by the stop square, also right after the card appeared.
 #[gpui::test]
 fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -517,8 +490,6 @@ fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) 
     assert_eq!(sent(&wb, cx), stop, "the stop square");
 }
 
-/// M70: with a card waiting and the canvas holding the keys, Enter opens the text box: what
-/// follows is a queued message, never an answer to the card, and it goes out at the turn's end.
 #[gpui::test]
 fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -533,7 +504,6 @@ fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAp
     cx.simulate_keystrokes("enter");
     assert_eq!(sent(&wb, cx), vec![], "a, n and d are text, not decisions");
     assert_eq!(held(&wb, cx), ["and"]);
-    // Esc gives the keys back to the card.
     cx.simulate_keystrokes("escape y");
     assert!(
         matches!(&sent(&wb, cx)[..], [Call::PermissionRespond { decision, .. }]
@@ -545,9 +515,6 @@ fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAp
     );
 }
 
-/// A click into the text box gives it the keys for good: an event of the running turn right after
-/// it leaves them there, so the message typed is held, not read as canvas commands. A click on
-/// bare canvas gives them back the same way.
 #[gpui::test]
 fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -573,7 +540,6 @@ fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestA
     assert_eq!(box_text(&wb, cx), "", "the canvas has the keys");
 }
 
-/// REV2 D4: opening another workspace says nothing about the reply a message is held for.
 #[gpui::test]
 fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -584,7 +550,6 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
     open_workspace(&wb, cx, 2, &[other]);
     assert_eq!(held(&wb, cx), ["then run the tests"]);
     sent(&wb, cx);
-    // Its reply ended meanwhile.
     let there = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
     open_workspace(&wb, cx, 1, &there);
     let calls = sent(&wb, cx);
@@ -598,7 +563,6 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
     assert!(held(&wb, cx).is_empty());
 }
 
-/// It goes out with what was picked for it, not with what the chat ran on before.
 #[gpui::test]
 fn a_held_message_keeps_its_picks_while_another_workspace_is_open(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -626,7 +590,6 @@ fn a_held_message_keeps_its_picks_while_another_workspace_is_open(cx: &mut TestA
     assert_eq!(next, picked, "and so does the next one");
 }
 
-/// A chat beside [`busy_live`]'s: 10 asks, 11 answers.
 fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -639,7 +602,6 @@ fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Goes to the chat of `node`, its text box open.
 fn go_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: i64) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| l.model.select(Some(node)))
@@ -680,7 +642,6 @@ fn attach(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
     draw(cx);
 }
 
-/// The names of the files over the text box, and of those a turn carries.
 fn files(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
     wb.read_with(cx, |t, _| {
         (t.live_ref().unwrap().model.attachments.iter())
@@ -696,8 +657,6 @@ fn files_of(turn: &Call) -> Vec<&str> {
     attachments.iter().map(|a| a.name.as_str()).collect()
 }
 
-/// REV2 D3: a held message the daemon refuses goes to the box of its own chat, in front of what is
-/// typed there, with its files; not to the chat that is selected by now.
 #[gpui::test]
 fn a_refused_held_message_goes_back_to_its_own_chat(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -718,7 +677,6 @@ fn a_refused_held_message_goes_back_to_its_own_chat(cx: &mut TestAppContext) {
     assert_eq!(files(&wb, cx), ["a.rs"]);
 }
 
-/// The same while its workspace is not even open: it waits for it.
 #[gpui::test]
 fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -742,8 +700,6 @@ fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) 
     assert_eq!(box_text(&wb, cx), "go on");
 }
 
-/// REV2 D3: a refused edit was kept where nobody saw it when something was typed meanwhile, and the
-/// next Enter sent the draft in the edited message's place.
 #[gpui::test]
 fn a_refused_edit_over_a_draft_is_text_and_no_edit(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -760,7 +716,6 @@ fn a_refused_edit_over_a_draft_is_text_and_no_edit(cx: &mut TestAppContext) {
     assert_eq!(armed, None);
 }
 
-/// REV2 D15: the files go with the message they were put on.
 #[gpui::test]
 fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -772,7 +727,6 @@ fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext)
     turn_ends(&wb, cx, done());
     let turn = turns(&wb, cx).remove(0);
     assert_eq!(files_of(&turn), ["a.rs"]);
-    // Put on in this chat, not sent: another chat does not get it.
     attach(&wb, cx, "b.rs");
     go_to(&wb, cx, 11);
     assert!(files(&wb, cx).is_empty());

@@ -1,8 +1,5 @@
-//! The bars round the canvas are drawn again only when what they show changes.
-
 use super::*;
 
-/// The views drawn and the frames drawn while `change` is on its way to the screen.
 fn drawn(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -18,7 +15,6 @@ fn drawn(
     (after.views - before.views, after.draws - before.draws)
 }
 
-/// A canvas at rest: what opening it lit and faded in is over.
 fn at_rest(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -41,7 +37,6 @@ fn a_bar_is_drawn_again_only_when_what_it_shows_changes(cx: &mut TestAppContext)
     assert_eq!(pan, (0, 1), "a pan moves what is there");
     let zoom = drawn(&wb, cx, |t| t.scene.zoom_percent += 50);
     assert_eq!(zoom, (0, 1), "a zoom draws only its number again");
-    // Tests have no glyphs to look at: this is what the bar reads as it paints.
     let (read, zoom) = wb.read_with(cx, |t, _| {
         let zoom = chrome::zoom_label(&t.scene, t.camera);
         (t.parts.percent.get(), zoom)

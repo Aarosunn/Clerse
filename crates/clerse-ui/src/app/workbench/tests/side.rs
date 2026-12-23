@@ -1,5 +1,3 @@
-//! A chat's agents: the chip in its head, the list it opens, and the window with a tab for each.
-//! None of it is sent but where the window stands (`canvas.set`).
 use super::*;
 use crate::canvas::scene::ToolState;
 use crate::chat::side::side_win;
@@ -39,7 +37,6 @@ pub(super) fn agent(id: i64, parent: i64, name: &str) -> Agent {
     }
 }
 
-/// A chat (1, 2) with branch 3 (3, 4): `agents` were started in them.
 fn open_with(
     agents: Vec<Agent>,
     cx: &mut TestAppContext,
@@ -47,7 +44,6 @@ fn open_with(
     open_answered(Call::AgentList { node_id: 1 }, json!(agents), cx)
 }
 
-/// That chat, once the daemon has answered `call`.
 pub(super) fn open_answered(
     call: Call,
     answer: serde_json::Value,
@@ -74,7 +70,6 @@ pub(super) fn open_answered(
     (wb, cx)
 }
 
-/// Two frames, and every glide where it goes.
 pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         draw(cx);
@@ -89,7 +84,6 @@ pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// The tabs of window `key` and the shown one, as drawn.
 pub(super) fn tabs(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -108,7 +102,6 @@ fn widths(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, f32
     })
 }
 
-/// The dash of the agents window.
 fn dash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         let win = t.scene.windows.iter().find(|w| w.side.head.is_some());
@@ -150,7 +143,6 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
         "what is typed goes to the chat"
     );
     assert!(cx.debug_bounds("side-panel").is_some(), "the list stays");
-    // Every one with a tab is filled there (page `.ag-r.on`), the shown one or not.
     let filled = |cx: &mut VisualTestContext, row: &'static str| {
         let b = cx.debug_bounds(row).expect(row);
         let k = cx.update(|w, _| w.scale_factor());
@@ -171,7 +163,6 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
     click_on(cx, "agent-tab-10");
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 10)));
-    // The dash takes the shown one out, then the window; `u` takes each back.
     dash(&wb, cx);
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![11], 11)));
@@ -267,13 +258,11 @@ fn open_leaves_full_screen(cx: &mut TestAppContext) {
     let (full, list) = wb.read_with(cx, |t, _| (t.expanded_win(), t.side_list_owner()));
     assert_eq!((full, list), (None, Some(CHAT)));
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10], 10)));
-    // Going into full screen shuts it.
     wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
     settle(&wb, cx);
     assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
 }
 
-/// Agent 10 asks to run a command.
 fn asks() -> Incoming {
     let ask = json!({
         "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
@@ -284,8 +273,6 @@ fn asks() -> Incoming {
     Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
 }
 
-/// An agent's question stands in its window and in the chat that started it; the first answer is
-/// for both.
 #[gpui::test]
 fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -320,7 +307,6 @@ fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
     assert_eq!(cards(cx), vec![]);
 }
 
-/// A drag by the head moves the window within its section.
 #[gpui::test]
 fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -365,7 +351,6 @@ fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
     assert!(kept, "{stored:?}");
 }
 
-/// The no with a reason opens its box on the card that was clicked.
 #[gpui::test]
 fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -384,7 +369,6 @@ fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
     }
 }
 
-/// Undo, redo, undo: a tab opened after the first undo is there after the last.
 #[gpui::test]
 fn undoing_a_redone_step_keeps_a_tab_opened_in_between(cx: &mut TestAppContext) {
     let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
@@ -412,8 +396,6 @@ fn undoing_a_redone_step_keeps_a_tab_opened_in_between(cx: &mut TestAppContext) 
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 11)));
 }
 
-/// The tabs of one window share their row: another tab's window draws it from where it was scrolled,
-/// so a tab left of what is seen comes in at the left end, not from the row's start.
 #[gpui::test]
 fn the_row_keeps_its_scroll_when_another_tab_shows(cx: &mut TestAppContext) {
     let agents = (10..18).map(|id| agent(id, 2, "Reads the docs")).collect();
@@ -445,12 +427,9 @@ fn near(a: View, b: View) -> bool {
     (a.0.0 - b.0.0).abs() < 1. && (a.0.1 - b.0.1).abs() < 1. && (a.1 - b.1).abs() < 0.001
 }
 
-/// The view from before the list and the window is there again when both are gone, not sooner; one
-/// the user moved meanwhile stays.
 #[gpui::test]
 fn the_view_comes_back_when_list_and_window_are_gone(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
-    // The chat stands at the left edge, so the list needs room.
     wb.update(cx, |t, _| t.camera.pan.x -= 380.);
     for moved in [false, true] {
         let before = view(&wb, cx);
@@ -473,7 +452,6 @@ fn the_view_comes_back_when_list_and_window_are_gone(cx: &mut TestAppContext) {
     }
 }
 
-/// `/clear` takes the windows of the cleared chat's agents, not a branch's.
 #[gpui::test]
 fn a_clear_closes_the_agents_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader"), agent(11, 4, "Writer")], cx);
@@ -496,8 +474,6 @@ fn a_clear_closes_the_agents_window(cx: &mut TestAppContext) {
     });
 }
 
-/// An agent's own chat is read when its window shows. Then the window is that conversation: each
-/// message is a stored one, so a reply there can be hidden. No chat of the project has them.
 #[gpui::test]
 fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -551,7 +527,6 @@ fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
     });
 }
 
-/// Esc shuts the list and the view goes back; one pressed in the text box only leaves that.
 #[gpui::test]
 fn esc_closes_the_list_after_the_text_box(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -575,7 +550,6 @@ fn esc_closes_the_list_after_the_text_box(cx: &mut TestAppContext) {
     );
 }
 
-/// R-F2e: a new branch of a chat with agents joins its section, and the camera fits that.
 #[gpui::test]
 fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -602,8 +576,6 @@ fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
     fits_section(&wb, cx, 1);
 }
 
-/// An agent in the background outlives its turn: the chip, the list and the open tab say so until
-/// it ends. What its call returned at once ("launched") is never shown as its answer.
 #[gpui::test]
 fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
     let reader = Agent {
@@ -650,7 +622,6 @@ fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
     settle(&wb, cx);
     let done = SideMark::Done;
     assert_eq!(shows(cx), ("1 done".into(), done, done, "Done".into()));
-    // Its answer is what the daemon says of it; an older one leaves it to its own chat, once read.
     let tell = |answer: Option<&str>, cx: &mut VisualTestContext| {
         let agent = Agent {
             answer: answer.map(Into::into),
@@ -679,7 +650,6 @@ fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
     assert_eq!(shows(cx).3, "Three call sites");
 }
 
-/// The CLI answers the call at once; the line says how the agent stands, and changes when that does.
 #[gpui::test]
 fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) {
     let runs = agent(10, 2, "Count the lines");
@@ -726,13 +696,10 @@ fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) 
     };
     ends(AgentStatus::Done, 42_000, cx);
     assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
-    // One that failed at once has no tick either.
     ends(AgentStatus::Failed, 700, cx);
     assert_eq!(line(cx).2, ToolState::Failed);
 }
 
-/// No turn runs, but an agent does: the send button stops it, unless there is something to send. So
-/// does ctrl-c. (The branch beside it has a send button all the time.)
 #[gpui::test]
 fn the_send_button_stops_agents_while_the_box_is_empty(cx: &mut TestAppContext) {
     let runs = agent(10, 2, "Count the lines");
@@ -769,8 +736,6 @@ fn the_send_button_stops_agents_while_the_box_is_empty(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("composer-stop").is_none());
 }
 
-/// The branch waits for an answer: a Stop in the chat beside it ends that chat's agents, and the card
-/// stays unanswered.
 #[gpui::test]
 fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Count the lines")], cx);
@@ -778,7 +743,6 @@ fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppConte
     request.node_id = 4;
     let event = Event::ControlRequest(request);
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
-    // The card took the selection with it. The user goes back.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.select(Some(2));
@@ -793,15 +757,12 @@ fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppConte
         t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
     });
     assert_eq!(sent(&wb, cx), stop);
-    // The square that is drawn last is the branch's, which waits: it stops the branch.
     click_on(cx, "composer-stop");
     assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(4) }]);
     let waits = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.permissions.len());
     assert_eq!(waits, 1);
 }
 
-/// An agent is taken to keep the mode of its process, so the chat says that it does, with a Stop. That
-/// ends every agent, and while a reply runs it would end that instead: then there is none.
 #[gpui::test]
 fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
     cx: &mut TestAppContext,
@@ -864,7 +825,6 @@ fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
         })
     });
     assert_eq!(lines(cx), [(says("Count the lines"), Some((2, 1)))]);
-    // The next reply runs.
     change(cx, &|m| {
         let mut asked = node(5, Some(2), Role::User);
         asked.content.permission_mode = Some(PermissionMode::Auto);
@@ -875,8 +835,6 @@ fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
     assert_eq!(lines(cx), [(says("Count the lines"), None)]);
 }
 
-/// An agent that another agent started stands under that one in the chat's list, a step further in,
-/// and a click on the line of the call that started it opens its window, as in a chat.
 #[gpui::test]
 fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut TestAppContext) {
     let under = |id, by, node, name| Agent {
@@ -891,7 +849,6 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
             stuck: Some("No answer".into()),
             ..under(13, 12, 61, "Inner")
         },
-        // Whoever started it is not here: neither is it.
         under(14, 99, 71, "Lost"),
     ];
     let (wb, cx) = open_with(agents, cx);
@@ -911,12 +868,10 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
         let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         (list, chat.side.chips[0].text.clone())
     });
-    // The stuck one takes those above it along, before the other that runs.
     let rows: Vec<_> = list.iter().map(|e| (e.id, e.depth)).collect();
     assert_eq!(rows, [(10, 0), (12, 1), (13, 2), (11, 0)]);
     assert_eq!(chip, "1 stuck");
 
-    // The chat's line of a call opens what it started; one that started nothing known is no link.
     let opens = |win: WinId, cx: &mut VisualTestContext| -> Vec<(usize, usize, bool)> {
         wb.read_with(cx, |t, _| {
             let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
@@ -938,12 +893,10 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
         click_on(cx, line);
         settle(&wb, cx);
     };
-    // The list may stand beside it.
     open_list(&wb, cx, CHAT);
     click("tool-1-1-0", cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10], 10)));
 
-    // So does the agent's line in its own window, into the same window.
     let mut run = node(51, Some(50), Role::Assistant);
     run.content.agent_id = Some(10);
     run.content.tools = serde_json::from_value(json!([
@@ -973,7 +926,6 @@ fn an_agent_of_an_agent_is_listed_under_it_and_opens_from_its_line(cx: &mut Test
     assert_eq!(task, "Count them", "its call is known from that chat");
 }
 
-/// `--fixture canvas-agent-tabs` opens with its list and its window whole in sight.
 #[gpui::test]
 fn the_agents_fixture_opens_with_its_list_in_sight(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -985,15 +937,12 @@ fn the_agents_fixture_opens_with_its_list_in_sight(cx: &mut TestAppContext) {
     });
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT).unwrap().0.len(), 5);
-    // Its rows: the panel's own bounds have room for its shadow.
     let row = cx.debug_bounds("side-row-0").expect("the list");
     let canvas = wb.read_with(cx, |t, _| t.last_canvas).unwrap();
     let left: f32 = row.left().into();
     assert!(left >= canvas.x, "{row:?} in {canvas:?}");
 }
 
-/// UX page `winDrag` on `.bw-head`: a tab holds the whole window, the shown one and a hidden one.
-/// The release of the drag shows no other tab.
 #[gpui::test]
 fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
     let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
@@ -1009,7 +958,6 @@ fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
     };
     let (m, left) = (Modifiers::default(), MouseButton::Left);
     for (tab, right) in [("agent-tab-10", true), ("agent-tab-11", false)] {
-        // Onto the far side of the branch, then of what is left of it.
         let to = wb.read_with(cx, |t, _| {
             let r = t.scene.windows.iter().find(|w| w.id == 3).unwrap().rect;
             let (c, k) = (t.camera, if right { 0.85 } else { 0.15 });
@@ -1035,7 +983,6 @@ fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
     }
 }
 
-/// UX page `syncBr`: the crumb's last word is the window with the colour.
 #[gpui::test]
 fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
@@ -1051,7 +998,6 @@ fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
     assert_eq!(last(cx), "main");
 }
 
-/// The quiet line stands in the agent's own window: its reply is the silent one, not the chat's.
 #[gpui::test]
 fn a_silent_agent_says_so_in_its_own_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);

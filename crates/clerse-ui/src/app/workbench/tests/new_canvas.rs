@@ -1,5 +1,3 @@
-//! H8a wiring: the Hub's New runs the folder picker (stubbed here: no terminal, no portal),
-//! `project.add`s its folder, and an existing canvas opens when the toast's timer runs out.
 use super::*;
 use crate::hub::live::{Click, OPEN_DELAY_MS};
 use std::time::Duration;
@@ -22,7 +20,6 @@ fn new_picks_a_folder_adds_it_and_an_existing_canvas_opens_after_the_toast(
         collection_id: None,
     };
     assert_eq!(sent(&wb, cx), std::slice::from_ref(&add));
-    // The daemon answers the canvas it has for /w: project 1.
     let p = Project {
         id: 1,
         path: "/w".into(),

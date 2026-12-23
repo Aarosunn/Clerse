@@ -5,7 +5,6 @@ fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut Test
     let (wb, cx) = open_with_viewer(cx);
     let id = crate::derive::pinned_win(0);
     let before = rect_of(&wb, cx, id);
-    // The pointer moves things by its px over the zoom the canvas is drawn at (whole percents).
     let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
     let grab = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
@@ -25,7 +24,6 @@ fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut Test
     );
     assert!((after.y - (before.y - 40. / zoom)).abs() < 0.01);
     assert_eq!((after.w, after.h), (before.w, before.h));
-    // A pinned file is not saved: the zoom reset puts it back in its column.
     click_on(cx, "bar-ZoomReset");
     assert_eq!(
         rect_of(&wb, cx, id),
@@ -37,8 +35,6 @@ fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut Test
     });
 }
 
-/// The crumb's chat title opens the chat list; arrows + Enter pick a chat, Esc
-/// closes it, a double click renames instead.
 #[gpui::test]
 fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -51,7 +47,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
         l.dirty = true;
     });
     cx.run_until_parked();
-    // The title and its caret take their own width: the branch stands after them.
     let group = cx.debug_bounds("crumb-thread").unwrap().size.width;
     assert!(group > px(40.), "the chat title is laid out {group:?} wide");
     click_on(cx, "crumb-thread");
@@ -60,7 +55,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
         Some(0),
         "on the current chat"
     );
-    // The list hangs centred over the canvas.
     let list = cx.debug_bounds("chat-switcher").unwrap();
     let view = cx.update(|w, _| w.viewport_size());
     let c = crate::canvas::fit::canvas_rect(view.width.into(), view.height.into());
@@ -72,7 +66,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     );
     let rows = wb.read_with(cx, |t, _| crate::app::switcher::rows(&t.scene));
     assert_eq!(rows.len(), 2, "{rows:?}");
-    // `.chsw`: 6 px round the head's 22 and two rows of 34, 1 px between them.
     assert_eq!(list.size.height, px(12. + 22. + 2. * (1. + 34.)));
     let on = |cx: &mut VisualTestContext| {
         ["switcher-row-0-on", "switcher-row-1-on"].map(|r| cx.debug_bounds(r).is_some())
@@ -86,7 +79,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     draw(cx);
     wb.read_with(cx, |t, _| {
         assert_eq!(t.switcher, None);
-        // Its newest reply, where a prompt continues it (not turn 1, which forks).
         assert_eq!(t.scene.selected, Some(3), "the second chat's window");
         assert_eq!(
             t.live_ref().unwrap().model.selected,
@@ -97,8 +89,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     click_on(cx, "crumb-thread");
     cx.simulate_keystrokes("escape");
     assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
-    // The second click tells itself from a new click by the workbench clock: pin it, so a
-    // slow run does not stretch the double click past DOUBLE_CLICK_MS.
     wb.update(cx, |t, _| t.frozen_ms = Some(0.));
     let at = cx.debug_bounds("crumb-thread").unwrap().center();
     double_click(cx, at);
@@ -108,8 +98,6 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     });
 }
 
-/// Verify A item 3: with another chat's window drawn under the crumb, a click on the title
-/// opens the list on the current chat; the window under it never sees the press.
 #[gpui::test]
 fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -122,7 +110,6 @@ fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
         l.dirty = true;
     });
     draw(cx);
-    // Put chat 1's window right under the crumb title.
     let at = cx.debug_bounds("crumb-thread").unwrap().center();
     let r = rect_of(&wb, cx, 1);
     wb.update(cx, |t, _| {
@@ -144,8 +131,6 @@ fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Verify C: words about one chat ("a new branch: …") show only in its own window,
-/// not in the composer of the chat it forks from.
 #[gpui::test]
 fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -177,7 +162,6 @@ fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
         l.dirty = true;
     });
     assert_eq!(status_of(cx, 1), None, "the main chat's composer");
-    // A status not pinned to a node shows in whichever window has the composer.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.status = "message copied".into();
@@ -186,18 +170,15 @@ fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
     assert_eq!(status_of(cx, 1).as_deref(), Some("message copied"));
 }
 
-/// A chat's x closes it (off the canvas, no confirm); `u` takes it back.
 #[gpui::test]
 fn the_x_closes_a_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // M7: closing a chat requires 2+ open chats on the canvas.
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::NodeCreated {
             node: node(20, None, Role::User),
         });
         l.dirty = true;
-        // Drawn before the close, as an event from the daemon is.
         cx.notify();
     });
     cx.run_until_parked();
@@ -224,7 +205,6 @@ fn the_x_closes_a_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
             off_canvas: false
         }]
     );
-    // A branch has none (it is minimised), so nothing of it can be deleted by a click.
     let branch = wb.read_with(cx, |t, _| {
         let nodes = &t.live_ref().unwrap().model.nodes;
         nodes.iter().find(|n| n.parent_id.is_some()).unwrap().id
@@ -233,10 +213,6 @@ fn the_x_closes_a_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), []);
 }
 
-/// R-C6: undo of making a branch whose first message was retried since takes every attempt of that
-/// message, also while one answers (the daemon stops it). Its window is the first attempt 3; the
-/// retry 5 shows. The daemon deletes both for one call and says so with an event each; redo
-/// restores both.
 #[gpui::test]
 fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -274,8 +250,6 @@ fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppCon
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
 }
 
-/// V9: a loose card's drag is stored as its place (`view.update`), and `u` /
-/// `ctrl-r` take the move back and do it again.
 #[gpui::test]
 fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -327,8 +301,6 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     assert_eq!(rect_of(&wb, cx, id), moved, "ctrl-r moves it again");
 }
 
-/// Stand View `id` free at canvas (`x`, `y`), out of its chat's Views window: loose there, a
-/// new loose card's size (`View::place`, as a drag off the section stores it).
 pub(super) fn stand_free(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -352,7 +324,6 @@ pub(super) fn stand_free(
     draw(cx);
 }
 
-/// The daemon's answer to each `view.update` in `calls`: the View as the update leaves it.
 pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext, calls: &[Call]) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -390,7 +361,6 @@ pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext,
     draw(cx);
 }
 
-/// The places each `view.update` in `calls` gives (`None`: tile it).
 pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> {
     (calls.iter())
         .filter_map(|c| match c {
@@ -400,7 +370,6 @@ pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> 
         .collect()
 }
 
-/// The `canvas.set` placements in `calls`, in order.
 pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
     calls
         .iter()
@@ -412,9 +381,6 @@ pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement
         .collect()
 }
 
-/// C7, V14: a View that stands free has handles (`HandleSpec::VIEW`, over the whole View): its
-/// corner resizes it down to 300 x 220 and stores its place once on the release; a double-click
-/// gives it a new loose card's size (460 x its chat's height, kept between 320 and 460).
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -422,7 +388,6 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
     stand_free(&wb, cx, id, 1100., 124.);
     sent(&wb, cx);
     let before = rect_of(&wb, cx, id);
-    // The View sits right of the chat, its corner past the window's edge: pan it into view.
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.pan.x = 400. - before.x * t.camera.zoom;
@@ -436,7 +401,6 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
     let m = Modifiers::default();
     cx.simulate_mouse_move(corner, None, m);
     cx.simulate_mouse_down(corner, MouseButton::Left, m);
-    // Far up-left, still inside the window: past the View's minimum at any zoom.
     let to = corner - point(px(450.), px(450.));
     cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
     cx.simulate_mouse_up(to, MouseButton::Left, m);
@@ -475,7 +439,6 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
     });
 }
 
-/// The bounds of window `id`'s head drag zone (`WindowFrame::on_head_down`).
 pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pixels> {
     draw(cx);
     let sel = Box::leak(format!("win-head-frame-{id}").into_boxed_str());
@@ -483,8 +446,6 @@ pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pix
         .unwrap_or_else(|| panic!("window {id} has a head drag zone"))
 }
 
-/// C8: the whole free head row drags a View, not only its tab: a press just left of the
-/// controls moves it like a press on the tab (artifact `.cwin-head`, a row the window's width).
 #[gpui::test]
 fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -496,7 +457,6 @@ fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     let win = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
         .unwrap();
-    // The zone reaches past the tab, to the controls: its right end is near the window's.
     assert!(
         head.right() > win.origin.x + win.size.width * 0.7,
         "{head:?} in {win:?}"
@@ -519,15 +479,11 @@ fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
     );
 }
 
-/// C8, C30: a press on a chat's head selects it, a held move drags its section (the pointer's
-/// move over the zoom; nothing saved yet) and the release stores the section once (`canvas.set`)
-/// in the undo step "move section". The arithmetic and the undo step are `canvas::drag`'s.
 #[gpui::test]
 fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let id: WinId = 1;
     let before = rect_of(&wb, cx, id);
-    // The pointer moves things by its px over the zoom the canvas is drawn at (whole percents).
     let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
     sent(&wb, cx);
     let grab = head_of(cx, id).center();
@@ -578,17 +534,12 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     });
 }
 
-/// C9 wiring: a section's title drag moves the whole section: its View tile rides along by the
-/// same delta as the chat while held, and the release stores the section once, with no placement
-/// of the View's.
 #[gpui::test]
 fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
     let (chat, view) = (1, crate::viewer::view_win(1));
     let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
     sent(&wb, cx);
-    // Its title: with a tile beside it the chat's head is its stretched tab, which moves the
-    // chat within its section instead (C35).
     draw(cx);
     let grab = cx
         .debug_bounds("section-title")
@@ -618,12 +569,9 @@ fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     assert_eq!(rect_of(&wb, cx, view), v1);
 }
 
-/// C8: a press on a control in the head (here the chat's x) does not start a drag: the held
-/// move leaves the chat where it is and the release saves nothing.
 #[gpui::test]
 fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // M7: chat 1 shows its close x only with 2+ open chats.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::NodeCreated {
@@ -651,13 +599,9 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     assert!(placements(&sent(&wb, cx)).is_empty());
 }
 
-/// C10, C31 wiring: dropping a chat's section onto another pushes the other section clear on
-/// release (never mid-drag), stores both in one `canvas.set`, and one `u` puts both back.
 #[gpui::test]
 fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // Add a second chat (root node 3 + reply 4) and zoom out so both chats sit comfortably on
-    // screen for a head drag from chat 1 onto chat 2.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.ui.new_chat_size = Some((400., 300.));
@@ -675,8 +619,6 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
 
     let (c1_0, c2_0) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
-    // Drag chat 1 down by (c2_0.y - c1_0.y - 100) canvas px so it overlaps chat 2's top 100 px
-    // (chat 1's bottom lands at c2_0.y + 200 -> chat 2 must push down by 200 + GAP 80 = 280 px).
     let dy_canvas = c2_0.y - c1_0.y - 100.;
     let dy_screen = dy_canvas * zoom;
     sent(&wb, cx);
@@ -708,8 +650,6 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    // Two chats alone in their sections stand 80 apart, chat to chat (UX page `C.rects`); their
-    // boxes then nearly touch.
     let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
@@ -722,9 +662,6 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
     assert_eq!(rect_of(&wb, cx, 3), c2_0, "u puts pushed chat 2 back too");
 }
 
-/// R-A2 #1: `Workbench::with_model` measures the viewport before its first refresh so a loaded
-/// chat gets the viewport's default size (not the 860x900 fallback), and a transient 0x0
-/// viewport does not crush `new_chat_size` to the 390x250 minimum.
 #[gpui::test]
 fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -737,7 +674,6 @@ fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppCon
         expected,
         "first refresh sizes the loaded chat to the viewport, not the fallback"
     );
-    // A transient 0x0 viewport leaves `new_chat_size` untouched.
     cx.simulate_resize(gpui::size(px(0.), px(0.)));
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -749,8 +685,6 @@ fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppCon
     });
 }
 
-/// A drag let go outside the window: the compositor sends the release at a point outside it, where
-/// no element is hovered. It still ends as a saved move that `u` takes back.
 #[gpui::test]
 fn a_drag_released_outside_the_window_is_saved_and_undone(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -773,9 +707,6 @@ fn a_drag_released_outside_the_window_is_saved_and_undone(cx: &mut TestAppContex
     assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1, "u puts it back");
 }
 
-/// R-A2 #2: a release the app never got (a compositor grab took the pointer): the next pointer
-/// move with no left button pressed must end an active `Hold::Resize` or
-/// `Hold::Move` so it does not stay stuck.
 #[gpui::test]
 fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -783,14 +714,12 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
     let m = Modifiers::default();
     sent(&wb, cx);
 
-    // 1. A stuck section resize: press its corner, move while held, then move with no button pressed.
     let corner = cx.debug_bounds("section-Corner").unwrap().center();
     cx.simulate_mouse_move(corner, None, m);
     cx.simulate_mouse_down(corner, MouseButton::Left, m);
     cx.simulate_mouse_move(corner + point(px(40.), px(30.)), Some(MouseButton::Left), m);
     cx.run_until_parked();
     wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
-    // No mouse_up: simulate re-entering with no button pressed.
     cx.simulate_mouse_move(corner + point(px(10.), px(10.)), None, m);
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
@@ -806,7 +735,6 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
         "resize committed once"
     );
 
-    // 2. A stuck section move: press the chat's head, move while held, then move with no button pressed.
     let head = head_of(cx, id).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -826,9 +754,6 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
     );
 }
 
-/// R-A2 #3 (already guarded by `sync.rs:94-97`): camera `follow` must not pan or glide while
-/// a window hold (`Hold::Resize` / `Hold::Section`) is active, even when resizing past the
-/// viewport edge.
 #[gpui::test]
 fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -839,7 +764,6 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
     let m = Modifiers::default();
     cx.simulate_mouse_move(corner, None, m);
     cx.simulate_mouse_down(corner, MouseButton::Left, m);
-    // Drag far past the bottom-right viewport edge so `Follow::step` would pan if unguarded.
     let far = corner + point(px(500.), px(500.));
     cx.simulate_mouse_move(far, Some(MouseButton::Left), m);
     draw(cx);
@@ -855,16 +779,12 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
     cx.run_until_parked();
 }
 
-/// R-A2 #6: `0` (`zoom_step(0.)` / `clear_positions`) while holding a section's edge or a chat's
-/// head cancels the hold and drops what it changed on screen, so a later held move does not
-/// put it back and the release saves nothing.
 #[gpui::test]
 fn the_zoom_reset_clears_an_active_hold(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let m = Modifiers::default();
     sent(&wb, cx);
     for corner in [true, false] {
-        // Where the grip is now: each `0` moves the camera.
         let at = match corner {
             true => cx.debug_bounds("section-Corner").unwrap().center(),
             false => head_of(cx, 1).center(),
@@ -890,15 +810,12 @@ fn the_zoom_reset_clears_an_active_hold(cx: &mut TestAppContext) {
     assert!(sections_saved(&sent(&wb, cx)).is_empty(), "nothing saved");
 }
 
-/// R-A3 #3: Esc, starting a rename, and leaving the canvas (Tab to Hub) must cancel an active
-/// hold without saving, and moving over the Hub must not drag hidden canvas windows.
 #[gpui::test]
 fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let m = Modifiers::default();
     sent(&wb, cx);
 
-    // 1. Esc mid-drag cancels the hold without saving.
     let head = head_of(cx, 1).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -924,7 +841,6 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
         "Esc-cancelled drag must not save"
     );
 
-    // 2. start_rename mid-drag cancels the hold without saving.
     let head = head_of(cx, 1).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -948,16 +864,12 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
         "rename-cancelled drag must not save"
     );
 
-    // 3. Leaving the canvas (Tab to Hub) cancels the hold without saving, before any frame is
-    // drawn (R-A5): a release right after Tab saves nothing.
     let head = head_of(cx, 1).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
     cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
     cx.run_until_parked();
     wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
-    // Tab lets the held window go at once, before any frame is drawn: a release then saves
-    // nothing.
     cx.update(|w, cx| {
         w.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), cx);
         assert!(wb.read(cx).win_hold.is_none(), "Tab let the held window go");
@@ -970,7 +882,6 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     );
     cx.simulate_keystrokes("tab");
     cx.run_until_parked();
-    // Dragging on the Hub does not move windows.
     let head = head_of(cx, 1).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -1000,8 +911,6 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     );
 }
 
-/// R-A3 #1 (capture_any_mouse_down guard): a missed left release followed directly by a new
-/// left mouse-down (with no intervening move) must end the stale hold before the new press.
 #[gpui::test]
 fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1015,7 +924,6 @@ fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppCon
     cx.run_until_parked();
     wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
 
-    // No mouse_up and no mouse_move without Left: a fresh left press on bare canvas arrives.
     let bare = point(px(10.), px(10.));
     cx.simulate_mouse_down(bare, MouseButton::Left, m);
     cx.run_until_parked();
@@ -1033,9 +941,6 @@ fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppCon
     );
 }
 
-/// R-A3 #2: clicking then immediately dragging by the title or tab (within the double-click
-/// window) must save the move without also opening rename or toggling Focus; double-clicking
-/// the title with 1-2 px hand jitter must open rename without saving a spurious move.
 #[gpui::test]
 fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx: &mut TestAppContext,
@@ -1061,7 +966,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         });
     };
 
-    // (a1) Click then immediately drag on win-title: saves move, does not open rename.
     let title = cx.debug_bounds("win-title").unwrap().center();
     cx.simulate_mouse_move(title, None, m);
     down(cx, title, 1);
@@ -1089,7 +993,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         );
     });
 
-    // (a2) Click then immediately drag on win-tab (outside win-title): saves move, no Focus.
     let tb = cx.debug_bounds("win-title").unwrap();
     let tab = point(tb.right() + px(12.), tb.center().y);
     cx.simulate_mouse_move(tab, None, m);
@@ -1114,7 +1017,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         assert!(t.renaming.is_none(), "tab drag must not open rename");
     });
 
-    // (b) Double-click on win-title with 2x1 px hand jitter: opens rename, saves NO move.
     let title = cx.debug_bounds("win-title").unwrap().center();
     cx.simulate_mouse_move(title, None, m);
     down(cx, title, 1);
@@ -1138,8 +1040,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // (b2) Double-click on win-tab with 2x1 px jitter: opens rename too (a tile's whole tab is
-    // its name, artifact `3064c138`), saves NO move.
     let tb = cx.debug_bounds("win-title").unwrap();
     let tab = point(tb.right() + px(12.), tb.center().y);
     cx.simulate_mouse_move(tab, None, m);
@@ -1158,8 +1058,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // (c) R-A5: click, press again and drag 10 px on win-title, Esc (the window snaps back),
-    // release still on the title: the cancelled drag's release opens no rename.
     let title = cx.debug_bounds("win-title").unwrap().center();
     cx.simulate_mouse_move(title, None, m);
     down(cx, title, 1);
@@ -1182,8 +1080,6 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     assert!(sections_saved(&sent(&wb, cx)).is_empty());
 }
 
-/// R-A3 #5: grabbing a head mid-glide stops the glide (like a pan or a minimap drag), so the
-/// camera does not slide on under the held window and pull it off the pointer.
 #[gpui::test]
 fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1203,7 +1099,6 @@ fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
     });
 }
 
-/// Where the selected window's text box is, from 0 at the window's top to 1 at its foot.
 fn box_at(cx: &mut VisualTestContext, win: &'static str) -> f32 {
     draw(cx);
     let field = cx.debug_bounds("note-editor").expect("the text box");
@@ -1211,8 +1106,6 @@ fn box_at(cx: &mut VisualTestContext, win: &'static str) -> f32 {
     (field.center().y - win.top()) / win.size.height
 }
 
-/// A new branch has its text box at the foot from the start, its answers come above it; only a new
-/// chat asks what to work on. Send has its colour in the selected window only.
 #[gpui::test]
 fn a_new_branch_starts_with_its_text_box_at_the_foot(cx: &mut TestAppContext) {
     let (wb, cx) = super::sections::open_small(cx);
@@ -1228,7 +1121,6 @@ fn a_new_branch_starts_with_its_text_box_at_the_foot(cx: &mut TestAppContext) {
         assert_eq!(w.pane, Some(crate::chat::pane::WindowKind::Branch));
         assert!(matches!(&w.body, Body::Thread { items, .. } if items.is_empty()));
     });
-    // Fading in, its colours are not yet the ones looked for.
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
             w.update(cx, |w, _| w.stand());

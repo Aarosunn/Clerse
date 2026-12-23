@@ -1,6 +1,3 @@
-//! The connection is lost and made again at once, as when the daemon lets go of an app that missed
-//! events: everything is read again, and nothing on screen shows it.
-
 use super::*;
 use clerse_protocol::{Node, NodeStatus};
 
@@ -28,7 +25,6 @@ fn on_model<R>(
     out.unwrap()
 }
 
-/// Reply 4 has text `text` now.
 fn nodes(text: &str) -> Vec<Node> {
     let mut reply = node(4, Some(3), Role::Assistant);
     reply.status = NodeStatus::Streaming;
@@ -41,7 +37,6 @@ fn nodes(text: &str) -> Vec<Node> {
     ]
 }
 
-/// The daemon's answers up to the list of nodes, which has not come.
 fn back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, waiting: &[PermissionRequest]) {
     let p = Project {
         id: 1,
@@ -84,7 +79,6 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
     incoming(&wb, cx, delta(0, &first));
     draw(cx);
     advance_chats(cx, 3.);
-    // Reading further up, a message held for the end of the reply, and one half typed.
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, _| {
             w.follow_tail = false;
@@ -125,7 +119,6 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
     draw(cx);
     assert_eq!(looks(&wb, cx), before);
     back(&wb, cx, &[]);
-    // A piece that does not follow on what is here: the list has what is between.
     let at = first.len() + missed.len();
     incoming(&wb, cx, delta(at, "later"));
     assert_eq!(reply_text(&wb, cx), first);
@@ -137,7 +130,6 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
     assert_eq!(reply_text(&wb, cx), whole);
     draw(cx);
     assert_eq!(looks(&wb, cx), before);
-    // The second has passed.
     on_model(&wb, cx, Model::on_late);
     assert_eq!(looks(&wb, cx), before);
     assert_eq!(sent(&wb, cx), [], "nothing went out for it");
@@ -162,7 +154,6 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
     assert_eq!(box_text(&wb, cx), "half typed");
 }
 
-/// The end of the reply was among what was missed: what was held for it goes out all the same.
 #[gpui::test]
 fn a_reply_that_ended_in_the_gap_lets_the_held_message_go(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

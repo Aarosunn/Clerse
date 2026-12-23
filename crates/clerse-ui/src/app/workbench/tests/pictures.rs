@@ -1,8 +1,6 @@
-//! The pictures of sent messages (`chat::pictures`).
 use super::*;
 use clerse_protocol::{AttachmentKind, AttachmentRef, ErrorCode, Node, RpcError};
 
-/// `n`, sent with picture `id`.
 fn with_picture(mut n: Node, id: i64) -> Node {
     n.content.text = "What is this?".into();
     n.content.attachments = vec![AttachmentRef {
@@ -32,7 +30,6 @@ fn open_with(
     (wb, cx)
 }
 
-/// The pictures the daemon was asked for since the last look.
 fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<i64> {
     (sent_all(wb, cx).iter())
         .filter_map(|c| match c {
@@ -58,8 +55,6 @@ fn answer(
     draw(cx);
 }
 
-/// On screen it is asked for once and drawn at its size; off screen it is freed, and it comes back
-/// in a place of the same size.
 #[gpui::test]
 fn a_sent_picture_is_there_while_its_message_is_on_screen(cx: &mut TestAppContext) {
     let nodes = vec![
@@ -95,7 +90,6 @@ fn a_sent_picture_is_there_while_its_message_is_on_screen(cx: &mut TestAppContex
     assert_eq!(wb.read_with(cx, |t, cx| t.pictures.read(cx).kept()), 0);
     assert!(freed.upgrade().is_none(), "nothing holds the picture");
     to(cx, pan);
-    // Its edges stand on whole device pixels, so where it is moves its size by up to one.
     let back = cx.debug_bounds("sent-picture-7").unwrap().size;
     let off = (back.width - drawn.width)
         .abs()
@@ -104,8 +98,6 @@ fn a_sent_picture_is_there_while_its_message_is_on_screen(cx: &mut TestAppContex
     assert_eq!(asked(&wb, cx), [7], "asked for again");
 }
 
-/// A long chat opens at its end: the picture far above is not asked for, though its message is
-/// measured.
 #[gpui::test]
 fn a_picture_far_from_the_view_is_not_asked_for(cx: &mut TestAppContext) {
     let mut nodes = vec![with_picture(node(1, None, Role::User), 7)];
@@ -138,7 +130,6 @@ fn a_picture_far_from_the_view_is_not_asked_for(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, cx| t.pictures.read(cx).kept()), 0);
 }
 
-/// Lost with the connection it is asked for again; refused it is not, and no error shows.
 #[gpui::test]
 fn a_lost_picture_is_asked_for_again_a_refused_one_is_not(cx: &mut TestAppContext) {
     let nodes = vec![
@@ -167,7 +158,6 @@ fn a_lost_picture_is_asked_for_again_a_refused_one_is_not(cx: &mut TestAppContex
     );
 }
 
-/// The canvas with an image View, and that View's window and picture as gpui knows it.
 fn open_image_view(
     cx: &mut TestAppContext,
 ) -> (
@@ -198,7 +188,6 @@ fn decoded(
     std::sync::Arc::downgrade(&picture.expect("decoded when it was drawn"))
 }
 
-/// Shows other windows, and lets the time pass for which a picture without one stays.
 fn with_windows(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -218,8 +207,6 @@ fn with_windows(
 
 const LONG: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Decoded it is megabytes, in memory and on the GPU: with its View it goes, and not before the
-/// last View of the same picture.
 #[gpui::test]
 fn the_picture_of_an_image_view_goes_with_the_last_window_that_shows_it(cx: &mut TestAppContext) {
     let (wb, cx, id, image) = open_image_view(cx);
@@ -236,7 +223,6 @@ fn the_picture_of_an_image_view_goes_with_the_last_window_that_shows_it(cx: &mut
     assert!(picture.upgrade().is_none(), "nothing holds the picture");
 }
 
-/// A View that is minimised and comes back, or goes on in another window, has its picture at once.
 #[gpui::test]
 fn the_picture_of_a_view_that_comes_back_is_still_there(cx: &mut TestAppContext) {
     let (wb, cx, id, image) = open_image_view(cx);
@@ -250,7 +236,6 @@ fn the_picture_of_a_view_that_comes_back_is_still_there(cx: &mut TestAppContext)
     assert!(picture.upgrade().is_some(), "not decoded again");
 }
 
-/// "Replace image": the old picture goes, the new one stays.
 #[gpui::test]
 fn a_replaced_picture_goes(cx: &mut TestAppContext) {
     let (wb, cx, id, image) = open_image_view(cx);
@@ -273,8 +258,6 @@ fn a_replaced_picture_goes(cx: &mut TestAppContext) {
     assert!(decoded(&new, cx).upgrade().is_some());
 }
 
-/// A file dragged over a chat that leaves the app (Esc, or a fast pointer) takes the "drop here"
-/// with it, though nothing else moves.
 #[gpui::test]
 fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
     let (_wb, cx) = open_live(cx);
@@ -285,7 +268,6 @@ fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
     cx.simulate_event(gpui::FileDropEvent::Pending { position });
     cx.run_until_parked();
     let at = cx.debug_bounds("chat-drop-overlay").expect("drop here");
-    // Dashed, as the page draws it (index.html `.cdrop`).
     let at = cx.update(|w, _| at.origin * w.scale_factor());
     let place = format!("{} {} ", f32::from(at.x), f32::from(at.y));
     let lines = cx.scene();

@@ -1,8 +1,5 @@
-//! The left popups: the tool panel and what its rows open (M32), where it stands, and the view
-//! that makes room for a popup and goes back.
 use super::*;
 
-/// Reply 2 ran `tools` (name, input), all finished.
 fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde_json::Value)]) {
     for (i, (name, input)) in tools.iter().enumerate() {
         let id = format!("t{i}");
@@ -11,7 +8,6 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
     draw(cx);
 }
 
-/// The debug selector of the line of the tool group right after reply 2's text.
 fn group_line(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> &'static str {
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
@@ -41,7 +37,6 @@ fn edits() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// The tool uses the sent calls open as Views.
 fn opened(calls: &[Call]) -> Vec<Option<&str>> {
     fn tool(c: &Call) -> Option<&str> {
         match c {
@@ -52,8 +47,6 @@ fn opened(calls: &[Call]) -> Vec<Option<&str>> {
     calls.iter().map(tool).collect()
 }
 
-/// `f823207d`: "Edited 2 files" lists its files, each with the counts of all its edits, and a row
-/// opens that file's diff.
 #[gpui::test]
 fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -71,13 +64,11 @@ fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppCon
     assert_eq!(rows, both, "one row per file, its two edits added up");
     click_on(cx, "tools-row-1");
     assert_eq!(opened(&sent(&wb, cx)), [Some("t1")], "b.rs alone");
-    // The x takes a press on its lower half too, where it hangs over the list.
     let x = cx.debug_bounds("tools-close").expect("the x");
     click(cx, point(x.center().x, x.bottom() - px(1.)));
     assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()), "closed");
 }
 
-/// A refused edit is in no count and no diff: its file's row opens the edits that applied.
 #[gpui::test]
 fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -107,7 +98,6 @@ fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     assert_eq!(opened(&sent(&wb, cx)), [Some("t2")]);
 }
 
-/// Edits of one file have nothing to choose from: the line opens the diff at once.
 #[gpui::test]
 fn edits_of_one_file_open_its_diff_at_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -122,7 +112,6 @@ fn edits_of_one_file_open_its_diff_at_once(cx: &mut TestAppContext) {
     assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()));
 }
 
-/// M32: the panel stands on the chat's left edge, and inside the chat while it is in full screen.
 #[gpui::test]
 fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -161,7 +150,6 @@ fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut T
     );
 }
 
-/// Chat 1 stands so far left that a left popup slides the view: the camera before it.
 fn cut_off(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
     let r = rect_of(wb, cx, 1);
     let rail = chrome::canvas_rect(0., 0.).x;
@@ -173,7 +161,6 @@ fn cut_off(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
     wb.read_with(cx, |t, _| t.camera)
 }
 
-/// `631eef7a`: the slide was only for the popup, so shutting it takes the view back.
 #[gpui::test]
 fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -181,13 +168,11 @@ fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) 
     let before = cut_off(&wb, cx);
     let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
     cx.simulate_keystrokes("a");
-    // (A hundredth of a px: the slide adds and takes fractions.)
     let same = |a: Camera, b: Camera| {
         (a.pan.x - b.pan.x).abs() < 0.01 && (a.pan.y, a.zoom) == (b.pan.y, b.zoom)
     };
     let slid = camera(cx);
     assert!(slid.pan.x > before.pan.x, "the view made room");
-    // The btw panel takes the list's place: the view stays for it.
     wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
     cx.run_until_parked();
     assert!(same(camera(cx), slid));
@@ -208,8 +193,6 @@ fn a_view_the_user_moved_meanwhile_stays(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.camera), moved);
 }
 
-/// Opening a diff widens the section, which the camera then fits: the tool panel it was opened
-/// from stays clear of the rail.
 #[gpui::test]
 fn a_diff_opened_from_the_tool_panel_leaves_the_panel_on_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

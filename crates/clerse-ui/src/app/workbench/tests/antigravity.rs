@@ -1,5 +1,4 @@
-//! A chat on Antigravity: its models come when the picker asks for them, its pill says the mode it
-//! really runs in, and what it does not have says so before anything is sent (ADR 0035).
+//! ADR 0035.
 
 use super::composer::{chip_names, model_label};
 use super::tips::hover_shows;
@@ -7,7 +6,6 @@ use super::*;
 use crate::chat::slash::SuggestBody;
 use clerse_protocol::{Account, Driver};
 
-/// The account of the page that runs on Antigravity, by its place and its id.
 const AGY: (usize, i64) = (2, 3);
 
 fn accounts(change: impl Fn(&mut Account)) -> Incoming {
@@ -35,7 +33,6 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
         };
         sent_all(&wb, cx).iter().filter_map(of).collect::<Vec<_>>()
     };
-    // Of every account: the daemon knows whether its list is still right.
     assert_eq!(asked(cx), [1, 2, AGY.1, 4]);
     click_on_drawn(cx, "picker-account-2");
     let models = |cx: &mut VisualTestContext| {
@@ -57,8 +54,6 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     assert_eq!(asked(cx), [1, 2, AGY.1, 4], "each time");
 }
 
-/// Where the rows stand on the screen, and what they say: the CLI's own list came, in another order,
-/// under a pointer that was on Sonnet, and the press got Fable.
 #[gpui::test]
 fn a_list_that_comes_moves_no_row_under_the_pointer(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -115,7 +110,6 @@ fn a_list_that_comes_moves_no_row_under_the_pointer(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| model_label(t, win, "Opus 5.5"));
     assert_eq!(label(cx), "Sonnet 5.5");
 
-    // A list with more models than there is room for: the keys bring each into view.
     incoming(&wb, cx, told(&|all| all[3].models.clear()));
     opened(cx);
     click_on_drawn(cx, "picker-account-3");
@@ -131,7 +125,6 @@ fn a_list_that_comes_moves_no_row_under_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(label(cx), "GPT 7");
 }
 
-/// Picked for the next message, so that is what the pill is about.
 #[gpui::test]
 fn the_pill_says_the_mode_that_really_runs_and_why_there_is_no_bypass(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -151,7 +144,6 @@ fn the_pill_says_the_mode_that_really_runs_and_why_there_is_no_bypass(cx: &mut T
     assert_eq!(sent(&wb, cx), [], "there is nothing to change to");
 }
 
-/// A chat whose messages are on Antigravity.
 fn open_on_it(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -197,7 +189,6 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
     assert_eq!(sent(&wb, cx), []);
 }
 
-/// `/compact` is not listed, and typed it says why. Clerse's own commands work.
 #[gpui::test]
 fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_on_it(cx);
@@ -240,8 +231,6 @@ fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestA
     assert_eq!(sent(&wb, cx), []);
 }
 
-/// The daemon holds back "go", sent on Antigravity: its card says that nothing can be left out, and only
-/// "Start anyway" sends.
 #[gpui::test]
 fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let (wb, cx) = open_on_it(cx);
@@ -289,8 +278,6 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), [yes]);
 }
 
-/// What an Antigravity chat says is longer than its place: the pointer shows the words beside the
-/// box whole, and a tip of two sentences goes on below instead of out of a small window.
 #[gpui::test]
 fn long_words_can_be_read(cx: &mut TestAppContext) {
     let (_wb, cx) = open_on_it(cx);

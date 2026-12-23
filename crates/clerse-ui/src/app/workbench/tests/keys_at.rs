@@ -1,5 +1,3 @@
-//! The window with the colour is the one whose text field has the keys (R19, R27, F43): real
-//! presses, then what is typed.
 use super::side::settle;
 use super::*;
 use crate::canvas::views_window::ViewsWin;
@@ -21,7 +19,6 @@ fn note(text: &str) -> ViewItem {
     }
 }
 
-/// The chat with an empty note (View 3) beside it, all on screen, words in the chat's box.
 fn beside_a_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(2400.), px(1100.)));
@@ -35,7 +32,6 @@ fn beside_a_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
-/// A press on the text of the chat's box.
 fn into_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let input = wb.read_with(cx, |t, _| t.input.clone());
     let at = cx.update(|w, app| input.read(app).on_screen(w).center());
@@ -43,14 +39,12 @@ fn into_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// A press in window `id`, `up` px above its lower edge.
 fn into_window(cx: &mut VisualTestContext, id: WinId, up: f32) {
     let b = cx.debug_bounds(sel(format!("win-{id}"))).expect("drawn");
     click(cx, gpui::point(b.center().x, b.bottom() - px(up)));
     draw(cx);
 }
 
-/// What the chat's window shows: whether its head and send button have the colour.
 fn chat_has_colour(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     draw(cx);
     wb.read_with(cx, |t, cx| {
@@ -72,7 +66,6 @@ fn note_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
         .unwrap()
 }
 
-/// R27: the lower, empty part of a note is the note.
 #[gpui::test]
 fn a_press_low_in_a_note_puts_the_words_there(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
@@ -83,7 +76,6 @@ fn a_press_low_in_a_note_puts_the_words_there(cx: &mut TestAppContext) {
         ("idea".into(), "chat".into())
     );
     assert!(!chat_has_colour(&wb, cx) && views(&wb, cx)[0].sel);
-    // Beside the text, in the page's own margin, too.
     into_box(&wb, cx);
     let b = cx
         .debug_bounds(sel(format!("win-{}", view_win(3))))
@@ -96,7 +88,6 @@ fn a_press_low_in_a_note_puts_the_words_there(cx: &mut TestAppContext) {
     );
 }
 
-/// The colour goes with the keys from the note to the box and back, whichever part is pressed.
 #[gpui::test]
 fn a_note_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
@@ -113,7 +104,6 @@ fn a_note_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     assert!(chat_has_colour(&wb, cx) && !views(&wb, cx)[0].sel);
     cx.simulate_input("ty");
     assert_eq!(box_text(&wb, cx).len(), 6);
-    // The chat's messages take the colour: the note does not go on taking the words.
     into_window(cx, view_win(3), 20.);
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(1), w, cx));
     draw(cx);
@@ -121,7 +111,6 @@ fn a_note_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
-/// A note that stands free has no Views window: with the keys in it the chat has no colour.
 #[gpui::test]
 fn a_free_note_takes_the_colour_from_the_chat(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
@@ -145,8 +134,6 @@ fn a_free_note_takes_the_colour_from_the_chat(cx: &mut TestAppContext) {
     assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
-/// R19: with a shell's window active, a press into the box brings the colour with the keys; a
-/// press on the shell's window takes both.
 #[gpui::test]
 fn a_shell_window_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     let shells = vec![crate::chat::shells::tests::shell(3, ShellStatus::Running)];
@@ -175,7 +162,6 @@ fn a_shell_window_and_the_box_pass_the_colour(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "to chat", "the box is not active");
 }
 
-/// F43: after a Views window's `+`, a press into the box.
 #[gpui::test]
 fn the_box_takes_the_colour_after_the_plus_of_a_views_window(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
@@ -185,14 +171,12 @@ fn the_box_takes_the_colour_after_the_plus_of_a_views_window(cx: &mut TestAppCon
     settle(&wb, cx);
     assert!(!chat_has_colour(&wb, cx));
     into_box(&wb, cx);
-    // The first press closes the list; the box has the keys after one of the two.
     into_box(&wb, cx);
     cx.simulate_input("ty");
     assert_eq!(box_text(&wb, cx).len(), 6);
     assert!(chat_has_colour(&wb, cx) && !views(&wb, cx)[0].sel);
 }
 
-/// The field a message is edited in is the chat's: it passes the colour like the box.
 #[gpui::test]
 fn the_field_of_an_edited_message_passes_the_colour(cx: &mut TestAppContext) {
     let (wb, cx) = beside_a_note(cx);
@@ -212,7 +196,6 @@ fn the_field_of_an_edited_message_passes_the_colour(cx: &mut TestAppContext) {
     assert_eq!((editing(cx), chat_has_colour(&wb, cx)), (true, true));
     into_window(cx, view_win(3), 20.);
     assert!(!editing(cx) && !chat_has_colour(&wb, cx));
-    // Back by a press on its words.
     let form = cx.debug_bounds("edit-form").unwrap();
     click(cx, gpui::point(form.left() + px(20.), form.top() + px(14.)));
     settle(&wb, cx);

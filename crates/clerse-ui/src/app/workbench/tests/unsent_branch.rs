@@ -1,6 +1,3 @@
-//! A window that shows no message (a new branch, a chat after `/clear`) is left and entered like
-//! any other: what was typed in it stays there, and what is typed in it goes nowhere else.
-
 use super::windows::head_of;
 use super::*;
 use clerse_protocol::NodeStatus;
@@ -22,7 +19,6 @@ fn nodes() -> Vec<clerse_protocol::Node> {
     ]
 }
 
-/// The chat 1 with the unsent branches 3 and 4, all three with words in their boxes, 4 selected.
 fn typed_in_all(cx: &mut TestAppContext) -> App<'_> {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -50,7 +46,6 @@ fn text_of(win: WinId) -> &'static str {
     TYPED.iter().find(|(n, _)| *n as WinId == win).unwrap().1
 }
 
-/// Window `win` is the selected one and the box has its words; every other window shows its own.
 fn is_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId, how: &str) {
     super::sections::settle(wb, cx);
     let (selected, at) = wb.read_with(cx, |t, _| (t.scene.selected, t.composer_win));
@@ -86,8 +81,6 @@ fn click_window(cx: &mut VisualTestContext, win: WinId, on: On) {
     click(cx, at);
 }
 
-/// The bug: the click found no message in a new branch, so the chat stayed selected, and a click
-/// into the branch's box put the caret into the chat's.
 #[gpui::test]
 fn a_click_enters_a_window_without_a_message(cx: &mut TestAppContext) {
     let (wb, cx) = typed_in_all(cx);
@@ -139,7 +132,6 @@ fn keys_and_another_workspace_come_back_to_it(cx: &mut TestAppContext) {
         seen.push(win);
     }
     assert!(seen.contains(&3) && seen.contains(&4), "{seen:?}");
-    // The Hub and back.
     click_window(cx, 3, On::Head);
     wb.update_in(cx, |t, w, cx| {
         w.focus(&t.focus);
@@ -149,7 +141,6 @@ fn keys_and_another_workspace_come_back_to_it(cx: &mut TestAppContext) {
     draw(cx);
     cx.simulate_keystrokes("tab");
     is_in(&wb, cx, 3, "back from the Hub");
-    // Another workspace and back: wherever it opens, each window can be entered.
     open_workspace(&wb, cx, 2, &[]);
     open_workspace(&wb, cx, 1, &nodes());
     super::sections::settle(&wb, cx);
@@ -159,7 +150,6 @@ fn keys_and_another_workspace_come_back_to_it(cx: &mut TestAppContext) {
     }
 }
 
-/// `/clear` leaves a chat without a message too.
 #[gpui::test]
 fn a_click_enters_a_cleared_chat(cx: &mut TestAppContext) {
     let (wb, cx) = typed_in_all(cx);

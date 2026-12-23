@@ -1,5 +1,3 @@
-//! A window's head is kept from frame to frame (`theme/src/components/window_head.rs`).
-
 use super::*;
 use clerse_theme::components::{ModePill, Pill, PillTone, WindowFrame, name_field, window_frame};
 use clerse_theme::icons::Icon;
@@ -7,7 +5,6 @@ use gpui::{Render, div};
 
 type Change = fn(WindowFrame) -> WindowFrame;
 
-/// A window whose parts note the `turn` they were made in.
 struct Head {
     turn: usize,
     change: Change,
@@ -58,8 +55,6 @@ fn head(cx: &mut TestAppContext) -> (Entity<Head>, &mut VisualTestContext) {
     (view, cx)
 }
 
-/// What a part does may change while the head looks the same (an agent's window grows where a
-/// chat's is focused): it does what the last frame said, though that did not draw it.
 #[gpui::test]
 fn a_kept_head_does_what_the_last_frame_said(cx: &mut TestAppContext) {
     let (view, cx) = head(cx);
@@ -96,7 +91,6 @@ fn a_kept_head_does_what_the_last_frame_said(cx: &mut TestAppContext) {
     view.read_with(cx, |t, _| assert_eq!(t.did, [("head", 1)]));
 }
 
-/// Whatever changes on it, a kept head looks like one drawn anew.
 #[gpui::test]
 fn a_kept_head_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
     let (view, cx) = head(cx);

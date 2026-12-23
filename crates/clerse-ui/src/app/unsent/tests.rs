@@ -28,7 +28,6 @@ fn keep(store: &mut Store, all: &[Unsent], taken: usize) {
     store.keep(&Texts::of(all.to_vec()), taken).unwrap();
 }
 
-/// The apps' folders in `root`.
 fn folders(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return vec![];
@@ -53,7 +52,7 @@ fn the_next_app_gets_what_was_written_last_with_its_attachments() {
     assert!(!json.contains("long text"), "beside it: {json}");
     let files = std::fs::read_dir(&own).unwrap().count();
     assert_eq!(files, 4, "the texts, the lock and two attachments");
-    drop(app); // as after a crash: the lock goes with the process
+    drop(app);
     assert_eq!(Store::new(root).look(), [texts]);
 }
 
@@ -80,7 +79,7 @@ fn what_was_found_stays_until_it_is_written_again() {
     assert_eq!(b.look(), std::slice::from_ref(&old));
     keep(&mut b, &[draft("typed before it came", &[])], 0);
     assert_eq!(folders(dir.path()).len(), 2);
-    drop(b); // it ended before it had them
+    drop(b);
     let mut c = new();
     assert_eq!(c.look().len(), 2);
     keep(&mut c, &old, 2);
@@ -131,7 +130,6 @@ fn a_failed_write_is_made_good() {
     assert_eq!(Store::new(root).look(), [[draft("a", &["file"])]]);
 }
 
-/// One folder that nobody can open hides no other one, and is not looked at again.
 #[test]
 fn a_folder_that_cannot_be_opened_hides_no_other() {
     let dir = tempfile::tempdir().unwrap();
@@ -143,7 +141,6 @@ fn a_folder_that_cannot_be_opened_hides_no_other() {
     assert!(b.look().is_empty());
 }
 
-/// What was taken over is let go of only when its folder is gone.
 #[test]
 fn a_folder_that_could_not_be_removed_is_tried_again_and_not_handed_out() {
     use std::os::unix::fs::PermissionsExt;

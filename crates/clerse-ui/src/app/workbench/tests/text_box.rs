@@ -1,13 +1,9 @@
-//! What the user types is in the box of the chat they see, also while the daemon still has to make
-//! that chat: every test types before the daemon answers.
-
 use super::attempts::{hover, open_said};
 use super::*;
 use clerse_protocol::{ErrorCode, NodeStatus, RpcError};
 
 const ASKED: &str = "Make the timeout configurable";
 
-/// The line that has the box, what is in it, and where the caret is.
 fn boxed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<WinId>, String, usize) {
     draw(cx);
     wb.read_with(cx, |t, cx| {
@@ -30,7 +26,6 @@ fn typing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w))
 }
 
-/// The daemon answers `call`.
 fn answer(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -60,7 +55,6 @@ fn new_line(id: NodeId, of: Option<NodeId>) -> clerse_protocol::Node {
     }
 }
 
-/// The one call that goes out for what the user did.
 fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
     let calls = sent(wb, cx);
     let [call] = &calls[..] else {
@@ -80,7 +74,6 @@ fn turns(calls: &[Call]) -> Vec<(NodeId, String)> {
         .collect()
 }
 
-/// "old" is typed in chat 1, then its message's branch button is clicked.
 fn branch_asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("old");
@@ -90,7 +83,6 @@ fn branch_asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
     asks(wb, cx)
 }
 
-/// R34: from the click on, the keys are the new branch's, though it is not there yet.
 #[gpui::test]
 fn what_is_typed_after_the_click_on_branch_is_the_branchs(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -109,8 +101,6 @@ fn what_is_typed_after_the_click_on_branch_is_the_branchs(cx: &mut TestAppContex
     assert!(turns(&sent(&wb, cx)).is_empty());
 }
 
-/// Enter too: the message goes out in the branch when it is there, and what is typed after it stays in
-/// the branch's box.
 #[gpui::test]
 fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -121,7 +111,6 @@ fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext)
     cx.simulate_keystrokes("enter");
     cx.simulate_input("more");
     assert_eq!(sent(&wb, cx), []);
-    // The event can come before the answer.
     let head = new_line(5, Some(1));
     let ev = Event::NodeCreated { node: head.clone() };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
@@ -134,8 +123,6 @@ fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext)
     assert_eq!(draft_of(&wb, cx, 1), "old");
 }
 
-/// The daemon says no: all of it is in the box of the old chat again, unsent, and a line says so. An
-/// Enter that was on its way does not send it there.
 #[gpui::test]
 fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
     for sends in [false, true] {
@@ -162,7 +149,6 @@ fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
             says.contains("disk is full") && says.contains("not sent"),
             "{says}"
         );
-        // Once it is seen, Enter sends as ever.
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.simulate_keystrokes("enter");
@@ -170,7 +156,6 @@ fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
     }
 }
 
-/// Nothing was typed: the message the branch would start with is not put in the old chat's box.
 #[gpui::test]
 fn a_refused_branch_without_words_leaves_the_old_box_alone(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -179,8 +164,6 @@ fn a_refused_branch_without_words_leaves_the_old_box_alone(cx: &mut TestAppConte
     assert_eq!(boxed(&wb, cx), (Some(1), "old".into(), 3));
 }
 
-/// The user goes back to the old chat before the branch is there: it comes with its words, and does
-/// not take the keys.
 #[gpui::test]
 fn a_branch_that_comes_late_does_not_take_the_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -193,7 +176,6 @@ fn a_branch_that_comes_late_does_not_take_the_keys(cx: &mut TestAppContext) {
     cx.simulate_input("!");
     assert_eq!(boxed(&wb, cx), (Some(1), "older!".into(), 6));
     assert_eq!(draft_of(&wb, cx, 5), format!("{ASKED} now"));
-    // Esc: the canvas has the keys, and keeps them.
     let made = branch_asked(&wb, cx);
     cx.simulate_input(" then");
     cx.simulate_keystrokes("escape");
@@ -202,7 +184,6 @@ fn a_branch_that_comes_late_does_not_take_the_keys(cx: &mut TestAppContext) {
     assert_eq!(boxed(&wb, cx).1, format!("{ASKED} then"));
 }
 
-/// The same for all that makes a chat or a branch: New chat, `b`, a branch from a side question.
 #[gpui::test]
 fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
     let aside = |branch: Option<NodeId>| clerse_protocol::Aside {
@@ -244,7 +225,6 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
             }),
         }
         let made = asks(&wb, cx);
-        // Each of these is a key of the canvas.
         cx.simulate_input("go");
         cx.simulate_keystrokes("enter");
         cx.simulate_input("dbx");
@@ -274,7 +254,6 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
     }
 }
 
-/// A `/` command may be about the window: it is not run on the old chat, and not sent.
 #[gpui::test]
 fn a_command_waits_in_the_box_for_the_new_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -290,7 +269,6 @@ fn a_command_waits_in_the_box_for_the_new_chat(cx: &mut TestAppContext) {
     assert_eq!(boxed(&wb, cx), (Some(5), "/clear".into(), 6));
 }
 
-/// A request that comes meanwhile takes neither the box nor the letters.
 #[gpui::test]
 fn a_request_meanwhile_gets_none_of_the_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -305,7 +283,6 @@ fn a_request_meanwhile_gets_none_of_the_keys(cx: &mut TestAppContext) {
     assert!(responses(&sent(&wb, cx)).is_empty());
 }
 
-/// The field of a card that was clicked meanwhile keeps the keys when the window comes.
 #[gpui::test]
 fn a_cards_field_keeps_the_keys_when_the_branch_comes(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -330,7 +307,6 @@ fn a_cards_field_keeps_the_keys_when_the_branch_comes(cx: &mut TestAppContext) {
     assert_eq!(said.as_deref(), Some("not in main"), "{calls:?}");
 }
 
-/// The app ends before the daemon has answered: the words are for the chat the user came from.
 #[gpui::test]
 fn words_for_a_branch_on_its_way_outlive_the_app(cx: &mut TestAppContext) {
     use crate::state::unsent::What;
@@ -353,7 +329,6 @@ fn words_for_a_branch_on_its_way_outlive_the_app(cx: &mut TestAppContext) {
     assert_eq!(kept(cx), [(Some(1), "more".into()), old, sent]);
 }
 
-/// A new note: what is typed before it is there is in the note, Enter is a line break there.
 #[gpui::test]
 fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     for refuse in [false, true] {
@@ -391,7 +366,6 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     }
 }
 
-/// Chats 1 and 4, with 1 selected.
 fn open_both(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_said(cx);
     for (id, parent, role) in [(4, None, Role::User), (5, Some(4), Role::Assistant)] {
@@ -403,8 +377,6 @@ fn open_both(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
     (wb, cx)
 }
 
-/// O7: a picker belongs to the box it is on. A request selects another chat: the picker is closed, and
-/// the card there takes its answer.
 #[gpui::test]
 fn a_picker_closes_when_another_chat_gets_the_box(cx: &mut TestAppContext) {
     use crate::app::ui_state::Menu;
@@ -428,8 +400,6 @@ fn a_picker_closes_when_another_chat_gets_the_box(cx: &mut TestAppContext) {
     }
 }
 
-/// While the branch is on its way, what is typed for it shows where the box was. The text that was
-/// there is back when the user goes back to it.
 #[gpui::test]
 fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
@@ -441,7 +411,6 @@ fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
             draft.map(|d| d.to_string())
         })
     };
-    // Most daemons answer at once: nothing changes before the first key.
     assert_eq!(shown(cx, 1), Some("old".into()));
     cx.simulate_input(" now");
     assert_eq!(shown(cx, 1), Some(format!("{ASKED} now")));
@@ -451,7 +420,6 @@ fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
     assert_eq!(shown(cx, 5), Some(format!("{ASKED} now")));
 }
 
-/// A file `name` on the disk.
 fn a_file(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     std::fs::write(&path, "one").unwrap();
@@ -469,8 +437,6 @@ fn files_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> V
     })
 }
 
-/// O2: files dropped on a chat are in that chat's box, whichever was selected, also while a branch is
-/// on its way.
 #[gpui::test]
 fn dropped_files_are_in_the_box_of_the_chat_they_fell_on(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -487,7 +453,6 @@ fn dropped_files_are_in_the_box_of_the_chat_they_fell_on(cx: &mut TestAppContext
     }
 }
 
-/// O3: the file picker is open for a while: what it brings is for the chat that asked.
 #[gpui::test]
 fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -511,8 +476,6 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
 }
 
-/// Q7: a message sent before its branch was there runs on what the branch runs on, with its files: the
-/// same call as one sent in the branch, also when the user is elsewhere by then.
 #[gpui::test]
 fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -561,8 +524,6 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
     assert_eq!(send(false, true), at_once);
 }
 
-/// R43: the same from the + of a Views window, where the canvas has the keys until the click, also when
-/// the daemon says something before the next frame.
 #[gpui::test]
 fn a_note_made_in_a_views_window_has_the_keys_from_the_click_on(cx: &mut TestAppContext) {
     for heard in [false, true] {

@@ -1,13 +1,9 @@
-//! A question card is answered on purpose: what a stray key, a second click or a held key does.
-
 use super::requests::{click_decision_of, decision_of};
 use super::*;
 use std::time::Duration;
 
 const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
 
-/// Request "q" in the open chat with `n` questions, two options each (none: whether a command may
-/// run), drawn and read.
 fn asked(cx: &mut TestAppContext, n: usize) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -33,12 +29,10 @@ fn pause(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// How many questions have an answer.
 fn given(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index())
 }
 
-/// One press of `key` as the keyboard sends it, or a repeat of it while it is `held`.
 fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
     let mut keystroke = gpui::Keystroke::parse(key).unwrap();
     if key.len() == 1 {
@@ -51,7 +45,6 @@ fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
     draw(cx);
 }
 
-/// `i` leads to the text box and is no answer.
 #[gpui::test]
 fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
     for questions in [1, 2, 0] {
@@ -68,7 +61,6 @@ fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
     }
 }
 
-/// The next question stands where the last one did: it takes a click only once it can be read.
 #[gpui::test]
 fn a_double_click_or_a_quick_second_key_answers_one_question(cx: &mut TestAppContext) {
     for click in [true, false] {
@@ -101,7 +93,6 @@ fn a_double_click_or_a_quick_second_key_answers_one_question(cx: &mut TestAppCon
     }
 }
 
-/// The click may come before the next question is even drawn.
 #[gpui::test]
 fn two_clicks_in_one_frame_answer_one_question(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 2);
@@ -111,7 +102,6 @@ fn two_clicks_in_one_frame_answer_one_question(cx: &mut TestAppContext) {
     assert_eq!(responses(&sent(&wb, cx)), []);
 }
 
-/// A held Enter is one press: it reaches neither the next question nor the next card.
 #[gpui::test]
 fn a_held_enter_answers_one_question(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 3);
@@ -122,7 +112,6 @@ fn a_held_enter_answers_one_question(cx: &mut TestAppContext) {
         press_key(cx, "enter", true);
         assert_eq!(given(&wb, cx), 1);
     }
-    // Let go: Enter counts again once the question has stood there for a moment.
     press_key(cx, "enter", false);
     assert_eq!(given(&wb, cx), 1, "the pause began again");
     cx.executor().advance_clock(PAUSE);
@@ -131,7 +120,6 @@ fn a_held_enter_answers_one_question(cx: &mut TestAppContext) {
     assert_eq!(responses(&sent(&wb, cx)), []);
 }
 
-/// Ticks change nothing under the pointer: they stay as quick as one likes.
 #[gpui::test]
 fn ticks_wait_for_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 1);

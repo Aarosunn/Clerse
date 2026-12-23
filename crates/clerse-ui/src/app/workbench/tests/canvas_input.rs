@@ -37,9 +37,6 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
         },
         "design: the mockup"
     );
-    // The user zooms in past the fit (the section no longer shows whole): from now on a resize
-    // keeps the centre point and never zooms. (A camera still showing the selected chat's section
-    // whole refits it instead: `camera::resized`, owner 2026-12-20.)
     let c = chrome::canvas_rect(1600., 1000.);
     wb.update(cx, |t, cx| {
         t.set_zoom(1.6, point(c.x + c.w / 2., c.y + c.h / 2.), cx)
@@ -66,7 +63,6 @@ fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppC
 fn only_the_selected_window_has_the_full_composer(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     assert_eq!(full_windows(&wb, cx), vec![1]);
-    // The cursor rests on window 1's last message; j moves into window 2, which takes over.
     cx.simulate_keystrokes("j");
     wb.read_with(cx, |t, _| {
         assert_eq!(t.scene.selected, Some(2));
@@ -99,7 +95,6 @@ fn typing_in_the_composer_does_not_trigger_canvas_keys(cx: &mut TestAppContext) 
         (t.cursor, t.camera, t.scene.minimap, t.hidden.len())
     });
     assert_eq!(before, after, "no canvas key fired while typing");
-    // Enter in the input submits (fixture mode: clears); Esc returns to the canvas keys.
     cx.simulate_keystrokes("enter");
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
     cx.simulate_keystrokes("escape j");
@@ -109,7 +104,6 @@ fn typing_in_the_composer_does_not_trigger_canvas_keys(cx: &mut TestAppContext) 
 #[gpui::test]
 fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-1").unwrap();
-    // Make window 1 overflow whatever the test text metrics are.
     if let Body::Thread { items, .. } =
         &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
     {
@@ -138,14 +132,10 @@ fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
         pan0,
         "canvas did not pan"
     );
-    // The same wheel over empty canvas (left of the main window) pans instead.
     cx.simulate_event(wheel(point(px(355.), px(700.)), -50.));
     assert_eq!(wb.read_with(cx, |t, _| t.camera.pan.y), pan0.y - 50.);
 }
 
-/// A file View whose lines are wider than its card scrolls sideways (the page's `white-space: pre`
-/// in an `overflow: auto` body): by a sideways swipe, and by Shift + wheel; a plain wheel still
-/// scrolls it down and leaves it where it is sideways.
 #[gpui::test]
 fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-cards").unwrap();
@@ -197,7 +187,6 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
     assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
 }
 
-/// The head of a diff is as wide as its card, however long the change under it is.
 #[gpui::test]
 fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
     let scene = fixtures::load("canvas-diff").unwrap();
@@ -211,8 +200,6 @@ fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
     assert_eq!(head, width);
 }
 
-/// R32: a file that is new or gone has one side, and that takes the card's whole width: lines that
-/// fit there do not wrap. A change has two.
 #[gpui::test]
 fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
     let text = format!("{}\n", "x".repeat(60)).repeat(100);
@@ -244,21 +231,18 @@ fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
 #[gpui::test]
 fn zoom_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
-    // What the bottom bar shows. canvas-1's mockup labels its natural size 72%.
     let label = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| chrome::zoom_label(&t.scene, t.camera))
     };
     cx.simulate_keystrokes("0");
     assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1.);
     assert_eq!(label(cx), 72);
-    // From in between, a key lands on the next multiple of 10; from there, 10% steps.
     cx.simulate_keystrokes("-");
     assert_eq!(label(cx), 70);
     cx.simulate_keystrokes("-");
     assert_eq!(label(cx), 60);
     cx.simulate_keystrokes("+ +");
     assert_eq!(label(cx), 80);
-    // Ctrl-wheel stays smooth (87%); the keys snap from wherever it left the zoom.
     let at = point(400., 300.);
     wb.update(cx, |t, cx| t.set_zoom(0.87 / 0.72, at, cx));
     assert_eq!(label(cx), 87);
@@ -276,7 +260,6 @@ fn each_window_keeps_its_own_draft(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
     let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
-    // Type in window 1 (A), then select window 2 (B): B starts empty.
     cx.simulate_keystrokes("enter");
     cx.simulate_input("draft for A");
     cx.simulate_keystrokes("escape j");
@@ -284,15 +267,12 @@ fn each_window_keeps_its_own_draft(cx: &mut TestAppContext) {
     assert_eq!(text(cx), "");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("for B");
-    // Back to A: its text is restored; B's is kept for later.
     cx.simulate_keystrokes("escape k");
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
     assert_eq!(text(cx), "draft for A");
     cx.simulate_keystrokes("j");
     assert_eq!(text(cx), "for B");
 }
-
-// ------------------------------------------------------------ mouse
 
 #[gpui::test]
 fn middle_drag_pans_from_anywhere_left_drag_only_from_bare_canvas(cx: &mut TestAppContext) {
@@ -302,20 +282,16 @@ fn middle_drag_pans_from_anywhere_left_drag_only_from_bare_canvas(cx: &mut TestA
     let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
     let to = body + point(px(40.), px(-25.));
     let pan0 = pan(cx);
-    // Over a window: the middle button pans the canvas...
     cx.simulate_mouse_down(body, MouseButton::Middle, none);
     cx.simulate_mouse_move(to, MouseButton::Middle, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
-    // ...until it is released.
     cx.simulate_mouse_up(to, MouseButton::Middle, none);
     cx.simulate_mouse_move(body, MouseButton::Middle, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
-    // The left button over a window still belongs to the window.
     cx.simulate_mouse_down(body, MouseButton::Left, none);
     cx.simulate_mouse_move(to, MouseButton::Left, none);
     cx.simulate_mouse_up(to, MouseButton::Left, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
-    // On bare canvas (left of the main window) both buttons pan.
     let bare = point(px(355.), px(700.));
     for button in [MouseButton::Left, MouseButton::Middle] {
         let before = pan(cx);
@@ -340,15 +316,12 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
     };
     let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
     let pan0 = pan(cx);
-    // Plain left-drag over a window stays the window's.
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0);
-    // Shift pans over it, and the release is not left armed for a later plain drag.
     drag(cx, body, shift);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
-    // A press in the composer is a text press, not a pan.
     draw(cx);
     let field = wb.read_with(cx, |t, cx| t.input.read(cx).bounds);
     assert!(field.size.width > px(0.), "composer was painted");
@@ -356,8 +329,6 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
     assert_eq!(pan(cx), pan0 + point(40., -25.));
 }
 
-/// Shift is only a pan key on the canvas itself: a shift+click on the bar or the rail is
-/// still a click.
 fn shift_click(cx: &mut VisualTestContext, sel: &'static str) {
     draw(cx);
     let at = cx
@@ -395,12 +366,10 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
     );
 }
 
-/// The dot stream through real mouse events. What it looks like is not checked here (nor in
-/// the headless shots, which have no pointer): only which dots are lit, and when.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
-        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+        return;
     }
     use std::time::Duration;
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -409,12 +378,9 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     let none = Modifiers::default();
     let lit =
         |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len());
-    // The stream reads the workbench clock. Pin it, so a slow test run cannot look like a
-    // pointer that paused or dots that faded: it moves only where the test says.
     let hold_clock = |cx: &mut VisualTestContext| {
         wb.update(cx, |t, _| t.frozen_ms = Some(0.));
     };
-    // A frame at `d` on the clock (and it stays at `d`): the window draws again.
     let frame_at = |cx: &mut VisualTestContext, d: Duration| {
         wb.update(cx, |t, _| t.frozen_ms = Some(d.as_secs_f64() * 1e3));
         draw(cx);
@@ -423,14 +389,12 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     hold_clock(cx);
     assert_eq!(lit(cx), 0, "nothing at rest");
 
-    // A stroke down the bare canvas left of the main window lights dots behind the pointer.
     let a = point(px(355.), px(640.));
     cx.simulate_mouse_move(a, None, none);
     cx.simulate_mouse_move(a + point(px(0.), px(200.)), None, none);
     frame_at(cx, Duration::from_millis(30));
     assert!(lit(cx) > 0, "dots are lit");
 
-    // Over a window, or on the bottom bar, the stream lets go...
     let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
     cx.simulate_mouse_move(body, None, none);
     assert!(seen(cx, body).is_none(), "not over a window");
@@ -439,12 +403,10 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
         "not on the bar"
     );
     assert!(seen(cx, a).is_some());
-    // ...what was lit fades out, and then no more frames are asked for.
     frame_at(cx, Duration::from_secs(5));
     assert_eq!(lit(cx), 0);
     assert!(!wb.update(cx, |t, _| t.stream.step(t.now_ms() / 1e3)));
 
-    // A click on bare canvas splashes at once; a click on a window does not.
     hold_clock(cx);
     cx.simulate_mouse_down(body, MouseButton::Left, none);
     cx.simulate_mouse_up(body, MouseButton::Left, none);
@@ -453,19 +415,16 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(a, MouseButton::Left, none);
     assert!(lit(cx) > 12, "a splash");
 
-    // World space: zooming about the pointer leaves it on the same grid dot.
     let before = seen(cx, a).unwrap();
     wb.update(cx, |t, cx| t.set_zoom(0.5, point(355., 640.), cx));
     let after = seen(cx, a).unwrap();
     assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
 }
 
-/// The same through a live workbench (a chat the daemon serves, its section drawn): a stroke on
-/// the bare canvas beside the section lights dots.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
-        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+        return;
     }
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
@@ -484,8 +443,6 @@ fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     draw(cx);
     let lit = wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len());
     assert!(lit > 0, "dots are lit");
-    // ...and the frame hands them to the painter: its layer stands in the tree. (A clock in the
-    // wrong unit once made every dot older than its life there, and nothing was ever drawn.)
     assert!(
         cx.debug_bounds("dot-stream").is_some(),
         "the lit dots are drawn"
@@ -500,8 +457,6 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("- -");
     click_on(cx, "bar-ZoomReset");
     assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1., "the % resets");
-    // A press on the map centres the canvas there, through the map as it was drawn; the dash
-    // folds the map to its tab, and the tab opens it again.
     let c = chrome::canvas_rect(1600., 1000.);
     let at = point(px(c.x + c.w - 150.), px(c.y + c.h - 60.));
     let drawn = wb.read_with(cx, |t, _| {
@@ -518,7 +473,6 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     });
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-    // At the zoom the reset left.
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let want = drawn.pan_to(c, zoom, (c.x + c.w - 150., c.y + c.h - 60.));
     assert_eq!(
@@ -529,7 +483,6 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
     click_on(cx, "minimap-open");
     assert!(wb.read_with(cx, |t, _| t.scene.minimap), "the tab opens it");
-    // R-A8: the whole 88 x 44 tab is the button (artifact `.pmap.mini` onclick), its corner too.
     click_on(cx, "minimap-hide");
     let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
     let corner = point(px(c.x + c.w - 4.), px(c.y + c.h - 4.));
@@ -542,7 +495,6 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     );
 }
 
-/// C3: the bottom bar holds Focus and the zoom; Section and Tidy are gone.
 #[gpui::test]
 fn the_bottom_bar_is_focus_and_zoom(cx: &mut TestAppContext) {
     let (_, cx) = open_live(cx);
@@ -588,12 +540,10 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
     assert!(!focus(&wb, cx), "two clicks are back where they started");
 }
 
-/// C28 (artifact `wsplash`): a key or a press on the launch splash skips it (it starts leaving),
-/// and the key goes no further.
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
-        return; // This is about motion; without it: `motion_off::no_splash_stands_in_the_way`.
+        return;
     }
     use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
@@ -609,7 +559,6 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        // Past the first 50 ms, when a press starts to count.
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(60));
     };
@@ -630,7 +579,6 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         Some(SplashPhase::Leaving),
         "the press skipped it"
     );
-    // R-A8: while it is leaving, a key goes no further either.
     cx.simulate_keystrokes("m");
     assert_eq!(phase(cx), Some(SplashPhase::Leaving));
     assert_eq!(
@@ -638,7 +586,6 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         map,
         "a key while it leaves reaches nothing under it"
     );
-    // Nor in its first moment, before a key counts as a skip.
     wb.update(cx, |t, cx| t.show_splash(cx));
     cx.simulate_keystrokes("m");
     assert_eq!(
@@ -648,13 +595,9 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     );
 }
 
-/// Start-up: the splash covers all, and until it is on screen (the frame after a new window's first
-/// drawing) nothing else is built. Then the rest is, without being asked. Without a splash the first
-/// frame has everything.
 #[gpui::test]
 fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // Whether the chat was drawn, or shown again, since this was asked last.
     let mut chats = 0;
     let mut built = |cx: &mut VisualTestContext| {
         let c = cx.update(|w, _| w.draw_counters());
@@ -669,7 +612,6 @@ fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(wb.read_with(cx, |t, _| t.splash.is_some()));
     assert!(!built(cx), "the splash alone");
-    // `.wsplash { background: #141313 }`, not the canvas' ground.
     let ground = clerse_theme::tokens::color(clerse_theme::tokens::SPLASH_BG);
     let ground = format!("{ground:?}");
     let ground = ground.split(" a:").next().unwrap();
@@ -681,8 +623,6 @@ fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
     assert!(wb.read_with(cx, |t, _| t.splash.is_some()), "under it");
 }
 
-/// The splash waits for the project list, but not once there is no daemon to send one: it would
-/// cover the reason.
 #[gpui::test]
 fn the_splash_leaves_when_there_is_no_daemon(cx: &mut TestAppContext) {
     use crate::chat::splash::SplashPhase;
@@ -711,7 +651,6 @@ fn the_splash_leaves_when_there_is_no_daemon(cx: &mut TestAppContext) {
     assert!(matches!(phase(cx), None | Some(SplashPhase::Leaving)));
 }
 
-/// C4: Space + left-drag pans the canvas even over a window, and releasing Space stops it.
 #[gpui::test]
 fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -720,7 +659,6 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     let by = point(px(40.), px(-25.));
     let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
     let pan0 = pan(cx);
-    // Hold Space on the canvas, then left-drag over the window body.
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("space").unwrap(),
         is_held: false,
@@ -729,7 +667,6 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(body + by, MouseButton::Left, none);
     cx.simulate_mouse_up(body + by, MouseButton::Left, none);
     assert_eq!(pan(cx), pan0 + point(40., -25.));
-    // Release Space: a plain left-drag over the window no longer pans.
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("space").unwrap(),
     });
@@ -739,13 +676,11 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     assert_eq!(pan(cx), pan0 + point(40., -25.));
 }
 
-/// C5: Shift+H/J/K/L pans a quarter of the canvas view, eased 0.22 per frame.
 #[gpui::test]
 fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
-        return; // This is about motion; without it: `motion_off::a_key_pan_is_there_at_once`.
+        return;
     }
-    // One window: the pan takes some thirty frames each way, and each is drawn.
     let mut scene = fixtures::load("canvas-1").unwrap();
     scene.windows.truncate(1);
     let (wb, cx) = open(scene, cx);
@@ -760,7 +695,6 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
         "expected quarter-screen goal left: {goal1:?} from {pan0:?} (w={})",
         c.w
     );
-    // Stepping frames converges to the goal.
     for _ in 0..40 {
         draw(cx);
         if !wb.read_with(cx, |t, _| t.key_pan.active()) {
@@ -788,15 +722,12 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     );
 }
 
-/// C1: Ctrl+wheel and Meta+wheel zoom about the pointer by exp(dy * 0.003).
 #[gpui::test]
 fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    // Bare canvas (left of the main window).
     let at = point(px(355.), px(700.));
-    // The canvas point drawn under the pointer, and the exact zoom.
     let seen = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| (t.drawn_camera().world(at), t.camera.zoom))
     };
@@ -825,8 +756,6 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     });
     let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
-    // Over a chat window too (a touchpad pinch lands there most of the time): the canvas
-    // zooms and the window's body does not scroll (UX page: the playground's wheel listener).
     let over = point(px(640.), px(500.));
     let hit = wb.read_with(cx, |t, _| {
         let (x, y) = t.drawn_camera().world(over);
@@ -855,8 +784,6 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
         (z3 - z2 * (-60.0_f32 * 0.003).exp()).abs() < 1e-4,
         "ctrl+wheel over a window zooms: {z2} -> {z3}"
     );
-    // Zoomed out, offsets follow the drawn zoom (a window pinned to its end re-pins, a few px
-    // off the plain ratio); none scrolled by the wheel's 60 px.
     let q = crate::canvas::paint::quantize_zoom;
     let ratio = q(z3) / q(z2);
     for (a, b) in offsets.iter().zip(scrolled(cx)) {
@@ -867,8 +794,6 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
     }
 }
 
-/// Owner 2026-12-20: a two-finger touchpad pinch zooms with the fingers about the pointer, over a
-/// chat window as over bare canvas (vendored gpui's `PinchEvent`).
 #[gpui::test]
 fn a_touchpad_pinch_zooms_about_the_pointer(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -902,7 +827,6 @@ fn a_touchpad_pinch_zooms_about_the_pointer(cx: &mut TestAppContext) {
                 && (world_after.1 - world_before.1).abs() < 0.5,
             "the point under the fingers stays: {world_before:?} vs {world_after:?}"
         );
-        // And back in again.
         cx.simulate_event(gpui::PinchEvent {
             position: at,
             delta: 1. / 1.21 - 1.,
@@ -914,8 +838,6 @@ fn a_touchpad_pinch_zooms_about_the_pointer(cx: &mut TestAppContext) {
     }
 }
 
-/// A window's scroll offset is px of what is drawn: it follows the drawn zoom (87 %, then 90 %),
-/// not the exact one, so the text at the window's top stays there.
 #[gpui::test]
 fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -936,7 +858,6 @@ fn scroll_offsets_follow_the_drawn_zoom(cx: &mut TestAppContext) {
     assert!((y + 900.).abs() < 0.01, "87 % to 90 %: {y}");
 }
 
-/// C12: a fresh live workbench starts with the minimap folded to its 76x44 "Map" tab.
 #[gpui::test]
 fn fresh_live_workbench_starts_with_minimap_folded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -950,7 +871,6 @@ fn fresh_live_workbench_starts_with_minimap_folded(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("minimap-hide").is_some());
 }
 
-/// C13: dragging on the minimap pans the camera and freezes the map projection until release.
 #[gpui::test]
 fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
@@ -962,7 +882,6 @@ fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(p0, MouseButton::Left, Modifiers::default());
     let frozen = wb.read_with(cx, |t, _| t.map_drag).expect("drag captured");
     cx.simulate_mouse_move(p1, MouseButton::Left, Modifiers::default());
-    // Scale/projection stayed frozen across the drag move and drove the pan.
     assert_eq!(wb.read_with(cx, |t, _| t.map_drag), Some(frozen));
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let want = frozen.pan_to(c, zoom, (f32::from(p1.x), f32::from(p1.y)));
@@ -974,8 +893,6 @@ fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.map_drag), None);
 }
 
-/// C38: floating pill scrollbars sit outside a window's right and bottom edges, show on scroll,
-/// fade after 1.1 s, drag the scroll offset, and page on track click.
 #[gpui::test]
 fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppContext) {
     use clerse_theme::components::{
@@ -1049,7 +966,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
     let box_b = cx.debug_bounds("sb-box").expect("box");
     let v_b = cx.debug_bounds("sb-v").expect("vertical floating bar");
     let h_b = cx.debug_bounds("sb-h").expect("horizontal floating bar");
-    // Outside right edge (+2 px) and outside bottom edge (+2 px).
     assert!(
         v_b.origin.x >= box_b.origin.x + box_b.size.width + px(1.5),
         "vertical bar outside right edge: {v_b:?} vs {box_b:?}"
@@ -1058,7 +974,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
         h_b.origin.y >= box_b.origin.y + box_b.size.height + px(1.5),
         "horizontal bar outside bottom edge: {h_b:?} vs {box_b:?}"
     );
-    // Scroll wakes pill; fades after 1.1 s (1100 ms).
     view.update(cx, |t, cx| {
         t.state.wake(100.);
         t.now_ms = 100.;
@@ -1070,7 +985,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
         cx.notify();
     });
     cx.run_until_parked();
-    // Press on thumb fires thumb handler; press on track below thumb pages offset.
     let thumb_b = cx.debug_bounds("sb-v-thumb").expect("thumb");
     cx.simulate_mouse_down(thumb_b.center(), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(thumb_b.center(), MouseButton::Left, Modifiers::default());
@@ -1088,8 +1002,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
     });
 }
 
-/// A pill stands where the list stands in the very frame that scrolls it, and while it is lit the
-/// chat is not rendered: only at the end of the hold, and then as long as the pill fades.
 #[gpui::test]
 fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) {
     use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
@@ -1097,8 +1009,6 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    // Opening the chat lights the pill too. That light has to be over, however slow the machine:
-    // a frame it still wants would be counted below.
     cx.executor()
         .advance_clock(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
     cx.next_frame();
@@ -1106,7 +1016,6 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
     let thumb = |cx: &mut VisualTestContext| cx.debug_bounds("cwsb-v-1-thumb").expect("a pill");
     let before = thumb(cx);
-    // A few messages up: the list only knows its new offset once it is laid out.
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, cx| {
             let Body::Thread { items, .. } = &w.win.body else {
@@ -1140,8 +1049,6 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     assert_eq!(views(cx), gone, "and then it rests");
 }
 
-/// C38: the pill beside a chat window: a scroll lights it, dragging its thumb scrolls the list
-/// with it, and a press on the lit track above the thumb pages up.
 #[gpui::test]
 fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-1").unwrap();
@@ -1155,7 +1062,6 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
         }
     }
     let (wb, cx) = open(scene, cx);
-    // The pill is placed from the list as last laid out: one more frame.
     draw(cx);
     let offset = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset().y)
@@ -1167,7 +1073,6 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     let start = offset(&wb, cx);
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     cx.run_until_parked();
-    // The window opens at the end of its list, so the thumb has room upwards.
     let to = point(from.x, from.y - px(40.));
     cx.simulate_mouse_move(to, MouseButton::Left, none);
     cx.run_until_parked();
@@ -1183,7 +1088,6 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     cx.simulate_mouse_down(above, MouseButton::Left, none);
     cx.simulate_mouse_up(above, MouseButton::Left, none);
     cx.run_until_parked();
-    // It glides there.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
     cx.next_frame();
@@ -1191,20 +1095,16 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
 }
 
-/// Glyph pictures made so far.
 fn glyphs(cx: &mut VisualTestContext) -> u64 {
     cx.update(|w, _| w.draw_counters().glyphs)
 }
 
-/// A glide of the zoom makes a chat's glyph pictures once, for the end that has none yet, and a
-/// wheel once per 10%: not anew for every percent, which took most of such a frame.
 #[gpui::test]
 fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, cx| {
         t.set_zoom(1., point(800., 500.), cx);
-        // The section's title is in view all the way: coming into it would make its picture.
         t.camera.pan.y = 0.;
     });
     cx.executor()
@@ -1213,7 +1113,6 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let at_100 = glyphs(cx);
     assert!(at_100 > 0, "the chat has text");
 
-    // 100% to 200%.
     let glide = |t: &mut Workbench, ms: f64, cx: &mut gpui::Context<Workbench>| {
         t.frozen_ms = Some(ms);
         cx.notify();
@@ -1248,13 +1147,10 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
         (false, 2.)
     );
     let ended = glyphs(cx) - made - moving;
-    // Moving, a glyph has one picture; at its exact size up to four, by where in a pixel it
-    // stands, and one of them is there.
     let each = made - at_100;
     assert_eq!(moving, 0, "{each} first");
     assert!(ended <= 3 * each, "{each} first, {ended} at the end");
 
-    // By hand: one more size on the way from 1.5 to 1.58, its own once it rests.
     let to = |cx: &mut VisualTestContext, zoom: f32| {
         wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
         cx.run_until_parked();
@@ -1273,8 +1169,6 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     assert!(glyphs(cx) > before, "sharp at rest");
 }
 
-/// Inside something drawn smaller on the canvas (a held tile) sizes go in whole percents of their
-/// own: its glyph pictures too stay the same over a wheel's steps within 10%.
 #[gpui::test]
 fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
     struct Held(f32);
@@ -1311,7 +1205,6 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
     assert_eq!(glyphs(cx), first);
 }
 
-/// A chat with two long replies in a big window at 100%, the view in the middle of the second.
 fn in_a_long_reply(
     cx: &mut TestAppContext,
 ) -> (
@@ -1328,7 +1221,6 @@ fn in_a_long_reply(
         .collect();
     let (wb, cx) = cx.add_window_view(|w, cx| {
         let mut m = live_model();
-        // A tile, whose branch is closed: where the list stands sets how its blocks round.
         let home = crate::canvas::section::Home::new((860., 900.), false);
         let mut s = home.layout(1, (368., 112.));
         s.away.push(clerse_protocol::AwayTile {
@@ -1382,8 +1274,6 @@ fn zoom_rests(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
-/// without the scrollbar at its right edge.
 fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
     let b = scroll.bounds();
     (cx.scene().iter())
@@ -1396,9 +1286,6 @@ fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)
         .collect()
 }
 
-/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
-/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
-/// step and no more; and coming to rest does not lay the whole of it out.
 #[gpui::test]
 fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     let (wb, win, cx) = in_a_long_reply(cx);
@@ -1407,7 +1294,6 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     let scroll = win.read_with(cx, |w, _| w.scroll.clone());
     let tall = scroll.max_offset().height;
 
-    // Few steps, as a glide on a slow machine: most of it is last laid out at 20%.
     for zoom in [0.6, 0.2, 0.6, 1.] {
         to(cx, zoom);
     }
@@ -1444,7 +1330,6 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
         before = after;
     }
 
-    // A hidden reply never lays its blocks out: nothing waits for them.
     let item = win.read_with(cx, |w, _| match &w.win.body {
         crate::canvas::scene::Body::Thread { items, .. } => items.len() - 1,
         _ => panic!("a chat"),
@@ -1456,8 +1341,6 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     assert!(scroll.max_offset().height < tall);
 }
 
-/// After a zoom, the scrollbar's thumb dragged far up lands among blocks that were last laid out at
-/// 20%: they show at once, and stay where they are when the thumb is let go and all is at rest.
 #[gpui::test]
 fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
     let (wb, win, cx) = in_a_long_reply(cx);
