@@ -1,8 +1,5 @@
-//! Questions a reply left: the card's picks are the chat's next message.
-
 use super::*;
 
-/// The model of [`model`], its reply 2 replaced by one that asks `questions` (text, options).
 fn asked(questions: &[(&str, &[&str])]) -> Model {
     let mut m = Model::new("/w");
     m.on_connected();
@@ -27,7 +24,6 @@ fn asked(questions: &[(&str, &[&str])]) -> Model {
     m
 }
 
-/// The message `calls` sends on reply 2.
 fn message(calls: &[Call]) -> &str {
     let [
         Call::TurnSend {
@@ -47,9 +43,7 @@ fn a_choice_is_the_next_message() {
     assert!(m.key("3").is_empty(), "there are two answers");
     let calls = m.key("2");
     assert_eq!(message(&calls), "Postgres");
-    // On its way: the same key again sends nothing more.
     assert!(m.key("2").is_empty());
-    // The daemon says no: the card asks again, and nothing lands in the text box.
     m.on_send_failed(&calls[0]);
     assert!(m.prompt.text.is_empty() && m.returned.is_empty());
     assert_eq!(message(&m.key("1")), "SQLite");
@@ -65,7 +59,6 @@ fn several_questions_are_answered_in_one_message() {
     assert_eq!(m.open_question(2).unwrap().question, "Tests\ntoo?");
     let sent = m.answer_question(2, 1);
     assert_eq!(message(&sent), "Which DB?: SQLite\nTests too?: No");
-    // What was picked is read back from that message.
     let mut next = node(3, Some(2), Role::User);
     next.content.text = message(&sent).into();
     let left = |next: &Node| m.left(&m.nodes[m.index_of(2).unwrap()], Some(next));
@@ -74,7 +67,6 @@ fn several_questions_are_answered_in_one_message() {
     assert_eq!(left(&next), Left::Words);
 }
 
-/// Typed text that fails to go out comes back to the box, picks or not.
 #[test]
 fn a_typed_answer_is_no_pick() {
     let mut m = asked(&[("A?", &["x"]), ("B?", &["y"])]);
@@ -118,7 +110,6 @@ fn only_a_finished_reply_nobody_waits_for_and_nothing_follows_leaves_a_question(
     assert!(!open(&|m| {
         follow(m);
     }));
-    // A branch from the reply does not answer it.
     assert!(open(&|m| {
         m.apply(Event::NodeCreated {
             node: heads_branch(node(3, Some(2), Role::User)),

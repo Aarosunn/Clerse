@@ -1,5 +1,3 @@
-//! The question about a folder's own settings: what waits for it, and where it goes.
-
 use super::*;
 use clerse_protocol::{FolderAnswered, FolderChoice};
 
@@ -26,7 +24,6 @@ fn record() -> Value {
     json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [], "problems": []})
 }
 
-/// A click on the card once it has been there long enough to be read.
 fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
     let shown = 50;
     m.folder_request(shown);
@@ -37,14 +34,12 @@ fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
     )
 }
 
-/// The daemon's answer to `folder.answer` once it is taken.
 fn taken(claude: &str) -> Value {
     let mut record = record();
     record["claude"] = json!(claude);
     record
 }
 
-/// A model whose send from node 2 waits, its card up.
 fn asked() -> Model {
     let mut m = model();
     assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
@@ -73,7 +68,6 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     assert_eq!(m.folders.len(), 1);
 }
 
-/// The app never picks a CLI by itself: a question it cannot show gives the message back.
 #[test]
 fn a_question_about_no_known_cli_gives_the_message_back() {
     use clerse_protocol::Driver;
@@ -97,7 +91,6 @@ fn one_answer_lets_every_window_go_in_order() {
         options: Default::default(),
     };
     assert_eq!(refuse(&mut m, &retry), []);
-    // More for the same place joins what waits there: alone it would find the window busy.
     assert_eq!(refuse(&mut m, &send(2, "and more")), []);
     let told = FolderAnswered {
         project_id: 1,
@@ -172,7 +165,6 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
         card.parts[0].label.as_ref(),
         "Why it asks again: .mcp.json changed"
     );
-    // The second click of a double click: before the new card is drawn, and just after.
     assert_eq!(
         m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1000),
         []
@@ -193,7 +185,6 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
     assert_eq!(seen.as_deref(), Some("cd"));
 }
 
-/// "Tell Claude" on a shell, and a branch of a side question: both start a turn too.
 #[test]
 fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
     let mut m = model();
@@ -226,7 +217,6 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
     assert!(m.returned.is_empty() && m.folder_card(|_| true).is_none());
 }
 
-/// Agents that wait in the daemon: one read, one card, in the window that started them.
 #[test]
 fn agents_that_wait_for_the_folder_ask_once() {
     let mut m = model();
@@ -248,14 +238,12 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert!(m.folder_card(|n| n == 3).is_none());
     assert!(!m.folder_not_now(|_| true));
     assert!(m.folder_card(|n| n == 2).is_some());
-    // A message sent there meanwhile waits for the same answer.
     assert_eq!(refuse(&mut m, &send(2, "go")), []);
     let answer = click(&mut m, FolderChoice::No).remove(0);
     assert_eq!(m.on_response(&answer, Ok(taken("no"))), [send(2, "go")]);
     assert_eq!(m.folder_request(0), None, "before the agents' own word");
     m.apply(agent(1, false));
 
-    // One that ends before the answer takes its question with it.
     m.apply(agent(3, true));
     assert_eq!(m.folder_request(0), Some(GET));
     m.on_response(&GET, Ok(record()));
@@ -263,7 +251,6 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(m.folder_request(0), None);
     assert!(m.folder_card(|_| true).is_none());
 
-    // A read that failed is not tried again by itself, but by the next send.
     m.apply(agent(4, true));
     assert_eq!(m.folder_request(0), Some(GET));
     m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
@@ -271,7 +258,6 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
 }
 
-/// Each CLI has its own question: the answer about one lets nothing of the other go.
 #[test]
 fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     use clerse_protocol::Driver;
@@ -303,8 +289,6 @@ fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     assert_eq!(m.folders.len(), 2);
 }
 
-/// What waits for the answer was never sent, so it can go on waiting. Another client may have given
-/// the answer in the gap: the folder is read again.
 #[test]
 fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
     let mut m = asked();

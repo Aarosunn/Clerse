@@ -1,13 +1,8 @@
-//! A background command whose chat changes.
-
 use super::*;
 use clerse_protocol::{Shell, ShellStatus};
 
-/// A branch with a running command is cut loose by a `/clear`: the daemon moves the command to the
-/// branch's own chat, whose list the app then reads. The end must not leave a copy that runs.
 #[test]
 fn a_shell_of_a_branch_that_was_cut_loose_is_one_shell() {
-    // The order of the chats' lists is a hash map's: each model has its own.
     for _ in 0..40 {
         let mut m = model();
         m.apply(Event::NodeUpdated {

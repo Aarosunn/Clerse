@@ -14,8 +14,6 @@ fn started(folder: &str) -> Model {
     m
 }
 
-/// The daemon has these workspaces and answers the start in `path` with `opened`: the calls that
-/// open it.
 fn answered(m: &mut Model, path: &str, known: Value, opened: Project) -> Vec<Call> {
     let calls = m.on_connected();
     assert!(calls.contains(&add(path)), "{calls:?}");
@@ -44,7 +42,6 @@ fn a_known_folder_opens_its_canvas() {
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     assert_eq!((m.selected, m.mode), (Some(7), Mode::Normal));
     assert_eq!(m.projects.len(), 2);
-    // A connection that comes back opens the workspace that is open, not the folder again.
     m.on_disconnected("test");
     assert!(!m.on_connected().contains(&add("/tmp/b")));
 }
@@ -70,7 +67,6 @@ fn two_apps_in_two_folders_open_one_each() {
     let (mut a, mut b) = (started("/tmp/a"), started("/tmp/b"));
     answered(&mut a, "/tmp/a", json!([]), project(1, "a"));
     answered(&mut b, "/tmp/b", json!([project(1, "a")]), project(2, "b"));
-    // What the other one added is news here, not a reason to go there.
     a.apply(Event::ProjectUpdated {
         project: project(2, "b"),
     });
@@ -91,13 +87,11 @@ fn a_folder_removed_since_the_start_leads_home_which_says_so() {
     assert_eq!((m.view, m.mode), (View::Menu, Mode::Normal));
     let toast = m.menu.toast_text().unwrap();
     assert!(toast.contains("/tmp/gone: no such folder"), "{toast}");
-    // Home loads as it does when it opens.
     assert!(calls.contains(&Call::CollectionList {}));
     let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     assert!(calls.contains(&Call::NodeList { project_id: 1 }));
 }
 
-/// No daemon, or one that goes before it answers: the folder is asked for again.
 #[test]
 fn the_folder_is_opened_once_a_daemon_is_there() {
     let mut m = started("/tmp/a");
@@ -113,7 +107,6 @@ fn the_folder_is_opened_once_a_daemon_is_there() {
     assert_eq!(m.project, Some(1));
 }
 
-/// The splash was skipped and Home opened before the answer: it stays, with every workspace.
 #[test]
 fn home_opened_meanwhile_stays() {
     let mut m = started("/tmp/b");
