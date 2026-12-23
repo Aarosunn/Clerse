@@ -139,6 +139,7 @@ Views live in SQLite beside the DAG, not in a UI file: the UI can restart or be 
 - `allow_rule.list`, `.delete` (soft), `.restore` (by id, so Hub undo/redo stay valid).
 - `global/permission_on_timeout`: `continue` (default: deny, Claude carries on) or `stop` (deny and cancel the turn via the turn-cancel path: reply `error`, `end = "cancelled"`, tool row `timed_out`). Neither ever approves anything. Amended 2026-12-22: while an agent works, inside the CLI or started by the reply, `stop` only denies and the turn goes on, because a stop ends every agent and only the user's click may do that.
 - Why this stays inside the bridge: a rule exists only because the user pressed "Always allow" on a request the bridge showed; the auto-allow is the bridge answering on the user's standing word and is reported (`permission_resolved`, outcome `allowed`). Nothing is passed to the CLI (no `--allowedTools`); removing a rule makes the tool ask again.
+- **Amendment 2026-12-23: a letter typed as text never answers a card** (`crates/clerse-ui/src/state/keys.rs`). `y`, `a` and `n` answer a card, and a stray `a` once became "Always allow". So a card never takes the keys from a text box, and one that has just come to the front takes none for 600 ms (`MODAL_GRACE_MS`).
 
 ## ADR 0013: Permission modes (Ask / Auto / Plan / Bypass)
 2026-12-08 · accepted (owner ruling, C23d); **the four modes, the Ask default and the fork rule (1, 3, invariants 3 and 4) are superseded by ADR 0023**. Still in force: the window owns its mode (2), the window-boundary rule (3), invariants 1, 2, 5 and 6. Replaced ADR 0006 section 3. Amends the CLAUDE.md hard rule: Auto and Bypass only when the user picked them for a chat window in the UI.
@@ -258,6 +259,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Gone:** `branch.promote`. Its use (keep an attempt as a branch) is `branch.create` beside the message, before retrying.
 - Rejected: an undo that deletes the new attempt (redo would need to run again, and it cost money); storing the chosen attempt per window (two places to keep in step); a list of undo steps in the daemon (undo order is the client's).
 - Files are not part of it: an undone turn's edits stay on disk, as with any turn.
+- **Amendment 2026-12-23: the client's steps** (`crates/clerse-ui/src/undo.rs`). An answer finds its undo step by request id (by a token until the call is written), never by comparing calls: two equal calls can be in flight, and the daemon answers in any order. A step whose answer died with the connection leaves its stack until the daemon's next list tells which side it is on; an action of which one call may have arrived keeps its step. A canvas move is kept as places, before and after, not as a whole layout, so its undo leaves alone what was arranged since.
 
 ## ADR 0025: The protocol names accounts and CLIs, not Claude
 2026-12-21 · accepted (v0.2.0 run, `docs/spec/DRIVERS.md`). Codex, agy and a second Claude login come later in the run; the protocol and the schema change once, now.
