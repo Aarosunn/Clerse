@@ -472,6 +472,32 @@ fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
     }
 }
 
+/// Those that wait to be told in the window of `node_id` (`None`: in any) wait no more; `only`: if it is
+/// that one. The user can ask for it again.
+pub(crate) fn untell(
+    app: &App,
+    node_id: Option<NodeId>,
+    only: Option<ShellId>,
+) -> Result<(), RpcError> {
+    let waiting = || app.store.shells_to_tell().map_err(internal);
+    if waiting()?.is_empty() {
+        return Ok(());
+    }
+    // None of them starts its turn meanwhile.
+    let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
+    let window = |id| mode::window_head(&app.store, id);
+    let head = node_id.map(window).transpose()?;
+    for id in waiting()? {
+        if only.is_none_or(|o| o == id)
+            && (head.is_none() || head == Some(window(get(app, id)?.parent_node_id)?))
+            && let Some(shell) = app.store.untell_shell(id).map_err(internal)?
+        {
+            app.emit(shell.project_id, Event::ShellUpdated { shell });
+        }
+    }
+    Ok(())
+}
+
 fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     let shell = get(app, id)?;
     let head = mode::window_head(&app.store, shell.parent_node_id)?;

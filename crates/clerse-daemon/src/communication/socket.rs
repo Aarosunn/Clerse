@@ -1074,15 +1074,19 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 }
 
 /// `turn.cancel`: ends the turn of the window that `node_id` is in, else the agents that work on
-/// there; without one, every turn.
+/// there; without one, every turn. A shell that waits there to be told is not: a reply would begin
+/// behind the Stop.
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
+    let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
+    // Before the look for a turn: one that tells a shell either is there by then or never comes.
+    shells::untell(app, node_id, None)?;
+    if stopped {
+        return Ok(());
+    }
     let Some(id) = node_id else {
         app.cancel_turns(None);
         return Ok(());
     };
-    if app.cancel_turn_of(id) {
-        return Ok(());
-    }
     // No turn's window changes between the look and the Stop.
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
@@ -1097,6 +1101,11 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
 fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
     if started.is_empty() {
         return Ok(());
+    }
+    for one in started {
+        if let Started::Telling(shell) = one {
+            shells::untell(app, node_id, Some(*shell))?;
+        }
     }
     let _order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
