@@ -5,6 +5,7 @@ use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{Scope, derive_changed};
+use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
@@ -269,7 +270,7 @@ impl Workbench {
         scene.inbox = l.model.permissions.len() as u32;
         // "Moved" is a different message, not a different item index: folding tool lines
         // shifts the indices under a cursor that has not moved.
-        let at = |m: &HashMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
+        let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };
         let was = at(&l.node_of_item, self.cursor);
@@ -512,8 +513,7 @@ impl Workbench {
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
-            let live_nodes: HashSet<WinId> = l.model.nodes.iter().map(|n| n.id as WinId).collect();
-            let keep = |id: WinId| ids.contains(&id) || live_nodes.contains(&id);
+            let keep = |id| ids.contains(&id) || l.model.index_of(id as NodeId).is_some();
             self.history.retain(|&id, _| keep(id));
             self.queue_slide.retain(|&id, _| keep(id));
             self.controls.retain(keep);
@@ -584,15 +584,9 @@ impl Workbench {
             self.scene.windows.iter().filter(of).count()
         };
         let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
-        // Looked up per item below: built once per sync, not searched per item per window.
-        let (mut turn_times, node_at) = match &self.source {
-            Source::Live(l) => (
-                l.turn_times(),
-                (l.model.nodes.iter().enumerate())
-                    .map(|(i, n)| (n.id, i))
-                    .collect::<HashMap<_, _>>(),
-            ),
-            Source::Fixture { turn_times, .. } => (turn_times.clone(), Default::default()),
+        let mut turn_times = match &self.source {
+            Source::Live(l) => l.turn_times(),
+            Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
@@ -608,8 +602,8 @@ impl Workbench {
             // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
-                    (node_at.get(n))
-                        .is_some_and(|&i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
+                    (l.model.index_of(*n))
+                        .is_some_and(|i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
                 }
                 Some(k) => l.ui.titles.contains_key(k),
                 None => false,
@@ -732,11 +726,10 @@ impl Workbench {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
                         (0..items.len())
                             .map(|i| {
-                                let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
+                                let Some(nid) = nodes[i] else {
                                     return Default::default();
                                 };
-                                let n = node_at.get(&nid).map(|&k| &l.model.nodes[k]);
-                                let Some(n) = n.or_else(|| l.model.message(nid)) else {
+                                let Some(n) = l.model.message(nid) else {
                                     return Default::default();
                                 };
                                 // One "edited" mark per reply, after its last words.

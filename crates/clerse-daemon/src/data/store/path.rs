@@ -50,26 +50,21 @@ impl Store {
     }
 
     fn path_on(&self, db: &Connection, id: NodeId) -> DbResult<Vec<Step>> {
-        let mut stmt = db.prepare_cached(PATH_STEP)?;
-        let mut path = Vec::new();
-        let mut next = Some(id);
-        while let Some(at) = next {
-            let step = stmt
-                .query_row([at], |r| Ok((r.get(0)?, step_from_row(r)?)))
-                .optional()?;
-            let Some((parent, mut step)) = step else {
-                break; // only `id` can be missing: a parent is a foreign key
-            };
-            if let Some(Unsaved { node, .. }) =
-                (self.live().get(&at)).and_then(|l| l.unsaved.as_ref())
-            {
-                step.status = node.status;
-                step.account_id = node.account_id;
-                step.has_session = node.claude_session_id.is_some();
-            }
-            path.push(step);
-            next = parent;
-        }
+        let mut stmt = db.prepare_cached(PATH_UP)?;
+        let live = self.live();
+        let mut path: Vec<Step> = stmt
+            .query_map([id], |r| {
+                let mut step = step_from_row(r)?;
+                if let Some(Unsaved { node, .. }) =
+                    live.get(&step.id).and_then(|l| l.unsaved.as_ref())
+                {
+                    step.status = node.status;
+                    step.account_id = node.account_id;
+                    step.has_session = node.claude_session_id.is_some();
+                }
+                Ok(step)
+            })?
+            .collect::<DbResult<_>>()?;
         path.reverse();
         Ok(path)
     }
@@ -95,16 +90,12 @@ pub(super) fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
 /// The head of the chat `node` is in, by [`Node::toward_chat`]. Only a node with neither a parent
 /// nor a first attempt is read whole: just that one's content can say where to go on.
 fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
-    let mut up =
-        db.prepare_cached("SELECT COALESCE(parent_id, resend_of) FROM nodes WHERE id = ?1")?;
+    let mut top = db.prepare_cached(CHAT_TOP)?;
     let mut whole = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
     let mut at = node;
     loop {
-        if let Some(next) = up.query_row([at], |r| r.get(0))? {
-            at = next;
-            continue;
-        }
-        let n = whole.query_row([at], node_from_row)?;
+        let highest: NodeId = top.query_row([at], |r| r.get(0))?;
+        let n = whole.query_row([highest], node_from_row)?;
         match n.toward_chat() {
             Some(next) => at = next,
             None => return Ok(n),
@@ -112,19 +103,34 @@ fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
     }
 }
 
-/// [`Store::path`]'s query, run once per message.
-const PATH_STEP: &str = "SELECT parent_id, id, COALESCE(resend_of, id), role, status, account_id,
-    session_epoch, claude_session_id IS NOT NULL FROM nodes WHERE id = ?1";
+/// The node above `?1`, or itself, that has neither a parent nor a first attempt. No row: there is
+/// no `?1`.
+const CHAT_TOP: &str = "WITH RECURSIVE up(id, next) AS (
+         SELECT id, COALESCE(parent_id, resend_of) FROM nodes WHERE id = ?1
+         UNION ALL SELECT n.id, COALESCE(n.parent_id, n.resend_of)
+         FROM up JOIN nodes n ON n.id = up.next)
+     SELECT id FROM up WHERE next IS NULL";
+
+/// [`Store::path`]'s query, `?1` first: one for the whole way, as a turn asks for it several times.
+const PATH_UP: &str =
+    "WITH RECURSIVE up(id, parent_id, first, role, status, account, epoch, session) AS (
+         SELECT id, parent_id, COALESCE(resend_of, id), role, status, account_id, session_epoch,
+                claude_session_id IS NOT NULL FROM nodes WHERE id = ?1
+         UNION ALL
+         SELECT n.id, n.parent_id, COALESCE(n.resend_of, n.id), n.role, n.status, n.account_id,
+                n.session_epoch, n.claude_session_id IS NOT NULL
+         FROM up JOIN nodes n ON n.id = up.parent_id)
+     SELECT id, first, role, status, account, epoch, session FROM up";
 
 fn step_from_row(r: &Row) -> DbResult<Step> {
     Ok(Step {
-        id: r.get(1)?,
-        first: r.get(2)?,
-        role: enum_from_row(r, 3)?,
-        status: enum_from_row(r, 4)?,
-        account_id: r.get(5)?,
-        session_epoch: r.get(6)?,
-        has_session: r.get(7)?,
+        id: r.get(0)?,
+        first: r.get(1)?,
+        role: enum_from_row(r, 2)?,
+        status: enum_from_row(r, 3)?,
+        account_id: r.get(4)?,
+        session_epoch: r.get(5)?,
+        has_session: r.get(6)?,
     })
 }
 

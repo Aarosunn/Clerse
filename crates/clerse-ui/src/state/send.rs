@@ -10,7 +10,8 @@ impl Model {
     /// a chat nobody chose for sends nothing. Never the permission mode: that is the chat's own
     /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
-        inherited_options(from, |id| self.nodes.iter().find(|n| n.id == id))
+        // (Asked on each frame of a reply: not a search of the whole chat per message.)
+        inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
     /// Put one more chip above the text box; the next turn carries it. A copy of one already

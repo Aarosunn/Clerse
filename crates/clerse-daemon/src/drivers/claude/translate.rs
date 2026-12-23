@@ -737,6 +737,8 @@ impl Translator {
                 origin: _,
             } => {
                 (self.in_turn, self.woken) = (false, false);
+                // The process may rest for an hour now: what the reply was compared with goes.
+                (self.streamed, self.thought) = (String::new(), None);
                 // Which agents work on, and so may still get an answer, only the bridge says
                 // (`TurnAgents::asking`): the turn refuses what that drops.
                 self.asks.retain(|_, o| o.agent.is_some());
