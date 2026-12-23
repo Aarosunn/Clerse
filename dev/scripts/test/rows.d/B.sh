@@ -42,15 +42,11 @@ B_RETURNED=
 # b_register <id>...: rows this file owns.
 b_register() { B_IDS+="$* "; }
 
-# hub_open: the Hub's first canvas. A press opens the row that is lit and lights another one, so it takes one press or two:
-# which, is seen before the first (an app that just started may have any row lit).
-# tokens.rs: ACCENT, or PILL while the sidebar has the keys
-ws_lit() { local at; at=$(a_box ws-row-0) && { a_colour_has "$at" 8a4a3b 20000 5 || a_colour_has "$at" 2d2826 20000 5; }; }
+# hub_open: the Hub's first canvas. A press opens the row that is lit, which in an app that just started, or that came from
+# that canvas, is the first: one press has to open it.
 hub_open() {
   live_canvas_ready && return 0
-  wait_rest ws-row-0 && live_still || not_ready "the Hub shows no canvas, or does not come to rest" || return
-  ws_lit || { click_on ws-row-0 && until_ok 5 ws_lit; } || not_ready "a press on the Hub's first canvas did not light it" || return
-  click_on ws-row-0 && until_ok 10 live_canvas_ready || not_ready "a press on the Hub's first canvas, which was lit, did not open it"
+  click_on ws-row-0 && until_ok 10 live_canvas_ready || not_ready "a press on the Hub's first canvas did not open it"
 }
 b_open_canvas() { hub_open && b_canvas_settled; }
 # b_canvas_settled: the chat's head stands at its fresh place and the dissolve from the Hub has ended.

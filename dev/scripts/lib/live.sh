@@ -171,11 +171,11 @@ EOF
   done
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
-  # The splash plays ~6.5 s and takes every key and press while it shows. Once its first moment is over a key skips it;
-  # with motion off it is gone by itself.
+  # The splash plays ~6.5 s and takes every key and press while it shows. Once its first moment is over a key skips it.
+  # With motion off it goes by itself, at once: a key would reach the Hub, where space marks a canvas and moves on.
   local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
   wait_ui "$splash or ($gone)" 15 || return
-  ! ui_is "$splash" || keys -k space
+  [ -n "${LIVE_NO_MOTION:-}" ] || ! ui_is "$splash" || keys -k space
   wait_ui "$gone" || return
 }
 
