@@ -515,8 +515,8 @@ async fn a_report_whose_turn_crashed_goes_with_the_next_message() {
     let names: Vec<&str> = attached.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["Agent \u{201c}Job a1\u{201d} finished"]);
     let log = env.log();
-    let sent = (log.lines()).filter(|l| l.contains(r#""type":"user""#) && l.contains("go on"));
-    assert!(sent.last().unwrap().contains("Found by a1."));
+    let mut sent = (log.lines()).filter(|l| l.contains(r#""type":"user""#) && l.contains("go on"));
+    assert!(sent.next_back().unwrap().contains("Found by a1."));
 }
 
 /// The report of the last agent gets no reply with rights the chat gave up.
