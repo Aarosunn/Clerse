@@ -92,7 +92,6 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         app: app.clone(),
         project_id: proj.id,
         chat_root: root.id,
-        window_head: root.id,
         node: asst,
         slot: None,
         cancel: Arc::new(Notify::new()),
@@ -447,7 +446,7 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
     for agent in ["none", "in the turn", "known to the driver", "of ours"] {
         let (_dir, app, mut turn) = new_turn();
         deny_and_stop(&app);
-        let slot = app.claim_turn(Some(turn.window_head), 1).unwrap();
+        let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
         slot.starts_agents(turn.node.id);
         let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
         turn.cancel = slot.cancel.clone();
