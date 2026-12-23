@@ -150,7 +150,6 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
         node_id: 4,
         text: whole.clone(),
         cost_usd: None,
-        session_id: None,
         usage: json!(null),
         is_error: false,
         reason: None,

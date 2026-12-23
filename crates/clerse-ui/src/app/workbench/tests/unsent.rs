@@ -151,7 +151,6 @@ fn a_queue_whose_reply_still_runs_goes_on_waiting(cx: &mut TestAppContext) {
         node_id: 2,
         text: "ok".into(),
         cost_usd: None,
-        session_id: None,
         usage: json!(null),
         is_error: false,
         reason: None,

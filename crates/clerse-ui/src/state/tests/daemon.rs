@@ -742,7 +742,6 @@ fn status_error_flag_and_turn_outcomes() {
         text: "it broke\nmore".into(),
         cost_usd: None,
         is_error: true,
-        session_id: None,
         usage: Value::Null,
         reason: None,
     });

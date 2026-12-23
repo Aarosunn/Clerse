@@ -23,7 +23,6 @@ fn done() -> Event {
         node_id: 2,
         text: "ok".into(),
         cost_usd: None,
-        session_id: None,
         usage: json!(null),
         is_error: false,
         reason: None,

@@ -57,7 +57,7 @@ impl Turn {
             c.error = error;
         }
         if turn.session_id.is_some() {
-            self.node.claude_session_id = turn.session_id.clone();
+            self.node.claude_session_id = turn.session_id;
         }
         self.node.status = if is_error {
             NodeStatus::Error
@@ -107,7 +107,6 @@ impl Turn {
                 node_id: id,
                 text: turn.text,
                 cost_usd,
-                session_id: turn.session_id,
                 usage: turn.usage,
                 is_error,
                 reason: Some(reason),

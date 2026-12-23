@@ -508,7 +508,6 @@ mod tests {
             node_id,
             text: "done".into(),
             cost_usd: None,
-            session_id: None,
             usage: Value::Null,
             is_error: false,
             reason: None,
