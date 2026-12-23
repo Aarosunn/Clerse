@@ -147,12 +147,8 @@ impl Store {
             .optional()
     }
 
-    /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
-    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
-    /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
-    /// turn runs), and [`Store::clear_window`] moves it. `native_id`: what its CLI calls
-    /// it. A change that cannot be written is kept in memory for the next save that works, like a
-    /// node's: only a new one can fail.
+    /// The store sets `id`, `chat_id` and `parent_agent_id`; the caller's are ignored. `native_id`: what
+    /// its CLI calls it. Only a new one can fail: a change waits in memory for the next save that works.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
@@ -252,9 +248,7 @@ impl Store {
             .collect()
     }
 
-    /// Ends the agents that still run in the CLI of the reply `node` (those they started too; one with
-    /// a turn of its own ends with that) or, at start-up (their processes died with the last daemon),
-    /// all of them; returns them. An end that cannot be written is kept in memory like any change.
+    /// `None`: all of them, at start-up. An end that cannot be written waits in memory, like any change.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,

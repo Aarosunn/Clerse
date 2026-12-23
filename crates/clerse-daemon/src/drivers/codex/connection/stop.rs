@@ -142,8 +142,8 @@ impl Shared {
         }
     }
 
-    /// Tells the chat of `slot` something of `thread`, from beside the reader: this may wait, and holds
-    /// nobody back. A chat that does not hear it loses the thread, and what still runs is ended.
+    /// From beside the reader, so it may wait. A chat that does not hear it loses the thread, and what
+    /// still runs is ended.
     async fn tell(self: &Arc<Self>, slot: Slot<Routed>, thread: &str, message: Message) {
         let routed = Routed {
             thread_id: thread.to_owned(),
@@ -154,6 +154,7 @@ impl Shared {
         }
     }
 
+    /// Returns the items of the commands that are over for sure.
     async fn end_each(self: &Arc<Self>, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
         let mut named = Vec::new();
         let mut unnamed = Vec::new();
@@ -205,8 +206,8 @@ impl Shared {
         Ok(reply["terminated"] == true)
     }
 
-    /// Only for a Codex that cannot end single commands: a stopped turn must not go on working,
-    /// even if the thread's older commands end with it. The chat is told how many those are.
+    /// Only for a Codex that cannot end single commands: the thread's older commands end with it, and the
+    /// chat is told how many.
     async fn end_all_commands(
         self: &Arc<Self>,
         thread: &str,

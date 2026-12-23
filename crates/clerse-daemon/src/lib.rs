@@ -92,9 +92,8 @@ pub(crate) struct App {
     clear_changes: Mutex<()>,
     /// How often each workspace's canvas was stored since the start. Held while one is read or stored.
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
-    /// Held by `turn.restore`, `node.delete` and `node.restore`, which undo each other, also while
-    /// one waits for a turn to stop: they are done in the order they were asked for, so the last one
-    /// holds. Taken before `clear_changes`.
+    /// Held by `turn.restore`, `node.delete` and `node.restore`, also while one waits for a turn to stop, so
+    /// that the last one asked for holds. Taken before `clear_changes`.
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     /// The last `project_activity` value sent per workspace. Held while one is worked out and sent.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -266,9 +265,8 @@ impl App {
         self.emit(NO_PROJECT, event);
     }
 
-    /// Hold while changing workspaces or collections and emitting what changed, so those events
-    /// go out in the order the changes were stored: a `project_updated` snapshot can never
-    /// overtake a newer one. Taken before the store lock, never inside it.
+    /// Hold while changing workspaces or collections and emitting what changed: a `project_updated` never
+    /// overtakes a newer one. Taken before the store lock.
     pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.workspace_changes)
     }
@@ -303,10 +301,8 @@ impl App {
         in_time::lock(&self.canvases_stored)
     }
 
-    /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
-    /// it (`chat.clear`, `turn.restore`, `node.delete`), so none of them acts on what another is
-    /// just changing; and while changing a message and telling it, so that nobody hears of it after
-    /// its delete. Taken before `turns` and store locks, never inside them.
+    /// Hold while claiming or ending a turn, changing what a window holds while none runs in it, or changing
+    /// a message and telling it: nobody hears of one after its delete. Taken before `turns` and the store lock.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.clear_changes)
     }

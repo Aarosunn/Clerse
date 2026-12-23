@@ -617,8 +617,7 @@ async fn the_budget_applies_when_the_last_task_ends() {
     assert!(tips(&app).is_empty());
 }
 
-/// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
-/// else the CLI's reply is a branch. Whether or not the message of ours is stored by then.
+/// Ours gets the session if it takes it, else the CLI's reply is a branch.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
     for (takes, stored) in [(true, false), (false, false), (true, true), (false, true)] {
@@ -1026,7 +1025,6 @@ async fn a_report_that_comes_while_the_limits_are_asked_for_is_newer_than_the_an
     assert_eq!(used, [0.9, 0.2]);
 }
 
-/// It went on in the old session, or in Bypass, without a word.
 #[tokio::test]
 async fn a_process_whose_window_cannot_be_read_does_not_stay_behind_a_clear_or_a_new_mode() {
     let (dir, app) = app(&[]);

@@ -248,15 +248,8 @@ impl CodexSession {
         }));
     }
 
-    /// Tells Codex the answer to an ask. Nothing is sent for one that was answered or that Codex
-    /// took back.
-    ///
-    /// Codex waits until it hears something. So if it cannot take a yes, or may not get it, it is
-    /// told no: a yes is said once and never tried again.
-    ///
-    /// `words` follow the answer as a message in the running turn, if it still runs. `is_yes`: the user
-    /// gave the answer. What Codex reads for one who is away ([`asks::away`]) is nobody's, and if it does
-    /// not get there the question has timed out all the same.
+    /// Codex waits until it hears something: if it cannot take a yes, it is told no. `words` follow the
+    /// answer as a message in the running turn. `is_yes`: the user gave the answer, not [`asks::away`].
     pub(super) fn reply(
         &mut self,
         ask: AskId,
