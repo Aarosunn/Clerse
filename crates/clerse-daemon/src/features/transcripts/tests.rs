@@ -330,7 +330,7 @@ fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
 }
 
 #[test]
-fn the_sweep_ignores_codex_sessions() {
+fn the_sweep_leaves_the_files_of_codex_sessions_and_forgets_their_rows() {
     let guard = Transcripts::new();
     let store = test_store(guard.temp_path());
     let own = guard.temp_path().join("codex");
@@ -356,7 +356,7 @@ fn the_sweep_ignores_codex_sessions() {
     let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
     assert_eq!((report.deleted, report.already_gone), (0, 0));
     assert!(files.iter().all(|f| f.exists()));
-    assert_eq!(store.list_replaced_sessions().unwrap().len(), 2);
+    assert!(store.list_replaced_sessions().unwrap().is_empty());
 }
 
 #[test]

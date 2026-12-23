@@ -288,11 +288,17 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
-        if row.driver != Driver::Claude {
-            continue;
-        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
+            continue;
+        }
+        if row.driver != Driver::Claude {
+            if let Err(e) = store.remove_replaced_session(row.id) {
+                eprintln!(
+                    "clerse-daemon: transcript sweep could not remove the row {} of another CLI: {e}",
+                    row.id
+                );
+            }
             continue;
         }
         if current.contains(&row.session_id) {
