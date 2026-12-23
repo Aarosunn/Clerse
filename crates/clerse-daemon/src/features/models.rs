@@ -1,4 +1,5 @@
-//! The models of each Claude account, as its CLI lists them (`account.list`; ADR 0025). Asked for like
+//! The models of each account, as its CLI lists them (`account.list`; ADR 0025); most of this is about
+//! Claude's, whose CLI is asked in a process of its own. Asked for like
 //! the usage limits (ADR 0033): without a message, only when a client looks, never by the daemon on its
 //! own, and only of a process started to be asked. What it said is kept in the store.
 
@@ -7,7 +8,7 @@ use crate::data::store::{ModelList, ModelsSaid, now_ms};
 use crate::drivers::{self, Origin, Question, claude};
 use crate::features::accounts::{self, Cli};
 use crate::features::usage::{START_LIMIT, question_setup};
-use clerse_protocol::{AccountId, Driver};
+use clerse_protocol::{Account, AccountId, Driver, Model};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,33 @@ pub(crate) fn of(app: &App, id: AccountId) -> ModelList {
     known
         .filter(|l| !l.offered.is_empty())
         .unwrap_or_else(claude::aliases)
+}
+
+/// The models that the Codex or the Antigravity of account `id` said last, also to an earlier daemon.
+pub(crate) fn kept(app: &App, id: AccountId) -> Vec<Model> {
+    said(app, id).map(|s| s.list.offered).unwrap_or_default()
+}
+
+/// Keeps the models of `a`, a Codex or an Antigravity, for the next start of the daemon. A Claude's
+/// are kept as it says them ([`Asking::heard`]).
+pub(crate) fn keep(app: &App, a: &Account) {
+    if a.driver == Driver::Claude || a.models.is_empty() || kept(app, a.id) == a.models {
+        return;
+    }
+    let new = ModelsSaid {
+        build: None,
+        ask_again_at: 0, // each daemon asks when somebody looks
+        list: ModelList {
+            offered: a.models.clone(),
+            older: vec![],
+        },
+    };
+    if let Err(e) = app.store.save_models_said(a.id, &new) {
+        eprintln!(
+            "clerse-daemon: could not store the models of account {}: {e}",
+            a.id
+        );
+    }
 }
 
 /// Whether to ask `build` now. A time further away than a day was set by a wrong clock.

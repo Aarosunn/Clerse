@@ -886,20 +886,12 @@ impl Model {
         self.account_of(node).is_none_or(|a| a.capabilities.agents)
     }
 
-    /// The model picker opened: the accounts whose CLI says its models only when asked. Antigravity's
-    /// and Codex's once; Claude's change with its version, and the daemon knows whether it has to ask.
-    /// `accounts_updated` brings them.
+    /// The model picker opened: every account's CLI may have other models now. The daemon knows whether
+    /// it has to ask it; `accounts_updated` brings them.
     pub fn ask_models(&self) -> Vec<Call> {
-        let asked = |a: &&Account| match a.driver {
-            Driver::Antigravity | Driver::Codex => a.models.is_empty(),
-            Driver::Claude => true,
-            Driver::Unknown => false,
-        };
+        let known = |a: &&Account| self.connected && a.driver != Driver::Unknown;
         let ask = |a: &Account| Call::AccountModels { account_id: a.id };
-        match self.connected {
-            true => self.accounts.iter().filter(asked).map(ask).collect(),
-            false => vec![],
-        }
+        self.accounts.iter().filter(known).map(ask).collect()
     }
 
     /// Revision of `commands`: unchanged while no chat's command list changed.
