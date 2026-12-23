@@ -819,12 +819,12 @@ fn background(line: BackgroundLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Background(line));
 }
 
-/// The end of a turn without words, calls and cost.
+/// The end of a turn without words and calls. It can have a cost: what other agents have spent since the
+/// last `result`.
 fn says_nothing(ev: &CliEvent) -> bool {
     matches!(
         ev,
-        CliEvent::Result { text, is_error: false, aborted: false, turn_cost_usd, .. }
-            if text.is_empty() && turn_cost_usd.is_none_or(|c| c <= 0.0)
+        CliEvent::Result { text, is_error: false, aborted: false, .. } if text.is_empty()
     )
 }
 

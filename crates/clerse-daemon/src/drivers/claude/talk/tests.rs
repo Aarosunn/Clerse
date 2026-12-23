@@ -685,6 +685,28 @@ fn the_last_agents_report_is_a_reply_and_the_empty_turn_after_it_is_not() {
     assert_eq!(c.wrote(), ["user"]);
 }
 
+/// Its `result` has what the other agent has spent meanwhile: a cost, and still nothing to read.
+#[test]
+fn an_empty_turn_with_a_cost_is_no_reply() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.says(started("b"));
+    c.ends("a");
+    reports(&mut c, "a");
+    c.told();
+    c.says(init());
+    let mut end = own_result("a");
+    end["result"] = "".into();
+    end["model_usage_since_last_result"] = json!({"m": {"costUSD": 0.004}});
+    c.says(end);
+    let told = c.told();
+    let [DriverEvent::OwnTurn { cost: Some(cost) }] = told[..] else {
+        panic!("{told:?}")
+    };
+    assert!(cost > 0.0);
+    assert!(c.wrote().is_empty() && c.talk.agents_open());
+}
+
 #[test]
 fn two_agents_have_a_reply_each_in_whatever_order_their_turns_come() {
     // One after the other (recorded); both at once, by task and by kind; one turn for both reports.
