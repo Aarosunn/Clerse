@@ -123,16 +123,32 @@ impl Workbench {
         let Some(view) = viewer::view_of_win(win) else {
             return;
         };
-        let Some(text) = self.note_text(win, cx) else {
+        let Some(note) = self.windows.get(&win).cloned() else {
+            return;
+        };
+        let Some((base, text)) = note.read(cx).note_edit(cx) else {
             return;
         };
         let now = self.now_ms() as u64;
         self.kept.changed = true;
         if let Some(l) = self.live_mut() {
-            l.model.wrote(view, &text);
+            let calls = l.model.wrote_over(view, &base, &text);
+            l.send_all(calls);
         }
+        self.follow_notes(cx);
         self.note_saves.edit(view, text, now);
         self.arm_note_timer(viewer::SAVE_AFTER_MS, window, cx);
+    }
+
+    pub(crate) fn follow_notes(&self, cx: &mut Context<Self>) {
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        for (&win, w) in &self.windows {
+            if let Some(text) = viewer::view_of_win(win).and_then(|v| l.model.note_text(v)) {
+                w.update(cx, |w, cx| w.follow_note(text, cx));
+            }
+        }
     }
 
     fn arm_note_timer(&mut self, wait_ms: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,10 +259,6 @@ impl Workbench {
         shown_at(&self.scene, &self.hidden, x, y)
             .and_then(|id| self.windows.get(&id))
             .is_some_and(|w| w.read(cx).in_note_editor(p, window, cx))
-    }
-
-    fn note_text(&self, win: WinId, cx: &Context<Self>) -> Option<String> {
-        self.windows.get(&win)?.read(cx).note_text(cx)
     }
 
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {

@@ -359,6 +359,36 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
 }
 
 #[test]
+fn an_empty_canvas_opened_from_the_hub_takes_the_first_letters() {
+    for already_loaded in [false, true] {
+        let mut m = menu_model();
+        let empty = |m: &mut Model| {
+            m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!([])));
+            let layout = clerse_protocol::CanvasLayout::default();
+            m.on_response(&Call::CanvasGet { project_id: 7 }, Ok(json!(layout)));
+        };
+        m.projects.push(Project {
+            id: 7,
+            ..Default::default()
+        });
+        if already_loaded {
+            m.open_project(7);
+            empty(&mut m);
+        }
+        m.view = View::Menu;
+        m.perform(Action::Open {
+            project: 7,
+            node: None,
+        });
+        if !already_loaded {
+            assert_eq!(m.mode, Mode::Normal);
+            empty(&mut m);
+        }
+        assert_eq!((m.view, m.mode), (View::Canvas, Mode::Insert));
+    }
+}
+
+#[test]
 fn menu_open_on_another_project_switches_and_selects_after_load() {
     let mut m = menu_model();
     let calls = m.perform(Action::Open {

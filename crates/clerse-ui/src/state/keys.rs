@@ -284,6 +284,7 @@ impl Model {
                     calls
                 };
                 self.leave_menu(View::Canvas);
+                self.write_in_new(project);
                 calls
             }
             Action::Do { label, undo, redo } => {

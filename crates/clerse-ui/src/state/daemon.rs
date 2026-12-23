@@ -988,6 +988,7 @@ impl Model {
                 }
                 let calls = self.open_project(id);
                 self.status = status;
+                self.write_in_new(id);
                 calls
             }
             Call::NodeList { project_id } => {
