@@ -1,11 +1,5 @@
-//! One agent process and our side of its pipes.
-//!
-//! Three tasks own the pipes: the writer (stdin), the reader (stdout: gives each line to the
-//! driver's [`Peer`]) and the supervisor (the process itself). Dropping [`Running`] ends it.
-//!
-//! Every request has a time limit. Lines to the agent wait in a bounded queue, except refusals
-//! (one short line for each request of the agent): the reader must never wait to refuse, and no
-//! refusal may be lost, the user's own neither ([`Link::deny`]).
+//! One agent process and our side of its pipes. Lines to the agent wait in a bounded queue, except
+//! refusals: the reader must never wait to refuse, and no refusal may be lost.
 
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
@@ -24,22 +18,19 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
-/// Lines waiting for the agent to read them.
 const OUTGOING_QUEUE: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// For a request, from being queued to its reply.
+    /// From being queued to its reply.
     pub request: Duration,
-    /// For opening a conversation, which can load a long one and start MCP servers.
+    /// It can load a long conversation and start MCP servers.
     pub open: Duration,
     /// For stopping a turn or the process, before harder means.
     pub stop: Duration,
-    /// How long a chat's full queue may hold back the others, in all, until its owner has caught
-    /// up by half a queue. All chats together: see [`Patience`]. Well below `stop`: a reply to an
-    /// interrupt waits behind it.
+    /// How long a chat's full queue may hold back the others until its owner has caught up by half
+    /// a queue. Well below `stop`: a reply to an interrupt waits behind it.
     pub stall: Duration,
-    /// Messages a chat may have waiting.
     pub queue: usize,
     /// Bytes of the lines those came in, all together.
     pub queue_bytes: usize,
@@ -58,7 +49,6 @@ impl Default for Limits {
     }
 }
 
-/// How the process ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exit {
     /// E.g. `exit status: 1`.
@@ -70,9 +60,7 @@ pub struct Exit {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
-    /// The process could not be started.
     Spawn(String),
-    /// The agent refused the request.
     Refused {
         method: &'static str,
         error: RpcError,
@@ -80,7 +68,6 @@ pub enum Error {
     TimedOut {
         method: &'static str,
     },
-    /// The process is gone.
     Closed(Exit),
     /// The reply lacks what we need.
     BadReply {
@@ -90,17 +77,15 @@ pub enum Error {
     AskGone,
     /// This ask cannot take that answer; it is still open.
     WrongAnswer,
-    /// No chat has this conversation open.
     NotOpen,
-    /// The agent runs in a mode that allows more than was asked for.
+    /// It allows more than was asked for.
     WrongMode(String),
-    /// The conversation has other rights than were asked for, in words. It was given up again.
+    /// In words. The conversation was given up again.
     OtherRights(Vec<String>),
 }
 
 impl Error {
-    /// Does the agent not know the method? Any other refusal is about this one call. An agent that
-    /// reads the whole request into a list of the methods it knows calls a new one an "invalid
+    /// One that reads a request into a list of the methods it knows calls a new one an "invalid
     /// request" (serde's words, so an agent in Rust).
     pub fn not_served(&self) -> bool {
         let Self::Refused { method, error } = self else {
@@ -114,7 +99,6 @@ impl Error {
         error.code == NOT_SERVED || (error.code == REFUSED && unknown())
     }
 
-    /// The error in words, with the agent's name.
     pub fn text(&self, agent: &str) -> String {
         match self {
             Self::Spawn(e) => format!("cannot start {agent}: {e}"),
@@ -151,14 +135,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A driver's side of the reader.
 pub trait Peer: Send + Sync + 'static {
     fn link(&self) -> &Link;
 
-    /// Everything the reader does with one line.
     fn receive(self: &Arc<Self>, line: &[u8]) -> impl Future<Output = ()> + Send;
 
-    /// The same with a line that is too long, of which only the `start` and the `end` were kept.
+    /// Of a line that is too long only the `start` and the `end` were kept.
     fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) -> impl Future<Output = ()> + Send {
         match unread(start, end) {
             Line::UnreadRequest(id) => self.link().refuse_unread(id),
@@ -167,7 +149,7 @@ pub trait Peer: Send + Sync + 'static {
         async {}
     }
 
-    /// The process is gone; [`Link::exit`] is set. Tells everyone who waits.
+    /// [`Link::exit`] is set. Tells everyone who waits.
     fn ended(&self, exit: &Exit);
 }
 
@@ -187,14 +169,12 @@ struct Calls {
 }
 
 pub struct Link {
-    /// For the log.
     pub(super) agent: &'static str,
     /// Does this agent want `"jsonrpc": "2.0"` in every message?
     versioned: bool,
     pub limits: Limits,
-    /// Only the reader uses it.
     patience: Mutex<Patience>,
-    /// How long the line is that the reader is at. Only the reader uses it.
+    /// How long the line is that the reader is at.
     line_bytes: AtomicUsize,
     outgoing: mpsc::Sender<Outgoing>,
     refusals: mpsc::UnboundedSender<String>,
@@ -222,13 +202,13 @@ impl Place<'_> {
         self.send_all([message]);
     }
 
-    /// Sends several messages with nothing in between.
+    /// With nothing in between.
     pub fn send_all(self, messages: impl IntoIterator<Item = Value>) {
         let lines = messages.into_iter().map(|m| self.link.line(m)).collect();
         self.permit.send(Outgoing::Line(lines));
     }
 
-    /// Sends what `make` says at the moment the agent gets it. `make` runs in the writer.
+    /// `make` runs in the writer, when the agent gets it.
     fn send_late(self, make: impl FnOnce() -> Option<Value> + Send + 'static) {
         let versioned = self.link.versioned;
         let line = move || make().map(|message| line(versioned, message));
@@ -236,7 +216,7 @@ impl Place<'_> {
     }
 }
 
-/// Forgets a request whose caller is gone (time limit, or dropped).
+/// Forgets a request whose caller is gone.
 struct Waiting<'a>(&'a Link, i64);
 
 impl Drop for Waiting<'_> {
@@ -245,7 +225,6 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// The ends of the queues that the writer reads.
 pub(in crate::drivers) struct Written {
     pub lines: Lines,
     pub refusals: mpsc::UnboundedReceiver<String>,
@@ -254,7 +233,7 @@ pub(in crate::drivers) struct Written {
 pub(in crate::drivers) struct Lines(mpsc::Receiver<Outgoing>);
 
 impl Lines {
-    /// The next line, for the agent to get now. Cancel safe.
+    /// Cancel safe.
     pub async fn recv(&mut self) -> Option<String> {
         loop {
             let line = match self.0.recv().await? {
@@ -310,7 +289,6 @@ impl Link {
         self.patience.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The reader is at a line of so many bytes.
     pub fn reads(&self, bytes: usize) {
         self.line_bytes.store(bytes, Ordering::Relaxed);
     }
@@ -335,22 +313,19 @@ impl Link {
         }))
     }
 
-    /// Kills the process at once.
     pub fn kill(&self) {
         self.kill.notify_one();
     }
 
-    /// The agent may start a command now, or one has ended ([`KillTree::expect_change`]).
+    /// The agent may start a command, or one has ended.
     pub fn command_changes(&self) {
         self.commands.notify_one();
     }
 
-    /// The id for a request that is sent through a [`Place`].
     pub fn next_id(&self) -> i64 {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Waits for a place in the queue to the agent.
     pub async fn place(&self, limit: Duration) -> Result<Place<'_>, Error> {
         match timeout(limit, self.outgoing.reserve()).await {
             Ok(Ok(permit)) => Ok(Place { link: self, permit }),
@@ -370,11 +345,8 @@ impl Link {
         self.call(method, params, None, self.limits.request).await
     }
 
-    /// Sends a request and waits for its reply.
-    ///
     /// `on_reply` runs in the reader when the agent agrees, before the next line is read and while
-    /// the request still counts as open: once this future is dropped it can no longer run, and
-    /// what it did is done.
+    /// the request still counts as open: once this future is dropped it can no longer run.
     pub async fn call(
         &self,
         method: &'static str,
@@ -412,12 +384,12 @@ impl Link {
         }
     }
 
-    /// Hands a reply to whoever waits for it. False: nobody does any more.
+    /// False: nobody waits for it any more.
     pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) -> bool {
         self.answered(id, Some(result))
     }
 
-    /// The reply to this request cannot be read: its caller hears so now, not after its time limit.
+    /// Its caller hears so now, not after its time limit.
     pub fn replied_unread(&self, id: &RequestId) {
         self.answered(id, None);
     }
@@ -427,7 +399,6 @@ impl Link {
             return false;
         };
         let mut calls = self.calls();
-        // Unknown: its caller gave up.
         let Some(pending) = calls.pending.remove(id) else {
             return false;
         };
@@ -439,20 +410,19 @@ impl Link {
         true
     }
 
-    /// Answers with an error: the agent goes on without what it asked for. Never waits.
+    /// The agent goes on without what it asked for. Never waits.
     pub fn refuse(&self, id: RequestId, code: i64, why: &str) {
         self.refuse_with(json!({ "id": id, "error": { "code": code, "message": why } }));
     }
 
-    /// Sends an answer that says no, as the agent's protocol has it. Never waits.
+    /// An answer that says no, as the agent's protocol has it. Never waits.
     pub fn refuse_with(&self, answer: Value) {
-        // Fails only when the process is ending.
         let _ = self.refusals.send(self.line(answer));
     }
 
-    /// Sends the user's yes to a request of the agent. It waits for its place in the queue, and there
-    /// for the agent to read what is before it; what it is a yes to can change meanwhile. So `take`
-    /// says only when it is written what to send, or why it does not count any more. `Ok`: it was sent.
+    /// Sends the user's yes. What it is a yes to can change while it waits for the agent to read,
+    /// so `take` says only when it is written what to send, or why it does not count any more.
+    /// `Ok`: it was sent.
     pub async fn allow(
         &self,
         take: impl FnOnce() -> Result<Value, Error> + Send + 'static,
@@ -479,8 +449,7 @@ impl Link {
         }
     }
 
-    /// Sends the user's no to a request of the agent, which waits until it hears one: beside the
-    /// queue if that is full. Never waits.
+    /// Beside the queue if that is full: the agent waits until it hears a no. Never waits.
     pub fn deny(&self, answer: Value) {
         match self.outgoing.try_reserve() {
             Ok(permit) => Place { link: self, permit }.send(answer),
@@ -504,7 +473,6 @@ impl Link {
         self.refuse(id, REFUSED, "too long or too deep to read");
     }
 
-    /// Nothing in a line that was too long to read is needed.
     pub fn skipped(&self) {
         eprintln!("clerse-daemon: warn: {}: skipped a huge line", self.agent);
     }
@@ -527,7 +495,6 @@ fn line(versioned: bool, mut message: Value) -> String {
     line
 }
 
-/// The process of a connection.
 pub struct Running {
     /// Dropped: the supervisor ends the process.
     stop: oneshot::Sender<()>,
@@ -536,7 +503,7 @@ pub struct Running {
 }
 
 impl Running {
-    /// The process's id when it was started. It may have ended since: see [`Link::exit`].
+    /// When it was started. It may have ended since: see [`Link::exit`].
     pub fn pid(&self) -> Option<u32> {
         self.pid
     }
@@ -547,7 +514,6 @@ impl Running {
         let _ = self.supervisor.await;
     }
 
-    /// For a connection whose agent is played by a test.
     #[cfg(test)]
     pub fn nothing() -> Self {
         Self {
@@ -558,7 +524,6 @@ impl Running {
     }
 }
 
-/// Starts `command` (see `command::serve`) and its three tasks.
 pub fn start<P: Peer>(
     mut command: Command,
     agent: &'static str,
@@ -606,7 +571,6 @@ struct Process {
     stderr: JoinHandle<String>,
 }
 
-/// Waits for the process to end, or makes it; then tells the driver.
 async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::Receiver<()>) {
     let Process {
         mut child,
@@ -649,7 +613,7 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         _ = timeout(limit, child.wait()) => {}
         _ = link.kill.notified() => {}
     }
-    // Its helpers too, and itself if it is still there. After this the id may be reused.
+    // After this the id may be reused.
     tree.kill();
     tree.forget();
     let status = match child.wait().await {
@@ -657,7 +621,7 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         Err(e) => e.to_string(),
     };
     // What it wrote before it ended still counts. A process that left the group could hold the
-    // pipes open, hence the limits.
+    // pipes open.
     if !read_all && timeout(limit, &mut reader).await.is_err() {
         reader.abort();
     }
@@ -681,14 +645,15 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
 async fn write_lines(mut stdin: ChildStdin, mut written: Written) {
     loop {
         let line = tokio::select! {
-            // A no that found the queue full goes before the words about it, which wait for a place.
+            // A no that found the queue full goes before the words about it, which wait for a
+            // place.
             biased;
             line = written.refusals.recv() => line,
             line = written.lines.recv() => line,
         };
         let Some(line) = line else { return };
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-            return; // it is ending; the supervisor sees that
+            return;
         }
     }
 }
