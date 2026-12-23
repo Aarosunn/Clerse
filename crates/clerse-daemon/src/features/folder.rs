@@ -1190,7 +1190,7 @@ mod tests {
             };
             match AnySession::open(&app, &setup, &Origin::New).await {
                 Ok(_) => assert!(starts),
-                Err(gone) => assert!(!starts && gone.message.contains("Send again")),
+                Err(not) => assert!(!starts && not.into_gone().message.contains("Send again")),
             }
         }
     }

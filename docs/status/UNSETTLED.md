@@ -4,7 +4,6 @@ The owner answers these in the Tour (Clerse Artifact > Workhub > Tour, data in `
 the item there; "Copy my answers" gives the same ids back. An answered item: act on it, then remove it here and there.
 
 ## Before v0.2.0
-- (decided 2026-12-21: before the release, not now; in `docs/plans/next.md`) The pictures in `docs/media/`: five of the six show the old look. The README's text is done; its captions name the old pictures. (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 
