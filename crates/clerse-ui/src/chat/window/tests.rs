@@ -37,11 +37,12 @@ impl gpui::Render for Row {
         div().w(px(self.1)).flex().flex_col().child(ui::tool_row(
             13.,
             true,
-            [
-                "Write",
-                self.0,
-                "did not apply · User denied in Clerse 0.0s",
-            ],
+            ui::ToolText {
+                lead: "Write",
+                rest: self.0,
+                counts: "",
+                note: "did not apply · User denied in Clerse 0.0s",
+            },
             None,
             ui::ToolMark::Failed,
         ))
@@ -86,7 +87,17 @@ fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
 #[gpui::test]
 fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
     let mut row = |lead: &'static str, target: &'static str, note: &'static str| {
-        let (_, cx) = cx.add_window_view(|_, _| Line([lead, target, "", note], 460.));
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Line(
+                ui::ToolText {
+                    lead,
+                    rest: target,
+                    counts: "",
+                    note,
+                },
+                460.,
+            )
+        });
         cx.run_until_parked();
         let mut of = |name| cx.debug_bounds(name).unwrap();
         (of("tool-target"), of("tool-target-box"), of("tool-note"))
@@ -106,7 +117,17 @@ fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     let mut bounds = |target: &'static str| {
-        let (_, cx) = cx.add_window_view(|_, _| Line(["$", target, "", "3.2s"], 460.));
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Line(
+                ui::ToolText {
+                    lead: "$",
+                    rest: target,
+                    counts: "",
+                    note: "3.2s",
+                },
+                460.,
+            )
+        });
         cx.run_until_parked();
         (
             cx.debug_bounds("tool-target").unwrap(),
@@ -122,7 +143,35 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     assert!(short.size.width < px(30.), "{short:?}");
 }
 
-struct Line([&'static str; 4], f32);
+struct Section(Rc<RefCell<Vec<u32>>>, u32);
+
+impl gpui::Render for Section {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let (hits, n) = (self.0.clone(), self.1);
+        let frame = ui::section_frame("Work", ui::SectionState::Idle, (300., 200.));
+        let frame = frame
+            .id("section")
+            .on_down(move |_, _, _, _| hits.borrow_mut().push(n));
+        div().pt(px(40.)).pl(px(20.)).child(frame)
+    }
+}
+
+#[gpui::test]
+fn a_section_drawn_again_alike_runs_the_handler_of_its_last_draw(cx: &mut gpui::TestAppContext) {
+    let hits = Rc::new(RefCell::new(vec![]));
+    let (view, cx) = cx.add_window_view(|_, _| Section(hits.clone(), 1));
+    cx.run_until_parked();
+    view.update(cx, |s, cx| {
+        s.1 = 2;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let title = cx.debug_bounds("section-title").unwrap().center();
+    cx.simulate_mouse_down(title, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(*hits.borrow(), [2]);
+}
+
+struct Line(ui::ToolText<'static>, f32);
 
 impl gpui::Render for Line {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -144,7 +193,12 @@ impl gpui::Render for Line {
 
 #[gpui::test]
 fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
-    let texts = ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"];
+    let texts = ui::ToolText {
+        lead: "Edited 2 files",
+        rest: "",
+        counts: "+24 \u{2212}8",
+        note: "3.1s",
+    };
     let (_, cx) = cx.add_window_view(|_, _| Line(texts, 520.));
     cx.run_until_parked();
     let counts = cx.debug_bounds("tool-counts").unwrap();
@@ -162,7 +216,17 @@ fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
         ("$", command, "2 failed, 10 passed \u{b7}  12.3s", 460.),
     ] {
         let mut width = |w: f32| {
-            let (_, cx) = cx.add_window_view(|_, _| Line([lead, target, "", note], w));
+            let (_, cx) = cx.add_window_view(|_, _| {
+                Line(
+                    ui::ToolText {
+                        lead,
+                        rest: target,
+                        counts: "",
+                        note,
+                    },
+                    w,
+                )
+            });
             cx.run_until_parked();
             cx.debug_bounds("tool-note").unwrap().size.width
         };
@@ -659,8 +723,6 @@ impl gpui::Render for Ask {
     }
 }
 
-/// An "always" says how far it reaches where a line of the card has room for that, else its tooltip does.
-/// A tip of its own is there at any width.
 #[gpui::test]
 fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{PermOption, PermissionCard};
@@ -711,7 +773,6 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
     assert!(narrow < wide, "{narrow} {wide}");
 }
 
-/// Beside the title where both have room, else on a line of its own.
 #[gpui::test]
 fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::PermissionCard;

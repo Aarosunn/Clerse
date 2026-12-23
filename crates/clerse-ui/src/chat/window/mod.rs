@@ -1,6 +1,3 @@
-//! One canvas window: an entity per scene window (keyed by `WinId` in the workbench), so its scroll
-//! state survives scene changes.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -32,18 +29,13 @@ use crate::chat::note_editor::{CHAT_MAX_H, COMPOSER_LINE, NoteEditor};
 use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
 
-/// Where a line can attach, recorded in screen space each frame.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Anchor {
-    /// A message that a branch leaves from.
     Msg(WinId, usize),
-    /// (window, item, attachment index)
     Icon(WinId, usize, usize),
-    /// The visible scroll area of a window: the clamp rect.
     Body(WinId),
 }
 
-/// Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
 const READ_MAX: f32 = 680.;
@@ -54,7 +46,6 @@ const ICON_LANE: f32 = 59.;
 const TAIL_MARK: f32 = 30.;
 const TAIL_MARK_BELOW: f32 = 26.;
 
-/// The list's left and right padding and the text column between them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ReadingColumn {
     left: f32,
@@ -62,7 +53,6 @@ struct ReadingColumn {
     right: f32,
 }
 
-/// `w`: the body's width inside its border; `full`: full screen.
 fn reading_column(w: f32, full: bool) -> ReadingColumn {
     let side = if full {
         w * FULL_SIDE
@@ -107,8 +97,6 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     .size_full()
 }
 
-/// Enough for a key to answer it: `seen` px of its `len`, in `room` px. All of it; where that and
-/// the `spare` round it have no room, half of what can show.
 pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
     let need = match len + spare <= room {
         true => len - 1.,
@@ -117,64 +105,43 @@ pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
     seen > 0. && seen >= need
 }
 
-/// What the mouse asks of the workbench: what a key does (`app::bind_keys`), on an explicit window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
-    /// Mouse down anywhere on the window.
     Select(WinId),
-    /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
-    /// The thread can be another by the time the workbench hears of it, so the row goes by its id.
     Row(WinId, RowId, RowHit),
-    /// Fold / unfold.
     Park(WinId),
-    /// Focus stage.
     Focus(WinId),
     AboutEdit(WinId),
-    /// "Let Claude write it".
     AboutHand(WinId),
     Side(WinId, SideHit),
-    /// Full screen, or back from it.
     Expand(WinId),
     Composer(ComposerHit),
-    /// The request, and the decision key: y, a, n or d.
     Decide(WinId, String, &'static str),
-    /// Show all of the change on this request's card.
     AskMore(WinId, String),
-    /// What the folder brings along for that CLI; `None`: "Not now".
     Folder(
         WinId,
         clerse_protocol::Driver,
         Option<clerse_protocol::FolderChoice>,
     ),
     EditEnd(WinId, clerse_theme::components::EditEnd),
-    /// Go to the message it forks.
     BranchPoint(WinId),
-    /// Mouse down on a Viewer's tab at this screen point, with the press's click count.
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
     Minimise(WinId),
     Rename(WinId),
     Choose(WinId),
     Mode(WinId, PillClick),
-    /// A chat goes off the canvas, a branch is deleted. No confirm; `u`.
     Close(WinId),
     ProgressItem(WinId, usize),
-    /// `ThreadWindow::take_progress_step` has the step.
     ProgressAdd(WinId),
-    /// A left press on a hit zone at this screen point: on a resize handle a resize starts, on a
-    /// chat or branch's head a move (`canvas::drag::Hold`).
     Hold(
         WinId,
         clerse_theme::components::HitZone,
         gpui::Point<gpui::Pixels>,
     ),
-    /// In its section the chat moves to the other end of the row (`canvas::drag`); elsewhere it is
-    /// a press on its head.
     TabHold(WinId, gpui::Point<gpui::Pixels>),
     ResetSize(WinId),
-    /// `ThreadWindow::note_text` has the text.
     NoteEdited(WinId),
-    /// The window made the editor of a note it had not shown before.
     NoteMade(WinId),
     NoteBlurred(WinId),
     ReplaceImage(WinId),
@@ -183,58 +150,35 @@ pub enum WinEvent {
     PermReplySend(WinId),
 }
 
-/// What was done on a row of a thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowHit {
-    /// Mouse down on it: the message cursor goes there (j / k).
     Press,
-    /// Its margin attachment icon `k`: that one tool's View.
     Attachment(usize),
-    /// Answer `k` of the question it shows: the chat's next message.
     Answer(usize),
-    /// The copy button under the user's message.
     Copy,
     /// The edit button under the user's message: the bubble becomes an editor whose Save sends a
     /// `turn.resend` with the new text (it takes the message's place, ADR 0024).
     Edit,
-    /// The retry button under the user's message: `turn.resend` of it, unchanged.
     Retry,
-    /// The branch button under the user's message: a new branch window beside it.
     Branch,
-    /// The copy button under a reply.
     ReplyCopy,
-    /// The hide button under a reply (M24, M25).
     ReplyHide,
-    /// Click on a hidden reply's 2 px line to open it (M25).
     ReplyUnhide,
-    /// The edit button under a reply (M24, M26).
     ReplyEdit,
-    /// The edit mark toggle under an edited reply: flip between edit and original (M26).
     ReplyToggleOriginal,
-    /// An arrow of counter `k` (outer first) beside the user's message: show the version next to the
-    /// shown one.
     Attempt(usize, clerse_theme::components::AttemptsHit),
-    /// Mouse down on the `n/N` of counter `k` beside the user's message, at this screen point: a drag of
-    /// a branch out of it may start (M21).
     VersionGrab(usize, gpui::Point<gpui::Pixels>),
-    /// Ctrl + mouse down on a message or reply, at this screen point: a drag of it out of the window may
-    /// start (M22, M23).
     Grab(gpui::Point<gpui::Pixels>),
-    /// A click on a tool line.
     Tool(ToolClick),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SideHit {
-    /// Its list opens or closes.
     List(crate::state::side_windows::SideKind),
     Tab(clerse_theme::components::TabRowHit),
-    /// The shown tab goes back to the list, the last one folds the window.
     Dash,
     Close,
-    /// Go to the chat or branch it belongs to.
     Owner,
-    /// The camera shows this window whole.
     Fit,
     Stop,
 }
@@ -260,20 +204,15 @@ pub(super) enum SendMove {
 }
 
 pub struct ThreadWindow {
-    /// Replaced only when the scene's window changed. Only the size of its rect counts: its place
-    /// may be an old one.
     pub win: Rc<Win>,
     pub selected: bool,
     /// Message cursor (j / k). Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
-    /// Only on the window with the full composer.
     pub input: Option<Entity<NoteEditor>>,
     pub rename: Option<Entity<TextInput>>,
-    /// The user named it in its own tab: as a tile it shows the name, not its kind's word.
     pub named: bool,
     about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
     about_focus: Option<gpui::FocusHandle>,
-    /// (item, editor, mode)
     msg_edit: Option<(
         usize,
         Entity<crate::chat::note_editor::NoteEditor>,
@@ -284,33 +223,22 @@ pub struct ThreadWindow {
     copied_seq: u64,
     me: Option<gpui::WeakEntity<ThreadWindow>>,
     pub anchored: Vec<usize>,
-    /// Other members of this window's stack, back to front (only their tabs show).
     pub stack_back: Vec<Rc<Win>>,
-    /// Attachment targets currently hidden: their margin icons draw closed.
     pub closed: Vec<WinId>,
-    /// In full screen: the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
-    /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
     pub carried: bool,
     pub tile: bool,
     pub staged: bool,
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or unfolded: (folded, entry, when).
     pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
     swapped: Option<f64>,
     unfold: clerse_theme::motion::Tween,
-    /// The window's height (design px) when it last stood open: its content keeps that while it
-    /// fades into the fold.
     open_h: f32,
-    /// Text, is-error.
     pub status: Option<(String, bool)>,
     pub composer_ui: Option<ComposerView>,
-    /// The model and the effort picked for the next message, while the box is not the one in use.
     pub picked: Option<(String, String)>,
-    /// Finished turns, by the item they are drawn under.
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
-    /// All of `queue` waits for the answer about the folder: "Remove" is not offered.
     pub queue_stays: bool,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
@@ -319,86 +247,52 @@ pub struct ThreadWindow {
     pub(crate) plan_open: bool,
     anchors: Anchors,
     pub follow_tail: bool,
-    /// What stands in the text box of a window without the editor.
     pub(crate) draft: Option<SharedString>,
-    /// A request that waits is shown from its start, even if its end is out of view then: what is
-    /// asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
-    /// The newest line of output (its number) when the window last followed it.
     read_to: Option<u64>,
-    /// Screen px per design px at this draw.
     laid_out_zoom: f32,
-    /// Device pixels per px at this draw.
     scale_factor: f32,
-    /// No zoom is under way in this frame.
     zoom_rests: bool,
     window_h: f32,
     list: RefCell<list::ThreadList>,
-    /// The item the next draw scrolls to: the list's child it becomes is known only then.
     scroll_to: Cell<Option<usize>>,
-    /// That scroll ended at the tail: the next draw follows it again.
     at_tail: Cell<bool>,
     picture: Option<picture::Shown>,
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
-    /// Set by the workbench; empty in fixtures.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     rows: rows::RowList,
-    /// Ids present at the first draw. Items not in it arrived while the window was open: they bump
-    /// in once.
     settled: Option<HashSet<RowId>>,
     pub(super) dropping: bool,
-    /// When the empty chat took a cleared thread's place (`now`'s clock).
     pub(super) cleared: Option<f64>,
-    /// The body's bounds this frame.
     pub(super) body_at: Rc<Cell<Bounds<Pixels>>>,
-    /// How long the lines of branches just cut from this window still take.
     pub lines_left: std::time::Duration,
-    /// When this branch was cut from its message (`now`'s clock).
     cut: Option<f64>,
-    /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it folds
-    /// away.
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
     pub(super) box_empty: bool,
     pub(super) composer_drawn: Option<ComposerView>,
-    /// How the composer answers the last send, and how many there were.
     pub(super) sends: (u64, Option<SendMove>),
-    /// A change that plays out before it shows, and how many there were.
     hold: Option<hold::Hold>,
-    /// Set while `hold` is on (`hold::gate`).
     hold_serial: u64,
-    /// When the tool lines last came back (serial, when): they grow in.
     unfolded: Option<(u64, std::time::Instant)>,
     pub queue_slide: u64,
-    /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
-    /// other tabs.
     pub(crate) tab_row: ui::TabRowPlace,
     pub perm_reply: Option<Entity<TextInput>>,
-    /// The caret is in this window's text box: a card says that its keys wait for Esc.
     pub(crate) in_box: bool,
-    /// Parallel to `items`.
     pub reply_meta: Vec<ReplyMeta>,
     pub can_close_chat: bool,
     pub(crate) lit_line: Option<usize>,
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
-    /// `None`: a scene without a daemon, whose window names only the CLI.
     pub modes: Option<crate::chat::mode::Modes>,
-    /// A branch's chip tooltip: the chip shows when it is set.
     pub branch_from: Option<String>,
     pub pulled: Option<usize>,
-    /// Where each message and reply was drawn last (screen px). Not `anchors`: those are
-    /// emptied every frame, and a window drawn from its cache does not put them back.
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
-    /// As `drawn_at`, for request cards: one scrolled away is not in it.
     cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     pub flash: Option<usize>,
-    /// It is the selected window, but the colour is at a Views window.
     pub muted: bool,
-    /// Lit after a jump to it: (when, for how many ms).
     lit: Option<(f64, u64)>,
     reveals: crate::chat::reveal::Reveals<RowId>,
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
-    /// The clock of `reveals` and `work`.
     born: std::time::Instant,
     work: crate::chat::work::Work,
     now: f64,
@@ -407,7 +301,6 @@ pub struct ThreadWindow {
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
 
 impl ThreadWindow {
-    /// Returns whether anything changed: the caller notifies only then.
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
         changed |= self.show_win(v.win);
@@ -451,7 +344,6 @@ impl ThreadWindow {
         }
         changed
     }
-    /// `None`: a View card.
     pub(super) fn look(&self) -> Option<&'static Look> {
         Some(self.win.pane?.look())
     }
@@ -468,7 +360,6 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         move |w, cx| on(ev.clone(), w, cx)
     }
-    /// Stops there: the canvas does not start a drag.
     fn emit_down(
         &self,
         ev: WinEvent,
@@ -479,13 +370,11 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
-    /// Near the end the window follows its tail from now on.
     pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
         self.follow_tail = near_end(y, max, self.follow_slack());
         self.card_first = false;
     }
-    /// The item whose start the window keeps in view instead of its tail, see `card_first`.
     pub(crate) fn first_card(&self) -> Option<usize> {
         let Body::Thread { items, .. } = &self.win.body else {
             return None;
@@ -493,7 +382,6 @@ impl ThreadWindow {
         let shown = self.follow_tail && self.card_first;
         shown.then(|| items.iter().position(is_card)).flatten()
     }
-    /// The window stops following its tail, unless that is where the item is.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
@@ -529,7 +417,6 @@ impl ThreadWindow {
         (!text.trim().is_empty()).then_some(text)
     }
 
-    /// False: this window has no such line.
     pub fn step_again(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.ensure_step_input(window, cx);
         let typed = self.step_typed(cx);
@@ -651,8 +538,6 @@ impl ThreadWindow {
         Self::probe_into(&self.cards_at, self.row(i))
     }
 
-    /// The part of the request card in row `row` that shows (px, where the window was drawn), when
-    /// that is enough of it ([`shows_enough`]).
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
         let body = self.scroll.bounds();
@@ -670,7 +555,6 @@ impl ThreadWindow {
         }
     }
 
-    /// Row `i` as it is drawn, for the events of what is on it.
     fn row(&self, i: usize) -> RowId {
         self.rows.ids()[i]
     }
@@ -692,7 +576,6 @@ impl ThreadWindow {
         .size_full()
     }
 
-    /// The part of message or reply `row` that shows (screen px).
     pub(crate) fn message_bounds(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let b = *self.drawn_at.borrow().get(&row)?;
         let shown = b.intersect(&self.scroll.bounds());
@@ -707,7 +590,6 @@ impl ThreadWindow {
         clerse_theme::motion::since(self.born).as_secs_f64()
     }
 
-    /// True while one is still coming in or fading: the window then wants the next frame.
     pub(super) fn step_reveals(&mut self) -> bool {
         let Body::Thread { items, .. } = &self.win.body else {
             self.revealed.clear();
@@ -834,13 +716,10 @@ fn asks_first(w: &Win) -> bool {
     is_empty_thread(&w.body) && w.pane.is_some_and(|k| k.look().asks_first)
 }
 
-/// `offset` is 0 at the top and goes negative, `max` is the furthest it can scroll.
 fn near_end(offset: Pixels, max: Pixels, slack: Pixels) -> bool {
     offset <= -max + slack
 }
 
-/// One more of the user's messages than before: its reply can come in the same update, so it need
-/// not be the last item.
 fn sent(old: &Body, new: &Body) -> bool {
     let own = |b: &Body| match b {
         Body::Thread { items, .. } => Some(
@@ -855,8 +734,6 @@ fn sent(old: &Body, new: &Body) -> bool {
         .is_some_and(|(old, new)| new == old + 1)
 }
 
-/// Its turn can be stopped. What waits for the question about the folder's settings is not a turn
-/// yet.
 pub(crate) fn turn_runs(win: &Win) -> bool {
     let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(..))));
     win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
@@ -882,8 +759,6 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     texts.collect()
 }
 
-/// Any piece of a reply, not only the last item: while a tool runs after its first words, the tool
-/// row is last.
 fn streaming(b: &Body) -> bool {
     match b {
         Body::Thread { items, .. } => items.iter().rev().any(|it| {
@@ -968,7 +843,6 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
         .collect()
 }
 
-/// Rough text lines of an item: the height guess of a message not laid out yet.
 fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     let rows = |t: &str| -> usize {
         let lines = t.lines();

@@ -93,7 +93,11 @@ pub(crate) fn is_protected_setting(key: &str) -> bool {
 }
 
 pub fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, RpcError> {
-    card(app, id, driver, None)
+    let folder = card(app, id, driver, None)?;
+    if !matches!(decided(app, &project(app, id)?, driver)?, Stands::Ask(_)) {
+        app.folder_answered.notify_waiters();
+    }
+    Ok(folder)
 }
 
 fn card(

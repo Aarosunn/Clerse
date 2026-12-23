@@ -878,6 +878,24 @@ pub fn fill_card(
     ))
 }
 
+/// A card holds one file: the first. A line says that the others were not taken.
+pub fn drop_on_card(
+    model: &mut Model,
+    view: ViewId,
+    paths: &[std::path::PathBuf],
+) -> Result<Vec<Call>, String> {
+    let Some(path) = paths.first() else {
+        return Ok(vec![]);
+    };
+    let calls = fill_card(model, view, path)?;
+    if paths.len() > 1 && !calls.is_empty() {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = crate::derive::plain_line(&name.to_string_lossy());
+        model.set_error(format!("a card holds one file: only {name} was taken"));
+    }
+    Ok(calls)
+}
+
 pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let node = model.chat_newest(chat).unwrap_or(chat);

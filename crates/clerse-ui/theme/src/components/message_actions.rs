@@ -32,7 +32,6 @@ impl MsgAction {
         }
     }
 
-    /// Its `debug_selector` is `<stem>-<id>`.
     pub fn stem(self) -> &'static str {
         match self {
             MsgAction::Retry => "retry",
@@ -95,12 +94,10 @@ pub type MsgActionHandler = ActionHandler<MsgAction>;
 
 pub type ReplyActionHandler = ActionHandler<ReplyAction>;
 
-/// `id` is one per message; `copied`: the copy button shows the tick.
 pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
     message_actions_of(id, copied, &MsgAction::ALL, on)
 }
 
-/// [`message_actions`] with only `actions`.
 pub fn message_actions_of(
     id: impl Into<SharedString>,
     copied: bool,
@@ -178,7 +175,6 @@ pub enum EditEnd {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditMode {
     Ask,
-    /// Changes what is shown, not what the model has.
     ReplyEdit,
 }
 
@@ -188,7 +184,6 @@ pub const EDIT_NOTE: &str = "replaces the answer and everything after it";
 
 pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
 
-/// `editor`: the caller's text field.
 pub fn message_edit_form_mode(
     editor: AnyElement,
     size: f32,
@@ -240,8 +235,6 @@ pub fn message_edit_form_mode(
                     .hover(|s| s.bg(color(MSG_EDIT_SAVE_HOVER)))
             })
             .when(!go, |d| d.hover(|s| s.bg(color(MSG_EDIT_BUTTON_HOVER))))
-            // The press, not the click: the press takes the focus from the field, before a click
-            // lands.
             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                 cx.stop_propagation();
                 on_end(end, w, cx)

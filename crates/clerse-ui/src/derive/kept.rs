@@ -1,12 +1,3 @@
-//! Chat windows kept from one derive to the next: what the daemon says of one chat makes only that
-//! chat's windows anew. A chat goes with its section, as its branches and the counters on its
-//! messages read each other.
-//!
-//! A window is kept when nothing it is made of changed: its messages, the time (each text that says
-//! one says until when it holds, [`Clock`]) and the little it reads from outside its chat
-//! ([`Outside`]). Whatever is not known to be a change of one chat makes all of them anew
-//! ([`Scope::All`]). In tests each derive that keeps windows is compared with a whole one.
-
 use super::*;
 use clerse_protocol::AccountId;
 use std::cell::{Cell, RefCell};
@@ -17,12 +8,9 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scope {
     All,
-    /// Those these messages are in, and the windows with a time to say.
     Chats(BTreeSet<NodeId>),
 }
 
-/// The time a scene is made at. What says a time asks here, so the clock knows how long all that
-/// was said holds.
 pub(super) struct Clock {
     now_ms: i64,
     until: Cell<i64>,
@@ -38,7 +26,6 @@ impl Clock {
         }
     }
 
-    /// Until when what was said since the last call holds.
     fn take_until(&self) -> i64 {
         self.until.replace(i64::MAX)
     }
@@ -47,7 +34,6 @@ impl Clock {
         self.until.set(self.until.get().min(at));
     }
 
-    /// In whole `step`s.
     fn steps(&self, start: i64, step: i64) -> i64 {
         let gone = (self.now_ms - start).max(0) / step;
         self.holds_until(start + (gone + 1) * step);
@@ -62,7 +48,6 @@ impl Clock {
         self.steps(start, MINUTE)
     }
 
-    /// The last one begun counted whole.
     pub(super) fn seconds_to(&self, deadline: i64) -> u32 {
         let left = ((deadline - self.now_ms).max(0) as u64).div_ceil(1000);
         if left > 0 {
@@ -94,15 +79,12 @@ impl Clock {
     }
 }
 
-/// What a chat's windows read that is not in that chat.
 #[derive(Debug, Clone)]
 struct Outside {
     project: Option<ProjectId>,
     front: Option<String>,
     question: usize,
-    /// Of each account's newest reply.
     said_model: Vec<(AccountId, String)>,
-    /// How many tokens a chat of each model holds ([`newest_context`]).
     sizes: BTreeMap<String, u64>,
 }
 
@@ -126,7 +108,6 @@ impl Outside {
         }
     }
 
-    /// It is what [`Self::of`] would make now.
     fn holds(&self, model: &Model) -> bool {
         let said = || (model.nodes.iter().rev()).filter(|n| n.content.model.is_some());
         let newest = |a: AccountId| said().find(|n| n.account_id == a)?.content.model.as_deref();
@@ -144,7 +125,6 @@ impl Outside {
 #[derive(Debug, Clone)]
 pub(super) struct Made {
     pub(super) win: Win,
-    /// The message each of its items shows.
     pub(super) nodes: Vec<NodeId>,
     pub(super) requests: Vec<(usize, String)>,
     pub(super) counters: Vec<(usize, Vec<NodeId>)>,
@@ -168,21 +148,16 @@ impl Made {
     }
 }
 
-/// What a window was made of, besides the messages.
 #[derive(Debug, Clone)]
 struct Basis {
-    /// The messages it shows, as in [`Stretch`], by id.
     line: Vec<(NodeId, Vec<NodeId>, Option<NodeId>)>,
     around: Around,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Around {
-    /// The chat of the section it stands in.
     section: NodeId,
-    /// [`Ctx::cut_from_branch`]: that is another chat.
     cut_from_branch: Option<bool>,
-    /// The selected window says the mode of the keys.
     keys: Option<Mode>,
 }
 
@@ -201,7 +176,6 @@ impl Basis {
         }
     }
 
-    /// It is what [`Self::of`] would make of these.
     fn holds(&self, line: &[Stretch], around: &Around, nodes: &[Node]) -> bool {
         self.around == *around
             && self.line.len() == line.len()
@@ -217,13 +191,10 @@ impl Basis {
 struct Kept {
     made: Made,
     basis: Basis,
-    /// The times at which what it says of the time is right.
     holds: std::ops::Range<i64>,
-    /// The last derive had it.
     shown: bool,
 }
 
-/// The threads of the open chats and those of the closed ones (`chat.canvas`).
 #[derive(Debug)]
 pub(super) struct Found {
     pub(super) open: Threads,
@@ -263,13 +234,11 @@ impl PartialEq for Windows {
 pub(super) struct Making<'a> {
     cache: &'a Windows,
     outside: Outside,
-    /// The chats (of sections) whose windows are made anew; `None`: all.
     touched: Option<HashSet<NodeId>>,
     kept: HashMap<WinId, Kept>,
 }
 
 impl Windows {
-    /// The last ones, while no message came, went or moved.
     pub(super) fn threads(&self, nodes: &[Node]) -> Rc<Found> {
         let shapes = || nodes.iter().map(Shape::of);
         let mut last = self.threads.borrow_mut();
@@ -297,7 +266,6 @@ impl Windows {
 }
 
 impl Making<'_> {
-    /// `None`: the empty workspace's.
     pub(super) fn window(
         &mut self,
         ctx: &Ctx,

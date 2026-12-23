@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 struct Kept {
-    /// When the result came and its length: another result has another.
     of: (Option<i64>, usize),
     counts: Option<Arc<str>>,
     seen: bool,
@@ -18,8 +17,6 @@ thread_local! {
     static KEPT: RefCell<HashMap<(NodeId, usize), Kept>> = RefCell::default();
 }
 
-/// Read once per result, and kept while the line is shown. None while it runs, and for a call that
-/// was stopped.
 pub(super) fn test_counts(id: NodeId, index: usize, t: &ToolCall) -> Option<Arc<str>> {
     let result = t.result.as_deref()?;
     let of = (t.finished_at, result.len());
@@ -72,7 +69,6 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     }
 }
 
-/// The command ended by itself, and nobody left a part of `output` out.
 fn ended(output: &str) -> bool {
     let first = output.lines().next().unwrap_or_default();
     let gap = |line: &str| {
@@ -86,7 +82,6 @@ fn ended(output: &str) -> bool {
     first != "still running in the background" && !output.lines().any(gap)
 }
 
-/// Each as its words. Separators in quotes do not count.
 fn parts_of(command: &str) -> Vec<Vec<&str>> {
     let mut command = command.trim();
     if let Some((shell, rest)) = command.split_once(' ')
@@ -114,8 +109,6 @@ fn name_of(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// Also behind variables (`CI=1 …`) and programs that only start another (`rtk`, `timeout 60`,
-/// `npx`, `python -m`).
 fn runs_tests(words: &[&str]) -> bool {
     let [program, rest @ ..] = words else {
         return false;
@@ -167,9 +160,6 @@ impl std::ops::Add for Counts {
     }
 }
 
-/// All the end summaries in `text`, added up. `whole`: it is all that was written. If it is not,
-/// there may have been more of them: then it has to be a single one, of a tool that writes one per
-/// run.
 fn summary(text: &str, whole: bool) -> Option<Counts> {
     let all = summaries(text);
     let alone = |s: &[(Counts, bool)]| matches!(s, [(_, true)]);
@@ -179,7 +169,6 @@ fn summary(text: &str, whole: bool) -> Option<Counts> {
     all.into_iter().map(|(c, _)| c).reduce(|a, b| a + b)
 }
 
-/// Each with whether its tool writes only one per run.
 fn summaries(text: &str) -> Vec<(Counts, bool)> {
     let lines = || text.lines().map(str::trim_end);
     let one_line = |l| {
@@ -192,7 +181,6 @@ fn summaries(text: &str) -> Vec<(Counts, bool)> {
     };
     let single = lines().filter_map(one_line).chain(on_lines(lines()));
     let mut all: Vec<_> = single.map(|c| (c, true)).collect();
-    // nextest shows what a failed test wrote, which has a summary of cargo's for that one test.
     let cargo = !lines().any(|l| nextest(l).is_some());
     let many = lines().filter_map(|l| dotnet(l).or_else(|| libtest(l).filter(|_| cargo)));
     all.extend(many.map(|c| (c, false)));
@@ -203,8 +191,6 @@ fn number(s: &str) -> Option<u64> {
     s.parse::<u32>().ok().map(Into::into)
 }
 
-/// Every part a number and a word we know, else None. A tool that gives the total instead of what
-/// passed has the rest passed.
 fn tally<'a>(parts: impl Iterator<Item = &'a str>) -> Option<Counts> {
     let (mut failed, mut left_out, mut passed, mut total) = (0, 0, None, None);
     for part in parts {

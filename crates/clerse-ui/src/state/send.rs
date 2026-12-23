@@ -8,7 +8,6 @@ impl Model {
         inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
-    /// A copy of one already there is not added.
     pub fn attach(&mut self, a: AttachmentInput) {
         if let Err(why) = self.add_chip(a) {
             self.set_error(why);
@@ -24,7 +23,6 @@ impl Model {
         Ok(())
     }
 
-    /// With `images_only`, a file that is not an image is refused.
     pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) -> Result<(), String> {
         if images_only && !crate::chat::attach::is_image(path) {
             let name = path.file_name().unwrap_or(path.as_os_str());
@@ -39,13 +37,11 @@ impl Model {
         }
     }
 
-    /// A refused prompt stays in `prompt` for the view to put back.
     pub fn submit(&mut self, text: &str) -> Vec<Call> {
         self.prompt.set(text);
         self.send()
     }
 
-    /// To `node`, not to the selection. Offline, it goes back to the box of its window.
     pub fn submit_to(&mut self, node: NodeId, message: impl Into<Message>) -> Vec<Call> {
         let message = message.into();
         if !self.connected {
@@ -151,15 +147,12 @@ impl Model {
         }
     }
 
-    /// The end of its window's line, whichever message of it `id` is: sent from an older reply it
-    /// would make a branch, and only the user's own branch actions do that.
     pub(super) fn send_target(&self, id: NodeId) -> Option<NodeId> {
         let tip = self.line_of(id)?.tip;
         let node = &self.nodes[self.index_of(tip)?];
         (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
     }
 
-    /// `id` when none is loaded.
     pub(super) fn standing(&self, id: NodeId) -> NodeId {
         self.attempts(id)
             .filter(|n| !n.content.replaced)
@@ -229,8 +222,6 @@ impl Model {
         self.ask_again(user_node, None)
     }
 
-    /// Nothing for a node that is not a sent user message. Refused (`busy`), the text comes back in
-    /// the box as an armed edit (`resend`).
     pub fn resend_edited(&mut self, id: NodeId, text: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -248,7 +239,6 @@ impl Model {
             .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
     }
 
-    /// Starts with `options` and with the message's text in its box ([`Self::branch_made`]).
     pub fn branch_beside(&mut self, id: NodeId, options: TurnOptions) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -269,7 +259,6 @@ impl Model {
         self.go_to_new(call, text.unwrap_or_default())
     }
 
-    /// One undo step of `head`'s canvas, wherever the user is by now.
     pub(super) fn branch_made(&mut self, head: &Node) {
         let node_id = head.id;
         let entry = Entry::new(
@@ -294,7 +283,6 @@ impl Model {
         self.go_to_new(call, String::new())
     }
 
-    /// Or back into an empty draft there.
     pub fn branch(&mut self) -> Vec<Call> {
         let Some(project_id) = self.project else {
             self.status = "add a project first: ctrl-n".into();
@@ -322,8 +310,6 @@ impl Model {
     }
 }
 
-/// What the nearest message at or above `from` that names a model or a level was sent with: where it
-/// names only one, the other was the CLI's own choice.
 pub(crate) fn inherited_options<'a>(
     from: NodeId,
     node: impl Fn(NodeId) -> Option<&'a Node>,

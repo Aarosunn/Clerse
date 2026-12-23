@@ -1,5 +1,3 @@
-//! Tool rows and their one-line groups: what a row says, how it stands, how long it ran.
-
 use super::*;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::{Agent, AgentStatus};
@@ -67,8 +65,6 @@ pub(super) fn tool_row(
     }
 }
 
-/// The path of a file inside `folder`, the workspace's, from there on. A request's card shows it
-/// whole.
 pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
     if !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
         return target;
@@ -89,7 +85,6 @@ pub(super) fn from_folder(path: String, folder: &str) -> String {
     }
 }
 
-/// Its verb and what it does it to.
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
         ToolKind::Command => (
@@ -111,8 +106,6 @@ pub(super) fn agent_task(t: &ToolCall, a: Option<&Agent>) -> String {
     plain_line(&known.unwrap_or_else(|| str_of(&t.input, "description")))
 }
 
-/// The CLI answers the call at once when it runs the agent in the background, so by itself the line
-/// would say it is done.
 pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     row.target = agent_task(t, Some(a));
     let goes_on = |end: i64| {
@@ -134,7 +127,6 @@ pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     };
 }
 
-/// The user denied the tool or put it off, or the approval timed out (the daemon's typed outcome).
 pub(crate) fn rejected(t: &ToolCall) -> bool {
     rejection_label(t).is_some()
 }
@@ -164,7 +156,6 @@ pub(super) fn stop_word(stop: ToolStop) -> &'static str {
     }
 }
 
-/// An edit tool that errored for a reason other than the user's denial: it changed nothing.
 pub(super) fn failed_edit(t: &ToolCall) -> bool {
     t.kind == ToolKind::Edit && t.is_error && !rejected(t) && t.stop(true).is_none()
 }
@@ -182,7 +173,6 @@ pub(super) fn reason(t: &ToolCall) -> String {
     }
 }
 
-/// Run time starts when the user answered the approval, else at `tool_use`.
 pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<String> {
     let start = t
         .permission
@@ -258,19 +248,15 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     }
 }
 
+pub(crate) const EDITED_PATH: [&str; 2] = ["file_path", "notebook_path"];
+
 pub(crate) fn target(input: &Value) -> String {
-    [
-        "file_path",
-        "notebook_path",
-        "command",
-        "path",
-        "pattern",
-        "url",
-    ]
-    .iter()
-    .map(|k| str_of(input, k))
-    .find(|s| !s.is_empty())
-    .unwrap_or_default()
+    EDITED_PATH
+        .iter()
+        .chain(&["command", "path", "pattern", "url"])
+        .map(|k| str_of(input, k))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
 }
 
 fn line_counts(t: &ToolCall) -> (usize, usize) {

@@ -1,7 +1,3 @@
-//! Shapes that look the same frame after frame, cut into triangles once: that is most of what a
-//! still shape costs. A shape is kept at (0, 0) under all that its triangles depend on (outline,
-//! size, pen) and moved to where it is painted.
-
 use gpui::{Path, Pixels};
 
 const MOST: usize = 32;
@@ -20,8 +16,6 @@ impl<K> Kept<K> {
         self.made.len()
     }
 
-    /// The path that `is` finds by its key, else the one `make` gives. `None`: lyon could not cut
-    /// it; that is tried again the next time.
     pub(crate) fn path(
         &mut self,
         is: impl Fn(&K) -> bool,

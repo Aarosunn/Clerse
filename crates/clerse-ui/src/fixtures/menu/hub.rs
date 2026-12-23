@@ -916,6 +916,16 @@ fn waiting(name: &str) -> Option<MenuScene> {
             ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
         };
     }
+    if name == "hub-waiting-folder" {
+        let at = (l.pending[1].project_id, l.pending[1].node_id);
+        let agent = |id: i64, task: &str| {
+            serde_json::from_value(json!({"id": id, "project_id": at.0, "chat_id": at.1,
+                "parent_node_id": at.1, "tool_call_id": id.to_string(), "description": task,
+                "status": "running", "asks_folder": true, "started_at": NOW - 300_000}))
+            .expect("an agent")
+        };
+        l.folder_waits = vec![agent(1, "Check the links"), agent(2, "Read the notes")];
+    }
     if name.starts_with("hub-waiting-long") {
         l.pending[0].input = json!({"command": long_script()});
     }
@@ -931,6 +941,7 @@ fn waiting(name: &str) -> Option<MenuScene> {
         "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" | "hub-waiting-long" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
         "hub-waiting-question" => &["j", "j", "j", "j", "j"],
+        "hub-waiting-folder" => &["j", "j", "j", "j", "j", "j"],
         "hub-waiting-keys" => &["?"],
         "hub-waiting-change" | "hub-waiting-long-all" => &["e"],
         _ => return None,

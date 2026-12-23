@@ -98,7 +98,6 @@ pub fn btw_loader() -> Div {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Badge {
     pub text: SharedString,
-    /// One of what it counts wants to be looked at.
     pub hot: bool,
 }
 
@@ -113,7 +112,6 @@ impl Badge {
 
 #[derive(Clone)]
 pub struct RoundButton {
-    /// Unique on screen.
     pub id: SharedString,
     pub tip: SharedString,
     pub icon: Icon,
@@ -122,7 +120,6 @@ pub struct RoundButton {
     pub on_click: RingHandler,
 }
 
-/// Degrees from the horizontal, y down.
 fn fan_angle(i: usize, n: usize) -> f32 {
     let spread = match n {
         0 | 1 => return 0.,
@@ -133,7 +130,6 @@ fn fan_angle(i: usize, n: usize) -> f32 {
     -spread + 2. * spread * i as f32 / (n - 1) as f32
 }
 
-/// Around `anchor`, the middle of the window's left edge, in design px.
 pub fn fan_item_centres(anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
     (0..n)
         .map(|i| {
@@ -167,8 +163,6 @@ pub fn fan_duration_ms(n: usize, closing: bool) -> u64 {
     }
 }
 
-/// How far out the bump and each of `n` buttons are (0 shut .. 1 open, eased) `ms` into the open
-/// motion, or into the closing one.
 pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
     let stagger = |i: usize| (i as u64 * motion::FAN_BUTTON_STAGGER_MS) as f32;
     if closing {
@@ -187,13 +181,10 @@ pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
     }
 }
 
-/// `None`: not drawn (an invisible button would still catch the pointer). `Some(false)`: drawn, but
-/// takes no clicks.
 pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
     (p > 0.).then_some(!closing)
 }
 
-/// `scale`: of its full size, in a box of its full size. `live`: it takes clicks.
 pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
     let badge = b.badge.map(|b| {
@@ -226,8 +217,6 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                     .child(b.text),
             )
     });
-    // gpui paints a border over what is in its box, and the button's line would cross the badge:
-    // the line is a child too, under the badge.
     let edge = div()
         .absolute()
         .top_0()
@@ -272,9 +261,6 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .children(badge)
 }
 
-/// A zero-size element to put at the anchor (the middle of the window's left edge). `motion` keys
-/// the open or, with `closing`, the closing motion; the caller drops a closing fan after
-/// [`fan_duration_ms`]. Hover is the caller's: [`fan_hit`].
 pub fn arc_fan(
     buttons: Vec<RoundButton>,
     edge_line: u32,

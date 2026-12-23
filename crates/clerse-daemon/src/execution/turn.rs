@@ -1,7 +1,7 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -14,8 +14,8 @@ use crate::features::spawned::{Calls, Spawned};
 use crate::features::{changed, folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
-    ProjectId, ViewId,
+    AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
+    NodeStatus, PermissionMode, ProjectId, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -214,9 +214,10 @@ impl Turn {
         {
             let replayed = self.node.content.replayed.take();
             let text = std::mem::replace(&mut prompt.text, text);
+            let was_replayed = replayed.is_some();
             self.retry = Some(Retry::Text(Told { text, replayed }));
             self.cost_base = cost_base;
-            if replayed.is_some() {
+            if was_replayed {
                 self.save();
                 self.emit(Event::NodeUpdated {
                     node: self.node.clone(),
@@ -234,11 +235,18 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
-            let along = match retry {
-                Retry::Text(_) => vec![],
+            let linked = match retry {
+                Retry::Text(_) => Some(Default::default()),
                 Retry::History { .. } => self.link_again(&mut prompt),
             };
-            let Some(told) = retry.told(&self.app, along) else {
+            let told = linked.and_then(|(along, left_out)| {
+                let mut told = retry.told(&self.app, along)?;
+                if !left_out.is_empty() {
+                    told.replayed.get_or_insert_default().views_left_out = left_out;
+                }
+                Some(told)
+            });
+            let Some(told) = told else {
                 self.fail(
                     EndReason::CliError,
                     "the CLI no longer has this chat's session, and the chat could not be read"
@@ -258,36 +266,39 @@ impl Turn {
         }
     }
 
-    /// The linked Views go with `prompt` again. All the Views that it has then.
-    fn link_again(&self, prompt: &mut Prompt) -> Vec<ViewId> {
+    /// The linked Views go with `prompt` again. All the Views that it has then, and those left out.
+    /// `None`: it is not known which are linked.
+    fn link_again(&self, prompt: &mut Prompt) -> Option<(Vec<ViewId>, Vec<LeftOutView>)> {
         let Some(message) = self.node.parent_id else {
-            return vec![];
+            return Some(Default::default());
         };
-        let (mut along, linked) = match views::linked_again(&self.app, message) {
-            Ok(found) => found,
-            Err(e) => {
-                let e = e.message;
-                eprintln!("clerse-daemon: node {message}: linked Views left out: {e}");
-                return vec![];
-            }
-        };
-        let all = prompt
-            .attachments
-            .iter()
-            .chain(linked.iter().map(|(_, a)| a));
-        match check_attachments(all) {
-            Ok(_) => {
-                for (view, a) in linked {
-                    along.push(view);
+        let again = views::linked_again(&self.app, message)
+            .inspect_err(|e| eprintln!("clerse-daemon: node {message}: {}", e.message))
+            .ok()?;
+        let (mut along, mut left_out) = (again.brought, again.unread);
+        let images = drivers::capabilities(self.setup.cli.driver).images;
+        for (view_id, a) in again.linked {
+            let fits = match a.kind {
+                AttachmentKind::Image if !images => Err("the CLI takes no images".into()),
+                _ => {
+                    check_attachments(prompt.attachments.iter().chain([&a])).map_err(|e| e.message)
+                }
+            };
+            match fits {
+                Ok(_) => {
+                    along.push(view_id);
                     prompt.attachments.push(a);
                 }
+                Err(why) => {
+                    eprintln!("clerse-daemon: node {message}: View {view_id} left out: {why}");
+                    left_out.push(LeftOutView {
+                        view_id,
+                        name: a.name,
+                    });
+                }
             }
-            Err(e) => eprintln!(
-                "clerse-daemon: node {message}: linked Views left out: {}",
-                e.message
-            ),
         }
-        along
+        Some((along, left_out))
     }
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {

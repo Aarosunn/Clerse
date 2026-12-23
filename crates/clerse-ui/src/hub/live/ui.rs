@@ -52,7 +52,7 @@ pub enum Click {
     Canvas,
     Daemon,
     New,
-    RestartDaemon,
+    RestartDaemon(Press),
     Pointer,
     List,
     Search,
@@ -64,7 +64,6 @@ pub enum Click {
     Drop(usize),
     Key(KeyBtn),
     Timeout(u64),
-    /// "Questions" in Settings: they wait until the user answers (true), or not.
     QuestionsWait(bool),
     When(bool),
     WhenPick(usize),
@@ -141,7 +140,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             toggle(st);
             None
         }
-        Click::RestartDaemon => Some(Action::RestartDaemon),
+        Click::RestartDaemon(press) => Some(Action::RestartDaemon(press)),
         Click::New => can_add(st).then_some(Action::PickFolder),
         Click::Nav(_)
         | Click::Collection(_)

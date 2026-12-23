@@ -1,34 +1,30 @@
-//! Why the app has no daemon to work with: none answers, or it is of another version (ADR 0027).
-
 use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
+use serde::{Deserialize, Serialize};
 
-/// A press means the reason that was shown, whatever the try under way finds: only
-/// [`Press::RestartNow`] may end what an old daemon still does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
     TryAgain,
     RestartNow,
     GoOn,
 }
 
+impl Press {
+    pub fn label(self) -> &'static str {
+        match self {
+            Press::TryAgain => "Try again",
+            Press::RestartNow => "Restart now",
+            Press::GoOn => "Go on",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoDaemon {
     Down(String),
-    /// For longer than usual: what it says it does, if anything.
     Starting(Option<String>),
-    /// An older one still works. `restarting`: the user asked not to wait for it.
-    Old {
-        work: Work,
-        restarting: bool,
-    },
-    /// v0.1.0's, which a client can't stop.
+    Old { work: Work, restarting: bool },
     BeforeVersions,
-    /// `replaced`: this window worked with an older one before, so it is the old part; else the
-    /// installation is.
-    Newer {
-        replaced: bool,
-    },
-    /// Ours runs on an empty canvas: the data of a development build is at this path now.
+    Newer { replaced: bool },
     PutAside(String),
 }
 
@@ -83,16 +79,6 @@ impl NoDaemon {
         }
     }
 
-    pub fn button(&self) -> Option<&'static str> {
-        self.offers().map(|press| match press {
-            Press::TryAgain => "Try again",
-            Press::RestartNow => "Restart now",
-            Press::GoOn => "Go on",
-        })
-    }
-
-    /// What shows until the next try has ended. A reason `press` does not answer keeps its own
-    /// button.
     pub fn pressed(&mut self, press: Press) {
         match (&mut *self, press) {
             (NoDaemon::Down(_), _) | (NoDaemon::PutAside(_), Press::GoOn) => {
@@ -140,18 +126,12 @@ fn still_runs(r: &Work) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Age {
     Same,
-    /// Ours by its number, but another build was installed since it started.
-    Replaced {
-        work: Work,
-    },
-    Older {
-        work: Work,
-    },
+    Replaced { work: Work },
+    Older { work: Work },
     BeforeVersions,
     Newer,
 }
 
-/// `Err` is a refusal that says nothing about the version.
 pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
     use std::cmp::Ordering::*;
     match answer {
@@ -169,7 +149,6 @@ pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
     }
 }
 
-/// A suffix ("-rc1") does not count.
 fn release(version: &str) -> Vec<u32> {
     version
         .split(['-', '+'])

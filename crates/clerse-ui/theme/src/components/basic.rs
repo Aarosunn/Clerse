@@ -6,8 +6,43 @@ use gpui::{
     SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
-/// A ring `w` wide, `gap` outside the box of the positioned element it is put in (design px). A
-/// border: gpui draws nothing for a shadow without blur.
+pub(super) fn newest<T: Default + 'static>(
+    key: ElementId,
+    now: T,
+    window: &mut Window,
+) -> std::rc::Rc<std::cell::RefCell<T>> {
+    let cell = window.with_global_id(key, |key, window| {
+        window.with_element_state(
+            key,
+            |cell: Option<std::rc::Rc<std::cell::RefCell<T>>>, _| {
+                let cell = cell.unwrap_or_default();
+                (cell.clone(), cell)
+            },
+        )
+    });
+    *cell.borrow_mut() = now;
+    cell
+}
+
+pub(super) fn newest_handler<H: Clone + 'static>(
+    key: ElementId,
+    now: H,
+    through: impl FnOnce(std::rc::Rc<std::cell::RefCell<H>>) -> H,
+    window: &mut Window,
+) -> H {
+    type Kept<H> = (std::rc::Rc<std::cell::RefCell<H>>, H);
+    window.with_global_id(key, |key, window| {
+        window.with_element_state(key, |kept: Option<Kept<H>>, _| {
+            let (cell, handler) = kept.unwrap_or_else(|| {
+                let cell = std::rc::Rc::new(std::cell::RefCell::new(now.clone()));
+                (cell.clone(), through(cell))
+            });
+            *cell.borrow_mut() = now;
+            (handler.clone(), (cell, handler))
+        })
+    })
+}
+
 pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
     let out = gap + w;
     div()
@@ -111,7 +146,6 @@ pub fn dot(state: DotState) -> Div {
     dot_sized(state, core)
 }
 
-/// `core`: design px. A running dot's ring is twice as wide.
 pub fn dot_sized(state: DotState, core: f32) -> Div {
     let d = div().flex_none().size(u(core)).rounded_full();
     match state {
@@ -171,7 +205,6 @@ pub fn toggle(on: bool) -> Div {
     }
 }
 
-/// `fraction`: 0..1. `width`: design px.
 pub fn slider(fraction: f32, width: f32) -> Div {
     let f = fraction.clamp(0., 1.);
     let thumb = 16.;
@@ -210,11 +243,8 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 
 #[derive(IntoElement, Clone, Debug, Default, PartialEq)]
 pub struct ContextMeter {
-    /// 0..1. `None`: not known.
     pub share: Option<f32>,
-    /// What a branch had from its parent before its first message, 0..1.
     pub inherited: Option<f32>,
-    /// The CLI is about to compact.
     pub warn: bool,
     pub label: SharedString,
     pub open: bool,
@@ -295,7 +325,6 @@ pub fn drop_overlay() -> Div {
         )
 }
 
-/// Slides a new value up into place. The first draw is still: only a change plays.
 #[derive(IntoElement)]
 pub struct Swap {
     key: ElementId,

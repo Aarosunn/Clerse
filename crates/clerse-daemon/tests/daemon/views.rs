@@ -202,6 +202,50 @@ async fn linked_views_go_again_when_the_history_goes_as_text() {
 }
 
 #[tokio::test]
+async fn a_reply_names_the_linked_views_that_a_lost_session_left_out() {
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let link = async |c: &mut Client, title: &str, text: String| {
+        let item = json!({"kind": "note", "title": title, "text": text});
+        let view = json!({"project_id": pid, "linked_id": root, "item": item});
+        c.call("view.create", view).await;
+    };
+    // As many as one message may have.
+    for n in 0..20 {
+        link(&mut c, &format!("note {n}"), format!("text {n};")).await;
+    }
+    let a1 = c.turn(root, "hi").await;
+    link(&mut c, "one more", "try x".into()).await;
+    let a2 = c.turn(a1, "next").await;
+    let nodes = c.nodes(pid).await;
+    let content = |id| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert!(content(a2).resume_fallback, "{:?}", content(a2).error);
+    assert_eq!(content(a1).replayed, None);
+    let left_out = &content(a2).replayed.as_ref().unwrap().views_left_out;
+    let names: Vec<_> = left_out.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["note 19"], "after what it brings itself");
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation") && line.contains("try x"));
+    let told = line.matches("text 19;").count();
+    assert_eq!(told, 1, "only with the message that had it");
+
+    let brought = |nodes: &[Node], reply| -> Vec<String> {
+        let parent = nodes.iter().find(|n| n.id == reply).unwrap().parent_id;
+        let sent = nodes.iter().find(|n| Some(n.id) == parent).unwrap();
+        (sent.content.attachments.iter())
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    let a3 = c.turn(a2, "with room").await;
+    assert_eq!(brought(&c.nodes(pid).await, a3), ["note 19"]);
+    let a4 = c.turn(a3, "and on").await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(brought(&nodes, a4), ["one more"], "left out by that one");
+}
+
+#[tokio::test]
 async fn the_history_as_text_tells_the_views_that_no_longer_go_along() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

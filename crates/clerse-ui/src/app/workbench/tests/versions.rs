@@ -677,3 +677,56 @@ fn a_changed_message_that_goes_out_of_sight_comes_back_changed(cx: &mut TestAppC
         assert_eq!(edited(cx), back);
     }
 }
+
+#[gpui::test]
+fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let nodes = [
+        said(1, None, Role::User, "Make the timeout configurable"),
+        said(2, Some(1), Role::Assistant, "A clamped field"),
+        said(3, Some(2), Role::User, "Deny when the timer fires"),
+        said(4, Some(3), Role::Assistant, "Done"),
+        branch_5(true),
+        said(6, Some(5), Role::Assistant, "Bash 30 s"),
+    ]
+    .map(|n| clerse_protocol::Node {
+        id: n.id + 20,
+        project_id: 2,
+        parent_id: n.parent_id.map(|p| p + 20),
+        content: clerse_protocol::NodeContent {
+            branch_of: n.content.branch_of.map(|b| b + 20),
+            ..n.content
+        },
+        ..n
+    });
+    let change = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                f(&mut l.model);
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+    };
+    let there = crate::hub::live::Action::Open {
+        project: 2,
+        node: Some(26),
+    };
+    change(cx, &|m| {
+        m.projects.push(crate::state::tests::project(2, "b"))
+    });
+    change(cx, &|m| drop(m.perform(there.clone())));
+    change(cx, &|m| {
+        m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(nodes)));
+    });
+    change(cx, &|m| {
+        let layout = json!(CanvasLayout::default());
+        m.on_response(&Call::CanvasGet { project_id: 2 }, Ok(layout));
+    });
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!(l.model.selected, Some(26));
+        assert_eq!(l.docks.len(), 1);
+        assert!(!l.hidden.contains(&26), "its version shows");
+    });
+}

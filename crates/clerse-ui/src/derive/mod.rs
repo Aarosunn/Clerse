@@ -321,7 +321,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             selected: None,
             views_lit: false,
             zoom_percent: ui.zoom_percent,
-            inbox: model.permissions.len() as u32,
+            inbox: model.waiting_count() as u32,
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
@@ -1062,7 +1062,7 @@ pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::folder_card;
+pub(crate) use folder::{FOLDER_TITLE, folder_card};
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};

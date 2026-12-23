@@ -169,7 +169,7 @@ fn no_daemon(cx: &Ctx) -> Option<Empty> {
         message: s(no.title()),
         sub: Some(no.why()),
         new_canvas: None,
-        restart: no.button().map(s),
+        restart: no.offers(),
     })
 }
 

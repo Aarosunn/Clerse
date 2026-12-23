@@ -24,7 +24,6 @@ impl CodeRun {
     }
 }
 
-/// `fade`: how much of the text's opacity is taken away, 0..1.
 pub fn code_text(runs: &[CodeRun], fade: f32) -> StyledText {
     let mut line = String::new();
     let mut marks = Vec::with_capacity(runs.len());
@@ -48,9 +47,7 @@ pub fn code_text(runs: &[CodeRun], fade: f32) -> StyledText {
 pub trait Lines: 'static {
     fn count(&self) -> usize;
     fn text(&self, i: usize) -> &str;
-    /// The text cut into coloured runs; empty draws it plain.
     fn runs(&self, i: usize) -> Vec<CodeRun>;
-    /// Whether these are the lines of `was`, in the same colours. Asked in every frame.
     fn same(&self, was: &Self) -> bool;
 }
 

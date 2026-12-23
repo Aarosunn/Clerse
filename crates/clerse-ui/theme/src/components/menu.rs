@@ -10,8 +10,6 @@ pub fn page_title(t: &str) -> Div {
     text_w(TYPE_MENU_TITLE, TEXT, WEIGHT_SEMIBOLD).child(sh(t))
 }
 
-/// One column of a table, shared by its head and its rows. Without a `width` it is the flexible
-/// one.
 #[derive(Clone, Debug)]
 pub struct Column {
     pub name: SharedString,
@@ -73,7 +71,6 @@ pub fn settings_card() -> Div {
         .flex_col()
 }
 
-/// Goes in a [`settings_card`]. `last` drops the divider. `focused`: the keys are on it.
 pub fn setting_row(
     title: &str,
     description: &str,
@@ -169,7 +166,6 @@ pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
     )
 }
 
-/// The caller adds the click that closes it.
 pub fn keys_sheet(panel: impl IntoElement) -> Div {
     div()
         .absolute()
@@ -185,7 +181,6 @@ pub fn keys_sheet(panel: impl IntoElement) -> Div {
         .child(panel)
 }
 
-/// Rows per column, and the width of the keycap column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeysGrid {
     pub rows: usize,
@@ -203,7 +198,6 @@ impl KeysGrid {
     };
 }
 
-/// The groups stand side by side, each `(heading, [(keycaps, what it does)])`.
 pub fn keys_panel_in(
     grid: KeysGrid,
     title: &str,

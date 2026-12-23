@@ -14,11 +14,9 @@ pub enum DiffKind {
 
 pub struct DiffLine {
     pub n: u32,
-    /// A context line's number in the new file, where it differs from `n`.
     pub new_n: Option<u32>,
     pub text: SharedString,
     pub kind: DiffKind,
-    /// The text cut into coloured runs; empty draws it plain.
     pub runs: Vec<CodeRun>,
 }
 
@@ -89,7 +87,6 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
 
 pub trait DiffLines: Lines {
     fn kind(&self, i: usize) -> DiffKind;
-    /// The number of line `i`, and that of a context line in the new file where it differs.
     fn number(&self, i: usize) -> (u32, Option<u32>);
 }
 
@@ -206,7 +203,6 @@ impl<L: DiffLines> RowSource for Preview<L> {
     }
 }
 
-/// `more`: the [`diff_more`] line, if some were left out.
 pub fn diff_preview(
     id: impl Into<ElementId>,
     lines: impl DiffLines,
@@ -242,7 +238,6 @@ pub fn diff_more(
         .child(SharedString::from(format!("\u{2026} {n} more line{s}")))
 }
 
-/// `path` cut from its start to at most `max` characters.
 pub fn path_tail(path: &str, max: usize) -> String {
     let n = path.chars().count();
     if n <= max {
@@ -253,8 +248,6 @@ pub fn path_tail(path: &str, max: usize) -> String {
     format!("\u{2026}{tail}")
 }
 
-/// How many characters of the path fit, and whether the hunk count does. The path gives way first,
-/// down to [`PATH_LEAST`]; then the count goes whole. `rest`, `nav`: characters.
 fn head_room(width: f32, new_file: bool, rest: usize, nav: usize) -> (usize, bool) {
     let advance = TYPE_MONO_SMALL * MONO_ADVANCE;
     let badge = if new_file {
@@ -275,7 +268,6 @@ const DIFF_HEAD_PAD_L: f32 = 14.;
 const DIFF_HEAD_PAD_R: f32 = 10.;
 const DIFF_BADGE_PAD: f32 = 7.;
 
-/// `width`: the card's, which says what of the head fits.
 pub fn diff_head(
     path: &str,
     width: f32,

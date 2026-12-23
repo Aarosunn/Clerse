@@ -1,6 +1,3 @@
-//! The context panel's numbers: the daemon's snapshot of what fills the model's window, as the
-//! theme's [`ContextData`]. The categories and ids are the CLI's own.
-
 use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
 use clerse_theme::{
     Icon,
@@ -39,16 +36,12 @@ fn look(c: &ContextCategory) -> (u32, Icon) {
     }
 }
 
-/// What a CLI said of the window after its last full answer.
 #[derive(Clone, Copy)]
 pub(super) enum Since {
     All(u64),
-    /// What the chat takes of it, now that it was summarised.
     Chat(u64),
 }
 
-/// Only the chat grew or shrank. `None`: `u` does not say how much of it the chat was, and that is
-/// needed.
 pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage> {
     let mut u = u.clone();
     let row = |u: &ContextUsage, is: fn(&ContextCategory) -> bool| {
@@ -75,9 +68,6 @@ pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage>
     Some(u)
 }
 
-/// `snapshot` is the daemon's breakdown at the end of the last finished turn; without it the
-/// header-only `tokens` stand alone. `window` counts when no snapshot says it, `linked` are the
-/// tokens of the Views linked to the chat (they ride its next turn).
 pub fn context_data(
     snapshot: Option<&ContextUsage>,
     tokens: Option<u64>,

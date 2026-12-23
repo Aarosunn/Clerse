@@ -341,8 +341,6 @@ pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
         .py(u(3. * k))
 }
 
-/// [`plan_note`] after the sentence before it; [`plan_note_inline_w`] is the room it takes on the
-/// line.
 pub fn plan_note_inline(size: f32, done: usize, total: usize) -> Div {
     let k = size / TOOL_ROW_TYPE;
     plan_note_row(k, done, total)
@@ -351,7 +349,6 @@ pub fn plan_note_inline(size: f32, done: usize, total: usize) -> Div {
         .px(u(PLAN_NOTE_INLINE_PAD * k))
 }
 
-/// Design px.
 pub fn plan_note_inline_w(size: f32, done: usize, total: usize) -> f32 {
     let k = size / TOOL_ROW_TYPE;
     let chars = "Progress".len() + plan_note_words(done, total).chars().count();

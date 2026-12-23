@@ -35,7 +35,6 @@ fn on_path(name: &str) -> bool {
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
-/// Blocks until the terminal exits. `Ok(None)`: closed without a folder.
 pub fn pick_with_yazi() -> Result<Option<String>, String> {
     if !on_path("yazi") {
         return Err("yazi is not installed".into());

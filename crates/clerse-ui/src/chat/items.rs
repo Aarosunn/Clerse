@@ -15,9 +15,7 @@ use crate::state::side_windows::SideKind;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolClick {
-    /// A summary line, by the index of its first tool use.
     Group(usize),
-    /// Index into the reply's tools.
     Open(usize),
     Minimise,
     Restore,
@@ -50,7 +48,6 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     }
 }
 
-/// `key` tells this item's lines apart from the others'. `on`: `None` for plain lines.
 pub fn tool_view(
     it: &Item,
     size: f32,
@@ -119,7 +116,12 @@ pub fn tool_view(
         let row = ui::tool_row_warned(
             size,
             wrench,
-            [&r.verb, &r.target, "", &r.note()],
+            ui::ToolText {
+                lead: &r.verb,
+                rest: &r.target,
+                counts: "",
+                note: &r.note(),
+            },
             dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
             also(r),
@@ -164,7 +166,12 @@ pub fn tool_view(
             let head = ui::tool_row_warned(
                 size,
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
-                [&g.lead, &g.rest, counts, &note],
+                ui::ToolText {
+                    lead: &g.lead,
+                    rest: &g.rest,
+                    counts,
+                    note: &note,
+                },
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 mark,
@@ -439,8 +446,6 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
         .collect()
 }
 
-/// What a request card shows under its head: what else an allow covers, then every file of an edit
-/// over its change. Until the card is open, the first few rows of the change.
 pub fn perm_preview(
     p: &crate::canvas::scene::PermissionCard,
     key: &str,

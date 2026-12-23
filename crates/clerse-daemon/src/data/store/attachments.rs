@@ -1,6 +1,6 @@
 use super::{DbResult, Store, enum_str, now_ms, to_json};
 use clerse_protocol::{
-    Attachment, AttachmentId, AttachmentInput, AttachmentRef, ProjectId, ViewId,
+    Attachment, AttachmentId, AttachmentInput, AttachmentRef, NodeId, ProjectId, ViewId,
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -37,6 +37,22 @@ impl Store {
             size,
             view_id,
         })
+    }
+
+    /// By reply, of those among `replies` that left some out.
+    pub fn views_left_out(&self, replies: &[NodeId]) -> DbResult<HashMap<NodeId, Vec<ViewId>>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT n.id, v.value ->> '$.view_id'
+             FROM nodes n, json_each(n.content_json, '$.replayed.views_left_out') v
+             WHERE n.id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut all: HashMap<NodeId, Vec<ViewId>> = HashMap::new();
+        for row in stmt.query_map([to_json(&replies)], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (reply, view) = row?;
+            all.entry(reply).or_default().push(view);
+        }
+        Ok(all)
     }
 
     pub fn view_attachments(

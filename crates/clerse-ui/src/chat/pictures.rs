@@ -1,7 +1,3 @@
-//! The pictures of messages already sent. A row that draws one holds it ([`SentPicture`]), and gpui
-//! lets a row's state go with the first frame that does not draw it: with its last holder the
-//! picture is freed. Its size stays, so its message is as high when it comes back.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -30,11 +26,9 @@ struct Sent {
 enum State {
     Wanted,
     Asked,
-    /// Its base64, until its turn to be made comes.
     Here(String),
     Making(Task<()>),
     Made(Arc<RenderImage>),
-    /// The daemon does not have it, or it cannot be read.
     Broken,
 }
 
@@ -88,7 +82,6 @@ impl SentPictures {
             return;
         }
         if let Some(State::Made(p)) = self.list.remove(&id).map(|s| s.state) {
-            // `App::drop_image` misses a window that is being updated.
             cx.defer(move |cx| cx.drop_image(p, None));
         }
         self.make_next(cx);
@@ -145,7 +138,6 @@ impl SentPictures {
                 }
                 None => State::Broken,
             };
-            // This runs in that task: dropping it here would stop it halfway.
             if let State::Making(done) = std::mem::replace(&mut sent.state, state) {
                 done.detach();
             }
@@ -198,8 +190,6 @@ impl Workbench {
     }
 }
 
-/// `pictures`: `None` in a window that shows none (a miniature without a workbench, a test).
-/// `drawn`: the row is on screen, not only measured.
 pub(super) fn sent_files(
     files: &[AttachmentRef],
     pictures: Option<&Entity<SentPictures>>,

@@ -92,7 +92,10 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     draw(cx);
     let pressed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.pressed);
     assert_eq!(pressed, Some(crate::state::Press::TryAgain));
-    let says = |cx: &mut VisualTestContext| wb.update(cx, |t, cx| t.no_daemon_notice(cx).is_some());
+    let says = |cx: &mut VisualTestContext| {
+        let c = crate::app::chrome::canvas_rect(1600., 1000.);
+        wb.update(cx, |t, cx| t.no_daemon_notice(c, cx).is_some())
+    };
     assert!(says(cx), "until one answers");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
@@ -134,6 +137,63 @@ fn start_with_chats(
     }
     play(cx);
     (wb, cx)
+}
+
+#[gpui::test]
+fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut TestAppContext) {
+    let (wb, cx) = start_with_chats(json!(null), cx);
+    let change = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| f(&mut l.model)));
+        draw(cx);
+    };
+    let chat = cx.debug_bounds("win-5").expect("the chat");
+    change(cx, &|m| m.on_disconnected("gone"));
+    assert!(cx.debug_bounds("canvas-restart").is_none(), "not tried yet");
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+    });
+    let notice = cx.debug_bounds("canvas-no-daemon").expect("why");
+    let c = crate::app::chrome::canvas_rect(1600., 1000.);
+    for win in ["win-1", "win-3", "win-5"] {
+        let covered = cx.debug_bounds(win).is_some_and(|w| w.intersects(&notice));
+        assert!(!covered, "{win} under {notice:?}");
+    }
+    let bar = px(c.x + crate::canvas::fit::popout_start(c, crate::canvas::fit::BAR_LEN));
+    assert!(notice.right() < bar && notice.bottom() < px(c.y + c.h));
+    assert_eq!(cx.debug_bounds("win-5"), Some(chat), "the chats stay");
+    let model = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            (m.pressed, m.unreachable().cloned())
+        })
+    };
+    assert_eq!(model(cx).0, None, "it starts none by itself");
+    let button = cx.debug_bounds("canvas-restart").unwrap();
+    let old = NoDaemon::Old {
+        work: Default::default(),
+        restarting: false,
+    };
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::default());
+    change(cx, &|m| m.on_unreachable(old.clone()));
+    let instead = cx.debug_bounds("canvas-restart").unwrap();
+    assert!(instead.contains(&button.center()), "in the same place");
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        model(cx),
+        (None, Some(old.clone())),
+        "pressed on another one"
+    );
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+    });
+    click(cx, button.center());
+    draw(cx);
+    let starting = Some(NoDaemon::Starting(None));
+    assert_eq!(model(cx), (Some(crate::state::Press::TryAgain), starting));
+    change(cx, &|m| {
+        m.on_connected();
+    });
+    wb.update(cx, |t, cx| assert!(t.no_daemon_notice(c, cx).is_none()));
 }
 
 fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Point<Pixels>, f32, i64) {

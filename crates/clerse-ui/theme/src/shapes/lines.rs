@@ -1,8 +1,6 @@
 use super::*;
 use gpui::{Bounds, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
 
-/// The polyline with each corner rounded by `radius`, clamped to half the shorter adjacent segment.
-/// Endpoints are kept exactly.
 pub fn boxy_line(points: &[Point<Pixels>], radius: Pixels) -> Option<Outline> {
     let pts: Vec<P> = points.iter().map(|p| point(f(p.x), f(p.y))).collect();
     let rs: Vec<f32> = (0..pts.len())
@@ -45,8 +43,6 @@ pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
     ));
 }
 
-/// Centre `c`, radius `r`, from 12 o'clock clockwise for `frac` (0..=1) of a turn, as quarter arcs:
-/// an [`Outline`] arc is under half a turn. `None` for nothing done.
 pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     let frac = frac.clamp(0., 1.);
     if frac <= 0. {
@@ -71,7 +67,6 @@ pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     })
 }
 
-/// `frac`: 0..=1.
 pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -87,17 +82,13 @@ pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-/// In screen px, at any zoom.
 pub const DOT_SIZE: f32 = 2.5;
 
-/// `None` where there is no grid.
 pub fn dot_step(zoom: f32) -> Option<f32> {
     let step = crate::tokens::DOT_GRID * zoom;
     (step > 0. && step.is_finite()).then_some(step)
 }
 
-/// `origin`: where world (0,0) is on screen. One quad, whose pattern the GPU draws: zoomed out
-/// there are tens of thousands of dots.
 pub fn paint_dot_grid(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -108,7 +99,6 @@ pub fn paint_dot_grid(
     let Some(step) = dot_step(zoom) else {
         return;
     };
-    // The pattern has a dot on the corner of its quad: start on the last dot before `bounds`.
     let dot_before = |lo: Pixels, o: Pixels| o + px(((lo - o) / px(step)).floor() * step);
     let corner = point(
         dot_before(bounds.left(), origin.x),

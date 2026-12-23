@@ -20,10 +20,7 @@ pub struct Entry {
     pub label: String,
     pub undo: Vec<Call>,
     pub redo: Vec<Call>,
-    /// The step's part in the UI, in the redo direction.
     pub local: Option<Local>,
-    /// A canvas move. Its `canvas.set` is made when the step is taken ([`Placements::applied`]), so
-    /// it is not in `undo` / `redo`.
     pub placements: Option<Placements>,
     id: u64,
 }
@@ -74,7 +71,6 @@ impl Entry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Local {
-    /// Window `win`'s children `ids` hidden (`hide`), or shown again.
     Kids {
         win: u64,
         ids: Vec<u64>,
@@ -111,7 +107,6 @@ impl std::hash::Hash for Cleared {
 }
 
 impl Local {
-    /// Done with the canvas move it goes with, not once the daemon has answered.
     pub fn at_once(&self) -> bool {
         matches!(self, Local::Side { .. })
     }
@@ -135,7 +130,6 @@ impl Local {
     }
 }
 
-/// Before and after (`None`: it stood at its derived spot). The camera is never part of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placements {
     pub project_id: ProjectId,
@@ -174,8 +168,6 @@ fn changes<K: PartialEq, T: PartialEq + Clone>(
     out
 }
 
-/// One without a target goes, one that is not there comes whole; `merge(now, from, to)` does the
-/// rest.
 fn apply_changes<K: PartialEq, T: Clone>(
     list: &mut Vec<T>,
     cs: &[Change<K, T>],
@@ -230,9 +222,6 @@ fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -
     }
 }
 
-/// Sizes, trees and windows only make sense together, so they go as one. A name, a window or a View
-/// that came since stays; so do the shown tab and the window used last, unless the step changed
-/// them.
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
     let name = |s: &SectionLayout, id| {
         (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
@@ -295,7 +284,6 @@ impl Placements {
         }
     }
 
-    /// `now` with this step taken back (`back`) or done again: only what the step changed is set.
     pub fn applied(&self, now: &CanvasLayout, back: bool) -> CanvasLayout {
         let mut out = now.clone();
         let (windows, sections) = (&mut out.windows, &mut out.sections);
@@ -314,14 +302,6 @@ impl Placements {
 }
 
 const CAP: usize = 60;
-pub const HUB_CAP: usize = 60;
-
-fn cap(s: Surface) -> usize {
-    match s {
-        Surface::Hub => HUB_CAP,
-        Surface::Canvas(_) => CAP,
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -349,22 +329,15 @@ struct Stack {
 pub struct Undo {
     stacks: HashMap<Surface, Stack>,
     ids: u64,
-    /// Oldest first.
     unsent: VecDeque<(Token, Call, Carried)>,
     tokens: u64,
-    /// By request id.
     in_flight: HashMap<u64, Carried>,
-    /// Another call of the same action or step was written, so a later failure does not undo the
-    /// whole.
     partly_written: HashSet<Carried>,
-    /// Another call of the same action or step has arrived, or may have.
     partly_arrived: HashSet<Carried>,
-    /// Steps no answer came for, until a list of the daemon tells ([`Undo::settle_lost`]).
     lost: Vec<(Surface, Entry)>,
     refused: Option<String>,
 }
 
-/// What the daemon's lists leave out once it is deleted: they tell whether a call happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listed {
     Node(NodeId),
@@ -374,7 +347,6 @@ pub enum Listed {
 }
 
 impl Listed {
-    /// What `c` deletes or brings back, and whether it is there once `c` is done.
     pub fn after(c: &Call) -> Option<(Listed, bool)> {
         Some(match c {
             Call::NodeDelete { node_id } => (Listed::Node(*node_id), false),
@@ -402,13 +374,11 @@ impl Listed {
 }
 
 impl Undo {
-    /// The caller sends `e.redo`, the action.
     pub fn push(&mut self, s: Surface, e: Entry) {
         let action = e.redo.clone();
         self.push_doing(s, e, &action);
     }
 
-    /// [`Undo::push`] for an entry whose action goes out as `action`, not as its `redo`.
     pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
         e.id = self.ids;
@@ -417,12 +387,11 @@ impl Undo {
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
-        if st.done.len() > cap(s) {
+        if st.done.len() > CAP {
             st.done.remove(0);
         }
     }
 
-    /// `p` belongs to the newest step of `s` that `undo` takes back.
     pub fn add_move(&mut self, s: Surface, undo: &Call, p: Placements) {
         let done = self.stacks.get_mut(&s).map(|st| &mut st.done);
         let made = done.and_then(|d| d.iter_mut().rev().find(|e| e.undo.contains(undo)));
@@ -445,7 +414,6 @@ impl Undo {
         (self.stacks.get(&s)).is_some_and(|st| st.done.iter().any(|e| e.undo.contains(undo)))
     }
 
-    /// `calls` go out as the undo or redo of entry `id`; `local` is that step's part in the UI.
     pub fn sent(&mut self, id: u64, local: Option<Local>, calls: &[Call]) {
         self.hand_out(id, Kind::Step, local, calls);
     }
@@ -459,8 +427,6 @@ impl Undo {
         }
     }
 
-    /// The token of each call of batch `calls` (`None`: it carries no entry), and the handed-out
-    /// tokens the batch does not hold: those calls were never sent.
     pub fn tokens_for(&self, calls: &[Call]) -> (Vec<Option<Token>>, Vec<Token>) {
         let mut out = vec![None; calls.len()];
         let mut left = vec![];
@@ -482,8 +448,6 @@ impl Undo {
         self.remove_unsent(i)
     }
 
-    /// What call `i` carries, and whether another call of the same action or step was already
-    /// written.
     fn remove_unsent(&mut self, i: usize) -> Option<(Carried, bool)> {
         let (_, _, k) = self.unsent.remove(i)?;
         let partly = if self.waits(&k) {
@@ -507,14 +471,11 @@ impl Undo {
         }
     }
 
-    /// If the daemon `refused` it, its entry leaves both lists: it did not happen.
     pub fn answered(&mut self, req: u64, refused: bool) -> Option<Carried> {
         let k = self.arrived(req)?;
         Some(self.settle(k, refused))
     }
 
-    /// [`Undo::answered`] for a call no connection wrote: fixtures and tests answer the model
-    /// directly.
     pub fn answered_unsent(&mut self, call: &Call, refused: bool) -> Option<Carried> {
         let i = self.unsent.iter().rposition(|(_, c, _)| c == call)?;
         let (k, _) = self.remove_unsent(i)?;
@@ -561,7 +522,6 @@ impl Undo {
         all.find(|e| e.id == id)
     }
 
-    /// Request `req` got no answer, but it goes out again: its entry stays.
     pub fn goes_again(&mut self, req: u64) {
         self.arrived(req);
     }
@@ -570,21 +530,18 @@ impl Undo {
         self.take_unsent(token);
     }
 
-    /// The socket closed with request `req` in flight.
     pub fn lost(&mut self, req: u64) {
         if let Some(k) = self.arrived(req) {
             self.give_up(k);
         }
     }
 
-    /// Request `req` was on its way and never reached the daemon.
     pub fn never_written(&mut self, req: u64) {
         if let Some((k, partly)) = self.take_in_flight(req) {
             self.not_written(k, partly);
         }
     }
 
-    /// What it carries, and whether another call of the same action or step has arrived.
     fn take_in_flight(&mut self, req: u64) -> Option<(Carried, bool)> {
         let k = self.in_flight.remove(&req)?;
         let partly = match self.in_flight.values().any(|c| *c == k) {
@@ -602,8 +559,6 @@ impl Undo {
         Some(k)
     }
 
-    /// Writing the call of `token` failed. The entry of an action goes, unless a part of it was
-    /// written; that of an undo or redo step waits for the daemon's lists.
     pub fn unwritten(&mut self, token: Token) {
         if let Some((k, partly)) = self.take_unsent(token) {
             self.not_written(k, partly);
@@ -618,15 +573,12 @@ impl Undo {
         }
     }
 
-    /// The call of `token` is not in the batch being written.
     pub fn skipped(&mut self, token: Token) {
         if let Some((k, _)) = self.take_unsent(token) {
             self.give_up(k);
         }
     }
 
-    /// An action keeps its entry; that of an undo or redo step waits for the lists, if they can
-    /// tell.
     fn give_up(&mut self, k: Carried) {
         if k.kind != Kind::Step {
             return;
@@ -641,14 +593,10 @@ impl Undo {
             .extend(entry.filter(|(_, e)| e.redo.iter().any(|c| Listed::after(c).is_some())));
     }
 
-    /// A step of `s` waits for the daemon's lists. No other is taken meanwhile: it would be an
-    /// older one than the user means.
     pub fn unsettled(&self, s: Surface) -> bool {
         self.lost.iter().any(|(of, _)| *of == s)
     }
 
-    /// `there`: whether a thing is there as far as the lists tell (`None`: not listed yet). A step
-    /// done in part counts as done, so `u` brings back all of it.
     pub fn settle_lost(&mut self, there: impl Fn(Surface, Listed) -> Option<bool>) {
         for (s, e) in std::mem::take(&mut self.lost) {
             let told: Option<Vec<bool>> = (e.redo.iter().filter_map(Listed::after))
@@ -710,8 +658,6 @@ impl Undo {
         st.done.last()
     }
 
-    /// Only the answer to some actions says what takes them back (`collection.delete`: the
-    /// workspaces it moved).
     pub fn amend(&mut self, id: u64, undo: Vec<Call>) {
         for st in self.stacks.values_mut() {
             if let Some(e) = st
