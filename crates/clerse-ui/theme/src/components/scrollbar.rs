@@ -223,6 +223,15 @@ pub struct ScrollList {
     key: ElementId,
     frame: Div,
     list: Stateful<Div>,
+    in_view: Option<usize>,
+}
+
+impl ScrollList {
+    /// Scrolls to child `i` of the list when it is another one than in the last frame.
+    pub fn in_view(mut self, i: Option<usize>) -> Self {
+        self.in_view = i;
+        self
+    }
 }
 
 /// `frame` holds the list in its place (give it the list's flex sizing); `list` is the div with
@@ -232,12 +241,14 @@ pub fn scroll_list(key: impl Into<ElementId>, frame: Div, list: Stateful<Div>) -
         key: key.into(),
         frame,
         list,
+        in_view: None,
     }
 }
 
 #[derive(Default)]
 struct ListState {
     scroll: ScrollHandle,
+    in_view: Option<usize>,
     offset: f32,
     scrolled_at: Option<f64>,
     redraw: motion::Redraw,
@@ -276,6 +287,10 @@ impl RenderOnce for ScrollList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.key, cx, |_, _| ListState::default());
         let scroll = state.read(cx).scroll.clone();
+        let before = state.update(cx, |s, _| std::mem::replace(&mut s.in_view, self.in_view));
+        if let Some(i) = self.in_view.filter(|_| before != self.in_view) {
+            scroll.scroll_to_item(i);
+        }
         let (seen, handle) = (state.clone(), scroll.clone());
         let view = window.current_view();
         // Painted after the list, so it reads this frame's offset.

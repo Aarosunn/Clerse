@@ -61,9 +61,12 @@ pub struct PickerAccount {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickerRows {
     pub accounts: Vec<PickerAccount>,
+    /// The rows the models' column has room for: the most models any account had when the picker
+    /// opened. A longer list scrolls, so the box keeps its size while it is open.
+    pub model_rows: usize,
     /// The levels of the chat's own model, whichever account is shown.
     pub levels: Vec<SharedString>,
-    /// The most levels any model has.
+    /// The most levels any model had then.
     pub level_rows: usize,
     /// The chat's own account, model (of that account) and level: their rows have the check.
     pub account: Option<usize>,
@@ -74,21 +77,17 @@ pub struct PickerRows {
 }
 
 impl PickerRows {
-    /// The rows the models' column keeps: the most models any account has.
-    fn model_rows(&self) -> usize {
-        self.accounts
-            .iter()
-            .map(|a| a.models.len())
-            .max()
-            .unwrap_or(0)
+    /// The height of its tallest column.
+    fn inside(&self) -> f32 {
+        let rows = |n: usize| n as f32 * ROW_H;
+        let models = rows(self.model_rows + 1) + RULE_H;
+        let sides = rows(self.accounts.len().max(self.level_rows));
+        models.max(sides)
     }
 
-    /// The box's height: its tallest column and the border.
+    /// The box's height: that and the border.
     fn height(&self) -> f32 {
-        let rows = |n: usize| n as f32 * ROW_H;
-        let models = rows(self.model_rows() + 1) + RULE_H;
-        let sides = rows(self.accounts.len().max(self.level_rows));
-        models.max(sides) + 2. * PAD + 2.
+        self.inside() + 2. * PAD + 2.
     }
 }
 
@@ -98,6 +97,8 @@ pub struct PickerView {
     /// The account whose models show.
     pub shown: usize,
     pub cursor: PickAt,
+    /// The cursor went there by key: a column that scrolls brings its row into view.
+    pub by_key: bool,
 }
 
 impl PickerView {
@@ -205,6 +206,25 @@ fn blanks(shown: usize, of: usize) -> Option<Div> {
     (shown < of).then(|| div().flex_none().h(u((of - shown) as f32 * ROW_H)))
 }
 
+/// The `rows` of a column with room for `room` of them; more of them scroll.
+fn listed(
+    key: &'static str,
+    rows: Vec<Stateful<Div>>,
+    room: usize,
+    cursor: Option<usize>,
+) -> AnyElement {
+    let list = div().flex().flex_col();
+    if rows.len() <= room {
+        return list.children(rows).into_any_element();
+    }
+    let list = (list.id(key).h(u(room as f32 * ROW_H)))
+        .overflow_y_scroll()
+        .children(rows);
+    scroll_list((key, 1_usize), div().flex_none(), list)
+        .in_view(cursor)
+        .into_any_element()
+}
+
 fn accounts(view: &PickerView, on: &Option<HitHandler>) -> Div {
     let rows = view.rows.accounts.iter().enumerate().map(|(i, a)| {
         let name = div()
@@ -245,6 +265,10 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
             .child(label(name.clone()))
             .children((own == Some(i)).then(check))
     });
+    let cursor = match view.cursor {
+        PickAt::Model(i) if view.by_key => Some(i),
+        _ => None,
+    };
     let effort = row(PickAt::Effort, view, on)
         .child(label("Effort".into()))
         .child(
@@ -271,8 +295,13 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
         .px(u(4.))
         .child(div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)));
     column(MODELS_W)
-        .children(rows)
-        .children(blanks(shown.len(), all.model_rows()))
+        .child(listed(
+            "picker-models",
+            rows.collect(),
+            all.model_rows,
+            cursor,
+        ))
+        .children(blanks(shown.len(), all.model_rows))
         .child(rule)
         .child(effort)
         .child(div().flex_none().h_0().overflow_hidden().children(widths))
@@ -284,10 +313,15 @@ fn levels(view: &PickerView, on: &Option<HitHandler>) -> Div {
             .child(label(name.clone()))
             .children((view.rows.level == Some(i)).then(check))
     });
+    let cursor = match view.cursor {
+        PickAt::Level(i) if view.by_key => Some(i),
+        _ => None,
+    };
+    let room = (view.rows.inside() / ROW_H) as usize;
     column(SIDE_W)
         .border_l_1()
         .border_color(color(CONTROL_BORDER))
-        .children(rows)
+        .child(listed("picker-levels", rows.collect(), room, cursor))
 }
 
 /// `.mrow`: its fill, and the click and the pointer told to `on`.
@@ -342,6 +376,7 @@ mod tests {
         };
         PickerRows {
             accounts: vec![account("a", 4), account("b", 2)],
+            model_rows: 4,
             level_rows: 5,
             ..Default::default()
         }
@@ -364,6 +399,7 @@ mod tests {
             rows: Arc::new(rows()),
             shown: 1,
             cursor,
+            by_key: false,
         };
         let v = at(PickAt::Model(0));
         assert_eq!(v.fill(PickAt::Model(0)), Some(CONTROL_FILL));

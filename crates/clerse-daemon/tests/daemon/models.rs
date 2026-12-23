@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const ALIASES: [&str; 4] = ["Fable", "Opus", "Sonnet", "Haiku"];
-/// What the fake CLI says, in its order.
-const SAID: [&str; 4] = ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2"];
+/// What the fake CLI says, in the aliases' order: only the names change (it says Opus first).
+const SAID: [&str; 4] = ["Fable 5.2", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5"];
 
 fn names(a: &Account) -> Vec<&str> {
     a.models.iter().map(|m| m.name.as_str()).collect()
@@ -61,7 +61,7 @@ async fn a_look_brings_the_models_of_the_cli_and_nothing_else_it_says() {
     let account = told(&mut c).await;
     assert_eq!(names(&account), SAID);
     let ids: Vec<_> = account.models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["opus", "sonnet", "haiku", "fable"]);
+    assert_eq!(ids, ["fable", "opus", "sonnet", "haiku"]);
     let levels = ["low", "medium", "high", "xhigh", "max"];
     assert_eq!(account.models[0].efforts, levels);
     let older: Vec<_> = (account.older_models.iter())

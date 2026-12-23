@@ -57,6 +57,80 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     assert_eq!(asked(cx), [1, 2, AGY.1, 4], "each time");
 }
 
+/// Where the rows stand on the screen, and what they say: the CLI's own list came, in another order,
+/// under a pointer that was on Sonnet, and the press got Fable.
+#[gpui::test]
+fn a_list_that_comes_moves_no_row_under_the_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let told = |change: &dyn Fn(&mut Vec<Account>)| {
+        let mut accounts = fixtures::accounts();
+        change(&mut accounts);
+        Incoming::msg(ServerMsg::event(Event::AccountsUpdated { accounts }))
+    };
+    let many: Vec<_> = (0..9)
+        .map(|i| clerse_protocol::Model {
+            id: format!("gpt-{i}"),
+            name: format!("GPT {i}"),
+            efforts: vec!["low".into()],
+        })
+        .collect();
+    incoming(&wb, cx, told(&|all| all[3].models.clear()));
+    let opened = |cx: &mut VisualTestContext| {
+        click_on_drawn(cx, "composer-model");
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+    };
+    let rows = ["picker-panel", "picker-account-3", "picker-model-2"];
+    let rows = [
+        rows[0],
+        rows[1],
+        rows[2],
+        "picker-effort-0",
+        "picker-level-1",
+    ];
+    let places = |cx: &mut VisualTestContext| rows.map(|r| cx.debug_bounds(r).expect(r).origin.y);
+    opened(cx);
+    let before = places(cx);
+    let on = cx.debug_bounds("picker-model-2").unwrap().center();
+    cx.simulate_mouse_move(on, None, gpui::Modifiers::none());
+    let list = || {
+        told(&|all| {
+            all[0].models.swap(0, 2);
+            all[0].models.push(many[0].clone());
+            all[3].models = many.clone();
+        })
+    };
+    incoming(&wb, cx, list());
+    draw(cx);
+    assert_eq!(
+        places(cx),
+        before,
+        "five models where there was room for four"
+    );
+    click(cx, on);
+    let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
+    let label =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| model_label(t, win, "Opus 5.5"));
+    assert_eq!(label(cx), "Sonnet 5.5");
+
+    // A list with more models than there is room for: the keys bring each into view.
+    incoming(&wb, cx, told(&|all| all[3].models.clear()));
+    opened(cx);
+    click_on_drawn(cx, "picker-account-3");
+    incoming(&wb, cx, list());
+    cx.simulate_keystrokes("l j j j j j j j");
+    draw(cx);
+    draw(cx);
+    let bounds = |cx: &mut VisualTestContext, r| cx.debug_bounds(r).expect(r);
+    let (row, effort) = (bounds(cx, "picker-model-7"), bounds(cx, "picker-effort-0"));
+    assert!(row.bottom() <= effort.top(), "{row:?} {effort:?}");
+    assert!(row.top() >= bounds(cx, "picker-panel").top());
+    cx.simulate_keystrokes("enter");
+    assert_eq!(label(cx), "GPT 7");
+}
+
 /// Picked for the next message, so that is what the pill is about.
 #[gpui::test]
 fn the_pill_says_the_mode_that_really_runs_and_why_there_is_no_bypass(cx: &mut TestAppContext) {
