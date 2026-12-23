@@ -39,8 +39,8 @@ pub(crate) struct TurnAgents {
     by_call: HashMap<String, Entry>,
     /// The CLI's id for an agent -> its tool call.
     by_native: HashMap<String, String>,
-    /// The calls whose agents are over with their turn: later lines about them change nothing.
-    over: HashSet<String>,
+    /// The agents that are over with their turn, by their calls: later lines about them change nothing.
+    over: HashMap<String, AgentId>,
     counted: Counted,
 }
 
@@ -439,7 +439,7 @@ impl TurnAgents {
             node_id,
             by_call: HashMap::new(),
             by_native: HashMap::new(),
-            over: HashSet::new(),
+            over: HashMap::new(),
             counted: Counted::default(),
         }
     }
@@ -475,7 +475,7 @@ impl TurnAgents {
     }
 
     fn ensure_entry(&mut self, tool_use_id: &str, now_ms: i64) -> bool {
-        if self.by_call.contains_key(tool_use_id) || self.over.contains(tool_use_id) {
+        if self.by_call.contains_key(tool_use_id) || self.over.contains_key(tool_use_id) {
             return false;
         }
         self.by_call.insert(
@@ -918,6 +918,14 @@ impl TurnAgents {
         (e.agent.id != 0).then(|| (e.agent.id, self.works_on(e)))
     }
 
+    /// The agent that the CLI calls `native_id`, also one that is over with its turn.
+    pub(crate) fn named(&self, native_id: &str) -> Option<AgentId> {
+        let call = self.by_native.get(native_id)?;
+        let id =
+            (self.by_call.get(call).map(|e| e.agent.id)).or_else(|| self.over.get(call).copied());
+        id.filter(|id| *id != 0)
+    }
+
     /// `true`: the tool call `tool_use_id` is an agent's, not the reply's own.
     pub(crate) fn made(&self, tool_use_id: &str) -> bool {
         (self.by_call.values()).any(|e| e.seen_tools.contains(tool_use_id))
@@ -1017,8 +1025,9 @@ impl TurnAgents {
                     e.agent.clone()
                 });
             self.publish(app, ended);
-            self.by_call.remove(&call);
-            self.over.insert(call);
+            if let Some(e) = self.by_call.remove(&call) {
+                self.over.insert(call, e.agent.id);
+            }
         }
     }
 }

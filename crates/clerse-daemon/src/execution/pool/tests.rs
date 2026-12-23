@@ -397,6 +397,25 @@ async fn a_turn_waits_for_the_session_of_one_that_settles() {
     assert!(waits.await.unwrap());
 }
 
+/// Agent `task` wants to run a command.
+fn asks_for(task: &str) -> DriverEvent {
+    DriverEvent::Ask(Ask {
+        id: AskId::next(),
+        tool_id: None,
+        agent: Some(task.into()),
+        tool: "Bash".into(),
+        kind: ToolKind::Command,
+        input: serde_json::json!({"command": "ls"}),
+        files: vec![],
+        moves_to: vec![],
+        details: vec![],
+        description: None,
+        reason: None,
+        ask_rule: None,
+        allow: Allow::Always,
+    })
+}
+
 /// The user changed the model meanwhile, so the window's turn runs in another process.
 #[tokio::test]
 async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
@@ -408,22 +427,7 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
     let (chat, tip) = chat(&app);
     let mut script = parked(&app, tip, 1);
     script.says.send(started("a")).unwrap();
-    let ask = Ask {
-        id: AskId::next(),
-        tool_id: None,
-        agent: Some("a".into()),
-        tool: "Bash".into(),
-        kind: ToolKind::Command,
-        input: serde_json::json!({"command": "ls"}),
-        files: vec![],
-        moves_to: vec![],
-        details: vec![],
-        description: None,
-        reason: None,
-        ask_rule: None,
-        allow: Allow::Always,
-    };
-    script.says.send(DriverEvent::Ask(ask)).unwrap();
+    script.says.send(asks_for("a")).unwrap();
     until(|| !app.perms.pending().is_empty()).await;
     let slot = app.claim_turn(Some(chat), 1).unwrap();
     permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id, i64::MAX);
@@ -739,6 +743,99 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
             assert_eq!(reply.content.text, "it is done");
         }
     }
+}
+
+/// A Stop that comes when the report has its slot and is not stored yet counts, also when storing it
+/// fails then.
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let (session, mut script) = script::session(1);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    let place = own_place(&app, &whose, false).ok().unwrap();
+    assert!(app.cancel_turns(Some(message)));
+    app.store.refuse_replies();
+    let live = live(&app, session);
+    tell_own_turn(&app, whose, place, Woke::Unknown, live, true);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+    app.store.take_replies();
+    tokio::time::sleep(STORE_AGAIN * 2).await;
+    let nodes = app.store.list_visible_nodes(1).unwrap();
+    assert!(nodes.iter().all(|n| !n.content.woken));
+}
+
+/// While a report cannot be stored, the CLI still hears that a command is to stop, and what the user
+/// answered an agent.
+#[tokio::test(start_paused = true)]
+async fn a_process_whose_report_waits_still_takes_a_stop_and_an_answer() {
+    let (_dir, app) = app(&[]);
+    let (_, tip) = chat(&app);
+    let mut script = parked(&app, tip, 1);
+    let tool = clerse_protocol::ToolCall {
+        id: "call".into(),
+        kind: ToolKind::Command,
+        input: serde_json::json!({"command": "serve"}),
+        ..Default::default()
+    };
+    let mut reply = app.store.get_node(tip).unwrap().unwrap();
+    reply.content.tools = vec![tool];
+    app.store.save_node(&reply).unwrap();
+    let shell = BackgroundLine::Started {
+        task: "b".into(),
+        shell: Some(("call".into(), "serve".into())),
+    };
+    script.says.send(DriverEvent::Background(shell)).unwrap();
+    script.says.send(started("a")).unwrap();
+    script.says.send(asks_for("a")).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+    app.store.refuse_replies();
+    script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    tokio::time::sleep(STORE_AGAIN * 3 / 2).await;
+
+    let shell = crate::features::shells::list(&app, tip).unwrap()[0].id;
+    let stopping = app.clone();
+    let _stop = tokio::spawn(async move { crate::features::shells::stop(&stopping, shell).await });
+    permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id, i64::MAX);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let mut heard = vec![
+        script.stdin.try_recv().unwrap(),
+        script.stdin.try_recv().unwrap(),
+    ];
+    heard.sort();
+    assert_eq!(heard, ["Deny(TimedOut)", "stop b"]);
+}
+
+/// The CLI has written its report and ended, and the report waits to be stored: the window's next turn
+/// does not get that session, and the report still gets its reply.
+#[tokio::test(start_paused = true)]
+async fn a_report_of_a_cli_that_has_ended_outlives_the_next_turn() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let Script { says, .. } = parked(&app, tip, 1);
+    app.store.refuse_replies();
+    says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    says.send(DriverEvent::Text("it is done".into())).unwrap();
+    says.send(turn_end()).unwrap();
+    drop(says);
+    tokio::time::sleep(STORE_AGAIN / 2).await;
+    app.store.take_replies();
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    let wanted = setup(PermissionMode::Auto);
+    let taken = Pool::take_wait(&app, tip, Some(message), &wanted).await;
+    assert!(taken.is_none());
+    tokio::time::sleep(STORE_AGAIN * 2).await;
+    drop(slot);
+    let nodes = app.store.list_visible_nodes(1).unwrap();
+    let woken = nodes.iter().find(|n| n.content.woken).unwrap();
+    let reply = nodes.iter().find(|n| n.parent_id == Some(woken.id));
+    assert_eq!(reply.unwrap().content.text, "it is done");
 }
 
 /// It comes after the end of the stopped reply that it is about.

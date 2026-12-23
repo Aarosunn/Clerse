@@ -20,16 +20,16 @@
 
 use crate::App;
 use crate::control::paths;
-use crate::control::permissions::{self, Asks};
+use crate::control::permissions::{self, Asks, Decided};
 use crate::drivers::event::{DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::execution::reply;
-use crate::execution::start::{NoPlace, own_place, start_own_turn};
+use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
 use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, mode, usage};
+use crate::features::{commands, mode, reports, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
@@ -472,16 +472,26 @@ impl Parked {
 /// Keep a finished turn's session for the next turn from its node, as far as the budget allows.
 /// Returns its id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
-    park_until(app, whose, live, None)
+    park_until(app, whose, live, None, false)
 }
 
 /// [`park`]; `store_at`: the turn that its CLI has started could not be stored, and is again then.
-fn park_until(app: &Arc<App>, whose: Parked, live: Live, store_at: Option<Instant>) -> u64 {
+/// `stopped`: the user's Stop for that turn came before.
+fn park_until(
+    app: &Arc<App>,
+    whose: Parked,
+    live: Live,
+    store_at: Option<Instant>,
+    stopped: bool,
+) -> u64 {
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
     let stop = Arc::new(Notify::new());
+    if stopped {
+        stop.notify_one();
+    }
     {
         let mut idle = app.live.idle();
         idle.push(Idle {
@@ -520,8 +530,14 @@ fn agents_need(live: &Live) -> bool {
     live.woken.is_some() || live.session.agents_open()
 }
 
-/// Gives a parked session to the turn that asked for it.
-fn give(app: &Arc<App>, whose: Parked, live: Live, back: oneshot::Sender<Live>) {
+/// Gives a parked session to the turn that asked for it. Not one that has ended with a reply of its own
+/// still to be stored: that turn starts a process, and the reply gets its place.
+fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Live>) {
+    if live.woken.is_some() && live.session.has_exited() {
+        drop(back);
+        park(app, whose, live);
+        return;
+    }
     if let Err(live) = back.send(live) {
         // The turn that asked was stopped meanwhile: it stays for the next one.
         park(app, whose, live);
@@ -557,26 +573,34 @@ async fn watch(
     let mut agents_by = None;
     let mut worked = false;
     if let Some(at) = store_at {
-        // Not read meanwhile: what the CLI says is the reply that is to be stored.
-        tokio::select! {
-            biased;
-            back = &mut asked => {
-                if let Ok(back) = back {
-                    return give(&app, whose, live, back);
-                }
-                return over(&app, id, live);
-            }
-            _ = stop.notified() => {
-                live.woken = None;
-                match live.session.interrupt() {
-                    Stop::Asked(limit) => {
-                        ends_by = Some(Instant::now() + limit);
-                        agents_by = ends_by;
+        // Not read meanwhile: what the CLI says is the reply that is to be stored. What the user says to
+        // the rest of it is passed on.
+        loop {
+            tokio::select! {
+                biased;
+                back = &mut asked => {
+                    if let Ok(back) = back {
+                        return give(&app, whose, live, back);
                     }
-                    Stop::MustKill => return over(&app, id, live),
+                    return over(&app, id, live);
                 }
+                _ = stop.notified() => {
+                    live.woken = None;
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => {
+                            ends_by = Some(Instant::now() + limit);
+                            agents_by = ends_by;
+                        }
+                        Stop::MustKill => return over(&app, id, live),
+                    }
+                    break;
+                }
+                Some(task) = live.running.stop_asked() => live.session.stop_task(&task),
+                Some(decided) = live.asks.decided() => {
+                    tell_decided(&app, decided, &mut live.agents, &mut live.session);
+                }
+                _ = tokio::time::sleep_until(at) => break,
             }
-            _ = tokio::time::sleep_until(at) => {}
         }
     }
     loop {
@@ -602,28 +626,32 @@ async fn watch(
                     if stop_pending(&stop) {
                         place.slot.cancel.notify_one(); // that turn is what there is to stop now
                     }
-                    if let Err(back) = start_own_turn(&app, whose, place, &woke, live) {
-                        let (e, whose, live) = *back;
-                        store_later(&app, whose, live, woke, &e, store_at.is_none());
-                    }
-                    return;
+                    return tell_own_turn(&app, whose, place, woke, live, store_at.is_none());
                 }
                 Err(NoPlace::Failed(e)) if app.live.remove(id) => {
-                    return store_later(&app, whose, live, woke, &e, store_at.is_none());
+                    let stopped = stop_pending(&stop);
+                    return store_later(&app, whose, live, woke, &e, store_at.is_none(), stopped);
                 }
                 Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
                     // Not read meanwhile: what the CLI says is for who gets the session.
                     match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
-                        Ok(Ok(back)) => return give(&app, whose, live, back),
+                        Ok(Ok(back)) => {
+                            live.woken = Some(woke);
+                            return give(&app, whose, live, back);
+                        }
                         Ok(Err(_)) => break,
                         Err(_) => (live.woken, apart) = (Some(woke), true),
                     }
                     continue;
                 }
-                Err(NoPlace::Never) => match live.session.interrupt() {
-                    Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
-                    Stop::MustKill => break,
-                },
+                Err(NoPlace::Never) => {
+                    // Before the interrupt: after it nothing counts as due any more.
+                    reports::owe(&app, &live);
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
+                        Stop::MustKill => break,
+                    }
+                }
             }
         }
         let Live {
@@ -665,14 +693,7 @@ async fn watch(
             Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
             // Before the CLI, as in a turn.
-            Some(decided) = asks.decided() => {
-                if let Some(update) = decided.update {
-                    agents.answer_tool(&app, &update);
-                }
-                if let Some(verdict) = decided.verdict {
-                    session.answer(verdict);
-                }
-            }
+            Some(decided) = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
@@ -747,29 +768,67 @@ async fn watch(
     over(&app, id, live);
 }
 
+/// What was decided about a request of an agent in a parked session: for the agent's chat, and for the CLI.
+fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &mut AnySession) {
+    if let Some(update) = decided.update {
+        agents.answer_tool(app, &update);
+    }
+    if let Some(verdict) = decided.verdict {
+        session.answer(verdict);
+    }
+}
+
 /// The parked session `id` ends, and what goes on in it.
 fn over(app: &App, id: u64, mut live: Live) {
+    reports::owe(app, &live);
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);
 }
 
+/// The turn that the CLI of `live` has started by itself after `woke` gets its reply in `place`, now or
+/// later. `first`: nothing was tried before.
+fn tell_own_turn(
+    app: &Arc<App>,
+    whose: Parked,
+    place: OwnPlace,
+    woke: Woke,
+    live: Live,
+    first: bool,
+) {
+    let cancel = place.slot.cancel.clone();
+    if let Err(back) = start_own_turn(app, whose, place, &woke, live) {
+        let (e, whose, live) = *back;
+        // The slot is free again: a Stop that found it has nobody else to hear it.
+        store_later(app, whose, live, woke, &e, first, stop_pending(&cancel));
+    }
+}
+
 /// The turn that the CLI of `live` has started by itself after `woke` could not be stored, because of
-/// `e`: it is tried again. The user hears of it the `first` time.
-fn store_later(app: &Arc<App>, whose: Parked, live: Live, woke: Woke, e: &RpcError, first: bool) {
+/// `e`: it is tried again, unless the user has `stopped` it. The user hears of it the `first` time.
+fn store_later(
+    app: &Arc<App>,
+    whose: Parked,
+    live: Live,
+    woke: Woke,
+    e: &RpcError,
+    first: bool,
+    stopped: bool,
+) {
     let live = Live {
         woken: Some(woke),
         ..live
     };
     if e.code != ErrorCode::Internal {
         // Its place went away just now: a new look says what becomes of the turn.
-        park(app, whose, live);
+        park_until(app, whose, live, None, stopped);
         return;
     }
-    if first {
+    if first && !stopped {
         tell_unsaved(app, &whose, e);
     }
-    park_until(app, whose, live, Some(Instant::now() + STORE_AGAIN));
+    let again = Instant::now() + STORE_AGAIN;
+    park_until(app, whose, live, Some(again), stopped);
 }
 
 fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {

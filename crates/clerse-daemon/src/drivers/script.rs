@@ -135,6 +135,10 @@ impl Session for ScriptSession {
         self.report_due.load(Ordering::SeqCst)
     }
 
+    fn has_exited(&mut self) -> bool {
+        self.says.is_closed()
+    }
+
     fn stop_task(&mut self, task: &str) {
         let _ = self.stdin.send(format!("stop {task}"));
     }
