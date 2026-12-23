@@ -1,6 +1,5 @@
-//! Usage limits per account (`usage.limits`, `usage.refresh`, `usage_updated`): each report of an
-//! account's CLI is merged into that account's record, window by window. Between reports a CLI is
-//! asked when a client wants to know (ADR 0033), never by the daemon on its own.
+//! Usage limits per account: a CLI is asked when a client wants to know (ADR 0033), never by the
+//! daemon on its own.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -16,24 +15,17 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
-/// Limits younger than this are not asked for again, nor are those that could not be had.
 const FRESH: Duration = Duration::from_secs(30);
-/// How long an idle process may take to answer. It answers at once, unless something is wrong.
 pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(3);
-/// The same for a process that has to start first.
 pub(crate) const START_LIMIT: Duration = Duration::from_secs(10);
 
-/// What is known of each login: an account with another folder is another one.
 #[derive(Default)]
 pub(crate) struct Asked(Mutex<HashMap<(AccountId, Option<PathBuf>), Login>>);
 
 #[derive(Default)]
 struct Login {
-    /// It is being asked.
     asking: bool,
-    /// When it was last asked and that was over, with or without an answer.
     asked: Option<Instant>,
-    /// When a CLI last reported by itself.
     reported: Option<Instant>,
 }
 
@@ -45,7 +37,7 @@ impl Asked {
             .or_default())
     }
 
-    /// Whether to ask now. If so, nobody else is told to until [`Self::end`].
+    /// True: nobody else is told to ask until [`Self::end`].
     fn begin(&self, cli: &Cli, now: Instant) -> bool {
         self.login(cli, |l| {
             let last = l.asked.max(l.reported);
@@ -64,9 +56,8 @@ impl Asked {
     }
 }
 
-/// Merge `windows`, told at `at_ms`, into `prev`: a window it names replaces the one with the same
-/// id, the others stay. `older`: `prev` has a report from after these, so they only add windows it
-/// does not have. `None` when nothing changed.
+/// A window that `windows` names replaces the one with the same id, the others stay. `older`: `prev`
+/// has a report from after these, so they only add. `None` when nothing changed.
 fn merge(
     account_id: AccountId,
     prev: Option<AccountUsage>,
@@ -97,9 +88,8 @@ fn merge(
     (prev.as_ref() != Some(&next)).then_some(next)
 }
 
-/// Changes what is kept of `cli`'s account as `change` says and tells every client; `None`: it stays.
-/// A process started before its account got another folder still speaks of the old login: that is not
-/// kept.
+/// `change` gives `None`: it stays. A process started before its account got another folder still
+/// speaks of the old login: that is not kept.
 fn change(app: &App, cli: &Cli, change: impl FnOnce(Option<AccountUsage>) -> Option<AccountUsage>) {
     let account = cli.account;
     let _guard = app.account_changes();
@@ -126,7 +116,6 @@ fn change(app: &App, cli: &Cli, change: impl FnOnce(Option<AccountUsage>) -> Opt
     app.emit_to_all(Event::UsageUpdated { usage });
 }
 
-/// Record the windows `cli` reported by itself.
 pub(crate) fn record(app: &App, cli: &Cli, windows: Vec<UsageWindow>) {
     if windows.is_empty() {
         return;
@@ -137,7 +126,6 @@ pub(crate) fn record(app: &App, cli: &Cli, windows: Vec<UsageWindow>) {
     });
 }
 
-/// `usage.refresh`: what is stored, and asks the CLI of `account`, or of every account.
 pub(crate) fn refresh(
     app: &Arc<App>,
     account: Option<AccountId>,
@@ -150,7 +138,6 @@ pub(crate) fn refresh(
     }
     let wanted = (accounts.iter()).filter(|a| account.is_none_or(|id| id == a.id));
     for a in wanted {
-        // Err: this build cannot start its CLI.
         if app.not_stopping().is_ok()
             && let Ok(cli) = accounts::cli(app, a.id)
             && (a.driver != Driver::Antigravity || acp::has_opened(app, &cli))
@@ -162,7 +149,6 @@ pub(crate) fn refresh(
     app.store.usage_limits().map_err(internal)
 }
 
-/// An account that is being asked, until this is dropped.
 struct Asking(Arc<App>, Cli);
 impl Drop for Asking {
     fn drop(&mut self) {
@@ -195,7 +181,6 @@ async fn ask(asking: Asking) {
         let older = app.limits_asked.reported_since(cli, since);
         match answer {
             Some(windows) => merge(cli.account, prev, windows, now_ms(), older),
-            // A report that came meanwhile is as good as an answer.
             None => prev
                 .filter(|p| !older && !p.refresh_failed)
                 .map(|p| AccountUsage {
@@ -206,7 +191,6 @@ async fn ask(asking: Asking) {
     });
 }
 
-/// Asks a process that is there anyway; also the one whose reply has just ended.
 async fn ask_idle(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {
     let _ = timeout(IDLE_LIMIT, app.live.settled()).await;
     let (tell, answer) = oneshot::channel();
@@ -216,7 +200,6 @@ async fn ask_idle(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {
     timeout(IDLE_LIMIT, answer).await.ok()?.ok()
 }
 
-/// Asks a process of its own; for the models too, if they are due.
 async fn ask_new(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
     let setup = question_setup(app, cli);
     let Some(asking) = models::begin(app, cli) else {
@@ -236,8 +219,7 @@ async fn ask_new(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
     drivers::ask_all(app, &setup, &Origin::New, questions, answers).await?
 }
 
-/// For a process that is only asked about its account. In our folder and without the settings of any,
-/// so there is nothing to ask the user about (ADR 0032).
+/// In our folder and without the settings of any, so there is nothing to ask the user (ADR 0032).
 pub(crate) fn question_setup(app: &App, cli: &Cli) -> Setup {
     Setup {
         cli: cli.clone(),
@@ -278,7 +260,6 @@ mod tests {
         .unwrap();
         assert_eq!((first.received_at, first.windows.len()), (1_000, 2));
 
-        // Identical windows at the same timestamp produce no change.
         assert_eq!(
             merge(
                 1,
@@ -290,7 +271,6 @@ mod tests {
             None
         );
 
-        // Updating one window keeps the others and never moves received_at backwards.
         let second = merge(1, Some(first), vec![win("five_hour", 0.95)], 500, false).unwrap();
         assert_eq!(second.received_at, 1_000);
         assert_eq!(second.window("five_hour").unwrap().used, 0.95);
@@ -324,7 +304,6 @@ mod tests {
         assert!(!asked.begin(&cli(None), after(31)));
         assert!(asked.begin(&cli(None), after(32)));
         asked.end(&cli(None), after(33));
-        // What a CLI says by itself counts as well.
         asked.login(&cli(None), |l| l.reported = Some(after(60)));
         assert!(!asked.begin(&cli(None), after(89)));
         assert!(asked.reported_since(&cli(None), after(59)));

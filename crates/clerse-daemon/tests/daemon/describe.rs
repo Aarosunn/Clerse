@@ -6,8 +6,6 @@ use serde_json::json;
 
 #[tokio::test]
 async fn a_turn_end_does_not_auto_describe_the_chat() {
-    // Owner ruling (2026-12-08, ADR 0014): only the user writes a description unless they ask
-    // Claude via `chat.describe`; turn end never auto-writes a description or title.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -16,10 +14,8 @@ async fn a_turn_end_does_not_auto_describe_the_chat() {
     let r = &nodes[0].content;
     assert_eq!(r.description, None);
     assert_eq!(r.described_by, None);
-    // P12: turn end sets the chat's short auto-title, while P13 keeps description unset.
     assert_eq!(r.title.as_deref(), Some("Hi"));
     assert_eq!(r.title_by, Some(clerse_protocol::Author::Agent));
-    // A second reply still leaves description unset.
     c.turn(a1, "more").await;
     let r = &c.nodes(pid).await[0].content;
     assert_eq!(r.description, None);
@@ -28,9 +24,7 @@ async fn a_turn_end_does_not_auto_describe_the_chat() {
 
 #[tokio::test]
 async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_cost() {
-    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` for the one-shot
-    // describe aside turn: its own cost is 0.00034604 (its total, 0.0031064, includes the source
-    // session's).
+    // `aside_A` cost 0.00034604 itself: its total, 0.0031064, includes the source session's.
     let env = Env::with_aside("model_haiku", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -39,7 +33,6 @@ async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_
         .call("events.subscribe", json!({"project_id": pid}))
         .await;
 
-    // Unknown node and a chat with no turns/session yet return typed errors.
     let unknown = c.try_call("chat.describe", json!({"node_id": 999})).await;
     assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
     let no_session = c.try_call("chat.describe", json!({"node_id": root})).await;
@@ -47,7 +40,6 @@ async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_
     assert_eq!(code, wire_code(ErrorCode::BadRequest));
     assert!(msg.contains("nothing to describe yet"), "{msg}");
 
-    // Run one turn with an explicit model so we verify the chat's model reaches the aside command.
     let started = c
         .call(
             "turn.send",
@@ -58,15 +50,12 @@ async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
         .await;
 
-    // `aside_A.ndjson` returns this 163-char sentence (within MAX = 200).
     let expected = "Your first message was: \"Use your task list tool to write a 3-step plan \
 for adding a README, then mark step 1 done and update the list. Do not run anything else.\"";
 
-    // Any node in the chat (here the assistant reply `a1`) resolves to the chat's root.
     let resp = c.call("chat.describe", json!({"node_id": a1})).await;
     assert_eq!(resp, json!({"description": expected}));
 
-    // Other subscribed clients receive the existing `node_updated` event with `described_by: agent`.
     other
         .wait_event(|e| {
             matches!(
@@ -79,7 +68,6 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
         })
         .await;
 
-    // Stored on the root node, NOT shown in btw history (`aside.list`).
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
     assert_eq!(
@@ -89,8 +77,6 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
     let asides = c.call("aside.list", json!({"project_id": pid})).await;
     assert_eq!(asides, json!([]));
 
-    // Inspect fake-claude's log: second spawn is the describe aside (no tools, chat's model,
-    // no permission bridge, no session persistence, forked resume, fixed prompt on stdin).
     let log = env.log();
     let argvs: Vec<&str> = log
         .lines()
@@ -130,7 +116,6 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
         .unwrap_or_else(|| panic!("describe prompt missing from stdin log:\n{log}"));
     assert!(desc_stdin.contains("200 characters"), "{desc_stdin}");
 
-    // Costs are recorded like an aside's and rolled up into `usage.cost`.
     let cost: clerse_protocol::CostReport = serde_json::from_value(
         c.call("usage.cost", json!({"days": 7, "tz_offset_min": 0}))
             .await,
@@ -141,7 +126,6 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
     assert_eq!(cost.by_chat[0].root_node, root);
     assert!((cost.by_chat[0].usd - 0.000_346_04).abs() < 1e-9);
 
-    // Explicit `chat.describe` ("Let Claude write it") replaces a prior owner description.
     c.call(
         "chat.update",
         json!({"node_id": root, "by": "owner", "description": "Owner text"}),
@@ -184,7 +168,6 @@ async fn chat_describe_failed_answer_leaves_description_unchanged() {
     );
 }
 
-/// What the app sends to undo a rename: the title is the daemon's again, to better at a turn's end.
 #[tokio::test]
 async fn an_automatic_title_given_back_is_bettered_again() {
     let env = Env::new("resume").await;
@@ -209,7 +192,6 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
 
-    // 1. Chat with a polite prefix + long prompt gets refined short auto-title (<= 46 chars).
     let a1 = c
         .turn(
             root,
@@ -230,7 +212,6 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
     );
     assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Agent));
 
-    // 2. Owner rename (limit 80) always wins over subsequent turns.
     assert_eq!(
         c.try_call(
             "chat.update",
@@ -256,7 +237,6 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
     assert_eq!(r.content.title.as_deref(), Some("My hand-picked title"));
     assert_eq!(r.content.title_by, Some(clerse_protocol::Author::Owner));
 
-    // 3. Branch gets auto-named from its first message (<= 32 chars), and owner can rename it.
     let b1 = c
         .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
         .await["id"]
@@ -283,7 +263,6 @@ async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
         Some(clerse_protocol::Author::Agent)
     );
 
-    // Owner rename on branch head works and sticks.
     c.call(
         "chat.update",
         json!({"node_id": b1, "title": "Bash timeout experiment", "by": "owner"}),
@@ -307,7 +286,6 @@ async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_un
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "Main chat question about timeouts").await;
 
-    // Root chat stays undescribed unless owner writes it or asks chat.describe.
     let r = c
         .nodes(pid)
         .await
@@ -317,7 +295,6 @@ async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_un
     assert_eq!(r.content.description, None);
     assert_eq!(r.content.described_by, None);
 
-    // Description limit is 200 characters.
     assert_eq!(
         c.try_call(
             "chat.update",
@@ -329,7 +306,6 @@ async fn new_branch_gets_auto_description_from_first_message_while_chat_stays_un
         "bad_request"
     );
 
-    // New branch automatically gets a description (<= 200 chars) from its first message.
     let b1 = c
         .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
         .await["id"]

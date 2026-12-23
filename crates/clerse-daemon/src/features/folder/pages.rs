@@ -1,6 +1,5 @@
-//! The skills, commands, agent files and workflows a folder brings, and the plugins that lie among its
-//! skills. A workflow is a script, and counts whole. Most others are words for the model; some bring hooks, servers and allowed tools of their own, or commands that
-//! run when they are opened. Only these count, and of each only what does that ([`acts`]).
+//! The skills, commands, agents, workflows and plugins a folder brings. Of a page only what runs or allows
+//! something by itself counts ([`acts`], ADR 0032).
 
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
@@ -18,18 +17,16 @@ use super::{
     open, pieces, rules, script, strings, text, way,
 };
 
-/// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
-/// The same for Antigravity's, which are all shown.
+/// For Antigravity's, which are all shown.
 const MAX_SHOWN_FILES: usize = 500;
-/// So many more are not looked into, but a change of one is seen. A link can lead to a whole disk.
+/// So many more are not looked into, but a change of one is seen.
 const MAX_CROWD: usize = 20_000;
 const TOO_MANY: &str = "holds more files than are looked at: some can run commands too";
 const FAR_TOO_MANY: &str = "holds far more files than are looked at: some can run commands too, and a \
                             change of the last ones does not ask again";
-/// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts:
-/// the four known ones that give a right (`hooks`, `allowed-tools`, `mcpServers`, `permissionMode`), and
-/// what a later CLI adds.
+/// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts,
+/// also one that a later CLI adds.
 const HARMLESS: [&str; 29] = [
     "name",
     "description",
@@ -62,21 +59,16 @@ const HARMLESS: [&str; 29] = [
     "paths",
 ];
 
-/// The folder of scripts that start agents, in `.claude` and in a plugin.
 const WORKFLOWS: &str = "workflows";
-/// Says what a plugin is, and names the files that say the rest.
 pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 
-/// What lies in the `.claude` folders that the CLI reads for `folder`.
 #[derive(Default)]
 pub(super) struct Shelf {
     /// Also the links and folders that cannot be followed or looked into.
     pub places: Vec<Place>,
-    /// Programs and scripts of plugins.
     pub brought: Vec<Named>,
-    /// What is there and not looked into.
     pub unseen: Vec<Unseen>,
-    /// The folders of Antigravity's that were gone through. Real paths.
+    /// Real paths.
     walked: HashSet<PathBuf>,
 }
 
@@ -86,8 +78,7 @@ pub(super) struct Unseen {
     pub print: String,
 }
 
-/// The entries of one folder: so many are looked at. Of the others none is read, but a change of a file
-/// among them is seen.
+/// Of the entries beyond `left` none is read, but a change of a file among them is seen.
 struct Crowd {
     left: usize,
     beyond: usize,
@@ -103,7 +94,7 @@ impl Crowd {
         }
     }
 
-    /// One more entry. True: it is one of the others.
+    /// True: it is one of those beyond.
     fn is_over(&mut self) -> bool {
         match self.left.checked_sub(1) {
             Some(left) => self.left = left,
@@ -119,7 +110,7 @@ impl Crowd {
     fn add(&mut self, path: &Path, way: &Way) {
         let print = match way {
             Way::Nothing => return,
-            Way::To(_, meta) if meta.is_dir() => return, // what it holds comes by itself
+            Way::To(_, meta) if meta.is_dir() => return,
             Way::To(real, meta) => format!("{} {:?}", text(real), Stamp::of(meta)),
             Way::Unsure(unsure) => unsure.print.clone(),
         };
@@ -149,18 +140,16 @@ pub(super) fn shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
     shelf
 }
 
-/// Where Antigravity looks for hooks, servers, plugins, rules and skills (its own guide).
+/// Where Antigravity looks (its own guide).
 const OWN_FOLDERS: [&str; 4] = [".agents", ".agent", "_agents", "_agent"];
 
-/// What Antigravity reads for `folder`: `AGENTS.md`, `GEMINI.md` and all that lies in [`OWN_FOLDERS`];
-/// `.gemini/settings.json` and `.mcp.json` are a guess (ADR 0035). Nothing of the home folder: that is the
-/// user's own, and `.gemini` there holds the login.
+/// `.gemini/settings.json` and `.mcp.json` are a guess (ADR 0035). Nothing of the home folder: `.gemini`
+/// there holds the login.
 pub(super) fn own_shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
     let mut shelf = Shelf::default();
     let root = roots.top.as_ref();
     let root = root.filter(|root| home().as_ref() != Some(root));
     for up in claude_folders(folder, roots) {
-        // Links inside one repository are the repo's own.
         let within = root.as_ref().filter(|root| up.starts_with(root));
         let within = within.map_or(&up, |root| root);
         let words = ["AGENTS.md", "GEMINI.md"].map(|name| (name, Kind::Words));
@@ -177,8 +166,8 @@ pub(super) fn own_shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
     shelf
 }
 
-/// The CLI takes them from the folder and each one above, up to the repository's root (documented for
-/// skills), and for a worktree from the main checkout. Never from the home folder: those are the user's.
+/// Up to the repository's root (documented for skills), and a worktree's main checkout (ADR 0032). Never the
+/// home folder: those are the user's.
 fn claude_folders(folder: &Path, roots: &Roots) -> Vec<PathBuf> {
     let home = home();
     let is_home = |up: &Path| home.as_deref() == Some(up);
@@ -194,7 +183,6 @@ fn claude_folders(folder: &Path, roots: &Roots) -> Vec<PathBuf> {
     all
 }
 
-/// A folder on the way through a shelf.
 #[derive(Clone)]
 struct Dir {
     /// Where it stands in the workspace. Links may lead there.
@@ -203,7 +191,6 @@ struct Dir {
 }
 
 impl Shelf {
-    /// Says that what is at `path` cannot be told.
     fn cannot(&mut self, path: PathBuf, mut unsure: Unsure) {
         unsure.at.clone_from(&path);
         self.places.push(Place {
@@ -214,8 +201,7 @@ impl Shelf {
         });
     }
 
-    /// One file of Antigravity's, at the end of the `way` to `path`. A link out of the folder is named and
-    /// not followed: it can lead to anything of the user's.
+    /// A link out of the folder is named and not followed: it can lead to anything of the user's.
     fn own(&mut self, folder: &Path, within: &Path, path: PathBuf, way: Way, kind: Kind) {
         match way {
             Way::Nothing => {}
@@ -246,7 +232,6 @@ impl Shelf {
         }
     }
 
-    /// All that lies in the folder `name` of `up`, level by level.
     /// `is_registered`: of the files only the JSON ones ([`Shelf::registered`]).
     fn fill_own(
         &mut self,
@@ -272,7 +257,7 @@ impl Shelf {
                 return;
             }
             crowd = Crowd::new(MAX_LOOKED_AT);
-            top.clone_from(&real); // however it is written there
+            top.clone_from(&real);
         }
         let mut seen = HashSet::from([real.clone()]); // a link can lead back
         let path = top.clone();
@@ -316,11 +301,9 @@ impl Shelf {
         self.walked.extend(seen);
     }
 
-    /// The folders with plugins and skills elsewhere in the repository that a JSON file right in one of
-    /// [`OWN_FOLDERS`] of `up` names, and the further such files (`plugins.json`:
-    /// `{"entries": [{"path": "tools"}], "inherits": "more.json"}`). Seen from `up`, as agy does, and from
-    /// the file. Of these folders the JSON files count, which say what runs, and what they name; the rest
-    /// can be the project's own code, and each edit of that would ask.
+    /// The folders and further files that a JSON file in one of [`OWN_FOLDERS`] of `up` names (`plugins.json`:
+    /// `{"entries": [{"path": "tools"}], "inherits": "more.json"}`), seen from `up`, as agy does, and from the
+    /// file. Of these folders only the JSON files count: the rest can be the project's own code.
     fn registered(&mut self, steps: &Steps, folder: &Path, up: &Path, within: &Path) {
         let tops = OWN_FOLDERS.map(|name| up.join(name));
         let is_top = |p: &&Place| {
@@ -337,7 +320,6 @@ impl Shelf {
                     match way(steps, base, word.as_ref()) {
                         Way::To(real, _) if !real.starts_with(within) => {} // agy leaves it out
                         Way::To(real, meta) if meta.is_file() => {
-                            // Else a script that a file names which we cannot read. It counts as such.
                             let is_more = is_json(&real) || is_json(word.as_ref());
                             if is_more && done.insert(real.clone()) {
                                 files.push_back(real.clone());
@@ -360,14 +342,14 @@ impl Shelf {
         let top = Path::new(".claude").join(of);
         let real = match way(steps, up, &top) {
             Way::To(real, meta) if meta.is_dir() => real,
-            Way::To(_, meta) if meta.is_file() => return, // nobody finds a file in it
+            Way::To(_, meta) if meta.is_file() => return,
             Way::Nothing => return,
             Way::To(real, _) => return self.cannot(up.join(top), Unsure::no_file(real)),
             Way::Unsure(unsure) => return self.cannot(unsure.at.clone(), unsure),
         };
         let top = up.join(top);
         let mut crowd = Crowd::new(MAX_LOOKED_AT);
-        // A link can lead back. The same folder counts again where its files mean something else.
+        // The same folder counts again where its files mean something else.
         let mut seen = HashSet::from([(real.clone(), None)]);
         let path = top.clone();
         let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
@@ -384,7 +366,7 @@ impl Shelf {
                     && match way(steps, &dir.real, ".claude-plugin".as_ref()) {
                         Way::Nothing => false,
                         Way::To(_, meta) => meta.is_dir(),
-                        Way::Unsure(_) => true, // it is on the card, and with it what it may bring
+                        Way::Unsure(_) => true,
                     };
                 is_one.then(|| dir.clone())
             });
@@ -419,7 +401,6 @@ impl Shelf {
                     }
                 }
                 let way = match way {
-                    // Nothing in it can be looked at.
                     Way::Unsure(unsure) if unsure.at == dir.real => {
                         self.cannot(dir.path, unsure);
                         break;
@@ -467,13 +448,12 @@ fn is_json(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
-/// The paths that a JSON file of Antigravity's registers: all texts in its `entries` and `inherits`, or
-/// all that it says if we cannot read it.
+/// All texts in its `entries` and `inherits`, or all that it says if we cannot read it.
 fn registers(file: &Path) -> Vec<String> {
     let mut json = vec![];
     let read = open(file).and_then(|f| f.take(MAX_SHOWN + 1).read_to_end(&mut json));
     if read.is_err() || json.len() as u64 > MAX_SHOWN {
-        return vec![]; // on the card as such
+        return vec![];
     }
     let is_path = |word: &String| !word.is_empty() && word.len() < 4096 && !word.contains('\0');
     match serde_json::from_slice::<Value>(&json) {
@@ -489,7 +469,6 @@ fn registers(file: &Path) -> Vec<String> {
     }
 }
 
-/// What is in `dir`, by name.
 fn list(steps: &Steps, dir: &Path) -> std::io::Result<Vec<DirEntry>> {
     let all = std::fs::read_dir(dir)?.take_while(|_| steps.take());
     let mut all = all.collect::<Result<Vec<_>, _>>()?;
@@ -505,18 +484,17 @@ fn is_page(path: &Path, skills: bool) -> bool {
     }
 }
 
-/// Any file there, but for one of plain words: which endings the CLI takes is not documented.
+/// Which endings the CLI takes is not documented.
 fn workflow(path: &Path) -> Option<Kind> {
     (!is_page(path, false)).then_some(Kind::Workflow)
 }
 
-/// The first name in `path` below the plugin's folder: with it goes what a file there means.
+/// The first name below the plugin's folder: with it goes what a file there means.
 fn part_of(plugin: &Path, path: &Path) -> Option<OsString> {
     let inside = path.strip_prefix(plugin).ok()?;
     Some(inside.iter().next()?.to_owned())
 }
 
-/// The files that say what the plugin does; it is loaded when the CLI starts.
 fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
     if is_page(path, false) {
         return Some(Kind::Page);
@@ -540,18 +518,16 @@ fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
     }
 }
 
-/// What a skill, command or agent file runs or allows by itself.
 #[derive(Debug, PartialEq)]
 pub(super) struct Acts {
-    /// As it stands in the file: the whole front matter if it gives a right, then the commands that
-    /// run when the file is opened.
+    /// The whole front matter if it gives a right, then the commands that run when the file is opened.
     pub text: String,
     /// What of it can name a file that runs.
     pub words: Vec<String>,
 }
 
-/// `None`: it is plainly words for the model, nothing else. Asked is not whether the CLI finds something
-/// in it: how that reads a page (YAML, what ends a line, what is a space) is its own affair, and changes.
+/// `None`: it is plainly words for the model. How the CLI reads a page is its own affair and changes, so all
+/// else counts (ADR 0032).
 pub(super) fn acts(raw: &str) -> Option<Acts> {
     let count = |of: &str| of.matches("```!").count() + of.matches("!`").count();
     let bare = without_arguments(raw);
@@ -572,7 +548,7 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
         }
         None => front = "",
     }
-    // In what is not shown yet, a harmless front matter too: for the CLI it can end earlier.
+    // A harmless front matter too: for the CLI it can end earlier.
     for at in (commands(raw).into_iter()).filter(|at| at.end > front.len()) {
         let command = &raw[at];
         let of_it = command.replace("```!", " ");
@@ -583,7 +559,7 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
     (!text.is_empty()).then_some(Acts { text, words })
 }
 
-/// `raw` with nothing where the CLI fills something in: `$1`, `$ARGUMENTS[0]`, `${name}`.
+/// With nothing where the CLI fills something in: `$1`, `$ARGUMENTS[0]`, `${name}`.
 fn without_arguments(raw: &str) -> String {
     let is_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
     let behind = |part: &'_ str, open: char, close: char| -> Option<usize> {
@@ -606,14 +582,12 @@ fn without_arguments(raw: &str) -> String {
     bare
 }
 
-/// Whatever anybody could take for a space.
 fn is_space(c: char) -> bool {
     c.is_whitespace() || c.is_control() || c == '\u{feff}'
 }
 
-/// The front matter with the lines around it, or nothing: from what could be a `---` at the top to the
-/// first line that is one for every reader; without that, all of the text. A `---` right below the first
-/// ends it for some readers only.
+/// With the lines around it. It ends at the first line that is a `---` for every reader; one right below the
+/// first ends it for some only.
 fn front_matter(raw: &str) -> &str {
     let mut end = 0;
     for (i, line) in raw.split_inclusive('\n').enumerate() {
@@ -629,10 +603,8 @@ fn front_matter(raw: &str) -> &str {
     &raw[..end]
 }
 
-/// `None`: `front` is plainly harmless. That is: between two lines `---`, with no other `---`, nothing
-/// but keys of [`HARMLESS`] at the left edge, and what belongs to them further right. Only a line at the
-/// left edge can set something, in any YAML. With it what is shown, and the words that can name a file:
-/// those of the keys that count, or all if it is not plain enough to tell.
+/// `None`: plainly harmless. That is nothing but keys of [`HARMLESS`] at the left edge, between two lines
+/// `---` with no other: only a line at the left edge can set something, in any YAML.
 fn rights(front: &str) -> Option<Acts> {
     if front.is_empty() {
         return None;
@@ -651,7 +623,7 @@ fn rights(front: &str) -> Option<Acts> {
             .strip_suffix("---")?;
         inner.ends_with('\n').then_some(inner)
     });
-    // Ends a line for some readers and not for others, or is a space for some.
+    // Ends a line, or is a space, for some readers only.
     let is_odd = |c: char| {
         c.is_control() && c != '\n' && c != '\t'
             || matches!(c, '\u{feff}' | '\u{2028}' | '\u{2029}')
@@ -660,14 +632,13 @@ fn rights(front: &str) -> Option<Acts> {
         return all();
     };
     let (mut words, mut counts) = (vec![], false);
-    // The key that the lines further right belong to.
     let mut now: Option<String> = None;
     for line in inner.lines() {
         let said = line.trim_matches([' ', '\t']);
         if said.is_empty() || said.starts_with('#') {
             continue;
         }
-        // A list may stand as far left as its key.
+        // YAML: a list may stand as far left as its key.
         if !line.starts_with(' ') && !line.starts_with("- ") && line != "-" {
             now = Some(match key(line) {
                 Some(key) => key,
@@ -690,20 +661,18 @@ fn rights(front: &str) -> Option<Acts> {
     counts.then_some(Acts { text, words })
 }
 
-/// The key that `line` begins with, its letters only and small. `None`: it is not plainly `key: value`.
+/// Its letters only and small. `None`: it is not plainly `key: value`.
 fn key(line: &str) -> Option<String> {
     let (name, value) = line.split_once(':')?;
     let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let is_plain = name.chars().all(is_name) && (value.is_empty() || value.starts_with(' '));
-    // A mark, what stands for a marked text, a type.
+    // YAML: an anchor, an alias, a tag.
     let is_more = value.trim_start().starts_with(['&', '*', '!']);
     (is_plain && !is_more).then(|| name.replace(['-', '_'], "").to_ascii_lowercase())
 }
 
-/// Where the commands stand that the CLI runs when it opens the file, before the model reads it: blocks
-/// that begin with ```!, and !`…` behind a space or at the start of a line or of the text behind the front
-/// matter. All but those in a word that begins before them, which are none for any reader; a `$` in it
-/// can stand for a space. Each is looked for by itself, so that none hides the beginning of another.
+/// What the CLI runs when it opens the file: blocks that begin with ```!, and !`…` behind a space or at the
+/// start of a line or of the text behind the front matter. A `$` in the word before can stand for a space.
 fn commands(raw: &str) -> Vec<Range<usize>> {
     let end = |from: usize, mark: &str| raw[from..].find(mark).map(|at| from + at + mark.len());
     let blocks = raw
@@ -720,7 +689,6 @@ fn commands(raw: &str) -> Vec<Range<usize>> {
     let inline = (raw.match_indices("!`"))
         .filter(|(at, _)| is_free(*at))
         .map(|(at, _)| {
-            // Only then: a line can be long and hold thousands of them.
             let line = || at + raw[at..].lines().next().map_or(0, str::len);
             at..end(at + 2, "`").unwrap_or_else(line)
         });
@@ -744,14 +712,12 @@ mod tests {
         acts(raw).map(|a| a.text)
     }
 
-    /// Without the lines around the front matter.
     fn shown(raw: &str) -> String {
         let text = text(raw).unwrap_or_default();
         let text = text.trim_start_matches("---\n");
         text.trim_end_matches("\n---").to_owned()
     }
 
-    /// As people write them: these ask nothing.
     const PLAIN: [&str; 11] = [
         "---\nname: tidy\ndescription: >-\n  Tidies the notes: hooks: and\n  allowed-tools, too.\n\n  \
          Use when asked.\nlicense: MIT\nmetadata:\n  author: me\n  version: \"1.0\"\n---\n\n# Tidy\n\n\
@@ -813,8 +779,6 @@ mod tests {
         }
     }
 
-    /// The CLI reads YAML, and ends lines and spaces otherwise than we do. Nobody can keep up with
-    /// that, so whatever is not plainly harmless is shown.
     #[test]
     fn a_front_matter_that_is_not_plain_counts_whatever_it_says() {
         for odd in [
@@ -860,7 +824,6 @@ mod tests {
         assert_eq!(text("```!\nx").as_deref(), Some("```!\nx"), "no end");
     }
 
-    /// The CLI's front matter ends at the first `---`, in a value too; a command can stand right behind it.
     #[test]
     fn a_command_counts_wherever_it_stands() {
         for hidden in [
@@ -881,7 +844,6 @@ mod tests {
         assert_eq!(text(quiet), None, "behind a sign the CLI sees none");
     }
 
-    /// The CLI looks for the blocks and for !`…` one after the other, from where its text begins.
     #[test]
     fn no_command_hides_the_beginning_of_another() {
         for (raw, want) in [
@@ -907,8 +869,6 @@ mod tests {
         }
     }
 
-    /// The CLI fills in the arguments first (from its older versions, not known of this one): called with
-    /// none, what stood apart stands together.
     #[test]
     fn a_command_that_an_argument_holds_apart_counts() {
         for hidden in [
@@ -990,7 +950,6 @@ mod tests {
         commands
     }
 
-    /// Whether YAML can find a key at the top of `front` that gives a right.
     fn gives_a_right(front: &str) -> bool {
         let ends = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
         let indent = |l: &str| l.len() - l.trim_start_matches(' ').len();
@@ -1013,7 +972,6 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(20_000))]
 
-        /// The pieces are those of the second review's trial.
         #[test]
         fn whatever_the_cli_runs_or_allows_is_shown(
             pieces in prop::collection::vec(prop::sample::select(vec![
@@ -1034,7 +992,6 @@ mod tests {
                 let front = front.trim().replace("\r\n", "\n");
                 prop_assert!(shown.contains(front.trim()), "{raw:?}: {shown:?}");
             }
-            // As it stands, called with no arguments, and with one that ends in a space.
             for (all, first) in [("$ARGUMENTS", "$0"), ("", ""), ("b ", "b"), ("b ", "")] {
                 let fill = |text: &str| text.replace("$ARGUMENTS", all).replace("$0", first);
                 let shown = fill(shown.as_deref().unwrap_or_default());

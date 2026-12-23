@@ -1,14 +1,14 @@
-//! Which tool uses of a reply one diff shows. The daemon (what a linked View sends) and the client
-//! (what it draws) must agree on it, so it lives here. Pure.
+//! Which tool uses of a reply one diff shows: what a linked View sends and what the client draws must
+//! agree.
 
 use crate::{NodeContent, PermissionOutcome, ToolCall, ToolKind, ToolStop};
 
-/// A tool that keeps the task list: it draws no line of its own, so it stands between nothing.
+/// It draws no line of its own, so it stands between nothing.
 pub fn is_task_tool(name: &str) -> bool {
     matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
 }
 
-/// The one file `t` edits; `None` for any other tool, and for an edit of several files.
+/// `None` for any other tool, and for an edit of several files.
 fn edited(t: &ToolCall) -> Option<&str> {
     match &t.files[..] {
         _ if t.kind != ToolKind::Edit => None,
@@ -19,7 +19,7 @@ fn edited(t: &ToolCall) -> Option<&str> {
 }
 
 impl ToolCall {
-    /// It ran and did what it says: it ended, without an error, and nobody refused it.
+    /// It ended without an error, and nobody refused it.
     pub fn applied(&self) -> bool {
         let outcome = self.permission.as_ref().map(|p| p.outcome);
         let refused = matches!(
@@ -38,8 +38,7 @@ impl ToolCall {
     pub fn stop(&self, reply_over: bool) -> Option<ToolStop> {
         let unfinished = reply_over && self.result.is_none();
         match self.permission.as_ref().map(|p| p.outcome) {
-            // The request it waited on went with its turn. What the CLI then gives as its result is
-            // an error like any other.
+            // The request it waited on went with its turn.
             Some(PermissionOutcome::Cancelled) if unfinished || self.is_error => {
                 Some(ToolStop::BeforeRun)
             }
@@ -66,7 +65,6 @@ impl NodeContent {
                 self.text.floor_char_boundary(o as usize)
             })
         };
-        // Tool use `i` carries on the run of the one before it.
         let joins = |i: usize| {
             let words = self.text.get(end(i - 1)..end(i)).unwrap_or("");
             words.trim().is_empty()
@@ -85,8 +83,7 @@ impl NodeContent {
             .collect()
     }
 
-    /// The tool uses the diff of edit `tools[t]` shows: the ones of [`Self::edits_with`] that
-    /// applied. One that did not apply is shown alone, with why.
+    /// Those of [`Self::edits_with`] that applied. One that did not is shown alone, with why.
     pub fn diff_of(&self, t: usize) -> Vec<usize> {
         if !self.tools.get(t).is_some_and(ToolCall::applied) {
             return vec![t];
@@ -151,7 +148,6 @@ mod tests {
         assert_eq!(c.edits_with(9), [9], "no such tool");
     }
 
-    /// One patch of several files (Codex) is a diff of its own; it does not end the run.
     #[test]
     fn an_edit_of_several_files_stands_alone() {
         let file = |path: &str| crate::FilePatch {
@@ -172,7 +168,6 @@ mod tests {
         let tools = vec![call("Edit", "a.rs"), later];
         assert_eq!(reply("Now this", tools.clone()).edits_with(0), [0]);
         assert_eq!(reply("\n\n  \n   ", tools).edits_with(0), [0, 1], "blank");
-        // Rows older than the offset: every call comes after the text.
         let old = ToolCall {
             text_offset: None,
             ..call("Edit", "a.rs")

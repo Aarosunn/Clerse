@@ -21,7 +21,6 @@ async fn projects_start_empty_and_add_is_idempotent() {
     assert_eq!(c.call("project.list", json!({})).await, json!([]));
     let p = c.call("project.add", json!({"path": env.proj()})).await;
     assert_eq!(p["name"], "proj");
-    // Same dir through a different spelling → same project.
     let again = c
         .call("project.add", json!({"path": env.proj().join("../proj")}))
         .await;
@@ -47,8 +46,6 @@ async fn a_folder_whose_name_is_no_text_is_refused() {
     assert_eq!(c.call("project.list", json!({})).await, json!([]));
 }
 
-/// A new workspace is announced, also to a connection that has subscribed to none (a Hub with no
-/// canvas open); adding its folder again is not.
 #[tokio::test]
 async fn a_new_project_is_announced_to_every_connection_once() {
     let env = Env::new("allow").await;
@@ -60,7 +57,6 @@ async fn a_new_project_is_announced_to_every_connection_once() {
         .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
         .await;
     assert!(matches!(ev, Event::ProjectUpdated { project } if json!(project) == first));
-    // Again, then a second folder: the next announcement is the second folder's.
     other.call("project.add", json!({"path": env.proj()})).await;
     let second = other
         .call("project.add", json!({"path": env.dir.path()}))
@@ -99,11 +95,9 @@ async fn a_client_can_tell_a_new_daemon_from_the_last_one() {
     assert!(started(&env).await > first);
 }
 
-/// An app after an update asks the daemon it finds which protocol it speaks, and may stop it: not
-/// under a running turn unless it insists.
 #[tokio::test]
 async fn a_client_reads_the_version_and_stops_the_daemon() {
-    let mut env = Env::new("deny").await; // blocks on its control_request
+    let mut env = Env::new("deny").await;
     let mut c = env.client().await;
     let v = c.call("daemon.version", json!({})).await;
     assert_eq!(v["protocol"], clerse_protocol::PROTOCOL);
@@ -122,7 +116,6 @@ async fn a_client_reads_the_version_and_stops_the_daemon() {
     let wait = Duration::from_millis(100);
     assert!(timeout(wait, daemon.stop_asked()).await.is_err());
 
-    // Only a stop that was accepted closes the door.
     let other = c.call("branch.create", json!({"project_id": pid})).await;
     let send = json!({"node_id": other["id"], "prompt": "hello"});
     let ran = c.call("turn.send", send).await["assistant_node"]["id"].as_i64();
@@ -138,7 +131,6 @@ async fn a_client_reads_the_version_and_stops_the_daemon() {
 
     let gone = c.call("daemon.stop", json!({"force": true})).await;
     assert_eq!(gone, json!(null), "answered before it goes");
-    // Not stopped yet: nothing starts that would be cut off at once.
     let before = c.nodes(pid).await;
     for (call, params) in [
         ("turn.send", send),
@@ -162,7 +154,6 @@ async fn a_client_reads_the_version_and_stops_the_daemon() {
     assert_eq!(nodes[1].content.end, Some(EndReason::DaemonRestarted));
 }
 
-/// A name given in the tab is kept with the chat, and goes with the title on `/clear`.
 #[tokio::test]
 async fn a_name_given_in_the_tab_survives_a_restart() {
     let mut env = Env::new("allow").await;
@@ -184,7 +175,7 @@ async fn a_name_given_in_the_tab_survives_a_restart() {
 
 #[tokio::test]
 async fn restart_mid_turn_marks_node_error() {
-    let mut env = Env::new("deny").await; // blocks on its control_request
+    let mut env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
@@ -223,7 +214,6 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
     };
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
-    // Socket dir is private to the user.
     let mode = std::fs::metadata(d.join("run"))
         .unwrap()
         .permissions()
@@ -255,11 +245,9 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
 }
 
-/// The daemon itself, with a full disk under its data and its log: the reply says so, the daemon
-/// goes on, and what it could not write is written when it stops.
 #[tokio::test]
 async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
-    let mut env = Env::new("deny").await; // blocks on its control_request
+    let mut env = Env::new("deny").await;
     env.daemon.take().unwrap().shutdown().await;
     let d = env.dir.path();
     let full = std::fs::File::options()
@@ -324,8 +312,6 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
     assert_eq!(status, "error");
 }
 
-/// A database that a development build made: the daemon starts on an empty one, keeps the old one
-/// and says where, once.
 #[tokio::test]
 async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -349,7 +335,6 @@ async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
     assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [root]);
 }
 
-/// The app shows what a daemon says about its start: the file, what is wrong with it, what to do.
 #[tokio::test]
 async fn a_start_that_fails_tells_the_app_which_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -382,7 +367,6 @@ async fn a_start_that_fails_tells_the_app_which_file() {
     assert!(log.contains(&said), "{log}");
 }
 
-/// With its own socket a second daemon would pass the first lock: the database has one too.
 #[tokio::test]
 async fn a_daemon_on_another_socket_is_refused_the_same_database() {
     let env = Env::new("deny").await;
@@ -438,14 +422,11 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         }
     }
     assert_eq!(winners.len(), 1);
-    // The survivor serves.
     UnixStream::connect(dir.path().join("run/clerse.sock"))
         .await
         .unwrap();
 }
 
-/// A stopping daemon's socket is gone before its locks are (it closes the database in between):
-/// the one an updated app starts then waits for it instead of giving up.
 #[tokio::test(start_paused = true)]
 async fn a_daemon_waits_for_one_that_is_stopping() {
     for held in ["clerse.sock.lock", "clerse.db.lock"] {
@@ -467,7 +448,6 @@ async fn a_daemon_waits_for_one_that_is_stopping() {
         drop(stopping);
         waits.await.unwrap().unwrap().shutdown().await;
 
-        // One that never ends is not waited for forever.
         let stuck = std::fs::File::create(dir.path().join(held)).unwrap();
         stuck.lock().unwrap();
         let err = start(config()).await.err().expect("must refuse");
@@ -506,7 +486,6 @@ async fn files_and_dirs_are_private() {
 
 #[tokio::test]
 async fn pre_existing_dirs_are_not_chmodded() {
-    // CLERSE_SOCKET may point into a user's own dir (even $HOME); never tighten those.
     let dir = tempfile::tempdir().unwrap();
     let mine = dir.path().join("mine");
     std::fs::create_dir(&mine).unwrap();
@@ -530,7 +509,6 @@ async fn pre_existing_dirs_are_not_chmodded() {
 
 #[tokio::test]
 async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
-    // No newline for 33 MB used to be buffered whole.
     let env = Env::new("allow").await;
     let s = UnixStream::connect(env.dir.path().join("run/clerse.sock"))
         .await
@@ -539,7 +517,7 @@ async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
     let chunk = vec![b'x'; 1 << 20];
     for _ in 0..33 {
         if wr.write_all(&chunk).await.is_err() {
-            break; // the daemon already closed
+            break;
         }
     }
     let _ = wr.shutdown().await;
@@ -589,7 +567,6 @@ async fn project_files_rpc_returns_matching_files_over_the_socket() {
     assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
 }
 
-/// `--help`, `--version` and a mistake start no daemon: no socket, no data, no log.
 #[test]
 fn an_argument_is_answered_without_a_daemon() {
     let dir = tempfile::tempdir().unwrap();

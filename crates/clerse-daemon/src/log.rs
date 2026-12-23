@@ -8,24 +8,19 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
-/// The log may grow to this; then its older part goes, down to [`KEPT`].
 const MAX: u64 = 1 << 20;
 const KEPT: u64 = MAX / 2;
 
-/// The path of the file for [`tell_starter`]. The app makes the file.
 const NOTE_ENV: &str = "CLERSE_START_NOTE";
 
-/// `eprintln!` of this crate: one message. One that cannot be written is dropped.
 pub fn line(message: Arguments) {
-    let mut err = io::stderr().lock(); // held while the log is cut, so that no line falls between
+    let mut err = io::stderr().lock();
     let _ = err.write_fmt(format_args!("{message}\n"));
     if let Ok(log) = err.as_fd().try_clone_to_owned() {
         let _ = keep_newest(&File::from(log), MAX, KEPT);
     }
 }
 
-/// Cut `log` down to its newest `kept` bytes (whole lines) once it is over `max`. Only a file open
-/// for reading and appending, as the app opens it: a file the user sent stderr to is theirs.
 fn keep_newest(mut log: &File, max: u64, kept: u64) -> io::Result<()> {
     let about = log.metadata()?;
     if !about.is_file() || about.len() <= max {
@@ -47,8 +42,6 @@ pub fn tell_starter(text: &str) {
 }
 
 fn write_note(note: &Path, text: &str) {
-    // Not created: the app removes it once a daemon answers, and what runs in this daemon's chats
-    // inherits the variable.
     if let Ok(mut file) = OpenOptions::new().write(true).truncate(true).open(note) {
         let _ = file.write_all(text.as_bytes());
     }
@@ -75,7 +68,6 @@ mod tests {
             assert!(text.starts_with("line "), "{text}");
             assert!(text.ends_with(&format!("line {n}\n")), "{text}");
         }
-        // One this daemon may not read is somebody else's.
         let before = std::fs::read(&path).unwrap();
         assert!(keep_newest(&open(false), 10, 5).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);

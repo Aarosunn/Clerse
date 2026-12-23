@@ -12,18 +12,14 @@ use std::time::Duration;
 
 const ASK: &str = "Reply with exactly the word OK and nothing else.";
 
-/// What the run left.
 struct TwoLogins {
     /// A turn on account 1, one on account 2, and account 2's next one in a new process.
     replies: [Option<Node>; 3],
     limits: Vec<AccountUsage>,
-    /// The `permissionMode` each process started with, in the same order.
     modes: Vec<Option<String>>,
 }
 
-/// Account 1 on the CLI's default folder and account 2 on `second`, a chat each. Three processes:
-/// the third turn names its model another way, so account 2's process is replaced and its session
-/// resumed.
+/// The third turn names its model another way, so account 2's process is replaced and its session resumed.
 async fn two_logins(run: RealRun, second: &Path, again: &str, wait: Duration) -> TwoLogins {
     let (daemon, mut c) = run_daemon(&run).await;
     // `run_daemon` gave account 1 this shell's folder: here that one is account 2's.
@@ -100,8 +96,6 @@ async fn real_two_logins_answer_each_on_its_own() {
     assert_ne!(a.windows, b.windows, "one login answered for both");
 }
 
-/// Free tier: the same run with the fake: three processes, each with its account's folder, and the
-/// last one resumes.
 #[tokio::test]
 async fn two_logins_run_in_their_own_folders() {
     let scratch = tempfile::tempdir().unwrap();

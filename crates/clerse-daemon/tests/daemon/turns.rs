@@ -63,7 +63,6 @@ async fn turn_streams_deltas_and_persists_done_node() {
     assert_eq!(a.content.model.as_deref(), Some("claude-haiku-5-5"));
     assert!(a.content.cost_usd.unwrap() > 0.0);
     assert_eq!(a.content.tools[0].result.as_deref(), Some("clerse-ok"));
-    // Timing comes from the daemon clock: tool started <= finished, turn ended after it began.
     let t = &a.content.tools[0];
     let (ts, tf) = (t.started_at.unwrap(), t.finished_at.unwrap());
     let end = a.content.finished_at.unwrap();
@@ -99,7 +98,6 @@ async fn second_turn_while_running_is_busy() {
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let req = c.control_request().await;
-    // The same chat (the running reply): busy. Another chat is allowed (see the ADR 0008 tests).
     let busy = c
         .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
         .await;
@@ -125,7 +123,6 @@ async fn bad_input_is_rejected() {
         .try_call("turn.send", json!({"node_id": 999, "prompt": "hi"}))
         .await;
     assert_eq!(missing.unwrap_err().0, "not_found");
-    // Busy flag released after rejections: a real turn still works.
     c.turn(root, "ok").await;
 
     let junk = c.raw("this is not json\n").await;
@@ -181,7 +178,6 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
         }
     ));
 
-    // Continuing from the errored node: no session to resume, so the history is replayed as text.
     c.call(
         "settings.set",
         json!({"scope": "global", "key": "claude_bin", "value": ""}),
@@ -212,14 +208,14 @@ async fn send_from_a_non_draft_user_node_is_rejected() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    c.turn(root, "hi").await; // root is now a done user node
+    c.turn(root, "hi").await;
     let err = c
         .try_call("turn.send", json!({"node_id": root, "prompt": "again"}))
         .await
         .unwrap_err();
     assert_eq!(err.0, "bad_request");
     assert!(err.1.contains("assistant reply or a draft"), "{err:?}");
-    assert_eq!(c.nodes(pid).await.len(), 2); // nothing was created
+    assert_eq!(c.nodes(pid).await.len(), 2);
 }
 
 #[tokio::test]
@@ -241,11 +237,8 @@ async fn text_tool_text_is_joined_with_a_blank_line() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let aid = c.turn(root, "go").await;
-    // `turn` discarded the events; replay from the stored node instead, and compare to the
-    // delta stream of a second turn.
     let stored = c.nodes(pid).await.pop().unwrap().content;
     assert_eq!(stored.text, "Hello\n\nWorld");
-    // The call is stored and sent with its place: after "Hello", before the rest.
     assert_eq!(stored.tools[0].text_offset, Some(5));
 
     let placed = std::cell::Cell::new(None);
@@ -300,9 +293,6 @@ async fn crash_without_result_errors_the_node_with_stderr_tail() {
     assert_eq!(reason, Some(EndReason::Crashed));
 }
 
-/// `project_activity` reaches every connection, subscribed or not: a Hub that never loaded a
-/// workspace's nodes still sees its turn start (the reply's `created_at`) and end (`null`). It
-/// goes out when the value changes, not for every node event of the turn in between.
 #[tokio::test]
 async fn a_running_turn_is_announced_to_every_connection() {
     let env = Env::synthetic(&[
@@ -312,7 +302,7 @@ async fn a_running_turn_is_announced_to_every_connection() {
         result_line("ok"),
     ])
     .await;
-    let mut watcher = env.client().await; // never subscribes
+    let mut watcher = env.client().await;
     let mut a = env.client().await;
     let (pid, root) = a.setup(&env.proj()).await;
     let aid = a.turn(root, "hi").await;
@@ -336,7 +326,7 @@ async fn a_running_turn_is_announced_to_every_connection() {
 
 #[tokio::test]
 async fn error_result_with_api_status_is_typed() {
-    // Synthetic: no recorded fixture has an error result yet (shape UNVERIFIED against the real CLI).
+    // Made by hand: status 529 is in no recording.
     let err = json!({"type":"result","is_error":true,"result":"Overloaded","session_id":"s",
         "api_error_status":529})
     .to_string();
@@ -366,8 +356,7 @@ async fn error_result_with_api_status_is_typed() {
 
 #[tokio::test]
 async fn recorded_bad_model_result_is_an_api_error() {
-    // Real recording (`--model no-such-model`): result `subtype:"success"` yet `is_error:true`,
-    // `api_error_status` 404. Only the status, not the subtype, decides the end reason.
+    // Recorded with `--model no-such-model`: `subtype` is "success", yet `is_error` is true.
     let env = Env::new("api_error").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -402,7 +391,6 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
     let (u2, a2) = c
         .turn_with(a1, "second", json!({"model": "opus", "effort": "high"}))
         .await;
-    // One argv line holds the fork and both choices.
     let line = env.argv(1);
     for want in [
         "--resume",
@@ -431,7 +419,6 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
     let mut c = env.client().await;
     check(&c.nodes(pid).await);
 
-    // A retry asks again with the original's choices.
     c.call("events.subscribe", json!({"project_id": pid})).await;
     let started = c.call("turn.resend", json!({"node_id": u2})).await;
     assert_eq!(started["user_node"]["content"]["model"], "opus");
@@ -449,7 +436,7 @@ async fn the_turns_model_beats_the_global_setting_which_beats_the_cli_default() 
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "none").await; // no setting, no field
+    let a1 = c.turn(root, "none").await;
     c.call(
         "settings.set",
         json!({"scope":"global","key":"model","value":"sonnet"}),
@@ -480,7 +467,6 @@ async fn a_bad_model_is_refused_before_any_node_is_made() {
             .await;
         assert_eq!(r.unwrap_err().0, "bad_request", "{bad:?}");
     }
-    // `global/model` reaches argv too: same check on the way in.
     let r = c
         .try_call(
             "settings.set",
@@ -496,14 +482,12 @@ async fn a_bad_model_is_refused_before_any_node_is_made() {
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes.len(), 1, "only the draft: {nodes:?}");
     assert_eq!(nodes[0].status, NodeStatus::Draft);
-    // Not busy afterwards, and the draft still works.
     c.turn(root, "ok").await;
     assert!(env.log().matches("argv ").count() == 1);
 }
 
 #[tokio::test]
 async fn the_global_model_can_be_cleared_with_null_or_an_empty_string() {
-    // The settings sheet clears the model by sending null.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     for clear in [json!(null), json!("")] {
@@ -522,7 +506,6 @@ async fn the_global_model_can_be_cleared_with_null_or_an_empty_string() {
             .await;
         assert!(got.is_null() || got == json!(""), "{got}");
     }
-    // A cleared model sends no --model.
     let (_, root) = c.setup(&env.proj()).await;
     c.turn(root, "hi").await;
     assert!(!env.argv(0).contains("--model"), "{}", env.argv(0));
@@ -555,7 +538,6 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
         serde_json::from_value(c.call("context.usage", json!({"node_id": aid})).await).unwrap();
     assert_eq!((u.node_id, u.model.as_str()), (aid, "claude-haiku-5-5"));
     assert!((u.categories.iter().flatten()).any(|c| c.id.as_deref() == Some("skills")));
-    // The request went to the same process, after the prompt, asking for the summary.
     let log = env.log();
     let (prompt, req) = (
         log.find("stdin {\"message\"")
@@ -564,7 +546,6 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
     );
     assert!(prompt.unwrap() < req.unwrap(), "{log}");
     assert!(log.contains(r#""detail":"summary""#), "{log}");
-    // The user node and an unknown node have none; unknown is not_found.
     assert_eq!(
         c.call("context.usage", json!({"node_id": root})).await,
         Value::Null
@@ -581,7 +562,6 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
 
 #[tokio::test]
 async fn an_error_answer_means_no_snapshot_and_a_done_node() {
-    // Default fake answer is `subtype: "error"`.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -599,8 +579,6 @@ async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    // The old process is still waiting for its answer (3 s): the new turn is not `busy`, it waits
-    // for that process to settle (within the test's 10 s) and continues in it: no second spawn.
     let t = std::time::Instant::now();
     let a2 = c.turn(a1, "two").await;
     assert_ne!(a1, a2);
@@ -643,14 +621,12 @@ async fn a_stopped_and_a_failed_turn_store_their_context_too() {
 
 #[tokio::test]
 async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
-    // Real recording `gone.ndjson`: `--resume` of a session the CLI no longer has.
     a_missed_resume_reruns_once("gone").await;
 }
 
 #[tokio::test]
 async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
-    // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
-    // `--resume-session-at` uuid that is not in the session (taken from its strings).
+    // Not a recording: `gone` with the text that the binary of 2.1.332 has for an unknown message uuid.
     a_missed_resume_reruns_once("gone_uuid").await;
 }
 
@@ -658,7 +634,6 @@ async fn a_missed_resume_reruns_once(resumed: &str) {
     let env = Env::with_resumed("allow", resumed).await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
     setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "remember 42").await;
     let a2 = c.turn(a1, "and then?").await;
@@ -676,9 +651,7 @@ async fn a_missed_resume_reruns_once(resumed: &str) {
     );
     assert_eq!(n.content.text, "clerse-ok");
     assert_eq!(n.content.end, Some(EndReason::Completed));
-    // Cost is this turn's alone (base 0: no session was resumed).
     assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
-    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
     assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
     assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
     let prompt = last_stdin(&env);
@@ -691,7 +664,6 @@ async fn a_missed_resume_reruns_once(resumed: &str) {
 
 #[tokio::test]
 async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
-    // The same recording as a FIRST turn: nothing to fall back from. The reason is in `errors[]`.
     let env = Env::new("gone").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -706,8 +678,6 @@ async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
 
 #[tokio::test]
 async fn stop_during_the_settle_wait_is_honoured_at_once() {
-    // The previous turn's context request is never answered (3 s settle). Stop for the
-    // next turn took effect only after the wait, after the message had been written to the process.
     let env = Env::with_context("allow", "silent").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -725,14 +695,9 @@ async fn stop_during_the_settle_wait_is_honoured_at_once() {
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
     assert_eq!(n.content.end, Some(EndReason::Cancelled), "{n:?}");
     assert!(!env.log().contains("two"), "never written:\n{}", env.log());
-    // Nothing is left busy: the chat takes the next turn.
     c.turn(a1, "three").await;
 }
 
-/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `agent_updated` events, exposes
-/// the tracked agent via `agent.list` (so a new client has it), keeps all 6 subagent tool calls out
-/// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
-/// on the subagent without polluting the main chat's `plan.get`.
 #[tokio::test]
 async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
     let env = Env::new("subagent").await;
@@ -773,25 +738,22 @@ async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
             Event::ToolUse { name, node_id, .. } if node_id == asst_id => {
                 top_tool_events.push(name);
             }
-            Event::ToolUse { .. } => {} // in the agent's own chat
+            Event::ToolUse { .. } => {}
             Event::Result { .. } => break,
             _ => unreachable!(),
         }
     }
 
-    // Only the top-level Agent spawn appeared as a chat tool event or on the node.
     assert_eq!(top_tool_events, ["Agent"]);
     let nodes = c.nodes(pid).await;
     let asst = nodes.iter().find(|n| n.id == asst_id).unwrap();
     let node_tools: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(node_tools, ["Agent"]);
 
-    // Main chat's plan was NOT polluted by the subagent's TaskCreate / TaskUpdate.
     let main_plan: Vec<clerse_protocol::PlanTask> =
         serde_json::from_value(c.call("plan.get", json!({"node_id": asst_id})).await).unwrap();
     assert!(main_plan.is_empty());
 
-    // Live updates transitioned from Running to Done.
     assert!(
         agent_events
             .iter()
@@ -802,7 +764,6 @@ async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
         clerse_protocol::AgentStatus::Done
     );
 
-    // Reconnecting client sees the tracked subagent via `agent.list`.
     drop(c);
     let mut c2 = env.client().await;
     let listed: Vec<clerse_protocol::Agent> =
@@ -827,8 +788,6 @@ async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
     assert!(ag.ended_at.is_some_and(|e| e >= ag.started_at));
 }
 
-/// Fallback when a turn only reports its answering model in `result.modelUsage` (no `assistant`
-/// line), and preservation of `init.model` when a local command emits `"<synthetic>"`.
 #[tokio::test]
 async fn result_model_usage_fallback_and_synthetic_model_ignored() {
     let res_only = json!({
@@ -847,8 +806,7 @@ async fn result_model_usage_fallback_and_synthetic_model_ignored() {
     let asst = nodes.iter().find(|n| n.id == aid).unwrap();
     assert_eq!(asst.content.model.as_deref(), Some("claude-sonnet-5-5"));
 
-    // Local command fixture (`model_haiku.ndjson`) has `<synthetic>` in assistant.message.model:
-    // must keep `init`'s `claude-haiku-5-5`.
+    // Recorded: a local command answers as the model `<synthetic>`.
     let env2 = Env::new("model_haiku").await;
     let mut c2 = env2.client().await;
     let (pid2, root2) = c2.setup(&env2.proj()).await;
@@ -857,8 +815,6 @@ async fn result_model_usage_fallback_and_synthetic_model_ignored() {
     let asst2 = nodes2.iter().find(|n| n.id == aid2).unwrap();
     assert_eq!(asst2.content.model.as_deref(), Some("claude-haiku-5-5"));
 }
-
-// ---------- concurrent turns (ADR 0008) ----------
 
 #[tokio::test]
 async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
@@ -871,14 +827,11 @@ async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
         .start(b, "two")
         .await
         .expect("chat B starts at the same time");
-    // The same chat again (its draft root, then the running reply): busy.
     let again = c.start(a, "more").await;
     assert_eq!(again.unwrap_err().0, "busy");
     let reply = first["assistant_node"]["id"].as_i64().unwrap();
     let again = c.start(reply, "more").await;
     assert_eq!(again.unwrap_err().0, "busy");
-    // Both finish with their own result, in either order (they run side by side, and `wait_event`
-    // discards what it skips); the slot comes back.
     let mut left: Vec<i64> = [&first, &second]
         .iter()
         .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
@@ -912,7 +865,6 @@ async fn cancelling_one_chat_leaves_the_other_running() {
         sa["assistant_node"]["id"].as_i64().unwrap(),
         sb["assistant_node"]["id"].as_i64().unwrap(),
     );
-    // Any node of the chat names it.
     c.call("turn.cancel", json!({"node_id": aa})).await;
     assert!(matches!(
         c.finished(aa).await,
@@ -966,7 +918,6 @@ async fn turn_cancel_without_a_node_stops_every_turn() {
 
 #[tokio::test]
 async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
-    // `deny` parks every turn on a permission, so all of them stay running.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
@@ -979,7 +930,6 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     let (code, why) = c.start(next, "11").await.unwrap_err();
     assert_eq!(code, "busy");
     assert!(why.starts_with("10 chats reply already"), "{why}");
-    // Out-of-range values are refused; raised to 11, the eleventh chat fits and a twelfth does not.
     let set = |n| json!({"scope": "global", "key": "max_concurrent_turns", "value": n});
     for (n, ok) in [(0, false), (13, false), (12, true)] {
         let answer = c.try_call("settings.set", set(n)).await;
@@ -1012,13 +962,11 @@ pub async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     (pid, a1, b["id"].as_i64().unwrap())
 }
 
-/// Answer the request of running reply `aid` and wait for its end.
 async fn deny_next(c: &mut Client, aid: i64) {
     let [ask] = asks(c, [aid]).await;
     deny(c, &ask, aid).await;
 }
 
-/// The permission requests of the running replies `aids`, in whichever order they come.
 pub async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
     let mut ids = [const { String::new() }; N];
     while ids.iter().any(String::is_empty) {
@@ -1047,14 +995,11 @@ async fn a_chat_and_its_branch_stream_at_once() {
     let main = main["assistant_node"]["id"].as_i64().unwrap();
     let branch = c.start(b, "instead").await.expect("beside its branch");
     let branch = branch["assistant_node"]["id"].as_i64().unwrap();
-    // A second message in either is refused.
     for running in [main, branch] {
         assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
     }
     let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
-    // The branch left the session at the reply it was made at, not in the middle of the turn that
-    // the chat runs in it (ADR 0008). Read once both have asked: before that the
-    // second process may not have written down how it was started.
+    // Read once both have asked: before that the second process may not have logged its argv.
     assert!(
         env.argv(1).contains("--resume-session-at"),
         "{}",
@@ -1088,7 +1033,6 @@ async fn stop_names_one_window() {
     deny(&mut c, &of_main, main).await;
 }
 
-/// `/clear` of the chat makes a chat of its branch while that runs a turn: Stop still finds it.
 #[tokio::test]
 async fn stop_finds_the_turn_of_a_branch_that_a_clear_detached() {
     let env = Env::new("deny").await;
@@ -1114,7 +1058,6 @@ async fn stop_finds_the_turn_of_a_branch_that_a_clear_detached() {
     );
 }
 
-/// A send that makes a new window counts too (from an older reply, the daemon forks).
 #[tokio::test]
 async fn two_new_branches_count_against_the_cap() {
     let env = Env::new("deny").await;
@@ -1135,8 +1078,7 @@ async fn two_new_branches_count_against_the_cap() {
 
 #[tokio::test]
 async fn two_live_turns_each_park_their_own_permission_request() {
-    // The recorded `deny` stream asks to Write with the same CLI request id every time: two live
-    // processes send the same id, and the daemon must tell them apart (ADR 0008).
+    // The recording sends the same CLI request id in both processes (ADR 0008).
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
@@ -1153,7 +1095,6 @@ async fn two_live_turns_each_park_their_own_permission_request() {
     let mut nodes = [r1.node_id, r2.node_id];
     nodes.sort();
     assert_eq!(nodes, [aa.min(ab), aa.max(ab)]);
-    // Answering one resumes only its turn; the other stays parked on its own request.
     c.call(
         "permission.respond",
         json!({"request_id": r1.request_id, "decision": "deny"}),
@@ -1175,8 +1116,6 @@ async fn two_live_turns_each_park_their_own_permission_request() {
     .await;
     c.finished(r2.node_id).await;
 }
-
-// ---------- streaming writes ----------
 
 #[tokio::test]
 async fn text_is_saved_at_block_end_while_a_permission_is_pending() {
@@ -1200,7 +1139,6 @@ async fn text_is_saved_at_block_end_while_a_permission_is_pending() {
     assert_eq!(a.content.text, "Hello");
 }
 
-/// Counts every UPDATE of a `nodes` row from now on (a trigger in the daemon's own DB file).
 fn count_node_writes(env: &Env) -> rusqlite::Connection {
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -1244,9 +1182,7 @@ async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
             |r| r.get(0),
         )
         .unwrap();
-    // Every delta still reaches the client; the row is written at block, tool and turn ends
-    // (this fixture: 10 tool calls + results, 1 text block, the end: 23 writes; 55 when every
-    // delta was saved).
+    // The row is written at the end of a block, a tool call and the turn: 23 times with this fixture.
     assert!(deltas >= 30, "fixture streams many deltas: {deltas}");
     assert!(
         (writes as usize) < deltas,
@@ -1315,7 +1251,6 @@ async fn the_text_of_an_open_block_is_stored_within_seconds() {
     (tokio::time::timeout(limit, there).await).expect("stored while the block is open");
 }
 
-/// R36: the first reply of a chat can run for many minutes before the CLI's full answer.
 #[tokio::test]
 async fn what_fills_the_window_is_told_after_each_call_to_the_model() {
     let call = |read: u64| {
@@ -1365,7 +1300,7 @@ async fn a_compaction_is_told_as_it_runs_and_kept_in_its_place() {
         tool_use_line("t1"),
         tool_result_line("t1"),
         compacting(),
-        compacting(), // the CLI says it again when it takes longer
+        compacting(),
         status(json!({"compact_result":"success"})),
         boundary.to_string(),
         text_start_line(),

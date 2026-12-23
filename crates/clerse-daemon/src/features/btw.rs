@@ -1,7 +1,5 @@
-//! Side questions ("btw", ADR 0007): a second, short-lived session of the chat's CLI that forks the
-//! chat's last finished one, is never given an approval (tools the CLI runs without asking still run,
-//! ADR 0007; with Codex those can only read), and whose question and answer live in the `asides`
-//! table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
+//! Side questions ("btw", ADR 0007): a second, short-lived session that forks the chat's last
+//! finished one. It lives in the `asides` table and takes no turn slot.
 
 use crate::App;
 use crate::data::store::{NewBranch, Step, now_ms};
@@ -23,14 +21,10 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// At most this many side questions run at once.
 const MAX_RUNNING: usize = 2;
-/// A btw that has not answered by then is killed and ends `error`.
 const TIMEOUT: Duration = Duration::from_secs(120);
-/// What the CLI is told when it asks for anything.
 const NO_TOOLS: &str = "side questions cannot use tools that need permission";
 
-/// Err: this CLI can answer no question beside a chat.
 pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
     match drivers::capabilities(driver).asides {
         true => Ok(()),
@@ -43,7 +37,6 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-/// `aside.ask`: validate, record the aside, start the process in the background.
 pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
     let node = app
@@ -59,9 +52,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
     let chain = app.store.context(node.id).map_err(internal)?;
-    // Restrict btw context to the node's own `/clear` epoch (ADR 0015): a btw from a post-clear
-    // node resumes the new session and never sees pre-clear history; one from a pre-clear node
-    // resumes the old session as before.
+    // Only the node's own `/clear` epoch (ADR 0015).
     let epoch = node.content.session_epoch;
     let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = resolve_fork(app, epoch_chain)?;
@@ -69,7 +60,6 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
-    // The hint names Claude's tool for it.
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
@@ -78,14 +68,10 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         compose_prompt(&history, fork.fork_idx, &ask_prompt)?
     };
 
-    // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
-    // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
-    // That of the forked session: another agent may have gone on since.
     let forked = fork.resume_node.unwrap_or(node_id);
     let task_list = task_list_id(app, forked, epoch, fork.account)?;
     let agent_tools = agent_tools::offered(app)?;
 
-    // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
     let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
     app.not_stopping()?;
@@ -95,7 +81,6 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
             format!("{MAX_RUNNING} side questions are already running"),
         ));
     }
-    // Its branch hangs under the last finished reply, also when that is another account's.
     let under = fork_point(epoch_chain).map(|i| epoch_chain[i].id);
     let aside = (app.store)
         .insert_aside_as(
@@ -122,7 +107,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         effort: fork.effort,
         purpose: Purpose::Aside,
         chat_key: task_list,
-        // As its chat: another list of tools loses the prompt cache. Its key opens none of them.
+        // Another list of tools than its chat's loses the prompt cache (ADR 0007).
         agent_tools,
         own_settings,
     };
@@ -133,14 +118,12 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         cost_base: fork.cost_base,
         forked: fork.resume_node,
         cancel,
-        // A forked session the CLI no longer has: run once more without it, history as text.
         retry: fallback,
     };
     app.spawn(run.run(Origin::from(fork.resume, fork.resume_at), text));
     Ok(aside)
 }
 
-/// `aside.cancel`: wake the running aside's reader (no-op when it is not running).
 pub fn cancel(app: &App, id: AsideId) {
     let n = app
         .asides
@@ -149,11 +132,10 @@ pub fn cancel(app: &App, id: AsideId) {
         .get(&id)
         .cloned();
     if let Some(n) = n {
-        n.notify_one(); // stores a permit, so it works even before the reader waits
+        n.notify_one();
     }
 }
 
-/// `aside.delete`: a finished aside only.
 pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     let a = app
         .store
@@ -170,7 +152,6 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `aside.restore`: undo `aside.delete`.
 pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     let a = app
         .store
@@ -183,14 +164,9 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// `aside.branch` (ADR 0007 amendment). The branch's first turn is the btw's question
-/// and answer, made without a model call, and its reply carries the btw's own session: the
-/// branch's next message resumes it (`--fork-session`, like every spawn). A btw with no finished
-/// answer or no stored session (cancelled, failed, or from before the amendment) falls back to
-/// asking its question again as a plain turn from the reply the btw forked.
+/// ADR 0007. With the btw's answer and session, if it has them; else its question is asked again as a
+/// plain turn from the reply it forked.
 pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
-    // ponytail: one global lock so two calls cannot both make a branch. Ceiling: branching
-    // from two btws at once waits a few ms on each other.
     static BRANCHING: Mutex<()> = Mutex::new(());
     let _one = BRANCHING.lock().unwrap_or_else(|e| e.into_inner());
     let a = app
@@ -201,20 +177,16 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     if app.store.aside_deleted(id).map_err(internal)? {
         return Err(not_found(format!("aside {id} is deleted")));
     }
-    // Its answer and session exist only once it ends; its end event would also clear the link.
     if a.status == NodeStatus::Streaming {
         return Err(bad_request(
             "the btw is still answering: branch once it is done",
         ));
     }
-    // A deleted branch is not "existing": the button makes a new one (the old link is replaced).
     if let Some(b) = a.branch_node_id
         && !app.store.is_hidden(b).map_err(internal)?
     {
         return Ok(a);
     }
-    // The reply the btw's session forked at ask time, not the newest finished one now: a turn
-    // that finished after the btw was asked is not in that session. Older btws: from their node.
     let at = app.store.aside_fork(id).map_err(internal)?.or(a.node_id);
     let node = at
         .map(|n| app.store.get_node(n))
@@ -228,12 +200,11 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     let fork = fork_point(chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")
     })?;
-    crate::execution::start::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
+    crate::execution::start::not_hidden(app, chain[fork].id)?;
     let fork_epoch = chain[fork].session_epoch;
     let (model, effort) = if a.account_id == chain[fork].account_id {
         picked(app, &chain[fork.saturating_sub(1)..fork], a.account_id)?
     } else {
-        // The chat had gone to another account, which had no finished reply yet.
         let asked = (a.node_id.map(|n| app.store.context(n))).transpose();
         picked(
             app,
@@ -246,9 +217,6 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         model,
         effort,
     };
-    // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
-    // the chat it left. For the CLI that answered, which is the branch's, not for the one of the reply
-    // it hangs under. That window is gone for good: the default.
     let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
         .map_err(internal)?
         .flatten();
@@ -280,10 +248,8 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 description: about,
                 ..Default::default()
             };
-            // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
-            // Its session starts its total again: the btw's process is killed right after its
-            // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's
-            // total 0.00085 < the btw's 0.00716).
+            // Its cost was the btw's. Its session counts from 0 again: the btw's process is killed right after
+            // its result (measured: the next turn's total was below the btw's).
             let reply = NodeContent {
                 cost_usd: Some(0.0),
                 session_cost_usd: Some(0.0),
@@ -299,7 +265,6 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
-            // A plain turn under normal approval: the btw's denials are not in its context.
             let branch = NewBranch {
                 mode: kept,
                 aside: Some(id),
@@ -322,7 +287,6 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// The last finished assistant turn with a session in `chain`.
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
     chain.iter().rposition(can_be_forked)
 }
@@ -331,8 +295,7 @@ fn can_be_forked(n: &Step) -> bool {
     n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session
 }
 
-/// The model and effort that the newest messages of `chain` to `account` name. Another account's
-/// say nothing: its CLI has other ones.
+/// Another account's messages say nothing: its CLI has other models.
 fn picked(
     app: &App,
     chain: &[Step],
@@ -352,12 +315,10 @@ fn picked(
     Ok((model, effort))
 }
 
-/// Session, model, effort and cost base resolved from a chat chain for a forked aside process
-/// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
     /// The last finished turn of `account`. `None`: it has no session of this chat.
     pub fork_idx: Option<usize>,
-    /// The one of the newest message. The one before may be at its limit.
+    /// That of the newest message.
     pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
@@ -378,9 +339,7 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
         Some(n) => (n.claude_session_id, Some(n.id)),
         None => (None, None),
     };
-    // The model and effort of the turn whose session is forked (the user node above that reply),
-    // then the setting: another model than the session's would miss its prompt cache. With
-    // nothing to fork, the newest user node that named one.
+    // Another model than the forked session's misses its prompt cache (ADR 0007).
     let asked = match fork_idx.and_then(|i| i.checked_sub(1)) {
         Some(i) if chain[i].role == Role::User => &chain[i..=i],
         _ => chain,
@@ -393,8 +352,8 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
     if let Some(m) = &model {
         check_model(m)?;
     }
-    // A session a live process kept appending to holds later turns too: cut the fork at the node
-    // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
+    // The session may hold later turns too: cut the fork at this node, and subtract the whole
+    // session's total (ADR 0009).
     let resume_at = match resume_node {
         Some(n) => app.store.resume_point(n).map_err(internal)?,
         None => None,
@@ -415,9 +374,7 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
     })
 }
 
-/// What an aside process is asked, and what again when `--resume` misses: it resumes at `fork_idx`
-/// with any later messages as text, or gets the whole chain as text when there is nothing to
-/// resume. Never changes what main turns send.
+/// The text, and what to ask again when `--resume` misses.
 pub(crate) fn compose_prompt(
     history: &Replay,
     fork_idx: Option<usize>,
@@ -429,7 +386,6 @@ pub(crate) fn compose_prompt(
     })
 }
 
-/// Output of a non-persisted one-shot aside (`chat.describe`, ADR 0014).
 pub(crate) struct OneShotResult {
     pub text: String,
     pub content: NodeContent,
@@ -437,8 +393,7 @@ pub(crate) struct OneShotResult {
     pub error: Option<String>,
 }
 
-/// Asks once in a session that is not kept, and once more without `origin`'s session, with `retry`
-/// as the text, if that is gone. Writes no visible `asides` row and emits no `aside_*` event.
+/// Once more without `origin`'s session, with `retry` as the text, if that is gone.
 pub(crate) async fn run_one_shot(
     app: &Arc<App>,
     setup: &Setup,
@@ -500,16 +455,13 @@ pub(crate) async fn run_one_shot(
     }
 }
 
-/// Where the answer goes while it is written.
 trait AsideSink: Send {
     fn on_session(&mut self, _session_id: &str) {}
     fn on_model(&mut self, model: String);
     fn on_text(&mut self, _text: String) {}
-    /// A piece of text is whole.
     fn on_block_end(&mut self) {}
     fn on_tool_start(&mut self, _tool: ToolStart) {}
     fn on_tool_end(&mut self, _tool: ToolEnd) {}
-    /// How many tool calls the CLI denied in the finished run.
     fn on_denials(&mut self, _count: usize) {}
 }
 
@@ -553,7 +505,6 @@ enum AttemptOutcome {
     Done(AttemptData),
 }
 
-/// Wait for `cancel` if provided, otherwise pend forever.
 async fn wait_cancel(cancel: Option<&Notify>) {
     match cancel {
         Some(n) => n.notified().await,
@@ -561,7 +512,6 @@ async fn wait_cancel(cancel: Option<&Notify>) {
     }
 }
 
-/// One session that is asked one thing: `aside.ask` and `chat.describe`.
 struct Attempt<'a> {
     app: &'a Arc<App>,
     setup: &'a Setup,
@@ -574,7 +524,6 @@ struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
-    /// Until its turn ends, it is cancelled, or [`TIMEOUT`] passes. Every ask is refused.
     async fn run(self, sink: &mut impl AsideSink) -> AttemptOutcome {
         let deadline = Instant::now() + TIMEOUT;
         let given_up = async {
@@ -602,7 +551,7 @@ impl Attempt<'_> {
             text: self.text,
             attachments: vec![],
         };
-        let _ = session.send(&prompt, self.setup); // if it has ended already, `next` says so
+        let _ = session.send(&prompt, self.setup);
 
         let mut said = String::new();
         let ended = loop {
@@ -630,13 +579,11 @@ impl Attempt<'_> {
                 DriverEvent::BlockEnd => sink.on_block_end(),
                 DriverEvent::ToolStart(tool) => sink.on_tool_start(tool),
                 DriverEvent::ToolEnd(tool) => sink.on_tool_end(tool),
-                // No approval is ever given to an aside: nothing reaches the bridge.
                 DriverEvent::Ask(ask) => session.refuse(ask.id, NO_TOOLS),
                 DriverEvent::Limits(windows) => {
                     usage::record(self.app, &self.setup.cli, windows);
                 }
                 DriverEvent::TurnEnd(end) => break Ok(end),
-                // A btw shows its answer only.
                 DriverEvent::Thinking(_)
                 | DriverEvent::Compaction(_)
                 | DriverEvent::Filled(_)
@@ -656,10 +603,9 @@ impl Attempt<'_> {
                 | DriverEvent::SelfTurn => {}
             }
         };
-        session.kill(); // the answer is in (or we gave up): nothing more is needed from it
+        session.kill();
         session.ended().await;
         match ended {
-            // Not the aside's end: the caller asks again.
             Ok(TurnEnd {
                 end: End::SessionGone,
                 ..
@@ -690,7 +636,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
             api_status,
             message,
         } => (reason, api_status, Some(message)),
-        End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())), // not by us
+        End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())),
         End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
     };
     AttemptData {
@@ -708,7 +654,6 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
     }
 }
 
-/// Frees the running slot however the task ends.
 struct Slot(Arc<App>, AsideId);
 impl Drop for Slot {
     fn drop(&mut self) {
@@ -725,10 +670,8 @@ struct Run {
     aside: Aside,
     setup: Setup,
     cost_base: Option<f64>,
-    /// The reply whose session it forks.
     forked: Option<NodeId>,
     cancel: Arc<Notify>,
-    /// For one more try without the session it forks; taken when that is gone.
     retry: Option<Retry>,
 }
 
@@ -749,13 +692,11 @@ struct BtwSink<'a> {
 }
 
 impl BtwSink<'_> {
-    /// Write the running aside's row as it stands.
     fn save(&self) {
         save_running(self.app, self.aside);
     }
 }
 
-/// Write the row of `a`, still running, as it stands (its streamed text and tool calls).
 fn save_running(app: &App, a: &Aside) {
     if let Err(e) = app.store.save_aside(a) {
         eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
@@ -776,8 +717,6 @@ impl AsideSink for BtwSink<'_> {
         self.aside.content.model = Some(model);
     }
 
-    /// A branch made from this btw tells its first turn once (`deny_note`). Set either way, so a
-    /// restarted btw's earlier denials do not linger.
     fn on_denials(&mut self, count: usize) {
         if let Err(e) = self.app.store.set_aside_deny_note(self.aside.id, count > 0) {
             eprintln!(
@@ -787,9 +726,9 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
+    /// Saved at block end, on tool calls and on a clean shutdown (ADR 0021).
     /// The text so far goes into the aside (saved every few seconds,
     /// ADR 0021; reads have it at once); the CLI's final answer replaces it when the run
-    /// ends.
     fn on_text(&mut self, text: String) {
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();
@@ -823,7 +762,6 @@ impl AsideSink for BtwSink<'_> {
         self.save();
     }
 
-    /// Without the files it changed: a btw edits nothing.
     fn on_tool_end(&mut self, tool: ToolEnd) {
         if let Some(t) = self
             .aside
@@ -862,8 +800,7 @@ impl Run {
         }
     }
 
-    /// One session. Returns true when it was to go on from one that is gone, and nothing was shown
-    /// or saved: the caller asks again; nothing was finished.
+    /// True: the session it forks is gone and nothing was shown or saved; the caller asks again.
     async fn attempt(&mut self, origin: Origin, text: String) -> bool {
         let attempt = Attempt {
             app: &self.app,
@@ -896,7 +833,6 @@ impl Run {
         }
     }
 
-    /// Save the final state and tell clients.
     fn finish(&mut self, end: EndReason, error: Option<String>) {
         let a = &mut self.aside;
         a.content.end = Some(end);
@@ -925,7 +861,6 @@ impl Run {
 mod tests {
     use super::*;
 
-    /// Both turns failed, so there is no session to fork: the newest message says who is asked.
     #[tokio::test]
     async fn a_side_question_takes_no_model_of_another_account() {
         let dir = tempfile::tempdir().unwrap();
@@ -957,7 +892,6 @@ mod tests {
         assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
     }
 
-    /// Else a message without its answer stands in the chat, and the next press makes another one.
     #[tokio::test]
     async fn a_branch_that_cannot_be_stored_whole_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1028,8 +962,6 @@ mod tests {
         assert_eq!(stored.branch_node_id, made);
     }
 
-    /// The chat went from Codex to Claude, whose first reply still runs: the question was Claude's,
-    /// and its branch hangs under Codex's reply.
     #[tokio::test]
     async fn a_branch_takes_bypass_only_if_it_was_picked_for_the_cli_that_answered() {
         use clerse_protocol::PermissionMode::{Auto, Bypass};
@@ -1038,7 +970,6 @@ mod tests {
         let app = App::for_test(store);
         let codex = accounts::add(&app, Driver::Codex, "Codex".into(), None, None);
         let codex = codex.unwrap().id;
-        // Answered, and not: then the branch asks again.
         for status in [NodeStatus::Done, NodeStatus::Error] {
             for (picked, kept) in [(codex, Auto), (FIRST_ACCOUNT, Bypass)] {
                 let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;

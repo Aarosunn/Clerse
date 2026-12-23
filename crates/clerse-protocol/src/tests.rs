@@ -1,5 +1,3 @@
-//! Tests of the protocol's wire forms: what each message reads from and writes to.
-
 use super::*;
 use serde_json::{Value, json};
 
@@ -9,7 +7,6 @@ fn parse(v: Value) -> Request {
 
 #[test]
 fn an_unknown_state_or_author_reads_instead_of_failing() {
-    // A newer daemon's value must not fail a whole list.
     let s: ItemState = serde_json::from_value(json!("pinned")).unwrap();
     assert_eq!(s, ItemState::Unknown);
     assert!(s.is_active(), "listed like active");
@@ -24,9 +21,6 @@ fn an_unknown_state_or_author_reads_instead_of_failing() {
 
 #[test]
 fn a_stale_trashed_state_reads_as_archived() {
-    // Trash went in migration 0017 (it became Archive). A tape, an old client or a daemon
-    // that has not migrated yet can still say "trashed": it must land in Archive, not come
-    // back as active (`Unknown` is listed like active).
     let s: ItemState = serde_json::from_value(json!("trashed")).unwrap();
     assert_eq!(s, ItemState::Archived);
     assert_eq!(serde_json::to_value(s).unwrap(), json!("archived"));
@@ -50,7 +44,6 @@ fn turn_cancel_with_and_without_a_node_round_trips() {
 
 #[test]
 fn requests_parse_from_hand_written_json() {
-    // What a human types into socat must work, with or without empty params.
     let r = parse(json!({"id": 1, "method": "project.list", "params": {}}));
     assert_eq!(r.call, Call::ProjectList {});
     let r = parse(json!({"id": 2, "method": "branch.create", "params": {"project_id": 1}}));
@@ -123,14 +116,13 @@ fn server_messages_are_told_apart() {
         ServerMsg::event(Event::AssistantDelta {
             node_id: 4,
             text: "hi".into(),
-            offset: None, // an older daemon's, and the recorded tapes'
+            offset: None,
         })
     );
 }
 
 #[test]
 fn error_codes_are_typed_and_an_unknown_one_reads() {
-    // The wire text is unchanged (snake_case strings); a client branches on the enum.
     let e: RpcError =
         serde_json::from_value(json!({"code": "not_found", "message": "no node 3"})).unwrap();
     assert_eq!(e, RpcError::new(ErrorCode::NotFound, "no node 3"));
@@ -142,8 +134,6 @@ fn error_codes_are_typed_and_an_unknown_one_reads() {
     ] {
         assert_eq!(serde_json::to_value(code).unwrap(), json!(text));
     }
-    // A code a newer daemon adds is a failure this build does not know, not a parse error
-    // that would lose the whole response.
     let r: Response =
         serde_json::from_value(json!({"id": 4, "error": {"code": "someday", "message": "m"}}))
             .unwrap();
@@ -183,8 +173,6 @@ fn control_request_event_is_flat() {
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
 }
 
-/// A request carries when it was asked, so a client draws its countdown over its own span
-/// (H6); a row stored before the field existed still reads, without it.
 #[test]
 fn a_permission_request_carries_when_it_was_asked() {
     let asked = PermissionRequest {
@@ -215,7 +203,6 @@ fn a_permission_request_carries_when_it_was_asked() {
         serde_json::from_value::<PermissionRequest>(v.clone()).unwrap(),
         asked
     );
-    // Omitted when the input says it all, as with Claude.
     assert!(v.get("files").is_none() && v.get("details").is_none());
     let old: PermissionRequest = serde_json::from_value(json!({
         "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
@@ -269,14 +256,12 @@ fn a_permission_request_carries_when_it_was_asked() {
 
 #[test]
 fn timing_fields_are_optional_and_omitted_when_unset() {
-    // Rows and tapes written before the fields existed still parse...
     let old: NodeContent = serde_json::from_str(
         r#"{"text":"a","tools":[{"id":"t","name":"Bash","input":{},"is_error":false}]}"#,
     )
     .unwrap();
     assert_eq!(old.finished_at, None);
     assert_eq!(old.tools[0].started_at, None);
-    // ...and unset times never appear on the wire.
     let v = serde_json::to_value(&old).unwrap();
     assert!(v.get("finished_at").is_none() && v["tools"][0].get("started_at").is_none());
     let t = ToolCall {
@@ -308,7 +293,6 @@ fn how_a_call_was_stopped_is_omitted_when_it_was_not() {
     assert!(serde_json::to_value(&t).unwrap().get("stopped").is_none());
     t.stopped = Some(ToolStop::BeforeRun);
     assert_eq!(serde_json::to_value(&t).unwrap()["stopped"], "before_run");
-    // A value of a newer daemon: it may have run.
     let read = |v| serde_json::from_value::<ToolStop>(v).unwrap();
     assert_eq!(read("half_way".into()), ToolStop::DuringRun);
     assert_eq!(read("during_run".into()), ToolStop::DuringRun);
@@ -324,7 +308,6 @@ fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
         text_offset: Some(0),
         ..Default::default()
     };
-    // 0 (before any text) is not "unknown": it stays on the wire.
     assert_eq!(serde_json::to_value(&first).unwrap()["text_offset"], 0);
     let ev: Event =
         serde_json::from_str(r#"{"event":"tool_use","node_id":1,"id":"t","name":"X","input":{}}"#)
@@ -371,7 +354,6 @@ fn a_tool_says_what_it_does_and_which_files_it_changed() {
                    {"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]}]}])
     );
     assert_eq!(serde_json::from_value::<ToolCall>(v).unwrap(), call);
-    // A kind and a change this build does not know; an "other" tool says nothing.
     let newer: ToolCall = serde_json::from_value(json!({"id": "t", "name": "X", "input": {},
         "kind": "teleport", "files": [{"path": "a", "change": "moved"}]}))
     .unwrap();
@@ -467,7 +449,6 @@ fn a_compaction_is_told_whole_and_kept_with_its_place() {
     assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
     let none = serde_json::to_value(NodeContent::default()).unwrap();
     assert!(none.get("compactions").is_none());
-    // Fields that are missing are no reason to lose the node.
     let bare: NodeContent = serde_json::from_str(r#"{"compactions":[{}]}"#).unwrap();
     assert_eq!(bare.compactions, [Compaction::default()]);
 }
@@ -585,7 +566,6 @@ fn turn_resend_parses_with_and_without_prompt() {
         line.trim(),
         r#"{"id":3,"method":"turn.resend","params":{"node_id":3}}"#
     );
-    // The options are flat, as in `turn.send`.
     let r = parse(json!({"id": 4, "method": "turn.resend",
         "params": {"node_id": 3, "account_id": 2, "model": "haiku", "effort": "low"}}));
     let options = TurnOptions {
@@ -610,7 +590,6 @@ fn turn_resend_parses_with_and_without_prompt() {
 
 #[test]
 fn turn_send_options_are_flat_optional_and_closed() {
-    // Without options (the old socat line) it still parses, with defaults.
     let r = parse(json!({"id": 1, "method": "turn.send",
         "params": {"node_id": 1, "prompt": "hi"}}));
     assert_eq!(
@@ -622,7 +601,6 @@ fn turn_send_options_are_flat_optional_and_closed() {
             attachments: vec![],
         }
     );
-    // With options they sit beside node_id/prompt and round-trip.
     let call = Call::TurnSend {
         node_id: 1,
         prompt: "hi".into(),
@@ -641,8 +619,6 @@ fn turn_send_options_are_flat_optional_and_closed() {
         json!({"node_id": 1, "prompt": "hi", "account_id": 2, "model": "opus", "effort": "xhigh"})
     );
     assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
-    // The mode list is closed (ADR 0023): only our two names parse; raw CLI flags and banned
-    // modes never do.
     for (mode, ok) in [
         ("auto", true),
         ("bypass", true),
@@ -659,7 +635,6 @@ fn turn_send_options_are_flat_optional_and_closed() {
     assert_eq!(PermissionMode::default(), PermissionMode::Auto);
     let c: NodeContent = serde_json::from_str(r#"{"permission_mode":"newer"}"#).unwrap();
     assert_eq!(c.permission_mode, Some(PermissionMode::Auto));
-    // Effort on a node row.
     let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
     assert_eq!(c.effort.as_deref(), Some("max"));
     let empty = serde_json::to_string(&NodeContent::default()).unwrap();
@@ -677,14 +652,12 @@ fn turn_send_options_are_flat_optional_and_closed() {
 
 #[test]
 fn attachments_ride_on_turn_send_and_refs_on_the_node() {
-    // Without the field (an old client) it parses to empty and is not written back.
     let r = parse(json!({"id": 1, "method": "turn.send", "params": {"node_id": 1, "prompt": "x"}}));
     let Call::TurnSend { attachments, .. } = &r.call else {
         panic!()
     };
     assert!(attachments.is_empty());
     assert!(!encode(&r).contains("attachments"));
-    // With attachments: flat beside the options, round-trips.
     let r = parse(
         json!({"id": 2, "method": "turn.send", "params": {"node_id": 1, "prompt": "x",
         "model": "haiku", "attachments": [
@@ -709,7 +682,6 @@ fn attachments_ride_on_turn_send_and_refs_on_the_node() {
         "params": {"node_id": 1, "prompt": "x", "attachments": [{"kind": "video", "name": "n", "data": ""}]}})).is_err());
     let g = parse(json!({"id": 3, "method": "attachment.get", "params": {"id": 9}}));
     assert_eq!(g.call, Call::AttachmentGet { id: 9 });
-    // An old node row has no `attachments`; refs round-trip and an empty list is not written.
     let c: NodeContent = serde_json::from_str(r#"{"text":"a"}"#).unwrap();
     assert!(c.attachments.is_empty());
     assert!(!serde_json::to_string(&c).unwrap().contains("attachments"));
@@ -787,7 +759,6 @@ fn aside_calls_and_events_round_trip() {
     let v = serde_json::to_value(&aside).unwrap();
     assert_eq!(v["branch_node_id"], 9);
     assert_eq!(serde_json::from_value::<Aside>(v).unwrap(), aside);
-    // Older daemons omit the link: no branch.
     let old: Aside = serde_json::from_value(json!({"id": 1, "project_id": 1,
         "question": "q", "status": "done", "content": {}, "created_at": 1}))
     .unwrap();
@@ -907,7 +878,6 @@ fn view_calls_records_and_events_round_trip() {
     assert!(v.get("call").is_none(), "{v}");
     assert_eq!(v["state"], "hidden");
     assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
-    // A newer daemon's kind or state reads as Unknown instead of failing the list.
     let t: ViewItem = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
     assert_eq!(t.kind, ViewKind::Unknown);
     let list: ViewKind = serde_json::from_value(json!("list")).unwrap();
@@ -958,7 +928,6 @@ fn a_section_layout_round_trips_as_documented() {
     );
     assert_eq!(s.tree.as_ref().unwrap().shares(), [0.5, 0.6]);
     assert_eq!(serde_json::to_value(&s).unwrap(), full);
-    // The least a client sends: a chat alone in its section.
     let bare: SectionLayout = serde_json::from_value(
         json!({"root": 1, "x": 0, "y": 0, "w": 500, "h": 400, "chat_w": 472}),
     )
@@ -1000,7 +969,6 @@ fn canvas_get_set_and_layout_round_trip() {
             layout: layout.clone()
         }
     );
-    // Nothing saved yet reads as the empty layout; an unknown kind reads as `unknown`.
     assert_eq!(
         serde_json::from_value::<CanvasLayout>(json!({})).unwrap(),
         CanvasLayout::default()
@@ -1109,7 +1077,6 @@ fn plan_call_event_and_task_round_trip() {
     assert_eq!(v["tasks"][0]["status"], "in_progress");
     assert!(v["tasks"][0].get("description").is_none());
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-    // A status a newer daemon adds is `unknown`, not a parse failure.
     let t: PlanTask =
         serde_json::from_str(r#"{"id":"2","subject":"x","status":"blocked"}"#).unwrap();
     assert_eq!(t.status, TaskStatus::Unknown);
@@ -1149,14 +1116,11 @@ fn context_usage_call_event_and_record_round_trip() {
     let v = serde_json::to_value(&u).unwrap();
     assert!(v.get("auto_compact_threshold").is_none());
     assert_eq!(serde_json::from_value::<ContextUsage>(v).unwrap(), u);
-    // A kind a newer CLI adds is `other`, not a parse failure.
     let c: ContextCategory =
         serde_json::from_str(r#"{"name":"n","tokens":1,"kind":"someday"}"#).unwrap();
     assert_eq!((c.kind, c.id, c.items.len()), (ContextKind::Other, None, 0));
 }
 
-/// `project_activity` names the workspace and when its oldest running turn started, or
-/// `null` once none runs (never omitted: `null` is the news).
 #[test]
 fn project_activity_round_trips_with_an_explicit_null() {
     for (running_since, wire) in [
@@ -1196,7 +1160,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
             state: Some(ItemState::Archived),
         }
     );
-    // An old client's `starred` (migration 0017) and free-text `collection` (0018) are ignored.
     let r = parse(json!({"id": 2, "method": "project.update",
         "params": {"project_id": 1, "starred": true, "collection": "Work", "collection_id": 3}}));
     assert_eq!(
@@ -1207,8 +1170,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
             state: None,
         }
     );
-    // `project.list` takes no params; an old client's `include_trashed` is ignored, and the
-    // call goes out as `{}`.
     let r = parse(json!({"id": 3, "method": "project.list",
         "params": {"include_trashed": true}}));
     assert_eq!(r.call, Call::ProjectList {});
@@ -1216,7 +1177,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
         serde_json::to_value(&r).unwrap(),
         json!({"id": 3, "method": "project.list", "params": {}})
     );
-    // A project from an old daemon (four fields) reads as active, in the Inbox.
     let p: Project =
         serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p", "created_at": 5}))
             .unwrap();
@@ -1226,7 +1186,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
         INBOX,
         "a default record is in the Inbox: collection 0 never exists"
     );
-    // New fields are omitted while default, so old clients see the old shape.
     assert_eq!(
         serde_json::to_value(&p).unwrap(),
         json!({"id": 1, "path": "/p", "name": "p", "created_at": 5})
@@ -1242,7 +1201,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
     assert_eq!(v["event"], "project_updated");
     assert_eq!(v["project"]["collection_id"], 3);
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-    // A restored workspace says when (H8a fix); absent on a record that never was.
     assert_eq!(p.restored_at, None);
     let restored = Project {
         restored_at: Some(9),
@@ -1253,8 +1211,6 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
     assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
 }
 
-/// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as
-/// typed: only what it sets.
 #[test]
 fn project_update_many_round_trips_each_patch_as_typed() {
     let v = json!({"id": 4, "method": "project.update_many", "params": {"updates": [
@@ -1281,8 +1237,6 @@ fn project_update_many_round_trips_each_patch_as_typed() {
     assert_eq!(serde_json::to_value(&r).unwrap(), v);
 }
 
-/// H8a: the Hub's New puts a new canvas in the viewed collection; without one (an old
-/// client, `ctrl-n`) the call keeps its old shape.
 #[test]
 fn project_add_takes_an_optional_collection() {
     for (v, collection_id) in [
@@ -1310,7 +1264,6 @@ fn project_add_takes_an_optional_collection() {
 
 #[test]
 fn collection_calls_and_the_list_event_round_trip() {
-    // What a human types into socat.
     let calls = [
         (
             json!({"method": "collection.list", "params": {}}),
@@ -1341,7 +1294,6 @@ fn collection_calls_and_the_list_event_round_trip() {
                 project_ids: vec![3, 4],
             },
         ),
-        // `project_ids` may be left out (an empty collection comes back empty).
         (
             json!({"method": "collection.restore", "params": {"collection_id": 2}}),
             Call::CollectionRestore {
@@ -1378,7 +1330,6 @@ fn collection_calls_and_the_list_event_round_trip() {
             {"id": 7, "name": "Work", "position": 1}]})
     );
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-    // The two refusals collections add to the error codes.
     assert_eq!(
         serde_json::to_value([ErrorCode::InboxLocked, ErrorCode::AlreadyExists]).unwrap(),
         json!(["inbox_locked", "already_exists"])
@@ -1460,8 +1411,6 @@ fn folder_calls_the_record_and_the_event_round_trip() {
     assert_eq!(other, json!({"code": "busy", "message": "no"}));
 }
 
-/// H7b: the always-allowed tools are listed, removed and put back by id; the list event
-/// carries every rule.
 #[test]
 fn allow_rule_calls_and_the_list_event_round_trip() {
     let calls = [
@@ -1504,8 +1453,6 @@ fn allow_rule_calls_and_the_list_event_round_trip() {
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
 }
 
-/// H7d: `usage.cost` request defaults/round-trip, `TurnUsage` extraction/omission on
-/// `NodeContent`, and `CostReport` with and without tokens.
 #[test]
 fn usage_cost_and_turn_usage_round_trip() {
     let def = parse(json!({"id": 1, "method": "usage.cost", "params": {}}));
@@ -1530,7 +1477,6 @@ fn usage_cost_and_turn_usage_round_trip() {
     );
     assert_eq!(parse(v), req);
 
-    // TurnUsage parses CLI usage and skips all-zero / non-object payloads.
     assert_eq!(TurnUsage::from_cli_usage(&json!(null)), None);
     assert_eq!(
         TurnUsage::from_cli_usage(&json!({
@@ -1550,7 +1496,6 @@ fn usage_cost_and_turn_usage_round_trip() {
     }))
     .unwrap();
     assert_eq!(tu.total(), 81_260);
-    // NodeContent omits `usage` when None and keeps it when Some.
     let bare = serde_json::to_value(NodeContent::default()).unwrap();
     assert!(bare.get("usage").is_none());
     let with = NodeContent {
@@ -1774,7 +1719,6 @@ fn a_deadline_can_be_absent_come_and_go() {
     }
 }
 
-/// What a client may offer never reads as more than was said.
 #[test]
 fn an_unknown_or_missing_allow_reads_as_no() {
     let read = |v: Value| serde_json::from_value::<Allow>(v).unwrap();
@@ -1829,7 +1773,6 @@ fn a_request_says_whose_rule_asks() {
     );
 }
 
-/// One value of a newer daemon must not cost a client the whole `node.list`.
 #[test]
 fn a_node_with_values_this_build_does_not_know_still_reads() {
     let n: Node = serde_json::from_value(json!({
@@ -1852,12 +1795,10 @@ fn daemon_version_and_stop_round_trip() {
         assert_eq!(req.call, Call::DaemonStop { force });
         assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
     }
-    // A newer daemon may say more.
     let v = json!({"version": "0.3.0", "protocol": 3, "since": "later"});
     let v: DaemonVersion = serde_json::from_value(v).unwrap();
     assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
     assert!(!v.work.any());
-    // What runs stands beside the version.
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1_700_000_000_000_i64,
         "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();

@@ -22,7 +22,6 @@ fn reply_of(sent: Value) -> i64 {
     sent["assistant_node"]["id"].as_i64().unwrap()
 }
 
-/// Waits until no `claude` that was started so far, on either account, is there any more.
 async fn no_cli_left(env: &Env) {
     let log = |name| std::fs::read_to_string(env.dir.path().join(name)).unwrap_or_default();
     let logs = log("fake.log") + &log("second.log");
@@ -38,7 +37,6 @@ async fn no_cli_left(env: &Env) {
     .await;
 }
 
-/// Sends a message after `node`, with a no to whatever is asked. Returns the reply once it is done.
 async fn goes_on(c: &mut Client, node: i64) -> i64 {
     let id = reply_of(c.start(node, "go on").await.unwrap());
     loop {
@@ -56,7 +54,6 @@ async fn goes_on(c: &mut Client, node: i64) -> i64 {
     }
 }
 
-/// The nodes of the one project; none of them streams, and no request waits.
 async fn at_rest(c: &mut Client) -> Vec<Node> {
     let nodes = c.nodes(1).await;
     assert!(nodes.iter().all(|n| n.status != NodeStatus::Streaming));
@@ -65,7 +62,6 @@ async fn at_rest(c: &mut Client) -> Vec<Node> {
     nodes
 }
 
-/// The daemon as a process, on the folders of `env`, whose own daemon has ended.
 struct Daemon {
     env: Env,
     child: Child,
@@ -99,7 +95,6 @@ impl Daemon {
         child
     }
 
-    /// SIGKILL, and a new one. Then what always must hold, with a message after each of `replies`.
     async fn dies_and_returns(&mut self, replies: &[i64]) -> Client {
         self.child.kill().await.unwrap();
         // A CLI that was being started holds the socket too, until it is one.
@@ -174,7 +169,6 @@ async fn killed_while_shells_run_in_a_chat_and_in_a_deleted_branch() {
     c.call("node.delete", json!({"node_id": branch})).await;
     let mut c = daemon.dies_and_returns(&[a1]).await;
     assert!(c.nodes(1).await.iter().all(|n| n.id != branch));
-    // The turn after the restart left one of its own.
     let shells = shells(&mut c, a1).await;
     let before = shells.iter().find(|s| s.parent_node_id == a1).unwrap();
     assert_eq!(before.status, ShellStatus::Stopped);
@@ -182,7 +176,6 @@ async fn killed_while_shells_run_in_a_chat_and_in_a_deleted_branch() {
     assert!(c.nodes(1).await.iter().any(|n| n.id == branch));
 }
 
-/// A chat that has called `spawn_agent` once, on a second account whose agents run until stopped.
 async fn chat_with_an_agent() -> (Env, Value) {
     let task = json!({"name": "n", "task": "t", "account": 2});
     let env = chat(&[init_line(), spawn_line("c0", task.clone())], HOLD).await;
@@ -206,7 +199,6 @@ async fn killed_while_an_agent_works() {
     assert_ne!(agents[0].status, AgentStatus::Running);
 }
 
-/// What the daemon answered is stored, also when it dies at once after.
 #[tokio::test]
 async fn killed_after_a_clear_and_an_undo() {
     let mut daemon = Daemon::new(Env::new("resume").await).await;
@@ -232,8 +224,6 @@ async fn killed_after_a_clear_and_an_undo() {
     assert_eq!(after.content.session_epoch, 1);
 }
 
-/// A CLI is stopped (SIGSTOP) while what it started is looked up, and then killed. The daemon that dies
-/// between the two must not leave it stopped, which would be for ever.
 #[tokio::test]
 async fn killed_while_it_ends_its_clis() {
     let state = |pid: i32| {
@@ -261,7 +251,6 @@ async fn killed_while_it_ends_its_clis() {
         })
         .await;
         let clis = pids(&daemon.env, "fake.log", "pid ");
-        // It ends them all, one after the other.
         let id = daemon.child.id().unwrap() as i32;
         // SAFETY: plain system calls, on a child that is not waited for yet.
         unsafe { libc::kill(id, libc::SIGTERM) };
@@ -281,7 +270,6 @@ async fn killed_while_it_ends_its_clis() {
         })
         .await;
         for command in commands {
-            // Of this test: one whose CLI ended by itself goes on.
             let comm = std::fs::read_to_string(format!("/proc/{command}/comm"));
             if comm.is_ok_and(|name| name == "sleep\n") {
                 unsafe { libc::kill(command, libc::SIGKILL) };
@@ -315,7 +303,6 @@ fn ended(pid: &String) -> bool {
     stat.is_empty() || stat.contains(") Z ")
 }
 
-/// The guard that `daemon` has started.
 fn guard_of(daemon: u32) -> Option<String> {
     let all = std::fs::read_dir("/proc").unwrap().flatten();
     all.filter_map(|e| std::fs::read_to_string(e.path().join("stat")).ok())
@@ -326,7 +313,6 @@ fn guard_of(daemon: u32) -> Option<String> {
         })
 }
 
-/// The daemon ends by `signal` while a process of `cli` runs, which does not mind.
 async fn dies_before(daemon: &mut Daemon, cli: &Path, signal: i32) {
     until("it runs", || pids(cli).len() == 2).await;
     let id = daemon.child.id().unwrap();
@@ -364,7 +350,6 @@ async fn a_claude_that_hangs_ends_with_a_stopped_daemon() {
     a_claude_that_hangs_ends(libc::SIGTERM).await;
 }
 
-/// A chat on a CLI of its own, whose process is kept after the first reply.
 async fn a_kept_one_ends(env: Env, driver: &str, cli: &Path) {
     never_ends(cli);
     let mut daemon = Daemon::new(env).await;
@@ -398,7 +383,6 @@ async fn an_antigravity_that_hangs_ends_with_a_killed_daemon() {
     a_kept_one_ends(env, "antigravity", &cli).await;
 }
 
-/// The call and the Stop come on two connections at the same moment, in whichever order.
 #[tokio::test]
 async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
     let (env, task) = chat_with_an_agent().await;
@@ -411,7 +395,6 @@ async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
         let mut mcp = Mcp::start(&env.argv(n)).await;
         let stop = json!({"node_id": reply});
         let (_, _) = tokio::join!(mcp.spawn(&task), c.call("turn.cancel", stop));
-        // The Stop of an agent is told after the end of its chat's reply.
         no_cli_left(&env).await;
         at_rest(&mut c).await;
         for agent in agents(&mut c, root).await {
@@ -460,7 +443,6 @@ async fn undo_redo_stop_and_send_in_quick_turns() {
         c.call("node.delete", json!({"node_id": branch})).await;
         c.call("node.restore", json!({"node_id": branch})).await;
         c.call("turn.cancel", json!({"node_id": last})).await;
-        // The turn before may still be ending: then the send is refused, and nothing is left of it.
         let count = c.nodes(1).await.len();
         match c.start(last, "again").await {
             Ok(sent) => last = reply_of(sent),

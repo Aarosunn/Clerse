@@ -1,14 +1,9 @@
+//! Pending tool approvals: a CLI asks, a client answers or the deadline denies. "Allow always"
+//! answers are rules in the store (ADR 0012).
 //! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
-//!
-//! What was decided goes to the turn that asked, as a [`Decided`]: the turn writes the outcome on its
-//! node and hands the [`Verdict`] to its session. Only this module can make a verdict, so nothing
-//! else in the daemon can say yes to a CLI.
-//!
-//! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
 //! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking,
 //! unless it takes no "always" ([`Allow`]): a question, or one that an `ask` rule of the CLI's settings
 //! raises.
-//! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn that asked also stops, through the same path as `turn.cancel`.
 //!
 //! A question of the CLI has no deadline while `global/questions_wait` is on (ADR 0037). With one, the
@@ -31,21 +26,16 @@ use std::time::Duration;
 use tokio::sync::mpsc::error::SendError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-/// How often a pending request's timer reads the wall clock.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
 
-/// Requests of one session that may wait for the user at once: each is a card and a timer. More than
-/// a user can read, and more than many agents at work have together.
 const MAX_OPEN: usize = 100;
 
-/// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
-/// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
+/// The turn writes it onto the `ToolCall` itself: it rewrites all of `content_json` on every save.
 #[derive(Debug, PartialEq)]
 pub struct PermUpdate {
     pub tool_use_id: String,
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
-    /// What the user wrote with a deny.
     pub message: Option<String>,
 }
 
@@ -66,21 +56,15 @@ pub(crate) enum Say {
     Deny(No),
 }
 
-/// How it was denied. Each driver has its own words for its CLI.
 #[derive(Debug, PartialEq)]
 pub(crate) enum No {
-    /// Without a word.
     Plain,
-    /// A question that the user did not answer.
     Unanswered,
-    /// With the user's own words.
     Because(String),
     PutOff,
-    /// Nobody answered before the deadline.
     TimedOut,
     /// Nobody answered this question before the deadline: the CLI is to decide ([`AWAY`]).
     Away,
-    /// Not asked: [`MAX_OPEN`] others wait.
     TooMany,
     /// Not asked: how long the request may wait cannot be read.
     Unasked,
@@ -117,11 +101,9 @@ pub(crate) struct Decided {
     pub update: Option<PermUpdate>,
     /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
-    /// "Deny and stop": a turn that has the session now stops instead of saying this no, unless that
-    /// ends an agent. Decided by who has the session: another turn of the window may run by then, in
-    /// another process.
+    /// "Deny and stop": whichever turn has the session now stops instead of saying this no, unless
+    /// that ends an agent.
     pub stop: bool,
-    /// See [`Ask::outlives`].
     pub outlives: bool,
 }
 
@@ -131,25 +113,20 @@ pub(crate) struct Asks {
     app: Arc<App>,
     tx: UnboundedSender<Decided>,
     rx: UnboundedReceiver<Decided>,
-    /// All of them, answered or not: a yes can turn out later not to have been said.
     asked: HashMap<AskId, Asked>,
-    /// See [`Asks::dropped`].
     dropped: Vec<AskId>,
 }
 
-/// What a request was about.
 #[derive(Clone)]
 struct Asked {
     project_id: ProjectId,
     /// The reply it was asked in. Its answer can come when another one runs.
     node_id: NodeId,
-    /// As in its [`PermissionRequest`].
     shown_at: NodeId,
     agent_id: Option<AgentId>,
     tool_use_id: Option<String>,
 }
 
-/// Why a request ends with its session.
 const ENDED: &str = "its process has ended";
 
 impl Asks {
@@ -181,16 +158,15 @@ impl Asks {
         self.rx.recv().await
     }
 
-    /// The turn is over: what was decided for its calls and not taken yet. There is no turn any more
-    /// to say a yes in. Its open requests are dropped, `why` says it to the clients. Those of agents
-    /// that work on stay, decided or not.
+    /// What was decided for the turn's calls and not taken yet. Its open requests are dropped, and
+    /// `why` says it to the clients; those of agents that work on stay, decided or not.
     pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {
         let dropped = self.drop_open(why, |p| !p.outlives);
         self.dropped.extend(dropped);
         let decided: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
         let (stay, over): (Vec<_>, _) = decided.into_iter().partition(|d| d.outlives);
         for d in stay {
-            let _ = self.tx.send(d); // to whoever has the session then
+            let _ = self.tx.send(d);
         }
         let mut updates = vec![];
         for d in over {
@@ -203,10 +179,9 @@ impl Asks {
         updates
     }
 
-    /// The CLI never heard the yes to `ask`, which was told as allowed: says to the clients, and to
-    /// the list of what was decided, what came of it instead. `told_no`: the CLI heard a no; else it
-    /// heard nothing. Returns the same for the call the ask was about, with the reply it was asked
-    /// in; not if that call was asked about again since: then it already says how that stands.
+    /// The CLI never heard the yes to `ask`: tells the clients what came of it instead. `told_no`: it
+    /// heard a no, else nothing. Returns the same for the call the ask was about, with its reply;
+    /// `None` if that call was asked about again since.
     pub(crate) fn yes_not_said(
         &self,
         ask: AskId,
@@ -249,10 +224,9 @@ impl Asks {
 impl Drop for Asks {
     fn drop(&mut self) {
         self.drop_open(ENDED, |_| true);
-        self.rx.close(); // from here on `resolve` sees that nobody hears it
+        self.rx.close();
         while let Ok(decided) = self.rx.try_recv() {
             if let Some(yes) = decided.verdict.filter(Verdict::is_yes) {
-                // The call was marked with the session's end.
                 let _ = self.yes_not_said(yes.ask, false, ENDED);
             }
         }
@@ -282,7 +256,6 @@ struct Pending {
     ask: AskId,
     /// The reply that asked; `req` names the one it shows at ([`Ask::started_by`]).
     node_id: NodeId,
-    /// The session that asked.
     turn: UnboundedSender<Decided>,
     outlives: bool,
     /// Has no deadline while `global/questions_wait` is on.
@@ -309,7 +282,6 @@ impl Permissions {
         inner.pending.remove(id)
     }
 
-    /// All pending requests, any project (permission events are not project-filtered).
     pub fn pending(&self) -> Vec<PermissionRequest> {
         let mut out: Vec<_> = self
             .lock()
@@ -322,14 +294,11 @@ impl Permissions {
     }
 }
 
-/// `inbox.list`: pending requests (memory) and decided ones (read back from the event log, which
-/// already holds every control_request / permission_resolved; no table of its own).
 pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
     let rows = app
         .store
         .resolved_permissions(since, 200)
         .map_err(internal)?;
-    // Newest first: of two answers to one request the later one holds ([`Asks::yes_not_said`]).
     let mut seen = HashSet::new();
     let decided = rows
         .into_iter()
@@ -347,9 +316,8 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
                 ..
             }) = serde_json::from_str(&r)
             else {
-                return None; // rows from before `outcome` existed
+                return None;
             };
-            // A turn that ended first is not a decision.
             (outcome != PermissionOutcome::Cancelled).then_some(DecidedPermission {
                 request,
                 outcome,
@@ -364,10 +332,8 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
     })
 }
 
-/// What a CLI asks, with what the turn knows about it.
 pub(crate) struct Ask {
     pub id: AskId,
-    /// The CLI that asks: a rule is for one CLI's tool.
     pub driver: Driver,
     /// The agent whose tool this is; `None`: the reply's own.
     pub agent_id: Option<AgentId>,
@@ -378,7 +344,6 @@ pub(crate) struct Ask {
     pub tool_name: String,
     pub kind: ToolKind,
     pub input: Value,
-    /// As in [`PermissionRequest`].
     pub files: Vec<FilePatch>,
     pub details: Vec<String>,
     pub description: Option<String>,
@@ -430,12 +395,9 @@ fn timeout_secs(setting: Option<f64>) -> f64 {
     setting.map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
 }
 
-/// What a timed-out request does besides being denied (`global/permission_on_timeout`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnTimeout {
-    /// "Deny and keep going": Claude is told no and carries on (the default).
     Continue,
-    /// "Deny and stop": the turn stops too, until the user is back, unless an agent works.
     Stop,
 }
 
@@ -464,11 +426,9 @@ fn deadline(app: &App, can_wait: bool, now: i64) -> Result<Option<i64>, String> 
     Ok(Some(now + timeout_ms(app)?))
 }
 
-/// The setting key and its two values, checked by `settings.set`.
 pub const ON_TIMEOUT_KEY: &str = "permission_on_timeout";
 pub const ON_TIMEOUT_VALUES: [&str; 2] = ["continue", "stop"];
 
-/// The `permission_on_timeout` setting; missing or anything but `"stop"` → [`OnTimeout::Continue`].
 fn on_timeout(setting: Option<Value>) -> OnTimeout {
     match setting.as_ref().and_then(Value::as_str) {
         Some("stop") => OnTimeout::Stop,
@@ -476,12 +436,10 @@ fn on_timeout(setting: Option<Value>) -> OnTimeout {
     }
 }
 
-/// The request's id for clients.
 fn public_id(node_id: NodeId, ask: AskId) -> String {
     format!("{node_id}:{ask}")
 }
 
-/// Auto-allow if remembered, else park the request, tell clients, and arm the deadline.
 pub(crate) fn on_request(
     app: &Arc<App>,
     project_id: ProjectId,
@@ -494,7 +452,6 @@ pub(crate) fn on_request(
         && app
             .store
             .is_always_allowed(project_id, ask.driver, &ask.tool_name)
-            // A rule that cannot be read is not applied: the request asks.
             .unwrap_or_else(|e| {
                 eprintln!("clerse-daemon: could not read the always-allowed tools: {e}");
                 false
@@ -640,7 +597,6 @@ pub fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError>
     Ok(())
 }
 
-/// No to a request that gets no card: too many of its session wait.
 fn refuse(
     app: &App,
     project_id: ProjectId,
@@ -684,9 +640,8 @@ fn refuse(
     });
 }
 
-/// Waits until `now` (the wall clock the deadline was set and is shown by) reaches `deadline_ms`;
-/// false when the request is no longer `open` first. One long sleep would be late: tokio's clock
-/// stands still while the computer sleeps, so the wall clock is read every [`CLOCK_CHECK`].
+/// False when the request is no longer `open` first. Tokio's clock (CLOCK_MONOTONIC) stands still
+/// while the computer sleeps, so the wall clock is read every [`CLOCK_CHECK`].
 async fn wait_for_deadline(
     deadline_ms: i64,
     now: impl Fn() -> i64,
@@ -723,7 +678,6 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
-/// A client's `permission.respond`.
 pub fn respond(
     app: &Arc<App>,
     request_id: &str,
@@ -731,8 +685,6 @@ pub fn respond(
     updated_input: Option<Value>,
     message: Option<String>,
 ) -> Result<(), RpcError> {
-    // The timer reads the clock now and then, and not while the computer sleeps: this answer can be
-    // first, and comes too late all the same.
     on_timeout_expired(app, request_id, now_ms());
     let outcome = match decision {
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
@@ -757,6 +709,7 @@ pub fn respond(
     resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
+/// False: it was not pending. `stop`: see [`Decided::stop`].
 /// Answers `p`, which waits no more. `stop`: see [`Decided::stop`]. Err: the answer went out, but not
 /// all that was wanted with it is done.
 fn resolve(
@@ -814,8 +767,6 @@ fn resolve(
         resolved_at: now,
         message: message.clone(),
     });
-    // Before the session hears it: if the CLI cannot be told, that is said after this
-    // ([`Asks::yes_not_said`]), and the last one holds.
     app.emit(
         p.req.project_id,
         Event::PermissionResolved {
@@ -839,7 +790,6 @@ fn resolve(
     if let Err(SendError(lost)) = p.turn.send(decided)
         && lost.verdict.is_some_and(|v| v.is_yes())
     {
-        // The session is over, and has marked the call itself.
         let asked = Asked {
             project_id: p.req.project_id,
             node_id: p.node_id,
@@ -852,7 +802,6 @@ fn resolve(
     remembered
 }
 
-/// Store "allow always" for what `req` asked and tell every client, unless a rule already
 /// covers it.
 fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
@@ -872,8 +821,7 @@ fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Send every client the whole rule list (`allow_rules_updated`). Called with
-/// [`Permissions::rule_changes`] held.
+/// Called with [`Permissions::rule_changes`] held.
 fn rules_changed(app: &App) {
     match app.store.allow_rules() {
         Ok(rules) => app.emit_to_all(Event::AllowRulesUpdated { rules }),
@@ -881,12 +829,10 @@ fn rules_changed(app: &App) {
     }
 }
 
-/// `allow_rule.list`.
 pub fn allow_rules(app: &App) -> Result<Vec<AllowRule>, RpcError> {
     app.store.allow_rules().map_err(internal)
 }
 
-/// `allow_rule.delete`: the tool asks again in that workspace.
 pub fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     let removed = app
@@ -903,7 +849,6 @@ pub fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `allow_rule.restore`: undo [`delete_rule`].
 pub fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     match app.store.restore_allow_rule(id).map_err(internal)? {
@@ -920,8 +865,6 @@ pub fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     }
 }
 
-/// The CLI takes no answer to `ask` any more: drop the request and tell the turn and the clients.
-/// Nothing happens if it was answered.
 pub(crate) fn withdraw(app: &App, ask: AskId) {
     let mut open = app.perms.lock();
     let found = open.pending.extract_if(|_, p| p.ask == ask).next();
@@ -935,7 +878,6 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
         resolved_at: now_ms(),
         message: None,
     });
-    // Err: the turn is over, and has marked the call itself.
     let _ = p.turn.send(Decided {
         update,
         verdict: None,
@@ -945,7 +887,6 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
     tell_cancelled(app, p.req, "no longer asked");
 }
 
-/// Says that the yes to `ask` came to `outcome` instead. Returns the same for the call it was about.
 fn not_said(
     app: &App,
     ask: AskId,

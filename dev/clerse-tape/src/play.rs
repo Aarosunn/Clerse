@@ -1,9 +1,6 @@
-//! Fake daemon. Responses: the next unused recorded response for the request's `method`, with the
-//! client's `id` (fallback: the recorded `project.add` results for `project.list`, `[]` for other
-//! `*.list`, else `null`); `daemon.version` is always this build's, whatever recorded the tape, as
-//! the app goes on with no other. Events: sent in recorded order after
-//! their recorded gap, but only once the client has sent as many requests as had been seen on the
-//! tape when the event was recorded.
+//! Fake daemon. A request gets the next unused recorded response to its method, `daemon.version` always
+//! this build's: the app goes on with no other. Events go out in recorded order after their recorded gap,
+//! but only once the client has sent as many requests as were on the tape before the event.
 
 use crate::{Dir, Tape};
 use clerse_protocol::{DaemonVersion, PROTOCOL};
@@ -16,14 +13,13 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Asked before the app goes on with a daemon: opens no gate, on the tape or live.
+/// Opens no gate, on the tape or live.
 const VERSION: &str = "daemon.version";
 
 #[derive(Clone)]
 struct Event {
-    /// Requests the client must have sent before this event may go out.
     gate: usize,
-    /// Recorded wait since the previous event or the triggering request, whichever was later.
+    /// Since the previous event or the triggering request, whichever was later.
     delay: Duration,
     msg: Value,
 }
@@ -32,8 +28,7 @@ struct Event {
 struct Plan {
     responses: HashMap<String, VecDeque<Value>>,
     events: Vec<Event>,
-    /// Results of the recorded `project.add`s: the `project.list` answer when the tape has none
-    /// (tapes made by `drive` start with `project.add`; the UI starts with `project.list`).
+    /// For a `project.list` that the tape has no answer to: tapes made by `drive` begin with `project.add`.
     projects: Vec<Value>,
     started_at: i64,
 }
@@ -75,7 +70,7 @@ fn plan(tape: &Tape) -> Plan {
     plan
 }
 
-/// Serve `tape` on `listener` forever; each connection restarts the tape from the top.
+/// Each connection restarts the tape from the top.
 pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     if !(speed > 0.0 && speed.is_finite()) {
         return Err(io::Error::new(
@@ -208,7 +203,6 @@ mod tests {
         Tape::parse(&lines.join("\n")).unwrap()
     }
 
-    /// Serve on a private socket; returns a connected client.
     fn start(tape: Tape, name: &str) -> (BufReader<UnixStream>, UnixStream) {
         let path =
             std::env::temp_dir().join(format!("clerse-tape-{name}-{}.sock", std::process::id()));
@@ -247,8 +241,6 @@ mod tests {
 
     #[test]
     fn project_list_falls_back_to_the_recorded_project_add() {
-        // The recorded tapes start with `project.add` (the driver), the UI with `project.list`:
-        // an empty list left the replayed canvas empty.
         let add =
             r#"{"t":0,"dir":"c2d","msg":{"id":1,"method":"project.add","params":{"path":"/p"}}}"#;
         let res = r#"{"t":1,"dir":"d2c","msg":{"id":1,"result":{"id":3,"path":"/p"}}}"#;
@@ -296,7 +288,6 @@ mod tests {
             json!({"id": 1, "method": "project.list", "params": {}}),
         );
         recv(&mut r);
-        // The event belongs after turn.send, which has not been sent yet.
         r.get_ref()
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
@@ -310,8 +301,8 @@ mod tests {
             &mut w,
             json!({"id": 2, "method": "turn.send", "params": {}}),
         );
-        assert_eq!(recv(&mut r)["id"], 2); // fallback response comes first
+        assert_eq!(recv(&mut r)["id"], 2);
         assert_eq!(recv(&mut r)["event"], "assistant_delta");
-        assert!(t.elapsed() >= Duration::from_millis(90)); // recorded gap 300 - 200
+        assert!(t.elapsed() >= Duration::from_millis(90));
     }
 }

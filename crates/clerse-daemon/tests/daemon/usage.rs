@@ -13,7 +13,6 @@ async fn resend_id(c: &mut Client, user: i64) -> i64 {
 
 #[tokio::test]
 async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unknown() {
-    // Every spawn reports total 0.01; each resend resumes a1, whose total is 0.01: cost 0.
     let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
         "total_cost_usd":0.01})
     .to_string();
@@ -30,7 +29,6 @@ async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unk
         "base = a1's session total"
     );
 
-    // Nobody recorded the session's total: what this turn added to it cannot be told.
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let n = db
         .execute(
@@ -47,8 +45,6 @@ async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unk
 
 #[tokio::test]
 async fn a_resumed_turn_shows_only_its_own_cost() {
-    // The fake replays the same result (total 0.01) for every spawn, as a resumed session that
-    // inherits its source's total would report it: the second turn cost nothing new.
     let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
         "total_cost_usd":0.01})
     .to_string();
@@ -68,7 +64,6 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
         (Some(0.0), Some(0.01)),
         "resume: minus the source total"
     );
-    // A turn that cannot resume (parent errored, history replayed) starts a fresh session: base 0.
     let bogus = env.dir.path().join("no-such-claude");
     c.call(
         "settings.set",
@@ -94,7 +89,6 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
 
 #[tokio::test]
 async fn a_continued_turn_costs_only_its_own_total() {
-    // The fake replays the same cumulative total every turn: the second turn adds nothing.
     let env = Env::synthetic(&[
         init_line(),
         assistant_text_line("ok"),
@@ -124,8 +118,6 @@ async fn a_continued_turn_costs_only_its_own_total() {
 
 #[tokio::test]
 async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
-    // P2 real smoke: the btw's process is killed right after its result, so a resume of its
-    // transcript does not inherit the btw's total; the copied reply must not be a cost base.
     // `allow` reports 0.00637419, the btw (`aside_A`) 0.0031064.
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
@@ -149,7 +141,6 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     let a3 = c.turn(reply.id, "go on").await;
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
     assert_eq!(n.content.cost_usd, Some(0.00637419));
-    // No denials in this btw: its branch's first turn carries no denial note.
     assert!(
         !last_stdin(&env).contains("side-question mode"),
         "{}",
@@ -157,9 +148,6 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     );
 }
 
-/// Replaying a recorded fixture with `rate_limit_event` merges every window into the record of the
-/// turn's account, stamps `received_at`, tells every connection (subscribed or not) and keeps the
-/// record across a daemon restart.
 #[tokio::test]
 async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client() {
     let mut env = Env::new("model_fable_turn").await;
@@ -200,9 +188,6 @@ async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client(
     assert_eq!(c.call("usage.limits", json!({})).await, json!([usage]));
 }
 
-/// H7d: replaying a real fixture persists per-turn `content.usage` on the assistant node, and
-/// `usage.cost` returns the aggregated per-turn spend, tokens, and canvas/chat/model breakdowns
-/// over the socket while refusing out-of-range parameters.
 #[tokio::test]
 async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
     let env = Env::new("allow").await;

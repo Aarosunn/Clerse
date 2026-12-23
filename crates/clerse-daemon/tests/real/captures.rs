@@ -1,10 +1,6 @@
-//! Real captures of the CLI behaviour the daemon relies on (`dev/fixtures/claude/README.md`
-//! has what each one showed). Each test is one real run on the ledger: Haiku unless it is about
-//! a model, the fewest processes that show the behaviour, every permission request denied. Re-run
-//! one to re-record its fixture:
+//! Records the CLI behaviour the daemon relies on (`dev/fixtures/claude/README.md`: what each one showed):
 //! `CLERSE_REAL=1 cargo test -p clerse-daemon --test real <name> -- --ignored --nocapture`.
-//! Each prints the facts it was recorded for (`fact: …`) and asserts only what makes the fixture
-//! usable; the free tests that replay the fixtures (`drivers/claude/tests.rs`) pin the shapes.
+//! A capture prints the facts it was made for and asserts only what makes its fixture usable.
 
 use crate::client::run_daemon;
 use crate::record::{self, Direct, DirectTurn, chat_args};
@@ -14,13 +10,10 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
-/// A turn that runs a subagent takes longer than a one-line reply.
 const LONG_TURN: Duration = Duration::from_secs(300);
 const TURN: Duration = Duration::from_secs(180);
-/// How long a probe that may print nothing (`/clear`, `/model`) is given.
 const PROBE: Duration = Duration::from_secs(60);
 
-/// The `system:init` lines of a capture.
 fn inits(text: &str) -> Vec<Value> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -32,9 +25,6 @@ fn fact(what: &str, value: impl std::fmt::Debug) {
     eprintln!("fact: {what}: {value:?}");
 }
 
-/// (a) A turn whose Task tool runs a subagent: the stream's `parent_tool_use_id` lines, the
-/// subagent's model, its tool calls, and whether it can use the Task tools. Nothing is approved:
-/// recorded on 2.1.339, the spawn and its Glob/Read inside the project were never asked.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_subagent() {
@@ -84,7 +74,6 @@ async fn real_capture_subagent() {
     assert!(!sub.is_empty(), "no line has a parent_tool_use_id");
 }
 
-/// The lines of `text` that belong to a subagent, as `type parent_tool_use_id`, in order.
 fn of_agents(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -95,8 +84,6 @@ fn of_agents(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// An agent in the background: it goes on after the turn that started it has its `result`. What
-/// comes then: the agent's own lines, how it ends, and the turn the CLI starts by itself.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_background_agent() {
@@ -128,8 +115,7 @@ async fn real_capture_background_agent() {
     assert!(!of_agents(&text).is_empty(), "no line of an agent");
 }
 
-/// A settings folder without a login: what the CLI says, and that it gives no API status. Costs
-/// nothing: it never gets as far as a request.
+/// Costs nothing: it never gets as far as a request.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_not_logged_in() {
@@ -155,7 +141,6 @@ async fn real_capture_not_logged_in() {
     assert_eq!(result["is_error"], true, "it had a login: {result}");
 }
 
-/// An agent that starts an agent: whose `parent_tool_use_id` the inner one's lines carry.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_agent_of_an_agent() {
@@ -182,8 +167,6 @@ async fn real_capture_agent_of_an_agent() {
     assert!(!of_agents(&text).is_empty(), "no line of an agent");
 }
 
-/// (b) `--permission-mode auto` with the daemon's own argv: the init's `permissionMode`, and whether a Write and a Bash into the scratch
-/// project still reach the permission bridge (denied if they do).
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_permission_mode_auto() {
@@ -216,8 +199,6 @@ async fn real_capture_permission_mode_auto() {
     assert_eq!(init.len(), 1);
 }
 
-/// (b) `--permission-mode plan`, a mode the daemon has no name for (ADR 0023): the init's
-/// `permissionMode` on this CLI, and the model that answers.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_permission_mode_plan() {
@@ -244,8 +225,7 @@ async fn real_capture_permission_mode_plan() {
     assert_eq!(init.len(), 1);
 }
 
-/// `~/.claude/projects/<key>/` entries for `proj` (the CLI's transcripts of that project), to
-/// see what a `/clear` adds or removes. Names only; nothing is read.
+/// The names of the CLI's transcripts of `proj`; none is read.
 fn transcripts(proj: &Path) -> Vec<String> {
     let key: String = proj
         .to_string_lossy()
@@ -271,11 +251,7 @@ fn session_of(turn: &DirectTurn) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// (c) For `/clear` (C21): a fresh session's init after a first turn, compared with a resumed
-/// one, and what the literal `/clear` does when sent as a message in `-p` stream-json mode. Run
-/// in the scratch project with its own sessions only, so whatever `/clear` touches is this
-/// capture's own (the transcript dir is listed before and after). Three processes: the first
-/// turn + `/clear` + a question; a `--resume --fork-session` of the first session; a fresh one.
+/// Three processes: a turn, `/clear` and a question; a fork of that first session; a fresh one.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_fresh_session_and_clear() {
@@ -363,11 +339,8 @@ async fn real_capture_fresh_session_and_clear() {
     );
 }
 
-/// (d) `--model <alias>`: the `model` the init reports. The probe is the local `/model`, which
-/// may answer without a model call; if it prints no `result`, a one-word turn follows so the
-/// process ends settled (and the alias is checked against the API). Not `/cost`: recorded on
-/// 2.1.339 it answers locally ($0) with the account's usage, reset times in the user's time zone
-/// and top MCP servers (personal; that capture was not committed).
+/// `/model` may answer without a model; if it gives no `result`, a turn follows. Not `/cost`: on 2.1.339 it
+/// answers with the account's usage and MCP servers, which are personal.
 async fn capture_model_alias(alias: &str) {
     let test = format!("real_capture_model_alias_{alias}");
     let Some(run) = RealRun::start_with(&test, 1, alias) else {
@@ -428,8 +401,7 @@ async fn real_capture_model_alias_fable() {
     capture_model_alias("fable").await;
 }
 
-/// (d) `/model` answers `--model fable` locally, so the API never saw the alias: one one-word
-/// turn on it, to record whether the API accepts it (a reply) or not (an error result).
+/// `/model` answers locally, so the API has not seen the alias before this turn.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_model_fable_turn() {
@@ -468,9 +440,6 @@ async fn real_capture_model_fable_turn() {
     assert!(turn.ended, "no result");
 }
 
-/// (e) TaskCreate / TaskUpdate under the daemon's own permission flags: a chat turn (`manual` +
-/// the stdio bridge) and then a btw on it (`--permission-prompts none`, the chat's task list).
-/// Nothing is approved: a control request for a Task tool would show up denied in the capture.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_task_tools() {

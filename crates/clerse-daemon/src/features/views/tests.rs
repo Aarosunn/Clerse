@@ -1,6 +1,5 @@
 use clerse_protocol::Node;
 
-/// What [`Store::path`] gives of these messages.
 fn steps(chain: &[Node]) -> Vec<Step> {
     (chain.iter())
         .map(|n| Step {
@@ -46,8 +45,6 @@ impl Fixture {
             .unwrap()
     }
 
-    /// Simulate sending a turn from `parent` (recording whatever `linked_context` returns on
-    /// the new user node) and returning `(sent_attachments, user_node, assistant_node)`.
     fn send_turn(
         &self,
         chain: &[Node],
@@ -150,19 +147,15 @@ fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
         .unwrap()
     });
 
-    // Chat 1 itself made `a1`: its tool tab is skipped, while the user note tab is sent.
     let chain1 = vec![root1.clone(), a1.clone()];
     let out = linked_context(&f.app, f.pid, &[root1.id, a1.id], &steps(&chain1)).unwrap();
     let names: Vec<_> = out.iter().map(|(_, a)| a.name.as_str()).collect();
     assert_eq!(names, ["idea"]);
 
-    // After `/clear`, `epoch_chain` is empty while `windows` still holds `root1`: the fresh
-    // session does not have `a1`, so both tabs go.
     let after_clear = linked_context(&f.app, f.pid, &[root1.id, a1.id], &[]).unwrap();
     let names: Vec<_> = after_clear.iter().map(|(_, a)| a.name.as_str()).collect();
     assert_eq!(names, ["ls", "idea"]);
 
-    // Re-link to Chat 2: Chat 2 did not make `a1`, so it receives both tabs.
     for v in &views {
         update(&f.app, v.id, link(root2.id)).unwrap();
     }
@@ -201,7 +194,6 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
     )
     .unwrap();
 
-    // No plan items and blank text: empty Progress tab is skipped.
     let mut chain2 = vec![root2.clone(), b1.clone()];
     assert!(
         linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2))
@@ -209,7 +201,6 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
             .is_empty()
     );
 
-    // Chat 1 gets a plan: Chat 2 now receives the Progress tab once.
     f.app
         .store
         .update_plan(a1.id, |tasks, _| {
@@ -234,12 +225,10 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
     assert!(sent1[0].1.data.contains("[ ]"), "{}", sent1[0].1.data);
     chain2.extend([u2, a2]);
 
-    // Unchanged plan: not resent.
     let (sent2, u3, a3) = f.send_turn(&chain2, &chain2);
     assert!(sent2.is_empty());
     chain2.extend([u3, a3]);
 
-    // Plan item status changes Pending -> Completed: resent once.
     f.app
         .store
         .update_plan(a1.id, |tasks, _| {
@@ -252,12 +241,10 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
     assert!(sent3[0].1.data.contains("[x]"), "{}", sent3[0].1.data);
     chain2.extend([u4, a4]);
 
-    // Still unchanged after that send: not resent.
     let (sent4, u5, a5) = f.send_turn(&chain2, &chain2);
     assert!(sent4.is_empty());
     chain2.extend([u5, a5]);
 
-    // User adds an own item in `t.text`: resent once, then suppressed.
     update(
         &f.app,
         v.id,
@@ -309,8 +296,6 @@ fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id(
         data: None,
     };
 
-    // Progress opened from chat 1 (`v.node_id = Some(root1.id)`, `t.node_id = None`),
-    // linked to chat 1: chat 1 must NOT receive its own plan as a progress note.
     let v_own = create(
         &f.app,
         f.pid,
@@ -328,23 +313,18 @@ fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id(
         "chat 1 should not receive its own Progress tab: {out1:?}"
     );
 
-    // Even after `/clear` (`epoch_chain` empty, `windows` still has `root1`), chat 1's own
-    // Progress tab is still owned by chat 1's root and skipped.
     let out_after_clear = linked_context(&f.app, f.pid, &[root1.id, a1.id], &[]).unwrap();
     assert!(
         out_after_clear.is_empty(),
         "chat 1 should not receive its own Progress tab after clear: {out_after_clear:?}"
     );
 
-    // Re-linking that same Progress View to chat 2 DOES send chat 1's plan to chat 2.
     update(&f.app, v_own.id, link(root2.id)).unwrap();
     let chain2 = vec![root2.clone(), b1.clone()];
     let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
     assert_eq!(out2.len(), 1);
     assert!(out2[0].1.data.contains("Own plan item"));
 
-    // A Progress View with neither `t.node_id` nor `v.node_id` linked to chat 1 must not
-    // fall back to `v.linked_id` and pull chat 1's own plan.
     create(
         &f.app,
         f.pid,
@@ -449,7 +429,6 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
         .unwrap();
     }
 
-    // Soft-delete `a1` so the tool tab points at a deleted branch.
     f.app.store.soft_delete_node(a1.id).unwrap();
 
     let chain2 = vec![root2.clone(), b1.clone()];
@@ -470,7 +449,6 @@ fn branch_only_link_is_not_sent_to_main_or_sibling_branch() {
     let br_c_u = f.node(Some(a1.id), Role::User, NodeContent::default());
     let br_c_a = f.node(Some(br_c_u.id), Role::Assistant, NodeContent::default());
 
-    // Linked only to branch B (`br_b_u`).
     create(
         &f.app,
         f.pid,
@@ -480,7 +458,6 @@ fn branch_only_link_is_not_sent_to_main_or_sibling_branch() {
         note_item("branch-note", Some("only for B")),
     )
     .unwrap();
-    // Owned by branch B but unlinked (`linked_id: None`).
     create(
         &f.app,
         f.pid,
@@ -535,7 +512,6 @@ fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
     assert_eq!(sent1[0].1.data, "v1");
     chain.extend([u2, a2]);
 
-    // Unlink and re-link without changing: still seen, not resent.
     update(
         &f.app,
         v.id,
@@ -550,7 +526,6 @@ fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
     assert!(sent2.is_empty());
     chain.extend([u3, a3]);
 
-    // Edit text -> resent once, then not resent on the following turn.
     update(&f.app, v.id, set_item(note_item("idea", Some("v2")))).unwrap();
     let (sent3, u4, a4) = f.send_turn(&chain, &chain);
     assert_eq!(sent3.len(), 1);
@@ -561,7 +536,6 @@ fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
     assert!(sent4.is_empty());
     chain.extend([u5, a5]);
 
-    // Revert back to "v1": differs from newest sent ("v2"), so resent once.
     update(&f.app, v.id, set_item(note_item("idea", Some("v1")))).unwrap();
     let (sent5, u6, a6) = f.send_turn(&chain, &chain);
     assert_eq!(sent5.len(), 1);
@@ -607,7 +581,6 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
         data: None,
     };
 
-    // Branch B's Progress View linked to the main window (`root.id`).
     create(
         &f.app,
         f.pid,
@@ -628,7 +601,6 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
         out_main[0].1.data
     );
 
-    // Branch B itself must still self-skip its own Progress card if linked to branch B.
     let br_b_u_id = br_b_u.id;
     let br_b_chain = vec![root, a1, br_b_u, br_b_a];
     let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
@@ -643,8 +615,6 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
 
 #[test]
 fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() {
-    // R-B3: on a draft branch's first turn the chain ends at the parent reply (the draft is
-    // not in it) while `windows` ends at the draft: the receiving window is the draft's.
     let f = Fixture::new();
     let root = f.node(None, Role::User, NodeContent::default());
     let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
@@ -665,7 +635,6 @@ fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() 
             true
         })
         .unwrap();
-    // Main's Progress View, linked to the new branch.
     create(
         &f.app,
         f.pid,
@@ -691,7 +660,6 @@ fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() 
     assert!(out[0].1.data.contains("Main plan item"), "{:?}", out[0].1);
 }
 
-/// C1fix: the Add menu makes an empty note; it must not be sent.
 mod blank_note {
     use super::*;
 
@@ -753,8 +721,6 @@ fn file_edit(path: &str, call: &str, a1: NodeId) -> ViewItem {
     }
 }
 
-/// A diff View shows its file's edits of one run, so a chat it is linked to gets them all:
-/// those that applied.
 #[test]
 fn a_linked_diff_sends_every_edit_it_shows() {
     let f = Fixture::new();
@@ -796,10 +762,8 @@ fn two_edits_of_one_file_leave_one_view_with_the_newer_diff() {
     let second = open(file_edit("/p/a.rs", "t2", a1.id));
     assert_eq!(second.id, first.id);
     assert_eq!(second.item.tool_use_id.as_deref(), Some("t2"));
-    // Another file with the same name is another View.
     let other = open(file_edit("/q/a.rs", "t3", a1.id));
     assert_ne!(other.id, first.id);
-    // Asking for the same thing shows a minimised View again; a closed one stays closed.
     let state = |s| Patch {
         state: Some(s),
         ..Patch::default()

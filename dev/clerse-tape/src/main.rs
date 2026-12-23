@@ -1,5 +1,3 @@
-//! CLI entry point for `clerse-tape` (`record`, `play`, `synth`, `drive`).
-
 use clerse_tape::{Tape, drive, record, serve, synth};
 use std::{io, os::unix::net::UnixListener, path::PathBuf, process::ExitCode};
 
@@ -9,7 +7,6 @@ const USAGE: &str = "usage:
   clerse-tape synth --deltas <N> [--threads <T>] [--gap-ms <G>] --out <tape>
   clerse-tape drive <socket> <allow|deny|ask|fork|archive|collections|allow-rule|cost> <project-path>";
 
-/// Value of `--name` in `args`.
 fn flag(args: &[String], name: &str) -> Option<String> {
     let i = args.iter().position(|a| a == name)?;
     args.get(i + 1).cloned()

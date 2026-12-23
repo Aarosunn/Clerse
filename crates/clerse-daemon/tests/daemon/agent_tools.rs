@@ -24,7 +24,6 @@ fn relay(socket: &Path, key: &str) -> Child {
         .unwrap()
 }
 
-/// It says its key first, passes what both sides say as it is, and ends with either of them.
 #[tokio::test]
 async fn the_relay_says_its_key_and_passes_lines_until_one_side_closes() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,8 +71,6 @@ async fn the_relay_says_its_key_and_passes_lines_until_one_side_closes() {
     }
 }
 
-/// The daemon answers nobody it did not give a key to; the socket is the user's alone, and goes
-/// with the daemon.
 #[tokio::test]
 async fn without_a_key_of_the_daemon_nothing_is_answered() {
     let mut env = Env::new("allow").await;
@@ -83,7 +80,6 @@ async fn without_a_key_of_the_daemon_nothing_is_answered() {
 
     let mut cli = relay(&socket, &"0".repeat(64));
     let hello = b"{\"id\": 1, \"method\": \"initialize\", \"params\": {}}\n";
-    // It may have been closed already.
     let _ = cli.stdin.as_mut().unwrap().write_all(hello).await;
     let mut said = String::new();
     let read = cli.stdout.as_mut().unwrap().read_to_string(&mut said);
