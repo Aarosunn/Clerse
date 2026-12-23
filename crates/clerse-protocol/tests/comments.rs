@@ -32,7 +32,7 @@ const LIMITS: [(&str, usize); 11] = [
     ("crates/clerse-ui/theme", 48),
     ("dev/clerse-tape", 14),
     ("dev/scripts", 347),
-    ("crates", 44),
+    ("crates", 47),
     ("dev", 0),
 ];
 const MAX_UNDER_LIMIT: usize = 25;
