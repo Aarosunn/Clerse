@@ -385,7 +385,7 @@ fn ask_user_question_answers_with_the_picked_label() {
     )));
     // y is not an answer here; j moves to Blue, Enter picks it.
     assert!(m.key("y").is_empty());
-    let calls = press(&mut m, &["j", "j", "enter"]);
+    let calls = press(&mut m, &["j", "enter"]);
     let mut expected = input.clone();
     expected["answers"] = json!({"Do you prefer red or blue?": "Blue"});
     assert_eq!(
@@ -790,4 +790,67 @@ fn an_event_of_what_the_list_had_already_adds_nothing() {
     );
     let ids: Vec<&str> = c.tools.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["t1", "t2"]);
+}
+
+/// "Other…", the row after the options, answers nothing by itself: the words typed for it do, and
+/// only for the question they were typed for.
+#[test]
+fn a_question_is_answered_in_the_users_own_words() {
+    let input = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "Name?", "options": []},
+    ]});
+    let mut m = model();
+    let ask = permission("q", "AskUserQuestion", input.clone());
+    m.apply(Event::ControlRequest(ask));
+    assert!(press(&mut m, &["down", "down", "enter"]).is_empty());
+    assert!(std::mem::take(&mut m.own_words), "the cursor stops on it");
+    assert!(m.key("2").is_empty());
+    assert!(std::mem::take(&mut m.own_words), "its number");
+    assert!(m.key("3").is_empty() && !m.own_words, "no such row");
+    assert!(m.answer_in_words("q", 0, "  ").is_empty());
+    assert!(m.answer_in_words("other", 0, "x").is_empty());
+    assert_eq!(m.question_index(), 0);
+    assert!(m.answer_in_words("q", 0, " neither, B ").is_empty());
+    assert_eq!(m.question_index(), 1);
+    // Sent once more, it does not answer the next one.
+    assert!(m.answer_in_words("q", 0, "neither, B").is_empty());
+    let calls = m.answer_in_words("q", 1, "42");
+    let [
+        Call::PermissionRespond {
+            decision: Decision::Allow,
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(v["questions"], input["questions"]);
+    assert_eq!(v["answers"], json!({"Which?": "neither, B", "Name?": "42"}));
+    // It did not arrive: what was written is there again.
+    m.not_answered("q", None);
+    assert_eq!(m.question_index(), 1);
+    assert_eq!(m.take_lost_reason("q").as_deref(), Some("42"));
+}
+
+/// Another CLI takes own words only where its question says so.
+#[test]
+fn own_words_are_offered_where_the_cli_takes_them() {
+    let input = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "Name?", "options": [], "typed": true},
+    ]});
+    let mut m = model();
+    let mut ask = permission("q", "requestUserInput", input);
+    ask.kind = clerse_protocol::ToolKind::Question;
+    ask.driver = Driver::Codex;
+    m.apply(Event::ControlRequest(ask));
+    m.key("2");
+    assert!(!m.own_words);
+    assert!(m.answer_in_words("q", 0, "x").is_empty());
+    assert_eq!(m.question_index(), 0);
+    press(&mut m, &["1", "1"]);
+    assert!(m.own_words);
+    assert_eq!(m.answer_in_words("q", 1, "x").len(), 1);
 }

@@ -95,6 +95,8 @@ icons! {
     FolderTree => "folder-tree",
     // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
+    // The shells button of the fan.
+    ShellPrompt => "shell-prompt",
     // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
     // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.

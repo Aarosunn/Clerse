@@ -198,7 +198,7 @@ pub(super) fn card(
         let qs = questions(req);
         let q = &qs[if front { model.question_index() } else { 0 }.min(qs.len() - 1)];
         let decline = opt("n", "decline", false);
-        if q.options.is_empty() || !req.allow.takes(clerse_protocol::Decision::Allow) {
+        if q.options.is_empty() && !q.typed || !req.allow.takes(clerse_protocol::Decision::Allow) {
             // Nothing to pick: the whole of it, with the reason, only to be declined.
             let texts: Vec<_> = qs.iter().map(|q| plain_text(&q.question)).collect();
             return PermissionCard {
@@ -224,6 +224,11 @@ pub(super) fn card(
                 )
             })
             .collect();
+        let other = q.options.len();
+        options.extend(q.typed.then(|| {
+            let at_cursor = front && other == model.option_cursor;
+            opt(&(other + 1).to_string(), "Other\u{2026}", at_cursor)
+        }));
         options.push(decline);
         return PermissionCard {
             title: plain_text(&q.question),
@@ -882,7 +887,10 @@ mod tests {
         let request = ask(Driver::Claude, ToolKind::Question, question);
         let options = card(&Model::new("/p"), &request, true, false, &Clock::at(0)).options;
         let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
-        assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
+        assert_eq!(
+            labels,
+            ["A: keeps\u{fffd} it", "B", "Other\u{2026}", "decline"]
+        );
         let host = serde_json::json!({ "url": "https://a.example" });
         assert_eq!(
             shown(Driver::Codex, ToolKind::Web, host),
