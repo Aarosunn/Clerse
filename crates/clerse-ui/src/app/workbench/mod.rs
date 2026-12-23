@@ -682,12 +682,7 @@ impl Render for Workbench {
         let root = div()
             .id("workbench")
             .key_context(
-                if self.controls.open.is_some()
-                    || self.add_open
-                    || self.views_menu.is_some()
-                    || self.switcher.is_some()
-                    || help
-                {
+                if matches!(self.modal(), Some(m) if m != routing::Modal::ShellAsk) || help {
                     POPOVER
                 } else if menu_shown {
                     "Menu"
