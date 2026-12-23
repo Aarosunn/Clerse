@@ -375,6 +375,29 @@ async fn an_agent_asks_again_when_the_answer_was_not_for_the_files_as_they_are()
 }
 
 #[tokio::test]
+async fn an_agent_goes_on_when_the_files_are_again_those_with_a_yes() {
+    let task = json!({"name": "n", "task": "t"});
+    let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+    add_hook(&env.proj());
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    say(&mut c, pid, "yes").await;
+    calls(&mut c, root, "go", 1).await;
+    let settings = env.proj().join(".claude/settings.json");
+    let approved = std::fs::read(&settings).unwrap();
+    std::fs::write(&settings, r#"{"apiKeyHelper": "./other.sh"}"#).unwrap();
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&task).await.unwrap();
+    c.wait_event(waits(id)).await;
+    std::fs::write(&settings, approved).unwrap();
+    let now = c.call("folder.get", json!({"project_id": pid})).await;
+    assert_eq!(now["claude"], "yes");
+    let goes = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
+    c.wait_event(goes).await;
+    crate::spawned::until("it runs", || processes(&env).len() == 2).await;
+}
+
+#[tokio::test]
 async fn an_agent_that_waits_for_the_answer_ends_with_its_reply() {
     let task = json!({"name": "n", "task": "t"});
     let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
@@ -392,4 +415,31 @@ async fn an_agent_that_waits_for_the_answer_ends_with_its_reply() {
         (AgentStatus::Stopped, false)
     );
     assert_eq!(processes(&env).len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_waits_for_the_answer_is_told_to_every_client() {
+    for stopped in [false, true] {
+        let task = json!({"name": "n", "task": "t"});
+        let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let reply = calls(&mut c, root, "go", 1).await;
+        add_hook(&env.proj());
+        let mut elsewhere = env.client().await;
+        assert_eq!(elsewhere.call("agent.waiting", json!({})).await, json!([]));
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let id = mcp.spawn(&task).await.unwrap();
+        elsewhere.wait_event(waits(id)).await;
+        let all = elsewhere.call("agent.waiting", json!({})).await;
+        assert_eq!((all[0]["id"].as_i64(), all[1].is_null()), (Some(id), true));
+        assert_eq!(all[0]["parent_node_id"], reply);
+        match stopped {
+            true => drop(c.call("turn.cancel", json!({"node_id": reply})).await),
+            false => drop(say(&mut c, pid, "no").await),
+        }
+        let over = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
+        elsewhere.wait_event(over).await;
+        assert_eq!(elsewhere.call("agent.waiting", json!({})).await, json!([]));
+    }
 }

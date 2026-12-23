@@ -95,19 +95,24 @@ fn ghost_label(r: &WsRow, picked: usize) -> String {
 }
 
 pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
-    let (label, icon, id, click) = match (&e.new_canvas, &e.restart) {
-        (Some(label), _) => (label, Icon::Plus, "hub-new-canvas", Click::New),
-        (None, Some(label)) => (label, Icon::RotateCw, "hub-restart", Click::RestartDaemon),
+    let (label, icon, id, click) = match (&e.new_canvas, e.restart) {
+        (Some(label), _) => (label.clone(), Icon::Plus, ("hub-new-canvas", 0), Click::New),
+        (None, Some(press)) => (
+            press.label().into(),
+            Icon::RotateCw,
+            ("hub-restart", press as usize),
+            Click::RestartDaemon(press),
+        ),
         (None, None) => return None,
     };
-    let b = ui::button(label.clone(), ButtonKind::Primary)
+    let b = ui::button(label, ButtonKind::Primary)
         .icon(icon)
         .icon_size(14.);
     let b = match tx {
         Some(tx) => b.on_click(id, tx.on(click)),
         None => b,
     };
-    let named = div().debug_selector(move || id.into()).child(b);
+    let named = div().debug_selector(move || id.0.into()).child(b);
     Some(named.into_any_element())
 }
 

@@ -501,6 +501,7 @@ impl Model {
             | Call::DaemonVersion {}
             | Call::AgentList { .. }
             | Call::AgentNodes { .. }
+            | Call::AgentWaiting {}
             | Call::ShellList { .. }
             | Call::ShellRunning {}
             | Call::ShellOutput { .. }

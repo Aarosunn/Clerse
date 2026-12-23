@@ -140,7 +140,10 @@ pub fn other_agent() -> Model {
     for n in &mut nodes[2..4] {
         n.account_id = 4;
     }
-    nodes[3].content.replayed = Some(clerse_protocol::Replayed { left_out: 12 });
+    nodes[3].content.replayed = Some(clerse_protocol::Replayed {
+        left_out: 12,
+        ..Default::default()
+    });
     let accounts = serde_json::json!(super::accounts());
     loaded(nodes, Call::AccountList {}, accounts)
 }
