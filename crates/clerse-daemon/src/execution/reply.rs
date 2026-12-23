@@ -4,7 +4,7 @@ use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use clerse_protocol::{
     Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolPermission,
+    ToolKind, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -283,13 +283,21 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
 }
 
 fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
-    let tool = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id);
-    let Some(p) = tool.and_then(|t| t.permission.as_mut()) else {
+    let Some(tool) = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id) else {
+        return false;
+    };
+    let Some(p) = tool.permission.as_mut() else {
         return false;
     };
     p.outcome = u.outcome;
     p.resolved_at = Some(u.resolved_at.max(p.requested_at));
     p.message.clone_from(&u.message);
+    if tool.kind == ToolKind::Question
+        && let Some(input) = tool.input.as_object_mut()
+    {
+        input.remove("answers");
+        input.extend(u.answers.clone().map(|a| ("answers".to_owned(), a)));
+    }
     true
 }
 

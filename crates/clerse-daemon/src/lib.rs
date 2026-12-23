@@ -137,7 +137,8 @@ pub(crate) struct App {
 }
 
 struct ActiveTurn {
-    /// `None` while a new window's first node is being stored: the turn counts already.
+    /// `None` while a new window's first node is being stored: the turn counts already. Or it could not
+    /// be read: see [`App::find_windows`].
     window_head: Option<NodeId>,
     reply: Option<NodeId>,
     cancel: Arc<Notify>,
@@ -170,7 +171,7 @@ impl TurnSlot {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
             t.reply = Some(reply);
-            t.window_head = head.or(t.window_head);
+            t.window_head = head;
         }
     }
 
@@ -316,13 +317,17 @@ impl App {
         in_time::lock(&self.clear_changes)
     }
 
-    /// `head` is `None` for a window whose first node does not exist yet.
+    /// `head` is `None` for a window whose first node does not exist yet. Call with
+    /// [`App::clear_changes`] held.
     pub(crate) fn claim_turn(
         self: &Arc<Self>,
         head: Option<NodeId>,
         max: usize,
     ) -> Result<TurnSlot, RpcError> {
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
+        if head.is_some() {
+            self.find_windows()?;
+        }
         let mut turns = self.turns();
         self.not_stopping()?;
         if head.is_some() && turns.iter().any(|t| t.window_head == head) {
@@ -419,8 +424,10 @@ impl App {
         self.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn is_window_busy(&self, head: NodeId) -> bool {
-        self.turns().iter().any(|t| t.window_head == Some(head))
+    /// Err: a turn runs that can be there or not. Call with [`App::clear_changes`] held.
+    pub(crate) fn is_window_busy(&self, head: NodeId) -> Result<bool, RpcError> {
+        self.find_windows()?;
+        Ok(self.turns().iter().any(|t| t.window_head == Some(head)))
     }
 
     pub(crate) fn reply_in(&self, head: NodeId) -> Option<NodeId> {
@@ -513,13 +520,13 @@ impl App {
             let head = self.window_of(reply);
             let mut turns = self.turns();
             if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {
-                t.window_head = head.or(t.window_head);
+                t.window_head = head;
             }
         }
     }
 
-    /// Reads again the windows that could not be read when their turns stored a reply: until then a
-    /// Stop or a delete there misses the turn. Call with [`App::clear_changes`] held.
+    /// Reads again the windows that could not be read when their turns stored a reply or the windows
+    /// changed: until then a Stop or a delete there misses the turn. Call with [`App::clear_changes`] held.
     pub(crate) fn find_windows(&self) -> Result<(), RpcError> {
         let unknown = |t: &ActiveTurn| t.reply.filter(|_| t.window_head.is_none());
         let replies: Vec<_> = self.turns().iter().filter_map(unknown).collect();

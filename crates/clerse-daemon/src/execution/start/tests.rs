@@ -154,7 +154,7 @@ async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
     assert!(stored.user.content.branch_head);
     let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
     assert_eq!(head, stored.user.id);
-    assert!(app.is_window_busy(head));
+    assert!(app.is_window_busy(head).unwrap());
 }
 
 #[tokio::test]
@@ -175,6 +175,40 @@ async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own
     let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
     assert_eq!(head, stored.user.id);
     assert_eq!(slot.window(), Some(head));
+}
+
+#[tokio::test]
+async fn a_turn_whose_window_cannot_be_read_is_looked_for_again() {
+    let (_dir, app, [chat, _, _, answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let mine = send_from(answer);
+    let (mut place, wrong) = find(&app, &mine).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &mine).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    assert_eq!(slot.window(), Some(chat));
+
+    let refused = |head| app.claim_turn(Some(head), 9).map(drop).unwrap_err().code;
+    assert!(app.store.restore_node(old).unwrap());
+    app.store.hide_table("nodes", true);
+    app.windows_changed();
+    app.store.hide_table("nodes", false);
+    assert!(!app.cancel_turns(Some(chat)), "it runs in its own by now");
+    let own = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_ne!(own, chat);
+    assert_eq!(refused(own), ErrorCode::Busy);
+    assert_eq!(slot.window(), Some(own));
+
+    app.store.hide_table("nodes", true);
+    slot.writes(stored.assistant.id);
+    assert_eq!(slot.window(), None);
+    assert_eq!(refused(own), ErrorCode::Internal, "one can run there");
+    app.store.hide_table("nodes", false);
+    assert_eq!(refused(own), ErrorCode::Busy);
 }
 
 #[tokio::test]
