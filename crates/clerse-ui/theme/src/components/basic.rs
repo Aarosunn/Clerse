@@ -6,6 +6,21 @@ use gpui::{
     SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
+pub(super) fn newest<T: Default + 'static>(
+    key: ElementId,
+    now: T,
+    window: &mut Window,
+) -> std::rc::Rc<std::cell::RefCell<T>> {
+    let cell = window.with_global_id(key, |key, window| {
+        window.with_element_state(key, |cell: Option<std::rc::Rc<std::cell::RefCell<T>>>, _| {
+            let cell = cell.unwrap_or_default();
+            (cell.clone(), cell)
+        })
+    });
+    *cell.borrow_mut() = now;
+    cell
+}
+
 pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
     let out = gap + w;
     div()

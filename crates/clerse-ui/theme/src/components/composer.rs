@@ -848,7 +848,15 @@ impl RenderOnce for Composer {
             agents: st.agents,
             quiet: st.quiet,
             off,
-            on: on.clone(),
+            on: on.clone().map(|on| -> HitHandler {
+                let on = newest(gpui::ElementId::from("composer-controls-on"), Some(on), window);
+                Rc::new(move |hit, w, cx| {
+                    let on = on.borrow().clone();
+                    if let Some(on) = on {
+                        on(hit, w, cx)
+                    }
+                })
+            }),
             meter: geo.meter.clone(),
         };
         let opened = (attach.is_some() || self.picker.is_some())

@@ -123,6 +123,32 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     assert!(short.size.width < px(30.), "{short:?}");
 }
 
+struct Section(Rc<RefCell<Vec<u32>>>, u32);
+
+impl gpui::Render for Section {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let (hits, n) = (self.0.clone(), self.1);
+        let frame = ui::section_frame("Work", ui::SectionState::Idle, (300., 200.));
+        let frame = frame.id("section").on_down(move |_, _, _, _| hits.borrow_mut().push(n));
+        div().pt(px(40.)).pl(px(20.)).child(frame)
+    }
+}
+
+#[gpui::test]
+fn a_section_drawn_again_alike_runs_the_handler_of_its_last_draw(cx: &mut gpui::TestAppContext) {
+    let hits = Rc::new(RefCell::new(vec![]));
+    let (view, cx) = cx.add_window_view(|_, _| Section(hits.clone(), 1));
+    cx.run_until_parked();
+    view.update(cx, |s, cx| {
+        s.1 = 2;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let title = cx.debug_bounds("section-title").unwrap().center();
+    cx.simulate_mouse_down(title, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(*hits.borrow(), [2]);
+}
+
 struct Line(ui::ToolText<'static>, f32);
 
 impl gpui::Render for Line {

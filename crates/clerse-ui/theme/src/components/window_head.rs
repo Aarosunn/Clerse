@@ -51,20 +51,11 @@ impl Acts {
             does.owner.is_some(),
             does.mode.is_some(),
         ];
-        let cell = match id {
-            Some(id) => {
-                let key = ElementId::from((id.clone(), "head-acts"));
-                window.with_global_id(key, |key, window| {
-                    window.with_element_state(key, |cell: Option<Rc<RefCell<Does>>>, _| {
-                        let cell = cell.unwrap_or_default();
-                        (cell.clone(), cell)
-                    })
-                })
-            }
-            None => Rc::default(),
+        let does = match id {
+            Some(id) => newest(ElementId::from((id.clone(), "head-acts")), does, window),
+            None => Rc::new(RefCell::new(does)),
         };
-        *cell.borrow_mut() = does;
-        Acts { does: cell, has }
+        Acts { does, has }
     }
 
     fn click(

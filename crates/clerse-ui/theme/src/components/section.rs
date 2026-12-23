@@ -193,10 +193,19 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
 
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (shows, field) = (self.shows, self.field);
+        let (mut shows, field) = (self.shows, self.field);
         let Some(id) = self.id else {
             return shows.draw(field, window, cx);
         };
+        if let Some(on) = shows.on_down.take() {
+            let on = newest(ElementId::from((id.clone(), "section-down")), Some(on), window);
+            shows.on_down = Some(Rc::new(move |hit, e, w, cx| {
+                let on = on.borrow().clone();
+                if let Some(on) = on {
+                    on(hit, e, w, cx)
+                }
+            }));
+        }
         let within = px(shows.size.0);
         let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
         let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
