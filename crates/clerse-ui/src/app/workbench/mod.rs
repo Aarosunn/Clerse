@@ -395,7 +395,7 @@ impl Workbench {
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
         ];
-        this.keep_unsent_in(super::unsent::dir(), cx);
+        this.keep_unsent_in(super::unsent::dir(), window, cx);
         this.show_splash(cx);
         this
     }

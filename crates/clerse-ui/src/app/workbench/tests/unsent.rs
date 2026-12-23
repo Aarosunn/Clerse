@@ -382,7 +382,7 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let keeps = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+        wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
     };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     keeps(&wb, cx);
@@ -403,6 +403,49 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
         draw(cx);
     }
     assert_eq!(box_text(&wb, cx), "half a thou");
+}
+
+/// The text cannot be saved: the window says so and stays, once. Closed again, it closes.
+#[gpui::test]
+fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    std::fs::write(&root, "in the way").unwrap();
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half a thou");
+    assert!(!cx.simulate_close());
+    let status = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            (m.status.clone(), m.status_is_error())
+        })
+    };
+    cx.run_until_parked();
+    let (said, error) = status(cx);
+    assert!(
+        error && said.contains("close Clerse again to lose it"),
+        "{said}"
+    );
+    assert!(cx.simulate_close());
+    std::fs::remove_file(&root).unwrap();
+    assert!(cx.simulate_close());
+    drop(wb);
+    assert!(root.is_dir(), "it was saved after all");
+}
+
+/// What could not be brought back is said when the app is there.
+#[gpui::test]
+fn what_cannot_be_read_back_is_said_in_the_app(cx: &mut TestAppContext) {
+    use crate::app::unsent::Said;
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let why = "notes.txt is no longer attached";
+    wb.update(cx, |t, cx| t.keeper_said(Said::NotRead(why.into()), cx));
+    draw(cx);
+    let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(said, why);
 }
 
 /// F55: what was picked for the next message is kept without a text beside it, by one app after the
