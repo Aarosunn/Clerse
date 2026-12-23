@@ -27,7 +27,6 @@ fn btns(what: &str, bs: &[Btn]) -> Result<(), String> {
     }
     for b in bs {
         filled(what, &b.label)?;
-        filled(what, &b.key)?;
     }
     Ok(())
 }

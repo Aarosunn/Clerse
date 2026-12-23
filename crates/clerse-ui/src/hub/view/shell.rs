@@ -1,6 +1,6 @@
 use super::Tx;
 use crate::canvas::fit;
-use crate::hub::live::{Click, KeyBtn};
+use crate::hub::live::Click;
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
@@ -160,35 +160,12 @@ fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
 
 pub fn status(s: &StatusLine, tx: &Tx) -> Div {
     let hints = s.hints.iter().map(|h| {
-        let hint = menu_key_hint(&h.keys, &h.label);
-        match KeyBtn::of(&h.keys) {
-            Some(k) => hint
-                .id(SharedString::from(format!("menu-status-{}", h.label)))
-                .debug_selector(|| "menu-status-keys".into())
-                .cursor_pointer()
-                .on_click(tx.on(Click::Key(k)))
-                .into_any_element(),
-            None => hint.into_any_element(),
-        }
+        menu_key_hint(h.key.cap(), &h.label)
+            .id(SharedString::from(format!("menu-status-{}", h.label)))
+            .debug_selector(|| "menu-status-keys".into())
+            .cursor_pointer()
+            .on_click(tx.on(Click::Key(h.key)))
+            .into_any_element()
     });
     menu_status_line(&s.location, &s.position, &s.extra, hints)
-}
-
-pub fn btn(b: &Btn, tx: &Tx) -> Button {
-    let kind = match b.style {
-        BtnStyle::Raised => ButtonKind::Primary,
-        BtnStyle::Ghost => ButtonKind::Ghost,
-        BtnStyle::Danger => ButtonKind::Danger,
-    };
-    key_button(button(b.label.clone(), kind).key(b.key.clone()), b, tx)
-}
-
-pub fn key_button(button: Button, b: &Btn, tx: &Tx) -> Button {
-    match KeyBtn::of(&b.key) {
-        Some(k) => button.on_click(
-            SharedString::from(format!("btn-{}", b.label)),
-            tx.on(Click::Key(k)),
-        ),
-        None => button.hover_only(),
-    }
 }

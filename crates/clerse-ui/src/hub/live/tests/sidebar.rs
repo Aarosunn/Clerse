@@ -517,7 +517,7 @@ fn the_status_bar_reads_the_location_n_of_m_and_the_keys_hint() {
     assert_eq!(
         s.hints,
         [Hint {
-            keys: "?".into(),
+            key: KeyBtn::Keys,
             label: "keys".into()
         }]
     );

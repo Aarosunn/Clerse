@@ -62,7 +62,6 @@ pub struct Button {
     key: Option<SharedString>,
     icon: Option<Icon>,
     icon_size: f32,
-    hover: bool,
     on_click: Option<(ElementId, Handler)>,
 }
 
@@ -73,16 +72,11 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
         key: None,
         icon: None,
         icon_size: 16.,
-        hover: false,
         on_click: None,
     }
 }
 
 impl Button {
-    pub fn hover_only(mut self) -> Self {
-        self.hover = true;
-        self
-    }
     pub fn key(mut self, k: impl Into<SharedString>) -> Self {
         self.key = Some(k.into());
         self
@@ -133,7 +127,6 @@ impl RenderOnce for Button {
         if let Some(k) = self.key {
             b = b.child(kbd(k));
         }
-        let hid = SharedString::from(format!("hover-{}", self.label));
         let b = b.child(self.label);
         let hover_fill = match self.kind {
             ButtonKind::Primary => TAG_FILL,
@@ -147,10 +140,6 @@ impl RenderOnce for Button {
                 .active(|s| s.opacity(PRESSED_OPACITY).top(u(0.5)))
                 .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))
-                .into_any_element(),
-            None if self.hover => b
-                .id(hid)
-                .hover(|s| s.bg(color(hover_fill)))
                 .into_any_element(),
             None => b.into_any_element(),
         }

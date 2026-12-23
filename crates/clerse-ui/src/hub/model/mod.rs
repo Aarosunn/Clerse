@@ -1,4 +1,5 @@
 use crate::canvas::scene::Dot;
+use crate::hub::live::KeyBtn;
 use clerse_protocol::{AccountId, Driver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,12 +24,11 @@ pub enum Glyph {
 pub enum BtnStyle {
     Raised,
     Ghost,
-    Danger,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Btn {
-    pub key: String,
+    pub key: KeyBtn,
     pub label: String,
     /// What its tooltip says; without it the label, which can be cut.
     pub tip: Option<String>,
@@ -37,7 +37,7 @@ pub struct Btn {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
-    pub keys: String,
+    pub key: KeyBtn,
     pub label: String,
 }
 

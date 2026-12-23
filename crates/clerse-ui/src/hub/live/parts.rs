@@ -4,18 +4,18 @@ pub(super) fn s(x: &str) -> String {
     x.to_string()
 }
 
-pub(super) fn btn(key: &str, label: &str, style: BtnStyle) -> Btn {
+pub(super) fn btn(key: KeyBtn, label: &str, style: BtnStyle) -> Btn {
     Btn {
-        key: s(key),
+        key,
         label: s(label),
         tip: None,
         style,
     }
 }
 
-pub(super) fn hint(keys: &str, label: &str) -> Hint {
+pub(super) fn hint(key: KeyBtn, label: &str) -> Hint {
     Hint {
-        keys: s(keys),
+        key,
         label: s(label),
     }
 }
