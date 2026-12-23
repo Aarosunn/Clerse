@@ -292,7 +292,7 @@ impl Live {
                         ErrorKind::NotConnected => self.model.not_connected(&call, again),
                         // As if it had been on its way: `Incoming::Closed` is among what waits.
                         ErrorKind::BrokenPipe if again => {}
-                        ErrorKind::BrokenPipe => self.model.lost_click(&call),
+                        ErrorKind::BrokenPipe => self.model.lost_click(&call, false),
                         _ => self.model.set_error(format!("send failed: {e}")),
                     }
                 }
@@ -388,10 +388,14 @@ impl Live {
                 self.model.hear_running(now_ms);
                 self.ask(next);
             }
+            Incoming::Stuck(on) => self.model.on_stuck(on),
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
-                    for (req, call) in conn.drain() {
-                        self.model.on_lost(req, &call);
+                    for open in conn.drain() {
+                        match open.written {
+                            true => self.model.on_lost(open.id, &open.call),
+                            false => self.model.on_never_written(open.id, &open.call),
+                        }
                     }
                 }
                 self.looks = Default::default(); // asked again on the next connection

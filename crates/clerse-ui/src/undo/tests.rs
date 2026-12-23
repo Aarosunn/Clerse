@@ -372,6 +372,32 @@ fn an_action_written_in_part_keeps_its_entry() {
     assert_eq!(u.undo(c).unwrap().redo[0], Call::NodeDelete { node_id: 5 });
 }
 
+/// Both calls waited to be written when the connection ended, or only the second one did.
+#[test]
+fn an_action_that_waited_to_be_written_keeps_its_entry_only_if_part_of_it_arrived() {
+    let c = Surface::Canvas(1);
+    let [first, second] = [1, 2].map(|id| Call::NodeDelete { node_id: id });
+    let back = [1, 2].map(|id| Call::NodeRestore { node_id: id });
+    for (answered, lost, stays) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let mut u = Undo::default();
+        let both = vec![first.clone(), second.clone()];
+        u.push(c, Entry::new("delete branches", back.to_vec(), both));
+        write(&mut u, 1, &first);
+        write(&mut u, 2, &second);
+        match (answered, lost) {
+            (true, _) => drop(u.answered(1, false)),
+            (_, true) => u.lost(1),
+            _ => u.never_written(1),
+        }
+        u.never_written(2);
+        assert_eq!(u.can_undo(c), stays, "{answered} {lost}");
+    }
+}
+
 /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
 /// answers with the workspaces it moved); it replaces the entry's undo, taken back or not.
 #[test]

@@ -394,6 +394,8 @@ pub struct Undo {
     /// part of them reached the daemon, so a later call that fails to be written does not undo
     /// the whole ([`Undo::unwritten`]).
     partly_written: HashSet<Carried>,
+    /// Of what is in flight: another call of the same action or step has arrived, or may have.
+    partly_arrived: HashSet<Carried>,
     /// Entries of undo and redo steps no answer came for, off their stack until what the daemon
     /// lists next tells on which side they belong ([`Undo::settle_lost`]).
     lost: Vec<(Surface, Entry)>,
@@ -538,7 +540,7 @@ impl Undo {
     /// back), and after a refused undo or redo, taking it back or doing it again would act on a
     /// state that is not there.
     pub fn answered(&mut self, req: u64, refused: bool) -> Option<Carried> {
-        let k = self.in_flight.remove(&req)?;
+        let k = self.arrived(req)?;
         Some(self.settle(k, refused))
     }
 
@@ -598,7 +600,7 @@ impl Undo {
 
     /// Request `req` got no answer, but it goes out again: its entry stays where it is.
     pub fn goes_again(&mut self, req: u64) {
-        self.in_flight.remove(&req);
+        self.arrived(req);
     }
 
     /// The same for a call that was not written.
@@ -608,9 +610,36 @@ impl Undo {
 
     /// Request `req` will never be answered (the socket closed with it in flight).
     pub fn lost(&mut self, req: u64) {
-        if let Some(k) = self.in_flight.remove(&req) {
+        if let Some(k) = self.arrived(req) {
             self.give_up(k);
         }
+    }
+
+    /// Request `req` never reached the daemon, though it was on its way: as [`Undo::unwritten`].
+    pub fn never_written(&mut self, req: u64) {
+        if let Some((k, partly)) = self.take_in_flight(req) {
+            self.not_written(k, partly);
+        }
+    }
+
+    /// Takes request `req` off `in_flight`: what it carries, and whether another call of the same
+    /// action or step has arrived.
+    fn take_in_flight(&mut self, req: u64) -> Option<(Carried, bool)> {
+        let k = self.in_flight.remove(&req)?;
+        let partly = match self.in_flight.values().any(|c| *c == k) {
+            true => self.partly_arrived.contains(&k),
+            false => self.partly_arrived.remove(&k),
+        };
+        Some((k, partly))
+    }
+
+    /// The same for one that the daemon has, or may have.
+    fn arrived(&mut self, req: u64) -> Option<Carried> {
+        let (k, _) = self.take_in_flight(req)?;
+        if self.in_flight.values().any(|c| *c == k) {
+            self.partly_arrived.insert(k.clone());
+        }
+        Some(k)
     }
 
     /// Writing the call of `token` failed: it never reached the daemon, so whatever it did for
@@ -690,6 +719,7 @@ impl Undo {
     /// and none waiting to be written will reach the daemon ([`Undo::unwritten`]).
     pub fn drop_in_flight(&mut self) {
         let lost: Vec<Carried> = self.in_flight.drain().map(|(_, k)| k).collect();
+        self.partly_arrived.clear();
         for k in lost {
             self.give_up(k);
         }
