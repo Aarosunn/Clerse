@@ -3,7 +3,7 @@
 //! sends calls and feeds responses and events into the model. The loops that do so over time are
 //! in `connection`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::WinId;
-use crate::derive::UiState;
+use crate::derive::{Scope, UiState};
 use crate::state::{ModalGuard, Model};
 
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
@@ -35,8 +35,10 @@ pub struct Live {
     pub guard: ModalGuard,
     /// Origin of the guard's clock (tests move it to step time).
     pub started: Instant,
-    /// Events or keys changed the model since the last derive (re-derived once per frame).
+    /// Something changed since the last derive (one per frame follows): anything may have.
     pub dirty: bool,
+    /// Only the chats of these messages did (none: time went by), unless `dirty`.
+    touched: Option<BTreeSet<NodeId>>,
     /// Which node each thread item shows / which window shows a node (from the last derive).
     pub node_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), NodeId>,
     pub win_of_node: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
@@ -141,6 +143,7 @@ impl Live {
             guard: ModalGuard::default(),
             started: clerse_theme::motion::now(),
             dirty: true,
+            touched: None,
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
@@ -184,7 +187,7 @@ impl Live {
         {
             calls.push(Call::ContextUsage { node_id });
         }
-        self.send_all(calls);
+        self.ask(calls);
     }
 
     /// The newest reply in the window of `line` whose status `is` the one meant.
@@ -219,7 +222,27 @@ impl Live {
         self.guard.restart(now);
     }
 
+    /// Something changed in the chats of `nodes` alone (none: what they say of the time may have).
+    pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        self.touched.get_or_insert_default().extend(nodes);
+    }
+
+    /// What changed since the last call; `None`: nothing.
+    pub fn take_change(&mut self) -> Option<Scope> {
+        let touched = self.touched.take();
+        match std::mem::take(&mut self.dirty) {
+            true => Some(Scope::All),
+            false => touched.map(Scope::Chats),
+        }
+    }
+
     pub fn send_all(&mut self, calls: Vec<Call>) {
+        self.ask(calls);
+        self.dirty = true;
+    }
+
+    /// Sends calls that only read: nothing shown changes by asking, unless they do not get out.
+    pub fn ask(&mut self, calls: Vec<Call>) {
         // Undo tokens, given back as each call is written or fails. A test's outbox is answered
         // by call (`Model::on_response`), so its handed-out calls stay unsent.
         let tokens = if cfg!(test) && self.conn.is_none() {
@@ -240,6 +263,7 @@ impl Live {
             match res {
                 Ok(req) => self.model.on_sent(req, token),
                 Err(e) => {
+                    self.dirty = true;
                     self.model.on_unwritten(&call, token); // prompts come back
                     match e.kind() {
                         ErrorKind::NotConnected => self.model.set_error("not connected".into()),
@@ -250,10 +274,16 @@ impl Live {
                 }
             }
         }
-        self.dirty = true;
     }
 
     pub fn on_incoming(&mut self, msg: Incoming) {
+        self.on_incoming_at(msg, unix_ms());
+    }
+
+    /// `msg` came at `now_ms`.
+    pub(crate) fn on_incoming_at(&mut self, msg: Incoming, now_ms: i64) {
+        // Whatever is not known to be of one chat may have changed any of them.
+        let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
                 ServerMsg::Event(ev) => {
@@ -292,7 +322,8 @@ impl Live {
                         }
                         _ => None,
                     };
-                    self.model.hear(&ev, unix_ms());
+                    touched = self.model.touches(&ev);
+                    self.model.hear(&ev, now_ms);
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -300,10 +331,10 @@ impl Live {
                         self.model.apply(ev);
                     }
                     if let Some(node_id) = fetch {
-                        self.send_all(vec![Call::ContextUsage { node_id }]);
+                        self.ask(vec![Call::ContextUsage { node_id }]);
                     }
                     if used.is_some() {
-                        self.send_all(vec![Call::UsageRefresh { account_id: used }]);
+                        self.ask(vec![Call::UsageRefresh { account_id: used }]);
                     }
                 }
                 ServerMsg::Response(r) => {
@@ -314,9 +345,13 @@ impl Live {
                         Outcome::Result(v) => Ok(v),
                         Outcome::Error(e) => Err(e),
                     };
+                    let read = result.is_ok();
                     let next = self.model.on_answer(r.id, &call, result);
-                    self.model.hear_running(unix_ms());
-                    self.send_all(next);
+                    self.model.hear_running(now_ms);
+                    if read && next.is_empty() {
+                        touched = answer_touches(&call);
+                    }
+                    self.ask(next);
                 }
             },
             Incoming::Nodes(id, nodes) => {
@@ -324,8 +359,8 @@ impl Live {
                     return;
                 };
                 let next = self.model.on_nodes(id, &call, nodes);
-                self.model.hear_running(unix_ms());
-                self.send_all(next);
+                self.model.hear_running(now_ms);
+                self.ask(next);
             }
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
@@ -338,7 +373,19 @@ impl Live {
             }
         }
         self.sync_guard();
-        self.dirty = true;
+        match touched {
+            Some(nodes) => self.touch(nodes),
+            None => self.dirty = true,
+        }
+    }
+}
+
+/// [`Model::touches`] of the answer to `call`.
+fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
+    match call {
+        Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
+        Call::UsageRefresh { .. } => Some(vec![]),
+        _ => None,
     }
 }
 

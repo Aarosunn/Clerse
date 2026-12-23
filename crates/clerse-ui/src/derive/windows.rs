@@ -3,7 +3,6 @@
 use super::*;
 use clerse_protocol::{AccountId, Shell};
 use clerse_theme::components::Attempts;
-use std::cell::OnceCell;
 
 /// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
@@ -47,24 +46,27 @@ pub(super) struct Ctx<'a> {
     pub(super) lines: &'a HashMap<NodeId, Vec<Stretch>>,
     pub(super) threads: &'a [Thread],
     pub(super) ui: &'a UiState,
-    pub(super) now_ms: i64,
+    pub(super) clock: Clock,
     pub(super) selected_win: Option<WinId>,
     /// The background shells each reply started, and the calls that started an agent.
     pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
     pub(super) agent_calls: HashSet<(NodeId, &'a str)>,
-    /// The model of each account's newest reply, once a thread without a reply asks.
-    pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
+    /// The model of each account's newest reply.
+    pub(super) said_model: HashMap<AccountId, &'a str>,
 }
 
 impl Ctx<'_> {
-    fn said_model(&self, account: AccountId) -> Option<String> {
-        let read = || {
-            (self.model.nodes.iter())
-                .filter_map(|n| Some((n.account_id, n.content.model.as_deref()?)))
-                .collect()
-        };
-        (self.said_model.get_or_init(read).get(&account)).map(|m| m.to_string())
+    /// `/clear` cut chat `n` loose from a branch (true) or a chat (or what is gone by now).
+    pub(super) fn cut_from_branch(&self, n: &Node) -> Option<bool> {
+        let from = self.index.get(&n.content.detached_from?);
+        Some(from.is_some_and(|&i| self.model.nodes[i].content.branch_head))
     }
+}
+
+pub(super) fn said_models(model: &Model) -> HashMap<AccountId, &str> {
+    (model.nodes.iter())
+        .filter_map(|n| Some((n.account_id, n.content.model.as_deref()?)))
+        .collect()
 }
 
 pub(super) const ZERO: Rect = Rect {
@@ -203,7 +205,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
     };
     let raw = (model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
-        .or_else(|| ctx.said_model(account));
+        .or_else(|| ctx.said_model.get(&account).map(|m| m.to_string()));
     let name = match (raw, own) {
         (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
@@ -264,12 +266,14 @@ pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
     slug(first_message(&visible).as_deref().unwrap_or(""))
 }
 
-/// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
-pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect: Rect) -> Win {
+/// A thread window (or the empty project's "New chat" when `head` is None). What it reads of other
+/// chats, [`kept`] has to know.
+pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let model = ctx.model;
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let line = (head.and_then(|h| ctx.lines.get(&h))).map_or(&[][..], Vec::as_slice);
     let mut items = vec![];
+    let (mut nodes_of, mut requests, mut counters_of) = (vec![], vec![], vec![]);
     // The head node carries the window's metadata: a message's first attempt, so a retried first
     // message keeps the chat's title, description and epoch.
     let head_node = head
@@ -297,9 +301,6 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             own_head: daemon_head(model, chain(own))?,
         })
     });
-    if let Some(w) = daemon {
-        d.daemon_window.insert(id, w);
-    }
     let session_head = daemon.map(|w| w.head);
     let on_line = daemon.map_or(id, |w| w.line);
     let visible_nodes: Vec<&Node> = (line.iter())
@@ -356,7 +357,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             instead.push(on);
         }
         let mut push = |items: &mut Vec<Item>, it: Item| {
-            d.node_of_item.insert((id, items.len()), n.id);
+            nodes_of.push(n.id);
             items.push(it);
         };
         if let Some(words) = now_on(ctx, n, visible_nodes.get(i + 1).copied()) {
@@ -385,7 +386,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));
                     if !on.is_empty() {
-                        d.counters_of.insert((id, items.len()), on);
+                        counters_of.push((items.len(), on));
                     }
                     let it = Item::User {
                         blocks,
@@ -413,7 +414,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     let (question, options) = (plain_line(&q.question), options.collect());
                     push(&mut items, Item::Question { question, options });
                 }
-                if let Some(text) = quiet::line(model, n, ctx.now_ms) {
+                if let Some(text) = quiet::line(model, n, &ctx.clock) {
                     push(&mut items, Item::Quiet(text));
                 }
             }
@@ -431,8 +432,8 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
     let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
     if let Some(head) = last.filter(|_| !instead.is_empty()) {
         let (attempts, on) = counters(&instead);
-        d.counters_of.insert((id, items.len()), on);
-        d.node_of_item.insert((id, items.len()), head.id);
+        counters_of.push((items.len(), on));
+        nodes_of.push(head.id);
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
             files: vec![],
@@ -444,7 +445,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
     let folder = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n));
     if let Some((from, card, later)) = folder {
         waiting = true;
-        d.node_of_item.insert((id, items.len()), from);
+        nodes_of.push(from);
         items.push(Item::Folder(card.clone(), later));
     }
     // Pending requests for this thread's visible nodes (current project only).
@@ -455,16 +456,15 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             continue;
         }
         waiting = true;
-        d.node_of_item.insert((id, items.len()), req.node_id);
-        d.request_of_item
-            .insert((id, items.len()), req.request_id.clone());
+        nodes_of.push(req.node_id);
+        requests.push((items.len(), req.request_id.clone()));
         let front = model.front_request() == Some(req.request_id.as_str());
         items.push(Item::Permission(card(
             model,
             req,
             front,
             ctx.ui.asks_open.contains(&req.request_id),
-            ctx.now_ms,
+            &ctx.clock,
         )));
     }
 
@@ -475,12 +475,10 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         w.rows += items.len();
     });
 
-    if let Some(h) = head.filter(|_| is_branch) {
-        d.title_key.insert(id, TitleKey::Branch(h));
-    }
-    if let Some(root) = chat_root {
-        d.title_key.insert(id, TitleKey::Chat(root.id));
-    }
+    let title_key = match chat_root {
+        Some(root) => Some(TitleKey::Chat(root.id)),
+        None => head.filter(|_| is_branch).map(TitleKey::Branch),
+    };
     let named = head_node.and_then(tab_name);
     let stored = match chat_root {
         Some(n) => n.content.title.clone(),
@@ -528,20 +526,20 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         &branch,
         items.is_empty() && kind.look().asks_first,
     );
-    Win {
+    let win = Win {
         section: Some(layout::MAIN),
-        meta: (chat_root.and_then(|n| n.content.detached_from)).map(|from| {
-            let of_branch =
-                (ctx.index.get(&from)).is_some_and(|&i| model.nodes[i].content.branch_head);
-            let what = if of_branch { "branch" } else { "chat" };
-            format!("forked from a cleared {what}")
-        }),
-        status: tab_status(&visible_nodes, waiting, ctx.now_ms),
+        meta: chat_root
+            .and_then(|n| ctx.cut_from_branch(n))
+            .map(|of_branch| {
+                let what = if of_branch { "branch" } else { "chat" };
+                format!("forked from a cleared {what}")
+            }),
+        status: tab_status(&visible_nodes, waiting, &ctx.clock),
         // The daemon creates the reply node when the turn starts, so its age is the turn's.
         turn_time: visible_nodes
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
-            .map(|n| format_duration(ctx.now_ms - n.created_at)),
+            .map(|n| ctx.clock.ran(n.created_at)),
         // The empty project's placeholder has no daemon window: its mode is the UI's until then.
         mode: Some(daemon.map_or_else(
             || (model.first_mode(), Driver::Claude),
@@ -563,9 +561,20 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             id,
             WinKind::Thread,
             title,
-            rect,
-            Body::Thread { items, composer },
+            ZERO,
+            Body::Thread {
+                items: items.into(),
+                composer,
+            },
         )
+    };
+    Made {
+        win,
+        nodes: nodes_of,
+        requests,
+        counters: counters_of,
+        title_key,
+        daemon,
     }
 }
 
@@ -649,7 +658,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         |t| t.kind == ToolKind::Agent && ctx.agent_calls.contains(&(n.id, t.id.as_str())),
         left,
         shells,
-        ctx.now_ms,
+        &ctx.clock,
     )
 }
 
@@ -725,8 +734,8 @@ fn composer(
         |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
     let open = ctx.ui.context_open == Some(line);
     if let Some(u) = snapshot.filter(passed).filter(|_| open) {
-        context.age = relative_time(u.captured_at, ctx.now_ms);
-        context.old = is_old(u.captured_at, ctx.now_ms);
+        context.age = ctx.clock.ago(u.captured_at);
+        context.old = ctx.clock.old(u.captured_at);
     }
     Composer::Full {
         branch: branch.to_string(),
@@ -844,7 +853,7 @@ fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
 
 /// What a chat's tab says. A pending request wins; a streaming node is one of the four live
 /// states, guessed from what it holds so far; otherwise how the last node ended, or its age.
-pub(super) fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
+pub(super) fn tab_status(nodes: &[&Node], waiting: bool, clock: &Clock) -> TabStatus {
     if waiting {
         return TabStatus::Waiting;
     }
@@ -868,7 +877,7 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStat
             }
         }
         Some(n) if n.status == NodeStatus::Draft && nodes.len() == 1 => TabStatus::None,
-        Some(n) => TabStatus::Idle(relative_time(n.created_at, now_ms)),
+        Some(n) => TabStatus::Idle(clock.ago(n.created_at)),
         None => TabStatus::None,
     }
 }

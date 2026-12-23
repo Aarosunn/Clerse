@@ -555,7 +555,7 @@ fn canvas_md() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = false; // show the user bubble at the top
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 Item::user(markdown::parse(MD_ASK, false)),
                 Item::Assistant {
                     blocks: markdown::parse(MD_REPLY, false).into(),
@@ -711,7 +711,7 @@ fn canvas_l3b() -> Scene {
     if let Some(w) = s.windows.iter_mut().find(|w| Some(w.id) == main)
         && let Body::Thread { items, .. } = &mut w.body
     {
-        *items = vec![
+        **items = vec![
             Item::User {
                 blocks: crate::markdown::parse(
                     "Check why the permission timeout test flaked.",
@@ -817,7 +817,7 @@ fn canvas_attempts(docked: bool) -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = true;
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user("Make the permission timeout a setting"),
                 asst(
                     vec![s("Done: a clamped timeout field in PermissionSettings")],
@@ -876,7 +876,7 @@ fn canvas_look() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = true;
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user("Where does the store keep a message's parent?"),
                 asst(
                     vec![s(
@@ -1022,7 +1022,7 @@ fn canvas_look_full() -> Scene {
         w.mode = Some((clerse_protocol::PermissionMode::Auto, Driver::Claude));
         w.status = TabStatus::Idle(String::new());
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user(
                     "Permission requests hang forever if I walk away. Can we make them time out and deny after a while?",
                 ),
@@ -1084,7 +1084,7 @@ fn canvas_turns() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = true;
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user("Rewrite the retry loop"),
                 asst(vec![s("Starting with the loop, then the tests")], vec![]),
                 Item::Stopped(Some("12s".into())),
@@ -1277,7 +1277,7 @@ fn canvas_plan() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = false;
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user("Add per-tool timeouts"),
                 asst(vec![s("Here is the plan.")], vec![]),
                 match tool_group() {
@@ -1313,7 +1313,7 @@ fn canvas_progress() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = false;
         if let Body::Thread { items, .. } = &mut w.body {
-            *items = vec![
+            **items = vec![
                 user("Add per-tool timeouts"),
                 asst(vec![s("Here is the plan.")], vec![]),
                 Item::PlanNote { done: 1, total: 3 },

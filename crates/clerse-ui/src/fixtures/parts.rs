@@ -344,7 +344,10 @@ pub(crate) fn win(
 }
 
 pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
-    Body::Thread { items, composer }
+    Body::Thread {
+        items: items.into(),
+        composer,
+    }
 }
 
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {

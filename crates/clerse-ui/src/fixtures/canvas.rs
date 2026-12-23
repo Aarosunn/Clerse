@@ -67,7 +67,7 @@ pub(super) fn canvas_1() -> Scene {
             "Permission timeouts",
             r(382.0, 124.0, 511.0, 773.0),
             Body::Thread {
-                items: main_items,
+                items: main_items.into(),
                 composer: main_composer(),
             },
         )
@@ -91,7 +91,7 @@ pub(super) fn canvas_1() -> Scene {
                         )],
                         vec![],
                     ),
-                ],
+                ].into(),
                 composer: compact("Reply on restart"),
             },
         )
@@ -126,7 +126,7 @@ pane: Some(crate::chat::pane::WindowKind::Chat),
                     streaming: true,
                     after: Default::default(),
                 },
-            ],
+            ].into(),
             composer: compact("Reply on per-tool"),
         })
 };

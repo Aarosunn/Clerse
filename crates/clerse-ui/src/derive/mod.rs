@@ -86,6 +86,8 @@ pub struct UiState {
     pub image_cache: viewer::ImageCache,
     /// What the file, output and diff cards showed in the last `derive()`.
     pub card_bodies: viewer::Bodies,
+    /// The chat windows as the last `derive()` made them.
+    pub windows: Windows,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
@@ -355,15 +357,24 @@ const CONTEXT_MAX: f64 = 200_000.;
 /// The scene and lookups for `model`. Images, cards and parsed Markdown of items no longer shown
 /// are dropped from their caches afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
-    let d = derive_scene(model, ui, now_ms);
+    derive_changed(model, ui, now_ms, &Scope::All)
+}
+
+/// [`derive`] after a change of `scope`: the same, with the windows of the other chats as they were
+/// made last.
+pub fn derive_changed(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Derived {
+    let d = derive_scene(model, ui, now_ms, scope);
     ui.image_cache.sweep();
     ui.card_bodies.sweep();
-    sweep_parsed();
-    sweep_test_counts();
+    // A window that was kept did not ask for its texts: only a whole derive tells what is not used.
+    if *scope == Scope::All {
+        sweep_parsed();
+        sweep_test_counts();
+    }
     d
 }
 
-fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Derived {
     #[cfg(test)]
     worked(|w| w.derives += 1);
     let mut d = Derived {
@@ -555,24 +566,33 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         lines: &lines,
         threads: &map.list,
         ui,
-        now_ms,
+        clock: Clock::at(now_ms),
         selected_win,
         shells: model.shells_by_reply(),
         agent_calls: model.agent_calls(),
-        said_model: Default::default(),
+        said_model: said_models(model),
     };
 
     // Windows first (rects come from the layout, which needs the branch windows' heights).
     if empty {
         chats.push((NO_CHAT, None, vec![]));
     }
+    // The chats (of sections) in which something changed.
+    let touched = match scope {
+        Scope::All => None,
+        Scope::Chats(nodes) => {
+            let chats = nodes.iter().filter_map(|n| chat_of.get(n));
+            Some(chats.map(|&c| section_of(c)).collect())
+        }
+    };
+    let mut making = ui.windows.making(&ctx, touched);
     // Per chat: its window and its branch windows.
     let mut chat_w: Vec<(Win, Vec<Win>)> = chats
         .iter()
         .enumerate()
-        .map(|(ci, (_, main, branches))| {
+        .map(|(ci, (chat, main, branches))| {
             let mut win = |ti: Option<usize>| {
-                let mut w = thread_win(&ctx, &mut d, ti.map(|ti| threads[ti].head), ZERO);
+                let mut w = making.window(&ctx, &mut d, ti.map(|ti| threads[ti].head), *chat);
                 // The empty workspace's "New chat" stands in its section as every chat does.
                 w.section = Some(layout::chat_section(ci));
                 w
@@ -582,6 +602,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             (m, branches.iter().map(|&ti| win(Some(ti))).collect())
         })
         .collect();
+    making.done();
 
     d.sides = sides::lists(&ctx, &d, chats.iter().map(|c| c.0));
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
@@ -1168,6 +1189,7 @@ mod docked;
 mod folder;
 mod format;
 mod items;
+mod kept;
 mod lacks;
 #[cfg(test)]
 mod moved_tests;
@@ -1190,6 +1212,10 @@ pub(crate) use folder::folder_card;
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
+#[cfg(test)]
+pub(crate) use kept::assert_whole;
+use kept::{Clock, Made};
+pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed};
 pub use shells::command_line;

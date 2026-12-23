@@ -4,6 +4,7 @@ use super::*;
 use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
+use crate::derive::{Scope, derive_changed};
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
@@ -126,21 +127,30 @@ impl Workbench {
         };
         let open = (self.controls.open).and_then(|(m, line)| (m == Menu::Context).then_some(line));
         if std::mem::replace(&mut l.ui.context_open, open) != open {
-            l.dirty |= open.is_some(); // it says how old its numbers are
+            l.dirty = true; // it says how old its numbers are
         }
-        if !l.dirty {
+        let Some(mut scope) = l.take_change() else {
             return;
-        }
+        };
+        let editing = (self.msg_edit.as_ref())
+            .filter(|e| e.mode() == clerse_theme::components::EditMode::ReplyEdit)
+            .map(|e| e.node());
         l.look(self.in_front);
+        if std::mem::replace(&mut l.ui.reply_editing, editing) != editing
+            || std::mem::take(&mut l.dirty)
+        {
+            scope = Scope::All;
+        }
         self.from_hub |= l.model.view == View::Menu;
-        l.dirty = false;
         l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
-        l.ui.reply_editing = (self.msg_edit.as_ref())
-            .filter(|e| e.mode() == clerse_theme::components::EditMode::ReplyEdit)
-            .map(|e| e.node());
-        let mut d = derive(&l.model, &l.ui, unix_ms());
+        let now = unix_ms();
+        let mut d = derive_changed(&l.model, &l.ui, now, &scope);
+        #[cfg(test)]
+        if scope != Scope::All {
+            crate::derive::assert_whole(&d, &l.model, &l.ui, now);
+        }
         // The user went to a message that is behind a counter (undo, a jump, a request): it is
         // flipped to. One that got there while it was selected is left instead (below).
         if let Some(sel) = l.model.selected
@@ -317,10 +327,7 @@ impl Workbench {
             .map(|h| h.shown)
             .collect();
         asks.extend(l.model.shells_shown(&open, &shown));
-        // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
-        if !asks.is_empty() {
-            l.send_all(asks);
-        }
+        l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
         // The selection followed a turn that just started onto its reply (not the user's move):

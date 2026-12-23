@@ -1,11 +1,16 @@
-//! What one change from the daemon costs with many chats on the canvas.
+//! One change from the daemon makes only the windows of its own chat anew (`derive::kept`).
 
 use super::*;
-use crate::derive::{WORK, Work};
-use clerse_protocol::{NodeStatus, PermissionMode};
+use crate::chat::shells::tests::shell;
+use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
+use clerse_protocol::{
+    AgentStatus, AllowRule, Aside, EndReason, FolderAnswered, FolderChoice, Node, NodeStatus,
+    PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
+};
+use proptest::prelude::*;
 
 /// `chats` chats of three turns each, the last reply of the first one on its way.
-fn many(chats: i64) -> Model {
+pub(super) fn many(chats: i64) -> Model {
     let mut nodes = vec![];
     for c in 0..chats {
         for i in 1..=6 {
@@ -22,93 +27,427 @@ fn many(chats: i64) -> Model {
     m
 }
 
-fn work(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) -> Work {
+pub(super) fn work(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) -> Work {
     WORK.take();
     incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
     draw(cx);
     WORK.take()
 }
 
+fn delta(node_id: i64, text: &str) -> Event {
+    Event::AssistantDelta {
+        node_id,
+        text: text.into(),
+        offset: None,
+    }
+}
+
+/// However many chats there are, a change makes the rows of one; a second with nothing new, those of
+/// the chat whose turn says its time.
 #[gpui::test]
-fn measured_changes(cx: &mut TestAppContext) {
+fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
-    let n = std::env::var("CLERSE_N").map_or(vec![1, 12, 250], |n| vec![n.parse().unwrap()]);
-    for chats in n {
+    for chats in [1, 12, 250] {
         let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(many(chats), w, cx));
         cx.run_until_parked();
         for _ in 0..3 {
             draw(cx);
         }
-        let delta = |t: &str| Event::AssistantDelta {
-            node_id: 6,
-            text: t.into(),
-            offset: None,
-        };
-        let mut next = node(7, Some(6), Role::User);
-        next.content.text = "a new row".into();
+        let mut row = node(7, Some(6), Role::User);
+        row.content.text = "a new row".into();
         let mode = Event::ChatModeUpdated {
             node_id: 1,
             mode: PermissionMode::Bypass,
         };
-        println!("{chats} delta {:?}", work(&wb, cx, delta("more words")));
-        measured_event(&wb, cx, delta(" and more"));
-        println!(
-            "{chats} row {:?}",
-            work(&wb, cx, Event::NodeCreated { node: next })
-        );
-        println!("{chats} mode {:?}", work(&wb, cx, mode));
-        println!("{chats} idle {:?}", {
-            WORK.take();
-            draw(cx);
-            WORK.take()
+        let changes = [
+            (delta(6, "more words"), 6),
+            (Event::NodeCreated { node: row }, 7),
+            (mode, 7),
+        ];
+        for (ev, rows) in changes {
+            let what = format!("{chats} chats, {ev:?}");
+            let did = work(&wb, cx, ev);
+            assert_eq!((did.derives, did.windows, did.rows), (1, 1, rows), "{what}");
+        }
+        draw(cx);
+        assert_eq!(WORK.take().derives, 0, "nothing changed");
+    }
+}
+
+// ---------------------------------------------------------------- random events
+
+const CHATS: i64 = 4;
+/// The agent of the first chat, and that of the second.
+const AGENT: i64 = 10;
+/// A message of the first agent's own chat.
+const INNER: i64 = 900;
+const KINDS: usize = 31;
+
+/// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
+/// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
+/// run in the first two, whose last replies are on their way.
+fn chats() -> Live {
+    let mut nodes = vec![];
+    for c in 0..CHATS {
+        let at = |i: i64| c * 100 + i;
+        let mut add = |i: i64, up: i64, role, f: &dyn Fn(&mut Node)| {
+            let mut n = node(at(i), (up > 0).then_some(at(up)), role);
+            n.content.text = format!("Words of {i}\n\n- one\n- two\n");
+            n.account_id = 1 + c % 2;
+            n.created_at = i * 1000;
+            f(&mut n);
+            nodes.push(n);
+        };
+        add(1, 0, Role::User, &|n| {
+            n.content.off_canvas = c == 2;
+            if c == 3 {
+                n.content.detached_from = Some(5);
+                n.content.branch_head = true;
+            }
+        });
+        add(2, 1, Role::Assistant, &|_| {});
+        add(3, 2, Role::User, &|_| {});
+        add(4, 3, Role::Assistant, &|n| {
+            if c < 2 {
+                n.status = NodeStatus::Streaming;
+            }
+        });
+        add(5, 2, Role::User, &|n| n.content.branch_head = true);
+        add(6, 5, Role::Assistant, &|_| {});
+        add(7, 2, Role::User, &|n| {
+            n.content.branch_head = true;
+            n.content.branch_of = Some(at(3));
+            n.content.docked = true;
+        });
+        add(8, 7, Role::Assistant, &|_| {});
+        add(9, 2, Role::User, &|n| {
+            n.content.resend_of = Some(at(3));
+            n.content.replaced = true;
         });
     }
+    let mut l = Live::new("/w");
+    l.model = live_model();
+    let m = &mut l.model;
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.agent_chat_open(AGENT);
+    m.hear_running(0);
+    l
 }
 
-#[inline(never)]
-fn measured_event(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
-    incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
-    draw(cx);
-}
-
-/// As `crowd.sh`: twelve chats, eight replies on their way, each `CLERSE_LONG` bytes long by now.
-#[gpui::test]
-fn measured_crowd(cx: &mut TestAppContext) {
-    cx.update(crate::app::bind_keys);
-    let long: usize = std::env::var("CLERSE_LONG").map_or(20_000, |n| n.parse().unwrap());
-    let part = "The layout pass resolves each section frame before `painting` child tiles.\n\n- Keep \
-                allocations out.\n- Derive scene diffs once.\n\n```rust\nfn a(b: f64) -> f64 {\n    b\n}\n```\n\n";
-    let mut m = many(12);
-    for c in 0..8 {
-        let n = &mut m.nodes[c * 6 + 5];
-        n.status = NodeStatus::Streaming;
-        n.content.text = part.repeat(long / part.len());
-    }
-    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
-    cx.run_until_parked();
-    for _ in 0..3 {
-        draw(cx);
-    }
-    WORK.take();
-    measured_deltas(&wb, cx);
-    println!("crowd {long} {:?}", WORK.take());
-}
-
-/// A piece of text for each of the eight, and one frame, without drawing what did not change.
-#[inline(never)]
-fn measured_deltas(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| {
-            for c in 0..8 {
-                let (node_id, text) = (c * 10 + 6, "more words ".into());
-                let ev = Event::AssistantDelta {
-                    node_id,
-                    text,
-                    offset: None,
-                };
-                l.on_incoming(Incoming::msg(ServerMsg::event(ev)));
+/// Kind `kind` of event about message `i` of chat `c`; `k` picks among the changes it can bring.
+fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
+    let (id, node_id) = (c * 100 + i, c * 100 + i);
+    // A reply on its way, else that of the agent.
+    let reply = [4, 104, INNER, id][k as usize % 4];
+    let words = ["and ", "more\n\n", "- text\n", "```\n"][k as usize % 4].to_string();
+    let call = format!("t{}", k % 3);
+    // One that was deleted comes back as it was: an undo.
+    let known = || {
+        let there = l.model.nodes.iter().find(|n| n.id == id).cloned();
+        there.unwrap_or_else(|| (chats().model.nodes.into_iter().find(|n| n.id == id)).unwrap())
+    };
+    let asks = |agent: bool| PermissionRequest {
+        node_id: if agent { INNER } else { reply },
+        agent_id: agent.then_some(AGENT),
+        tool_use_id: Some(call.clone()),
+        deadline_ms: now + 90_500,
+        ..permission(&format!("r{}", k % 3), 1)
+    };
+    let from_json = |v: serde_json::Value| serde_json::from_value::<Event>(v).unwrap();
+    match kind {
+        0 => {
+            let new = 1000 + l.model.nodes.len() as i64;
+            let mut n = match k {
+                0 => node(new, None, Role::User),
+                1 => heads_branch(node(new, Some(id), Role::User)),
+                2 | 3 => node(new, Some(id), Role::User),
+                4 => node(INNER, None, Role::Assistant),
+                _ => node(new, Some(id), Role::Assistant),
+            };
+            n.content.agent_id = (k == 4).then_some(AGENT);
+            n.content.text = words;
+            n.account_id = 1 + k % 3;
+            n.created_at = now - k * 700;
+            if n.role == Role::Assistant && k < 7 {
+                n.status = NodeStatus::Streaming;
             }
-        })
+            Event::NodeCreated { node: n }
+        }
+        1 => {
+            let mut n = known();
+            let c = &mut n.content;
+            match k {
+                0 => n.status = NodeStatus::Done,
+                1 => {
+                    n.status = NodeStatus::Error;
+                    c.end = Some(EndReason::Cancelled);
+                }
+                2 => n.account_id = 3 - n.account_id.min(2),
+                3 => c.model = Some(format!("claude-opus-{i}")),
+                4 => c.title = Some(format!("Title {i}")),
+                5 => c.off_canvas = !c.off_canvas && n.parent_id.is_none(),
+                6 => c.docked = !c.docked && c.branch_of.is_some(),
+                7 => c.hidden = !c.hidden,
+                8 => c.display_text = Some("said otherwise".into()),
+                _ => c.description = Some(format!("About {i}")),
+            }
+            Event::NodeUpdated { node: n }
+        }
+        2 => Event::NodeDeleted { node_id },
+        3 => delta(reply, &words),
+        4 => Event::ThinkingDelta {
+            node_id: reply,
+            index: (k % 2) as u32,
+            text: words,
+            offset: None,
+            started_at: Some(now),
+        },
+        5 => Event::ToolUse {
+            node_id: reply,
+            id: call,
+            name: ["Bash", "Read", "Agent"][k as usize % 3].into(),
+            kind: [ToolKind::Command, ToolKind::Read, ToolKind::Agent][k as usize % 3],
+            input: json!({"command": "cargo test", "file_path": "/w/a.rs"}),
+            started_at: Some(now - 500 * k),
+            text_offset: None,
+        },
+        6 => Event::ToolResult {
+            node_id: reply,
+            tool_use_id: call,
+            content: "3 passed in 0.1s".into(),
+            is_error: k > 5,
+            stopped: None,
+            finished_at: Some(now),
+            files: vec![],
+        },
+        7 => Event::ToolOutput {
+            node_id: reply,
+            id: call,
+            text: words,
+        },
+        8 => Event::ControlRequest(asks(k > 6)),
+        9 => Event::PermissionResolved {
+            request_id: format!("r{}", k % 3),
+            allowed: k > 4,
+            reason: String::new(),
+            tool_use_id: Some(call),
+            outcome: Some(PermissionOutcome::Allowed),
+            resolved_at: Some(now),
+            message: None,
+        },
+        10 => Event::Result {
+            node_id: reply,
+            text: words,
+            cost_usd: Some(0.1),
+            session_id: None,
+            usage: json!({"input_tokens": 1000 * k}),
+            is_error: k > 6,
+            reason: None,
+        },
+        11 => Event::AsideDelta {
+            aside_id: 1,
+            text: words,
+            offset: None,
+        },
+        12 => Event::AsideUpdated {
+            aside: Aside {
+                id: 1,
+                project_id: 1,
+                node_id: Some(id),
+                question: words,
+                account_id: 1,
+                status: NodeStatus::Streaming,
+                content: Default::default(),
+                created_at: now,
+                branch_node_id: None,
+            },
+        },
+        13 => Event::ProjectUpdated {
+            project: Project {
+                name: words,
+                ..l.model.projects[0].clone()
+            },
+        },
+        14 => Event::CollectionsUpdated {
+            collections: vec![],
+        },
+        15 => Event::ProjectActivity {
+            project_id: 1,
+            running_since: (k > 4).then_some(now),
+        },
+        16 => Event::AllowRulesUpdated {
+            rules: Vec::<AllowRule>::new(),
+        },
+        17 => Event::FolderAnswered(FolderAnswered {
+            project_id: 1,
+            driver: clerse_protocol::Driver::Claude,
+            claude: FolderChoice::No,
+        }),
+        18 => {
+            let mut accounts = fixtures::accounts();
+            accounts[k as usize % 2].name = format!("Account {k}");
+            Event::AccountsUpdated { accounts }
+        }
+        19 => from_json(json!({"event": "usage_updated", "usage":
+            {"account_id": 1, "windows": [], "received_at": now}})),
+        20 => Event::AsideDeleted { aside_id: 1 },
+        21 => Event::ContextUsage {
+            node_id,
+            total_tokens: 10,
+            max_tokens: 100,
+        },
+        22 => Event::PlanUpdated {
+            node_id: reply,
+            tasks: vec![PlanTask {
+                id: "1".into(),
+                subject: words,
+                description: String::new(),
+                active_form: None,
+                status: [TaskStatus::Pending, TaskStatus::Completed][k as usize % 2],
+            }],
+        },
+        23 => from_json(json!({"event": "view_updated", "view": {
+            "id": 1 + k % 3, "project_id": 1, "node_id": id, "state": "open",
+            "linked_id": (k > 4).then_some(id),
+            "item": {"kind": "note", "title": "n", "text": words},
+            "created_at": 0, "updated_at": 0}})),
+        24 => Event::ViewDeleted { view_id: 1 + k % 3 },
+        25 => Event::ChatCommandsUpdated {
+            node_id: c * 100 + 1,
+            account_id: 1,
+            commands: vec![],
+        },
+        26 => Event::ChatModeUpdated {
+            node_id: c * 100 + [1, 5][k as usize % 2],
+            mode: [PermissionMode::Bypass, PermissionMode::Auto][k as usize / 2 % 2],
+        },
+        27 => Event::ChatCleared {
+            node_id: c * 100 + [1, 5][k as usize % 2],
+            session_epoch: 1,
+        },
+        28 => {
+            let mut a = side::agent(AGENT + c % 2, c % 2 * 100 + 4, &words);
+            a.chat_id = c % 2 * 100 + 1;
+            a.tool_call_id = call;
+            a.asks_folder = k == 9;
+            a.started_at = now - k * 20_000;
+            if k > 6 {
+                (a.status, a.ended_at) = (AgentStatus::Done, Some(now));
+            }
+            Event::AgentUpdated { agent: a }
+        }
+        29 => {
+            let mut s = shell(
+                1 + 2 * c + k % 2,
+                [ShellStatus::Running, ShellStatus::Done][k as usize / 5],
+            );
+            // One that an agent started names a message of that agent's.
+            let from = if k == 3 { INNER } else { id };
+            (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
+            Event::ShellUpdated { shell: s }
+        }
+        _ => Event::Error {
+            node_id: (k > 2).then_some(reply),
+            message: words,
+            reason: (k > 6).then_some(EndReason::Cancelled),
+        },
+    }
+}
+
+/// The kinds are every kind there is: as many as `Model::touches` names.
+#[test]
+fn the_random_events_are_of_every_kind() {
+    let l = chats();
+    let all = (0..KINDS).map(|kind| std::mem::discriminant(&event(&l, kind, (0, 1, 0), 0)));
+    assert_eq!(all.collect::<std::collections::HashSet<_>>().len(), KINDS);
+}
+
+/// What an agent asks or starts is seen in the chat it works for, though the message it names is
+/// none of that chat's.
+#[test]
+fn what_an_agent_does_touches_its_chat() {
+    let mut l = chats();
+    let m = &mut l.model;
+    m.apply(Event::AgentUpdated {
+        agent: side::agent(AGENT, 4, "Reader"),
     });
-    cx.run_until_parked();
+    let asks = PermissionRequest {
+        node_id: INNER,
+        agent_id: Some(AGENT),
+        ..permission("r", 1)
+    };
+    let asked = Event::ControlRequest(asks);
+    assert_eq!(m.touches(&asked), Some(vec![1]));
+    m.apply(asked);
+    let answered = Event::PermissionResolved {
+        request_id: "r".into(),
+        allowed: true,
+        reason: String::new(),
+        tool_use_id: None,
+        outcome: None,
+        resolved_at: None,
+        message: None,
+    };
+    assert_eq!(m.touches(&answered), Some(vec![1]));
+    assert_eq!(
+        m.touches(&delta(INNER, "word")),
+        Some(vec![4]),
+        "it is heard"
+    );
+    let shell = clerse_protocol::Shell {
+        parent_node_id: INNER,
+        ..shell(1, ShellStatus::Done)
+    };
+    assert_eq!(m.touches(&Event::ShellUpdated { shell }), Some(vec![4, 1]));
+}
+
+proptest! {
+    /// Whatever the daemon says and whenever: what is made of the changed chats and the kept windows
+    /// is what is made of everything.
+    #[test]
+    fn kept_windows_are_what_a_whole_derive_makes(
+        steps in proptest::collection::vec(
+            (0..KINDS + 6, (0..CHATS, 1..10i64, 0..10i64),
+             prop_oneof![0..1500i64, 0..70_000i64, 0..400_000i64, 0..9_000_000i64]),
+            1..40,
+        ),
+    ) {
+        let mut l = chats();
+        let mut now = 1_000_000;
+        l.take_change();
+        let d = derive_changed(&l.model, &l.ui, now, &Scope::All);
+        (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
+        for (kind, what, later) in steps {
+            now += later;
+            let (c, i, k) = what;
+            match kind {
+                kind if kind < KINDS => {
+                    let ev = event(&l, kind, what, now);
+                    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
+                }
+                // More text: most of what comes.
+                KINDS => {
+                    let ev = event(&l, 3, what, now);
+                    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
+                }
+                // The user does something.
+                n if n == KINDS + 1 => {
+                    l.model.select(Some(c * 100 + i));
+                    l.model.mode = [crate::state::Mode::Normal, crate::state::Mode::Insert][k as usize % 2];
+                    l.dirty = true;
+                }
+                n if n == KINDS + 2 => {
+                    l.ui.dock_pick.insert(c * 100 + 3, c * 100 + 7);
+                    l.ui.context_open = Some((c * 100 + 1) as WinId);
+                    l.dirty = true;
+                }
+                // Time goes by.
+                _ => l.touch([]),
+            }
+            let Some(scope) = l.take_change() else { continue };
+            let d = derive_changed(&l.model, &l.ui, now, &scope);
+            assert_whole(&d, &l.model, &l.ui, now);
+            (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
+        }
+    }
 }

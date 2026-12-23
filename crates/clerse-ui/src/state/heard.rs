@@ -77,12 +77,78 @@ impl Model {
         if self.index_of(id).is_some() {
             return;
         }
-        // A message of an agent's own chat does not say which agent's: each reply that waits for
-        // one counts as heard, so that none is called silent wrongly.
-        let waits = |id: &NodeId| self.agents.any_running_of(*id);
-        let waiting: Vec<NodeId> = self.heard.0.keys().copied().filter(waits).collect();
-        for id in waiting {
+        for id in self.waiting_for_agents() {
             self.heard.0.insert(id, now_ms);
+        }
+    }
+
+    /// A message of an agent's own chat does not say which agent's: each reply that waits for one
+    /// counts as heard, so that none is called silent wrongly.
+    fn waiting_for_agents(&self) -> Vec<NodeId> {
+        let waits = |id: &NodeId| self.agents.any_running_of(*id);
+        self.heard.0.keys().copied().filter(waits).collect()
+    }
+
+    /// The chats whose windows event `ev` can change, each by one of its messages (`None`: any may
+    /// change). Asked before the event is applied: that forgets the request it answers. Every kind
+    /// of event is named, so that a new one is decided on.
+    pub fn touches(&self, ev: &Event) -> Option<Vec<NodeId>> {
+        // What comes of a message of an agent's own chat is heard in the chats that wait.
+        let of = |id: NodeId| match self.index_of(id) {
+            Some(_) => vec![id],
+            None => self.waiting_for_agents(),
+        };
+        // An agent's request stops the replies above it too, all in its chat.
+        let asked = |req: &PermissionRequest| match req.agent_id {
+            None => Some(vec![req.node_id]),
+            Some(id) => Some(vec![self.agents.find(id)?.chat_id]),
+        };
+        match ev {
+            Event::NodeCreated { node } | Event::NodeUpdated { node } => {
+                Some(match node.content.agent_id {
+                    None => vec![node.id],
+                    Some(_) => of(node.id),
+                })
+            }
+            Event::AssistantDelta { node_id, .. }
+            | Event::ThinkingDelta { node_id, .. }
+            | Event::ToolUse { node_id, .. }
+            | Event::ToolResult { node_id, .. }
+            | Event::ToolOutput { node_id, .. }
+            | Event::Result { node_id, .. }
+            | Event::PlanUpdated { node_id, .. } => Some(of(*node_id)),
+            Event::ChatModeUpdated { node_id, .. } => Some(vec![*node_id]),
+            Event::Error { node_id, .. } => Some(node_id.map_or(vec![], of)),
+            Event::ControlRequest(req) => asked(req),
+            Event::PermissionResolved { request_id, .. } => {
+                let mut known = self.permissions.iter().chain(&self.answered);
+                asked(known.find(|r| r.request_id == *request_id)?)
+            }
+            Event::AgentUpdated { agent } => Some(vec![agent.chat_id]),
+            Event::ShellUpdated { shell } => {
+                let mut of = of(shell.parent_node_id);
+                of.push(shell.chat_id);
+                Some(of)
+            }
+            // Not in a chat's window: side questions, lists, sheets. The rest of the scene is made
+            // each time.
+            Event::AsideDelta { .. }
+            | Event::AsideUpdated { .. }
+            | Event::AsideDeleted { .. }
+            | Event::ContextUsage { .. }
+            | Event::UsageUpdated { .. }
+            | Event::ProjectActivity { .. }
+            | Event::ChatCommandsUpdated { .. } => Some(vec![]),
+            // Rare, or of several chats.
+            Event::NodeDeleted { .. }
+            | Event::ChatCleared { .. }
+            | Event::ViewUpdated { .. }
+            | Event::ViewDeleted { .. }
+            | Event::ProjectUpdated { .. }
+            | Event::CollectionsUpdated { .. }
+            | Event::AllowRulesUpdated { .. }
+            | Event::FolderAnswered(_)
+            | Event::AccountsUpdated { .. } => None,
         }
     }
 

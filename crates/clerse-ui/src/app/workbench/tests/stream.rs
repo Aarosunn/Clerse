@@ -215,7 +215,7 @@ fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
                 text: format!("w{i} "),
                 offset: None,
             }));
-            t.with_live(w, cx, |l| l.on_incoming(msg));
+            t.hear(w, cx, [msg]);
         }
     });
     cx.run_until_parked();
