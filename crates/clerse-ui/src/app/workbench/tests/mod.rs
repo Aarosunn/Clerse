@@ -21,6 +21,7 @@ mod composer;
 mod controls;
 mod description;
 mod drawer;
+mod edges;
 mod expand;
 mod fold;
 mod folder;

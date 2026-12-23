@@ -28,7 +28,8 @@ Input and text:
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
   listener no name is made. A layer keeps its marks and
-  passes them on from where it stands.
+  passes them on from where it stands. `Window::with_mark` names what a `canvas` paints itself; without a
+  size the name only stands in the path of those inside it.
 
 Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
 
@@ -189,7 +190,7 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
   `pressables` (all that shows a pointing hand, for tests that press every control) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
-  `simulate_events` (several before the next frame).
+  `simulate_events` (several before the next frame), `cursor_style`.
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.

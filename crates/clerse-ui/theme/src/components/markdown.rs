@@ -3,7 +3,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div,
+    SharedString, Styled, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -590,10 +590,12 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
     let body = mono(cx.size * MD_CODE, TEXT_PROSE)
         .line_height(gpui::relative(1.55))
         .flex_none()
+        .min_w_full()
+        .whitespace_nowrap()
         .px(u(pad))
         .py(u(cx.size * 0.7))
         .child(SharedString::from(text.trim_end_matches('\n').to_string()));
-    div()
+    let frame = div()
         .w_full()
         .min_w_0()
         .overflow_hidden()
@@ -601,13 +603,6 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
         .bg(color(WINDOW_RAISED))
         .flex()
         .flex_col()
-        .children(label)
-        .child(
-            div()
-                .id(SharedString::from(format!("code{path}")))
-                .w_full()
-                .overflow_x_scroll()
-                .child(body),
-        )
-        .into_any_element()
+        .children(label);
+    sideways(SharedString::from(format!("code{path}")), frame, body).into_any_element()
 }

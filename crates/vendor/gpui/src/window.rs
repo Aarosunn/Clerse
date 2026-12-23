@@ -2363,6 +2363,29 @@ impl Window {
         true
     }
 
+    /// Name what `f` paints as [`crate::InteractiveElement::debug_selector`] names an element. The
+    /// name is not even made when nobody reads it.
+    pub fn with_mark<R>(
+        &mut self,
+        name: impl FnOnce() -> String,
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !cfg!(any(test, feature = "test-support")) && !crate::marks_on() {
+            return f(self);
+        }
+        let name = name();
+        let marked = self.push_mark(Some(&name), bounds, Some(opacity));
+        #[cfg(any(test, feature = "test-support"))]
+        if !bounds.is_empty() {
+            self.next_frame.debug_bounds.insert(name, bounds);
+        }
+        let result = f(self);
+        self.pop_mark(marked);
+        result
+    }
+
     pub(crate) fn pop_mark(&mut self, pushed: bool) {
         self.mark_depth -= usize::from(pushed);
     }

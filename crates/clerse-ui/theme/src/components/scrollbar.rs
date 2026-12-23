@@ -1,11 +1,10 @@
 use super::*;
 use crate::motion::{self, SCROLL_FADE_MS};
 use gpui::{
-    App, Bounds, CursorStyle, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, RenderOnce, ScrollHandle, Stateful, StatefulInteractiveElement,
-    Styled, Window, canvas, div, fill, point, px, size,
+    App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    ScrollHandle, Stateful, StatefulInteractiveElement, Styled, Window, canvas, fill, point, px,
+    size,
 };
-use std::rc::Rc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +64,7 @@ pub struct ScrollbarState {
     shown_at_ms: Option<f64>,
     pub dragging: bool,
     pub hovered: bool,
+    pub(super) near: bool,
     drag_start_px: f32,
     drag_start_offset: f32,
 }
@@ -74,9 +74,12 @@ impl ScrollbarState {
         self.shown_at_ms = Some(now_ms);
     }
 
+    fn held_open(&self) -> bool {
+        self.dragging || self.hovered || self.near
+    }
+
     pub fn visible(&self, now_ms: f64) -> bool {
-        self.dragging
-            || self.hovered
+        self.held_open()
             || self
                 .shown_at_ms
                 .is_some_and(|t| now_ms - t < SCROLL_FADE_MS as f64)
@@ -96,7 +99,7 @@ impl ScrollbarState {
     }
 
     pub fn next_draw(&self, now_ms: f64) -> Option<Duration> {
-        if self.dragging || self.hovered {
+        if self.held_open() {
             return None;
         }
         let hold = self.shown_at_ms? + SCROLL_FADE_MS as f64 - now_ms;
@@ -111,6 +114,13 @@ impl ScrollbarState {
             self.wake(now_ms);
         }
         self.hovered = hovered;
+    }
+
+    pub(super) fn set_near(&mut self, near: bool, now_ms: f64) {
+        if self.near && !near {
+            self.wake(now_ms - SCROLL_FADE_MS as f64);
+        }
+        self.near = near;
     }
 
     pub fn begin_drag(&mut self, pointer_px: f32, scroll_offset: f32) {
@@ -254,152 +264,6 @@ impl RenderOnce for ScrollList {
             })
             .child(self.list.track_scroll(&scroll))
             .child(thumb)
-    }
-}
-
-pub type ScrollDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
-pub type ScrollHoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-
-#[derive(IntoElement)]
-pub struct FloatingScrollbar {
-    id: ElementId,
-    axis: ScrollAxis,
-    geom: ScrollbarGeom,
-    opacity: f32,
-    active: bool,
-    dragging: bool,
-    on_thumb_down: Option<ScrollDownHandler>,
-    on_track_down: Option<ScrollDownHandler>,
-    on_hover: Option<ScrollHoverHandler>,
-}
-
-pub fn floating_scrollbar(
-    id: impl Into<ElementId>,
-    axis: ScrollAxis,
-    geom: ScrollbarGeom,
-) -> FloatingScrollbar {
-    FloatingScrollbar {
-        id: id.into(),
-        axis,
-        geom,
-        opacity: 1.,
-        active: false,
-        dragging: false,
-        on_thumb_down: None,
-        on_track_down: None,
-        on_hover: None,
-    }
-}
-
-impl FloatingScrollbar {
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity.clamp(0., 1.);
-        self
-    }
-
-    pub fn active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-
-    pub fn dragging(mut self, on: bool) -> Self {
-        self.dragging = on;
-        self
-    }
-
-    pub fn on_thumb_down(
-        mut self,
-        f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_thumb_down = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_track_down(
-        mut self,
-        f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_track_down = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_hover(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_hover = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for FloatingScrollbar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let lit = motion::glide(
-            (self.id.clone(), "lit"),
-            if self.active { 1. } else { 0. },
-            motion::SCROLLBAR_WIDEN,
-            window,
-            cx,
-        );
-        let mix = |a: f32, b: f32| a + (b - a) * lit;
-        let thickness = mix(SCROLL_THUMB_W, SCROLL_THUMB_HOVER_W);
-        let cross_off = mix(2., 1.);
-        let (rest, over) = (color_a(SCROLL_THUMB_A), color_a(SCROLL_THUMB_HOVER_A));
-        let fill = gpui::Hsla {
-            a: mix(rest.a, over.a),
-            ..rest
-        };
-        let thumb_id = ElementId::Name(format!("{}-thumb", self.id).into());
-        let sel_track = format!("{}", self.id);
-        let sel_thumb = format!("{}-thumb", self.id);
-
-        let mut thumb = div()
-            .id(thumb_id)
-            .debug_selector(move || sel_thumb)
-            .absolute()
-            .rounded(u(2.))
-            .bg(fill)
-            .opacity(self.opacity)
-            .cursor(if self.dragging {
-                CursorStyle::ClosedHand
-            } else {
-                CursorStyle::OpenHand
-            });
-        let (pos, len) = (u(self.geom.thumb_pos), u(self.geom.thumb_len));
-        thumb = match self.axis {
-            ScrollAxis::Vertical => thumb.left(u(cross_off)).top(pos).w(u(thickness)).h(len),
-            ScrollAxis::Horizontal => thumb.top(u(cross_off)).left(pos).h(u(thickness)).w(len),
-        };
-        if let Some(down) = self.on_thumb_down {
-            thumb = thumb.on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                cx.stop_propagation();
-                down(e, w, cx);
-            });
-        }
-        if let Some(hover) = self.on_hover {
-            thumb = thumb.on_hover(move |h, w, cx| hover(*h, w, cx));
-        }
-
-        let mut track = div()
-            .id(self.id)
-            .debug_selector(move || sel_track)
-            .absolute();
-        track = match self.axis {
-            ScrollAxis::Vertical => track
-                .right(u(-(SCROLL_GAP + SCROLL_TRACK_W)))
-                .top(u(SCROLL_INSET))
-                .bottom(u(SCROLL_INSET))
-                .w(u(SCROLL_TRACK_W)),
-            ScrollAxis::Horizontal => track
-                .bottom(u(-(SCROLL_GAP + SCROLL_TRACK_W)))
-                .left(u(SCROLL_INSET))
-                .right(u(SCROLL_INSET))
-                .h(u(SCROLL_TRACK_W)),
-        };
-        if let Some(down) = self.on_track_down {
-            track = track.on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                cx.stop_propagation();
-                down(e, w, cx);
-            });
-        }
-        track.child(thumb)
     }
 }
 

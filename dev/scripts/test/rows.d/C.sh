@@ -742,12 +742,12 @@ row_C38() {
   hover_on "$w" 0.5 0.4 || return 1
   pointer_wheel -15 2
   wait_for "$w/cwsb-v-$(chat)-thumb" 2 || { fail "a turn of the wheel drew no scrollbar"; return 1; }
-  awk -v bar="$(ui_box "$w/cwsb-v-$(chat)-thumb")" -v edge="$(at "$w" 1 0.5 | cut -d' ' -f1)" 'BEGIN { split(bar, b, " "); exit !(b[1] >= edge - 2) }' ||
-    { fail "the scrollbar ($(ui_box "$w/cwsb-v-$(chat)-thumb")) is not outside the window ($(ui_box "$w"))"; return 1; }
+  awk -v bar="$(ui_box "$w/cwsb-v-$(chat)-thumb")" -v edge="$(at "$w" 1 0.5 | cut -d' ' -f1)" 'BEGIN { split(bar, b, " "); exit !(b[1] + b[3] <= edge + 1 && b[1] > edge - 40) }' ||
+    { fail "the scrollbar ($(ui_box "$w/cwsb-v-$(chat)-thumb")) is not inside the window's right edge ($(ui_box "$w"))"; return 1; }
   y1=$(c38_y "$seen")
   awk -v a="$y0" -v b="$y1" 'BEGIN { exit !(b - a > 20) }' || { fail "two notches up moved $seen from y $y0 to $y1"; return 1; }
   wait_gone "$w/cwsb-v-$(chat)-thumb" 4 || { fail "the scrollbar did not fade"; return 1; }
-  row_msg="two notches of the wheel moved $seen from y $y0 to $y1; the bar stood outside the right edge and went again (drag and track clicks: gpui tests)"
+  row_msg="two notches of the wheel moved $seen from y $y0 to $y1; the bar stood inside the right edge and went again (drag and track clicks: gpui tests)"
 }
 
 c_world_views() {
