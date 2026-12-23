@@ -1,21 +1,9 @@
-//! A database that a development build of v0.2.0 made. Its one migration was still changed then, so
-//! the file has the mark and the version of a good one and another schema: some query would fail on
-//! it. It is told apart by its tables and put aside ([`put_aside`]).
-//!
-//! **Never edit a migration that was released, `0001_v0.2.0.sql` included: add another one.** Every
-//! database out there would no longer fit and be put aside, and its owner would start empty. The
-//! test `a_released_migration_never_changes` holds a checksum of each, set at its release
-//! (`docs/plans/next.md`, "Before the v0.2.0 tag").
-
 use super::{DbResult, migrate};
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-/// Of each table: its columns and foreign keys, and its indexes. Read from what SQLite made of the
-/// schema, not from its text: a comment, or how another SQLite writes a table it alters, is no
-/// difference.
 type Shape = BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>;
 
 fn shape(db: &Connection) -> DbResult<Shape> {
@@ -38,8 +26,6 @@ fn shape(db: &Connection) -> DbResult<Shape> {
     Ok(out)
 }
 
-/// `db` has the tables that `migrations`, all of which it says it ran, make. A table or an index
-/// more is no matter.
 pub(super) fn fits(db: &Connection, migrations: &[&str]) -> DbResult<bool> {
     let made = Connection::open_in_memory()?;
     migrate(&made, migrations)?;
@@ -50,11 +36,8 @@ pub(super) fn fits(db: &Connection, migrations: &[&str]) -> DbResult<bool> {
     }))
 }
 
-/// Renames the database `conn` has open at `path`, whole, and leaves a new empty file there. The
-/// new name; one that is taken is never used.
 pub(super) fn put_aside(conn: Connection, path: &Path) -> DbResult<PathBuf> {
     let moved = || -> Result<PathBuf, Box<dyn std::error::Error>> {
-        // All of it into the one file, so that one rename moves it.
         let busy: bool = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
         if busy {
             return Err("another program is using it".into());
@@ -100,14 +83,11 @@ mod tests {
     use super::super::{MIGRATIONS, Store};
     use super::*;
 
-    /// The schema as it was first committed for v0.2.0 (1b42910b).
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
 
-    /// The checksum of each released migration, in their order. `None`: not released yet. To set
-    /// one, write `Some(0)`: the test names the right number. Never change one that is set.
     const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None];
 
-    /// FNV-1a: the same with every compiler, which std's hasher does not promise.
+    /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
     fn checksum(text: &str) -> u64 {
         text.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, b| {
             (sum ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
@@ -127,7 +107,6 @@ mod tests {
         }
     }
 
-    /// The files beside `path`, itself included.
     fn files(path: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()
@@ -145,7 +124,6 @@ mod tests {
 
     #[test]
     fn a_database_of_a_development_build_is_put_aside_whole() {
-        // As it was at first, and as it was just before the last change.
         let line = |l: &&str| !l.contains("made_from");
         let before_last: Vec<&str> = MIGRATIONS[0].lines().filter(line).collect();
         let before_last = before_last.join("\n");
@@ -154,7 +132,6 @@ mod tests {
         let path = dir.path().join("canvas.db");
         for (old, kept) in [(FIRST, "canvas.db.old"), (&before_last, "canvas.db.old.2")] {
             fs::remove_file(&path).ok();
-            // What it holds is still in the `-wal`: its daemon was killed.
             let live = dir.path().join("live");
             fs::create_dir(&live).unwrap();
             let db = Connection::open(live.join("db")).unwrap();
@@ -174,7 +151,6 @@ mod tests {
             assert_eq!(store.list_projects().unwrap(), []);
             drop(store);
             assert_eq!(workspaces(&kept), 1);
-            // The new one is good.
             assert_eq!(Store::open(&path).unwrap().put_aside(), None);
         }
         assert_eq!(
@@ -187,15 +163,13 @@ mod tests {
     fn a_good_database_stays_where_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
-        fs::write(&path, "").unwrap(); // an empty file is a new one
+        fs::write(&path, "").unwrap();
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
         store.add_project("/a", "a").unwrap();
-        // What somebody looking into it may leave.
         let looked = "CREATE INDEX mine ON nodes(status); CREATE TABLE notes (x); ANALYZE;";
         store.db().execute_batch(looked).unwrap();
         drop(store);
-        // The same schema in other words, and one more migration.
         let words = MIGRATIONS[0]
             .replace("    ", " ")
             .replace(" -- ", " -- so: ");

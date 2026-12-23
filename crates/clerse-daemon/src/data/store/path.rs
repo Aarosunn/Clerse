@@ -1,39 +1,32 @@
-//! The way up the DAG: the messages from a root to one, and the chat one is in.
-
 use super::{DbResult, NODE_SELECT, Store, Unsaved, enum_from_row, node_from_row};
 use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, OptionalExtension, Row};
 
-/// One message on the way to another ([`Store::path`]), without what it says: a long chat has
-/// thousands, and a turn asks of most of them only this.
+/// One message on the way up a chat, without its content.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Step {
     pub id: NodeId,
-    /// The first attempt at the message; `id`, unless this is a retry or an edit.
+    /// The first attempt at the message; `id` unless this is a retry or an edit (ADR 0024).
     pub first: NodeId,
     pub role: Role,
     pub status: NodeStatus,
     pub account_id: AccountId,
     pub session_epoch: u32,
-    /// The CLI's session of the turn is known.
     pub has_session: bool,
 }
 
 impl Store {
-    /// The head of the chat `id` is in ([`Node::toward_chat`]); `None` when there is no such node.
     pub fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
     }
 
-    /// The messages from the root of the tree down to `id`, itself included; none when there is no
-    /// such node. No message is read.
+    /// From the root of the tree down to `id`, itself included.
     pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
         self.path_on(&self.db(), id)
     }
 
-    /// What was said before `id` and with it: [`Self::path`], and for a chat that `/clear` made of
-    /// a branch what that branch was made from. Only for what the CLI is told: the chat itself
-    /// begins at its root.
+    /// [`Self::path`], and above a chat that `/clear` made of a branch what that branch was made
+    /// from (ADR 0015): only for what the CLI is told.
     pub fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
         let db = self.db();
         let mut chain = self.path_on(&db, id)?;
@@ -70,8 +63,7 @@ impl Store {
     }
 }
 
-/// The chat of the project `node` is in, by its head ([`Node::toward_chat`]). In an agent's own chat:
-/// the one that agent was started in, however many agents that goes through.
+/// In an agent's own chat: the chat that agent was started in, through any number of agents.
 pub(super) fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     let mut at = node;
     loop {
@@ -87,8 +79,6 @@ pub(super) fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     }
 }
 
-/// The head of the chat `node` is in, by [`Node::toward_chat`]. Only a node with neither a parent
-/// nor a first attempt is read whole: just that one's content can say where to go on.
 fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
     let mut top = db.prepare_cached(CHAT_TOP)?;
     let mut whole = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
@@ -103,15 +93,12 @@ fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
     }
 }
 
-/// The node above `?1`, or itself, that has neither a parent nor a first attempt. No row: there is
-/// no `?1`.
 const CHAT_TOP: &str = "WITH RECURSIVE up(id, next) AS (
          SELECT id, COALESCE(parent_id, resend_of) FROM nodes WHERE id = ?1
          UNION ALL SELECT n.id, COALESCE(n.parent_id, n.resend_of)
          FROM up JOIN nodes n ON n.id = up.next)
      SELECT id FROM up WHERE next IS NULL";
 
-/// [`Store::path`]'s query, `?1` first: one for the whole way, as a turn asks for it several times.
 const PATH_UP: &str =
     "WITH RECURSIVE up(id, parent_id, first, role, status, account, epoch, session) AS (
          SELECT id, parent_id, COALESCE(resend_of, id), role, status, account_id, session_epoch,
@@ -139,8 +126,6 @@ mod tests {
     use super::*;
     use clerse_protocol::NodeContent;
 
-    /// A turn asks these of its chat several times. They go by columns: reading every message whole
-    /// each time made each send slower than the one before.
     #[test]
     fn a_turns_walks_do_not_read_the_messages_on_the_way() {
         let dir = tempfile::tempdir().unwrap();

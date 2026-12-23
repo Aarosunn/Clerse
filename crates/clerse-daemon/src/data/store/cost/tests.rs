@@ -70,7 +70,6 @@ fn civil_date_handles_epoch_leap_days_and_year_rollover() {
 #[test]
 fn empty_store_returns_zeroed_day_buckets_and_no_tokens() {
     let (_dir, store) = open_store();
-    // 2026-12-08 15:00:00 UTC = day 20795 * DAY_MS + 15h
     let now = 20_795 * DAY_MS + 15 * 3_600_000;
     let r = store.cost_report(30, 0, now).unwrap();
     assert_eq!(r.total_usd, 0.0);
@@ -105,7 +104,6 @@ fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
             },
         );
     }
-    // One that never ran, and one that still does.
     let odd = |status, end| {
         let c = NodeContent {
             end,
@@ -126,7 +124,6 @@ fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
     assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
 }
 
-/// Codex tells tokens and no price: its chats are in the report with them, after what has a price.
 #[test]
 fn turns_without_a_price_bring_their_tokens() {
     let (_dir, store) = open_store();
@@ -207,8 +204,6 @@ fn turns_without_a_price_bring_their_tokens() {
     );
 }
 
-/// Aggregates per-turn `cost_usd` (never `session_cost_usd`), respects local-day timezone
-/// boundaries, includes archived canvases, counts branches, and mixes turns with/without usage.
 #[test]
 fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens() {
     let (_dir, store) = open_store();
@@ -219,15 +214,11 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         .unwrap()
         .unwrap();
 
-    // Now = 2026-12-08 02:00 UTC. At UTC-5 (-300 min), local time is 2026-12-07 21:00!
-    // Window of 3 days: 2026-12-05, 2026-12-06, 2026-12-07.
-    // Local midnight of 2026-12-05 = 2026-12-05 05:00 UTC.
     let dec5_utc0 = 20_792 * DAY_MS;
     let dec7_utc0 = 20_794 * DAY_MS;
     let dec8_utc0 = 20_795 * DAY_MS;
-    let now = dec8_utc0 + 2 * 3_600_000; // 2026-12-08 02:00 UTC -> local 2026-12-07 21:00
+    let now = dec8_utc0 + 2 * 3_600_000;
 
-    // Turn 0: 2026-12-05 04:59 UTC (= local 2026-12-04 23:59) -> OUTSIDE 3-day window!
     insert_turn(
         &store,
         active.id,
@@ -243,8 +234,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         },
     );
 
-    // Turn 1: 2026-12-07 04:30 UTC (= local 2026-12-06 23:30) -> bucket 2026-12-06!
-    // Has usage; session_cost_usd is huge (50.0) and MUST be ignored in favor of cost_usd (2.5).
     let a1 = insert_turn(
         &store,
         active.id,
@@ -265,8 +254,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         },
     );
 
-    // Turn 2: continuation + a branch off a1 on 2026-12-07 05:30 UTC (= local 2026-12-07 00:30).
-    // Has NO usage (old row) -> contributes $1.50, not tokens.
     insert_turn(
         &store,
         active.id,
@@ -296,8 +283,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         },
     );
 
-    // Turn 3: archived canvas on 2026-12-05 05:00 UTC (= local 2026-12-05 00:00, exact start).
-    // No usage -> row tokens = None.
     insert_turn(
         &store,
         archived.id,
@@ -329,7 +314,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
     assert_eq!(toks.output, 500);
     assert!(toks.cache_saved_usd.unwrap() > 0.0);
 
-    // Canvases sorted by usd desc: clerse ($4.00, 1 chat, 1 branch, 10500 tok), old-lab ($3.00, 1 chat, 0 branches, None).
     assert_eq!(r.by_canvas.len(), 2);
     assert_eq!(r.by_canvas[0].name, "clerse");
     assert!((r.by_canvas[0].usd - 4.0).abs() < 1e-9);
@@ -342,7 +326,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
     assert_eq!(r.by_canvas[1].branches, 0);
     assert_eq!(r.by_canvas[1].tokens, None);
 
-    // Chats sorted by usd desc.
     assert_eq!(r.by_chat.len(), 2);
     assert_eq!(r.by_chat[0].name, "Permission bridge");
     assert_eq!(r.by_chat[0].branches, 1);
@@ -351,7 +334,6 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
     assert_eq!(r.by_chat[1].project_name, "old-lab");
     assert_eq!(r.by_chat[1].tokens, None);
 
-    // Models sorted by usd desc: opus ($3.50, Some(10500)), sonnet ($3.00, None), haiku ($0.50, None).
     assert_eq!(r.by_model.len(), 3);
     assert_eq!(r.by_model[0].model, "claude-opus-5-5");
     assert!((r.by_model[0].usd - 3.5).abs() < 1e-9);
@@ -428,11 +410,10 @@ fn cost_report_includes_btw_asides_in_every_total() {
     let p1 = store.add_project("/p/clerse", "clerse").unwrap();
     let p2 = store.add_project("/p/notes", "notes").unwrap();
 
-    let day0 = 20_794 * DAY_MS; // 2026-12-07 UTC
-    let day1 = 20_795 * DAY_MS; // 2026-12-08 UTC
+    let day0 = 20_794 * DAY_MS;
+    let day1 = 20_795 * DAY_MS;
     let now = day1 + 12 * 3_600_000;
 
-    // Chat 1: assistant turn on day 0 ($1.00, opus) + btw aside on day 1 ($0.50, haiku).
     let a1 = insert_turn(
         &store,
         p1.id,
@@ -458,7 +439,7 @@ fn cost_report_includes_btw_asides_in_every_total() {
         AsideSpec {
             node_id: Some(a1),
             cost_usd: Some(0.5),
-            session_cost_usd: Some(99.0), // session_cost_usd must be ignored
+            session_cost_usd: Some(99.0),
             model: Some("claude-haiku-5-5"),
             usage: Some(TurnUsage {
                 input_tokens: 200,
@@ -470,7 +451,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
         },
     );
 
-    // Chat 2: assistant turn BEFORE window, but an in-window btw aside anchored on it ($0.75).
     let old_a = insert_turn(
         &store,
         p1.id,
@@ -498,7 +478,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
         },
     );
 
-    // Out-of-window aside must be excluded.
     insert_aside_with_cost(
         &store,
         p1.id,
@@ -512,7 +491,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
         },
     );
 
-    // Unanchored aside in p2 (node_id = None): still counts in total, days, tokens, model, canvas.
     insert_aside_with_cost(
         &store,
         p2.id,
@@ -542,7 +520,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
     assert_eq!(toks.output, 50 + 100 + 50);
     assert!(toks.cache_saved_usd.unwrap() > 0.0);
 
-    // by_model: opus $1.75 (150 tok from a1), haiku $0.50 (4600 tok), sonnet $0.25 (100 tok).
     assert_eq!(r.by_model.len(), 3);
     assert_eq!(r.by_model[0].model, "claude-opus-5-5");
     assert!((r.by_model[0].usd - 1.75).abs() < 1e-9);
@@ -554,7 +531,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
     assert!((r.by_model[2].usd - 0.25).abs() < 1e-9);
     assert_eq!(r.by_model[2].tokens, Some(100));
 
-    // by_chat: Feature chat ($1.50, 4750 tok) and Old chat ($0.75, None tok).
     assert_eq!(r.by_chat.len(), 2);
     assert_eq!(r.by_chat[0].name, "Feature chat");
     assert!((r.by_chat[0].usd - 1.5).abs() < 1e-9);
@@ -563,7 +539,6 @@ fn cost_report_includes_btw_asides_in_every_total() {
     assert!((r.by_chat[1].usd - 0.75).abs() < 1e-9);
     assert_eq!(r.by_chat[1].tokens, None);
 
-    // by_canvas: clerse ($2.25, 2 chats, 4750 tok), notes ($0.25, 0 chats, 100 tok).
     assert_eq!(r.by_canvas.len(), 2);
     assert_eq!(r.by_canvas[0].name, "clerse");
     assert!((r.by_canvas[0].usd - 2.25).abs() < 1e-9);
@@ -632,7 +607,6 @@ fn cost_report_merges_resent_root_chain_into_one_section() {
     let (u1, _a1) = insert_root_attempt("first try", Some("One section"), None, 1.0, 1_000);
     let (u2, a2) = insert_root_attempt("second try", None, Some(u1), 2.0, 2_000);
     let (_u3, _a3) = insert_root_attempt("third try", None, Some(u2), 0.5, 500);
-    // An aside anchored on a re-asked attempt rolls into the same canonical root.
     insert_aside_with_cost(
         &store,
         p.id,
@@ -716,12 +690,10 @@ fn internal_aside_cost_is_counted_and_hidden_from_aside_history() {
         .record_internal_aside_cost(p.id, u.id, 1, Some(a.id), &describe_content)
         .unwrap();
 
-    // Hidden from btw history and direct aside lookups.
     assert!(store.list_asides(p.id).unwrap().is_empty());
     assert!(store.get_aside(internal_id).unwrap().is_none());
     assert!(!store.soft_delete_aside(internal_id).unwrap());
 
-    // Included in every cost breakdown for the chat and canvas.
     let r = store.cost_report(7, 0, super::super::now_ms()).unwrap();
     assert!((r.total_usd - 0.65).abs() < 1e-9, "{r:?}");
     assert_eq!(r.by_chat.len(), 1);

@@ -1,4 +1,4 @@
-//! Child chats: the agents replies started (table `agents`, ADR 0026).
+//! ADR 0026.
 
 use super::{
     DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, to_json,
@@ -10,7 +10,6 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `info_json`: what no query asks by.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Info {
@@ -76,7 +75,6 @@ fn info(a: &Agent) -> String {
     })
 }
 
-/// `now`, a change that could not be written, filed where the stored `row` of the same agent is.
 fn filed(now: &Agent, row: &Agent) -> Agent {
     Agent {
         chat_id: row.chat_id,
@@ -86,7 +84,6 @@ fn filed(now: &Agent, row: &Agent) -> Agent {
     }
 }
 
-/// Writes what changes of the stored agent `a`.
 pub(super) fn write_late(db: &Connection, a: &Agent) -> DbResult<()> {
     db.execute(
         "UPDATE agents SET child_node_id = ?2, status = ?3, info_json = ?4, ended_at = ?5
@@ -102,7 +99,6 @@ pub(super) fn write_late(db: &Connection, a: &Agent) -> DbResult<()> {
     Ok(())
 }
 
-/// Writes `a` by the tool call that started it, new or not, and returns the record.
 fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
     let sql = format!(
         "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
@@ -114,7 +110,6 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
              ended_at = excluded.ended_at
          RETURNING {COLUMNS}"
     );
-    // Stored ones keep theirs: only a new one asks for the walk up to its chat.
     let chat = match a.id {
         0 => chat_of(db, a.parent_node_id)?,
         _ => a.chat_id,
@@ -137,11 +132,11 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
     )
 }
 
-/// It runs in the CLI of the reply that started it, not in a turn of its own (`spawn_agent`).
+/// It runs in the CLI of the reply that started it: one with a turn of its own (`spawn_agent`) names
+/// its account.
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
-    /// The reply that started agent `id`.
     pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
         self.db()
             .query_row(
@@ -152,12 +147,8 @@ impl Store {
             .optional()
     }
 
-    /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
-    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
-    /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
-    /// turn runs), and [`Store::clear_window`] moves it. `native_id`: what its CLI calls
-    /// it. A change that cannot be written is kept in memory for the next save that works, like a
-    /// node's.
+    /// The store sets `id`, `chat_id` and `parent_agent_id`; the caller's are ignored.
+    /// `native_id`: what its CLI calls it.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
@@ -177,8 +168,7 @@ impl Store {
         }
     }
 
-    /// Stores the agent `a` that the daemon runs itself, with its own chat: its task, and the reply that
-    /// is about to be written, on the account `a` names. All of it or nothing.
+    /// An agent the daemon runs itself, with its own chat: its task and the reply that starts.
     pub fn insert_agent(
         &self,
         a: &Agent,
@@ -204,7 +194,6 @@ impl Store {
         Ok((agent, task, reply))
     }
 
-    /// Agent `id` as it is now.
     pub fn agent(&self, id: AgentId) -> DbResult<Option<Agent>> {
         let db = self.db();
         let sql = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
@@ -216,7 +205,7 @@ impl Store {
         }))
     }
 
-    /// Files agent `id` under another reply: the one that turned out to have started it.
+    /// `parent`: the reply that turned out to have started it.
     pub fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
         self.db().execute(
             "UPDATE agents SET parent_node_id = ?2 WHERE id = ?1",
@@ -225,7 +214,6 @@ impl Store {
         Ok(())
     }
 
-    /// The nodes of agent `id`'s own chat, unordered, without deleted branches.
     pub fn agent_nodes(&self, id: AgentId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -239,13 +227,10 @@ impl Store {
             .collect()
     }
 
-    /// The chat `node` is in, for `agent.list`: an agent's own chat is part of the one it was
-    /// started in.
     pub fn agents_chat(&self, node: NodeId) -> DbResult<NodeId> {
         chat_of(&self.db(), node)
     }
 
-    /// Every agent of the chat `chat_id`, oldest first.
     pub fn agents(&self, chat_id: NodeId) -> DbResult<Vec<Agent>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -262,16 +247,13 @@ impl Store {
             .collect()
     }
 
-    /// Ends the agents that still run in the CLI of the reply `node` (those they started too; one with
-    /// a turn of its own ends with that) or, at start-up (their processes died with the last daemon),
-    /// all of them; returns them.
+    /// `None`: all of them, at start-up.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,
         status: AgentStatus,
         now: i64,
     ) -> DbResult<Vec<Agent>> {
-        // One condition each: with an OR in it, every turn's end would read all agents ever started.
         let (started, whose) = match node {
             Some(_) => (
                 format!(
@@ -342,8 +324,6 @@ mod tests {
         s.path(reply).unwrap()[0].id
     }
 
-    /// An agent's own chat is stored like any other, but it is no chat of the project: not in the
-    /// list, its money counts to the chat that started it, and it goes when that one is purged.
     #[test]
     fn an_agents_own_chat_belongs_to_the_reply_that_started_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -367,7 +347,6 @@ mod tests {
             ..Default::default()
         };
         let child = reply(&s, p, None, own(Some(0.5)));
-        // A message sent in it belongs to the agent too, marked by the caller or not.
         let next = reply(&s, p, Some(child), NodeContent::default());
         assert_eq!(
             s.get_node(next).unwrap().unwrap().content.agent_id,
@@ -403,8 +382,6 @@ mod tests {
         assert!(s.agents(chat).unwrap().is_empty());
     }
 
-    /// However deep it is, an agent of an agent is found, paid, ended and purged with the reply
-    /// that started the first one.
     #[test]
     fn an_agent_of_an_agent_belongs_to_the_outer_chat() {
         let dir = tempfile::tempdir().unwrap();
@@ -458,8 +435,6 @@ mod tests {
         assert_eq!(ids(s.agents(chat).unwrap()), [other]);
     }
 
-    /// One that the daemon runs has a turn of its own, which says how it ends: the end of the reply that
-    /// started it leaves its record, and what runs in its CLI, alone. A new daemon ends them all.
     #[test]
     fn an_agent_with_a_turn_of_its_own_is_not_ended_with_its_reply() {
         let dir = tempfile::tempdir().unwrap();
@@ -491,7 +466,6 @@ mod tests {
         assert_eq!(end(None), [ours.id]);
     }
 
-    /// `/clear` makes a branch a chat of its own; `agent.list` asks by chat.
     #[test]
     fn a_branch_that_becomes_a_chat_takes_its_agents() {
         let dir = tempfile::tempdir().unwrap();
@@ -501,8 +475,6 @@ mod tests {
         let chat = root(&s, first);
         let branch = reply(&s, p, Some(first), NodeContent::default());
         let head = s.get_node(branch).unwrap().unwrap().parent_id.unwrap();
-        // One made at the first message of the chat, which has nothing above it, and one made at
-        // that one's first message.
         let beside = |message| {
             let made = NodeContent {
                 branch_head: true,

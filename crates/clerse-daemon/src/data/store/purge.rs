@@ -1,16 +1,5 @@
-//! Hard delete of what was soft-deleted long enough ago, over every table that points at it.
-
 use super::{DbResult, Store};
 
-/// Marks every user child that the window rule's rule 3 classifies as forked off (an older
-/// candidate sibling existed when it was made) a window head of its own; idempotent, never changes
-/// a mode already set. [`Store::purge_deleted`] runs it before it removes the deleted siblings
-/// rule 3 reads: without them the fork would become its parent's continuation and inherit its
-/// mode and `/clear` epoch.
-///
-/// The SELECT reads `settings`, the table it inserts into: SQLite evaluates it in full before the
-/// first insert, so every fork is classified as the data stands now (marking one fork cannot turn
-/// a later sibling into a continuation). An unsent draft ranks after every sent sibling.
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
     SELECT 'window:' || n.id, 'permission_mode', '"auto"'
     FROM nodes n
@@ -32,16 +21,10 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
       )"#;
 
 impl Store {
-    /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, Views, and branches with
-    /// their subtree, their plans and the btws asked from them. A btw or View pointing at a purged
-    /// branch loses the link (a View then renders that item as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
-    // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when soft-deleted rows grow.
-    #[allow(dead_code)] // only the unit test calls it until then
+    #[allow(dead_code)]
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        // A fork made before window marks is a window only while the older sibling it forked
-        // beside is in `nodes`: mark it before that sibling's row goes (R-F3).
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
         tx.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY); DELETE FROM purge;",
@@ -148,7 +131,6 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(visible.len(), 3, "{visible:?}");
-        // Deleted after the cutoff: kept.
         assert_eq!(s.purge_deleted(0).unwrap(), 0);
         s.soft_delete_node(b1).unwrap();
         let n = s.purge_deleted(now_ms() + 1).unwrap();
@@ -165,7 +147,6 @@ mod tests {
             None
         );
         assert_eq!(s.list_visible_nodes(p.id).unwrap().len(), 2);
-        // A View pointing at a purged branch stays, unlinked; a deleted View is gone.
         let v = s.get_view(view_on_a2.id).unwrap().unwrap();
         assert_eq!((v.node_id, v.linked_id), (None, None));
         assert!(!s.restore_view(old_view.id).unwrap());
@@ -210,7 +191,6 @@ mod tests {
         s.soft_delete_node(branch.id).unwrap();
         s.purge_deleted(now_ms() + 10_000).unwrap();
 
-        // Purged node's settings rows are gone so a reused max node id cannot inherit Bypass.
         assert!(
             s.get_setting(&branch_win, "permission_mode")
                 .unwrap()
@@ -226,7 +206,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // Surviving node's settings stay intact.
         assert_eq!(
             s.get_setting(&root_win, "permission_mode").unwrap(),
             Some(serde_json::json!("auto"))

@@ -1,4 +1,4 @@
-//! Accounts and the limits their CLIs last reported (ADR 0025). Never a secret.
+//! ADR 0025.
 
 use super::{DbResult, Store, enum_str, to_json};
 use clerse_protocol::{AccountId, AccountUsage, Driver, Model};
@@ -6,7 +6,6 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// One row: what the user entered. What its CLI can do comes from the driver.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountRow {
     pub id: AccountId,
@@ -16,20 +15,17 @@ pub struct AccountRow {
     pub config_dir: Option<String>,
 }
 
-/// The models of an account, in its CLI's order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelList {
     pub offered: Vec<Model>,
-    /// Those it still takes but does not offer any more.
+    /// What the CLI still takes but does not offer.
     pub older: Vec<Model>,
 }
 
-/// What came of asking an account's CLI for its models.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelsSaid {
-    /// The build that was asked; `None`: its program was not found.
+    /// `None`: its program was not found.
     pub build: Option<String>,
-    /// Unix ms.
     pub ask_again_at: i64,
     /// Empty: that build has never said.
     pub list: ModelList,
@@ -47,14 +43,12 @@ fn from_row(r: &Row) -> DbResult<AccountRow> {
     })
 }
 
-/// The driver in column `i`.
 pub(super) fn driver(r: &Row, i: usize) -> DbResult<Driver> {
     let name = Value::String(r.get(i)?);
     Ok(serde_json::from_value(name).unwrap_or(Driver::Unknown))
 }
 
 impl Store {
-    /// Every account, by id.
     pub fn accounts(&self) -> DbResult<Vec<AccountRow>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!("{ACCOUNT_SELECT} ORDER BY id"))?;
@@ -67,7 +61,7 @@ impl Store {
             .optional()
     }
 
-    /// Stores `a` as a new account (its `id` is ignored); returns the id it got.
+    /// `a.id` is ignored.
     pub fn add_account(&self, a: &AccountRow) -> DbResult<AccountId> {
         let db = self.db();
         db.execute(
@@ -77,8 +71,6 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// Writes an account's name, CLI and folder. Its driver never changes. The limits and the models
-    /// of a folder it no longer has go with it.
     pub fn save_account(&self, a: &AccountRow) -> DbResult<()> {
         self.db().execute(
             "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
@@ -90,7 +82,6 @@ impl Store {
         Ok(())
     }
 
-    /// The last reported limits of every account that has any, by id.
     pub fn usage_limits(&self) -> DbResult<Vec<AccountUsage>> {
         let db = self.db();
         let mut stmt =
@@ -109,7 +100,7 @@ impl Store {
         Ok(())
     }
 
-    /// `None`: its CLI was never asked, or what is stored does not read.
+    /// `None`: never asked, or what is stored does not read.
     pub fn models_said(&self, id: AccountId) -> DbResult<Option<ModelsSaid>> {
         let json: Option<Option<String>> = (self.db())
             .query_row(
