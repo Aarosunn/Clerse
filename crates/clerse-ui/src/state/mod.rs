@@ -341,7 +341,7 @@ pub struct Model {
     /// The daemon's stored permission mode by window head node (`chat.get_mode` / `chat.set_mode`
     /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
     /// The pill shows this and nothing optimistic.
-    modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
+    modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     /// Shown chains' tips whose window this connection has read (asked once per tip; forgotten on
     /// a lost socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
@@ -766,7 +766,7 @@ impl Model {
 
     /// Window `head`'s stored permission mode, once the daemon has said it.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
-        self.modes.get(&head).copied()
+        self.modes.get(&head).map(|&(mode, _)| mode)
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
@@ -827,8 +827,14 @@ impl Model {
         std::mem::take(&mut self.clear_busy)
     }
 
-    fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
-        self.modes.insert(head, mode);
+    /// `cli`: the one a Bypass is for.
+    fn remember_mode(
+        &mut self,
+        head: NodeId,
+        mode: clerse_protocol::PermissionMode,
+        cli: Option<Driver>,
+    ) {
+        self.modes.insert(head, (mode, cli));
     }
 
     /// An answer about `node`'s window named its head.

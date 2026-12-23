@@ -1061,7 +1061,8 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
         &Call::ChatGetMode { node_id: 2 },
         Ok(json!(ChatMode {
             node_id: 2,
-            mode: P::Bypass
+            mode: P::Bypass,
+            bypass_cli: None
         })),
     );
     assert_eq!(m.permission_mode(2), P::Bypass);
@@ -1075,13 +1076,15 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     m.apply(Event::ChatModeUpdated {
         node_id: 2,
         mode: P::Auto,
+        bypass_cli: None,
     });
     assert_eq!(m.permission_mode(2), P::Auto);
     m.on_response(
         &set,
         Ok(json!(ChatMode {
             node_id: 2,
-            mode: P::Auto
+            mode: P::Auto,
+            bypass_cli: None
         })),
     );
     assert_eq!(m.permission_mode(2), P::Auto);
@@ -1098,6 +1101,7 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     m.apply(Event::ChatModeUpdated {
         node_id: 9,
         mode: P::Bypass,
+        bypass_cli: None,
     });
     assert_eq!(
         (m.permission_mode(2), m.permission_mode(9)),
@@ -1516,4 +1520,21 @@ fn a_new_version_of_a_message_keeps_the_order() {
         .map(|&(i, _)| i)
         .collect();
     assert_eq!(sorted, (0..m.nodes.len()).collect::<Vec<_>>());
+}
+
+/// A deleted branch that comes back can part a window: the message after it went on in the window of
+/// the chat, and is one of its own now. What the app knew of the windows is asked again.
+#[test]
+fn the_modes_are_read_again_when_a_branch_comes_back() {
+    let mut m = model();
+    m.apply(Event::NodeDeleted { node_id: 3 });
+    assert!(m.mode_request(4).is_some());
+    m.apply(Event::NodeCreated {
+        node: node(5, Some(4), Role::Assistant),
+    });
+    assert_eq!(m.mode_request(4), None, "a new message parts nothing");
+    m.apply(Event::NodeCreated {
+        node: node(3, Some(2), Role::User),
+    });
+    assert!(m.mode_request(4).is_some());
 }

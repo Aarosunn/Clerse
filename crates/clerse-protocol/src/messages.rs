@@ -594,6 +594,10 @@ pub struct ChatMode {
     pub node_id: NodeId,
     #[serde(deserialize_with = "crate::records::mode_or_auto")]
     pub mode: PermissionMode,
+    /// The CLI that `bypass` was picked for: the next turn on any other one runs in `auto`. Absent
+    /// with `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass_cli: Option<Driver>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

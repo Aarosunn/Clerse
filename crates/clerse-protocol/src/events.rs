@@ -1,6 +1,6 @@
 //! Server-pushed events (they never carry an `id`).
 
-use crate::accounts::{Account, AccountUsage, first_account};
+use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
     AccountId, Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered,
     Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
@@ -202,6 +202,9 @@ pub enum Event {
         node_id: NodeId,
         #[serde(deserialize_with = "crate::records::mode_or_auto")]
         mode: PermissionMode,
+        /// As [`ChatMode::bypass_cli`](crate::ChatMode::bypass_cli).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bypass_cli: Option<Driver>,
     },
     /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's
     /// head node (chat root or branch head); `session_epoch` is the new epoch.

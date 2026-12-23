@@ -186,6 +186,7 @@ fn mode_of(m: &mut Model, head: NodeId, mode: clerse_protocol::PermissionMode) {
     m.apply(Event::ChatModeUpdated {
         node_id: head,
         mode,
+        bypass_cli: None,
     });
 }
 

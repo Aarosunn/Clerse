@@ -737,7 +737,13 @@ impl Workbench {
                     ),
                     _ => None,
                 };
-            let modes = v.win.mode.and_then(|_| self.modes(id));
+            let mut modes = v.win.mode.and_then(|_| self.modes(id));
+            if let (Some((mode, _)), Some(of)) = (v.win.mode, &mut modes)
+                && let Some(l) = self.live_ref()
+                && let Some(dw) = l.daemon_window.get(&id)
+            {
+                of.not_its_bypass = l.model.mode_on(dw.head, of.driver) != mode;
+            }
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);

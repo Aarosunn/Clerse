@@ -1176,7 +1176,7 @@ impl Model {
             Call::ChatGetMode { node_id } => {
                 if let Some(m) = parse::<clerse_protocol::ChatMode>(value) {
                     self.remember_window(*node_id, m.node_id);
-                    self.remember_mode(m.node_id, m.mode);
+                    self.remember_mode(m.node_id, m.mode, m.bypass_cli);
                 }
                 vec![]
             }
@@ -1187,7 +1187,7 @@ impl Model {
                     return vec![];
                 };
                 self.remember_window(*node_id, m.node_id);
-                self.remember_mode(m.node_id, m.mode);
+                self.remember_mode(m.node_id, m.mode, m.bypass_cli);
                 self.mode_not_due(m.node_id);
                 self.mode_set(*node_id)
             }
@@ -1364,6 +1364,11 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
+                    // One that comes back can part a window: which one each chain continues is
+                    // asked again.
+                    if made && self.index_of(id).is_none() && self.nodes.iter().any(|n| n.id > id) {
+                        self.modes_asked.clear();
+                    }
                     // A turn starting (its streaming reply appears): follow it, but only in
                     // Normal mode: not under the user's cursor while typing, nor away from a
                     // request card they are answering.
@@ -1653,9 +1658,13 @@ impl Model {
                 }
             }
             // Both name a window head, which is its own window's head.
-            Event::ChatModeUpdated { node_id, mode } => {
+            Event::ChatModeUpdated {
+                node_id,
+                mode,
+                bypass_cli,
+            } => {
                 self.remember_window(node_id, node_id);
-                self.remember_mode(node_id, mode);
+                self.remember_mode(node_id, mode, bypass_cli);
                 self.mode_not_due(node_id);
             }
             Event::ChatCleared {

@@ -3,7 +3,7 @@
 //! text box instead of running in the mode the chat had.
 
 use clerse_protocol::{
-    AccountId, AttachmentInput, Call, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
+    AccountId, AttachmentInput, Call, Driver, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
     TurnOptions,
 };
 
@@ -52,6 +52,16 @@ impl Model {
     pub fn permission_mode(&self, head: NodeId) -> PermissionMode {
         let due = self.picked_mode.due.get(&head).map(|&(mode, _)| mode);
         due.or_else(|| self.known_mode(head)).unwrap_or_default()
+    }
+
+    /// [`Self::permission_mode`] for a turn on `cli`: a Bypass picked for another CLI (in another
+    /// app: here the pick of an account ends it) is none there.
+    pub fn mode_on(&self, head: NodeId, cli: Driver) -> PermissionMode {
+        let due = self.picked_mode.due.contains_key(&head);
+        match self.modes.get(&head) {
+            Some((PermissionMode::Bypass, Some(of))) if !due && *of != cli => PermissionMode::Auto,
+            _ => self.permission_mode(head),
+        }
     }
 
     /// The user picked `mode` for the window of `node`, for the CLI of `account_id` (absent: of its

@@ -88,7 +88,11 @@ pub fn old_rights() -> Model {
         n.content.permission_mode = Some(PermissionMode::Bypass);
     }
     let (node_id, mode) = (1, PermissionMode::Auto);
-    m.apply(clerse_protocol::Event::ChatModeUpdated { node_id, mode });
+    m.apply(clerse_protocol::Event::ChatModeUpdated {
+        node_id,
+        mode,
+        bypass_cli: None,
+    });
     m
 }
 
