@@ -876,6 +876,78 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
 
+/// A file picker was opened in the "New chat" of a workspace and answers when that box is not in use:
+/// the file is there when it is again, or in the box of the chat it has become.
+#[gpui::test]
+fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "one").unwrap();
+    let comes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, to| {
+        wb.update_in(cx, |t, w, cx| {
+            let to = t.files_come(to);
+            t.attach_for(to, &[path.clone()], false, w, cx)
+        });
+        draw(cx);
+        draw(cx);
+    };
+    let files = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let files = &t.live_ref().unwrap().model.attachments;
+            files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    // The box in use is the "New chat" of another workspace, or one of its chats.
+    for other in [3, 2] {
+        let (wb, cx) = app(cx, vec![]);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("with a file");
+        let to = wb.update(cx, |t, _| t.files_asked());
+        if other == 3 {
+            open_workspace(&wb, cx, 2, &[]);
+        } else {
+            opens(&wb, cx, 2);
+            select(&wb, cx, 9);
+        }
+        comes(&wb, cx, to);
+        assert_eq!(files(&wb, cx), [""; 0]);
+        let all = left(&wb, cx);
+        let whole = |u: &Unsent| match &u.what {
+            What::Draft { message, .. } => {
+                message.text == "with a file" && message.files.len() == 1
+            }
+            _ => false,
+        };
+        let of = |u: &&Unsent| u.project.map(|p| p.id) == Some(1) && whole(u);
+        assert_eq!(all.iter().filter(of).count(), 1, "{all:?}");
+        opens(&wb, cx, 1);
+        assert_eq!(files(&wb, cx), ["a.txt"]);
+        assert_eq!(box_text(&wb, cx), "with a file");
+    }
+    // The new chat became one, and another has the box.
+    let (wb, cx) = app(cx, vec![]);
+    cx.simulate_keystrokes("enter");
+    let to = wb.update(cx, |t, _| t.files_asked());
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.truncate(2);
+    nodes.push(said(4, None, Role::User, "another"));
+    nodes.push(said(5, Some(4), Role::Assistant, "an answer"));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let list = Call::NodeList { project_id: 1 };
+            l.model.on_response(&list, Ok(json!(nodes)));
+            l.model.select(Some(2));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    select(&wb, cx, 5);
+    comes(&wb, cx, to);
+    assert_eq!(files(&wb, cx), [""; 0]);
+    select(&wb, cx, 2);
+    assert_eq!(files(&wb, cx), ["a.txt"]);
+}
+
 /// The first message of a workspace went out from its "New chat", and the chat is refused while
 /// another workspace is open.
 #[gpui::test]

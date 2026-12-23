@@ -184,6 +184,10 @@ impl Workbench {
             return;
         }
         self.workspace = now;
+        if was.is_none() {
+            let line = Some(EMPTY_WIN);
+            self.box_becomes(EMPTY_WIN, None, BoxAt { line, project: now });
+        }
         let there = now.and_then(|p| self.left.get_mut(&p));
         let there = there.map(|l| (std::mem::take(&mut l.picks), l.edit.take()));
         let (picks, edit) = there.unwrap_or_default();
@@ -213,6 +217,10 @@ impl Workbench {
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
+        }
+        if to.is_some_and(|win| win != EMPTY_WIN) {
+            let (project, line) = (self.workspace, to);
+            self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
         if let Some(h) = self.history.get_mut(&self.history_key()) {
             h.reset();
