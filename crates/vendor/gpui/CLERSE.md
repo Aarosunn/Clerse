@@ -69,6 +69,10 @@ by `dev/scripts/tools/perf-gate.sh`):
   when it is on no list any more (`ElementStateBox::held`). Else the next frame, which only places
   the layer, drops them: a press, a scroll position or the focus was lost.
   A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
+- `src/bounds_tree.rs`: a flat tree over the boxes in the order they are painted. 0.2.2 puts each box beside the one it
+  enlarges least, which makes a chain of lines painted from top to bottom: 1,000 lines of code went through 4.1 million
+  nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
+  random places cost about five times what they did; nothing we paint is like that.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
