@@ -17,6 +17,7 @@ mod attempts;
 mod bystanders;
 mod canvas_input;
 mod cards;
+mod changing;
 mod clear;
 mod composer;
 mod description;

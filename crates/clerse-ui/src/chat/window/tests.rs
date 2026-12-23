@@ -482,13 +482,10 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     assert!(t.hold.is_none());
 }
 
-/// During a /clear the window still draws the old thread, so its clicks that name
-/// an item index are dropped (the workbench would read them against the new, empty thread);
+/// A click names the row it was on, which is the same one after a `/clear` made the thread another;
 /// the hold ends on its timer from the state change alone, without any draw.
 #[gpui::test]
-fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
-    cx: &mut gpui::TestAppContext,
-) {
+fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppContext) {
     clerse_theme::motion::force_on(); // without motion nothing is held
     let thread = |items: Vec<Item>| Body::Thread {
         items: items.into(),
@@ -531,13 +528,10 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
     });
     let on = t.read_with(cx, |t, _| t.on_event.clone());
     let click = |cx: &mut gpui::VisualTestContext, e: WinEvent| cx.update(|w, cx| on(e, w, cx));
-    click(cx, WinEvent::Copy(id, 1));
+    let copy = WinEvent::Row(id, (1, 0, 0), RowHit::Copy);
+    click(cx, copy.clone());
     click(cx, WinEvent::Select(id));
-    assert_eq!(
-        *got.borrow(),
-        vec![WinEvent::Select(id)],
-        "the copy of a message no longer there is dropped; selecting goes through"
-    );
+    assert_eq!(*got.borrow(), vec![copy, WinEvent::Select(id)]);
     // The hold's timer was started by the state change: no draw is needed to end it.
     cx.executor()
         .advance_clock(hold::length(hold::Change::Clear, 2) + std::time::Duration::from_millis(50));
@@ -549,12 +543,6 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
             "the new thread shows"
         );
     });
-    click(cx, WinEvent::Copy(id, 0));
-    assert_eq!(
-        got.borrow().len(),
-        2,
-        "after the hold, item clicks go through again"
-    );
 }
 
 /// What a window told the workbench, and the window drawn alone in a 900 x 900 app window.

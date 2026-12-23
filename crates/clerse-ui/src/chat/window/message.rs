@@ -101,8 +101,10 @@ impl ThreadWindow {
         let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
+        let row = self.row(i);
         let on = self.on_event.clone();
-        let handler: ToolHandler = Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+        let handler: ToolHandler =
+            Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
         let mut parts: Vec<AnyElement> = vec![];
         let mut w = 0.;
         if let Some((done, total)) = after.plan {
@@ -126,7 +128,7 @@ impl ThreadWindow {
                     .child(ui::reply_edit_mark(
                         i,
                         !meta.showing_original,
-                        move |w, cx| on(WinEvent::ReplyToggleOriginal(id, i), w, cx),
+                        move |w, cx| on(WinEvent::Row(id, row, RowHit::ReplyToggleOriginal), w, cx),
                     ))
                     .into_any_element(),
             );
@@ -166,7 +168,7 @@ impl ThreadWindow {
         let it = &items[i];
         let last = i + 1 == items.len();
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
-        let id = self.win.id;
+        let (id, row_key) = (self.win.id, self.row(i));
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
@@ -241,7 +243,7 @@ impl ThreadWindow {
                     // As wide as the text column, like every other row: in full screen the line's
                     // own "as wide as the list" comes out as nothing.
                     return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
-                        on(WinEvent::ReplyUnhide(id, i), w, cx)
+                        on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx)
                     })
                     .when_some(column, |d, c| d.w(u(c)))
                     // Its time keeps the room it has under a reply that shows.
@@ -282,7 +284,7 @@ impl ThreadWindow {
             | Item::AgentRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
-                    Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+                    Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
                 tool_view(
                     it,
                     if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
@@ -303,7 +305,7 @@ impl ThreadWindow {
                         let n = k + 1;
                         // The keys go to 9; what is past them is clicked.
                         let key = if n < 10 { n.to_string() } else { String::new() };
-                        let click = self.emit_click(WinEvent::Answer(id, i, k));
+                        let click = self.emit_click(WinEvent::Row(id, row_key, RowHit::Answer(k)));
                         div()
                             .debug_selector(move || format!("answer-{id}-{i}-{n}"))
                             .child(ui::question_option(
@@ -378,7 +380,7 @@ impl ThreadWindow {
                         // The open field is what the keys are for.
                         let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o).map(|key| {
-                            let on = WinEvent::Decide(id, i, p.request_id.clone(), key);
+                            let on = WinEvent::Decide(id, p.request_id.clone(), key);
                             (key, self.emit_click(on))
                         });
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
@@ -414,7 +416,7 @@ impl ThreadWindow {
             Item::Permission(p) => {
                 let command = if p.whole { "" } else { &p.command };
                 let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
-                let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, i)));
+                let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
                 let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
                 // A click on a decision is its key (`WinEvent::Decide`), for this card whichever one
                 // the keyboard answers.
@@ -444,7 +446,7 @@ impl ThreadWindow {
                                 o.label.clone(),
                                 primary,
                                 !p.active,
-                                self.emit_click(WinEvent::Decide(id, i, p.request_id.clone(), key)),
+                                self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
                             ))
                             .into_any_element()
                     })
@@ -542,13 +544,13 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         main = main.on_mouse_down(MouseButton::Left, move |e, w, cx| {
             cx.stop_propagation();
-            on(WinEvent::Message(id, i), w, cx);
+            on(WinEvent::Row(id, row_key, RowHit::Press), w, cx);
             if grabbable && e.modifiers.control {
-                on(WinEvent::MessageGrab(id, i, e.position), w, cx);
+                on(WinEvent::Row(id, row_key, RowHit::Grab(e.position)), w, cx);
             }
         });
         let mut row = div()
-            .id(("msg", i))
+            .id(rows::element_id(row_key))
             .relative()
             .w_full()
             .flex_none()
@@ -607,7 +609,7 @@ impl ThreadWindow {
             MouseButton::Left,
             move |_, w, cx| {
                 cx.stop_propagation();
-                on(WinEvent::Message(id, i), w, cx);
+                on(WinEvent::Row(id, row_key, RowHit::Press), w, cx);
             },
         );
         let n = attachments.len() as f32;
@@ -640,7 +642,7 @@ impl ThreadWindow {
                         .hover(move |s| s.bg(color(ui::hover_fill(base)))),
                 )
                 .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
-                .on_click(self.emit_click(WinEvent::Attachment(id, i, k)))
+                .on_click(self.emit_click(WinEvent::Row(id, row_key, RowHit::Attachment(k))))
         });
         row.child(icons.children(buttons)).into_any_element()
     }

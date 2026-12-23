@@ -4,6 +4,7 @@ use super::*;
 use crate::app::ui_state::{ComposerView, UiAction};
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
+use crate::chat::window::RowId;
 use crate::derive::{Scope, derive_changed};
 use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
@@ -462,6 +463,27 @@ impl Workbench {
         }
     }
 
+    /// The message each row of window `id`'s thread belongs to.
+    fn nodes_of_rows(&self, id: WinId, body: &Body) -> Vec<Option<NodeId>> {
+        match (&self.source, body) {
+            (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
+                .map(|i| l.node_of_item.get(&(id, i)).copied())
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    /// The rows of window `id`'s thread as they stand now.
+    pub(super) fn rows_of(&self, id: WinId) -> Vec<RowId> {
+        let win = self.scene.windows.iter().find(|w| w.id == id);
+        match win.map(|w| &w.body) {
+            Some(body @ Body::Thread { items, .. }) => {
+                crate::chat::window::row_ids(items, &self.nodes_of_rows(id, body))
+            }
+            _ => vec![],
+        }
+    }
+
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
@@ -716,12 +738,7 @@ impl Workbench {
                     })
                 })
                 .clone();
-            let nodes: Vec<_> = match (&self.source, &v.win.body) {
-                (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
-                    .map(|i| l.node_of_item.get(&(id, i)).copied())
-                    .collect(),
-                _ => vec![],
-            };
+            let nodes = self.nodes_of_rows(id, &v.win.body);
             let reply_meta: Option<Vec<crate::chat::window::ReplyMeta>> =
                 match (&self.source, &v.win.body) {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(

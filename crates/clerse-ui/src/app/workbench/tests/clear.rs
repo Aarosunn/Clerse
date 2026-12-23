@@ -35,7 +35,7 @@ pub(super) fn cleared(node_id: NodeId) -> Event {
 
 /// Chat 1 -> 2 with an open branch 3 -> 4, a docked one 5 -> 6 and a Views window with a card made
 /// in the chat and one made in branch 3. The chat is selected.
-fn open_family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     let nodes = vec![
@@ -74,7 +74,7 @@ fn open_family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
     (wb, cx)
 }
 
-fn tell(wb: &Entity<Workbench>, cx: &mut VisualTestContext, e: Event) {
+pub(super) fn tell(wb: &Entity<Workbench>, cx: &mut VisualTestContext, e: Event) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(e)));
     draw(cx);
 }
@@ -317,7 +317,7 @@ fn a_clear_closes_what_hangs_from_that_window_only_and_once(cx: &mut TestAppCont
 }
 
 /// `ms` later, and a draw.
-fn later(cx: &mut VisualTestContext, ms: u64) {
+pub(super) fn later(cx: &mut VisualTestContext, ms: u64) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(ms));
     draw(cx);
