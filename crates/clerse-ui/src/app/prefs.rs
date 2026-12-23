@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -24,7 +25,11 @@ impl UiPrefs {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(path, serde_json::to_string_pretty(self)?)
+            let new = path.with_extension("json.new");
+            let mut file = std::fs::File::create(&new)?;
+            file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+            file.sync_data()?;
+            std::fs::rename(&new, path)
         };
         if let Err(e) = write() {
             eprintln!("clerse: could not save {}: {e}", path.display());
@@ -59,6 +64,26 @@ mod tests {
         let old = r#"{"sidebar_collapsed": true, "details_collapsed": true, "suggested_collapsed": false}"#;
         std::fs::write(&file, old).unwrap();
         assert_eq!(UiPrefs::load(&file), p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_whole() {
+        use std::io::Read;
+        let dir = temp("whole");
+        let file = dir.join("ui-prefs.json");
+        UiPrefs::default().save(&file);
+        let before = std::fs::read_to_string(&file).unwrap();
+        let mut open = std::fs::File::open(&file).unwrap();
+        UiPrefs {
+            sidebar_collapsed: true,
+        }
+        .save(&file);
+        let mut seen = String::new();
+        open.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, before, "a reader of the old file sees it whole");
+        assert!(UiPrefs::load(&file).sidebar_collapsed);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
