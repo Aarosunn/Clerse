@@ -27,7 +27,7 @@ use clerse_protocol::{
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -289,6 +289,26 @@ pub(crate) async fn ask_all<T>(
     }
 }
 
+/// A process that is started in a folder that is gone fails as if its program was missing, and a CLI that
+/// starts elsewhere says nothing of the folder.
+fn folder_is_there(folder: &Path) -> Result<(), Gone> {
+    let shown = folder.display();
+    let message = match folder.metadata() {
+        Ok(there) if there.is_dir() => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            format!("The folder {shown} cannot be opened: {e}")
+        }
+        Ok(_) | Err(_) => format!(
+            "The folder {shown} is not there: it was moved, renamed or deleted. Put it back, then \
+             send again."
+        ),
+    };
+    Err(Gone {
+        reason: EndReason::SpawnFailed,
+        message,
+    })
+}
+
 macro_rules! each {
     ($any:expr, $s:ident => $call:expr) => {
         match $any {
@@ -308,6 +328,7 @@ impl AnySession {
         setup: &Setup,
         origin: &Origin,
     ) -> Result<AnySession, Gone> {
+        folder_is_there(&setup.cwd)?;
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);

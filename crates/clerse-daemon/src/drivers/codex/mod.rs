@@ -21,14 +21,14 @@
 //!   `mcpServerStatus/list` says of a server that is off. The schema has the word `disabled`, and
 //!   also null; that counts as on, so with it every side question would be refused;
 //! - how Codex refuses a fork of a thread it does not have (we take any refusal);
-//! - that a question by request (`requestUserInput`) comes outside plan mode at all, other than to
-//!   approve an MCP tool, and that its id then starts with `asks::APPROVAL_ID` (read in the binary);
+//! - that the id of a question which approves an MCP tool starts with `asks::APPROVAL_ID` (read in the
+//!   binary);
 //! - that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
 //! - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
-//! schema: file, permission, MCP and `requestUserInput` asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
+//! schema: file, permission and MCP asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
 //! compaction we asked for, which is a turn with an id of its own and no items, and can be forked
 //! after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).

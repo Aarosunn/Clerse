@@ -5,7 +5,10 @@ use crate::harness::{
     Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
     setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
-use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role};
+use crate::{agy_chats, codex_chats};
+use clerse_protocol::{
+    Account, Driver, EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -137,6 +140,66 @@ async fn bad_input_is_rejected() {
             outcome: Outcome::Error(_)
         }
     ));
+}
+
+/// The CLIs would call their own program missing, or say nothing of it. Also in a folder whose settings the
+/// user has said yes to.
+#[tokio::test]
+async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
+    let mut env = Env::new("allow").await;
+    let start = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
+    let codex = codex_chats::codex_bin(&env, &start, "");
+    let mut agy = agy_chats::start();
+    agy.extend(agy_chats::turn(agy_chats::ONE, 6, "hi"));
+    env.agy_bin = Some(agy_chats::agy_bin(&env, &agy, ""));
+    env.restart().await;
+    let hook = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
+    std::fs::create_dir_all(env.proj().join(".claude")).unwrap();
+    std::fs::write(env.proj().join(".claude/settings.json"), hook).unwrap();
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": codex });
+    c.call("account.add", account).await;
+    let (project, _) = c.setup(&env.proj()).await;
+    let folder = c.call("folder.get", json!({ "project_id": project })).await;
+    let yes = json!({ "project_id": project, "claude": "yes", "seen": folder["seen"] });
+    c.call("folder.answer", yes).await;
+    let there = env.dir.path().join("moved");
+    std::fs::rename(env.proj(), &there).unwrap();
+
+    let accounts: Vec<Account> =
+        serde_json::from_value(c.call("account.list", json!({})).await).unwrap();
+    let mut drivers: Vec<_> = accounts.iter().map(|a| a.driver).collect();
+    drivers.sort_by_key(|d| format!("{d:?}"));
+    assert_eq!(
+        drivers,
+        [Driver::Antigravity, Driver::Claude, Driver::Codex]
+    );
+    for account in accounts {
+        let root = c.new_chat(project).await;
+        let send = json!({ "node_id": root, "prompt": "hi", "account_id": account.id });
+        let sent = c.call("turn.send", send).await;
+        let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+        let says = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+        let Event::Error {
+            node_id,
+            message,
+            reason,
+            ..
+        } = says
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (node_id, reason),
+            (Some(reply), Some(EndReason::SpawnFailed))
+        );
+        let names = format!("The folder {} is not there", env.proj().display());
+        assert!(
+            message.starts_with(&names),
+            "{:?}: {message}",
+            account.driver
+        );
+    }
 }
 
 #[tokio::test]

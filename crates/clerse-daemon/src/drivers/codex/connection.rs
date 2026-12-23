@@ -51,6 +51,8 @@ pub enum Message {
     Ask(AskNumber, ServerRequest),
     /// The ask needs no answer any more, or goes on under another number ([`State::ask_again`]).
     /// Also follows our own answer.
+    /// Codex has our answer to a question. [`Self::AskGone`] follows.
+    Answered(AskNumber, Answer),
     AskGone(AskNumber),
     /// Item ids of commands of a stopped turn that could not be ended.
     StillRunning(Vec<String>),

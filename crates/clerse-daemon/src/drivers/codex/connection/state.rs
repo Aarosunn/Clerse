@@ -17,8 +17,8 @@ pub(super) struct OpenAsk {
     /// The opened thread it went to.
     pub(super) root: String,
     pub(super) request: ServerRequest,
-    /// Kept until Codex confirms, to tell the chat which ask that was.
-    pub(super) answered: bool,
+    /// The ask is kept with it until Codex confirms, to tell the chat which one that was.
+    pub(super) answer: Option<Answer>,
 }
 
 impl OpenAsk {
@@ -83,7 +83,7 @@ impl State {
     pub(super) fn take_asks(&mut self, which: impl Fn(&OpenAsk) -> bool) -> Vec<RequestId> {
         (self.asks)
             .extract_if(|_, ask| which(ask))
-            .filter(|(_, ask)| !ask.answered)
+            .filter(|(_, ask)| ask.answer.is_none())
             .map(|(_, ask)| ask.id)
             .collect()
     }
@@ -96,7 +96,7 @@ impl State {
         answer: &Answer,
     ) -> Result<Value, Error> {
         let open = self.asks.get(&ask);
-        let open = open.filter(|o| o.root == root && !o.answered);
+        let open = open.filter(|o| o.root == root && o.answer.is_none());
         let stopped = |of: &str| self.turns.get(of).is_some_and(|turn| turn.stopped);
         let late = |o: &OpenAsk| stopped(&o.from) || stopped(&o.root);
         let open = open.filter(|o| *answer == Answer::Deny || !late(o));
@@ -118,7 +118,7 @@ impl State {
     ) -> Result<Value, Error> {
         let line = self.answer(root, ask, answer)?;
         if let Some(open) = self.asks.get_mut(&ask) {
-            open.answered = true;
+            open.answer = Some(answer.clone());
         }
         Ok(line)
     }
@@ -209,8 +209,9 @@ impl State {
         thread_id: &str,
         item: &str,
     ) -> Vec<(AskNumber, AskNumber, ServerRequest)> {
-        let about =
-            |ask: &OpenAsk| !ask.answered && ask.from == thread_id && ask.edit() == Some(item);
+        let about = |ask: &OpenAsk| {
+            ask.answer.is_none() && ask.from == thread_id && ask.edit() == Some(item)
+        };
         let asks: Vec<_> = self.asks.extract_if(|_, ask| about(ask)).collect();
         let renew = |(old, ask): (AskNumber, OpenAsk)| {
             let (new, request) = (AskNumber::next(), ask.request.clone());

@@ -62,7 +62,8 @@ impl Now {
 
 pub fn fitted(accounts: &[Account], options: TurnOptions) -> TurnOptions {
     let now = Now::of(accounts, &Own::first(""), Some(&options));
-    if account(accounts, now.account).is_none() {
+    // Without its models nobody knows the levels: the chat's own is right.
+    if account(accounts, now.account).is_none_or(|a| a.models.is_empty()) {
         return options;
     }
     let effort = (options.effort).and_then(|e| fitting(now.levels(accounts), e));
@@ -112,15 +113,13 @@ fn accounts_in_place(old: &[Account], new: &[Account], now: &Now) -> Vec<Account
 fn with_model(a: &Account, m: usize, old: Option<&TurnOptions>) -> TurnOptions {
     let model = a.models.get(m);
     let efforts = model.map_or(&[][..], |m| m.efforts.as_slice());
-    let effort = (old.and_then(|c| c.effort.clone())).and_then(|e| fitting(efforts, e));
-    let kept = || {
-        old.filter(|c| a.models.is_empty() && c.account_id == Some(a.id))
-            .and_then(|c| c.model.clone())
-    };
+    if let Some(old) = old.filter(|c| a.models.is_empty() && c.account_id == Some(a.id)) {
+        return old.clone();
+    }
     TurnOptions {
         account_id: Some(a.id),
-        model: model.map(|m| m.id.clone()).or_else(kept),
-        effort,
+        model: model.map(|m| m.id.clone()),
+        effort: (old.and_then(|c| c.effort.clone())).and_then(|e| fitting(efforts, e)),
     }
 }
 
