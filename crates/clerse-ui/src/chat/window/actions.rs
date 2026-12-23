@@ -1,7 +1,5 @@
-//! Under a message of yours (C18): retry / edit / copy while the pointer is on it (artifact
-//! `showMa` / `hideMa`, `.mact`), the `‹ n/N ›` pill of a retried message (`attDraw`, `.batt`),
-//! and the bubble's edit form while it is edited (`editBubble`). The workbench acts on them
-//! (`app::workbench::attempts`); this window only keeps which message shows its actions.
+//! Under a message: its buttons while the pointer is on it, the `‹ n/N ›` pill of its versions, and
+//! the edit form. The workbench acts on them (`app::workbench::attempts`).
 
 use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
@@ -11,25 +9,21 @@ use clerse_theme::components::{
 };
 use std::time::Duration;
 
-/// The two places that keep a message's buttons up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoverPart {
     Message,
     Buttons,
 }
 
-/// Which message shows retry / edit / copy: the one under the pointer, kept for
-/// `MSG_ACTIONS_HIDE_MS` after the pointer leaves it (long enough to reach the buttons, which hang
-/// under the bubble). Messages go by their key, not their index: a new turn folds older tool lines
-/// and shifts the indices. Pure: the window feeds it hovers and runs the timer.
+/// Which message shows its buttons: the one under the pointer, kept for `MSG_ACTIONS_HIDE_MS` after
+/// the pointer leaves it. Messages go by their key: a new turn folds older tool lines and shifts
+/// the indices.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct HoverHold {
     shown: Option<RowId>,
-    /// The message whose buttons just hid and are fading out (`.mact { transition: opacity
-    /// .12s }`): still drawn, going, until the fade's timer ends it.
     leaving: Option<RowId>,
-    /// Where the pointer is now. One motion can enter a part and leave another, and gpui may tell
-    /// the entered part first: only leaving this one counts as leaving.
+    /// One mouse move runs every hover listener, the one painted last first (gpui `div.rs`), so a
+    /// part can be entered before the other is left: only leaving this one counts.
     over: Option<(RowId, HoverPart)>,
     /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
     seq: u64,
@@ -40,12 +34,10 @@ impl HoverHold {
         self.shown
     }
 
-    /// The message whose buttons are fading out, if any.
     pub fn leaving(&self) -> Option<RowId> {
         self.leaving
     }
 
-    /// The fade-out of `key` ran its course. True when something was still fading.
     pub fn end_leave(&mut self, key: RowId) -> bool {
         if self.leaving != Some(key) {
             return false;
@@ -54,8 +46,6 @@ impl HoverHold {
         true
     }
 
-    /// The pointer is on this part of message `key`: its buttons show now, any pending hide is off.
-    /// True when what shows changed.
     pub fn enter(&mut self, key: RowId, part: HoverPart) -> bool {
         self.seq += 1;
         self.over = Some((key, part));
@@ -65,8 +55,8 @@ impl HoverHold {
         changed
     }
 
-    /// The pointer left this part of message `key`: the ticket a hide timer hands back to `expire`,
-    /// or `None` when it is already on another part (nothing to hide).
+    /// The ticket a hide timer hands back to `expire`; `None` when the pointer is already on
+    /// another part.
     pub fn leave(&mut self, key: RowId, part: HoverPart) -> Option<u64> {
         if self.over != Some((key, part)) {
             return None;
@@ -76,8 +66,6 @@ impl HoverHold {
         Some(self.seq)
     }
 
-    /// The hide timer of `ticket` ran out: hide, unless the pointer came back since. True when
-    /// that hid the buttons.
     pub fn expire(&mut self, ticket: u64) -> bool {
         if ticket != self.seq || self.shown.is_none() {
             return false;
@@ -86,8 +74,7 @@ impl HoverHold {
         true
     }
 
-    /// The thread now has these messages: hide at once if the shown one is gone (a retry put a new
-    /// attempt in its place), as its buttons go without a "left".
+    /// A shown one that is gone hides at once: nothing tells that the pointer left it.
     pub fn retain(&mut self, keys: &[RowId]) {
         if self.shown.is_some_and(|k| !keys.contains(&k))
             || self.leaving.is_some_and(|k| !keys.contains(&k))
@@ -96,7 +83,6 @@ impl HoverHold {
         }
     }
 
-    /// Hide at once (the message became an editor, or its edit was asked for).
     pub fn clear(&mut self) {
         self.seq += 1;
         self.over = None;
@@ -105,8 +91,6 @@ impl HoverHold {
     }
 }
 
-/// The editor in a message's place: no cap worth meeting, the message's own type (`.bedit { font:
-/// inherit }`), so its lines stay where they are, and two rows (`min-height: 44px; line-height: 1.45`).
 pub fn message_field(mode: EditMode) -> Field {
     Field {
         max_chars: 100_000,
@@ -124,7 +108,6 @@ pub fn message_field(mode: EditMode) -> Field {
 }
 
 impl ThreadWindow {
-    /// The editor of the message the workbench opened for editing (or closed): (item, editor, mode).
     pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>, EditMode)>) -> bool {
         let id = |e: &Option<(usize, Entity<NoteEditor>, EditMode)>| {
             e.as_ref().map(|(i, e, m)| (*i, e.entity_id(), *m))
@@ -139,7 +122,6 @@ impl ThreadWindow {
         true
     }
 
-    /// The edit form standing in for user message `i`'s bubble, if it is being edited.
     pub(super) fn msg_editor(&self, i: usize, size: f32) -> Option<AnyElement> {
         let (at, editor, mode) = self.msg_edit.as_ref()?;
         if *at != i {
@@ -158,8 +140,6 @@ impl ThreadWindow {
         )
     }
 
-    /// The counters left of user message `i`, centred on the first [`ATTEMPTS_ALIGN_H`] of its
-    /// bubble, further ones below the first (UX `forkPlace`). `None` without one.
     pub(super) fn attempts_beside(&self, i: usize, attempts: &[Attempts]) -> Option<gpui::Div> {
         let id = self.win.id;
         let grabs = self.look().is_some_and(|l| l.gives_messages);
@@ -198,8 +178,6 @@ impl ThreadWindow {
         })
     }
 
-    /// What hangs under user message `i` (no layout height: the row's bottom margin is its
-    /// room): retry / edit / copy / branch while the message is hovered.
     pub(super) fn under_message(&self, i: usize) -> Vec<AnyElement> {
         let id = self.win.id;
         let mut out = vec![];
@@ -241,7 +219,6 @@ impl ThreadWindow {
         out
     }
 
-    /// Message `i` is the text of a branch that has no message yet: nothing acts on it.
     fn unsent(&self, i: usize) -> bool {
         let Body::Thread { items, .. } = &self.win.body else {
             return false;
@@ -249,9 +226,7 @@ impl ThreadWindow {
         matches!(items.get(i), Some(Item::User { unsent: true, .. }))
     }
 
-    /// What hangs under assistant reply `i` while hovered: copy, hide, edit (no branch button).
     pub(super) fn under_reply(&self, i: usize) -> Vec<AnyElement> {
-        // A reply being edited shows no buttons (UX page: `.rediting` hides `.ract`).
         let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
         if !self.row_visible(i) || editing {
             return vec![];
@@ -296,14 +271,11 @@ impl ThreadWindow {
         self.hover.shown().is_some() && self.hover.shown() == self.rows.ids().get(i).copied()
     }
 
-    /// Message `i`'s buttons are drawn: shown, or fading out.
     fn row_visible(&self, i: usize) -> bool {
         let key = self.rows.ids().get(i).copied();
         key.is_some() && (self.hover.shown() == key || self.hover.leaving() == key)
     }
 
-    /// The buttons' row fading in as it shows and out as it hides (`.mact { transition: opacity
-    /// .12s }`). The in and out are different elements, so each plays from its own start.
     fn fade_row(&self, i: usize, row: gpui::Div) -> AnyElement {
         use clerse_theme::motion;
         let shown = self.shows_buttons(i);
@@ -324,7 +296,6 @@ impl ThreadWindow {
         })
     }
 
-    /// Hover in / out of message `i` or its buttons.
     pub(super) fn hover_listener(
         &self,
         i: usize,
@@ -376,7 +347,6 @@ impl ThreadWindow {
         .detach();
     }
 
-    /// The copy button shows its tick for `MSG_COPIED_MS`.
     fn flash_copied(&mut self, i: usize, cx: &mut Context<Self>) {
         self.copied = Some(i);
         self.copied_seq += 1;

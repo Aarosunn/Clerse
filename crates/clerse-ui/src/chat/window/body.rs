@@ -1,19 +1,11 @@
-//! A thread's body: its rows above the composer, or a new chat's first-prompt screen.
-
 use super::*;
 
-/// Size of the first-prompt question (artifact `.chello`: 27 px regular).
 const FIRST_PROMPT_TYPE: f32 = 27.;
-/// Space from the mark to the question, and from the question to the composer card
-/// (`.cwin.empty .cwin-msgs`: `gap: 16px`, `padding-bottom: 26px`).
 const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
-/// How far the question rises as it comes in after `/clear` (page `translateY(6px)`).
 const HELLO_RISE: f32 = 6.;
 
-/// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
-/// centred in the space the messages will fill. `since_clear`: the question comes in ([`HELLO_RISE`]
-/// px up).
+/// `since_clear`: the question comes in ([`HELLO_RISE`] px up).
 fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
     let e = since_clear.map_or(1., |ms| clerse_theme::motion::CLEAR_HELLO_IN.at(ms));
     div()
@@ -43,7 +35,7 @@ impl ThreadWindow {
         }
     }
 
-    /// What stands between the list and the window's edge, and how far from the edge it stands.
+    /// What stands between the list and the window's edge, and how far from the edge.
     fn foot(&self, composer: &Composer, new_chat: bool, big: bool) -> (Option<AnyElement>, f32) {
         match composer {
             Composer::Full { .. } => (self.full_foot(composer, new_chat), ui::COMPOSER_BELOW),
@@ -68,7 +60,6 @@ impl ThreadWindow {
         }
     }
 
-    /// The whole composer: the live one, or greyed in a window nobody types in.
     fn full_foot(&self, composer: &Composer, new_chat: bool) -> Option<AnyElement> {
         let Composer::Full {
             branch,
@@ -88,7 +79,6 @@ impl ThreadWindow {
         let typable = self.look().is_some_and(Look::typable);
         let slot: AnyElement = match (self.input.as_ref().filter(|_| typable), &self.draft) {
             (Some(i), _) => i.clone().into_any_element(),
-            // As high as the editor makes it.
             (None, Some(text)) => ui::text(TYPE_BODY, TEXT)
                 .line_height(gpui::relative(COMPOSER_LINE))
                 .max_h(u(CHAT_MAX_H))
@@ -107,7 +97,6 @@ impl ThreadWindow {
             .into_any_element(),
         };
         let id = self.win.id;
-        // Where the text box comes when this window is selected.
         let slot = if typable && self.input.is_none() {
             div()
                 .debug_selector(move || format!("box-{id}"))
@@ -123,7 +112,6 @@ impl ThreadWindow {
         let (model, effort) = self.picked.clone().unwrap_or_else(own);
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
-            // While only agents work a message can be sent: then the button is for that.
             busy: typable && (turn || *agents > 0 && self.box_empty),
             turn,
             agents: *agents,
@@ -138,14 +126,11 @@ impl ThreadWindow {
             },
             model: model.into(),
             effort: effort.into(),
-            // One window has the colour.
             quiet: !self.selected || self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),
         };
         let on = self.on_event.clone();
         let w = self.rect().w / self.win.scale;
-        // The box's width: 16 px in from the sides and at most 712 px (a new chat's card: 540),
-        // or full screen's column.
         let in_thread = match self.expanded {
             Some(_) => full_composer_width(self.body_width()),
             None => composer_width(w),
@@ -190,13 +175,11 @@ impl ThreadWindow {
         Some(self.glide(el, new_chat))
     }
 
-    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1: its
-    /// place, width, height and corners all go by this (page: one `animate` call).
+    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1.
     pub(super) fn box_glide(&self) -> f32 {
         (self.since_clear(self.now)).map_or(1., |ms| clerse_theme::motion::CLEAR_COMPOSER.at(ms))
     }
 
-    /// The composer moving: after `/clear`, after a chat's first send, after any send.
     fn glide(&self, el: gpui::Div, new_chat: bool) -> AnyElement {
         if self.cleared.is_some() && new_chat {
             FromFoot {
@@ -227,8 +210,6 @@ impl ThreadWindow {
         }
     }
 
-    /// The floating plan card at the top right while the thread has a plan (UX page `.cprog`,
-    /// M41/M42): its head folds and unfolds the steps.
     fn plan_overlay(&self, items: &[Item]) -> Option<gpui::Div> {
         items.iter().enumerate().rev().find_map(|(i, it)| {
             let steps = it.plan_card()?;
@@ -271,17 +252,13 @@ impl ThreadWindow {
         })
     }
 
-    /// Every kind's body: the row about the window, the list, the text box if it has one.
     pub(super) fn thread_body(&self, items: &[Item], composer: &Composer) -> AnyElement {
         let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         let messages = self.rows_are(Rows::Messages);
         let new_chat = full && asks_first(&self.win);
-        // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
         let (foot, below) = self.foot(composer, new_chat, big);
-        // A chat with nothing in it yet asks what we are working on (owner's preview, after
-        // Claude's first-prompt screen); the prompt and composer sit centred together.
         if new_chat {
             return div()
                 .relative()
@@ -289,7 +266,6 @@ impl ThreadWindow {
                 .flex()
                 .flex_col()
                 .justify_center()
-                // `.cwin.empty .cwin-body { padding-bottom: 5% }`
                 .pb(u(self.rect().h / self.win.scale * 0.05))
                 .child(self.body_probe())
                 .child(first_prompt(self.idle_mark(), self.since_clear(self.now)).flex_none())
@@ -310,7 +286,6 @@ impl ThreadWindow {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    // The messages run on under the box's branch tab, up to the box itself.
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, big, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
@@ -324,7 +299,7 @@ impl ThreadWindow {
 }
 
 impl ThreadWindow {
-    /// Keeps where the body is this frame; prepainted before the box that asks ([`FromFoot`]).
+    /// Prepainted before the box that asks ([`FromFoot`]).
     fn body_probe(&self) -> impl IntoElement + use<> {
         let at = self.body_at.clone();
         canvas(move |b, _, _| at.set(b), |_, _, _, _| {})
@@ -335,9 +310,8 @@ impl ThreadWindow {
     }
 }
 
-/// The box of a chat just cleared, drawn on its way from where a thread's composer stands (the
-/// body's foot) to its own place. Where that is, only layout knows, so it is moved in prepaint; its
-/// clicks move with it.
+/// The box of a chat just cleared, on its way from the body's foot to its own place. Only layout
+/// knows where that is, so it is moved in prepaint; its clicks move with it.
 struct FromFoot {
     body: Rc<Cell<Bounds<Pixels>>>,
     /// How much of the way is left, 0..1.
@@ -384,8 +358,6 @@ impl gpui::Element for FromFoot {
     ) {
         let px = window.rem_size() / 16.;
         let foot = self.body.get().bottom() - px * ui::COMPOSER_BELOW;
-        // The body centres the box and what is above it, so what the box still has to grow puts
-        // half of that below where it stands now: the way ends there.
         let end = bounds.bottom() + px * (self.growth * self.left / 2.);
         let down = end + (foot - end) * self.left - bounds.bottom();
         window.with_element_offset(gpui::point(gpui::px(0.), down), |w| {

@@ -1,6 +1,3 @@
-//! The floating pill scrollbars beside a window's right and bottom edge (UX page `floatBar`, C38):
-//! they show while the list scrolls, their thumbs drag, and a press on a lit track pages smoothly.
-
 use super::*;
 use clerse_theme::components::{
     ScrollAxis, ScrollbarGeom, ScrollbarState, floating_scrollbar, now_ms,
@@ -9,24 +6,19 @@ use clerse_theme::motion;
 use clerse_theme::tokens::SCROLL_INSET;
 use std::time::Instant;
 
-/// Duration of a smooth track-click page glide (C38).
 const PAGE_GLIDE_MS: u64 = 160;
 
-/// What a window keeps for one axis's pill between frames.
 #[derive(Default)]
 pub(super) struct PillBar {
     state: ScrollbarState,
-    /// The offset (design px) seen last, to light the pill when the list scrolls.
     seen: Option<f32>,
-    /// Active smooth paging glide: `(from_offset, to_offset, started_at)`.
+    /// `(from_offset, to_offset, started_at)`
     glide: Option<(f32, f32, Instant)>,
     redraw: motion::Redraw,
 }
 
-/// A pill ready to be painted, and its geometry while its thumb is dragged.
 type Pill = (AnyElement, Option<ScrollbarGeom>);
 
-/// `p` along the axis, screen px.
 fn along(axis: ScrollAxis, p: gpui::Point<gpui::Pixels>) -> f32 {
     match axis {
         ScrollAxis::Vertical => p.y.into(),
@@ -35,7 +27,6 @@ fn along(axis: ScrollAxis, p: gpui::Point<gpui::Pixels>) -> f32 {
 }
 
 impl PillBar {
-    /// Start a smooth page glide from `from` to `to`, or jump immediately when motion is off.
     fn start_glide(&mut self, from: f32, to: f32) -> Option<f32> {
         let dur = motion::dur(PAGE_GLIDE_MS);
         if dur.is_zero() || (to - from).abs() < 0.5 {
@@ -46,7 +37,6 @@ impl PillBar {
         None
     }
 
-    /// Advance an active glide; returns `Some((offset, still_running))` if gliding.
     fn step_glide(&mut self) -> Option<(f32, bool)> {
         let (from, to, start) = self.glide?;
         let dur = motion::dur(PAGE_GLIDE_MS);
@@ -67,7 +57,7 @@ impl PillBar {
 }
 
 impl ThreadWindow {
-    /// How far the list is scrolled along `axis`, design px.
+    /// Design px.
     fn pill_offset(&self, axis: ScrollAxis, k: f32) -> f32 {
         match axis {
             ScrollAxis::Vertical => -f32::from(self.scroll.offset().y) / k,
@@ -75,8 +65,8 @@ impl ThreadWindow {
         }
     }
 
-    /// The list's scroll geometry along `axis` in design px, for a window `span` design px long
-    /// drawn at `k` screen px per design px. `None` when nothing is out of sight.
+    /// For a window `span` design px long drawn at `k` screen px per design px. `None` when nothing
+    /// is out of sight.
     fn pill_geom(&self, axis: ScrollAxis, span: f32, k: f32) -> Option<(ScrollbarGeom, f32)> {
         let (visible, over) = match axis {
             ScrollAxis::Vertical => (
@@ -92,7 +82,6 @@ impl ThreadWindow {
         ScrollbarGeom::compute(span, visible, visible + over, offset).map(|g| (g, offset))
     }
 
-    /// Scroll the list along `axis` to `offset` design px; at the vertical end it follows the tail.
     fn pill_scroll_to(&mut self, axis: ScrollAxis, offset: f32, k: f32, cx: &mut Context<Self>) {
         let cur = self.scroll.offset();
         let at = match axis {
@@ -113,9 +102,8 @@ impl ThreadWindow {
         }
     }
 
-    /// The floating pills beside the right edge and below the bottom edge of a window of `size`
-    /// design px, at `k` screen px per design px (C38). They have to be drawn after the list: they
-    /// are built once it is laid out and scrolled for this frame, so they stand right at once.
+    /// At `k` screen px per design px. To be drawn after the list: they are built once it is laid
+    /// out and scrolled for this frame.
     pub(super) fn pill_bars(
         &mut self,
         size: (f32, f32),
@@ -176,7 +164,6 @@ impl ThreadWindow {
         .size_full()
     }
 
-    /// The pill for where the list stands now, in a window whose top left corner is at `origin`.
     fn pill(
         &mut self,
         axis: ScrollAxis,
@@ -229,7 +216,6 @@ impl ThreadWindow {
                     })
                     .ok();
             });
-        // A hidden track takes no press: the section gutter beside the window stays usable.
         if opacity > 0. {
             bar = bar.on_track_down(move |e, _, cx| {
                 let at = along(axis, e.position - origin) / k - SCROLL_INSET;
@@ -251,7 +237,6 @@ impl ThreadWindow {
         Some((bar.into_any_element(), dragging.then_some(geom)))
     }
 
-    /// While the thumb is held, the list follows the pointer anywhere in the window.
     fn follow_thumb(
         view: gpui::WeakEntity<Self>,
         axis: ScrollAxis,
@@ -259,7 +244,6 @@ impl ThreadWindow {
         k: f32,
         window: &mut Window,
     ) {
-        // The closed hand stays while the pointer strays off the thin thumb.
         window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
         let moved = view.clone();
         window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
