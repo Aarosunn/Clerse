@@ -240,10 +240,16 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         let me = self.me.clone();
         let key = self.row(i);
+        // Only a stored message can be hidden or edited.
+        let stored = self.nodes.is_empty() || key.0 > 0;
+        let actions: Vec<_> = (self.look().map_or(&[][..], |l| l.reply_actions).iter())
+            .copied()
+            .filter(|a| stored || *a == ReplyAction::Copy)
+            .collect();
         let row = reply_actions(
             format!("{id}-{i}"),
             self.copied == Some(key),
-            self.look().map_or(&[][..], |l| l.reply_actions),
+            &actions,
             Rc::new(move |a: ReplyAction, w, cx| {
                 let hit = match a {
                     ReplyAction::Copy => RowHit::ReplyCopy,

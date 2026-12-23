@@ -223,6 +223,7 @@ fn main() {
                 std::process::exit(2);
             }
         }
+        log("turn over");
         if !next_message(&mut input, &mut out, &mut idle, &session_id) {
             log("exit");
             return;
@@ -462,9 +463,19 @@ impl Shells {
         for running in self.running.clone() {
             let task = id_of(&running);
             let file = std::path::Path::new(&dir).join(format!("{task}.end"));
-            let Some(code) = (std::fs::read_to_string(file).ok())
-                .and_then(|code| code.trim().parse::<i32>().ok())
-            else {
+            let said = std::fs::read_to_string(file).unwrap_or_default();
+            match said.trim() {
+                "stopped" => {
+                    self.stop(&task, out);
+                    continue;
+                }
+                "no report" => {
+                    self.end(&task, "completed", "completed", out);
+                    continue;
+                }
+                _ => {}
+            }
+            let Ok(code) = said.trim().parse::<i32>() else {
                 continue;
             };
             let (status, how) = match code {

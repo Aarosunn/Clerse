@@ -18,6 +18,7 @@ mod cards;
 mod changing;
 mod clear;
 mod composer;
+mod controls;
 mod description;
 mod drawer;
 mod expand;

@@ -83,8 +83,13 @@ impl Turn {
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
             DriverEvent::SelfTurn => return Then::Woken,
             DriverEvent::Woken(woke) if self.over() => return Then::Own(woke),
-            // Before the CLI began with our message: its words are the start of this reply.
-            DriverEvent::Woken(_) => {}
+            // Before the CLI began with our message: its words are the start of this reply. Of an
+            // agent of ours they go on with it.
+            DriverEvent::Woken(_) => {
+                if let Some(agent) = &mut self.spawned {
+                    agent.held.next_turn();
+                }
+            }
             DriverEvent::OwnTurn { cost } if self.over() => {
                 add_own_turn(&self.app, self.node.id, cost);
             }

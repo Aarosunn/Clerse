@@ -16,8 +16,8 @@ pub struct View {
     /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<ViewPlace>,
-    /// The tool call `item` shows, while the reply that made it is in a deleted branch and so in
-    /// no `node.list`: the card keeps its content. Read from the DAG each time, never stored.
+    /// The tool call `item` shows, while the reply that made it is in no `node.list` (a deleted
+    /// branch's, an agent's): the card keeps its content. Read from the DAG each time, never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<ToolCall>,
     pub created_at: i64,

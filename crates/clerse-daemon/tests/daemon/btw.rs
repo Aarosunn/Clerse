@@ -1,9 +1,13 @@
 //! Side questions (btw, `aside.*`) and the branches made from them.
 
 use crate::harness::{
-    Client, Env, assistant_text_line, delta_line, init_line, last_stdin, setting, sid_of,
-    text_start_line, tool_use_line,
+    Client, Env, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
+    sid_of, text_start_line, tool_result_line, tool_use_line,
 };
+use crate::own_turns::{call, end, end_as, started};
+use crate::rough::no_cli_left;
+use crate::sessions::fake_pids;
+use crate::spawned::{kill, until};
 use clerse_protocol::{Event, Node, NodeStatus};
 use serde_json::json;
 
@@ -778,4 +782,104 @@ async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
         .await;
     assert_eq!(e.unwrap_err().0, "not_found");
     assert_eq!(c.nodes(pid).await.len(), 2, "nothing made (root + a1)");
+}
+
+/// A side question whose Claude has left it to two agents in the background and has said so. The first
+/// has reported, the second works.
+async fn aside_left_to_agents(extra: &str) -> (Env, Client, i64, i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, lines: &[String]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        path.display().to_string()
+    };
+    let main = write("main.ndjson", &[init_line(), result_line("ok")]);
+    let mut aside = vec![init_line()];
+    for job in ["a1", "a2"] {
+        let id = format!("toolu_{job}");
+        let task = json!({"description": format!("Job {job}"), "prompt": "work"});
+        aside.push(call(&id, "Agent", task));
+        aside.push(started(job, &id, "local_agent"));
+        aside.push(tool_result_line(&id));
+    }
+    aside.push(assistant_text_line("I've started subagents."));
+    aside.push(result_line("I've started subagents."));
+    let aside = write("aside.ndjson", &aside);
+    let own = [
+        init_line(),
+        assistant_text_line("It is four."),
+        result_line("It is four."),
+    ];
+    let own = write("own.ndjson", &own);
+    let extra = format!(
+        "FAKE_CLAUDE_ASIDE_FIXTURE='{aside}' FAKE_CLAUDE_OWN_FIXTURE='{own}' \
+         FAKE_CLAUDE_SHELLS='{}' {extra}",
+        dir.path().display()
+    );
+    let env = Env::build(dir, &main, &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let ask = json!({"node_id": root, "prompt": "what is 2+2?"});
+    let id = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    until("its first turn is over", || env.log().contains("turn over")).await;
+    end(&env, "a1");
+    let said = |e: &Event| matches!(e, Event::AsideDelta { text, .. } if text == "It is four.");
+    c.wait_event(said).await;
+    (env, c, pid, id)
+}
+
+#[tokio::test]
+async fn an_aside_that_leaves_work_to_agents_ends_with_the_last_report() {
+    for extra in ["", "FAKE_CLAUDE_HANDBACK=1"] {
+        let (env, mut c, pid, id) = aside_left_to_agents(extra).await;
+        let now = c.call("aside.list", json!({"project_id": pid})).await;
+        assert_eq!(now[0]["status"], "streaming", "a2 works");
+        end(&env, "a2");
+        let done = c.aside_done(id).await;
+        assert_eq!(done["status"], "done", "{done}");
+        assert_eq!(done["content"]["text"], "It is four.");
+        no_cli_left(&env).await;
+    }
+}
+
+#[tokio::test]
+async fn an_aside_whose_agent_does_not_report_says_so() {
+    for (how, end, why) in [
+        ("stopped", "cli_error", "without a report"),
+        ("no report", "cli_error", "without a report"),
+        ("dies", "crashed", "exited without a result"),
+        ("cancel", "cancelled", "cancelled"),
+    ] {
+        let (env, mut c, _, id) = aside_left_to_agents("").await;
+        match how {
+            "dies" => kill(&fake_pids(&env)[0].to_string()),
+            "cancel" => drop(c.call("aside.cancel", json!({"aside_id": id})).await),
+            how => end_as(&env, "a2", how),
+        }
+        let done = c.aside_done(id).await;
+        let content = &done["content"];
+        assert_eq!(
+            (&done["status"], &content["end"]),
+            (&json!("error"), &json!(end))
+        );
+        assert!(content["text"].as_str().unwrap().ends_with("It is four."));
+        assert!(
+            content["error"].as_str().unwrap().contains(why),
+            "{content}"
+        );
+        no_cli_left(&env).await;
+    }
+}
+
+#[tokio::test]
+async fn a_daemon_that_ends_takes_an_aside_that_waits_along() {
+    let (mut env, c, pid, _) = aside_left_to_agents("").await;
+    drop(c);
+    env.restart().await;
+    no_cli_left(&env).await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    let content = &list[0]["content"];
+    assert_eq!(content["end"], "daemon_restarted");
+    assert_eq!(content["text"], "I've started subagents.\n\nIt is four.");
 }

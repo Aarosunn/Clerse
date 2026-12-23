@@ -1189,3 +1189,35 @@ proptest! {
         prop_assert!(talk.events.iter().any(ends));
     }
 }
+
+/// Whoever waits for the report ([`crate::execution::held::Held`]) takes a gap for its end, and asks
+/// at the end of each turn, before the next line is read. The empty turn after a report is none.
+#[test]
+fn in_the_recordings_agents_stay_open_from_the_turns_end_until_the_turn_with_the_report() {
+    for name in ["agent_background", "agent_nested_ask"] {
+        let now = Instant::now();
+        let mut talk = Talk::new(false, now);
+        talk.send(lines::user_line(&lines::user_content("go", &[])), now);
+        let (mut open_at_ends, mut waited, mut waits) = (vec![], 0, false);
+        for (at, line) in recorded(name).iter().enumerate() {
+            talk.read(&line.to_string(), now);
+            for event in std::mem::take(&mut talk.events) {
+                match event {
+                    DriverEvent::TurnEnd(_) => {
+                        open_at_ends.push(talk.agents_open());
+                        waits = talk.agents_open();
+                    }
+                    DriverEvent::Woken(_) => waits = false,
+                    DriverEvent::Ask(ask) => drop(talk.close_ask(ask.id, true)),
+                    _ => {}
+                }
+            }
+            if waits {
+                assert!(talk.agents_open(), "{name}, line {at}");
+                waited += 1;
+            }
+        }
+        assert_eq!(open_at_ends, [true, false], "{name}");
+        assert!(waited > 5, "{name}: {waited}");
+    }
+}
