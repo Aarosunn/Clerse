@@ -1,5 +1,3 @@
-//! What the CLI says during a turn, applied to the reply: text, calls and what they start.
-
 use super::{Then, Turn, add_own_turn};
 use crate::control::permissions;
 use crate::data::store::now_ms;
@@ -22,7 +20,6 @@ impl Turn {
             DriverEvent::Thinking(t) => reply::push_thinking(&self.app, &mut self.node, t),
             DriverEvent::BlockEnd => reply::end_block(&self.app, &mut self.node),
             DriverEvent::Compaction(now) => reply::compact(&self.app, &mut self.node, now),
-            // Said with each part of a message.
             DriverEvent::Filled(tokens) => {
                 if self.node.content.context_tokens.replace(tokens) != Some(tokens) {
                     self.app.store.set_live_context(self.node.id, tokens);
@@ -33,7 +30,6 @@ impl Turn {
                 }
             }
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
-            // Not saved: the call's result has what is kept of it.
             DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {
                 node_id: self.node.id,
                 id,
@@ -51,7 +47,6 @@ impl Turn {
                 };
                 (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
             }
-            // Nobody types a command in an agent's chat.
             DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
                 let whose = commands::Whose {
@@ -110,7 +105,6 @@ impl Turn {
         let agent = (tool.kind == ToolKind::Agent).then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
         match (agent, &self.calls) {
-            // The daemon runs that one, once the call itself is there: `features/spawned.rs`.
             (Some((call, input)), Some(calls)) if ours => calls.made(&call, &input),
             (Some((call, input)), _) if !ours => {
                 let agent = self.agents.on_spawn(&call, &input, now_ms());
@@ -121,14 +115,12 @@ impl Turn {
         self.follow();
     }
 
-    /// An agent's record goes with its reply.
     pub(super) fn follow(&mut self) {
         if let Some(agent) = &mut self.spawned {
             agent.follow(&self.app, &self.node, &self.setup.cwd);
         }
     }
 
-    /// The reply is over: it starts no more agents, and those it started end with it.
     pub(super) fn stop_agents(&mut self) {
         if let Some(calls) = self.calls.take() {
             calls.over();

@@ -42,7 +42,6 @@ fn ran(command: &str) -> ToolCall {
     call(ToolKind::Command, json!({"command": command}))
 }
 
-/// Messages that are in no store: the id of one is its place.
 #[derive(Default)]
 struct Here<'a> {
     chain: &'a [Node],
@@ -220,7 +219,6 @@ fn a_line_says_how_the_call_ended() {
         replay(&[]).tool_line(&t, NodeStatus::Streaming),
         "[tool] ran: x (still running)"
     );
-    // A long call keeps its ending.
     let mut t = ran(&"é ".repeat(500));
     t.is_error = true;
     assert!(line(&t).ends_with("… (failed)"), "{}", line(&t));
@@ -247,7 +245,6 @@ fn a_question_is_told_with_its_answer() {
         line(&t),
         "[tool] asked the user: Red or blue? -> \"red\", \"a, b\"; Big?"
     );
-    // Asked at the end of a turn: not stopped, the next message answers it.
     t.input = json!({"questions": [{"question": "Go on?"}]});
     t.result = None;
     assert_eq!(line(&t), "[tool] asked the user: Go on?");
@@ -425,7 +422,6 @@ fn a_new_agent_is_told_the_plan_and_that_its_own_list_has_none() {
     let new = told(1, tasks.clone());
     let head = "yes\n\n[Plan so far, not in your own task list: make one if you go on with it]";
     assert!(new.ends_with(&format!("{head}{list}")), "{new}");
-    // Its session was lost, its list may not be.
     let same = told(2, tasks);
     assert!(
         same.contains("[Plan so far, it may be in your task list already"),
@@ -481,8 +477,6 @@ fn nothing_said_is_just_the_prompt() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
-    /// Any text, offsets that point anywhere, any budget a first message fits in: never a
-    /// panic, never over the budget.
     #[test]
     fn never_over_budget(
         messages in prop::collection::vec(

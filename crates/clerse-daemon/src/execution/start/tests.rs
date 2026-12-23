@@ -1,9 +1,6 @@
-//! Tests of starting a turn.
-
 use super::*;
 use clerse_protocol::{Driver, ErrorCode, NodeContent};
 
-/// A chat of two messages with their replies: the app, and the four nodes.
 fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -21,7 +18,6 @@ fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
     (dir, App::for_test(store), nodes)
 }
 
-/// The reply ends, and says so, between the look at it and the claim of its window.
 #[tokio::test]
 async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     let (_dir, app, nodes) = chat();
@@ -64,8 +60,6 @@ fn send_from(node_id: NodeId) -> Request {
     }
 }
 
-/// Two clients send one draft: the second looked before the first one's turn, and gets the window
-/// after it.
 #[tokio::test]
 async fn a_draft_is_sent_once() {
     let (_dir, app, [_, reply, _, _]) = chat();
@@ -105,8 +99,6 @@ async fn a_draft_is_sent_once() {
     assert_eq!(count(&app, draft), 2);
 }
 
-/// The same from a reply: the second message is a branch, as it would be a moment later, and not a turn
-/// in the chat's window that no Stop finds there.
 #[tokio::test]
 async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
     let (_dir, app, [.., answer]) = chat();
@@ -131,8 +123,6 @@ async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
     assert!(app.is_window_busy(head));
 }
 
-/// The window is taken, and before the message is there an undo brings back the one that was sent from
-/// the same reply before.
 #[tokio::test]
 async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own() {
     let (_dir, app, [chat, _, _, answer]) = chat();
@@ -153,8 +143,6 @@ async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own
     assert_eq!(slot.window(), Some(head));
 }
 
-/// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
-/// twice for each turn, and the process stayed as large as that.
 #[tokio::test]
 async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
     let need = |replies: usize| {
@@ -190,12 +178,11 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             plan(&app, &place, epoch, &asked).unwrap()
         });
         assert!(matches!(plan.origin, Origin::Fork { .. }));
-        // The history is there when that session is gone.
         let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
         assert_eq!(again.matches("Assistant: a word").count(), replies);
         peak
     };
-    let (short, long) = (need(3), need(40)); // 300 KB of text
+    let (short, long) = (need(3), need(40));
     assert!(long < short + 20_000, "{short} -> {long} bytes");
 }
 
@@ -227,7 +214,6 @@ async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
     assert!(events.try_recv().is_err(), "nothing has happened");
 }
 
-/// Else the message is in the chat without a reply, and again in the text box it came from.
 #[tokio::test]
 async fn a_message_that_gets_no_reply_is_not_stored() {
     let (_dir, app, [_, reply, message, answer]) = chat();
@@ -238,7 +224,6 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
     app.store.refuse_replies();
     let before = app.store.list_visible_nodes(project).unwrap();
     let mut events = app.events.subscribe();
-    // On in the chat, a new branch, and a branch that was made before.
     for (node_id, new_window) in [
         (answer, None),
         (answer, Some(PermissionMode::Bypass)),
@@ -261,7 +246,6 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
     assert!(events.try_recv().is_err(), "nothing has happened");
 }
 
-/// The plan note is told once, and a message that was not stored has told nobody.
 #[tokio::test]
 async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
     let (_dir, app, [.., answer]) = chat();
@@ -277,7 +261,6 @@ async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
     assert_eq!(note.as_deref(), Some("Task #1 is now pending"));
 }
 
-/// Another client deletes the branch while a send from the middle of it makes a new window.
 #[tokio::test]
 async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
     let (_dir, app, [_, reply, message, answer]) = chat();
@@ -286,7 +269,7 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
         let done = NodeStatus::Done;
         (app.store).insert_node(n.project_id, Some(answer), Role::User, done, n.content)
     };
-    next.unwrap(); // so that a send from `answer` starts a window
+    next.unwrap();
     let asked = Request {
         node_id: answer,
         prompt: Some("a branch".into()),
@@ -309,8 +292,6 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
     assert_eq!(count(&app, reply), 4);
 }
 
-/// A branch's first message is asked again, and before that is stored another client clears the chat it
-/// was made from: the branch is a chat of its own, and so is the new attempt in it.
 #[tokio::test]
 async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
     let (_dir, app, [first, reply, ..]) = chat();
@@ -379,7 +360,6 @@ fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_ta
             .unwrap();
     };
     plan_note(&app);
-    // (plan note carried, deny note owed)
     let notes = |continues| {
         let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
         (plan.is_some(), deny)
@@ -388,24 +368,17 @@ fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_ta
         let (plan, _) = one_time_notes(&app, btw_reply, 1, false).unwrap();
         crate::features::plan::take_note(&app, &plan.unwrap());
     };
-    // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
     assert_eq!(notes(false), (true, false));
     told();
     assert_eq!(notes(false), (false, false));
     plan_note(&app);
-    // The btw branch's own first turn: both notes in one turn...
     assert_eq!(notes(true), (true, true));
-    // ...each taken only by the user node that carries it (R-F2d: a turn that fails before its
-    // node exists leaves them owed).
     assert_eq!(notes(true), (true, true));
     told();
     assert_eq!(notes(true), (false, true));
     let first = node(Some(btw_reply), Role::User);
     assert!(app.store.take_deny_note(btw_reply, first).unwrap());
-    // Each sent once.
     assert_eq!(notes(true), (false, false));
-    // R-F2d: the turn that took it is deleted: the next one on the reply resumes the same
-    // transcript, denials included, so it owes the note again.
     app.store.soft_delete_node(first).unwrap();
     assert_eq!(notes(true), (false, true));
 }

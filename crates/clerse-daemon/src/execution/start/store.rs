@@ -1,5 +1,3 @@
-//! Storing the nodes of a new turn: the message, its attachments and the reply.
-
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
@@ -11,7 +9,6 @@ use clerse_protocol::{
     NodeStatus, ProjectId, RpcError, ViewId,
 };
 
-/// The turn's two nodes, and what goes with its message.
 pub(super) struct Stored {
     pub(super) user: Node,
     pub(super) assistant: Node,
@@ -27,10 +24,10 @@ pub(super) fn store(
     new: Vec<(AttachmentInput, u64)>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
-    // A turn that starts a window is not found by `node.delete` until that has its first message.
+    // `node.delete` does not find a turn that starts a window before its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
-    // A `/clear` since `find` can have cut the branch loose, with every attempt at its first message.
+    // A `/clear` since `find` can have cut the branch loose.
     let target = app.store.get_node(place.target.id).map_err(internal)?;
     place.target = target.ok_or_else(|| not_found("that message is gone"))?;
     place.root = root_of(app, place.target.id)?;
@@ -42,8 +39,7 @@ pub(super) fn store(
     for (a, size) in new {
         with.add(app, project, a, size, None)?;
     }
-    // `deny_from`: the reply whose owed deny note this turn carries. Both notes are taken once the
-    // user node exists, so a turn that fails before then leaves them owed.
+    // The reply whose owed deny note this turn carries. Notes are taken once the message is stored.
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
             let goes_on = !place.resend && !place.is_draft && place.head.is_some();
@@ -81,7 +77,7 @@ pub(super) fn store(
         store_message(app, place, plan, with.refs, reply)
     };
     let (user, assistant) = stored?;
-    // The reply is there from here on, and needs its turn: nothing may fail any more.
+    // The reply needs its turn from here on: nothing may fail any more.
     slot.writes(assistant.id);
     if let Some((_, n)) = &plan_note {
         crate::features::plan::take_note(app, n);
@@ -105,7 +101,6 @@ pub(super) fn store(
     })
 }
 
-/// A message's attachments: what the CLI gets, and the rows the user node names.
 #[derive(Default)]
 struct Attached {
     inputs: Vec<AttachmentInput>,
@@ -113,7 +108,7 @@ struct Attached {
 }
 
 impl Attached {
-    /// Those of `original`: the same rows, on a new node.
+    /// The same rows, on a new node.
     pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
         for r in &original.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
@@ -147,7 +142,6 @@ impl Attached {
         Ok(id)
     }
 
-    /// A note of ours to the CLI.
     fn note(
         &mut self,
         app: &App,
@@ -166,7 +160,6 @@ impl Attached {
     }
 }
 
-/// The draft becomes the sent message, with its reply or not at all.
 fn send_draft(
     app: &App,
     place: &Place,
@@ -175,13 +168,12 @@ fn send_draft(
     reply: NodeContent,
 ) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
-    // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
-    // stays a window of its own.
+    // Sent, it would rank by its id: a draft that does not continue its parent stays a window of
+    // its own.
     if place.head == Some(target.id) && target.parent_id.is_some() {
         mode::ensure_window_head(&app.store, target.id, plan.mode)?;
     }
-    // Under the store lock, on the row as it is now: a `chat.update` that landed since
-    // `target` was read keeps its fields.
+    // On the row as it is now: a `chat.update` since `target` was read keeps its fields.
     let sent = |n: &mut Node| {
         n.content.text = plan.prompt.clone();
         n.content.attachments = attachments;
@@ -200,8 +192,6 @@ fn send_draft(
     Ok((n, reply))
 }
 
-/// A new user node, after its parent or in the place of the message it asks again, with its reply
-/// or not at all.
 fn store_message(
     app: &App,
     place: &Place,
@@ -227,8 +217,6 @@ fn store_message(
         content.branch_head = true;
         content.branch_of = crate::features::chat::next_message(app, p)?;
     }
-    // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
-    // from its first message (P12, P13).
     if !place.resend && starts_window && parent.is_some() {
         if let Some(t) = crate::features::describe::auto_branch_title(&plan.prompt) {
             content.title = Some(t);
@@ -254,8 +242,7 @@ fn store_message(
         && plan.last.is_none()
         && plan.shell.is_none()
     {
-        // First message after `/clear`: set initial auto-title (and branch description) on the
-        // cleared window head unless the owner already wrote one.
+        // The first message after `/clear` names the chat, unless the owner did.
         let mut meta_changed = false;
         let titled = app.store.patch_visible_node(head, |h| {
             let before = (h.content.title.clone(), h.content.description.clone());
@@ -274,7 +261,6 @@ fn store_message(
         match app.store.get_node(id) {
             Ok(Some(node)) => app.emit(project, Event::NodeUpdated { node }),
             Ok(None) => {}
-            // The reply is there, and needs its turn.
             Err(e) => eprintln!("clerse-daemon: could not read node {id}: {e}"),
         }
     }
