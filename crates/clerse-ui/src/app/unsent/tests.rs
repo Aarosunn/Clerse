@@ -233,3 +233,15 @@ fn an_attachment_that_cannot_be_read_now_is_not_deleted() {
     assert_eq!(b.unread.len(), 1, "said once");
     assert!(b.unread[0].contains(&own.display().to_string()));
 }
+
+#[test]
+fn a_text_that_nothing_writes_any_more_is_not_saved_and_that_is_said_at_once() {
+    let (jobs, todo) = mpsc::channel();
+    let (say, mut said) = unbounded();
+    let keeper = Keeper { jobs, say };
+    drop(todo);
+    keeper.keep(vec![draft("one", &[])], 0);
+    let not_saved = Said::NotSaved(ENDED.into());
+    assert_eq!(said.try_recv().ok(), Some(not_saved));
+    assert_eq!(keeper.done(), Err(ENDED.into()));
+}
