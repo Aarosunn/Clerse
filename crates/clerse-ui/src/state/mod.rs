@@ -801,11 +801,17 @@ impl Model {
         self.daemon_windows.get(&node).copied()
     }
 
+    /// The events of the open workspace come. What is read of its chats before that was asked for
+    /// could change unheard, so it is read after.
+    pub(super) fn listens(&self) -> bool {
+        self.connected && self.subscribed == self.project
+    }
+
     /// The read of the window a shown chain's `tip` belongs to: its head ([`Model::daemon_window`])
     /// and stored mode. Once per tip and connection: a mode set while this client was away (or
     /// before it started) only reaches it this way.
     pub fn mode_request(&mut self, tip: NodeId) -> Option<Call> {
-        if !self.connected || !self.modes_asked.insert(tip) {
+        if !self.listens() || !self.modes_asked.insert(tip) {
             return None;
         }
         Some(Call::ChatGetMode { node_id: tip })
@@ -828,7 +834,7 @@ impl Model {
     /// stored show meanwhile, and after a lost socket until the new read answers.
     pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
-        if !self.connected || !self.commands_asked.insert((root, account)) {
+        if !self.listens() || !self.commands_asked.insert((root, account)) {
             return None;
         }
         Some(Call::ChatCommands {

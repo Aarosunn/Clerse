@@ -1103,6 +1103,32 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     assert_eq!(lost(None), [(2, "go".into())]);
 }
 
+/// What this window reads of a chat before it is told of changes would stay as it was: another
+/// window's Bypass, an agent or a shell that ended.
+#[test]
+fn a_chat_is_read_again_only_after_its_events_are_asked_for() {
+    let mut m = model();
+    m.on_closed("socket closed");
+    m.on_connected();
+    let reads = |m: &mut Model| {
+        [
+            m.mode_request(2),
+            m.agents_request(1),
+            m.shells_request(1),
+            m.commands_request(1, 1),
+            m.agent_chat_open(7),
+        ]
+        .into_iter()
+        .flatten()
+        .count()
+    };
+    assert_eq!(reads(&mut m), 0);
+    let next = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    assert_eq!(next[0], Call::EventsSubscribe { project_id: 1 });
+    assert_eq!(reads(&mut m), 5);
+    assert_eq!(reads(&mut m), 0, "once");
+}
+
 /// As with a send: the daemon has taken the edit and lets go of the app before it answers. The edit
 /// is no draft any more, a second Enter would ask it a second time.
 #[test]
@@ -1196,7 +1222,7 @@ fn lost_and_back(mut m: Model, call: &Call) -> Model {
 fn lose(mut m: Model, call: &Call) -> Model {
     m.on_lost(9, call);
     m.on_closed("socket closed");
-    m.on_connected();
+    connect_again(&mut m);
     let nodes = json!(m.nodes);
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
     m
@@ -1367,8 +1393,7 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
 
 /// The answers up to the open workspace's nodes, from a daemon in which `waiting` wait.
 fn read_again(m: &mut Model, waiting: Value) {
-    m.on_connected();
-    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    connect_again(m);
     m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(waiting));
 }
 
