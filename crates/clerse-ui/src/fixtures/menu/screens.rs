@@ -1,8 +1,4 @@
-//! The menu mockup screens: workspaces, Home, settings.
-
 use super::*;
-
-// ---- workspaces (menu-1) ----------------------------------------------------------------------
 
 fn ws(
     name: &str,
@@ -26,8 +22,6 @@ fn ws(
     }
 }
 
-/// The 13 workspaces, most recently active first, in Recent's day groups (H3: the preview's
-/// list; the pills as menu.js draws them on load).
 fn workspaces() -> Vec<WsGroup> {
     let group = |label: &str, rows: Vec<WsRow>| WsGroup {
         header: Some((s(label), rows.len() as u32)),
@@ -106,8 +100,6 @@ pub(super) fn home() -> Home {
     }
 }
 
-// ---- misc-7: settings -----------------------------------------------------------------------------
-
 pub(super) fn settings() -> Settings {
     let section = |which, glyph, label: &str, current| {
         (
@@ -118,7 +110,6 @@ pub(super) fn settings() -> Settings {
             },
         )
     };
-    // menu.js `RULES`, newest first.
     let rules = [
         ("Bash", "clerse", "14:02"),
         ("Edit", "clerse", "13:40"),

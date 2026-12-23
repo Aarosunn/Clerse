@@ -1,18 +1,13 @@
-//! The mock pieces the hand-built fixtures are made of: text spans, items, composers,
-//! windows, sections, breadcrumbs and links.
-
 use crate::canvas::scene::*;
 use crate::markdown::paragraph;
 use clerse_protocol::{Driver, PermissionMode};
 
-/// The main chat of canvas-1 (its selected window).
 pub(crate) fn main_chat(scene: &mut Scene) -> &mut Win {
     let main = scene.selected;
     let of = |w: &&mut Win| Some(w.id) == main;
     scene.windows.iter_mut().find(of).expect("a chat")
 }
 
-/// `scene` at the live app's zoom, its main chat with a mode and nothing running.
 pub(crate) fn as_live(mut scene: Scene) -> Scene {
     scene.zoom_percent = 100;
     let w = main_chat(&mut scene);
@@ -21,7 +16,6 @@ pub(crate) fn as_live(mut scene: Scene) -> Scene {
     scene
 }
 
-/// The approval card of an edit: its change as a few rows.
 pub(crate) fn edit_card() -> Item {
     let Item::Permission(mut p) = perm_card() else {
         unreachable!()
@@ -40,7 +34,6 @@ pub(crate) fn edit_card() -> Item {
     Item::Permission(p)
 }
 
-/// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
 pub(crate) fn edit_group(running: bool, open: bool) -> Item {
     let row = |verb: &str, target: &str, stat: &str, index, state| ToolRow {
         index,
@@ -70,8 +63,6 @@ pub(crate) fn edit_group(running: bool, open: bool) -> Item {
     })
 }
 
-/// Each thread's branch name, from what its composer shows in the mockups: the full composer's
-/// branch tab ("main"), or the compact box's "Reply on <branch>".
 pub(crate) fn name_branches(windows: &mut [Win]) {
     for w in windows {
         let Body::Thread { composer, .. } = &w.body else {
@@ -112,7 +103,6 @@ pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
     }
 }
 
-/// A reply of one plain paragraph.
 pub(crate) fn say(text: &str) -> Item {
     asst(vec![s(text)], vec![])
 }
@@ -131,10 +121,6 @@ pub(crate) fn compact(p: &str) -> Composer {
     }
 }
 
-/// The mockups give a tab a word and a dot; the scene wants a typed status for chats and a
-/// plain word for everything else. Returns (meta, status). A chat whose mockup tab has a dot
-/// but no word (board cards, the front tab of the canvas-2 stack, Ideas) gets no status: its
-/// tab has no room for one, and a board card says it in its footer.
 pub(crate) fn tab(kind: WinKind, meta: Option<&str>, dot: Dot) -> (Option<String>, TabStatus) {
     if kind != WinKind::Thread {
         return (meta.map(Into::into), TabStatus::None);
@@ -179,7 +165,6 @@ pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
 }
 
 pub(crate) fn perm_card() -> Item {
-    // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
     Item::Permission(request(
         "Claude wants to run",
         "cargo clippy -p clerse-daemon -- -D warnings",
@@ -192,7 +177,6 @@ pub(crate) fn perm_card() -> Item {
     ))
 }
 
-/// A card that waits for an answer: its `(key, answer)`s, the main one first.
 pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> PermissionCard {
     let option = |(i, (key, label)): (usize, &(&str, &str))| PermOption {
         key: (*key).into(),
@@ -214,7 +198,6 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
     }
 }
 
-/// The daemon's breakdown for the sample chat: the UX page's own numbers (`ctxRows`).
 pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
     use clerse_protocol::{ContextCategory, ContextItem, ContextKind, ContextUsage};
     let cat = |id: &str, name: &str, tokens: u64, items: &[(&str, u64)]| ContextCategory {
@@ -301,8 +284,6 @@ pub(crate) fn main_composer() -> Composer {
     }
 }
 
-/// The main thread of canvases 2–5. `turn2` = margin icons on the second reply;
-/// `tail` = the rest of the thread (settings reply and the permission card).
 pub(crate) fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
     let mut v = vec![
         user("Show permission requests on the canvas instead of denying them in headless mode."),
@@ -349,7 +330,6 @@ pub(crate) fn closed_icons() -> Vec<Attachment> {
     ]
 }
 
-/// A window with the common defaults: unfolded, not stacked, not dimmed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn win(
     id: WinId,
@@ -382,7 +362,6 @@ pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
     Item::Tool(tool_row(verb, target, stat))
 }
 
-/// The first tool of a reply, done.
 pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow {
     ToolRow {
         verb: verb.into(),
@@ -397,7 +376,6 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     }
 }
 
-/// "Read 2 files · 1 search": a folded run of reads, as under a reply that looked around first.
 pub(crate) fn tool_group() -> Item {
     let row = |verb: &str, target: &str, index| ToolRow {
         time: Some("0.2s".into()),
@@ -428,7 +406,6 @@ pub(crate) fn streaming(spans: Vec<Span>) -> Item {
     }
 }
 
-/// The "Per-tool timeouts" branch thread. `ask` = its opening user message (scrolled out in 1/4).
 pub(crate) fn per_tool_items(ask: bool) -> Vec<Item> {
     let mut v = vec![];
     if ask {
@@ -441,7 +418,6 @@ pub(crate) fn per_tool_items(ask: bool) -> Vec<Item> {
             )],
             vec![],
         ),
-        // A reply looks around first, then edits (a node's tools come after its text).
         tool_group(),
         tool("Edit", "src/settings.rs", Some("+22 −4")),
         streaming(vec![
@@ -532,7 +508,6 @@ pub(crate) fn attach(
     }
 }
 
-/// Defaults shared by every fixture; callers override what differs.
 pub(crate) fn scene(
     crumb: Vec<Crumb>,
     sections: Vec<Section>,
@@ -555,7 +530,6 @@ pub(crate) fn scene(
     }
 }
 
-/// Folded windows from `(id, title, meta, dot)` rows stacked down a column.
 pub(crate) fn folded_col(
     section: SectionId,
     kind: WinKind,

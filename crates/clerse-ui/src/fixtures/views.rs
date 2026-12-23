@@ -1,24 +1,14 @@
-//! Views window fixtures: a chat drawn by `derive` as the app draws it, with its
-//! Views window holding three cards, two windows, or with one card loose on the canvas.
-
 use super::derived::*;
 use crate::canvas::scene::Scene;
 use crate::derive::UiState;
 use clerse_protocol::{CanvasLayout, Event, View, ViewPlace, ViewsStack, ViewsWindow};
 
-/// How the Views window is shown.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
-    /// Three cards tiled inside it.
     Three,
-    /// Two cards in one window, the third in a second one.
     Two,
-    /// Two cards inside, the third loose beside the section.
     Loose,
-    /// Two windows in one place, a tab each, and a third minimised to its symbol; the branch is
-    /// open and two cards were opened from it. The chat is selected.
     Stack,
-    /// [`Look::Stack`] with the shown Views window selected.
     Lit,
 }
 

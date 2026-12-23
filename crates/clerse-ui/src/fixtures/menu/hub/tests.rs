@@ -55,8 +55,6 @@ fn home(n: &str) -> crate::hub::model::Home {
     sc.screen.unwrap().main
 }
 
-/// The H6 fixtures: the six requests soonest first, the first open with its bar at 41 of
-/// 60 s; the script open and capped; the keys sheet; the empty sheet.
 #[test]
 fn the_waiting_fixtures_show_the_previews_requests() {
     let w = |n: &str| {
@@ -106,8 +104,6 @@ fn the_waiting_fixtures_show_the_previews_requests() {
     );
 }
 
-/// The H3 fixtures draw the preview's list: its groups, its "Last active" texts, a waiting
-/// and two running pills (counted from the fixture's clock), and each other state.
 #[test]
 fn the_list_fixtures_show_the_previews_list() {
     let h = home("hub-list");
@@ -218,10 +214,6 @@ fn the_list_fixtures_show_the_previews_list() {
     }
 }
 
-/// The H4a fixtures reach the preview's states (`docs/artifact/index.html`): its position,
-/// extras and toast, and the rows marked or cut. When every `d d` target is refused the marks
-/// stay; when some are archived they clear. Where the preview's cursor keeps its row number
-/// after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
 #[test]
 fn the_marking_fixtures_reach_the_previews_states() {
     let state = |n: &str| {

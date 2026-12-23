@@ -1,9 +1,6 @@
-//! The canvas mockup scenes: canvas-1 to canvas-5.
-
 use super::*;
 
 pub(super) fn canvas_1() -> Scene {
-    // The three collapsed margin icons: file, diff, terminal.
     let mut main_items = main_items(closed_icons(), true);
     if let Some(Item::Assistant { attachments, .. }) = main_items.get_mut(5) {
         *attachments = vec![att(WinKind::Diff, Some(7), true)];
@@ -12,7 +9,6 @@ pub(super) fn canvas_1() -> Scene {
     let main = Win {
         section: Some(3),
         status: TabStatus::Waiting,
-        // As live: a thread that waits on a card shows the whole card (its four options wrap).
         scroll_end: true,
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..Win::new(
@@ -46,7 +42,6 @@ pub(super) fn canvas_1() -> Scene {
     let per_tool = Win {
         section: Some(4),
         status: TabStatus::Writing,
-        // Not in the mockup: a live turn shows its seconds after the pill.
         turn_time: Some("12s".into()),
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..Win::new(
@@ -56,7 +51,6 @@ pub(super) fn canvas_1() -> Scene {
             r(960.0, 338.0, 588.0, 187.0),
             Body::Thread {
                 items: vec![
-                    // Scrolled: the top of this message is cut off in the mockup.
                     asst(
                         vec![s(
                             "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
@@ -135,14 +129,10 @@ pub(super) fn canvas_1() -> Scene {
             sec(5, "Changes", Some(1), r(945.0, 600.0, 613.0, 204.0)),
         ],
         windows,
-        // Lines leave the main window level with the top of these messages.
-        // Order matters to the router: links that could take any lane keep this order, nearest the
-        // source first. The mockup runs the attachment line between the two branch lines.
         vec![branch(1, 1, 2), attach(1, 5, Some(0), 7), branch(1, 3, 3)],
     )
 }
 
-/// Folder canvas: main thread, a stack of experiment folders, branches, Ideas, Context.
 pub(super) fn canvas_2() -> Scene {
     let main = win(
         1,
@@ -158,8 +148,6 @@ pub(super) fn canvas_2() -> Scene {
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..main
     };
-    // Back to front. Animate and Force are covered by Tidy tree in the mockup; their bodies
-    // are plausible filler (only the tabs show), Tidy tree's text is read from the PNG.
     let stack = |w: Win| Win {
         stack: Some(1),
         ..w
@@ -172,7 +160,6 @@ pub(super) fn canvas_2() -> Scene {
         Some("2 h ago"),
         Dot::Idle,
         r(686.0, 156.0, 466.0, 380.0),
-        // Behind the front window of the stack: only its tab shows in canvas-2, so no body text.
         Body::Empty,
     ));
     let force = stack(win(
@@ -277,12 +264,10 @@ pub(super) fn canvas_2() -> Scene {
             sec(5, "Context", Some(2), r(1200.0, 366.0, 360.0, 160.0)),
         ],
         windows,
-        // Lines leave the main window level with the top of these replies.
         vec![branch(1, 1, 4), branch(1, 3, 5)],
     )
 }
 
-/// A board card: title tab plus the latest text and a status footer.
 #[allow(clippy::too_many_arguments)]
 fn card(
     id: WinId,
@@ -313,7 +298,6 @@ fn card(
     )
 }
 
-/// Board by state: Waiting on you / Running / Exploring / Done.
 pub(super) fn canvas_3() -> Scene {
     let mut windows = vec![
         Win {
@@ -429,7 +413,6 @@ fn diff_body(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Body {
     Body::Diff { before, after }
 }
 
-/// Lanes: main on top, per-tool and restart lanes below; gutter lines on the left.
 pub(super) fn canvas_4() -> Scene {
     use DiffKind::*;
     let main = win(
@@ -452,7 +435,6 @@ pub(super) fn canvas_4() -> Scene {
             main_composer(),
         ),
     );
-    // The mockup shows this thread scrolled to its last messages, with a scrollbar thumb.
     let main = Win {
         scroll_end: true,
         picked: false,
@@ -511,7 +493,6 @@ pub(super) fn canvas_4() -> Scene {
         r(150.0, 636.0, 531.0, 146.0),
         thread(per_tool_items(false), compact("Reply on per-tool")),
     );
-    // The mockup draws this lane's window about 10% smaller than a normal side window.
     let per_tool = Win {
         scale: 0.9,
         ..per_tool
@@ -547,7 +528,6 @@ pub(super) fn canvas_4() -> Scene {
     );
     let lane = |id, label: &str, detail: Option<&str>, rect| Section {
         detail: detail.map(Into::into),
-        // Lane labels start at x 142 in the mockup, clear of the gutter lines at 112 and 126.
         label_inset: 40.0,
         ..sec(id, label, None, rect)
     };
@@ -570,18 +550,15 @@ pub(super) fn canvas_4() -> Scene {
         ],
         vec![main, ipc, term, per_tool, settings, restart],
         vec![
-            // Branch lines leave the main window's left side at turns 1 and 2.
             branch(1, 1, 6),
             branch(1, 3, 4),
             attach(1, 3, Some(1), 2),
             attach(1, 3, Some(2), 3),
-            // From the Edit tool line.
             attach(4, 1, None, 5),
         ],
     )
 }
 
-/// Focus stage: the main thread centred at full size, everything else dimmed.
 pub(super) fn canvas_5() -> Scene {
     let dim = |w: Win| Win { dimmed: true, ..w };
     let mut windows = vec![Win {
@@ -607,7 +584,6 @@ pub(super) fn canvas_5() -> Scene {
         r(1250.0, 128.0, 294.0, 224.0),
         thread(survive_items(true), compact("Reply on restart")),
     )));
-    // Mockup: the dimmed branch windows keep their frame size but their content is ~0.62 scale.
     windows[1].scale = 0.62;
     windows.push(dim(win(
         3,
@@ -672,8 +648,6 @@ pub(super) fn canvas_5() -> Scene {
     sc
 }
 
-/// Canvas 1 with each permission mode in its head pill (C23u): its three chats are on auto, and the
-/// diff window's place holds a fourth chat that bypasses approvals (the brick pill).
 pub(super) fn canvas_modes() -> Scene {
     use clerse_protocol::{Driver, PermissionMode as P};
     let mut scene = canvas_1();
@@ -696,7 +670,6 @@ pub(super) fn canvas_modes() -> Scene {
     scene
 }
 
-/// Beside the chat: a subagent's window and a background shell's.
 pub(super) fn canvas_panes() -> Scene {
     use crate::chat::pane::WindowKind;
     let mut scene = canvas_1();
