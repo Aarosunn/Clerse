@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use crate::state::side_windows::SideKind;
+
 /// Thread windows: the head `NodeId`; Views: see `viewer::view_win`; pinned files: `derive::pinned_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
@@ -867,15 +869,15 @@ pub struct ToolRow {
     pub opens: bool,
     /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,
-    /// The command was left running in the background: the line says how that stands, and a click
-    /// opens its output.
-    pub shell: Option<clerse_protocol::ShellId>,
+    /// The command, or the agent, was left running in the background: the line says how that stands,
+    /// and a click opens its output, or its chat.
+    pub background: Option<SideKind>,
 }
 
 impl ToolRow {
     /// The turn is done with it: it can be minimised. What runs in the background holds nothing up.
     pub fn over(&self) -> bool {
-        self.shell.is_some() || !self.state.busy()
+        self.background.is_some() || !self.state.busy()
     }
 
     /// What the line says at its end (UX page `.trow .tm`): a command how it ended and its time,
@@ -884,7 +886,7 @@ impl ToolRow {
     pub fn note(&self) -> String {
         let (stat, time) = (self.stat.as_deref(), self.time.as_deref());
         let said = match self.state {
-            _ if self.verb == "$" || self.shell.is_some() => {
+            _ if self.verb == "$" || self.background.is_some() => {
                 return [stat, time]
                     .into_iter()
                     .flatten()

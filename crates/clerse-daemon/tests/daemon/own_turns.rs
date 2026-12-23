@@ -1,5 +1,5 @@
-//! Turns the CLI starts by itself while an agent works in the background (ADR 0009): each is a reply
-//! of its own, since an interrupt would end the agents.
+//! Turns the CLI starts by itself when an agent has ended, or while one works in the background (ADR
+//! 0009): each is a reply of its own. It has the agent's answer, or an interrupt would end the agents.
 
 use crate::harness::{
     Client, Env, ask_line, init_line, perm_of, result_line, spawns, tool_result_line, tool_use_line,
@@ -37,6 +37,10 @@ fn says(text: &str) -> String {
 /// A first turn that leaves the agents `a1`, `a2` and the shell `b1` running. The CLI's own turns are
 /// `own`, later ones of ours `later`.
 async fn env(own: &[String], later: &[String]) -> Env {
+    env_with(own, later, "").await
+}
+
+async fn env_with(own: &[String], later: &[String], extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![init_line()];
     for (task, kind) in [
@@ -66,7 +70,7 @@ async fn env(own: &[String], later: &[String]) -> Env {
     let later = write("later.ndjson", later);
     let extra = format!(
         "FAKE_CLAUDE_SHELLS='{}' FAKE_CLAUDE_OWN_FIXTURE='{own}' FAKE_CLAUDE_LATER_FIXTURE='{later}' \
-         FAKE_CLAUDE_RESUMED_FIXTURE='{later}'",
+         FAKE_CLAUDE_RESUMED_FIXTURE='{later}' {extra}",
         dir.path().display(),
     );
     Env::build(dir, &first, &extra).await
@@ -111,6 +115,16 @@ async fn reply_to(c: &mut Client, message: &Node) -> Node {
     (c.nodes(message.project_id).await.into_iter())
         .find(|n| n.parent_id == Some(message.id))
         .unwrap()
+}
+
+/// The next turn of the CLI's own, which asks for something and gets it. Its reply.
+async fn allowed(c: &mut Client) -> Node {
+    let message = woken(c).await;
+    let reply = reply_to(c, &message).await;
+    let card = c.control_request().await;
+    allow(c, card.request_id).await;
+    c.finished(reply.id).await;
+    reply
 }
 
 async fn statuses(c: &mut Client, reply: i64) -> Vec<AgentStatus> {
@@ -189,7 +203,7 @@ async fn an_agents_end_becomes_a_reply_and_the_other_agent_goes_on() {
 }
 
 #[tokio::test]
-async fn a_shells_end_is_told_that_way_too_and_no_reply_comes_after_the_last_agent() {
+async fn a_shells_end_is_told_that_way_too_and_the_last_agents_end_as_well() {
     let env = env(&asking(), &short("Yours.")).await;
     let (mut c, pid, first) = begin(&env).await;
     end(&env, "b1");
@@ -215,14 +229,81 @@ async fn a_shells_end_is_told_that_way_too_and_no_reply_comes_after_the_last_age
     let card = c.control_request().await;
     allow(&mut c, card.request_id).await;
     c.finished(reply.id).await;
-    let nodes = c.nodes(pid).await;
-    let (before, cost) = (nodes.len(), nodes.last().unwrap().content.cost_usd);
+    let before = c.nodes(pid).await.len();
     end(&env, "a2");
-    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == reply.id && node.content.cost_usd > cost))
-        .await;
+    let message = woken(&mut c).await;
+    assert_eq!(message.parent_id, Some(reply.id));
+    let reply = reply_to(&mut c, &message).await;
+    let card = c.control_request().await;
+    assert_eq!(card.node_id, reply.id, "it asks as any reply does");
+    allow(&mut c, card.request_id).await;
+    c.finished(reply.id).await;
     c.turn(reply.id, "go on").await;
-    assert_eq!(interrupts(&env), 1, "nothing is left that it could end");
+    assert_eq!((interrupts(&env), spawns(&env)), (0, 1));
+    assert_eq!(c.nodes(pid).await.len(), before + 4);
+}
+
+/// As recorded with CLI 2.1.356: each agent hands its report over, and an empty turn follows. The chat's
+/// mode changed meanwhile and no idle process may stay, so this one ends with the last agent, but not
+/// before its report. The turn for the shell is still interrupted.
+#[tokio::test]
+async fn each_agents_report_is_a_reply_and_the_empty_turns_leave_nothing() {
+    let env = env_with(&short("Mine."), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
+    let (mut c, pid, mut tip) = begin(&env).await;
+    let before = c.nodes(pid).await.len();
+    end(&env, "b1");
+    let message = woken(&mut c).await; // the agents work
+    tip = {
+        assert_eq!(message.parent_id, Some(tip));
+        let reply = reply_to(&mut c, &message).await;
+        c.finished(reply.id).await;
+        reply.id
+    };
+    end(&env, "a1");
+    let message = woken(&mut c).await;
+    assert_eq!(message.parent_id, Some(tip));
+    tip = reply_to(&mut c, &message).await.id;
+    c.finished(tip).await;
+
+    let none = json!({"scope": "global", "key": "live_memory_mb", "value": 0});
+    c.call("settings.set", none).await;
+    let mode = json!({"node_id": message.id, "mode": "bypass"});
+    c.call("chat.set_mode", mode).await;
+    end(&env, "a2");
+    let message = woken(&mut c).await;
+    assert_eq!(
+        message.content.text,
+        "Agent \u{201c}Job a2\u{201d} finished"
+    );
+    assert_eq!(message.parent_id, Some(tip));
+    let reply = reply_to(&mut c, &message).await;
+    c.finished(reply.id).await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), before + 6, "nothing of the empty turns");
+    let last = nodes.iter().find(|n| n.id == reply.id).unwrap();
+    assert_eq!(last.content.text, "Mine.");
+    assert_eq!((interrupts(&env), spawns(&env)), (0, 1));
+}
+
+/// A shell that ends after the last agent does not make Claude react.
+#[tokio::test]
+async fn a_shell_that_ends_after_the_last_agent_is_not_told() {
+    let env = env_with(&asking(), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
+    let (mut c, pid, _) = begin(&env).await;
+    for task in ["a1", "a2"] {
+        end(&env, task);
+        allowed(&mut c).await;
+    }
+    let nodes = c.nodes(pid).await;
+    let (before, last) = (nodes.len(), nodes.last().unwrap());
+    let (last, cost) = (last.id, last.content.cost_usd);
+    end(&env, "b1");
+    // The cost of the interrupted turn is that reply's.
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == last && node.content.cost_usd > cost))
+        .await;
+    c.turn(last, "go on").await;
     assert_eq!(c.nodes(pid).await.len(), before + 2);
+    assert_eq!((interrupts(&env), spawns(&env)), (1, 1));
 }
 
 #[tokio::test]
@@ -288,6 +369,27 @@ async fn a_turn_that_may_not_go_on_is_interrupted() {
         let shells = c.call("shell.running", json!({})).await;
         assert_eq!(shells.as_array().unwrap().len(), 1, "that one goes on");
     }
+}
+
+/// The report of the last agent gets no reply with rights the chat gave up.
+#[tokio::test]
+async fn the_last_agents_report_is_interrupted_when_bypass_was_taken_back() {
+    let env = env_with(&asking(), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mode = |m: &str| json!({"node_id": root, "mode": m});
+    c.call("chat.set_mode", mode("bypass")).await;
+    c.turn(root, "start").await;
+    end(&env, "a1");
+    let reply = allowed(&mut c).await;
+    let cost = (c.nodes(pid).await.last().unwrap()).content.cost_usd;
+    c.call("chat.set_mode", mode("auto")).await;
+    let before = c.nodes(pid).await.len();
+    end(&env, "a2");
+    c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == reply.id && node.content.cost_usd > cost))
+        .await;
+    assert_eq!(interrupts(&env), 1);
+    assert_eq!(c.nodes(pid).await.len(), before);
 }
 
 /// A turn that fails is no click on Stop.
