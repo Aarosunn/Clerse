@@ -174,6 +174,51 @@ fn a_message_typed_as_the_queued_one_goes_out_waits_for_its_reply(cx: &mut TestA
     goes_from(&sent(&wb, cx), 4, "two");
 }
 
+fn queue_a_command_and_a_question(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    wb.update(cx, |t, _| {
+        let project = t.live_ref().unwrap().model.project.unwrap();
+        for text in ["/compact", "17 times 3?"] {
+            t.queue.hold(1, project, 2, text);
+        }
+    });
+    let on_its_way = Call::TurnSend {
+        node_id: 2,
+        prompt: "/compact".into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    };
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.batch_tokens(&[on_its_way]);
+    });
+    turn_ends(wb, cx, done());
+    let calls = sent(wb, cx);
+    goes_from(&calls, 2, "/compact");
+    assert_eq!(held(wb, cx), ["17 times 3?"]);
+    calls
+}
+
+#[gpui::test]
+fn a_question_queued_behind_a_command_is_asked_when_the_command_is_done(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    let calls = queue_a_command_and_a_question(&wb, cx);
+    answered(&wb, cx, &calls[0], Ok(started(3, 4, 2)));
+    assert_eq!(sent(&wb, cx), vec![]);
+    turn_ends(&wb, cx, done_at(4));
+    goes_from(&sent(&wb, cx), 4, "17 times 3?");
+    assert!(held(&wb, cx).is_empty());
+}
+
+#[gpui::test]
+fn a_refused_command_and_the_question_behind_it_come_back_in_order(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    let calls = queue_a_command_and_a_question(&wb, cx);
+    let refused = Err(clerse_protocol::ErrorCode::Busy);
+    answered(&wb, cx, &calls[0], refused);
+    assert_eq!(box_text(&wb, cx), "/compact\n\n17 times 3?");
+    assert!(held(&wb, cx).is_empty());
+}
+
 #[gpui::test]
 fn a_refused_message_and_the_one_behind_it_come_back_in_order(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

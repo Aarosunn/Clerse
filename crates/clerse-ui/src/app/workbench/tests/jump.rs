@@ -64,7 +64,12 @@ fn a_file_that_only_a_command_changed_in_one_window_is_warned_about_on_both_side
         shared: false,
     });
     let nodes = vec![
-        said(1, None, Role::User, "Make the timeout configurable"),
+        said(
+            1,
+            None,
+            Role::User,
+            &"Make the timeout configurable ".repeat(8),
+        ),
         r2,
         heads_branch(said(3, Some(2), Role::User, "Try a table keyed by tool")),
         r4,
@@ -122,6 +127,11 @@ fn a_file_that_only_a_command_changed_in_one_window_is_warned_about_on_both_side
         .debug_bounds(Box::leak(format!("also-3-{at}-0").into_boxed_str()))
         .expect("with its mark");
     assert!(row.intersects(&also), "{row:?} {also:?}");
+    let half = row.size.width / 2.;
+    assert!(
+        also.size.width <= half,
+        "the files keep their half: {row:?} {also:?}"
+    );
 }
 
 fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<usize> {

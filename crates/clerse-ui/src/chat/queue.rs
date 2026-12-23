@@ -89,6 +89,16 @@ impl Held {
     pub fn whole(self) -> Message {
         Message::whole(self.paragraphs)
     }
+
+    fn next_turn(&mut self) -> Vec<Message> {
+        let is_command = |m: &Message| crate::chat::slash::is_command(&m.text);
+        let until = match self.paragraphs.iter().position(is_command) {
+            Some(0) => 1,
+            Some(command) => command,
+            None => self.paragraphs.len(),
+        };
+        self.paragraphs.drain(..until).collect()
+    }
 }
 
 impl Queue {
@@ -246,7 +256,16 @@ impl Queue {
                     Some(_) => after_stop,
                     None => false,
                 };
-                self.take(w).map(|t| (w, node, t, send))
+                let mut held = self.clear(w)?;
+                if !send {
+                    return Some((w, node, held.whole(), send));
+                }
+                let next = Message::whole(held.next_turn());
+                if !held.paragraphs.is_empty() {
+                    (held.until, held.after_stop) = (Until::SendIsAnswered, false);
+                    self.held.insert(w, held);
+                }
+                Some((w, node, next, send))
             })
             .collect()
     }
@@ -264,6 +283,53 @@ mod tests {
         assert_eq!(q.paragraphs(1), ["first", "second"]);
         assert_eq!(q.take(1), Some("first\n\nsecond".into()));
         assert!(q.paragraphs(1).is_empty());
+    }
+
+    #[test]
+    fn a_command_is_a_turn_of_its_own_and_what_is_behind_it_waits_for_its_reply() {
+        let mut q = Queue::default();
+        let all = [
+            "a",
+            "/home/me is a path",
+            "/compact",
+            "/model opus",
+            "b",
+            "c",
+        ];
+        for text in all {
+            q.hold(1, 1, 7, text);
+        }
+        let mut turns = vec![];
+        for reply in 7..11 {
+            let ended = q.ended(|_| Some(NodeStatus::Done), |_| true);
+            turns.extend(
+                ended
+                    .into_iter()
+                    .map(|(_, node, m, send)| (node, m.text, send)),
+            );
+            assert!(q.ended(|_| Some(NodeStatus::Done), |_| true).is_empty());
+            assert!(q.follow(|_| Next::Follow(reply + 1)).is_empty());
+        }
+        let turn = |node, text: &str| (node, text.to_owned(), true);
+        let first = "a\n\n/home/me is a path";
+        let want = [
+            turn(7, first),
+            turn(8, "/compact"),
+            turn(9, "/model opus"),
+            turn(10, "b\n\nc"),
+        ];
+        assert_eq!(turns, want);
+        assert_eq!(q.waits(1), None);
+    }
+
+    #[test]
+    fn a_command_that_is_not_sent_comes_back_with_all_the_rest() {
+        let mut q = Queue::default();
+        q.hold(1, 1, 7, "/compact");
+        q.hold(1, 1, 7, "b");
+        let back = q.ended(|_| Some(NodeStatus::Error), |_| true);
+        assert_eq!(back, [(1, 7, "/compact\n\nb".into(), false)]);
+        assert_eq!(q.waits(1), None);
     }
 
     #[test]

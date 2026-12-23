@@ -543,7 +543,8 @@ pub struct ToolText<'a> {
 pub fn also_edited_line(size: f32, text: &str) -> Div {
     mono(size * 0.92, WARN_AMBER)
         .flex_none()
-        .whitespace_nowrap()
+        .max_w(gpui::relative(0.5))
+        .truncate()
         .cursor_pointer()
         .border_b_1()
         .border_dashed()
