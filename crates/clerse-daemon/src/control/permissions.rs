@@ -1,3 +1,9 @@
+//! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
+//!
+//! Only this module can make a [`Verdict`], so nothing else in the daemon can say yes to a CLI.
+//! "Allow always" answers are rules in the store (ADR 0012). A question has no deadline while
+//! `global/questions_wait` is on (ADR 0037).
+
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::AskId;
