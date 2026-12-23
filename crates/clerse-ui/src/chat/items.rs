@@ -14,6 +14,7 @@ use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
 use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
+use crate::state::side_windows::SideKind;
 
 /// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,7 +150,7 @@ pub fn tool_view(
             row,
             format!("tool-{key}-{}", r.index),
             (r.opens && can_open).then_some(ToolClick::Open(r.index)),
-            r.shell.map(|_| SHELL_TIP),
+            (r.background == Some(SideKind::Shells)).then_some(SHELL_TIP),
         )
     };
     match it {
@@ -815,7 +816,7 @@ mod turn_time_tests {
             index,
             opens: true,
             also: None,
-            shell: None,
+            background: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         // One line: its own time and mark.
@@ -863,7 +864,7 @@ mod turn_time_tests {
             index: 0,
             opens: true,
             also: None,
-            shell: None,
+            background: None,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
         assert_eq!(edit("running 3s", T::Running).note(), "running 3s");
