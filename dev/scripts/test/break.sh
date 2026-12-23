@@ -188,7 +188,6 @@ quiesce() {
 }
 streaming_started() { [ "$(streaming_count)" -ge 1 ]; }
 has_text() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
-focus_composer() { live_focus_composer; }
 undo_all() { keys -k Escape -s 300 -k u -k u -k u -k u; sleep 1; }
 resize_output() {
   swaymsg -q output HEADLESS-1 resolution "$1" && wait_ui ".size == [${1%x*}, ${1#*x}]" 20 || { fail "the app was not drawn at $1"; return 1; }
@@ -226,7 +225,7 @@ c_send_while_running() {
   send_msg "$a"
   until_ok 15 has_text "$a" || { fail "first message not stored"; return 1; }
   until_ok 15 streaming_started || { fail "no turn started"; return 1; }
-  focus_composer
+  live_focus_composer
   send_msg "$b"
   sleep 1
   quiesce 60 || { fail "turns did not end: $(nodes | cut -c1-300)"; return 1; }
@@ -245,7 +244,7 @@ c_stop_midstream() {
     until_ok 20 streaming_started || { fail "no stream started (for $by)"; return 1; }
     sleep 1.5
     claude_is 1 || { fail "$(claude_n) processes counted while a reply streams, not 1"; return 1; }
-    if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else focus_composer; keys -M ctrl c -m ctrl; fi
+    if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else live_focus_composer; keys -M ctrl c -m ctrl; fi
     until_ok 10 streaming_is0 || { fail "$by did not stop the turn"; return 1; }
     last_stopped || { fail "$by: the turn ran to its end, it was not stopped"; return 1; }
     [ "$(claude_n)" -le 1 ] || { fail "$(claude_n) processes of one chat run after $by"; return 1; }
@@ -381,7 +380,7 @@ c_clear_during_turn() {
   t=$(msg 3)
   send_msg "$t"
   until_ok 15 streaming_started || { fail "no turn started"; return 1; }
-  focus_composer
+  live_focus_composer
   keys -s 200 /clear -s 500 -k Return
   sleep 2
   quiesce 60 || { fail "turn stuck after /clear: $(nodes | cut -c1-300)"; return 1; }
@@ -443,7 +442,7 @@ c_long_thread() {
     until_ok 20 node_done "$last" || { fail "turn $i did not end: node $last is $(node_status "$last")"; return 1; }
   done
   c=$(q node.list '{"project_id":1}' | jq length)
-  focus_composer
+  live_focus_composer
   keys -k Escape -s 300
   keys -d 5 "$(printf 'k%.0s' $(seq 400))" -s 300 "$(printf 'j%.0s' $(seq 400))"
   sleep 2

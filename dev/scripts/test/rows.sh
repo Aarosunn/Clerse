@@ -527,7 +527,6 @@ s_RESTART() {
   wait_ui "any(.sections[]; .title == \"$title\")" 20 || { fail "the app does not follow the new daemon"; return 1; }
   row_msg="$after nodes and the saved sections came back; the app shows what the new daemon says"
 }
-s_C33() { s_RESTART; }
 
 s_S4() { opens_and_closes keys '?'; }
 s_S31() { opens_and_closes click_on rail-Settings; }
@@ -586,7 +585,7 @@ row C27 row_C27
 reset_view
 row V13 s_V13
 row V7 s_V7
-row C33 s_C33
+row C33 s_RESTART
 row S17 row_S17
 row S4 s_S4
 row S31 s_S31
