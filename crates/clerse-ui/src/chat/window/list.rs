@@ -376,6 +376,14 @@ impl ThreadWindow {
         self.rect().w / self.win.scale - 2. * WINDOW_BORDER
     }
 
+    /// How wide the rows are; `column`: the reading column, in a window that has one.
+    pub(super) fn row_width(&self, big: bool, column: Option<f32>) -> f32 {
+        column.unwrap_or_else(|| {
+            let pads = self.list_pads(big);
+            self.body_width() - pads.left - pads.right
+        })
+    }
+
     /// The selected window's reading column: at most 680 px, or 80% of a full screen.
     pub(super) fn reading(&self) -> ReadingColumn {
         reading_column(self.body_width(), self.expanded.is_some())

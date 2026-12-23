@@ -66,7 +66,7 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
     };
     let buttons = vec![
         key("y", "allow once", true),
-        key("a", "always allow clippy", false),
+        key("a", "always allow Bash in this project", false),
         key("n", "deny", false),
     ];
     permission_card_with_soon(title, command, "41 s left", false, buttons, preview)

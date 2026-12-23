@@ -31,12 +31,14 @@ fn pending_request_is_a_card_in_its_thread() {
         opts,
         [
             ("y", "allow once"),
-            ("a", "always allow Bash"),
+            ("a", "always allow Bash in this project"),
             ("n", "deny"),
             ("d", "defer"),
             ("r", "deny and tell Claude why"),
         ]
     );
+    let short = card.options.iter().find_map(|o| o.short.as_deref());
+    assert_eq!(short, Some("always allow Bash"), "for a narrow card");
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
     // The card offers no more than the request takes.
     for (allow, keys) in [
@@ -305,8 +307,41 @@ fn a_claude_card_says_what_its_edit_does() {
     let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,
-        ["allow once", "always allow edits", "reject", "defer"]
+        [
+            "allow once",
+            "always allow Edit in this project",
+            "reject",
+            "defer"
+        ]
     );
+}
+
+/// An "always" would not keep it from asking again: the card has none, and says whose rule asks.
+#[test]
+fn a_card_that_a_rule_raised_says_whose_and_offers_no_always() {
+    use clerse_protocol::RuleSource::{Local, Managed, Other, Project, User};
+    for (whose, rule) in [
+        (
+            Project,
+            "a rule in the project's settings (.claude/settings.json)",
+        ),
+        (
+            Local,
+            "a rule in your settings for this project (.claude/settings.local.json)",
+        ),
+        (User, "a rule in your own Claude settings"),
+        (Managed, "a rule in your organization's settings"),
+        (Other, "one of Claude's rules"),
+    ] {
+        let mut req = request("r1", 1, 4, "Bash", json!({"command": "python3 x.py"}));
+        req.allow = clerse_protocol::Allow::Once;
+        req.ask_rule = Some(whose);
+        let card = ask_card(req);
+        let says = "wants this asked every time, even if Bash is always allowed";
+        assert_eq!(card.details, [format!("asks because: {rule} {says}")]);
+        let keys: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, "yndr");
+    }
 }
 
 #[test]

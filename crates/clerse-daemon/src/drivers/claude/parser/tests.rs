@@ -582,6 +582,45 @@ fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
     }
 }
 
+/// Only the type `rule` is one. Recorded: `projectSettings`, with these parts (CLI 2.1.356).
+#[test]
+fn an_ask_rule_says_whose_it_is_and_nothing_else_is_one() {
+    let read = |why: Value| {
+        let mut line = json!({"type": "control_request", "request_id": "r", "request":
+            {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}});
+        let request = line["request"].as_object_mut().unwrap();
+        request.extend(why.as_object().unwrap().clone());
+        match parse_line(&line.to_string()).pop() {
+            Some(CliEvent::CanUseTool(a)) => {
+                assert_eq!(a.unknown, [], "{why}");
+                a.ask_rule
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    for (word, source) in [
+        ("projectSettings", RuleSource::Project),
+        ("localSettings", RuleSource::Local),
+        ("userSettings", RuleSource::User),
+        ("policySettings", RuleSource::Managed),
+        ("mcpServerPolicy", RuleSource::Other),
+    ] {
+        let rule = json!({"decision_reason_type": "rule", "decision_reason_rule_source": word,
+            "server_policy_ask_only": false});
+        assert_eq!(read(rule), Some(source), "{word}");
+    }
+    let unsaid = json!({"decision_reason_type": "rule"});
+    assert_eq!(read(unsaid), Some(RuleSource::Other));
+    assert_eq!(read(json!({})), None);
+    for other in ["asyncAgent", "other", "subcommandResults", "someday"] {
+        assert_eq!(
+            read(json!({"decision_reason_type": other})),
+            None,
+            "{other}"
+        );
+    }
+}
+
 #[test]
 fn rate_limit_event_reads_unified_windows_and_ignores_unknown_or_bad_entries() {
     let line = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","status":"allowed_warning","resetsAt":1800000000,"isUsingOverage":false,"overageStatus":"rejected","overageDisabledReason":"redacted","future":42,"unifiedWindows":{"five_hour":{"resetsAt":1800000000,"status":"allowed_warning","surpassedThreshold":0.9,"utilization":0.95},"seven_day":{"resetsAt":1800604800,"status":"allowed","utilization":0.5},"broken":{"resetsAt":"nope","utilization":0.2}}}}"#;
