@@ -1078,6 +1078,36 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
 }
 
 #[test]
+fn an_undo_that_waits_for_a_list_reads_it_again() {
+    let list = Call::NodeList { project_id: 1 };
+    let mut m = model();
+    let nodes = m.nodes.clone();
+    let delete = Call::NodeDelete { node_id: 2 };
+    let restore = Call::NodeRestore { node_id: 2 };
+    m.act("delete branch", vec![restore.clone()], vec![delete.clone()]);
+    m.on_response(&delete, Ok(Value::Null));
+    assert_eq!(m.undo(), [restore]);
+    m.on_disconnected("gone");
+    m.on_connected();
+    let unread = |m: &mut Model| {
+        let why = clerse_protocol::RpcError::new(ErrorCode::Internal, "disk");
+        m.on_response(&list, Err(why))
+    };
+    assert!(m.undo().is_empty(), "its answer is on its way");
+    assert_eq!(unread(&mut m), std::slice::from_ref(&list), "by itself");
+    assert!(unread(&mut m).is_empty(), "once");
+    for _ in 0..2 {
+        assert_eq!(m.undo(), std::slice::from_ref(&list));
+        assert_eq!(m.status, "still loading");
+        assert!(m.redo().is_empty(), "asked for already");
+        assert!(unread(&mut m).is_empty());
+    }
+    assert_eq!(m.redo(), std::slice::from_ref(&list));
+    m.on_response(&list, Ok(json!(nodes)));
+    assert_eq!(m.redo(), [delete], "the undo had reached the daemon");
+}
+
+#[test]
 fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
     let list = Call::NodeList { project_id: 1 };
     let old = || {

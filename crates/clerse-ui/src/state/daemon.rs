@@ -113,6 +113,7 @@ impl Model {
         self.listed.clear();
         self.lists_again.clear();
         self.turns_out.clear();
+        self.lists_failed.clear();
         self.asks_out.clear();
         if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
             self.shell_ask = None;
@@ -564,6 +565,7 @@ impl Model {
         }
         if !self.listed.contains(call) {
             self.listed.push(call.clone());
+        self.lists_failed.retain(|c| c != call);
         }
         let listed = |c: Call| self.listed.contains(&c);
         let node_there = |s: Surface, id: NodeId| {
@@ -804,6 +806,14 @@ impl Model {
                     }
                     Call::AgentNodes { agent_id } if e.code == ErrorCode::NotFound => {
                         self.settle_agent_answers(*agent_id, &[], true);
+                    Call::NodeList { .. }
+                    | Call::ViewList { .. }
+                    | Call::AsideList { .. }
+                    | Call::CollectionList {}
+                        if !self.lists_failed.contains(call) =>
+                    {
+                        self.lists_failed.push(call.clone());
+                    }
                     }
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);

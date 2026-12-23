@@ -340,6 +340,8 @@ pub struct Model {
     /// The lists the daemon has answered on this connection.
     listed: Vec<Call>,
     lists_again: Vec<Call>,
+    /// The lists that could not be read, the second time neither: `u` asks for them.
+    lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
     shells: crate::chat::shells::Book,
     pub running_shells: Vec<clerse_protocol::Shell>,
@@ -543,6 +545,7 @@ impl Model {
             lists_again: vec![],
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
+            lists_failed: vec![],
             commands_asked: BTreeSet::new(),
             commands_rev: 0,
             agents: Default::default(),
