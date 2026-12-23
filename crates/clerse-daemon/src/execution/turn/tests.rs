@@ -499,7 +499,6 @@ async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
     assert!(stop_pending(&turn.cancel));
 }
 
-/// A deadline can be decided once the reply that asked is over and the next one has the session.
 #[tokio::test]
 async fn a_late_deny_and_stop_stops_no_later_reply() {
     let (_dir, app, mut turn) = new_turn();
@@ -607,7 +606,6 @@ async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     }
 }
 
-/// The user deletes the branch while the CLI is still asked about the context of its last reply.
 #[tokio::test]
 async fn the_session_of_a_branch_deleted_before_it_was_idle_ends() {
     let (_dir, app, mut turn) = new_turn();
@@ -1303,7 +1301,6 @@ async fn a_shell_that_ends_in_its_own_turn_was_waited_for_and_can_be_told_there(
     assert_eq!(app.shells.count(), 0);
 }
 
-/// A client has no messages of an agent whose window is shut.
 #[tokio::test]
 async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
     use clerse_protocol::{ViewItem, ViewState};
@@ -1444,7 +1441,6 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
         script.says.send(completed(false)).unwrap();
         tokio::time::sleep(Duration::from_secs(hour - 1)).await;
         script.says.send(DriverEvent::Ask(asks)).unwrap();
-        // The user takes his time.
         tokio::time::sleep(Duration::from_secs(hour * 3)).await;
         assert!(script.open());
         let ask = open_request(&app).await;

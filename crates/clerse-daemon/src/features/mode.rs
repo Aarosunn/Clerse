@@ -223,7 +223,6 @@ fn put(
 ) -> Result<(), RpcError> {
     let prev = get_for_head(&app.store, head)?;
     let prev = (prev, bypass_cli(&app.store, head, prev));
-    // Those of another mode have to go (ADR 0009 / 0013): known before anything changes.
     let idle = idle_in(app, head)?;
     if let Some(cli) = cli {
         (app.store.set_setting(&scope(head), CLI_KEY, &json!(cli))).map_err(internal)?;

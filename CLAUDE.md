@@ -48,7 +48,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Ids are SQLite integers; timestamps are unix-ms UTC.
 - No hard-coded paths or separators: use `clerse_protocol::{socket_path, data_dir}` and the `directories` crate.
 - Parse CLI output defensively: unknown message types are ignored, never fatal.
-- Comments say what the code cannot, in 3 lines at most, and never excuse it: `crates/clerse-protocol/tests/comments.rs` checks this and says what to do instead.
+- Comments say what the code cannot, in 3 lines at most, and never excuse it: `crates/clerse-protocol/tests/comments.rs` checks this and says what to do instead. It also counts the comment lines of each area against a limit that only goes down (`LIMITS`; only the owner raises one) and refuses a comment on a test.
 
 ## Hard rules (reasoning: SPEC §10)
 - Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude`, `codex` or `agy` (Antigravity) binary.

@@ -80,7 +80,6 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
             && !argv.contains("--disallowedTools"),
         "{argv}"
     );
-    // ADR 0010: the same list as the chat's, for its prompt cache.
     let tools = format!("--tools {TOOLS} ");
     assert!(env.argv(0).contains(&tools), "{}", env.argv(0));
     assert!(argv.contains(&tools), "{argv}");

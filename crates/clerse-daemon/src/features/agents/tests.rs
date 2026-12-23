@@ -31,7 +31,6 @@ fn turn() -> TurnAgents {
     TurnAgents::new(1, 20)
 }
 
-/// Recorded: `agent_nested_ask`.
 #[test]
 fn what_an_agent_of_a_background_agent_asks_is_its_own_and_outlives_the_turn() {
     let dir = tempfile::tempdir().unwrap();

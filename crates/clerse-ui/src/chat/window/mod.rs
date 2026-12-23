@@ -156,8 +156,6 @@ pub enum RowHit {
     Attachment(usize),
     Answer(usize),
     Copy,
-    /// The edit button under the user's message: the bubble becomes an editor whose Save sends a
-    /// `turn.resend` with the new text (it takes the message's place, ADR 0024).
     Edit,
     Retry,
     Branch,
@@ -206,7 +204,6 @@ pub(super) enum SendMove {
 pub struct ThreadWindow {
     pub win: Rc<Win>,
     pub selected: bool,
-    /// Message cursor (j / k). Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
     pub input: Option<Entity<NoteEditor>>,
     pub rename: Option<Entity<TextInput>>,

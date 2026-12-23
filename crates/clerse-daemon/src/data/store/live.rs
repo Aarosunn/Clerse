@@ -130,8 +130,6 @@ impl Store {
         &self.text_waits
     }
 
-    /// In memory until the next [`Self::save_live_text`] or `save_node`; a crash before that loses it
-    /// (ADR 0021). Appends in place, so a long reply is not copied for every token.
     pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
         self.grow(id, |live| match &mut live.text {
             Some(text) => text.push_str(delta),

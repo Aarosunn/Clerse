@@ -1,6 +1,3 @@
-//! No turn leaves while its chat's `chat.set_mode` is unanswered; when that fails, the message goes
-//! back into the text box instead of running in the mode the chat had.
-
 use clerse_protocol::{
     AccountId, AttachmentInput, Call, Driver, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
     TurnOptions,

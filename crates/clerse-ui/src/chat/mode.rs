@@ -65,8 +65,6 @@ pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
     }
 }
 
-/// `of`: the chat's account, as Auto is another thing with each CLI (ADR 0029). While a reply runs
-/// it is that one's mode; the next message's stands in the tooltip and in the box.
 pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
     let mode_next = match of.not_its_bypass {
         true => PermissionMode::Auto,

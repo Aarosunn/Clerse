@@ -188,11 +188,8 @@ async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
 }
 
-/// `cargo test -p clerse-daemon --test daemon measure_turn_overhead -- --ignored --nocapture`
-/// Wall time of 6 turns with a process each, and of 6 in one live process. The fake answers at once: the
-/// start of the real CLI comes on top.
 #[tokio::test]
-#[ignore]
+#[ignore = "prints wall times: run it with --nocapture"]
 async fn measure_turn_overhead() {
     for (label, mb) in [("spawn every turn", 0), ("continue live process", 4096)] {
         let env = Env::new("allow").await;
@@ -386,7 +383,6 @@ async fn a_cli_that_ignores_the_interrupt_is_killed() {
     assert!(is_dead(fake_pids(&env)[0]), "before the turn is over");
 }
 
-/// Recorded (`interrupt_ask`): an interrupted CLI takes its open request back.
 #[tokio::test]
 async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     let env = Env::new("deny").await;

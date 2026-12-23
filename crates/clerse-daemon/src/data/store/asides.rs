@@ -14,7 +14,6 @@ const DENY_NOTE_OWED: &str = "aside_id IN (
     AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
 
 impl Store {
-    /// The cost of a call of the daemon's own (ADR 0014), as an `internal` btw that no list shows.
     pub fn record_internal_aside_cost(
         &self,
         project_id: ProjectId,
