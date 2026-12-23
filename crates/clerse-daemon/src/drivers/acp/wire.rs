@@ -14,9 +14,7 @@ pub use crate::drivers::rpc::event::{Answer, PlanStep, SlashCommand, Status, Tok
 pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 pub(super) const VERSION: i64 = 1;
-/// "Resource not found": the session does not exist any more.
 const SESSION_GONE: i64 = -32002;
-/// "Authentication required".
 pub(super) const SIGNED_OUT: i64 = -32000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +31,6 @@ pub enum Incoming {
         session_id: String,
         update: Update,
     },
-    /// The agent waits for an answer to something we could not read.
     Unreadable(RequestId),
     Ignored,
 }
@@ -57,8 +54,6 @@ pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
     unread_line(message::unread(start, end), start)
 }
 
-/// The agent waits for an answer, a prompt has its reply (the turn would never end without it), or
-/// something changed in a session.
 fn unread_line(line: Line, start: &[u8]) -> Incoming {
     match line {
         Line::UnreadRequest(id) => Incoming::Unreadable(id),
@@ -95,28 +90,24 @@ pub enum Update {
     Plan(Vec<PlanStep>),
     Commands(Vec<SlashCommand>),
     Mode(String),
-    /// All settings of the session again.
     Settings(Settings),
     Usage {
         used: u64,
         size: Option<u64>,
-        /// What the turn has used so far (agy's own addition). `None`: this only says how full the
-        /// session is.
         turn: Option<Tokens>,
     },
-    /// It can have changed what a tool call is about to do.
     Unreadable,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
-    /// The same for all pieces of a message. A fork can start after it.
     pub message_id: Option<String>,
     pub text: String,
 }
 
 fn update(mut params: Value) -> Option<Incoming> {
-    // Not `params["update"].take()`, which panics if `params` is no object.
+    // Not `params["update"].take()`, which panics if `params` is no object:
+    // https://docs.rs/serde_json/1/serde_json/enum.Value.html#impl-IndexMut%3CI%3E-for-Value
     let session_id = params["sessionId"].as_str()?.to_owned();
     let mut u = params.get_mut("update")?.take();
     let kind = u["sessionUpdate"].as_str()?;
@@ -148,7 +139,8 @@ fn update(mut params: Value) -> Option<Incoming> {
         "usage_update" => Update::Usage {
             used: u["used"].as_u64()?,
             size: u["size"].as_u64(),
-            // By reference: `take` needs the index that panics when `_meta` is no object.
+            // By reference: `take` needs the index that panics when `_meta` is no object:
+            // https://docs.rs/serde_json/1/serde_json/enum.Value.html#impl-IndexMut%3CI%3E-for-Value
             turn: Usage::deserialize(&u["_meta"]["antigravity"]["turnUsage"])
                 .ok()
                 .and_then(Usage::tokens),
@@ -173,7 +165,6 @@ fn chunk(update: &Value) -> Chunk {
     }
 }
 
-/// What is not text is named.
 fn block_text(block: &Value) -> String {
     let text = |v: &Value| v.as_str().map(str::to_owned);
     text(&block["text"])
@@ -185,7 +176,6 @@ fn block_text(block: &Value) -> String {
         })
 }
 
-/// Only what is new. A list replaces the earlier one.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolChange {
@@ -201,18 +191,15 @@ pub struct ToolChange {
     pub content: Shown<Vec<ToolContent>>,
     #[serde(default)]
     pub locations: Shown<Vec<Location>>,
-    /// `null` is "not said".
     #[serde(default)]
     pub raw_input: Value,
     #[serde(default)]
     pub raw_output: Value,
-    /// Free-form, e.g. why agy's own check did not allow it.
     #[serde(default, rename = "_meta")]
     pub meta: Value,
 }
 
 impl ToolChange {
-    /// Could all that says what it does be read?
     pub fn readable(&self) -> bool {
         self.title.readable()
             && self.kind.readable()
@@ -251,7 +238,6 @@ pub struct Location {
 pub enum ToolContent {
     Text(String),
     Diff(Diff),
-    /// Also a terminal of ours, which we never offered.
     Unknown,
 }
 
@@ -259,7 +245,6 @@ pub enum ToolContent {
 #[serde(rename_all = "camelCase")]
 pub struct Diff {
     pub path: String,
-    /// `None`: a new file.
     #[serde(default)]
     pub old_text: Option<String>,
     pub new_text: String,
@@ -280,10 +265,7 @@ impl<'de> Deserialize<'de> for ToolContent {
 pub enum AgentRequest {
     Permission(Box<PermissionAsk>),
     Form(FormAsk),
-    /// A file, a terminal, or a page to open.
-    Unsupported {
-        method: String,
-    },
+    Unsupported { method: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -308,19 +290,16 @@ struct PermissionOption {
 }
 
 impl PermissionAsk {
-    /// `None` also if there are several, because then they differ in something we do not show.
     fn only(&self, kind: &str) -> Option<&PermissionOption> {
         let mut of_kind = self.options.iter().filter(|o| o.kind == kind);
         of_kind.next().filter(|_| of_kind.next().is_none())
     }
 
-    /// The agent's own words for what "Allow" does.
     pub fn allow_name(&self) -> Option<&str> {
         self.only("allow_once").map(|o| o.name.as_str())
     }
 }
 
-/// Its questions, or those of an MCP server.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormAsk {
@@ -354,7 +333,6 @@ pub enum FieldKind {
         options: Vec<FieldOption>,
         multiple: bool,
     },
-    /// We cannot ask for it.
     Unknown,
 }
 
@@ -364,7 +342,6 @@ pub struct FieldOption {
     pub label: String,
 }
 
-/// The required ones first and in their order (a JSON object has none).
 fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::Error> {
     let schema = Value::deserialize(d)?;
     let properties = match &schema {
@@ -420,7 +397,6 @@ impl FieldKind {
     }
 }
 
-/// `enum: [value]` (names in `enumNames`), or `oneOf` / `anyOf: [{ const, title }]`.
 fn field_options(of: &Value) -> Option<Vec<FieldOption>> {
     let options: Option<Vec<FieldOption>> = if let Some(values) = of["enum"].as_array() {
         let names = &of["enumNames"];
@@ -449,7 +425,6 @@ fn field_options(of: &Value) -> Option<Vec<FieldOption>> {
 }
 
 impl Field {
-    /// `None`: it does not fit.
     fn value(&self, given: &[String]) -> Option<Value> {
         let one = || match given {
             [one] => Some(one.as_str()),
@@ -488,7 +463,6 @@ pub(super) const YES: &str = "Yes";
 pub(super) const NO: &str = "No";
 
 impl FormAsk {
-    /// Does it want nothing but a yes?
     fn no_fields(&self) -> bool {
         match &self.fields {
             Shown::Absent => true,
@@ -497,7 +471,6 @@ impl FormAsk {
         }
     }
 
-    /// `None` if an answer does not fit or a required one is missing.
     fn content(&self, choices: &BTreeMap<String, Vec<String>>) -> Option<Value> {
         let Shown::Is(fields) = &self.fields else {
             return None;
@@ -528,7 +501,6 @@ impl AgentRequest {
             "session/request_permission" => {
                 serde_json::from_value(params).ok().map(Self::Permission)
             }
-            // The other mode, `url`, is only for clients that announce it.
             "elicitation/create" if params["mode"].as_str().unwrap_or("form") == "form" => {
                 serde_json::from_value(params).ok().map(Self::Form)
             }
@@ -545,7 +517,6 @@ impl AgentRequest {
         }
     }
 
-    /// The translator also knows what the tool call said before.
     pub fn can_allow(&self) -> bool {
         match self {
             Self::Permission(a) => a.only("allow_once").is_some() && a.tool_call.readable(),
@@ -554,13 +525,11 @@ impl AgentRequest {
         }
     }
 
-    /// `None` if this request cannot take it.
     pub fn result(&self, answer: &Answer) -> Option<Value> {
         let selected = |option: &PermissionOption| json!({ "outcome": { "outcome": "selected", "optionId": option.option_id } });
         match (self, answer) {
             (_, Answer::Allow) if !self.can_allow() => None,
             (Self::Permission(a), Answer::Allow) => a.only("allow_once").map(selected),
-            // "always" is a rule in the agent, which we never make.
             (Self::Permission(a), Answer::Deny) => Some(
                 (a.options.iter().find(|o| o.kind == "reject_once"))
                     .map_or_else(|| self.cancelled(), selected),
@@ -573,7 +542,6 @@ impl AgentRequest {
         }
     }
 
-    /// Nobody decided, because the turn was stopped.
     pub fn cancelled(&self) -> Value {
         match self {
             Self::Form(_) => json!({ "action": "cancel" }),
@@ -582,12 +550,9 @@ impl AgentRequest {
     }
 }
 
-/// There is no Bypass: agy has it only as a flag of the process, which we never pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Edits in the project, and commands in agy's sandbox; it asks for the rest.
     Auto,
-    /// Asks before edits and commands. agy's own settings can still allow some.
     Ask,
 }
 
@@ -599,8 +564,6 @@ impl Access {
         }
     }
 
-    /// A stricter one is fine: agy has no Auto without its sandbox, for example. A mode we do not
-    /// know is not.
     pub fn covers(self, mode: &str) -> bool {
         mode == self.mode() || mode == ASK_MODE || mode == "plan"
     }
@@ -610,12 +573,10 @@ pub(super) const ASK_MODE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
-    /// `None`: the agent has no modes, or did not say.
     pub mode: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub models: Vec<Model>,
-    /// Of the current model.
     pub efforts: Vec<Choice>,
 }
 
@@ -623,7 +584,6 @@ pub struct Settings {
 pub struct Model {
     pub id: String,
     pub name: String,
-    /// Empty: it has no choice of effort, or the agent did not say.
     pub efforts: Vec<String>,
 }
 
@@ -643,7 +603,6 @@ pub(super) enum Setting {
 }
 
 impl Setting {
-    /// Its id too, in agy.
     pub fn name(self) -> &'static str {
         match self {
             Self::Model => "model",
@@ -680,7 +639,6 @@ impl Settings {
     }
 }
 
-/// They can come in groups.
 fn choices(options: &Value) -> Vec<Choice> {
     (options.as_array().into_iter().flatten())
         .flat_map(|option| match option["options"].as_array() {
@@ -691,8 +649,6 @@ fn choices(options: &Value) -> Vec<Choice> {
         .collect()
 }
 
-/// agy also lists every model with every effort, as `<model>-<effort>`: the only place that says
-/// which efforts a model has before it is chosen.
 fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
     let listed: Vec<&str> = (listed.as_array().into_iter().flatten())
         .filter_map(|m| m["modelId"].as_str())
@@ -714,13 +670,10 @@ fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
         .collect()
 }
 
-/// Sent whenever one is opened, so that nothing comes from the user's own agy settings.
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     pub cwd: PathBuf,
-    /// `None`: the agent's default.
     pub model: Option<String>,
-    /// Left out if the model does not have it.
     pub effort: Option<String>,
     pub access: Access,
     pub mcp_servers: Vec<Value>,
@@ -740,7 +693,6 @@ impl Open {
         });
         let method = match self {
             Self::New => "session/new",
-            // Not `session/load`, which would send the whole history again: our database has it.
             Self::Resume { session_id } => {
                 params["sessionId"] = json!(session_id);
                 "session/resume"
@@ -749,7 +701,6 @@ impl Open {
         (method, params)
     }
 
-    /// Only the reply to a resume does not repeat it.
     pub(super) fn opened(&self, reply: &Value) -> Option<String> {
         match (self, reply["sessionId"].as_str()) {
             (_, Some(id)) => Some(id.to_owned()),
@@ -762,7 +713,6 @@ impl Open {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub session_id: String,
-    /// `settings.mode` can be stricter than asked.
     pub settings: Settings,
 }
 
@@ -772,12 +722,10 @@ pub struct Agent {
     pub version: String,
     pub resume: bool,
     pub close: bool,
-    /// It counts the tokens of each turn that a model has answered (agy's own addition).
     pub counts_turns: bool,
 }
 
 impl Agent {
-    /// `None`: it speaks another version of the protocol.
     pub(super) fn parse(reply: &Value) -> Option<Self> {
         if reply["protocolVersion"].as_i64() != Some(VERSION) {
             return None;
@@ -850,8 +798,6 @@ impl PromptReply {
 }
 
 impl Usage {
-    /// The protocol does not say whether the input includes the cached tokens and the output the
-    /// thoughts; the total does. Ours include both.
     fn tokens(self) -> Option<Tokens> {
         let u = self;
         let cached = u.cached_read_tokens.saturating_add(u.cached_write_tokens);
