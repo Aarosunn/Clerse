@@ -713,7 +713,7 @@ impl Translator {
                             background(BackgroundLine::Told { task }, out);
                         }
                     }
-                    // An agent's report may have a turn of its own all the same: not recorded.
+                    // An agent's report may have a turn of its own all the same: until this one is over.
                     self.owed.retain(|o| o.agent || !told(o));
                 }
             }
@@ -751,6 +751,14 @@ impl Translator {
                         },
                     }
                 };
+                // Of an agent that ended in this turn the model was told in it, and no other turn follows
+                // (recorded 2026-12-22, CLI 2.1.356), unless the request that told it has failed.
+                let failed = matches!(end, End::Failed { .. });
+                self.owed.retain_mut(|o| {
+                    let had = o.report_due() && o.in_turn && o.seen;
+                    o.seen &= !(had && failed);
+                    !had || failed
+                });
                 if !self.model_answered && end != End::SessionGone {
                     self.model(model, out);
                 }

@@ -885,8 +885,8 @@ fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
     assert_eq!(texts(&c.told()), ["yours"]);
 }
 
-/// The model was asked something after the agent's end, so it may know. If the report comes in a turn of
-/// its own all the same, it is told; an empty turn is not, and a shell's is interrupted.
+/// The model was asked something after the agent's end, and so has its report: no turn follows (recorded
+/// 2026-12-22, CLI 2.1.356). One that does is for something else, and is interrupted.
 #[test]
 fn an_agent_that_ends_in_a_turn_of_ours() {
     for next in ["report", "empty", "shell"] {
@@ -910,10 +910,33 @@ fn an_agent_that_ends_in_a_turn_of_ours() {
                 c.says(requesting());
             }
         }
-        let woke = usize::from(next == "report");
-        assert_eq!(woken(&c.told()).len(), woke, "{next}");
-        let stops = usize::from(next == "shell");
-        assert_eq!(c.wrote().len(), stops, "{next}");
+        assert!(woken(&c.told()).is_empty(), "{next}");
+        assert_eq!(c.wrote(), ["interrupt"], "{next}");
+    }
+}
+
+/// Nobody has recorded what the CLI does with the report then: its process stays the second in which it
+/// can come.
+#[test]
+fn the_report_is_due_again_when_the_reply_that_had_it_fails() {
+    for fails in [false, true] {
+        let mut c = Chat::new(&[]);
+        c.send("two");
+        c.says(init());
+        c.says(started("a"));
+        c.ends("a");
+        c.says(requesting());
+        let mut end = result(None);
+        end["is_error"] = fails.into();
+        c.says(end);
+        c.told();
+        let due = (c.talk.agents_open(), c.talk.report_due());
+        assert_eq!(due, (fails, fails));
+        if fails {
+            reports(&mut c, "a");
+            assert_eq!(woken(&c.told()).len(), 1);
+            assert_eq!(c.wrote(), ["user"], "nothing was interrupted");
+        }
     }
 }
 
