@@ -1083,8 +1083,29 @@ async fn a_look_brings_the_models_of_codex_without_a_chat() {
     // Known now: no process starts for it again.
     chat.c.call("account.models", look).await;
     chat.c.call("account.list", json!({})).await;
-    assert_eq!(chat.log().matches("argv app-server").count(), 1);
+    let starts = |env: &Env| {
+        let log = std::fs::read_to_string(env.dir.path().join("codex.log")).unwrap();
+        log.matches("argv app-server").count()
+    };
+    assert_eq!(starts(&chat.env), 1);
     assert!(chat.sent("thread/start").is_empty());
+
+    // The next daemon has them at once, and asks again when somebody looks.
+    let Chat { mut env, c, .. } = chat;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let accounts = c.call("account.list", json!({})).await;
+    let accounts: Vec<Account> = serde_json::from_value(accounts).unwrap();
+    assert_eq!(accounts.last().unwrap().models.len(), 9);
+    assert_eq!(starts(&env), 1);
+    let look = json!({ "account_id": accounts.last().unwrap().id });
+    c.call("account.models", look).await;
+    let since = std::time::Instant::now();
+    while starts(&env) < 2 {
+        assert!(since.elapsed().as_secs() < 10);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 #[tokio::test]
