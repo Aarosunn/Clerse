@@ -13,7 +13,7 @@ use crate::features::spawned::{Calls, Spawned};
 use crate::features::{folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
     ProjectId, ViewId,
 };
 use std::collections::HashMap;
@@ -463,8 +463,8 @@ impl Turn {
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
-            let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, session.opened_at());
+            let old_files = (session.files_since())
+                .is_some_and(|at| folder::answered_since(&self.app, self.project_id, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);

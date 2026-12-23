@@ -8,7 +8,7 @@ use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
-use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus, ToolStop};
+use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{PermissionOutcome, ToolKind};
 use std::path::PathBuf;
 use std::time::Duration;
