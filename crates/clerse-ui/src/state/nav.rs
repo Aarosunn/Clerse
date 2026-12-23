@@ -247,6 +247,7 @@ impl Model {
         if self.oldest_request().is_none() {
             self.leave_modal();
         }
+        self.settle_lost_answers();
         Some(req)
     }
 
@@ -340,6 +341,15 @@ impl Model {
         self.ticked = Ticks::default();
         self.answers.clear();
         self.answers_of = None;
+    }
+
+    /// The answers so far wait for their card, which goes.
+    pub(super) fn keep_answers_so_far(&mut self) {
+        if let Some(id) = self.answers_of.take() {
+            let answers = std::mem::take(&mut self.answers);
+            let ticked = std::mem::take(&mut self.ticked);
+            (self.answers_kept).insert(id, (self.option_cursor, answers, ticked));
+        }
     }
 
     /// The answers so far are of one card. When another one comes to the front, they wait for

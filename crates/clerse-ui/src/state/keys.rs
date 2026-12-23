@@ -857,6 +857,7 @@ impl Model {
             return;
         };
         self.lost_reasons.remove(id);
+        self.lost_answers.remove(id);
         let Some(req) = self.permissions.iter().find(|p| p.request_id == *id) else {
             return;
         };
@@ -870,10 +871,27 @@ impl Model {
         self.sent_words.insert(id.clone(), (req.node_id, words));
     }
 
+    /// There is no daemon, so the card of `req` goes: it comes back if the request still waits then,
+    /// with the answer that got lost. Other words go to the chat's text box.
+    pub(super) fn card_away(&mut self, req: &PermissionRequest) {
+        if !self.lost_answers.contains_key(&req.request_id) {
+            return self.give_words_back(req);
+        }
+        let typed = self.hub_words(req).map(|words| (req.node_id, words.into()));
+        self.returned.extend(typed);
+    }
+
     /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
-    /// reach the daemon, goes to its chat's text box.
+    /// reach the daemon, goes to its chat's text box. Of an answer that may have reached it
+    /// [`Self::settle_lost_answers`] finds out.
     pub(super) fn give_words_back(&mut self, req: &PermissionRequest) {
         let id = &req.request_id;
+        if self.may_have_arrived(id) {
+            self.lost_reasons.remove(id);
+            self.answers_kept.remove(id);
+            return self.card_away(req);
+        }
+        self.lost_answers.remove(id);
         let at_hand = self.answers_of.as_ref() == Some(id);
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
@@ -887,14 +905,15 @@ impl Model {
                 words.extend(ticked.words.clone());
             }
         }
-        words.extend(crate::hub::live::request_left(
-            &mut self.menu,
-            req,
-            self.home.as_deref(),
-        ));
+        words.extend(self.hub_words(req));
         if !words.is_empty() {
             (self.returned).push((req.node_id, words.join("\n\n").into()));
         }
+    }
+
+    /// What the Hub held for `req`, which left.
+    fn hub_words(&mut self, req: &PermissionRequest) -> Option<String> {
+        crate::hub::live::request_left(&mut self.menu, req, self.home.as_deref())
     }
 
     /// What was typed in the Hub for a request that left while it was typed: once that is over, it
@@ -957,6 +976,7 @@ impl Model {
 
     /// The words written for request `id` that did not arrive, once.
     pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
+        self.lost_answers.remove(id);
         self.lost_reasons.remove(id).map(|w| w.1)
     }
 

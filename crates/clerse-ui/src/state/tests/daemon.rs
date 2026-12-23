@@ -1492,6 +1492,92 @@ fn a_reason_for_a_no_that_was_lost_is_there_again_only_if_the_request_still_wait
     }
 }
 
+/// The answers of a card in the user's words, when the last one got lost: the card has them again, or
+/// they are in the chat's box, or the daemon had them.
+#[test]
+fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
+    use clerse_protocol::PermissionOutcome::{self, Allowed, Cancelled, Pending};
+    let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
+    let input = json!({"questions": [question("one?"), question("two?")]});
+    let mut ask = permission("r1", "AskUserQuestion", input);
+    ask.tool_use_id = Some("t1".into());
+    let list = Call::NodeList { project_id: 1 };
+    let nodes = |outcome: PermissionOutcome, status| {
+        let mut reply = node(2, Some(1), Role::Assistant);
+        reply.status = status;
+        reply.content.tools = vec![clerse_protocol::ToolCall {
+            id: "t1".into(),
+            permission: Some(clerse_protocol::ToolPermission {
+                outcome,
+                requested_at: 1,
+                resolved_at: None,
+                message: None,
+            }),
+            ..Default::default()
+        }];
+        vec![node(1, None, Role::User), reply]
+    };
+    let lost = |written: bool| {
+        let mut m = model();
+        m.apply(Event::ControlRequest(ask.clone()));
+        m.answer_in_words("r1", 0, "mine");
+        let calls = m.answer_in_words("r1", 1, "too");
+        match written {
+            true => m.on_lost(9, &calls[0]),
+            false => m.on_never_written(9, &calls[0]),
+        }
+        m.on_disconnected("gone");
+        assert_eq!(m.returned, [], "not known yet");
+        (m, calls)
+    };
+    let both = || vec![(2, crate::chat::queue::Message::from("mine\n\ntoo"))];
+    for written in [true, false] {
+        // It still waits.
+        let (mut m, calls) = lost(written);
+        read_again(&mut m, json!([ask]));
+        m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
+        assert_eq!((m.returned.len(), m.question_index()), (0, 1));
+        assert_eq!(m.take_lost_reason("r1").as_deref(), Some("too"));
+        assert_eq!(m.answer_in_words("r1", 1, "too"), calls);
+        // It ended with the daemon.
+        let (mut m, _) = lost(written);
+        read_again(&mut m, json!([]));
+        m.on_response(&list, Ok(json!(nodes(Cancelled, NodeStatus::Error))));
+        assert_eq!(m.returned, both());
+        assert_eq!(m.take_lost_reason("r1"), None);
+    }
+    // The daemon had it, and says so at once or with the end of the reply.
+    let (mut m, _) = lost(true);
+    read_again(&mut m, json!([]));
+    m.on_response(&list, Ok(json!(nodes(Allowed, NodeStatus::Streaming))));
+    assert_eq!((m.returned.len(), m.lost_answers.len()), (0, 0));
+    for (outcome, back) in [(Allowed, vec![]), (Cancelled, both())] {
+        let (mut m, _) = lost(true);
+        read_again(&mut m, json!([]));
+        m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
+        assert_eq!((m.returned.len(), m.lost_answers.len()), (0, 1));
+        let node = nodes(outcome, NodeStatus::Done).remove(1);
+        m.apply(Event::NodeUpdated { node });
+        assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
+    }
+    // It was listed as waiting, and the daemon came to the lost answer after that.
+    let (mut m, _) = lost(true);
+    read_again(&mut m, json!([ask]));
+    m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        node_id: Some(2),
+        agent_id: None,
+        allowed: true,
+        reason: "allowed".into(),
+        outcome: Some(Allowed),
+        resolved_at: Some(5),
+        message: None,
+        tool_use_id: Some("t1".into()),
+    });
+    assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
+}
+
 /// The meter kept the number of the reply before it: the event that says it is stored was missed.
 #[test]
 fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
