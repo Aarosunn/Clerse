@@ -217,33 +217,53 @@ impl Workbench {
                 .show((), |_, _, _, _| chrome::sample_tag(), cx);
             frame = frame.overlay(sample);
         }
-        if let Some(notice) = self.no_daemon_notice(cx) {
+        if let Some(notice) = self.no_daemon_notice(c, cx) {
             frame = frame.overlay(notice);
         }
         frame.into_any_element()
     }
 
-    pub(crate) fn no_daemon_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn no_daemon_notice(&self, c: Rect, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = &self.live_ref()?.model;
-        let no = model.unreachable().filter(|_| model.project.is_none())?;
-        let button = no.button().map(|label| {
-            let press = cx.listener(|t, _: &gpui::ClickEvent, w, cx| {
+        let no = model.unreachable()?;
+        let button = no.offers().map(|offer| {
+            let press = cx.listener(move |t, _: &gpui::ClickEvent, w, cx| {
                 t.with_live(w, cx, |l| {
-                    l.model.perform(crate::hub::live::Action::RestartDaemon);
+                    l.model
+                        .perform(crate::hub::live::Action::RestartDaemon(offer));
                 });
             });
-            let button = ui::button(label, ui::ButtonKind::Primary)
+            let button = ui::button(offer.label(), ui::ButtonKind::Primary)
                 .icon(Icon::RotateCw)
                 .icon_size(14.)
-                .on_click("canvas-restart", press);
+                .on_click(("canvas-restart", offer as usize), press);
             let named = div().debug_selector(|| "canvas-restart".into());
             named.child(button).into_any_element()
         });
-        let words = ui::hub_empty(no.title(), Some(&no.why()), button).max_w(u(NOTICE_W));
+        let (title, why) = (no.title(), no.why());
+        let empty = model.project.is_none();
+        let words = match empty {
+            true => ui::hub_empty(title, Some(&why), button),
+            false => ui::hub_notice(title, Some(&why), button)
+                .bg(color(clerse_theme::tokens::WINDOW))
+                .occlude(),
+        };
+        let place = div().absolute().flex();
+        let (place, words) = match empty {
+            true => (
+                (place.top_0().left_0().size_full())
+                    .items_center()
+                    .justify_center(),
+                words.max_w(u(NOTICE_W)),
+            ),
+            false => {
+                let r = fit::notice_room(c, NOTICE_W);
+                let place = place.left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h));
+                (place.items_end(), words)
+            }
+        };
         let named = words.debug_selector(|| "canvas-no-daemon".into());
-        let middle = div().absolute().top_0().left_0().size_full().flex();
-        let middle = middle.items_center().justify_center().child(named);
-        Some(middle.into_any_element())
+        Some(place.child(named).into_any_element())
     }
 
     pub(crate) fn menu_layer(

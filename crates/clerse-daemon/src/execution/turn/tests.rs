@@ -755,8 +755,11 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
         stopped: Some(("go on".into(), Some(0.5))),
     });
     let id = turn.node.id;
-    let replayed = Some(clerse_protocol::Replayed { left_out: 2 });
-    turn.node.content.replayed = replayed;
+    let replayed = Some(clerse_protocol::Replayed {
+        left_out: 2,
+        views_left_out: vec![],
+    });
+    turn.node.content.replayed = replayed.clone();
     let prompt = Prompt {
         text: "all that was said, and: go on".into(),
         attachments: vec![],
@@ -1459,5 +1462,33 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
             .error
             .unwrap()
             .contains("no sign for an hour")
+    );
+}
+
+#[test]
+fn an_image_does_not_go_again_to_a_cli_that_takes_none() {
+    let (_dir, app, mut turn) = new_turn();
+    turn.setup.cli.driver = clerse_protocol::Driver::Antigravity;
+    let link = |kind: &str, title: &str, words: serde_json::Value| {
+        let item = serde_json::json!({"kind": kind, "title": title, "text": words["text"],
+            "media_type": words["media_type"], "data": words["data"]});
+        let item = serde_json::from_value(item).unwrap();
+        let (project, message) = (turn.project_id, turn.node.parent_id);
+        let state = clerse_protocol::ViewState::Open;
+        (app.store.insert_view(project, None, message, state, item)).unwrap()
+    };
+    let image = serde_json::json!({"media_type": "image/png", "data": "aGk="});
+    let image = link("image", "shot", image);
+    let note = link("note", "plan", serde_json::json!({"text": "try x"}));
+    let mut prompt = Prompt {
+        text: "go".into(),
+        attachments: vec![],
+    };
+    let (along, left_out) = turn.link_again(&mut prompt).unwrap();
+    assert_eq!(along, [note.id]);
+    assert_eq!(prompt.attachments.len(), 1);
+    assert_eq!(
+        (left_out[0].view_id, left_out[0].name.as_str()),
+        (image.id, "shot")
     );
 }

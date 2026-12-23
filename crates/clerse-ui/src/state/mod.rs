@@ -340,6 +340,8 @@ pub struct Model {
     /// The lists the daemon has answered on this connection.
     listed: Vec<Call>,
     lists_again: Vec<Call>,
+    /// The lists that could not be read, the second time neither: `u` asks for them.
+    lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
     shells: crate::chat::shells::Book,
     pub running_shells: Vec<clerse_protocol::Shell>,
@@ -480,6 +482,8 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
     folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    /// The agents that wait for the answer about their folder, of every workspace.
+    folder_waits: Vec<clerse_protocol::Agent>,
     /// Messages that were not sent, each for the text box of the line its node is on: the workbench
     /// takes them.
     pub returned: Vec<(NodeId, Message)>,
@@ -545,6 +549,7 @@ impl Model {
             heard: Default::default(),
             listed: vec![],
             lists_again: vec![],
+            lists_failed: vec![],
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -640,6 +645,7 @@ impl Model {
             allow_rules: vec![],
             folders: vec![],
             folder_asks: HashMap::new(),
+            folder_waits: vec![],
             returned: vec![],
             questions_wait: None,
             on_timeout: None,
