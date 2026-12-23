@@ -96,6 +96,35 @@ impl State {
             .collect()
     }
 
+    /// What to send for `answer` to `ask`, if that is open in `session` and can be answered so.
+    fn answer(&self, session: &str, ask: AskNumber, answer: &Answer) -> Result<Value, Error> {
+        let open = self.asks.get(&ask).filter(|open| open.session == session);
+        let open = open.ok_or(Error::AskGone)?;
+        let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
+        Ok(json!({ "id": open.id, "result": result }))
+    }
+
+    /// The same, for what is sent now.
+    fn take_answer(
+        &mut self,
+        session: &str,
+        ask: AskNumber,
+        answer: &Answer,
+    ) -> Result<Value, Error> {
+        let line = self.answer(session, ask, answer)?;
+        self.asks.remove(&ask);
+        // The agent does not confirm, so the chat hears it from us, and before all that follows
+        // from the answer.
+        if let Some(slot) = self.sessions.get(session) {
+            let denied = *answer == Answer::Deny;
+            slot.jump(Said {
+                in_turn: true,
+                message: Message::AskGone { ask, denied },
+            });
+        }
+        Ok(line)
+    }
+
     fn prompts_of(&self, session: &str) -> impl Iterator<Item = &OpenPrompt> {
         (self.prompts.values()).filter(move |p| p.session == session)
     }
@@ -351,45 +380,35 @@ impl Connection {
     }
 
     /// Answers an ask that came to the session `session`. After an error other than
-    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe. A no never waits.
+    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open.
     ///
-    /// It cannot tell whether the user saw all that the tool call does: call `Session::answer`.
+    /// A no never waits. A yes waits in the queue, and is looked at again when it is written: not
+    /// after a Stop, and not once `may` says that the tool call is no longer what the user saw.
+    ///
+    /// It cannot tell that by itself: call `Session::answer`.
     pub(super) async fn answer(
         &self,
         session: &str,
         ask: AskNumber,
         answer: &Answer,
+        may: Arc<AtomicBool>,
     ) -> Result<(), Error> {
-        let link = &self.shared.link;
-        // The place in the queue first: from here on nothing can fail between taking the ask and
-        // sending its answer.
-        let place = match answer {
-            Answer::Deny => None,
-            _ => Some(link.place(link.limits.request).await?),
-        };
-        {
-            let mut state = self.shared.state();
-            if let Some(open) = state.asks.get(&ask).filter(|open| open.session == session) {
-                let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
-                let line = json!({ "id": open.id, "result": result });
-                match place {
-                    Some(place) => place.send(line),
-                    None => link.deny(line),
-                }
-                state.asks.remove(&ask);
-                // The agent does not confirm, so the chat hears it from us, and before all that
-                // follows from the answer.
-                if let Some(slot) = state.sessions.get(session) {
-                    let denied = *answer == Answer::Deny;
-                    slot.jump(Said {
-                        in_turn: true,
-                        message: Message::AskGone { ask, denied },
-                    });
-                }
-                return Ok(());
-            }
+        let shared = &self.shared;
+        let link = &shared.link;
+        if *answer == Answer::Deny {
+            let no = shared.state().take_answer(session, ask, answer);
+            return no.map(|no| link.deny(no)).map_err(|e| link.why(e));
         }
-        Err(link.exit().map_or(Error::AskGone, Error::Closed))
+        let now = shared.state().answer(session, ask, answer).map(drop);
+        now.map_err(|e| link.why(e))?;
+        let (peer, session, answer) = (shared.clone(), session.to_owned(), answer.clone());
+        let said = link.allow(move || {
+            if !may.load(Ordering::SeqCst) {
+                return Err(Error::WrongAnswer);
+            }
+            peer.state().take_answer(&session, ask, &answer)
+        });
+        said.await.map_err(|e| link.why(e))
     }
 }
 
@@ -892,9 +911,9 @@ pub(super) mod tests {
         // The agent's own ids can come again.
         agy.asks(1, "a").await;
         let old = ask_of(&mut a).await;
-        a.answer(&connection, old, Answer::Allow).await.unwrap();
         let yes = json!({ "outcome": { "outcome": "selected", "optionId": "yes" } });
-        let sent = agy.sent().await;
+        let (said, sent) = tokio::join!(a.answer(&connection, old, Answer::Allow), agy.sent());
+        said.unwrap();
         assert_eq!((&sent["id"], &sent["result"]), (&json!(1), &yes));
         assert_eq!(sent["jsonrpc"], "2.0");
         agy.asks(1, "a").await;
@@ -913,6 +932,43 @@ pub(super) mod tests {
         agy.is_quiet();
         a.answer(&connection, new, Answer::Deny).await.unwrap();
         assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "no");
+    }
+
+    /// The yes waits in the queue, and the call becomes another one, or stays as it was shown.
+    #[tokio::test]
+    async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
+        for (update, sent) in [
+            (json!({ "rawInput": { "command": "rm" } }), false),
+            (json!({ "status": "pending" }), true),
+        ] {
+            let mut agy = play(Limits::default());
+            let connection = agy.connection.clone();
+            let mut session = agy.opens("s").await;
+            agy.prompted("s").await;
+            agy.asks(1, "s").await;
+            let ask = ask_of(&mut session).await;
+            let yes = tokio::spawn(session.answer(&connection, ask, Answer::Allow));
+            tokio::task::yield_now().await; // it is in the queue
+            let mut change = update.clone();
+            change["sessionUpdate"] = json!("tool_call_update");
+            change["toolCallId"] = json!("i");
+            agy.updates("s", change).await;
+            while timeout(Duration::from_millis(20), session.next())
+                .await
+                .is_ok()
+            {}
+            assert!(!yes.is_finished());
+            if sent {
+                assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "yes");
+                assert_eq!(yes.await.unwrap(), Ok(()));
+                continue;
+            }
+            let nothing = timeout(Duration::from_millis(50), agy.lines.recv()).await;
+            assert!(nothing.is_err(), "{nothing:?}");
+            assert_eq!(yes.await.unwrap(), Err(Error::WrongAnswer));
+            let no = session.answer(&connection, ask, Answer::Deny).await;
+            assert_eq!(no, Ok(()), "it is still open");
+        }
     }
 
     /// The agent does not read, and nothing more can wait for it: a yes cannot go out, a no does.

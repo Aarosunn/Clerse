@@ -6,6 +6,7 @@ use super::wire::{Answer, Open, Opened, SessionOptions};
 use std::collections::VecDeque;
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 
 pub struct Session {
@@ -36,7 +37,8 @@ impl Session {
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
     /// chat was opened on. The only caller of that, because only the translator knows whether the
     /// user could see all that `Allow` allows: a tool call can say more, or change, after its ask.
-    /// It takes in all that has arrived, looks now, and the returned future sends.
+    /// It takes in all that has arrived, and looks now; the returned future looks again when the yes
+    /// is written.
     pub fn answer(
         &mut self,
         connection: &Arc<Connection>,
@@ -44,16 +46,14 @@ impl Session {
         answer: Answer,
     ) -> impl Future<Output = Result<(), Error>> + Send + use<> {
         self.take_what_is_there();
-        let may = match (&answer, self.translator.can_allow(ask)) {
-            (Answer::Allow, Some(false)) => Err(Error::WrongAnswer),
+        let may = match (&answer, self.translator.may_allow(ask)) {
+            (Answer::Allow, Some(may)) if !may.load(Ordering::SeqCst) => Err(Error::WrongAnswer),
             (Answer::Allow, None) => Err(Error::AskGone),
-            (Answer::Allow, Some(true)) | (Answer::Deny | Answer::Choices(_), _) => Ok(()),
+            (Answer::Allow, Some(may)) => Ok(may),
+            (Answer::Deny | Answer::Choices(_), _) => Ok(Arc::new(AtomicBool::new(true))),
         };
         let (connection, session) = (connection.clone(), self.session_id().to_owned());
-        async move {
-            may?;
-            connection.answer(&session, ask, &answer).await
-        }
+        async move { connection.answer(&session, ask, &answer, may?).await }
     }
 
     /// A change of what is asked about may still wait to be read.

@@ -8,7 +8,7 @@
 //!   agent does not say it otherwise;
 //! - an ask is only ever an event; nothing here answers one;
 //! - an ask that does not show all it would allow says so ([`Ask::can_allow`]), and one whose tool
-//!   call changed after it was shown can no longer be allowed ([`Translator::can_allow`]);
+//!   call changed after it was shown can no longer be allowed ([`Translator::may_allow`]);
 //! - what the agent does while no turn is running is one [`Event::SelfTurn`] and nothing more.
 
 use super::connection::{AskNumber, Message, Said};
@@ -22,6 +22,8 @@ use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
 use clerse_protocol::{FileChange, FilePatch};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use crate::drivers::rpc::event::{
     Ask, AskKind, Event, Failure, FailureKind, InputOption, InputQuestion, Status, Tokens, ToolEnd,
@@ -66,7 +68,15 @@ struct WaitingAsk {
     number: AskNumber,
     /// The tool call it is about.
     tool_id: Option<String>,
-    can_allow: bool,
+    /// A yes that is on its way looks at it too.
+    may_allow: Arc<AtomicBool>,
+}
+
+impl WaitingAsk {
+    /// It is about something else now than the user saw.
+    fn changed(&self) {
+        self.may_allow.store(false, Ordering::SeqCst);
+    }
 }
 
 /// A tool call, put together from all that was said about it.
@@ -134,9 +144,14 @@ impl Translator {
     }
 
     /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was shown.
-    pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
+    pub(super) fn may_allow(&self, ask: AskNumber) -> Option<Arc<AtomicBool>> {
         let ask = self.asks.iter().find(|a| a.number == ask);
-        ask.map(|a| a.can_allow)
+        ask.map(|a| a.may_allow.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
+        Some(self.may_allow(ask)?.load(Ordering::SeqCst))
     }
 
     fn wake(&mut self, out: &mut VecDeque<Event>) {
@@ -167,7 +182,7 @@ impl Translator {
             // Whatever it changed was not shown.
             Update::Unreadable => {
                 self.open.iter_mut().for_each(|tool| tool.unread = true);
-                self.asks.iter_mut().for_each(|ask| ask.can_allow = false);
+                self.asks.iter().for_each(WaitingAsk::changed);
             }
             Update::ToolChanged(change) if !self.running && self.ended.contains(&change.id) => {}
             _ if !self.running => self.wake(out),
@@ -275,8 +290,8 @@ impl Translator {
         tool.apply(change);
         // The user saw what it was before: that can no longer be allowed.
         if asked && (tool.unread || shown != Some(tool.asked_about())) {
-            let asks = self.asks.iter_mut().filter(|ask| about(ask));
-            asks.for_each(|ask| ask.can_allow = false);
+            let asks = self.asks.iter().filter(|ask| about(ask));
+            asks.for_each(WaitingAsk::changed);
         }
         // A pending call is often announced before the model has written its input. A row cannot
         // change later, so it waits until there is something to show.
@@ -323,9 +338,9 @@ impl Translator {
                 tool.apply(tool_call);
                 // The same call asked about once more, and not the same any more.
                 if tool.unread || shown != tool.asked_about() {
-                    let earlier = |a: &&mut WaitingAsk| a.tool_id.as_ref() == Some(&tool.id);
-                    let earlier = self.asks.iter_mut().filter(earlier);
-                    earlier.for_each(|ask| ask.can_allow = false);
+                    let earlier = |a: &&WaitingAsk| a.tool_id.as_ref() == Some(&tool.id);
+                    let earlier = self.asks.iter().filter(earlier);
+                    earlier.for_each(WaitingAsk::changed);
                 }
                 tool.start(out);
                 let (what, whole) = tool.asked();
@@ -353,7 +368,7 @@ impl Translator {
         self.asks.push(WaitingAsk {
             number: ask,
             tool_id: tool_id.clone(),
-            can_allow,
+            may_allow: Arc::new(AtomicBool::new(can_allow)),
         });
         out.push_back(Event::Ask(Ask {
             id: ask,

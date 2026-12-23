@@ -256,34 +256,21 @@ impl Connection {
     ) -> Result<(), Error> {
         let shared = &self.shared;
         let link = &shared.link;
-        let closed = |e| match e {
-            Error::AskGone => link.exit().map_or(e, Error::Closed),
-            e => e,
-        };
         if *answer == Answer::Deny {
             let no = shared.state().take_answer(thread, ask, answer);
-            return no.map(|no| link.deny(no)).map_err(closed);
+            return no.map(|no| link.deny(no)).map_err(|e| link.why(e));
         }
-        let place = link.place(link.limits.request).await?;
         let now = shared.state().answer(thread, ask, answer).map(drop);
-        now.map_err(closed)?;
-        let (tell, told) = oneshot::channel();
-        let (shared, thread, answer) = (shared.clone(), thread.to_owned(), answer.clone());
-        place.send_late(move || {
-            let yes = shared.state().take_answer(&thread, ask, &answer);
+        now.map_err(|e| link.why(e))?;
+        let (peer, thread, answer) = (shared.clone(), thread.to_owned(), answer.clone());
+        let said = link.allow(move || {
+            let yes = peer.state().take_answer(&thread, ask, &answer);
             if yes.is_ok() {
-                shared.link.command_changes(); // it may be one that is allowed
+                peer.link.command_changes(); // it may be one that is allowed
             }
-            let (yes, said) = match yes {
-                Ok(yes) => (Some(yes), Ok(())),
-                Err(e) => (None, Err(e)),
-            };
-            let _ = tell.send(said);
             yes
         });
-        // Dropped with the queue: the process has ended.
-        let said = told.await.unwrap_or(Err(Error::AskGone));
-        said.map_err(closed)
+        said.await.map_err(|e| link.why(e))
     }
 
     /// The models the account can use, without the hidden ones.
@@ -344,7 +331,6 @@ impl ThreadEvents {
 }
 
 impl Drop for ThreadEvents {
-            limits_given: AtomicBool::new(false),
     fn drop(&mut self) {
         let mine = |slot: &Slot<Routed>| slot.belongs_to(&self.messages);
         self.shared.forget_thread(mine);
@@ -358,6 +344,7 @@ impl Shared {
             state: Mutex::default(),
             commands_ended: Notify::new(),
             windows: watch::Sender::new(Vec::new()),
+            limits_given: AtomicBool::new(false),
             unchecked: Once::new(),
             runtime: Handle::current(),
         }
