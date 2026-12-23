@@ -1749,7 +1749,11 @@ impl Model {
                     if was_streaming && aside.status != NodeStatus::Streaming {
                         self.status = match (&aside.status, &aside.content.error) {
                             (NodeStatus::Error, Some(e)) => format!("side question failed: {e}"),
-                            _ => format!("btw: {}", one_line(&aside.content.text, 160)),
+                            _ => {
+                                let words =
+                                    crate::btw::answer_start(&aside.content.text, false, 160);
+                                format!("btw: {words}")
+                            }
                         };
                     }
                     self.upsert_aside(aside);

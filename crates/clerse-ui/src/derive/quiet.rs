@@ -47,6 +47,8 @@ fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
         return format!("Agent {task}").trim_end().into();
     }
     let (verb, target) = tool_rows::said(t);
+    let folder = model.current_project().map_or("", |p| &p.path);
+    let target = tool_rows::in_folder(t, target, folder);
     let words = match (verb.as_str(), target.trim()) {
         ("$", "") => "A command".to_string(),
         ("$", command) => command.to_string(),

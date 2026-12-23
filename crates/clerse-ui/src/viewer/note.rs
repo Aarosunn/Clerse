@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use clerse_protocol::{Call, View, ViewId, ViewKind};
+use clerse_protocol::{Call, View, ViewId, ViewItem, ViewKind};
 
 use super::item_call;
 use crate::state::Model;
@@ -25,6 +25,24 @@ pub fn note_name(text: &str) -> String {
     if name.is_empty() { "note".into() } else { name }
 }
 
+/// The name of note `item` once it reads `text`: its first line, as long as the name it has was made
+/// from the text too. One that somebody gave it stays.
+pub fn note_name_after(item: &ViewItem, text: &str) -> String {
+    let was = item.text.as_deref().unwrap_or("");
+    let made = [
+        String::new(),
+        note_name(""),
+        note_name(was),
+        super::note_title(was),
+        crate::btw::pinned_name(was),
+    ];
+    if made.contains(&item.title) {
+        note_name(text)
+    } else {
+        item.title.clone()
+    }
+}
+
 /// The call that stores `text` in note View `view`, and names it after the text. `None` when the
 /// View is gone or is not a note.
 pub fn note_text_call(model: &Model, view: ViewId, text: &str) -> Option<Call> {
@@ -33,8 +51,8 @@ pub fn note_text_call(model: &Model, view: ViewId, text: &str) -> Option<Call> {
     if item.kind != ViewKind::Note {
         return None;
     }
+    item.title = note_name_after(&item, text);
     item.text = Some(text.to_string());
-    item.title = note_name(text);
     Some(item_call(view, item))
 }
 

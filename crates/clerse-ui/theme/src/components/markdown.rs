@@ -97,6 +97,27 @@ pub fn text_bytes(blocks: &[Block]) -> usize {
     blocks.iter().map(block_bytes).sum()
 }
 
+/// The words the first line of `b` shows, without any of its style.
+pub fn block_text(b: &Block) -> String {
+    let words = |v: &[Inline]| v.iter().map(|i| i.text.as_str()).collect::<String>();
+    let first = |v: &[Block]| {
+        (v.iter().map(block_text))
+            .find(|t| !t.trim().is_empty())
+            .unwrap_or_default()
+    };
+    match b {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
+        Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
+        Block::CodeBlock { text, .. } => text.clone(),
+        Block::Quote(inner) => first(inner),
+        Block::Rule => String::new(),
+        Block::Table { header, .. } => {
+            let cells: Vec<String> = header.iter().map(|c| words(c)).collect();
+            cells.join(" ")
+        }
+    }
+}
+
 pub fn inlines_bytes(v: &[Inline]) -> usize {
     v.iter().map(|i| i.text.len()).sum()
 }

@@ -23,7 +23,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::chat::queue::Message;
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
 /// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
@@ -1194,15 +1193,6 @@ pub use no_daemon::{NoDaemon, Press};
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub use clerse_protocol::is_task_tool;
-
-/// `text` on one line, at most `max` characters, "…" when cut.
-fn one_line(text: &str, max: usize) -> String {
-    let flat = shown(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    match flat.char_indices().nth(max) {
-        Some((i, _)) => format!("{}…", &flat[..i]),
-        None => flat,
-    }
-}
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()

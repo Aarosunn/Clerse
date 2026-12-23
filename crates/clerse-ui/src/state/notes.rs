@@ -109,7 +109,7 @@ impl Model {
             return;
         };
         if v.item.kind == ViewKind::Note {
-            v.item.title = crate::viewer::note_name(&u.text);
+            v.item.title = crate::viewer::note_name_after(&v.item, &u.text);
         }
         v.item.text = Some(u.text.clone());
         if std::mem::take(&mut u.waits) {
