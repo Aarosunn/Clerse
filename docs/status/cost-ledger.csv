@@ -59,3 +59,8 @@ date,test,model,total_cost_usd
 2026-12-23T04:35:00,v0.2.0 RC agents 23 Dec,haiku,0.109500
 2026-12-23T04:35:00,v0.2.0 RC ask rules in the app,haiku,0.012600
 2026-12-23T04:35:00,v0.2.0 RC ask rule local settings,haiku,0.004200
+2026-12-23T05:07:00,v0.2.0 RC R46 retest stopped by the limit,haiku,0.000000
+2026-12-23T08:28:00,v0.2.0 RC R46 retest three runs,haiku,0.022237
+2026-12-23T08:28:00,v0.2.0 RC R46 three processes without a last result at their cap,haiku,1.500000
+2026-12-23T08:28:00,v0.2.0 RC R45 retest auto and bypass,haiku,0.015862
+2026-12-23T08:28:00,v0.2.0 RC stop with two agents and the note once,haiku,0.019737
