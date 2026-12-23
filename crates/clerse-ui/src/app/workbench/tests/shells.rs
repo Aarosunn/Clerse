@@ -281,6 +281,18 @@ fn a_branch_with_running_shells_asks_before_it_goes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_shells_question_keeps_the_keys_from_the_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = ask_to_delete(cx);
+    let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+    let before = pan(cx);
+    cx.simulate_keystrokes("shift-h space");
+    settle(&wb, cx);
+    assert_eq!(pan(cx), before);
+    assert!(wb.read_with(cx, |t, _| !t.space_held));
+    assert!(asks(&wb, cx));
+}
+
+#[gpui::test]
 fn its_running_shells_are_stopped_when_the_user_says_so(cx: &mut TestAppContext) {
     let (wb, cx) = ask_to_delete(cx);
     click_on(cx, "shells-stop");

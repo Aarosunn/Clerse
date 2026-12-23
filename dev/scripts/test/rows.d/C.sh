@@ -36,9 +36,8 @@ c_register S1 S7 S10 S13 S14 S15 S16 S25 S28
 row_S1() {
   b_cw fresh || return 1
   capture "$live_work/s1-rail.png"
-  magick "$live_work/s1-rail.png" -crop 64x100+0+60 +repage -rotate 270 -resize 300% -colorspace Gray -negate -normalize "$live_work/s1-clerse.png"
   local rail_txt
-  rail_txt=$(tesseract "$live_work/s1-clerse.png" - --psm 6 2>/dev/null | tr -s ' \n' ' ')
+  rail_txt=$(OCR_TURN="-rotate 270" OCR_FINISH=-normalize ocr_text "$live_work/s1-rail.png" 64x100+0+60 | tr -s ' \n' ' ')
   grep -qiE "clerse|c1erse" <<<"$rail_txt" || { fail "rail lacks vertical 'clerse' label: $rail_txt"; return 1; }
   OC_MIN=120
   opens_and_closes pc 32 160 || { OC_MIN=300; fail "rail Add button (32,160) did not open drawer"; return 1; }
@@ -820,9 +819,8 @@ row_V2() {
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"Beta\",\"text\":\"two\"}}" | jq .id)
   c_views_reset "{\"split\":{\"dir\":\"column\",\"share\":0.5,\"a\":{\"leaf\":$v1},\"b\":{\"leaf\":$v2}}}" || return 1
   capture "$live_work/v2.png"
-  magick "$live_work/v2.png" -crop 160x32+755+124 +repage -resize 400% -colorspace Gray -threshold 55% -negate "$live_work/v2-hdr.png"
   local hdr
-  hdr=$(tesseract "$live_work/v2-hdr.png" - --psm 7 2>/dev/null | tr -s ' \n' ' ')
+  hdr=$(OCR_SCALE=400% OCR_TONE="-threshold 55%" OCR_PSM=7 ocr_text "$live_work/v2.png" 160x32+755+124 | tr -s ' \n' ' ')
   grep -qiE "Views.{1,4}2 ?$" <<<"$hdr" || { fail "Views window header does not read 'Views · 2': '$hdr'"; return 1; }
   row_msg="Views window header reads '$hdr' with 2 tiled cards"
 }

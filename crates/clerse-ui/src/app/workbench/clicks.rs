@@ -5,6 +5,7 @@ use super::*;
 use crate::chat::queue::Message;
 use crate::chat::window::{RowHit, RowId};
 use crate::terminal_text::shown;
+use crate::viewer;
 
 impl Workbench {
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,9 +130,16 @@ impl Workbench {
             }) else {
                 return;
             };
+            let read = cx
+                .background_executor()
+                .spawn(async move { viewer::file_item(&path) });
+            let item = read.await;
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    match crate::viewer::fill_card(&mut l.model, view, &path) {
+                    let filled = viewer::card_takes_file(&l.model, view)
+                        .and(item)
+                        .and_then(|item| viewer::fill_card_with(&mut l.model, view, item));
+                    match filled {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
@@ -152,12 +160,34 @@ impl Workbench {
         let Some(view) = crate::viewer::view_of_win(win) else {
             return;
         };
-        self.with_live(window, cx, |l| {
-            match crate::viewer::drop_on_card(&mut l.model, view, paths) {
-                Ok(calls) => l.send_all(calls),
-                Err(e) => l.model.set_error(e),
-            }
+        let Some(first) = paths.first().cloned() else {
+            return;
+        };
+        let refused = self.live_mut().and_then(|l| {
+            let e = viewer::card_takes_file(&l.model, view).err()?;
+            l.model.set_error(e);
+            Some(())
         });
+        if refused.is_some() {
+            return cx.notify();
+        }
+        let paths = paths.to_vec();
+        let read = cx
+            .background_executor()
+            .spawn(async move { viewer::file_item(&first) });
+        cx.spawn_in(window, async move |this, cx| {
+            let item = read.await;
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    match viewer::dropped_on_card(&mut l.model, view, &paths, item) {
+                        Ok(calls) => l.send_all(calls),
+                        Err(e) => l.model.set_error(e),
+                    }
+                })
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -373,13 +403,34 @@ impl Workbench {
             .collect();
         let line = |n: &NodeId| l.folded.get(n).or(l.win_of_node.get(n));
         let here = |v: &clerse_protocol::View| (v.node_id).is_some_and(|n| line(&n) == line(&node));
-        let (calls, back) = crate::viewer::pin_files(&mut l.model, node, &paths, here);
-        l.send_all(calls);
-        if let Some(view) = back {
-            crate::views::window::reveal(l, view);
-        }
-        l.dirty = true;
-        cx.notify();
+        let reads = match viewer::plan_pin(&mut l.model, &paths, here) {
+            viewer::Pin::Done(calls) => {
+                l.send_all(calls);
+                l.dirty = true;
+                return cx.notify();
+            }
+            viewer::Pin::Read(reads) => reads,
+        };
+        let read = cx
+            .background_executor()
+            .spawn(async move { viewer::read_pin(reads) });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |t, cx| {
+                let Source::Live(l) = &mut t.source else {
+                    return;
+                };
+                let (calls, back) = viewer::pinned_read(&mut l.model, node, read);
+                l.send_all(calls);
+                if let Some(view) = back {
+                    crate::views::window::reveal(l, view);
+                }
+                l.dirty = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn toggle_attachment_at(

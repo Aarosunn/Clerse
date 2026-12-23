@@ -40,26 +40,26 @@ enum End {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Peek<T> {
-    over: Option<(T, f64, f64)>,
+    hovered: Option<(T, f64, f64)>,
 }
 
 impl<T: Copy + PartialEq> Peek<T> {
     pub fn over(&mut self, tab: T, now: f64) -> bool {
         let away = motion::TAB_PEEK_AWAY_MS as f64;
-        let since = match self.over {
+        let since = match self.hovered {
             Some((t, since, last)) if t == tab && now - last <= away => since,
             _ => now,
         };
-        self.over = Some((tab, since, now));
+        self.hovered = Some((tab, since, now));
         let opens = now - since >= motion::TAB_PEEK_MS as f64;
         if opens {
-            self.over = None;
+            self.hovered = None;
         }
         opens
     }
 
     pub fn off(&mut self) {
-        self.over = None;
+        self.hovered = None;
     }
 }
 
@@ -71,13 +71,13 @@ pub struct Carry {
     mini: bool,
     t0: f64,
     home: Rect,
-    goal: (Place, Rect),
-    from: Rect,
-    gt: f64,
-    want: (Place, Rect),
-    since: f64,
+    gliding_to: (Place, Rect),
+    glide_from: Rect,
+    glide_since: f64,
+    under_pointer: (Place, Rect),
+    under_pointer_since: f64,
     landing: Option<Landing>,
-    still: bool,
+    motion_off: bool,
 }
 
 fn mix(a: f32, b: f32, k: f32) -> f32 {
@@ -97,23 +97,23 @@ impl Carry {
             mini,
             t0: now,
             home,
-            goal: (Place::Home, home),
-            from: home,
-            gt: now,
-            want: (Place::Home, home),
-            since: now,
+            gliding_to: (Place::Home, home),
+            glide_from: home,
+            glide_since: now,
+            under_pointer: (Place::Home, home),
+            under_pointer_since: now,
             landing: None,
-            still,
+            motion_off: still,
         }
     }
 
     #[cfg(test)]
     pub fn play(&mut self) {
-        self.still = false;
+        self.motion_off = false;
     }
 
     fn k(&self, m: motion::Motion, since: f64, now: f64) -> f32 {
-        if self.still {
+        if self.motion_off {
             1.
         } else {
             m.at((now - since) as f32)
@@ -130,15 +130,15 @@ impl Carry {
 
     pub fn over(&mut self, at: Pt, place: Place, rect: Rect, now: f64) {
         self.at = at;
-        if place != self.want.0 {
-            self.since = now;
+        if place != self.under_pointer.0 {
+            self.under_pointer_since = now;
         }
-        self.want = (place, rect);
+        self.under_pointer = (place, rect);
     }
 
     pub fn home_is(&mut self, home: Rect) {
         self.home = home;
-        for p in [&mut self.goal, &mut self.want] {
+        for p in [&mut self.gliding_to, &mut self.under_pointer] {
             if p.0 == Place::Home {
                 p.1 = home;
             }
@@ -146,25 +146,25 @@ impl Carry {
     }
 
     pub fn step(&mut self, now: f64) {
-        let settled = now - self.since >= motion::BOX_SETTLE_MS as f64;
-        if self.held() && (self.want.0 == self.goal.0 || settled) {
-            self.head_for(self.want, now);
+        let settled = now - self.under_pointer_since >= motion::BOX_SETTLE_MS as f64;
+        if self.held() && (self.under_pointer.0 == self.gliding_to.0 || settled) {
+            self.head_for(self.under_pointer, now);
         }
     }
 
     fn head_for(&mut self, to: (Place, Rect), now: f64) {
-        if to.0 != self.goal.0 {
-            self.from = self.box_at(now);
-            self.gt = now;
+        if to.0 != self.gliding_to.0 {
+            self.glide_from = self.box_at(now);
+            self.glide_since = now;
         }
-        self.goal = to;
+        self.gliding_to = to;
     }
 
     pub fn box_at(&self, now: f64) -> Rect {
         lerp(
-            self.from,
-            self.goal.1,
-            self.k(motion::BOX_GLIDE, self.gt, now),
+            self.glide_from,
+            self.gliding_to.1,
+            self.k(motion::BOX_GLIDE, self.glide_since, now),
         )
     }
 
@@ -177,11 +177,11 @@ impl Carry {
     }
 
     pub fn goes_in(&self) -> bool {
-        (self.landing).is_some_and(|l| l.end == End::Stands) && self.goal.0 != Place::Home
+        (self.landing).is_some_and(|l| l.end == End::Stands) && self.gliding_to.0 != Place::Home
     }
 
     pub fn goes_home(&self) -> bool {
-        self.landing.is_some() && self.goal.0 == Place::Home
+        self.landing.is_some() && self.gliding_to.0 == Place::Home
     }
 
     pub fn let_go(&mut self, place: Place, rect: Rect, now: f64) {
@@ -197,7 +197,7 @@ impl Carry {
     }
 
     pub fn lands_at(&mut self, rect: Rect) {
-        self.goal.1 = rect;
+        self.gliding_to.1 = rect;
     }
 
     pub fn becomes(&mut self, wide: f32) {
@@ -211,7 +211,7 @@ impl Carry {
     pub fn pose(&self, now: f64) -> Pose {
         if let Some(l) = self.landing {
             let e = self.k(motion::HELD_LAND, l.t, now);
-            let goal = self.goal.1;
+            let goal = self.gliding_to.1;
             let to = match l.end {
                 End::Stands => 1.,
                 End::Back => goal.w / self.wide,
@@ -223,7 +223,7 @@ impl Carry {
                 opacity: match l.end {
                     End::Stands => HELD_OPACITY,
                     End::Gone => mix(l.from.opacity, 0., e),
-                    End::Back if self.still => 0.,
+                    End::Back if self.motion_off => 0.,
                     End::Back => {
                         let k = ((now - l.t) as f32 / motion::HELD_LAND.ms as f32).min(1.);
                         l.from.opacity.min(2. - 2. * k)
@@ -250,11 +250,11 @@ impl Carry {
     }
 
     pub fn landed(&self, now: f64) -> bool {
-        (self.landing).is_some_and(|l| self.still || now - l.t >= motion::HELD_LAND.ms as f64)
+        (self.landing).is_some_and(|l| self.motion_off || now - l.t >= motion::HELD_LAND.ms as f64)
     }
 
     pub fn running(&self, now: f64) -> bool {
-        let runs = |m: motion::Motion, t: f64| !self.still && now - t < m.ms as f64;
+        let runs = |m: motion::Motion, t: f64| !self.motion_off && now - t < m.ms as f64;
         if self.landing.is_some() {
             return true;
         }
@@ -263,10 +263,10 @@ impl Carry {
         } else {
             motion::HELD_SHRINK
         };
-        self.want.0 != self.goal.0
+        self.under_pointer.0 != self.gliding_to.0
             || runs(grow, self.t0)
             || runs(motion::BOX_FADE, self.t0)
-            || runs(motion::BOX_GLIDE, self.gt)
+            || runs(motion::BOX_GLIDE, self.glide_since)
     }
 }
 

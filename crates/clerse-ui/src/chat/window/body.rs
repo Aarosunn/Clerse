@@ -70,6 +70,7 @@ impl ThreadWindow {
             context,
             model,
             effort,
+            ..
         } = composer
         else {
             return None;

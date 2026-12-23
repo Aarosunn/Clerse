@@ -369,7 +369,6 @@ s_M65() {
   wait_text "$ui_wait" "vim is not supported in" "${w%.*}x40+${x%.*}+$((${y%.*} - 36))" || { fail "no \"not supported\" note over the text box after /vim: ${OCR_TEXT:-}"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
-  # ADR 0036: the app keeps unsent text over its own restart.
   until_ok 5 box_kept /vim || { fail "/vim is not in the file of unsent text"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace -s 200
   until_ok 5 box_not_kept /vim || { fail "/vim is still in the box after BackSpace"; return 1; }

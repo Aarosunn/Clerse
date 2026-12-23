@@ -11,6 +11,7 @@ const DEFAULT_MODEL: &str = "Default";
 pub struct Own {
     pub account: AccountId,
     pub label: String,
+    pub model: Option<String>,
 }
 
 impl Own {
@@ -18,6 +19,7 @@ impl Own {
         Own {
             account: FIRST_ACCOUNT,
             label: label.into(),
+            model: None,
         }
     }
 }
@@ -38,9 +40,10 @@ impl Now {
         let id = choice.and_then(|c| c.account_id).unwrap_or(own.account);
         let shown = || {
             let a = account(accounts, id).filter(|_| id == own.account)?;
-            let is_it = |name: &str| with_account(accounts, id, name.into()) == own.label;
-            a.every_model()
-                .find(|m| is_it(&m.name))
+            let raw = own.model.as_deref()?.trim();
+            let named = model_display(accounts, id, raw);
+            (a.every_model().find(|m| m.id.eq_ignore_ascii_case(raw)))
+                .or_else(|| a.every_model().find(|m| m.name == named))
                 .map(|m| m.id.clone())
         };
         Now {
@@ -122,15 +125,14 @@ fn with_model(a: &Account, m: usize, old: Option<&TurnOptions>) -> TurnOptions {
     }
 }
 
-fn only_row(a: &Account, own: &Own, now: &Now) -> String {
+fn only_row(accounts: &[Account], a: &Account, own: &Own, now: &Now) -> String {
     if let Some(picked) = now.model.as_ref().filter(|_| a.id == now.account) {
         return picked.clone();
     }
-    if a.id != own.account || own.label == a.name {
-        return DEFAULT_MODEL.into();
+    match own.model.as_deref().filter(|_| a.id == own.account) {
+        Some(raw) => model_display(accounts, a.id, raw),
+        None => DEFAULT_MODEL.into(),
     }
-    let of_it = format!(" \u{b7} {}", a.name);
-    own.label.strip_suffix(&of_it).unwrap_or(&own.label).into()
 }
 
 fn rows(accounts: &[Account], levels: &[String], own: &Own, now: &Now) -> PickerRows {
@@ -147,7 +149,7 @@ fn rows(accounts: &[Account], levels: &[String], own: &Own, now: &Now) -> Picker
                 look: agent_look(a.driver),
                 name: a.name.clone().into(),
                 models: match a.models.as_slice() {
-                    [] => vec![only_row(a, own, now).into()],
+                    [] => vec![only_row(accounts, a, own, now).into()],
                     models => models.iter().map(|m| m.name.clone().into()).collect(),
                 },
             })

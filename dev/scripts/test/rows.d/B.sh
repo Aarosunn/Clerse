@@ -389,12 +389,7 @@ row_P24() {
   row_msg="junk refused; a card carries a ${left}s window (default 60); a timeout of 2 s fired:$ends"
 }
 
-ocr() {
-  local png=$1 crop=${2:-} tmp=$live_work/ocr.png
-  if [ -n "$crop" ]; then magick "$png" -crop "$crop" +repage -resize 300% -colorspace Gray -negate -normalize "$tmp"
-  else magick "$png" -resize 200% -colorspace Gray -negate -normalize "$tmp"; fi
-  tesseract "$tmp" - --psm 6 2>/dev/null
-}
+ocr() { OCR_SCALE=$([ -n "${2:-}" ] && echo 300% || echo 200%) OCR_FINISH=-normalize ocr_text "$1" "${2:-}"; }
 screen_has() {
   local png=$live_work/has.png
   capture "$png" || return 1

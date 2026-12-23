@@ -4,12 +4,15 @@ Cost check: the Cost, Context and Usage numbers, from the real Claude CLI's stdo
 to the Settings UI.
 
 Spends real quota (four Haiku turns, one on Sonnet), so the real turns run under lib/realrun.py: $0.50 per process, at
-most 6 processes. Then the app in a headless sway with the fake claude; the Usage and Cost pages are read back by OCR
-(magick, tesseract). Outputs under <.runs>/real/cost/: work/ (daemon data, expected.json), shots/, runs/<time>/.
+most 6 processes; their cost, tokens and context are checked against what the CLI printed. Then, free, two recorded
+turns (dev/fixtures/claude: tasks_chat, model_fable_turn) played by the fake claude, against numbers written by hand
+from those files: the rate limits, the cost report, and the Usage and Cost pages of the app in a headless sway, read
+back by OCR (magick, tesseract). Outputs under <.runs>/real/cost/: work/ (real run, summary.json), recorded/, shots/,
+runs/<time>/.
 
-  CLERSE_REAL=1 python3 dev/scripts/real/cost.py            # real turns, assertions, UI check
+  CLERSE_REAL=1 python3 dev/scripts/real/cost.py            # real turns, then the recorded ones and the UI check
   CLERSE_REAL=1 python3 dev/scripts/real/cost.py --no-ui    # without the UI check
-  python3 dev/scripts/real/cost.py --ui-only                # the UI check on work/ of an earlier run (no quota)
+  python3 dev/scripts/real/cost.py --ui-only                # only the recorded turns and the UI check (no quota)
 Exit status: 0 every check passed, 1 one did not.
 """
 
@@ -33,6 +36,30 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 OUT_BASE = runs_dir() / "real/cost"
 SHOTS_DIR = OUT_BASE / "shots"
 TMP_DIR = OUT_BASE / "work"
+RECORDED_DIR = OUT_BASE / "recorded"
+FIXTURES = Path(__file__).resolve().parents[3] / "dev/fixtures/claude"
+
+RECORDED_CHATS = (("Section Alpha", "tasks_chat"), ("Section Beta", "model_fable_turn"))
+RECORDED_WINDOWS = {
+    "five_hour": (0.5, 1_800_000_000_000),
+    "seven_day": (0.5, 1_800_604_800_000),
+    "seven_day_overage_included": (0.5, 1_800_000_000_000),
+}
+RECORDED_COST = {
+    "total_usd": 0.51202087,
+    "tokens": {"input_uncached": 59145, "input_cached": 114567, "output": 514},
+    "by_chat": {"Section Alpha": (0.00691687, 142662), "Section Beta": (0.505104, 31564)},
+    "by_model": {"claude-haiku-5-5": (0.00691687, 142662), "claude-fable-5-2": (0.505104, 31564)},
+}
+RECORDED_UI = {
+    "total": "$0.51",
+    "today_cents": "$0.51",
+    "avg_cents": "$0.02",
+    "by_canvas": [["cost-proj", "$0.51", "100.0%", "174k"]],
+    "by_chat": [["Section Alpha", "$0.01", "1.4%", "143k"], ["Section Beta", "$0.51", "98.6%", "32k"]],
+    "by_model": [["claude-haiku-5-5", "$0.01", "1.4%", "143k"], ["claude-fable-5-2", "$0.51", "98.6%", "32k"]],
+    "usage_pcts": ["50%"],
+}
 
 PROCESS_CAP_USD = 0.50
 MAX_NEW_PROCESSES = 6
@@ -105,38 +132,6 @@ def cli_turn_usage(result_msg: dict[str, Any]) -> dict[str, int] | None:
     return fields if sum(fields.values()) > 0 else None
 
 
-def cli_rate_limit_windows(msg: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    info = msg.get("rate_limit_info")
-    if not isinstance(info, dict):
-        return {}
-
-    def parse_entry(entry: Any) -> dict[str, Any] | None:
-        if not isinstance(entry, dict):
-            return None
-        util = entry.get("utilization")
-        resets = entry.get("resetsAt")
-        if not isinstance(util, (int, float)) or not isinstance(resets, (int, float)):
-            return None
-        return {
-            "utilization": float(util),
-            "resets_at": int(resets) * 1000,
-            "status": str(entry.get("status") or ""),
-        }
-
-    out: dict[str, dict[str, Any]] = {}
-    uw = info.get("unifiedWindows")
-    if isinstance(uw, dict):
-        for k, entry in uw.items():
-            parsed = parse_entry(entry)
-            if parsed is not None:
-                out[str(k)] = parsed
-    if not out and isinstance(info.get("rateLimitType"), str):
-        parsed = parse_entry(info)
-        if parsed is not None:
-            out[info["rateLimitType"]] = parsed
-    return out
-
-
 class CostHarness(DaemonHarness):
     def __init__(self, daemon_bin: Path, base_dir: Path):
         super().__init__(daemon_bin, base_dir, REAL_CLAUDE_BIN, REAL_MODEL,
@@ -146,33 +141,6 @@ class CostHarness(DaemonHarness):
     def prepare_fresh(self) -> None:
         self.prepare_dirs(fresh=True)
         (self.project_dir / "hello.txt").write_text("Hello from costcheck project\n", encoding="utf-8")
-
-
-def format_cents(v: float) -> str:
-    v = v if (v == v and v > 0.0) else 0.0
-    total_cents = round(v * 100.0)
-    dollars, cents = divmod(total_cents, 100)
-    return f"${dollars:,}.{cents:02d}"
-
-
-def format_money(v: float) -> str:
-    if not (v == v and v > 0.0):
-        return "$0"
-    if v >= 1000.0:
-        return f"${v / 1000.0:.1f}k"
-    if v >= 1.0:
-        return f"${round(v)}"
-    return format_cents(v)
-
-
-def format_tokens(v: int) -> str:
-    if v >= 1_000_000_000:
-        return f"{v / 1e9:.1f}B"
-    if v >= 1_000_000:
-        return f"{v / 1e6:.1f}M"
-    if v >= 1_000:
-        return f"{round(v / 1e3)}k"
-    return str(v)
 
 
 def wait_context_settled(client: DaemonClient, node_id: int, timeout: float = 5.0) -> dict[str, Any] | None:
@@ -501,72 +469,17 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 "the CLI's context answer or the daemon's is missing: nothing to compare",
             )
 
-        all_new_lines = read_new_ndjson_lines(before_all)
-        expected_windows: dict[str, dict[str, Any]] = {}
-        for _, m in all_new_lines:
-            if m.get("type") == "rate_limit_event":
-                for k, w in cli_rate_limit_windows(m).items():
-                    expected_windows[k] = w
-
-        daemon_usage = c.call("settings.get", {"scope": "global", "key": "usage.claude"})
-        if not expected_windows:
-            record("(d) usage.claude", "rate_limit_event lines", str(daemon_usage), False, "the CLI printed none: nothing to compare")
-        else:
-            got_windows = (daemon_usage or {}).get("windows", {})
-            ok_u = True
-            diffs: list[str] = []
-            for k, ew in expected_windows.items():
-                gw = got_windows.get(k)
-                if not gw:
-                    ok_u = False
-                    diffs.append(f"missing {k}")
-                else:
-                    if abs(gw["utilization"] - ew["utilization"]) > 1e-9 or gw["resets_at"] != ew["resets_at"]:
-                        ok_u = False
-                        diffs.append(f"{k}: exp={ew} got={gw}")
-            exp_summary = ", ".join(
-                f"{k}={round(w['utilization']*100)}%@{w['resets_at']}" for k, w in sorted(expected_windows.items())
-            )
-            got_summary = ", ".join(
-                f"{k}={round(w['utilization']*100)}%@{w['resets_at']}" for k, w in sorted(got_windows.items())
-            )
-            record("(d) usage.claude", exp_summary, got_summary, ok_u, "; ".join(diffs))
-
         ledger_usd = run_spend(REAL_OUT_DIR, micros(PROCESS_CAP_USD)).usd / 1_000_000.0
         print(f"Real spend charged to the ledger at exit: ${ledger_usd:.6f} across {len(new_files)} processes", flush=True)
-
-        def ui_rows(key: str, name: str) -> list[dict[str, str]]:
-            return [
-                {
-                    "name": r[name],
-                    "cost": format_cents(r["usd"]),
-                    "share": f"{(r['usd'] / cost_rep['total_usd'] * 100.0):.1f}%",
-                    "tokens": format_tokens(r["tokens"]),
-                }
-                for r in cost_rep[key]
-            ]
 
         summary = {
             "project_name": proj_name,
             "cost_report": cost_rep,
-            "daemon_usage": daemon_usage,
             "ledger_usd": ledger_usd,
             "new_files": [p.name for p in new_files],
             "checks": checks,
-            "ui_expected": {
-                "total": format_money(cost_rep["total_usd"]),
-                "today_cents": format_cents(cost_rep["days"][-1]["usd"]),
-                "avg_cents": format_cents(cost_rep["total_usd"] / len(cost_rep["days"])),
-                "by_canvas": ui_rows("by_canvas", "name"),
-                "by_chat": ui_rows("by_chat", "name"),
-                "by_model": ui_rows("by_model", "model"),
-                "usage_pcts": {
-                    k: f"{round(max(0.0, min(1.0, w['utilization'])) * 100.0)}%"
-                    for k, w in sorted(((daemon_usage or {}).get("windows") or {}).items())
-                },
-            },
         }
-        (TMP_DIR / "expected.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        (TMP_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         all_ok = all(ch["pass"] for ch in checks)
         return all_ok, summary
     finally:
@@ -574,19 +487,63 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
 
 
 def ocr_crop(png_path: Path, crop: str | None = None) -> str:
-    tmp = TMP_DIR / "ocr-tmp.png"
-    cmd = ["magick", str(png_path)]
-    if crop:
-        cmd += ["-crop", crop, "+repage", "-resize", "300%"]
-    else:
-        cmd += ["-resize", "200%"]
-    cmd += ["-colorspace", "Gray", "-negate", "-normalize", str(tmp)]
-    subprocess.run(cmd, check=True)
-    res = subprocess.run(["tesseract", str(tmp), "-", "--psm", "6"], capture_output=True, text=True, check=True)
+    res = subprocess.run(
+        ["bash", "-c", 'source "$1" && OCR_SCALE=$4 OCR_FINISH=-normalize ocr_text "$2" "$3"', "ocr",
+         str(REPO_ROOT / "dev/scripts/lib/names.sh"), str(png_path), crop or "", "300%" if crop else "200%"],
+        capture_output=True, text=True, check=True)
     return " ".join(res.stdout.split())
 
 
-def run_ui_checks(daemon_bin: Path, summary: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
+def run_recorded_checks(daemon_bin: Path) -> tuple[bool, list[dict[str, Any]]]:
+    claude = RECORDED_DIR / "claude.sh"
+    play = RECORDED_DIR / "play.sh"
+    h = DaemonHarness(daemon_bin, RECORDED_DIR, claude, extra_dirs=(RECORDED_DIR / "cost-proj",))
+    h.prepare_dirs(fresh=True)
+    claude.write_text(f'#!/bin/sh\n. "{play}"\nexec "{daemon_bin.parent / "clerse-fake-claude"}" "$@"\n')
+    claude.chmod(0o755)
+    checks: list[dict[str, Any]] = []
+
+    def rec(name: str, expected: Any, actual: Any, ok: bool) -> None:
+        checks.append({"check": name, "expected": str(expected), "actual": str(actual), "pass": ok})
+        print(f"[{'PASS' if ok else 'FAIL'}] {name}: expected={expected} actual={actual}", flush=True)
+
+    def same(usd: float, tokens: int, row: dict[str, Any] | None) -> bool:
+        return row is not None and abs(row["usd"] - usd) < 1e-6 and row["tokens"] == tokens
+
+    c = h.start()
+    try:
+        pid = c.call("project.add", {"path": str(RECORDED_DIR / "cost-proj")})["id"]
+        c.call("events.subscribe", {"project_id": pid})
+        for title, fixture in RECORDED_CHATS:
+            play.write_text(f"export FAKE_CLAUDE_FIXTURE='{FIXTURES / fixture}.ndjson'\n")
+            root = c.call("branch.create", {"project_id": pid})["id"]
+            c.call("chat.update", {"node_id": root, "title": title, "by": "owner"})
+            node, _ = c.wait_turn(c.call("turn.send", {"node_id": root, "prompt": fixture})["assistant_node"]["id"])
+            assert node["status"] == "done", f"{fixture}: {node}"
+
+        windows = (c.call("settings.get", {"scope": "global", "key": "usage.claude"}) or {}).get("windows") or {}
+        got = {k: (w["utilization"], w["resets_at"]) for k, w in windows.items()}
+        rec("(d) usage.claude", RECORDED_WINDOWS, got, got == RECORDED_WINDOWS)
+
+        tz_offset_min = int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60)
+        rep_ = c.call("usage.cost", {"days": 30, "tz_offset_min": tz_offset_min})
+        want = RECORDED_COST
+        rec("(e) usage.cost total", want["total_usd"], rep_["total_usd"], abs(rep_["total_usd"] - want["total_usd"]) < 1e-6)
+        rec("(e) usage.cost today", want["total_usd"], rep_["days"][-1]["usd"],
+            abs(rep_["days"][-1]["usd"] - want["total_usd"]) < 1e-6)
+        toks = {k: (rep_.get("tokens") or {}).get(k) for k in want["tokens"]}
+        rec("(e) usage.cost tokens", want["tokens"], toks, toks == want["tokens"])
+        for key, name in (("by_chat", "name"), ("by_model", "model")):
+            rows = {r[name]: r for r in rep_.get(key, [])}
+            rec(f"(e) usage.cost {key} names", sorted(want[key]), sorted(rows), sorted(rows) == sorted(want[key]))
+            for n, (usd, tokens) in want[key].items():
+                rec(f"(e) usage.cost {key} ({n})", (usd, tokens), rows.get(n), same(usd, tokens, rows.get(n)))
+    finally:
+        h.stop()
+    return all(ch["pass"] for ch in checks), checks
+
+
+def run_ui_checks(daemon_bin: Path) -> tuple[bool, list[dict[str, Any]]]:
     target_dir = daemon_bin.parent.parent
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
     live_out = TMP_DIR / "live-out"
@@ -599,7 +556,7 @@ set -euo pipefail
 export CARGO_TARGET_DIR="{target_dir}"
 source "{REPO_ROOT}/dev/scripts/lib/live.sh"
 live_init "{live_out}"
-cp -a "{TMP_DIR}/data/." "$live_work/data/"
+cp -a "{RECORDED_DIR}/data/." "$live_work/data/"
 trap live_end EXIT
 live_start
 live_still || true
@@ -652,7 +609,7 @@ capture "{SHOTS_DIR}/model.png"
 
     subprocess.run(["bash", str(driver_sh)], check=True)
 
-    ui_exp = summary["ui_expected"]
+    ui_exp = RECORDED_UI
     ui_checks: list[dict[str, Any]] = []
 
     def has_word(want: str, text: str) -> bool:
@@ -663,23 +620,18 @@ capture "{SHOTS_DIR}/model.png"
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: expected={expected} | ocr={actual[:180]}", flush=True)
 
     usage_png = SHOTS_DIR / "usage.png"
-    if ui_exp["usage_pcts"]:
-        usage_pct_txt = ocr_crop(usage_png, "60x100+1255+210")
-        for k, pct in ui_exp["usage_pcts"].items():
-            rec(f"UI Usage ({k})", pct, usage_pct_txt, has_word(pct, usage_pct_txt))
-    else:
-        usage_txt = ocr_crop(usage_png, "880x700+478+120")
-        rec("UI Usage (empty)", "No report yet", usage_txt, "No report yet" in usage_txt)
+    usage_pct_txt = ocr_crop(usage_png, "60x100+1255+210")
+    for pct in ui_exp["usage_pcts"]:
+        rec("UI Usage", pct, usage_pct_txt, has_word(pct, usage_pct_txt))
 
     canvas_png = SHOTS_DIR / "canvas.png"
     cost_top_txt = ocr_crop(canvas_png, "880x260+478+110")
     rec("UI Cost 30d total", ui_exp["total"], cost_top_txt, has_word(ui_exp["total"], cost_top_txt))
 
     canvas_tbl_txt = ocr_crop(canvas_png, "800x65+520+815")
-    for row in ui_exp["by_canvas"]:
-        need = [row["name"], row["cost"], row["share"], row["tokens"]]
+    for need in ui_exp["by_canvas"]:
         ok = all(has_word(x, canvas_tbl_txt) for x in need)
-        rec(f"UI Cost Canvas ({row['name']})", " ".join(need), canvas_tbl_txt, ok)
+        rec(f"UI Cost Canvas ({need[0]})", " ".join(need), canvas_tbl_txt, ok)
 
     tip_png = SHOTS_DIR / "tooltip.png"
     tip_txt = ocr_crop(tip_png, "270x130+1010+475")
@@ -688,17 +640,15 @@ capture "{SHOTS_DIR}/model.png"
 
     sec_png = SHOTS_DIR / "section.png"
     sec_tbl_txt = ocr_crop(sec_png, "800x160+520+725")
-    for row in ui_exp["by_chat"]:
-        need = [row["name"], row["cost"], row["share"], row["tokens"]]
+    for need in ui_exp["by_chat"]:
         ok = all(has_word(x, sec_tbl_txt) for x in need)
-        rec(f"UI Cost Section ({row['name']})", " ".join(need), sec_tbl_txt, ok)
+        rec(f"UI Cost Section ({need[0]})", " ".join(need), sec_tbl_txt, ok)
 
     mod_png = SHOTS_DIR / "model.png"
     mod_tbl_txt = ocr_crop(mod_png, "800x160+520+725")
-    for row in ui_exp["by_model"]:
-        need = [row["name"], row["cost"], row["share"], row["tokens"]]
+    for need in ui_exp["by_model"]:
         ok = all(has_word(x, mod_tbl_txt) for x in need)
-        rec(f"UI Cost Model ({row['name']})", " ".join(need), mod_tbl_txt, ok)
+        rec(f"UI Cost Model ({need[0]})", " ".join(need), mod_tbl_txt, ok)
 
     return all(c["pass"] for c in ui_checks), ui_checks
 
@@ -707,7 +657,7 @@ def main() -> int:
     global REAL_OUT_DIR, REAL_CLAUDE_BIN, REAL_MODEL
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-ui", action="store_true", help="Skip headless UI screenshot/OCR checks")
-    ap.add_argument("--ui-only", action="store_true", help="Reuse the work dir of an earlier run and run the UI checks only")
+    ap.add_argument("--ui-only", action="store_true", help="Only the recorded turns and the UI check: no quota")
     args = ap.parse_args()
 
     if not args.ui_only:
@@ -723,19 +673,15 @@ def main() -> int:
     print(f"Using daemon: {daemon_bin}", flush=True)
     print(f"Using app:    {app_bin}", flush=True)
 
-    if args.ui_only:
-        summary = json.loads((TMP_DIR / "expected.json").read_text(encoding="utf-8"))
-        proto_ok = all(c["pass"] for c in summary.get("checks", []))
-    else:
-        proto_ok, summary = run_protocol_checks(daemon_bin)
-
+    proto_ok, summary = (True, {}) if args.ui_only else run_protocol_checks(daemon_bin)
+    recorded_ok, summary["recorded_checks"] = run_recorded_checks(daemon_bin)
     ui_ok = True
     if not args.no_ui:
-        ui_ok, ui_checks = run_ui_checks(daemon_bin, summary)
-        summary["ui_checks"] = ui_checks
-        (TMP_DIR / "expected.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        ui_ok, summary["ui_checks"] = run_ui_checks(daemon_bin)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    (TMP_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
-    return 0 if (proto_ok and ui_ok) else 1
+    return 0 if (proto_ok and recorded_ok and ui_ok) else 1
 
 
 if __name__ == "__main__":

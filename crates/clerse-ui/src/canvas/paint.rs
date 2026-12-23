@@ -265,21 +265,25 @@ pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
 pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+struct Probed {
+    anchors: Anchors,
+    last: LastOffsets,
+}
+
 fn paint_lines(
     bounds: Bounds<Pixels>,
     window: &mut Window,
     jobs: &[LineJob],
     obstacles: &[Rect],
-    anchors: &Anchors,
-    last: &LastOffsets,
+    probed: &Probed,
     cache: &RouteCache,
     stage: f32,
 ) {
     let z = scale_of(window);
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let a = anchors.borrow();
-    let mut last = last.borrow_mut();
+    let a = probed.anchors.borrow();
+    let mut last = probed.last.borrow_mut();
     let specs: Vec<LinkSpec> = jobs
         .iter()
         .map(|j| {
@@ -706,22 +710,26 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
     let (under, jobs): (Vec<LineJob>, Vec<LineJob>) =
         jobs.into_iter().partition(|j| j.kind == LinkKind::Branch);
+    let probed = Probed {
+        anchors: anchors.clone(),
+        last: last.clone(),
+    };
     let lines_under = {
-        let (anchors, last) = (anchors.clone(), last.clone());
+        let probed = probed.clone();
         let cache: RouteCache = Rc::default();
         paint_canvas(
             |_, _, _| {},
-            move |b, _, w, _| paint_lines(b, w, &under, &[], &anchors, &last, &cache, stage),
+            move |b, _, w, _| paint_lines(b, w, &under, &[], &probed, &cache, stage),
         )
         .absolute()
         .top_0()
         .left_0()
         .size_full()
     };
-    let (anchors, last, routes) = (anchors.clone(), last.clone(), routes.clone());
+    let routes = routes.clone();
     let lines = paint_canvas(
         |_, _, _| {},
-        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last, &routes, stage),
+        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &probed, &routes, stage),
     )
     .absolute()
     .top_0()

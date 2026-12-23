@@ -12,6 +12,7 @@ use crate::canvas::paint::Camera;
 use crate::canvas::scene::{Scene, WinId};
 
 static SCENE: Mutex<Value> = Mutex::new(Value::Null);
+static CARD_TAKES_KEYS: Mutex<bool> = Mutex::new(false);
 
 pub fn from_env() {
     let Some(path) = std::env::var_os("CLERSE_UI_MAP").filter(|p| !p.is_empty()) else {
@@ -30,6 +31,10 @@ pub fn from_env() {
             }
         }
     });
+}
+
+pub fn card_takes_keys(now: bool) {
+    *CARD_TAKES_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = now;
 }
 
 pub fn scene(
@@ -115,6 +120,8 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
         json!([round(size.width), round(size.height)]),
     );
     out.insert("marks".into(), marks.into());
+    let card = *CARD_TAKES_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    out.insert("card_takes_keys".into(), card.into());
     out.into()
 }
 
@@ -184,6 +191,15 @@ mod tests {
             (&m["moving"], &m["size"][0]),
             (&json!(false), &json!(1600.))
         );
+    }
+
+    #[test]
+    fn the_map_says_when_a_card_takes_keys() {
+        let says = || map(&json!({}), &[], size(px(1.), px(1.)))["card_takes_keys"].clone();
+        card_takes_keys(true);
+        assert_eq!(says(), json!(true));
+        card_takes_keys(false);
+        assert_eq!(says(), json!(false));
     }
 
     #[test]
