@@ -534,9 +534,9 @@ async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanw
     let deleted = crate::features::chat::delete_branch(&app, message).await;
     deleted.expect("it sees no turn there");
     let lost = start_own_turn(&app, whose, place, &Woke::Unknown, live);
-    let (_, live) = lost.expect_err("its place is gone");
+    let back = lost.err().expect("its place is gone");
     assert!(script.open());
-    drop(live);
+    drop(back);
     assert!(!script.open());
     assert_eq!(app.store.subtree(message).unwrap().len(), 2);
 }

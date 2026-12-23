@@ -146,6 +146,23 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
+    /// Replies can be stored again.
+    #[cfg(test)]
+    pub(crate) fn take_replies(&self) {
+        self.db().execute_batch("DROP TRIGGER no_replies").unwrap();
+    }
+
+    /// `table` can be neither read nor written, or again.
+    #[cfg(test)]
+    pub(crate) fn hide_table(&self, table: &str, hidden: bool) {
+        let (from, to) = match hidden {
+            true => (table.to_owned(), format!("hidden_{table}")),
+            false => (format!("hidden_{table}"), table.to_owned()),
+        };
+        let rename = format!("ALTER TABLE {from} RENAME TO {to}");
+        self.db().execute_batch(&rename).unwrap();
+    }
+
     /// No attachment can be stored any more.
     #[cfg(test)]
     pub(crate) fn refuse_attachments(&self) {
