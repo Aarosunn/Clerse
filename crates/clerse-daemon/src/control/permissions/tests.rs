@@ -582,6 +582,11 @@ async fn the_inbox_keeps_a_decision_that_the_event_log_did_not() {
     let request = app.perms.pending().pop().unwrap().request_id;
     respond(&app, &request, Decision::Deny, None, None).unwrap();
     let decided = inbox(&app, 0).unwrap().decided;
-    let [one] = &decided[..] else { panic!("{decided:?}") };
-    assert_eq!((one.request.request_id.as_str(), one.outcome), (request.as_str(), PermissionOutcome::Denied));
+    let [one] = &decided[..] else {
+        panic!("{decided:?}")
+    };
+    assert_eq!(
+        (one.request.request_id.as_str(), one.outcome),
+        (request.as_str(), PermissionOutcome::Denied)
+    );
 }

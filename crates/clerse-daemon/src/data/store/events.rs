@@ -58,7 +58,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("e.db");
         let old = Store::open_with(&path, &super::super::MIGRATIONS[..1]).unwrap();
-        let asked = |id: &str| format!(r#"{{"event":"control_request","request_id":"{id}","n":1}}"#);
+        let asked =
+            |id: &str| format!(r#"{{"event":"control_request","request_id":"{id}","n":1}}"#);
         let resolved = |id: &str, outcome: &str, at: i64| {
             format!(
                 r#"{{"event":"permission_resolved","request_id":"{id}","reason":"r{at}","outcome":"{outcome}","resolved_at":{at}}}"#
@@ -70,15 +71,27 @@ mod tests {
             ("control_request", asked("1:2")),
             ("control_request", asked("1:1")),
             ("permission_resolved", resolved("1:1", "allowed", 30)),
-            ("permission_resolved", r#"{"event":"permission_resolved","request_id":"1:2"}"#.into()),
+            (
+                "permission_resolved",
+                r#"{"event":"permission_resolved","request_id":"1:2"}"#.into(),
+            ),
         ] {
             old.insert_event(None, kind, &payload).unwrap();
         }
         drop(old);
         let new = Store::open(&path).unwrap();
         let rows = new.resolved_permissions(0, 10).unwrap();
-        let rows: Vec<_> = rows.iter().map(|(q, o, r, at)| (q.as_str(), o.as_str(), r.as_str(), *at)).collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(q, o, r, at)| (q.as_str(), o.as_str(), r.as_str(), *at))
+            .collect();
         let request = r#"{"request_id":"1:1","n":1}"#;
-        assert_eq!(rows, [(request, "allowed", "r30", 30), (request, "denied", "r10", 10)]);
+        assert_eq!(
+            rows,
+            [
+                (request, "allowed", "r30", 30),
+                (request, "denied", "r10", 10)
+            ]
+        );
     }
 }

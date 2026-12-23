@@ -521,11 +521,17 @@ mod tests {
         let project = store.add_project("/p/demo", "demo").unwrap().id;
         let app = App::for_test(store);
         app.store.hide_table("nodes", true);
-        let tick = call("TaskUpdate", json!({"taskId": "1", "status": "completed"}), "ok");
+        let tick = call(
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+            "ok",
+        );
         crate::log::take_said();
         on_btw_result(&app, project, 7, None, &tick);
         let said = crate::log::take_said();
-        let [line] = &said[..] else { panic!("{said:?}") };
+        let [line] = &said[..] else {
+            panic!("{said:?}")
+        };
         assert!(line.contains("its line could not be read"), "{line}");
     }
 }

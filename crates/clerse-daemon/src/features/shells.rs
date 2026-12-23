@@ -902,7 +902,9 @@ mod tests {
         app.store.hide_table("shells", true);
         tokio::time::sleep(USER_FIRST * 2).await;
         let said = crate::log::take_said();
-        let [line] = &said[..] else { panic!("{said:?}") };
+        let [line] = &said[..] else {
+            panic!("{said:?}")
+        };
         assert!(line.contains("could not read the shells to tell"), "{line}");
     }
 }
