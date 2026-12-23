@@ -396,17 +396,13 @@ pub struct NodeContent {
     /// window stays where it was ([`section_chat`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<NodeId>,
-    /// Assistant node, set a moment after its turn ended: files in the chat's git repository that
-    /// changed during the turn and that no edit in `tools` names. Absent: none, or not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_files: Option<ChangedFiles>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangedFiles {
-    /// Absolute, sorted, never empty.
     pub paths: Vec<String>,
-    /// Another turn ran in the same repository meanwhile: either of them may have changed them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
 }

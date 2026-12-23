@@ -72,7 +72,6 @@ pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
     from_folder(target, folder)
 }
 
-/// `path` from `folder` on, when it is inside; else whole.
 pub(super) fn from_folder(path: String, folder: &str) -> String {
     let folder = folder.trim_end_matches('/');
     if folder.is_empty() {

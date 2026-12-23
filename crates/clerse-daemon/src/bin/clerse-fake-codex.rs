@@ -17,7 +17,6 @@ mod recording;
 use recording::{find, steps};
 
 const LOG: &str = "FAKE_CODEX_LOG";
-/// More than one tick of the clock Linux stamps files with, as with any real command.
 const COMMAND_AFTER: Duration = Duration::from_millis(30);
 
 fn main() {

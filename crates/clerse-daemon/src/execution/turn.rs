@@ -101,9 +101,7 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) running: Running,
     pub(in crate::execution) calls: Option<Arc<Calls>>,
     pub(in crate::execution) spawned: Option<Spawned>,
-    /// From the start of the turn's own work until its end.
     pub(in crate::execution) changes: Option<changed::Watch>,
-    /// From its end on.
     pub(in crate::execution) found: Option<changed::Found>,
 }
 

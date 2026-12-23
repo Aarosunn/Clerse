@@ -483,7 +483,6 @@ pub enum Item {
     },
     Tool(ToolRow),
     ToolGroup(ToolGroup),
-    /// After a reply: files its commands changed that none of its edits names.
     Changed(ChangedRow),
     ToolsFolded(Vec<Item>),
     Plan(Vec<PlanStep>),
@@ -657,7 +656,6 @@ impl ToolRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChangedRow {
     pub row: ToolRow,
-    /// As an edit row's `target`: from the workspace's folder on.
     pub paths: Vec<String>,
 }
 

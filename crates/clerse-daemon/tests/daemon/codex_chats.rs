@@ -1566,7 +1566,6 @@ fn git_init(dir: &Path) {
     assert!(made.unwrap().success());
 }
 
-/// `script` with the recorded folder replaced by this chat's, so its edits name files there.
 async fn chat_writing(script: &[Value], writes: &str, git: bool) -> Chat {
     let env = Env::new("allow").await;
     let proj = env.proj();
@@ -1595,7 +1594,6 @@ async fn chat_writing(script: &[Value], writes: &str, git: bool) -> Chat {
 }
 
 impl Chat {
-    /// The lists that come for `ids`, in any order.
     async fn changed(&mut self, ids: &[i64]) -> Vec<ChangedFiles> {
         let mut found: Vec<Option<ChangedFiles>> = vec![None; ids.len()];
         while found.iter().any(Option::is_none) {

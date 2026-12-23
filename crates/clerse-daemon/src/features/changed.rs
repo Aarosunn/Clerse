@@ -1,6 +1,3 @@
-//! The files a turn changed that none of its edits names, whatever changed them: `git status` of
-//! the chat's repository at the turn's start and at its end (PROTOCOL.md, `changed_files`).
-
 use crate::App;
 use crate::execution::reply;
 use clerse_protocol::{ChangedFiles, NodeId, ToolCall, ToolKind};
@@ -16,15 +13,11 @@ use tokio::task::JoinHandle;
 
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const MOST_PATHS: usize = 5000;
-/// Linux stamps a write with its coarse clock, up to one tick (at most 10 ms) behind the one we read.
 const CLOCK_TICK: Duration = Duration::from_millis(20);
 
-/// Size and mtime; `None`: the path is not there.
 type Seen = Option<(u64, SystemTime)>;
-/// Every path `git status` lists, by its absolute path.
 type Snapshot = HashMap<PathBuf, Seen>;
 
-/// The turns that run now, by their repository; each one's flag: another one ran beside it.
 #[derive(Default)]
 pub(crate) struct Running(Mutex<Vec<(PathBuf, Arc<AtomicBool>)>>);
 
@@ -64,18 +57,15 @@ impl Drop for Entry {
     }
 }
 
-/// One turn, from its start on.
 pub(crate) struct Watch {
     entry: Entry,
     since: SystemTime,
     start: JoinHandle<Option<Snapshot>>,
 }
 
-/// What [`Watch::end`] finds: `None` when nothing, or when it cannot tell.
 pub(crate) type Found = JoinHandle<Option<ChangedFiles>>;
 
 impl Watch {
-    /// `None` outside a git repository.
     pub(crate) fn begin(app: &Arc<App>, cwd: &Path) -> Option<Watch> {
         let root = cwd.ancestors().find(|d| d.join(".git").exists())?;
         let since = SystemTime::now();
@@ -88,7 +78,6 @@ impl Watch {
         })
     }
 
-    /// At the turn's end, so a turn that starts next is not counted as one beside it.
     pub(crate) fn end(self, edited: BTreeSet<PathBuf>) -> Found {
         let Watch {
             entry,
@@ -108,7 +97,6 @@ impl Watch {
     }
 }
 
-/// The files the edits of `tools` name, from `cwd` where a CLI gives them relative.
 pub(crate) fn edited<'a>(
     tools: impl Iterator<Item = &'a ToolCall>,
     cwd: &Path,
@@ -128,7 +116,6 @@ pub(crate) fn edited<'a>(
     paths
 }
 
-/// Puts what `found` has on the reply, once the turn is over and nothing else writes it.
 pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
     let Some(found) = found else { return };
     let Ok(Some(files)) = found.await else {
@@ -140,7 +127,6 @@ pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
     });
 }
 
-/// `also`: paths to look at even if git does not list them (any more).
 async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
     let mut git = tokio::process::Command::new("git");
     git.arg("-C").arg(&root);
@@ -151,7 +137,6 @@ async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
         "--untracked-files=all",
         "--no-renames",
     ]);
-    // So the agent's own git commands never find the index locked by ours.
     git.env("GIT_OPTIONAL_LOCKS", "0");
     git.stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -186,8 +171,6 @@ fn seen(path: &Path) -> Seen {
     Some((m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
 }
 
-/// A path is changed when it was written since the turn began, or is not as it was at the start.
-/// Without a start, only the first counts, from a tick earlier on.
 fn changed(
     before: Option<&Snapshot>,
     after: &Snapshot,
