@@ -229,9 +229,14 @@ pub(crate) async fn ask_all<T>(
     }
 }
 
-fn folder_is_there(folder: &Path) -> Result<(), Gone> {
+fn folder_is_there(folder: &Path, driver: Driver) -> Result<(), Gone> {
     let shown = folder.display();
+    let speaks_json = matches!(driver, Driver::Codex | Driver::Antigravity);
     let message = match folder.metadata() {
+        Ok(there) if there.is_dir() && speaks_json && folder.to_str().is_none() => format!(
+            "The name of the folder {shown} is not UTF-8, and {driver:?} is told its folder in JSON, \
+             which has no place for that. Rename the folder, then send again."
+        ),
         Ok(there) if there.is_dir() => return Ok(()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             format!("The folder {shown} cannot be opened: {e}")
@@ -265,7 +270,7 @@ impl AnySession {
         setup: &Setup,
         origin: &Origin,
     ) -> Result<AnySession, Gone> {
-        folder_is_there(&setup.cwd)?;
+        folder_is_there(&setup.cwd, setup.cli.driver)?;
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
@@ -405,5 +410,27 @@ impl AnySession {
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
         each!(self, s => s.agent_calls())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn a_folder_whose_name_is_not_utf8_is_refused_where_it_would_be_sent_as_json() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir(&folder).unwrap();
+        for driver in [Driver::Codex, Driver::Antigravity] {
+            let gone = folder_is_there(&folder, driver).unwrap_err();
+            assert_eq!(gone.reason, EndReason::SpawnFailed);
+            assert!(gone.message.contains("not UTF-8"), "{}", gone.message);
+        }
+        assert_eq!(folder_is_there(&folder, Driver::Claude), Ok(()));
+        let named = root.path().join("café");
+        std::fs::create_dir(&named).unwrap();
+        assert_eq!(folder_is_there(&named, Driver::Codex), Ok(()));
     }
 }
