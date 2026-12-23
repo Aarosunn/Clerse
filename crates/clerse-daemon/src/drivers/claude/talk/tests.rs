@@ -1068,6 +1068,21 @@ fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
 }
 
 #[test]
+fn a_second_stop_ends_the_agents_after_one_that_took_the_message_back() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.says(started("b"));
+    c.ends("a");
+    c.told();
+    c.send("two");
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(ends_of_turns(&c.told()), [&End::Interrupted]);
+    assert!(c.wrote().is_empty() && c.talk.agents_open());
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(c.wrote(), ["interrupt"]);
+}
+
+#[test]
 fn a_stop_between_turns_ends_the_one_that_has_begun() {
     let mut c = Chat::new(&[]);
     c.says(started("a"));
