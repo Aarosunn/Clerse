@@ -4,7 +4,7 @@
 //! table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::App;
-use crate::data::store::{Step, now_ms};
+use crate::data::store::{NewBranch, Step, now_ms};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -300,17 +300,18 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         }
         None => {
             // A plain turn under normal approval: the btw's denials are not in its context.
-            app.store.set_aside_deny_note(id, false).map_err(internal)?;
-            let user = crate::execution::start::start_branch_turn(
+            let branch = NewBranch {
+                mode: kept,
+                aside: Some(id),
+            };
+            crate::execution::start::start_branch_turn(
                 app,
                 chain[fork].id,
                 a.question.clone(),
                 options,
-                kept,
+                branch,
             )?
-            .user_node;
-            app.store.set_aside_branch(id, user.id).map_err(internal)?;
-            user
+            .user_node
         }
     };
     let a = Aside {
@@ -988,6 +989,43 @@ mod tests {
         let now = app.store.get_aside(a.id).unwrap().unwrap();
         assert_eq!(now.branch_node_id, None);
         assert!(events.try_recv().is_err(), "nothing has happened");
+    }
+
+    /// Its turn had started, and was paid for; the next press started another one.
+    #[tokio::test]
+    async fn a_question_that_cannot_be_linked_to_its_branch_is_not_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("btw.db");
+        let app = App::for_test(crate::data::store::Store::open(&path).unwrap());
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let node = |parent, role| {
+            let content = NodeContent::default();
+            (app.store
+                .insert_node(p, parent, role, NodeStatus::Done, content))
+            .unwrap()
+        };
+        let root = node(None, Role::User);
+        let mut reply = node(Some(root.id), Role::Assistant);
+        reply.claude_session_id = Some("s0".into());
+        app.store.save_node(&reply).unwrap();
+        let (at, under) = (Some(reply.id), Some(reply.id));
+        let mut a = app.store.insert_aside(p, at, under, "why?").unwrap();
+        a.status = NodeStatus::Error;
+        app.store.save_aside(&a).unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let refuse = "CREATE TRIGGER no_link BEFORE UPDATE OF branch_node_id ON asides
+                      BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        db.execute_batch(refuse).unwrap();
+        let before = app.store.list_visible_nodes(p).unwrap();
+        assert!(branch(&app, a.id).is_err());
+        assert_eq!(app.store.list_visible_nodes(p).unwrap(), before);
+        assert_eq!(app.work().turns, 0);
+
+        db.execute_batch("DROP TRIGGER no_link").unwrap();
+        let made = branch(&app, a.id).unwrap().branch_node_id;
+        assert!(made.is_some());
+        let stored = app.store.get_aside(a.id).unwrap().unwrap();
+        assert_eq!(stored.branch_node_id, made);
     }
 
     /// The chat went from Codex to Claude, whose first reply still runs: the question was Claude's,

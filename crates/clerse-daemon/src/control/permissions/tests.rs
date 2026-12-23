@@ -561,3 +561,43 @@ async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
         assert_eq!(decided.stop, stop);
     }
 }
+
+/// The user believed it was set, and was asked again.
+#[tokio::test]
+async fn an_always_that_cannot_be_stored_allows_once_and_says_so() {
+    let (dir, app, pid, _root, asst) = test_app();
+    let db = rusqlite::Connection::open(dir.path().join("perms.db")).unwrap();
+    let full = "CREATE TRIGGER full BEFORE INSERT ON allow_rules
+                BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    db.execute_batch(full).unwrap();
+    let (turn_tx, mut turn_rx) = unbounded_channel();
+    on_request(
+        &app,
+        pid,
+        asst,
+        turn_tx,
+        bash_ask("r", PermissionMode::Auto),
+    );
+    let id = app.perms.pending()[0].request_id.clone();
+    let mut events = app.events.subscribe();
+    let e = respond(&app, &id, Decision::AllowAlways, None, None).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Internal);
+    assert!(e.message.contains("this once") && e.message.contains("no room"));
+    assert!(next(&mut turn_rx).1.unwrap().contains("allow"));
+    let Event::PermissionResolved { reason, .. } = &*events.try_recv().unwrap().1 else {
+        panic!("no rule was made, so none is told");
+    };
+    assert_eq!(reason, "allowed");
+}
+
+/// "Deny and stop" was read as "deny and go on".
+#[tokio::test]
+async fn a_turn_stops_when_it_cannot_be_read_whether_it_should() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, mut turn) = unbounded_channel();
+    on_request(&app, pid, asst, tx, bash_ask("r", PermissionMode::Auto));
+    let id = app.perms.pending()[0].request_id.clone();
+    app.store.hide_table("settings", true);
+    on_timeout_expired(&app, &id, i64::MAX);
+    assert!(turn.try_recv().unwrap().stop);
+}

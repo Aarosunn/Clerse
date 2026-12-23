@@ -698,7 +698,7 @@ async fn watch(
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 // Only an agent asks now. The request is of the last reply's window.
                 Ok(DriverEvent::Ask(mut ask)) => {
-                    paths::look(&mut ask, &whose.setup.cwd).await;
+                    paths::look(&app.looking, &mut ask, &whose.setup.cwd);
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }

@@ -1,8 +1,8 @@
 //! The `nodes` table: the messages of the DAG, as they are made, read, changed and deleted.
 
 use super::{
-    DbResult, LiveText, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on, now_ms,
-    to_json, why_unsaved,
+    DbResult, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on,
+    now_ms, overlaid, to_json, why_unsaved,
 };
 use clerse_protocol::{
     AccountId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -215,7 +215,7 @@ impl Store {
         project_id: ProjectId,
         mut f: impl FnMut(Node),
     ) -> DbResult<()> {
-        let db = self.db(); // all of it: nothing changes on the way
+        let Snapshot { db, live } = &self.snapshot()?;
         let ids: Vec<(NodeId, Option<NodeId>)> = db
             .prepare(&format!(
                 "{GONE} SELECT id, parent_id FROM nodes
@@ -225,7 +225,7 @@ impl Store {
             .collect::<DbResult<_>>()?;
         let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
         for (i, _) in clerse_protocol::preorder_of(&ids) {
-            f(self.overlay(read.query_row([ids[i].0], node_from_row)?));
+            f(overlaid(live, read.query_row([ids[i].0], node_from_row)?));
         }
         Ok(())
     }
@@ -578,6 +578,35 @@ mod tests {
         let ids: Vec<_> = got.iter().map(|n| n.id).collect();
         assert_eq!(ids, [first, reply, other]);
         assert_eq!(got[1].content.text, "so far", "what is not saved yet too");
+    }
+
+    /// A big workspace that was read kept every reply from being saved.
+    #[test]
+    fn a_long_read_sees_one_moment_and_keeps_nobody_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("long.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let add = |status| {
+            let content = NodeContent::default();
+            (s.insert_node(p, None, Role::Assistant, status, content)).unwrap()
+        };
+        let (first, mut second) = (add(NodeStatus::Done), add(NodeStatus::Streaming));
+        s.append_live_text(second.id, "so far", "so far");
+        let mut got = vec![];
+        s.each_visible_node(p, |n| {
+            if got.is_empty() {
+                (second.content.text, second.status) = ("all".into(), NodeStatus::Done);
+                s.save_node(&second).unwrap();
+                add(NodeStatus::Done);
+            }
+            got.push((n.id, n.content.text));
+        })
+        .unwrap();
+        assert_eq!(
+            got,
+            [(first.id, String::new()), (second.id, "so far".into())]
+        );
+        assert_eq!(s.list_visible_nodes(p).unwrap().len(), 3);
     }
 
     /// The `EXPLAIN QUERY PLAN` detail lines of `sql`, with `arg` bound to `?1`.

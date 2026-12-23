@@ -1,6 +1,7 @@
 //! Storing the nodes of a new turn: the message, its attachments and the reply.
 
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
+use crate::data::store::NewBranch;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
 use crate::features::mode;
@@ -244,7 +245,10 @@ fn store_message(
     } else {
         None
     };
-    let starts = (starts_window && parent.is_some()).then_some(plan.mode);
+    let starts = (starts_window && parent.is_some()).then_some(NewBranch {
+        mode: plan.mode,
+        aside: plan.aside,
+    });
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, starts)
         .map_err(internal)?;

@@ -132,18 +132,14 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
     let asked = add(Some(reply), Role::User, None);
     let again = add(Some(reply), Role::User, Some(asked));
     let app = App::for_test(store);
-    let mut sub = Sub {
-        project: None,
-        canvases_seen: HashMap::new(),
-        stop: false,
-        rx: None,
-    };
+    let mut sub = Sub::default();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     // Request `method`, done but not written yet.
     let mut late = async |method: &str| {
-        let line = format!(r#"{{"id":1,"method":"{method}","params":{{"node_id":{asked}}}}}"#);
+        let request = json!({"id": 1, "method": method, "params": {"node_id": asked}});
+        let request = serde_json::from_value(request).unwrap();
         let before = app.undo_order.lock().await;
-        assert_eq!(handle_line(&app, &line, &mut sub, &tx), None, "it waits");
+        assert_eq!(answer(&app, request, &mut sub, &tx), None, "it waits");
         drop(before);
         rx.recv().await.unwrap()
     };
@@ -249,4 +245,196 @@ async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
         wrote.load(Ordering::SeqCst),
         "shutdown returned while the handler was still writing"
     );
+}
+
+/// While it is there, nothing that changes a workspace or a window goes on.
+struct Held {
+    _until: std::sync::mpsc::Sender<()>,
+}
+
+fn hold(app: &Arc<App>) -> Held {
+    let (until, dropped) = std::sync::mpsc::channel();
+    let (tell, held) = std::sync::mpsc::channel();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _windows = app.clear_changes();
+        let _workspaces = app.workspace_changes();
+        tell.send(()).unwrap();
+        let _ = dropped.recv();
+    });
+    held.recv().unwrap();
+    Held { _until: until }
+}
+
+struct Client {
+    lines: tokio::io::Lines<BufReader<OwnedReadHalf>>,
+    wr: OwnedWriteHalf,
+}
+
+impl Client {
+    fn of(app: &Arc<App>) -> Self {
+        let (client, server) = UnixStream::pair().unwrap();
+        app.spawn(serve(app.clone(), server));
+        let (rd, wr) = client.into_split();
+        let lines = BufReader::new(rd).lines();
+        Self { lines, wr }
+    }
+
+    async fn ask(&mut self, id: u64, method: &str, params: Value) {
+        let line = json!({"id": id, "method": method, "params": params});
+        let line = format!("{line}\n");
+        self.wr.write_all(line.as_bytes()).await.unwrap();
+    }
+
+    /// The id of the next answer ("no" before that of a refusal), or the name of the next event.
+    async fn next(&mut self) -> String {
+        let line = tokio::time::timeout(LONG, self.lines.next_line()).await;
+        let line = line.expect("in time").unwrap().expect("it is served");
+        let line: Value = serde_json::from_str(&line).unwrap();
+        let no = line.get("error").map_or("", |_| "no ");
+        match line["event"].as_str() {
+            Some(event) => event.to_owned(),
+            None => format!("{no}{}", line["id"]),
+        }
+    }
+}
+
+/// An app with a workspace, and in it a chat with its reply.
+fn with_chat(dir: &tempfile::TempDir) -> (Arc<App>, ProjectId, NodeId, NodeId) {
+    use clerse_protocol::{NodeStatus, Role};
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/p", "p").unwrap().id;
+    let add = |parent, role| {
+        let node = store.insert_node(project, parent, role, NodeStatus::Done, Default::default());
+        node.unwrap().id
+    };
+    let message = add(None, Role::User);
+    let reply = add(Some(message), Role::Assistant);
+    (App::for_test(store), project, message, reply)
+}
+
+/// Asks to run a command, and gives the id of the request.
+fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply: NodeId) -> String {
+    let ask = permissions::Ask {
+        id: crate::drivers::event::AskId::next(),
+        driver: Default::default(),
+        agent_id: None,
+        started_by: None,
+        tool_use_id: None,
+        tool_name: "Bash".into(),
+        kind: clerse_protocol::ToolKind::Command,
+        input: json!({"command": "ls"}),
+        files: vec![],
+        details: vec![],
+        description: None,
+        decision_reason: None,
+        ask_rule: None,
+        allow: clerse_protocol::Allow::Always,
+        mode: Default::default(),
+        outlives: false,
+    };
+    asks.ask(project, reply, ask);
+    app.perms.pending()[0].request_id.clone()
+}
+
+/// Two slow calls stopped the daemon for every window, its Stop and its permission cards too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    slot.writes(reply);
+    let mut session = permissions::Asks::new(&app);
+    let request = asks(&app, &mut session, project, reply);
+    let held = hold(&app);
+    for _ in 0..2 {
+        let app_c = app.clone();
+        app.spawn(async move { drop(app_c.clear_changes()) }); // turns that end now
+    }
+    let slow = json!({"project_id": project, "state": "active"});
+    let mut clients = [Client::of(&app), Client::of(&app), Client::of(&app)];
+    for client in &mut clients[..2] {
+        client.ask(1, "project.update", slow.clone()).await;
+    }
+    clients[2].ask(1, "project.list", json!({})).await;
+    assert_eq!(clients[2].next().await, "1", "another window goes on");
+
+    let [first, ..] = &mut clients;
+    first.ask(2, "turn.cancel", json!({"node_id": reply})).await;
+    let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
+    stopped.expect("the Stop does not wait");
+    assert_eq!(first.next().await, "2");
+    let yes = json!({"request_id": request, "decision": "allow"});
+    first.ask(3, "permission.respond", yes).await;
+    assert_eq!(first.next().await, "3");
+    let decided = tokio::time::timeout(LONG, session.decided()).await;
+    assert!(decided.unwrap().unwrap().verdict.unwrap().is_yes());
+    drop(held);
+    assert_eq!(first.next().await, "1");
+}
+
+/// The Stop is for what the calls before it start, too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_also_ends_the_turn_that_a_call_before_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let runs = |app: &Arc<App>| {
+        let slot = app.claim_turn(Some(message), 1).unwrap();
+        slot.writes(reply);
+        slot
+    };
+    let slot = runs(&app);
+    let held = hold(&app);
+    let mut client = Client::of(&app);
+    let slow = json!({"project_id": project, "state": "active"});
+    client.ask(1, "project.update", slow).await;
+    // It starts none, but it could.
+    let send = json!({"node_id": 99, "prompt": "go on"});
+    client.ask(2, "turn.send", send).await;
+    let stop = json!({"node_id": reply});
+    client.ask(3, "turn.cancel", stop).await;
+    client.ask(4, "project.list", json!({})).await;
+    let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
+    stopped.expect("at once");
+    drop(slot);
+    let slot = runs(&app); // as if that had started it
+    drop(held);
+    let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
+    stopped.expect("in its place as well");
+    for id in ["1", "no 2", "3", "4"] {
+        assert_eq!(client.next().await, id, "each is answered once");
+    }
+}
+
+/// A client takes the events after an answer as newer than it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let mut session = permissions::Asks::new(&app);
+    let request = asks(&app, &mut session, project, reply);
+    let mut client = Client::of(&app);
+    client.ask(1, "project.list", json!({})).await;
+    assert_eq!(client.next().await, "1");
+    let held = hold(&app);
+    for (id, state) in [(2, "archived"), (3, "active")] {
+        let change = json!({"project_id": project, "state": state});
+        client.ask(id, "project.update", change).await;
+    }
+    // The answer is for the mode that was set before it.
+    let mode = json!({"node_id": message, "mode": "auto"});
+    client.ask(4, "chat.set_mode", mode).await;
+    let yes = json!({"request_id": request, "decision": "allow"});
+    client.ask(5, "permission.respond", yes).await;
+    client.ask(6, "aside.cancel", json!({"aside_id": 99})).await;
+    assert_eq!(client.next().await, "6", "all are read by now");
+    app.emit(NO_PROJECT, piece("meanwhile".into()));
+    drop(held);
+    let mut said = vec![];
+    while said.last().is_none_or(|s| s != "5") {
+        said.push(client.next().await);
+    }
+    let changed = "project_updated";
+    let want = ["2", "assistant_delta", changed, "3", changed, "4", "5"];
+    assert_eq!(said, want);
 }

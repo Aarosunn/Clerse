@@ -20,7 +20,7 @@ pub(super) struct Late {
 }
 
 /// What came since a node's last save: each part whole, not only the new piece.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct LiveText {
     pub(super) unsaved: Option<Unsaved>,
     pub(super) text: Option<String>,
@@ -31,6 +31,7 @@ pub(super) struct LiveText {
 }
 
 /// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
+#[derive(Clone)]
 pub(super) struct Unsaved {
     pub(super) node: Node,
     pub(super) why: String,
@@ -273,20 +274,26 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
-    /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
-    pub(super) fn overlay(&self, mut n: Node) -> Node {
-        if let Some(live) = self.live().get(&n.id) {
-            if let Some(Unsaved { node, .. }) = &live.unsaved {
-                // What `save_node` writes.
-                n.status = node.status;
-                n.content.clone_from(&node.content);
-                n.claude_session_id.clone_from(&node.claude_session_id);
-                n.account_id = node.account_id;
-            }
-            live.add_to(&mut n);
-        }
-        n
+    /// [`overlaid`] with what is in memory now. Call with `conn` held.
+    pub(super) fn overlay(&self, n: Node) -> Node {
+        overlaid(&self.live(), n)
     }
+}
+
+/// `n` with what `live` has of it, if newer than the row.
+pub(super) fn overlaid(live: &HashMap<NodeId, LiveText>, mut n: Node) -> Node {
+    let Some(live) = live.get(&n.id) else {
+        return n;
+    };
+    if let Some(Unsaved { node, .. }) = &live.unsaved {
+        // What `save_node` writes.
+        n.status = node.status;
+        n.content.clone_from(&node.content);
+        n.claude_session_id.clone_from(&node.claude_session_id);
+        n.account_id = node.account_id;
+    }
+    live.add_to(&mut n);
+    n
 }
 
 pub(super) fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
