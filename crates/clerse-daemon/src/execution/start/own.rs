@@ -15,7 +15,7 @@ use crate::features::spawned::Spawned;
 use crate::features::{agents, folder, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    Agent, AgentStatus, Driver, Event, NodeContent, NodeId, PermissionMode, RpcError,
+    Agent, AgentStatus, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
 };
 use std::sync::Arc;
 
@@ -34,6 +34,8 @@ pub(in crate::execution) enum NoPlace {
     /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is, or the user
     /// has said "no" to the folder's settings, which the process has. Or the daemon stops.
     Never,
+    /// The database could not be read.
+    Failed(RpcError),
 }
 
 /// The place after the last reply of the session `whose`. The turn runs already, so no limit holds it
@@ -48,7 +50,10 @@ pub(in crate::execution) fn own_place(
             "clerse-daemon: a turn of the CLI's own has no place: {}",
             e.message
         );
-        NoPlace::Never
+        match e.code {
+            ErrorCode::Internal => NoPlace::Failed(e),
+            _ => NoPlace::Never,
+        }
     };
     let store = &app.store;
     let _clear_order = app.clear_changes();
@@ -83,17 +88,17 @@ pub(in crate::execution) fn own_place(
 }
 
 /// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
-/// what `woke` it. An error gives `live` back: nothing goes on in it.
+/// what `woke` it. An error gives `whose` and `live` back as they were: the CLI's words are still unread.
 pub(in crate::execution) fn start_own_turn(
     app: &Arc<App>,
     whose: Parked,
     place: OwnPlace,
     woke: &Woke,
     live: Live,
-) -> Result<(), (RpcError, Box<Live>)> {
-    let turn = match own_turn(app, whose, place, woke) {
+) -> Result<(), Box<(RpcError, Parked, Live)>> {
+    let turn = match own_turn(app, &whose, place, woke) {
         Ok(turn) => turn,
-        Err(e) => return Err((e, Box::new(live))),
+        Err(e) => return Err(Box::new((e, whose, live))),
     };
     in_task(app, turn.project_id, turn.node.id, turn.go_on(live));
     Ok(())
@@ -101,7 +106,12 @@ pub(in crate::execution) fn start_own_turn(
 
 /// Stores that turn's message and its reply, which nothing may follow that can fail: it would stay
 /// `streaming`.
-fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Result<Turn, RpcError> {
+fn own_turn(
+    app: &Arc<App>,
+    whose: &Parked,
+    place: OwnPlace,
+    woke: &Woke,
+) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
     let text = woke_words(woke);
@@ -151,7 +161,7 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
     }
     Ok(Turn {
         cost_base,
-        ..new_turn(app, slot, reply, whose.chat_root, whose.setup, mode)
+        ..new_turn(app, slot, reply, whose.chat_root, whose.setup.clone(), mode)
     })
 }
 
@@ -205,7 +215,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         .ok_or_else(|| not_found("the workspace is gone"))?;
     // `None`: the question is asked at the reply that starts it, and only its CLI waits for that.
     let own_settings = folder::for_agent(app, &project, cli.driver)?;
-    let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
+    let slot = app.claim_agent(parent.id, max_agents(app)?)?; // any early return frees it
 
     let agent = Agent {
         id: 0, // the store gives it, and the chat

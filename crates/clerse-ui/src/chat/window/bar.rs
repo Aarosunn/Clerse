@@ -106,6 +106,11 @@ impl ThreadWindow {
         cx.notify();
     }
 
+    /// The pointer holds the thumb of one of its scrollbars.
+    pub(crate) fn holds_thumb(&self) -> bool {
+        self.pill.state.dragging || self.pill_h.state.dragging
+    }
+
     fn pill_slot(&mut self, axis: ScrollAxis) -> &mut PillBar {
         match axis {
             ScrollAxis::Vertical => &mut self.pill,

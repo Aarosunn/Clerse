@@ -5,7 +5,8 @@
 //! [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
 
 use clerse_protocol::{
-    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, ToolStop, UsageWindow,
+    Allow, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind, ToolStop,
+    UsageWindow,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -78,6 +79,8 @@ pub(crate) enum DriverEvent {
     Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+    /// What the user must know of the last reply, and what came too late for it.
+    Notice(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +194,8 @@ pub(crate) struct Ask {
     pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
+    /// As in [`clerse_protocol::PermissionRequest`].
+    pub ask_rule: Option<RuleSource>,
     /// What the CLI takes for an answer.
     pub allow: Allow,
 }

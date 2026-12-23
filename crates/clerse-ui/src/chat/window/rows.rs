@@ -24,10 +24,17 @@ use crate::state::IdMap;
 
 /// (node id, or `-(index + 1)` without one, or the number of a line of output; kind tag; nth item of
 /// that kind in the node).
-pub(super) type RowId = (i64, u8, usize);
+pub type RowId = (i64, u8, usize);
+
+/// The row's name among the elements: a press and its release are one click for as long as the row is in
+/// the thread, wherever it stands by then.
+pub(super) fn element_id((node, kind, n): RowId) -> gpui::ElementId {
+    let name = (node as u64) << 24 | u64::from(kind) << 20 | n as u64;
+    gpui::ElementId::NamedInteger("msg".into(), name)
+}
 
 /// Stable identity per item: the same reply keeps its id when tool lines fold or unfold.
-pub(super) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
+pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
     let mut seen: IdMap<(i64, u8), usize> = IdMap::default();
     items
         .iter()
@@ -41,7 +48,10 @@ pub(super) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
             let tag = match it {
                 Item::User { .. } => 0,
                 Item::Assistant { .. } => 1,
-                _ => 2,
+                Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => 2,
+                Item::Permission(_) => 4,
+                Item::Question { .. } => 5,
+                _ => 6,
             };
             let n = seen.entry((node, tag)).or_default();
             *n += 1;
@@ -245,6 +255,12 @@ mod tests {
         let b = row_ids(&folded, &[Some(1), Some(1), Some(1)]);
         assert_eq!(a[2], b[1], "the reply keeps its id");
         assert_eq!(a[0], b[0]);
+        // So does what else stands among the tool lines.
+        let stopped = || Item::Stopped(None);
+        let apart = row_ids(&[tool(), tool(), stopped()], &[Some(1); 3]);
+        let one = row_ids(&[tool(), stopped()], &[Some(1); 2]);
+        assert_eq!(apart[2], one[1]);
+        assert_ne!(apart[1], one[1]);
         // Without node ids (fixtures) each index is its own id.
         let c = row_ids(&open, &[]);
         assert_eq!(c.iter().collect::<HashSet<_>>().len(), 4);

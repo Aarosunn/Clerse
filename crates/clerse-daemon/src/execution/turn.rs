@@ -520,6 +520,10 @@ impl Turn {
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
+            // The branch was deleted after its turn was over and before its session was idle.
+            if self.app.store.is_hidden(self.node.id).unwrap_or(false) {
+                self.app.live.end_resting(|tip| tip == self.node.id);
+            }
         } else {
             // An error with no agent in the background or about to report, a resume miss, or an agent,
             // which gets no second message: nobody goes on in this session. A process of its own dies

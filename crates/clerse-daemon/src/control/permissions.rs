@@ -5,7 +5,9 @@
 //! else in the daemon can say yes to a CLI.
 //!
 //! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
-//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking.
+//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking,
+//! unless it takes no "always" ([`Allow`]): a question, or one that an `ask` rule of the CLI's settings
+//! raises.
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn that asked also stops, through the same path as `turn.cancel`.
 //!
@@ -20,7 +22,7 @@ use crate::in_time;
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
     FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
-    RpcError, ToolKind,
+    RpcError, RuleSource, ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -80,6 +82,8 @@ pub(crate) enum No {
     Away,
     /// Not asked: [`MAX_OPEN`] others wait.
     TooMany,
+    /// Not asked: how long the request may wait cannot be read.
+    Unasked,
 }
 
 /// What a CLI reads when the user did not answer its question in time (ADR 0037).
@@ -378,6 +382,8 @@ pub(crate) struct Ask {
     pub details: Vec<String>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    /// As in [`PermissionRequest`].
+    pub ask_rule: Option<RuleSource>,
     /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
     /// not a policy, so no rule answers it and none is made from it.
     pub allow: Allow,
@@ -408,6 +414,7 @@ impl Ask {
             details: a.details,
             description: a.description,
             decision_reason: a.reason,
+            ask_rule: a.ask_rule,
             allow: a.allow,
             mode,
             outlives: agent.is_some_and(|(_, works_on)| works_on),
@@ -417,11 +424,9 @@ impl Ask {
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
 
-/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing or non-numeric → default.
-fn timeout_secs(setting: Option<Value>) -> f64 {
-    setting
-        .and_then(|v| v.as_f64())
-        .map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
+/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing → default.
+fn timeout_secs(setting: Option<f64>) -> f64 {
+    setting.map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
 }
 
 /// What a timed-out request does besides being denied (`global/permission_on_timeout`).
@@ -437,22 +442,22 @@ enum OnTimeout {
 /// checked by `settings.set`; missing: yes.
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
 
-fn questions_wait(app: &App) -> bool {
-    let waits = |v: Option<Value>| v.and_then(|v| v.as_bool()).unwrap_or(true);
-    global(app, QUESTIONS_WAIT_KEY).map_or(true, waits)
+fn questions_wait(app: &App) -> Result<bool, String> {
+    Ok(app.store.global(QUESTIONS_WAIT_KEY)?.unwrap_or(true))
 }
 
 /// The time a request has, in ms.
-fn timeout_ms(app: &App) -> i64 {
-    let secs = global(app, "permission_timeout_secs").map_or(DEFAULT_TIMEOUT_SECS, timeout_secs);
-    (secs * 1000.0) as i64
+fn timeout_ms(app: &App) -> Result<i64, String> {
+    let setting = app.store.global("permission_timeout_secs")?;
+    Ok((timeout_secs(setting) * 1000.0) as i64)
 }
 
-/// The setting `global/<key>`. Err: it cannot be read, which the log says. The user may have set what
-/// asks more of them, so whoever gets that takes the careful value.
-fn global(app: &App, key: &str) -> rusqlite::Result<Option<Value>> {
-    (app.store.get_setting("global", key))
-        .inspect_err(|e| eprintln!("clerse-daemon: could not read the setting {key}: {e}"))
+/// The deadline of a request that comes at `now`; `None`: it `can_wait`, and so it does.
+fn deadline(app: &App, can_wait: bool, now: i64) -> Result<Option<i64>, String> {
+    if can_wait && questions_wait(app)? {
+        return Ok(None);
+    }
+    Ok(Some(now + timeout_ms(app)?))
 }
 
 /// The setting key and its two values, checked by `settings.set`.
@@ -527,7 +532,8 @@ pub(crate) fn on_request(
 
     let of_this = |p: &&Pending| p.turn.same_channel(&turn);
     if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
-        return refuse(app, project_id, node_id, &turn, ask);
+        let why = format!("{MAX_OPEN} requests of this chat already wait");
+        return refuse(app, project_id, node_id, &turn, ask, No::TooMany, why);
     }
 
     // The chat of an agent that the daemon runs is in no window, and the reply that started it waits
@@ -535,7 +541,10 @@ pub(crate) fn on_request(
     let can_wait = ask.kind == ToolKind::Question && ask.started_by.is_none();
     let _order = app.perms.deadline_changes();
     let asked = now_ms();
-    let deadline_ms = (!can_wait || !questions_wait(app)).then(|| asked + timeout_ms(app));
+    let deadline_ms = match deadline(app, can_wait, asked) {
+        Ok(at) => at,
+        Err(why) => return refuse(app, project_id, node_id, &turn, ask, No::Unasked, why),
+    };
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
@@ -549,6 +558,7 @@ pub(crate) fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
+        ask_rule: ask.ask_rule,
         files: ask.files,
         details: ask.details,
         requested_at: Some(asked),
@@ -590,11 +600,11 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
 
 /// `global/questions_wait` was set: the questions that are open follow it. One that waited gets its
 /// whole time from now on, one that counted loses its deadline.
-pub fn questions_wait_changed(app: &Arc<App>) {
+pub fn questions_wait_changed(app: &Arc<App>) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
-    let waits = questions_wait(app);
     let now = now_ms();
-    let deadline_ms = (!waits).then(|| now + timeout_ms(app));
+    let deadline_ms = deadline(app, true, now).map_err(internal)?;
+    let waits = deadline_ms.is_none();
     let counts_from = deadline_ms.map(|_| now);
     let mut changed = vec![];
     for p in app.perms.lock().pending.values_mut() {
@@ -616,6 +626,7 @@ pub fn questions_wait_changed(app: &Arc<App>) {
             arm(app, request_id, deadline_ms);
         }
     }
+    Ok(())
 }
 
 /// No to a request that gets no card: too many of its session wait.
@@ -625,6 +636,8 @@ fn refuse(
     node_id: NodeId,
     turn: &UnboundedSender<Decided>,
     ask: Ask,
+    no: No,
+    why: String,
 ) {
     let now = now_ms();
     let outcome = PermissionOutcome::Denied;
@@ -639,7 +652,7 @@ fn refuse(
         Event::PermissionResolved {
             request_id: public_id(node_id, ask.id),
             allowed: false,
-            reason: format!("{MAX_OPEN} requests of this chat already wait"),
+            reason: why,
             tool_use_id: ask.tool_use_id,
             node_id: Some(ask.started_by.unwrap_or(node_id)),
             agent_id: ask.agent_id,
@@ -650,7 +663,7 @@ fn refuse(
     );
     let verdict = Verdict {
         ask: ask.id,
-        say: Say::Deny(No::TooMany),
+        say: Say::Deny(no),
     };
     let _ = turn.send(Decided {
         update,
@@ -684,8 +697,16 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let Some(p) = app.perms.take(public_id, is_late) else {
         return;
     };
-    let stop = p.req.kind != ToolKind::Question
-        && global(app, ON_TIMEOUT_KEY).map_or(OnTimeout::Stop, on_timeout) == OnTimeout::Stop;
+    let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
+    // The user may have set that the turn stops.
+    let set = setting.map_or_else(
+        |e| {
+            eprintln!("clerse-daemon: the turn of {public_id} stops: {ON_TIMEOUT_KEY}: {e}");
+            OnTimeout::Stop
+        },
+        on_timeout,
+    );
+    let stop = p.req.kind != ToolKind::Question && set == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
     // Only an "always" can fail.
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);

@@ -54,3 +54,8 @@ date,test,model,total_cost_usd
 2026-12-22T23:30:00,v0.2.0 RC p2 p4 p5,haiku,0.291000
 2026-12-22T23:30:00,v0.2.0 RC recordings a b c d1 d2 plain CLI,haiku,0.048000
 2026-12-22T23:30:00,v0.2.0 CX moved chats 9 turns and a side question,haiku,0.107500
+2026-12-23T04:35:00,v0.2.0 RC ask rule recordings plain CLI,haiku,0.020000
+2026-12-23T04:35:00,v0.2.0 RC questions wait,haiku,0.033100
+2026-12-23T04:35:00,v0.2.0 RC agents 23 Dec,haiku,0.109500
+2026-12-23T04:35:00,v0.2.0 RC ask rules in the app,haiku,0.012600
+2026-12-23T04:35:00,v0.2.0 RC ask rule local settings,haiku,0.004200

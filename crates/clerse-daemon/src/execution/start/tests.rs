@@ -2,6 +2,7 @@
 
 use super::*;
 use clerse_protocol::{Driver, ErrorCode, NodeContent};
+use serde_json::Value;
 
 /// A chat of two messages with their replies: the app, and the four nodes.
 fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
@@ -62,6 +63,39 @@ fn send_from(node_id: NodeId) -> Request {
         attachments: vec![],
         send_id: None,
     }
+}
+
+/// A limit the user set is not the default one while it cannot be read: nothing starts, and why is said.
+#[tokio::test]
+async fn nothing_starts_past_a_limit_that_cannot_be_read() {
+    let (_dir, app, nodes) = chat();
+    let send = || {
+        let asked = send_from(nodes[3]);
+        let (mut place, wrong) = find(&app, &asked)?;
+        claim(&app, &mut place, wrong).map(|_| ())
+    };
+    let why = |e: RpcError, key: &str| {
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert!(e.message.contains(key), "{}", e.message);
+    };
+    let keys = ["max_concurrent_turns", "max_agents"];
+    let set = |value: Value| {
+        for key in keys {
+            app.store.set_setting("global", key, &value).unwrap();
+        }
+    };
+    set("none".into());
+    why(send().unwrap_err(), keys[0]);
+    why(max_agents(&app).unwrap_err(), keys[1]);
+    set(0.into());
+    app.store.hide_table("settings", true);
+    why(max_turns(&app).unwrap_err(), keys[0]);
+    why(max_agents(&app).unwrap_err(), keys[1]);
+    app.store.hide_table("settings", false);
+    assert_eq!(max_agents(&app).unwrap(), 0);
+    set(Value::Null);
+    send().unwrap();
+    assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
 }
 
 /// Two clients send one draft: the second looked before the first one's turn, and gets the window
@@ -430,6 +464,29 @@ fn model_names_are_one_plain_token() {
             "{bad:?}"
         );
     }
+}
+
+/// Its task died, and just then the database could not be read: the reply ends all the same.
+#[tokio::test(start_paused = true)]
+async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
+    let (_dir, app, [.., reply]) = chat();
+    let mut node = app.store.get_node(reply).unwrap().unwrap();
+    node.status = NodeStatus::Streaming;
+    app.store.save_node(&node).unwrap();
+    let mut events = app.events.subscribe();
+    app.store.hide_table("nodes", true);
+    let turn = async { panic!("on purpose") };
+    in_task(&app, node.project_id, reply, turn);
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    let mut told = 0;
+    while let Ok((_, e)) = events.try_recv() {
+        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+    }
+    assert_eq!(told, 1);
+    app.store.hide_table("nodes", false);
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    let node = app.store.get_node(reply).unwrap().unwrap();
+    assert_eq!(node.status, NodeStatus::Error);
 }
 
 #[test]

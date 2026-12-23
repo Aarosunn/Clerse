@@ -753,7 +753,7 @@ fn brackets_cycle_the_chats_on_the_canvas() {
 }
 
 #[test]
-fn input_edits_respect_utf8_boundaries() {
+fn input_edits_take_whole_characters() {
     let mut i = Input::default();
     for k in ["h", "é", "y"] {
         i.edit(k);
@@ -765,6 +765,12 @@ fn input_edits_respect_utf8_boundaries() {
     i.edit("home");
     i.edit("delete");
     assert_eq!(i.text, "y");
+    i.set("a👍🏽e\u{301}");
+    i.edit("left");
+    i.edit("backspace");
+    assert_eq!((i.text.as_str(), i.cursor), ("ae\u{301}", 1));
+    i.edit("delete");
+    assert_eq!(i.text, "a");
 }
 
 /// `:` and ctrl-k open no command palette (removed in H1): on the canvas both keys do

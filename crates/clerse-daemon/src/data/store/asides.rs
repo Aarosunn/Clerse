@@ -299,10 +299,11 @@ impl Store {
     }
 }
 
-const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
+pub(super) const ASIDE_SELECT: &str =
+    "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id, account_id FROM asides";
 
-fn aside_from_row(r: &Row) -> DbResult<Aside> {
+pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
     };

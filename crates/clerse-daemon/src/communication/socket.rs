@@ -1356,7 +1356,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 app.live.trim(app);
             }
             if scope == "global" && key == permissions::QUESTIONS_WAIT_KEY {
-                permissions::questions_wait_changed(app);
+                permissions::questions_wait_changed(app)?;
             }
             Ok(Value::Null)
         }

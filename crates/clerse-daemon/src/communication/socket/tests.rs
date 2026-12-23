@@ -328,6 +328,7 @@ fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply:
         details: vec![],
         description: None,
         decision_reason: None,
+        ask_rule: None,
         allow: clerse_protocol::Allow::Always,
         mode: Default::default(),
         outlives: false,

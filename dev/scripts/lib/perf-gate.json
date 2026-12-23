@@ -101,14 +101,26 @@
   },
   "zoom": {
     "draws": 120,
-    "views": 120,
-    "reused_views": 480,
-    "layouts": 19522,
-    "shapes": 120,
+    "views": 19,
+    "reused_views": 581,
+    "layouts": 5975,
+    "shapes": 124,
     "glyphs": 55,
     "primitives": 4317,
     "batches": 972,
     "path_batches": 367,
-    "allocs": 349630
+    "allocs": 93803
+  },
+  "zoom-tiles": {
+    "draws": 120,
+    "views": 232,
+    "reused_views": 1808,
+    "layouts": 35886,
+    "shapes": 358,
+    "glyphs": 60,
+    "primitives": 29859,
+    "batches": 2342,
+    "path_batches": 773,
+    "allocs": 539879
   }
 }

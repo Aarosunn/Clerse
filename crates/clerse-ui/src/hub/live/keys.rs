@@ -2,6 +2,7 @@
 //! own keys are in [`waiting`](super::waiting).
 
 use super::*;
+use crate::chat::text_pos::prev_boundary;
 
 pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) -> Option<T> {
     let last = ids.len().checked_sub(1)? as isize;
@@ -413,7 +414,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
 pub(super) fn type_into(text: &mut String, key: &str) {
     match key {
         "backspace" => {
-            text.pop();
+            text.truncate(prev_boundary(text, text.len()));
         }
         "space" => text.push(' '),
         k => text.push_str(k),

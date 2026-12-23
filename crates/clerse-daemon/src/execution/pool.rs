@@ -30,12 +30,15 @@ use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{commands, mode, usage};
-use clerse_protocol::{AgentStatus, NodeId, PermissionMode, ProjectId};
+use clerse_protocol::{
+    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::time::Instant;
 
 /// `global/live_memory_mb`: what all idle processes together may use; 0 keeps none.
 const DEFAULT_MEMORY_MB: u64 = 4096;
@@ -46,6 +49,8 @@ const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
 /// How long a turn of the CLI's own waits for the turn that runs in its window to take its session.
 const TAKE_WAIT: Duration = Duration::from_secs(1);
+/// How long until a turn of the CLI's own that could not be stored is stored again.
+const STORE_AGAIN: Duration = Duration::from_secs(5);
 
 /// A session and all that goes on in its process beside a turn. In this order: the process dies
 /// before anything of it is said to be over.
@@ -274,12 +279,11 @@ impl Pool {
     /// Something became idle, or a setting changed. With no budget all idle ones end here; else
     /// [`keep`] looks what they use. Another time limit counts for those that are idle already.
     pub(crate) fn trim(&self, app: &App) {
-        self.idle_for.send_if_modified(|now| {
-            let set = idle_for(app);
-            std::mem::replace(now, set) != set
-        });
+        if let Some(set) = idle_for(app) {
+            (self.idle_for).send_if_modified(|now| std::mem::replace(now, set) != set);
+        }
         if budget(app) == 0 {
-            let evicted = over(&mut self.idle(), 0, &HashMap::new());
+            let evicted = over_budget(&mut self.idle(), 0, &HashMap::new());
             drop(evicted);
         }
         self.look.notify_one();
@@ -318,6 +322,15 @@ impl Pool {
             }
         };
         drop(gone);
+    }
+
+    /// Ends the sessions in which nothing runs and whose tip is `gone`: deleted. The next message after
+    /// an undo starts a process that resumes.
+    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+        let ended: Vec<Idle> = (self.idle())
+            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .collect();
+        drop(ended);
     }
 
     /// Session `id` is over, or runs a turn. False: it was not here any more.
@@ -369,7 +382,7 @@ fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
 
 /// Takes the processes unused longest out, with all their sessions, until those left use at most
 /// `budget`. One of unknown size frees nothing that is known, so it stays, except when none may.
-fn over(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> Vec<Idle> {
+fn over_budget(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> Vec<Idle> {
     let of = |p: &IdleProcess| p.pid.and_then(|pid| used.get(&pid)).copied().unwrap_or(0);
     let processes = idle_processes(idle);
     let mut sum: u64 = processes.iter().map(of).sum();
@@ -405,7 +418,7 @@ async fn keep(app: Arc<App>) {
             }
         }
         // Meanwhile some may have been taken for a turn, or ended: only what is idle now is counted.
-        let evicted = over(&mut app.live.idle(), budget, &used);
+        let evicted = over_budget(&mut app.live.idle(), budget, &used);
         drop(evicted);
         {
             let idle = app.live.idle();
@@ -419,27 +432,22 @@ async fn keep(app: Arc<App>) {
     }
 }
 
-fn setting_u64(app: &App, key: &str) -> Option<u64> {
-    app.store
-        .get_setting("global", key)
-        .ok()
-        .flatten()?
-        .as_u64()
+/// `global/<key>`, or `default` if it is not set. `None`: it cannot be read.
+fn setting(app: &App, key: &str, default: u64) -> Option<u64> {
+    let set = app.store.global(key);
+    let set = set.inspect_err(|e| eprintln!("clerse-daemon: {e}")).ok()?;
+    Some(set.unwrap_or(default))
 }
 
-/// In bytes.
+/// In bytes. While the setting cannot be read, no process ends for its memory.
 fn budget(app: &App) -> u64 {
-    setting_u64(app, "live_memory_mb")
-        .unwrap_or(DEFAULT_MEMORY_MB)
-        .min(MAX_MEMORY_MB)
-        * 1024
-        * 1024
+    let set = setting(app, "live_memory_mb", DEFAULT_MEMORY_MB);
+    set.map_or(u64::MAX, |mb| mb.min(MAX_MEMORY_MB) * 1024 * 1024)
 }
 
-fn idle_for(app: &App) -> Duration {
-    Duration::from_secs(
-        setting_u64(app, "live_idle_secs").map_or(DEFAULT_IDLE_SECS, |n| n.clamp(1, 86_400)),
-    )
+fn idle_for(app: &App) -> Option<Duration> {
+    let set = setting(app, "live_idle_secs", DEFAULT_IDLE_SECS)?;
+    Some(Duration::from_secs(set.clamp(1, 86_400)))
 }
 
 /// Whose session is parked: where what it says while idle belongs.
@@ -464,6 +472,11 @@ impl Parked {
 /// Keep a finished turn's session for the next turn from its node, as far as the budget allows.
 /// Returns its id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
+    park_until(app, whose, live, None)
+}
+
+/// [`park`]; `store_at`: the turn that its CLI has started could not be stored, and is again then.
+fn park_until(app: &Arc<App>, whose: Parked, live: Live, store_at: Option<Instant>) -> u64 {
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
@@ -492,7 +505,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
             live,
             (asked, to_ask, stop),
             agents,
-            app.live.idle_for.subscribe(),
+            store_at,
         ));
         if !app.live.kept.swap(true, Ordering::Relaxed) {
             app.spawn(keep(app.clone()));
@@ -529,9 +542,10 @@ async fn watch(
         Arc<Notify>,
     ),
     has_agents: Arc<AtomicBool>,
-    mut limit: tokio::sync::watch::Receiver<Duration>,
+    store_at: Option<Instant>,
 ) {
-    let mut idle_since = tokio::time::Instant::now();
+    let mut limit = app.live.idle_for.subscribe();
+    let mut idle_since = Instant::now();
     let timer = tokio::time::sleep(*limit.borrow());
     tokio::pin!(timer);
     let busy = live.running.busy().clone();
@@ -542,6 +556,29 @@ async fn watch(
     // The user stopped the agents: when they must be over.
     let mut agents_by = None;
     let mut worked = false;
+    if let Some(at) = store_at {
+        // Not read meanwhile: what the CLI says is the reply that is to be stored.
+        tokio::select! {
+            biased;
+            back = &mut asked => {
+                if let Ok(back) = back {
+                    return give(&app, whose, live, back);
+                }
+                return over(&app, id, live);
+            }
+            _ = stop.notified() => {
+                live.woken = None;
+                match live.session.interrupt() {
+                    Stop::Asked(limit) => {
+                        ends_by = Some(Instant::now() + limit);
+                        agents_by = ends_by;
+                    }
+                    Stop::MustKill => return over(&app, id, live),
+                }
+            }
+            _ = tokio::time::sleep_until(at) => {}
+        }
+    }
     loop {
         agents_by = agents_by.filter(|_| agents_need(&live));
         (live.running).report_due(live.woken.is_some() || live.session.report_due());
@@ -552,7 +589,7 @@ async fn watch(
                 break;
             }
             // Idle from now on.
-            idle_since = tokio::time::Instant::now();
+            idle_since = Instant::now();
             timer.as_mut().reset(idle_since + *limit.borrow());
             app.live.used_until_now(id);
             app.live.trim(&app);
@@ -565,17 +602,16 @@ async fn watch(
                     if stop_pending(&stop) {
                         place.slot.cancel.notify_one(); // that turn is what there is to stop now
                     }
-                    let Err((e, back)) = start_own_turn(&app, whose, place, &woke, live) else {
-                        return;
-                    };
-                    eprintln!(
-                        "clerse-daemon: a turn of the CLI's own is lost: {}",
-                        e.message
-                    );
-                    live = *back;
-                    break;
+                    if let Err(back) = start_own_turn(&app, whose, place, &woke, live) {
+                        let (e, whose, live) = *back;
+                        store_later(&app, whose, live, woke, &e, store_at.is_none());
+                    }
+                    return;
                 }
-                Ok(_) | Err(NoPlace::Busy) => {
+                Err(NoPlace::Failed(e)) if app.live.remove(id) => {
+                    return store_later(&app, whose, live, woke, &e, store_at.is_none());
+                }
+                Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
                     // Not read meanwhile: what the CLI says is for who gets the session.
                     match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
                         Ok(Ok(back)) => return give(&app, whose, live, back),
@@ -585,7 +621,7 @@ async fn watch(
                     continue;
                 }
                 Err(NoPlace::Never) => match live.session.interrupt() {
-                    Stop::Asked(limit) => ends_by = Some(tokio::time::Instant::now() + limit),
+                    Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
                     Stop::MustKill => break,
                 },
             }
@@ -604,9 +640,9 @@ async fn watch(
                 let Ok(back) = back else { break };
                 return give(&app, whose, live, back);
             }
-            _ = tokio::time::sleep_until(ends_by.unwrap_or_else(tokio::time::Instant::now)),
+            _ = tokio::time::sleep_until(ends_by.unwrap_or_else(Instant::now)),
                 if ends_by.is_some() => break,
-            _ = tokio::time::sleep_until(agents_by.unwrap_or_else(tokio::time::Instant::now)),
+            _ = tokio::time::sleep_until(agents_by.unwrap_or_else(Instant::now)),
                 if agents_by.is_some() =>
             {
                 eprintln!("clerse-daemon: process {:?}: its agents do not stop; killed", session.pid());
@@ -616,7 +652,7 @@ async fn watch(
                 if woken.is_some() || session.agents_open() {
                     match session.interrupt() {
                         Stop::Asked(limit) => {
-                            agents_by = Some(tokio::time::Instant::now() + limit);
+                            agents_by = Some(Instant::now() + limit);
                         }
                         Stop::MustKill => break,
                     }
@@ -692,15 +728,64 @@ async fn watch(
                     };
                     commands::record(&app, whose.project_id, list, &line);
                 }
+                Ok(DriverEvent::Warning(text)) => {
+                    eprintln!("clerse-daemon: warn: after node {}: {text}", whose.tip);
+                }
+                Ok(DriverEvent::Notice(text)) => {
+                    reply::change_late(&app, whose.tip, |n| {
+                        let error = n.content.error.as_mut();
+                        error.map(|e| *e = format!("{e}. {text}")).is_some()
+                    });
+                    reply::notice(&app, whose.project_id, text);
+                }
                 Ok(_) => {} // about a turn that is over
                 Err(_) => break,
                 }
             }
         }
     }
+    over(&app, id, live);
+}
+
+/// The parked session `id` ends, and what goes on in it.
+fn over(app: &App, id: u64, mut live: Live) {
     drop(live.session);
-    live.agents.settle(&app, AgentStatus::Stopped);
+    live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);
+}
+
+/// The turn that the CLI of `live` has started by itself after `woke` could not be stored, because of
+/// `e`: it is tried again. The user hears of it the `first` time.
+fn store_later(app: &Arc<App>, whose: Parked, live: Live, woke: Woke, e: &RpcError, first: bool) {
+    let live = Live {
+        woken: Some(woke),
+        ..live
+    };
+    if e.code != ErrorCode::Internal {
+        // Its place went away just now: a new look says what becomes of the turn.
+        park(app, whose, live);
+        return;
+    }
+    if first {
+        tell_unsaved(app, &whose, e);
+    }
+    park_until(app, whose, live, Some(Instant::now() + STORE_AGAIN));
+}
+
+fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
+    let why = e.message.trim_end_matches('.');
+    eprintln!("clerse-daemon: a turn of the CLI's own could not be stored: {why}");
+    let message = format!(
+        "An agent or a command of a chat has ended, and what the chat says about it could not be \
+         saved: {why}. It is tried again every {} seconds.",
+        STORE_AGAIN.as_secs()
+    );
+    let error = Event::Error {
+        node_id: None, // the last reply is a good one
+        message,
+        reason: Some(EndReason::NotSaved),
+    };
+    app.emit(whose.project_id, error);
 }
 
 /// What happens when a CLI starts a turn nobody sent for and its driver could not hold it

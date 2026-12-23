@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
+use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
@@ -94,7 +95,7 @@ pub enum Mode {
     AddProject,
 }
 
-/// A one-line text field: the text and a cursor (a byte offset on a char boundary).
+/// A one-line text field: the text and a cursor (a byte offset between two characters, `text_pos`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
     pub text: String,
@@ -117,37 +118,24 @@ impl Input {
         // need a real editor element.
         let s = s.replace(['\n', '\r'], " ");
         self.text.insert_str(self.cursor, &s);
-        self.cursor += s.len();
-    }
-
-    fn prev_boundary(&self) -> usize {
-        self.text[..self.cursor]
-            .char_indices()
-            .last()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn next_boundary(&self) -> usize {
-        self.text[self.cursor..]
-            .chars()
-            .next()
-            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
+        self.cursor = ceil_boundary(&self.text, self.cursor + s.len());
     }
 
     /// Handles an editing key; returns false if the key is not an editing key.
     fn edit(&mut self, key: &str) -> bool {
         match key {
             "backspace" => {
-                let at = self.prev_boundary();
+                let at = prev_boundary(&self.text, self.cursor);
                 self.text.replace_range(at..self.cursor, "");
-                self.cursor = at;
+                self.cursor = ceil_boundary(&self.text, at);
             }
             "delete" => {
-                let end = self.next_boundary();
+                let end = next_boundary(&self.text, self.cursor);
                 self.text.replace_range(self.cursor..end, "");
+                self.cursor = ceil_boundary(&self.text, self.cursor);
             }
-            "left" => self.cursor = self.prev_boundary(),
-            "right" => self.cursor = self.next_boundary(),
+            "left" => self.cursor = prev_boundary(&self.text, self.cursor),
+            "right" => self.cursor = next_boundary(&self.text, self.cursor),
             "home" | "ctrl-a" => self.cursor = 0,
             "end" | "ctrl-e" => self.cursor = self.text.len(),
             "ctrl-u" => {

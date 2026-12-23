@@ -337,6 +337,10 @@ impl Workbench {
         for e in self.windows.values() {
             let s = &e.read(cx).scroll;
             s.set_offset(s.offset() * ratio);
+            // A held thumb turns the pointer's way into px of the scale it was drawn at.
+            if e.read(cx).holds_thumb() {
+                e.update(cx, |_, cx| cx.notify());
+            }
         }
     }
 }

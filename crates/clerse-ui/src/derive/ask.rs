@@ -47,10 +47,26 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
         ))
     });
     lines.splice(..0, looks_like);
+    lines.extend(req.ask_rule.map(|whose| ask_rule(req, whose)));
     let why = (req.decision_reason.as_deref()).filter(|why| !why.trim().is_empty());
     lines.extend(why.map(|why| plain_line(&format!("asks because: {why}"))));
     let said = req.details.iter().map(|d| plain_line(d));
     said.chain(lines).collect()
+}
+
+/// Whose rule wants `req` asked, and that an "always" for its tool does not change that.
+fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
+    let rule = match whose {
+        RuleSource::Project => "a rule in the project's settings (.claude/settings.json)".into(),
+        RuleSource::Local => {
+            "a rule in your settings for this project (.claude/settings.local.json)".into()
+        }
+        RuleSource::User => format!("a rule in your own {} settings", agent_name(req.driver)),
+        RuleSource::Managed => "a rule in your organization's settings".into(),
+        RuleSource::Other => format!("one of {}'s rules", agent_name(req.driver)),
+    };
+    let tool = plain_line(&req.tool_name);
+    format!("asks because: {rule} wants this asked every time, even if {tool} is always allowed")
 }
 
 /// The texts of `req` that say what an answer opens: its command, address or paths, and the lines

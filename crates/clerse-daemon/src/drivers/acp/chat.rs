@@ -524,6 +524,7 @@ impl AcpSession {
             | Event::Context { max: None, .. }
             | Event::OtherRights(_)
             | Event::StillRunning { .. }
+            | Event::OthersEnded(_)
             | Event::LeftRunning { .. }
             | Event::LeftOutput { .. }
             | Event::LeftEnded { .. }

@@ -146,6 +146,7 @@ impl Workbench {
         let Some((w, h)) = l.ui.win_size.remove(&r.id) else {
             return; // a press without a move
         };
+        self.keep_camera = true;
         l.dirty = true;
         if let Some(at) = self.scene.windows.iter().find(|w| w.id == r.id) {
             save_rect(l, r.id, Rect { w, h, ..at.rect });

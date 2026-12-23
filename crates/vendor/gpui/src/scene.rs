@@ -8,6 +8,7 @@ use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
     Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
+pub(crate) use layers::ScenePlace;
 use layers::{MergeBuffers, Runs, SceneLayer};
 use std::{
     fmt::Debug,

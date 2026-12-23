@@ -10,8 +10,8 @@ use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchHunk, ShellStatus, ToolKind, ToolStop,
-    UsageWindow,
+    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchHunk, RuleSource, ShellStatus,
+    ToolKind, ToolStop, UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -196,6 +196,8 @@ pub(crate) struct AskLine {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    /// The request comes from an `ask` rule: whose.
+    pub ask_rule: Option<RuleSource>,
     pub requires_user_interaction: bool,
     /// The CLI's id of the agent that asks; `None` for the reply itself.
     pub agent_id: Option<String>,
@@ -205,7 +207,8 @@ pub(crate) struct AskLine {
 
 /// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked: the
 /// tool's name once more, what Claude would remember for an "always" (Clerse has its own rules), of
-/// which sort its reason is, and that it offers the Auto mode.
+/// which sort its reason is, whether only a policy of the program that started the CLI asks, and that
+/// it offers the Auto mode.
 const ASK_PARTS: &[&str] = &[
     "subtype",
     "tool_use_id",
@@ -215,11 +218,24 @@ const ASK_PARTS: &[&str] = &[
     "description",
     "decision_reason",
     "decision_reason_type",
+    "decision_reason_rule_source",
+    "server_policy_ask_only",
     "permission_suggestions",
     "auto_mode_offered",
     "requires_user_interaction",
     "agent_id",
 ];
+
+/// Whose settings the CLI's word for them means (the words: CLI 2.1.356; recorded: `projectSettings`).
+fn rule_source(word: &Value) -> RuleSource {
+    match word.as_str() {
+        Some("projectSettings") => RuleSource::Project,
+        Some("localSettings") => RuleSource::Local,
+        Some("userSettings") => RuleSource::User,
+        Some("policySettings") => RuleSource::Managed,
+        _ => RuleSource::Other,
+    }
+}
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
 /// or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
@@ -693,6 +709,8 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     input: r["input"].clone(),
                     description: s(&r["description"]),
                     decision_reason: s(&r["decision_reason"]),
+                    ask_rule: (r["decision_reason_type"] == "rule")
+                        .then(|| rule_source(&r["decision_reason_rule_source"])),
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),

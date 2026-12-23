@@ -16,6 +16,10 @@ use clerse_protocol::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How long until a reply that could not be read is read again.
+const READ_AGAIN: Duration = Duration::from_secs(5);
 
 /// Starts the turn's task, which has the slot from here on.
 pub(super) fn launch(
@@ -117,16 +121,36 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
     app.stop_agents(node_id);
-    agents::settle(&app, node_id, AgentStatus::Failed);
-    let Ok(Some(mut n)) = app.store.get_node(node_id) else {
-        return;
-    };
-    if n.status != NodeStatus::Streaming {
-        return spawned::settle(&app, &n);
-    }
     let msg = format!("turn task failed: {e}");
+    let failed = Event::Error {
+        node_id: Some(node_id),
+        message: msg.clone(),
+        reason: Some(EndReason::Internal),
+    };
+    let mut told = false;
+    let mut n = loop {
+        match app.store.get_node(node_id) {
+            Ok(Some(n)) => break n,
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("clerse-daemon: could not read node {node_id}: {e}");
+                if !std::mem::replace(&mut told, true) {
+                    app.emit(project_id, failed.clone());
+                }
+                tokio::time::sleep(READ_AGAIN).await;
+            }
+        }
+    };
+    agents::settle(&app, node_id, AgentStatus::Failed);
+    if n.status != NodeStatus::Streaming {
+        spawned::settle(&app, &n);
+        if told {
+            reply::tell_late(&app, n);
+        }
+        return;
+    }
     n.status = NodeStatus::Error;
-    n.content.error = Some(msg.clone());
+    n.content.error = Some(msg);
     n.content.end = Some(EndReason::Internal);
     cancel_pending(&mut n.content);
     end_thinking(&mut n.content, now_ms());
@@ -135,13 +159,8 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
     }
     spawned::settle(&app, &n);
-    app.emit(
-        project_id,
-        Event::Error {
-            node_id: Some(node_id),
-            message: msg,
-            reason: Some(EndReason::Internal),
-        },
-    );
+    if !told {
+        app.emit(project_id, failed);
+    }
     reply::tell_late(&app, n);
 }

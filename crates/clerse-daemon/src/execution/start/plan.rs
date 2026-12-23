@@ -302,7 +302,7 @@ pub(super) fn plan(
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: can.agents && agent_tools::offered(app),
+        agent_tools: can.agents && agent_tools::offered(app)?,
         own_settings,
     };
     Ok(Plan {
@@ -329,9 +329,10 @@ pub(super) fn plan(
     })
 }
 
-pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
-    let v = app.store.get_setting("global", key).ok().flatten()?;
-    v.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+/// `global/<key>`; an empty text is none.
+pub(crate) fn setting_str(app: &App, key: &str) -> Result<Option<String>, RpcError> {
+    let set: Option<String> = app.store.global(key).map_err(internal)?;
+    Ok(set.filter(|s| !s.is_empty()))
 }
 
 /// One-time notes for a turn continuing from `parent` (never across a `/clear` boundary: the

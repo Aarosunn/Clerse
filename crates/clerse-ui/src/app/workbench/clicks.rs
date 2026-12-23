@@ -6,6 +6,7 @@ use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
+use crate::chat::window::{RowHit, RowId};
 use crate::terminal_text::shown;
 
 impl Workbench {
@@ -564,11 +565,53 @@ impl Workbench {
         }
     }
 
+    /// What was done on row `row` of window `id` counts for that row, wherever it stands now: tool lines
+    /// fold while the window still shows them, and a turn may have ended since it was drawn.
+    fn row_event(
+        &mut self,
+        id: WinId,
+        row: RowId,
+        hit: RowHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.rows_of(id);
+        // A tool line that folded away is a wrench in its reply, which says all the click needs.
+        let of_tool = matches!(hit, RowHit::Tool(_)) && row.0 > 0;
+        let i = (rows.iter().position(|r| *r == row))
+            .or_else(|| rows.iter().position(|r| of_tool && r.0 == row.0));
+        let Some(i) = i else {
+            if hit == RowHit::Press {
+                self.click_window(id, None, cx);
+            }
+            return;
+        };
+        match hit {
+            RowHit::Press => self.click_window(id, Some(i), cx),
+            RowHit::Attachment(k) => self.toggle_attachment_at(id, i, Some(k), cx),
+            RowHit::Answer(k) => self.click_answer(id, i, k, window, cx),
+            RowHit::Copy | RowHit::ReplyCopy => self.copy_message(id, i, cx),
+            RowHit::Edit => self.start_msg_edit(id, i, window, cx),
+            RowHit::Retry => self.retry_message(id, i, cx),
+            RowHit::Branch => self.branch_from(id, i, window, cx),
+            RowHit::ReplyHide => self.hide_reply(id, i, cx),
+            RowHit::ReplyUnhide => self.unhide_reply(id, i, cx),
+            RowHit::ReplyEdit => self.edit_reply(id, i, window, cx),
+            RowHit::ReplyToggleOriginal => self.toggle_reply_original(id, i, cx),
+            RowHit::Attempt(k, hit) => self.step_version(id, i, k, hit, cx),
+            RowHit::VersionGrab(k, at) => self.grab_count(id, i, k, at, cx),
+            RowHit::Grab(at) => self.grab_message(id, i, at, cx),
+            RowHit::Tool(c) => self.tool_click(id, i, c, cx),
+        }
+    }
+
     /// A click in a canvas window: the same action its key would take, on that window.
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             WinEvent::Side(id, hit) => self.side_event(id, hit, cx),
-            WinEvent::Select(id) | WinEvent::Message(id, _) if self.side_key(id).is_some() => {
+            WinEvent::Select(id) | WinEvent::Row(id, _, RowHit::Press)
+                if self.side_key(id).is_some() =>
+            {
                 if let Some(key) = self.side_key(id) {
                     self.select_side(key, cx);
                 }
@@ -578,7 +621,7 @@ impl Workbench {
                 self.click_window(id, None, cx)
             }
             WinEvent::Type(id) => self.type_in(id, window, cx),
-            WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
+            WinEvent::Row(id, row, hit) => self.row_event(id, row, hit, window, cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),
             WinEvent::Focus(_) => {
                 if !std::mem::take(&mut self.suppress_head_click) {
@@ -586,7 +629,6 @@ impl Workbench {
                 }
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
-            WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => {
                 self.leave_coming(cx);
                 self.composer_hit(h, window, cx)
@@ -595,29 +637,15 @@ impl Workbench {
                 self.leave_coming(cx);
                 self.step_mode(id, &by, window, cx)
             }
-            WinEvent::Decide(id, _, request, key) => {
+            WinEvent::Decide(id, request, key) => {
                 self.click_decision(id, &request, key, window, cx)
             }
-            WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
-            WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
+            WinEvent::AskMore(id, request) => self.show_all_of_ask(id, request, cx),
             WinEvent::Folder(id, driver, choice) => {
                 self.click_folder(id, driver, choice, window, cx)
             }
-            WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
-            WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
-            WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
-            WinEvent::Branch(id, i) => self.branch_from(id, i, window, cx),
-            WinEvent::ReplyCopy(id, i) => self.copy_message(id, i, cx),
-            WinEvent::ReplyHide(id, i) => self.hide_reply(id, i, cx),
-            WinEvent::ReplyUnhide(id, i) => self.unhide_reply(id, i, cx),
-            WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
-            WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
-            WinEvent::Attempt(id, i, k, hit) => self.step_version(id, i, k, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
-            WinEvent::VersionGrab(id, i, k, at) => self.grab_count(id, i, k, at, cx),
-            WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
-            WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
                 match crate::viewer::view_of_win(id) {
@@ -895,13 +923,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
+    /// The card of request `id` in `win` shows all of its change, until it is answered. The window
     /// stays where it is: at its end, the click would take the user past what they opened.
-    fn show_all_of_ask(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+    fn show_all_of_ask(&mut self, win: WinId, id: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
-            return;
-        };
-        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
             return;
         };
         let waits = |id: &String| l.model.permissions.iter().any(|p| p.request_id == *id);
