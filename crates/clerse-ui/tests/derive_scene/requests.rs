@@ -363,3 +363,34 @@ fn codex_chats_do_not_name_claude() {
     assert_eq!(agent(&m), "Work");
     assert_eq!(agent(&model(chain())), "Claude");
 }
+
+/// Nobody answered: the row says what was asked, whole, and has no tick, whatever the CLI made of it.
+#[test]
+fn a_question_that_timed_out_can_still_be_read() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![ToolCall {
+        id: "q".into(),
+        name: "AskUserQuestion".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [
+            {"question": "Which DB?", "options": [{"label": "SQLite"}]},
+            {"question": "And which\nport?", "options": [{"label": "80"}]},
+        ]}),
+        result: Some("Timed out waiting for approval in Clerse".into()),
+        permission: Some(ToolPermission {
+            outcome: PermissionOutcome::TimedOut,
+            requested_at: 1,
+            resolved_at: Some(2),
+            message: None,
+        }),
+        ..Default::default()
+    }];
+    let d = run(&model(nodes), &UiState::default());
+    let Item::Tool(r) = &items(&d, 1)[4] else {
+        panic!("{:?}", items(&d, 1));
+    };
+    assert_eq!(r.verb, "Asked:");
+    assert_eq!(r.target, "Which DB? And which port?");
+    assert_eq!(r.stat.as_deref(), Some("timed out"));
+    assert_eq!(r.state, ToolState::Failed);
+}

@@ -159,6 +159,9 @@ impl Input {
     }
 }
 
+/// What the user wrote for a request, and the message that asked.
+type Words = (NodeId, String);
+
 /// One question of an `AskUserQuestion` request, pulled out of its JSON input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
@@ -418,7 +421,10 @@ pub struct Model {
     /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
     pub refused_asks: Vec<(NodeId, String)>,
     /// Why a request was denied, by its id, where the denial did not arrive: for its card's box.
-    lost_reasons: HashMap<String, String>,
+    lost_reasons: HashMap<String, Words>,
+    /// What the user wrote in an answer that is on its way, by the request's id: until the daemon
+    /// says that it has it. Empty for an answer without words.
+    sent_words: HashMap<String, Words>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
     /// Windows just cleared, by their heads, until the workbench closed what hung from them.
@@ -628,6 +634,7 @@ impl Model {
             btw_armed: false,
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
+            sent_words: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
             files_answer: None,
