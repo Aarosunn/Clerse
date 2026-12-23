@@ -1,39 +1,65 @@
-//! Pointer and keyboard routing through gpui's real hit-testing and key dispatch (test
-//! platform; headless sway has no pointer device).
 use super::*;
 use crate::app::client::Incoming;
 use crate::canvas::camera::reveal;
 use crate::canvas::scene::{Composer, Span};
 use crate::fixtures;
 use crate::state::Model;
-use crate::state::tests::node;
+use crate::state::tests::{heads_branch, node};
 use clerse_protocol::{Call, Decision, Event, PermissionRequest, Project, Role, ServerMsg};
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;
 
-mod agents;
+mod abroad;
+mod antigravity;
 mod attempts;
+mod bystanders;
 mod canvas_input;
+mod cards;
+mod changing;
+mod clear;
 mod composer;
+mod controls;
 mod description;
 mod drawer;
 mod expand;
+mod fold;
+mod folder;
 mod held;
 mod hub_tapes;
 mod items;
 mod jump;
+mod keys_at;
+mod motion_off;
 mod new_canvas;
 mod notes;
 mod panels;
+mod partial;
+mod parts;
+mod pictures;
+mod questions;
 mod rail;
+mod reconnect;
 mod rename;
 mod requests;
+mod rest;
 mod sections;
+mod shells;
+mod side;
+mod start;
 mod stream;
+mod tab_row;
+mod tables;
+mod text_box;
 mod tips;
+mod two_wait;
+mod unsent;
+mod unsent_branch;
 mod versions;
 mod views;
+mod views_windows;
+mod window_head;
 mod windows;
+mod work;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
@@ -42,7 +68,6 @@ fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Visua
     (wb, cx)
 }
 
-/// Windows whose entity carries the full composer (and with it the live input).
 fn full_windows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
     wb.read_with(cx, |t, cx| {
         let mut v: Vec<WinId> = t
@@ -73,40 +98,54 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// Let `secs` of chat time pass: every chat window's clock (the paced reveal of a streamed reply,
-/// the mark) moves on by 0.1 s a frame, each followed by a draw. Not wall time, so a slow or fast
-/// run reads the same.
-fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) {
+fn advance_chats(cx: &mut VisualTestContext, secs: f64) {
     for _ in 0..(secs * 10.).ceil() as usize {
-        wb.update(cx, |t, cx| {
-            for w in t.windows.values() {
-                w.update(cx, |w, _| w.clock_skew += 0.1);
-            }
-        });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(cx);
     }
 }
 
-/// Click the centre of the element with debug selector `sel`.
+fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, cx| {
+                w.land_rows();
+                cx.notify();
+            });
+        }
+    });
+    draw(cx);
+}
+
+fn opened(cx: &mut VisualTestContext) {
+    draw(cx);
+    let longest = [
+        motion::MENU_IN,
+        motion::DRAWER_IN,
+        motion::LEFT_POPUP_IN,
+        motion::LEFT_POPUP_OUT,
+    ]
+    .map(clerse_theme::motion::Motion::dur)
+    .into_iter()
+    .max();
+    cx.executor().advance_clock(longest.unwrap());
+    draw(cx);
+}
+
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    cx.simulate_keystrokes("ctrl-v");
+}
+
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
-    if sel.starts_with("popover-row") {
-        std::thread::sleep(motion::base());
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
-    }
+    opened(cx);
     let b = cx
         .debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel} is drawn"));
     click(cx, b.center());
 }
 
-// ------------------------------------------------------------ live mode
-
-/// A connected model with project 1 open: user 1 → assistant 2.
 fn live_model() -> Model {
     let mut m = Model::new("/w");
     m.on_connected();
@@ -118,9 +157,9 @@ fn live_model() -> Model {
         ..Default::default()
     };
     m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+    m.on_response(&Call::AccountList {}, Ok(json!(fixtures::accounts())));
     let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    // The saved canvas has loaded (a fresh workspace's is empty): saves wait for it.
     let layout = clerse_protocol::CanvasLayout::default();
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
     m
@@ -134,37 +173,172 @@ fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 }
 
 fn request(id: &str, project: i64) -> Incoming {
-    Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
+    let ask = permission(id, project);
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
+fn permission(id: &str, project: i64) -> PermissionRequest {
+    PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
+        ask_rule: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
-        deadline_ms: 0,
+        deadline_ms: Some(0),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
-    })))
+    }
 }
 
 fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
-    wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.on_incoming(msg)));
+    wb.update_in(cx, |t, w, cx| t.hear(w, cx, [msg]));
     cx.run_until_parked();
 }
 
-/// Everything sent since the last call, including the mode reads a window's first sight makes.
 fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
 }
 
-/// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `subagent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::SubagentList { .. }));
+    calls.retain(|c| {
+        !matches!(
+            c,
+            Call::ChatGetMode { .. }
+                | Call::AgentList { .. }
+                | Call::ShellList { .. }
+                | Call::UsageRefresh { .. }
+                | Call::AccountModels { .. }
+        )
+    });
     calls
+}
+
+fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    sent(wb, cx);
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+fn sections_saved(calls: &[Call]) -> Vec<Vec<clerse_protocol::SectionLayout>> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::CanvasSet { layout, .. } => Some(layout.sections.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_protocol::Node {
+    let mut n = node(id, parent, role);
+    n.content.text = text.into();
+    n
+}
+
+fn branch_3_made(m: &mut Model) {
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: Some(2),
+        message_id: None,
+        options: Default::default(),
+    };
+    let head = heads_branch(node(3, Some(2), Role::User));
+    m.on_response(&made, Ok(json!(head)));
+}
+
+fn seen_from_300(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 1.;
+        t.camera.pan = point(-300., 0.);
+    });
+    draw(cx);
+    sent(wb, cx);
+}
+
+fn tool_runs(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    name: &str,
+    input: serde_json::Value,
+) {
+    let run = Event::ToolUse {
+        node_id: 2,
+        id: id.into(),
+        name: name.into(),
+        kind: crate::fixtures::kind_of(name),
+        input,
+        started_at: None,
+        text_offset: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(run)));
+}
+
+fn tool_ran(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    name: &str,
+    input: serde_json::Value,
+) {
+    tool_runs(wb, cx, id, name, input);
+    let result = Event::ToolResult {
+        files: vec![],
+        node_id: 2,
+        tool_use_id: id.into(),
+        content: "ok".into(),
+        is_error: false,
+        stopped: None,
+        finished_at: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(result)));
+}
+
+fn resolved(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, allowed: bool) {
+    let ev = Event::PermissionResolved {
+        request_id: id.into(),
+        node_id: None,
+        agent_id: None,
+        allowed,
+        reason: String::new(),
+        outcome: None,
+        resolved_at: None,
+        message: None,
+        tool_use_id: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
 }
 
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
@@ -181,19 +355,22 @@ fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
         .collect()
 }
 
-/// A live chat with one pinned file (a Viewer window), drawn.
+const FILE_CARD: WinId = (1 << 60) | 1;
+
 fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.ui.pinned_files.push(crate::derive::PinnedFile {
-            path: "/w/a.txt".into(),
-            lines: vec!["one".into()],
-        });
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::File,
+        title: "a.txt".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: Some("/w/a.txt".into()),
+        text: Some("one".into()),
+        media_type: None,
+        data: None,
+    };
+    view_answer(&wb, cx, a_view(1, item));
+    windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);
     (wb, cx)
 }
 
@@ -211,15 +388,28 @@ fn view_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
     wb.read_with(cx, |t, _| t.view())
 }
 
-/// The daemon's answer to a View call, as the model applies it.
 fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_protocol::View) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::ViewUpdated { view: v });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
+}
+
+fn view_made(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    v: clerse_protocol::View,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, Ok(json!(v)));
+            l.send_all(next);
+        });
+    });
+    draw(cx);
 }
 
 fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
@@ -231,6 +421,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         state: clerse_protocol::ViewState::Open,
         item,
         place: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -245,23 +436,60 @@ fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     input.read_with(cx, |i, _| i.text().to_string())
 }
 
-/// Feeds a recorded daemon session straight into the model (no socket).
+fn open_workspace(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    project_id: i64,
+    nodes: &[clerse_protocol::Node],
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            if l.model.projects.iter().all(|p| p.id != project_id) {
+                l.model.projects.push(Project {
+                    id: project_id,
+                    ..Default::default()
+                });
+            }
+            drop(l.model.open_project(project_id));
+        });
+        t.with_live(w, cx, |_| {});
+        t.with_live(w, cx, |l| {
+            let list = Call::NodeList { project_id };
+            let next = l.model.on_response(&list, Ok(json!(nodes)));
+            l.send_all(next);
+        });
+        t.with_live(w, cx, |l| {
+            let canvas = Call::CanvasGet { project_id };
+            let layout = clerse_protocol::CanvasLayout::default();
+            l.model.on_response(&canvas, Ok(json!(layout)));
+        });
+    });
+    draw(cx);
+}
+
 fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
     play_tape_to(wb, cx, name, usize::MAX);
 }
 
-/// The first `lines` lines of a tape.
 fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, lines: usize) {
     play_tape_lines(wb, cx, name, 0..lines);
 }
 
-/// Lines `range` of a tape (a later range carries on from an earlier one on the same window; a
-/// response needs only its request to be somewhere before it on the tape).
 fn play_tape_lines(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     name: &str,
     range: std::ops::Range<usize>,
+) {
+    play_tape_drawn(wb, cx, name, range, 1);
+}
+
+fn play_tape_drawn(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    name: &str,
+    range: std::ops::Range<usize>,
+    every: usize,
 ) {
     let path = format!(
         "{}/../../dev/fixtures/tapes/{name}",
@@ -277,20 +505,16 @@ fn play_tape_lines(
         let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
         calls.insert(r.id, r.call);
     }
-    for v in tape.iter().skip(range.start).take(range.len()) {
-        if v["dir"] == "c2d" {
-            let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
-            // The recording client sent its prompt from its selection: be there too.
-            if let Call::TurnSend { node_id, .. } = &r.call {
-                let id = *node_id;
-                wb.update_in(cx, |t, w, cx| {
-                    t.with_live(w, cx, |l| l.model.select(Some(id)))
-                });
+    let play =
+        |t: &mut Workbench, v: &serde_json::Value, w: &mut Window, cx: &mut Context<Workbench>| {
+            if v["dir"] == "c2d" {
+                let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+                if let Call::TurnSend { node_id, .. } = r.call {
+                    t.with_live(w, cx, |l| l.model.select(Some(node_id)));
+                }
+                return;
             }
-            continue;
-        }
-        let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
-        wb.update_in(cx, |t, w, cx| {
+            let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
                 ServerMsg::Event(e) => l.model.apply(*e),
                 ServerMsg::Response(r) => {
@@ -300,13 +524,19 @@ fn play_tape_lines(
                     };
                     l.model.on_response(&calls[&r.id], res);
                 }
-            })
+            });
+        };
+    let lines = &tape[range.start.min(tape.len())..range.end.min(tape.len())];
+    for together in lines.chunks(every) {
+        wb.update_in(cx, |t, w, cx| {
+            for v in together {
+                play(t, v, w, cx);
+            }
         });
         cx.run_until_parked();
     }
 }
 
-/// A live chat whose node 2 has two tools (a Read and a Bash), the Read in a View (id 1).
 fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -314,6 +544,7 @@ fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
         let call = |id: &str, name: &str, key: &str, v: &str| clerse_protocol::ToolCall {
             id: id.into(),
             name: name.into(),
+            kind: crate::fixtures::kind_of(name),
             input: json!({ key: v }),
             result: Some("out".into()),
             is_error: false,
@@ -331,7 +562,6 @@ fn open_with_view(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTes
     (wb, cx)
 }
 
-/// [`open_with_view`] and the Bash in a View of its own (id 2).
 fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_view(cx);
     let item = tool_item(&wb, cx, 1);
@@ -340,8 +570,7 @@ fn open_with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
 }
 
 fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let m = Modifiers::default();
     cx.simulate_mouse_move(at, None, m);
     for click_count in [1, 2] {
@@ -362,7 +591,6 @@ fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// The item for tool `t` of node 2.
 fn tool_item(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -374,11 +602,8 @@ fn tool_item(
     })
 }
 
-/// The camera's target fits the section of window `id` (`camera::cam_fit` on its frame), as a
-/// section that grew (a new tile) refits it (UX page `refit`).
 fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (got, want) = wb.read_with(cx, |t, _| {
         use crate::canvas::camera;
         let s = (t.scene.windows.iter().find(|w| w.id == id))
@@ -388,7 +613,10 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
+            camera::cam_fit(
+                camera::chat_fit_box(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect)),
+                vp,
+            ),
         )
     });
     let ((x, y), zoom) = want;

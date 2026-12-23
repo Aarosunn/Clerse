@@ -1,6 +1,3 @@
-//! What a builder produces: a tree of drawable nodes, each placed relative to its parent.
-//! Pure data. `motion` moves between successive trees, `paint` draws the result.
-
 use std::sync::Arc;
 
 pub type P = (f32, f32);
@@ -50,29 +47,19 @@ impl Font {
     }
 }
 
-/// Text widths, the one thing layout needs from the outside.
 pub trait Measure {
     fn width(&self, text: &str, font: Font) -> f32;
 }
 
-/// How a node comes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Enter {
-    /// Fades where it is.
     Fade,
-    /// Fades while rising a few px.
     Rise,
-    /// Grows from its left edge.
     GrowX,
-    /// Grows from its bottom edge.
     GrowUp,
-    /// Grows a little from its centre.
     Pop,
-    /// A line drawn from its start.
     Draw,
-    /// The same but slower, for a curve one follows with the eye.
     Trace,
-    /// Pops in on the drawn tip of the line just before it, and stays there.
     Tip,
 }
 
@@ -84,13 +71,11 @@ pub enum Kind {
         stroke: Option<(u32, f32)>,
         radius: f32,
     },
-    /// One line of text; the node's height is its line height.
     Text {
         text: String,
         font: Font,
         color: u32,
     },
-    /// A number that counts to its value. Centred on `x` when `center`.
     Num {
         value: f64,
         decimals: usize,
@@ -99,7 +84,6 @@ pub enum Kind {
         color: u32,
         center: bool,
     },
-    /// A polyline drawn from its start. `radius` rounds its corners.
     Line {
         pts: Vec<P>,
         color: u32,
@@ -108,32 +92,25 @@ pub enum Kind {
         arrow: bool,
         arrow_back: bool,
     },
-    /// A filled polygon at an opacity.
     Poly {
         pts: Vec<P>,
         color: u32,
         alpha: f32,
     },
-    /// Room held for something not written yet.
     Skeleton,
-    /// The same as a faint breathing outline; what comes in its place grows out of it.
     Outline,
 }
 
-/// When a part of a figure that is drawn by hand comes in, in fractions of the figure's time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cue {
     pub at: f32,
     pub dur: f32,
-    /// Goes away then, instead of coming in.
     pub out: bool,
 }
 
-/// How a figure that is drawn by hand is played.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Play {
     pub secs: f32,
-    /// Where in the cues it is at evenly spaced moments, 0..1.
     pub clock: Arc<[f32]>,
 }
 
@@ -146,13 +123,9 @@ pub struct Node {
     pub h: f32,
     pub kind: Kind,
     pub enter: Enter,
-    /// Children are cut at this node's (moving) edges.
     pub clip: bool,
-    /// Goes to a new place at once: a word that wrapped must not fly across the line.
     pub snap: bool,
-    /// Its moment, when a node above it has a `play`.
     pub cue: Option<Cue>,
-    /// This figure is drawn stroke by stroke, after the one before it.
     pub play: Option<Play>,
     pub children: Vec<Node>,
 }
@@ -243,7 +216,6 @@ impl Node {
         self.children.push(n);
     }
 
-    /// Shrink everything (type too) by `s`.
     pub fn scale(&mut self, s: f32) {
         for v in [&mut self.x, &mut self.y, &mut self.w, &mut self.h] {
             *v *= s;
@@ -262,7 +234,6 @@ impl Node {
     }
 }
 
-/// One line of text, centred on (`cx`, `cy`).
 pub fn centered(
     m: &dyn Measure,
     key: impl Into<String>,

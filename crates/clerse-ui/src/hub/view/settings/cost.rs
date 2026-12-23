@@ -1,8 +1,6 @@
-//! The settings sheet's Cost page: the 30-day total, the daily bar chart with its hover
-//! summary, and "Where it went".
-
 use super::super::Tx;
 use super::super::sh;
+use super::segments;
 use crate::hub::live::{Click, SheetAction, SheetUi};
 use crate::hub::model::*;
 use clerse_theme::components::*;
@@ -17,9 +15,6 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 
-/// The Cost page (menu.js `costHtml` 589-648, menu.css 438-501; Claude only): 30-day headline
-/// total, Claude 100% tile, 3-cell token card, custom-painted daily bar chart with hover tooltip,
-/// and "Where it went" segmented table (Canvas / Section / Model).
 pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
     if c.empty {
         return settings_card()
@@ -47,7 +42,13 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
                 .line_height(relative(1.1))
                 .debug_selector(|| "settings-cost-total".into())
                 .child(sh(&c.total)),
-        );
+        )
+        .children(c.note.as_ref().map(|note| {
+            text(TYPE_LABEL, TEXT_HINT)
+                .line_height(relative(HUB_LINE_HEIGHT))
+                .debug_selector(|| "settings-cost-note".into())
+                .child(sh(note))
+        }));
 
     let provider = div()
         .mb(u(16.))
@@ -191,33 +192,8 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
                 })),
         );
 
-    let seg = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .p(u(2.))
-        .rounded(u(8.))
-        .border_1()
-        .border_color(color(STATUS_RULE))
-        .debug_selector(|| "settings-cost-seg".into())
-        .children(CostBy::ALL.iter().enumerate().map(|(i, &by)| {
-            let on = by == c.by;
-            // The label's colour is the segment's own, so hovering brightens it.
-            text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
-                .line_height(relative(HUB_LINE_HEIGHT))
-                .id(("settings-cost-by", i))
-                .debug_selector(move || format!("settings-cost-by-{i}"))
-                .h(u(COST_SEG_H))
-                .px(u(10.))
-                .rounded(u(6.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(on, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
-                .hover(|s| s.text_color(color(TEXT)))
-                .on_click(tx.on(Click::CostBy(by)))
-                .child(by.label())
-        }));
+    let by = CostBy::ALL.map(|by| (by.label(), by == c.by, Click::CostBy(by)));
+    let seg = segments("settings-cost-by", by, tx).debug_selector(|| "settings-cost-seg".into());
 
     let table_head = div()
         .mt(u(22.))
@@ -360,18 +336,16 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
         .flex_col()
         .debug_selector(|| "settings-cost".into())
         .child(total)
-        .child(provider)
+        .children(c.priced.then_some(provider))
         .child(tokens)
-        .child(chart)
+        .children(c.priced.then_some(chart))
         .child(table_head)
         .child(table)
         .child(div().h(u(28.)).flex_none())
 }
 
-/// The `.cs-tip` card's height (design px) until it has been drawn once: one footer line.
 const COST_TIP_H: f32 = 110.;
 
-/// How far column `i` should dim with the pointer on day `hovered`: every other day does.
 fn column_dim(hovered: Option<usize>, i: usize) -> f32 {
     if hovered.is_some_and(|h| h != i) {
         1.
@@ -380,9 +354,6 @@ fn column_dim(hovered: Option<usize>, i: usize) -> f32 {
     }
 }
 
-/// The interactive daily plot area (`.cs-plot`): custom-painted gridlines/columns via
-/// `clerse_theme::shapes::paint_cost_chart`, nearest-column pointer tracking, and floating hover
-/// tooltip (`.cs-tip`).
 #[derive(IntoElement)]
 struct CostPlot {
     y_max: String,
@@ -399,7 +370,6 @@ impl RenderOnce for CostPlot {
             Rc::new(Cell::new(Bounds::<Pixels>::default()))
         });
         let cols_bounds = bounds_state.read(cx).clone();
-        // The summary's height as last drawn (menu.js places it by its `offsetHeight`).
         let tip_h = window
             .use_keyed_state("settings-cost-tip-height", cx, |_, _| {
                 Rc::new(Cell::new(COST_TIP_H))
@@ -428,14 +398,10 @@ impl RenderOnce for CostPlot {
                 .enumerate()
                 .map(|(i, t)| {
                     let to = column_dim(hovered, i);
-                    if motion::disabled() {
-                        return to;
-                    }
-                    t.head_for(to, now, motion::dur(motion::COST_TIP_MS), motion::ease_css);
+                    t.go(to, now, motion::COST_DIM);
                     t.value(now)
                 })
                 .collect();
-            // The summary stays on its day while it fades out.
             *last = hovered.or(*last);
             let running = cols.iter().any(|t| t.running(now));
             (dims, *last, running)
@@ -462,7 +428,7 @@ impl RenderOnce for CostPlot {
         .h(u(COST_COLS_H));
 
         let move_usd = usd.clone();
-        let move_bounds = cols_bounds.clone();
+        let move_bounds = cols_bounds;
         let move_tx = self.tx.clone();
         let on_move = move |e: &MouseMoveEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             let b = move_bounds.get();
@@ -512,15 +478,14 @@ impl RenderOnce for CostPlot {
                 COST_TIP_W,
                 tip_h.get(),
             );
-            let mut glide = |id: &'static str, to: f32, ease: fn(f32) -> f32| {
-                motion::tween(id, to, motion::COST_TIP_MS, ease, window, cx)
-            };
-            let left = glide("settings-cost-tip-x", tx_pos, motion::ease_hub_in);
-            let top = glide("settings-cost-tip-y", ty_pos, motion::ease_hub_in);
+            let mut glide =
+                |id: &'static str, to: f32, m: motion::Motion| motion::glide(id, to, m, window, cx);
+            let left = glide("settings-cost-tip-x", tx_pos, motion::COST_TIP);
+            let top = glide("settings-cost-tip-y", ty_pos, motion::COST_TIP);
             let opacity = glide(
                 "settings-cost-tip-fade",
                 if hovered.is_some() { 1. } else { 0. },
-                motion::ease_css,
+                motion::COST_DIM,
             );
             let tip_h = tip_h.clone();
             let measure = canvas(
@@ -562,11 +527,9 @@ impl RenderOnce for CostPlot {
     }
 }
 
-/// Day hover summary popup (`.cs-tip`, menu.js 639-646, menu.css 473-485).
 fn cost_tooltip(day: &CostDayBar, n_days: usize, avg_cents: &str, left: f32, top: f32) -> Div {
     let pct = if day.usd > 0.0 { "100%" } else { "0%" };
     let tail = format!(" your {n_days}-day average \u{00b7} {avg_cents}");
-    // One run of text, so it wraps inside the card; the difference stands out of it.
     let (line, delta) = if day.vs_avg_pct == 0 {
         (format!("Right on{tail}"), None)
     } else {

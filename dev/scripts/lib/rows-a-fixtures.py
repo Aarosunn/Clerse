@@ -63,7 +63,7 @@ def tool(name, inp):
     return o, tid
 
 
-def tool_result(tid, content, patch=None, error=False, stdout=None):
+def tool_result(tid, content, patch=None, error=False, stdout=None, path=None):
     o = fresh(res_msg)
     block = {"type": "tool_result", "tool_use_id": tid, "content": content}
     if error:
@@ -71,7 +71,7 @@ def tool_result(tid, content, patch=None, error=False, stdout=None):
     o["message"]["content"] = [block]
     o["tool_result_meta"] = [{"id": tid}]
     if patch is not None:
-        o["tool_use_result"] = {"filePath": "x", "structuredPatch": patch}
+        o["tool_use_result"] = {"filePath": path, "structuredPatch": patch}
     elif stdout is not None:
         o["tool_use_result"] = {"stdout": stdout, "stderr": "", "interrupted": False}
     else:
@@ -81,7 +81,7 @@ def tool_result(tid, content, patch=None, error=False, stdout=None):
 
 def step(name, inp, content, **kw):
     t, tid = tool(name, inp)
-    return [t, tool_result(tid, content, **kw)]
+    return [t, tool_result(tid, content, path=inp.get("file_path"), **kw)]
 
 
 proj = "/tmp/clerse-fixture-proj"

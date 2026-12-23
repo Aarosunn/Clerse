@@ -1,34 +1,16 @@
-//! When a hover radial's arc fan is shown (artifact `mkRing`, index.html 3199-3240): the pure
-//! state machine behind `radial.rs`, with no clock of its own. The pointer's position and the
-//! timers it asks for come in as calls; the caller sleeps each [`Sched`] and hands it back to
-//! [`Fan::fire`]. A timer whose cause has gone (the pointer left, another opened) is stale and
-//! does nothing, which is how a stay, a leave and a re-enter cancel each other.
-//!
-//! One fan is open at a time. Opening takes `FAN_OPEN_DELAY_MS` of hover on the zone; leaving the
-//! zone and the fan closes it `FAN_LINGER_MS` later; a closing fan stays drawn `FAN_REMOVE_MS`
-//! for its close animation. A fan that opens while another is still open closes that one, which
-//! plays its own close (artifact: each ring hides on its own), so several may be closing.
-
-use clerse_theme::shapes::Side;
-use clerse_theme::tokens::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
+use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 
 use crate::canvas::scene::WinId;
 
-/// A fan's place: the window it hangs from and the side.
-pub(crate) type Target = (WinId, Side);
+pub(crate) type Target = WinId;
 
-/// Which timer fired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Timer {
-    /// The pointer rested long enough on a zone.
     Open,
-    /// The pointer has been off the zone and the fan long enough.
     Linger,
-    /// The close animation is over.
     Removed,
 }
 
-/// A timer to run: sleep `ms`, then [`Fan::fire`] it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sched {
     pub timer: Timer,
@@ -36,31 +18,21 @@ pub(crate) struct Sched {
     token: u64,
 }
 
-/// A fan in its close animation.
 struct Closing {
     target: Target,
-    /// Its animation key.
     key: u64,
-    /// Its `Timer::Removed`'s token.
     token: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct Fan {
-    /// The zone the pointer rests in; it opens `FAN_OPEN_DELAY_MS` later if still there.
     pending: Option<Target>,
-    /// The open fan.
     shown: Option<Target>,
-    /// Fans in their close animation, oldest first.
     closing: Vec<Closing>,
-    /// The pointer is off `shown`'s zone and fan; it closes when the linger runs out.
     leaving: bool,
-    /// One counter per timer kind: a timer is current while its counter is unchanged (a removal
-    /// is current while its closing fan is still there).
     open_gen: u64,
     linger_gen: u64,
     removed_gen: u64,
-    /// Changes whenever a fan opens or starts closing, to key the drawn animation.
     serial: u64,
 }
 
@@ -69,19 +41,15 @@ impl Fan {
         self.shown
     }
 
-    /// The pointer rests on a zone whose fan has not opened yet.
     pub(crate) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// The fans in their close animation, oldest first.
     #[cfg(test)]
     pub(crate) fn closing(&self) -> Vec<Target> {
         self.closing.iter().map(|c| c.target).collect()
     }
 
-    /// Every fan to draw, with whether it is closing and its animation key: the closing ones
-    /// first, then the open one.
     pub(crate) fn drawn(&self) -> Vec<(Target, bool, u64)> {
         let closing = self.closing.iter().map(|c| (c.target, true, c.key));
         closing
@@ -94,8 +62,6 @@ impl Fan {
         self.serial
     }
 
-    /// The pointer moved. `zone` is the allowed zone it is in, `over_shown` whether it is on the
-    /// open fan's zone or fan. Returns the timers to start.
     pub(crate) fn pointer(&mut self, zone: Option<Target>, over_shown: bool) -> Vec<Sched> {
         let mut out = vec![];
         if self.shown.is_some() {
@@ -121,15 +87,12 @@ impl Fan {
         out
     }
 
-    /// A timer ran out. Returns the timers to start next.
     pub(crate) fn fire(&mut self, s: Sched) -> Vec<Sched> {
         match s.timer {
             Timer::Open if s.token == self.open_gen => {
                 let Some(t) = self.pending.take() else {
                     return vec![];
                 };
-                // The fan open elsewhere closes with its animation; this one, if it was
-                // closing, comes straight back.
                 let out = if self.shown.is_some_and(|old| old != t) {
                     self.close()
                 } else {
@@ -151,8 +114,6 @@ impl Fan {
         }
     }
 
-    /// Keep only what `allowed` still lets show: a pending open is dropped, an open fan starts
-    /// closing (a Views list opened where the left fan was, a window folded, full screen).
     pub(crate) fn retain(&mut self, allowed: impl Fn(Target) -> bool) -> Vec<Sched> {
         if self.pending.is_some_and(|t| !allowed(t)) {
             self.pending = None;
@@ -195,10 +156,9 @@ impl Fan {
 mod tests {
     use super::*;
 
-    const R: Target = (1, Side::Right);
-    const L: Target = (1, Side::Left);
+    const R: Target = 1;
+    const L: Target = 2;
 
-    /// Rest on `zone` and let the open delay run out.
     fn open(f: &mut Fan, zone: Target) {
         let s = f.pointer(Some(zone), false);
         assert_eq!(s.len(), 1);
@@ -242,7 +202,11 @@ mod tests {
         assert_eq!((f.shown(), f.closing()), (None, vec![R]));
         assert_eq!((next[0].timer, next[0].ms), (Timer::Removed, 230));
         f.fire(next[0]);
-        assert_eq!(f.closing(), [], "gone once the animation ran");
+        assert_eq!(
+            f.closing(),
+            Vec::<Target>::new(),
+            "gone once the animation ran"
+        );
     }
 
     #[test]
@@ -254,7 +218,6 @@ mod tests {
         f.pointer(Some(R), true);
         f.fire(s[0]);
         assert_eq!(f.shown(), Some(R));
-        // Leaving again starts a fresh linger.
         assert_eq!(f.pointer(None, false)[0].timer, Timer::Linger);
     }
 
@@ -285,7 +248,7 @@ mod tests {
         let (k0, k1) = (f.drawn()[0].2, f.drawn()[1].2);
         assert_ne!(k0, k1, "each has its own animation");
         f.fire(removed[0]);
-        assert_eq!(f.closing(), []);
+        assert_eq!(f.closing(), Vec::<Target>::new());
     }
 
     #[test]
@@ -300,7 +263,7 @@ mod tests {
         f.fire(first[0]);
         assert_eq!(f.closing(), [L], "the first removal takes only its own fan");
         f.fire(second[0]);
-        assert_eq!(f.closing(), []);
+        assert_eq!(f.closing(), Vec::<Target>::new());
     }
 
     #[test]

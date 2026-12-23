@@ -28,8 +28,11 @@ use std::{
     cmp,
     fmt::{Debug, Display, Formatter},
     hash::{Hash, Hasher},
-    ops::{Deref, DerefMut, Range},
-    sync::Arc,
+    ops::{Deref, DerefMut},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// An opaque identifier for a specific font.
@@ -56,6 +59,8 @@ pub struct TextSystem {
     font_ids_by_font: RwLock<FxHashMap<Font, Result<FontId>>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
+    /// Entries ever made in `raster_bounds` (`DrawCounters::glyphs`).
+    glyphs_pictured: AtomicU64,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<LineWrapper>>>,
     font_runs_pool: Mutex<Vec<Vec<FontRun>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
@@ -67,6 +72,7 @@ impl TextSystem {
             platform_text_system,
             font_metrics: RwLock::default(),
             raster_bounds: RwLock::default(),
+            glyphs_pictured: AtomicU64::new(0),
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
             font_runs_pool: Mutex::default(),
@@ -314,8 +320,13 @@ impl TextSystem {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
             raster_bounds.insert(params.clone(), bounds);
+            self.glyphs_pictured.fetch_add(1, Ordering::Relaxed);
             Ok(bounds)
         }
+    }
+
+    pub(crate) fn glyphs_pictured(&self) -> u64 {
+        self.glyphs_pictured.load(Ordering::Relaxed)
     }
 
     pub(crate) fn rasterize_glyph(
@@ -337,23 +348,20 @@ pub struct WindowTextSystem {
 }
 
 impl WindowTextSystem {
-    pub(crate) fn new(text_system: Arc<TextSystem>) -> Self {
+    /// Of a window; public for tests of what text costs.
+    pub fn new(text_system: Arc<TextSystem>) -> Self {
         Self {
             line_layout_cache: LineLayoutCache::new(text_system.platform_text_system.clone()),
             text_system,
         }
     }
 
-    pub(crate) fn layout_index(&self) -> LineLayoutIndex {
-        self.line_layout_cache.layout_index()
+    pub(crate) fn lines_shaped(&self) -> u64 {
+        self.line_layout_cache.lines_shaped()
     }
 
-    pub(crate) fn reuse_layouts(&self, index: Range<LineLayoutIndex>) {
-        self.line_layout_cache.reuse_layouts(index)
-    }
-
-    pub(crate) fn truncate_layouts(&self, index: LineLayoutIndex) {
-        self.line_layout_cache.truncate_layouts(index)
+    pub(crate) fn swap_layouts(&self, layouts: &mut LineLayouts) {
+        self.line_layout_cache.swap(layouts)
     }
 
     /// Shape the given line, at the given font_size, for painting to the screen.
@@ -522,6 +530,12 @@ impl WindowTextSystem {
         self.font_runs_pool.lock().push(font_runs);
 
         Ok(lines)
+    }
+
+    /// Forgets every text that was shaped but is in no frame: the library that shapes keeps them
+    /// all, for as long as the app runs.
+    pub fn forget_shaped(&self) {
+        self.platform_text_system.forget_shaped();
     }
 
     pub(crate) fn finish_frame(&self) {

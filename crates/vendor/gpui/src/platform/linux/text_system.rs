@@ -1,3 +1,4 @@
+use super::missing_glyphs::{Has, MissingGlyphs, scripts_of};
 use crate::{
     Bounds, DevicePixels, Font, FontFeatures, FontId, FontMetrics, FontRun, FontStyle, FontWeight,
     GlyphId, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
@@ -8,6 +9,8 @@ use collections::HashMap;
 use cosmic_text::{
     Attrs, AttrsList, CacheKey, Family, Font as CosmicTextFont, FontFeatures as CosmicFontFeatures,
     FontSystem, ShapeBuffer, ShapeLine, SwashCache,
+    fontdb::{Database, ID, Source},
+    ttf_parser,
 };
 
 use itertools::Itertools;
@@ -17,7 +20,7 @@ use pathfinder_geometry::{
     vector::{Vector2F, Vector2I},
 };
 use smallvec::SmallVec;
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc, thread::JoinHandle};
 
 pub(crate) struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
@@ -36,13 +39,21 @@ impl FontKey {
 struct CosmicTextSystemState {
     swash_cache: SwashCache,
     font_system: FontSystem,
+    /// Reads the fonts installed in the system; `None` once `font_system` has them.
+    system_fonts: Option<JoinHandle<(String, Database)>>,
     scratch: ShapeBuffer,
+    /// Bytes of text shaped since the words cached by `font_system` were last trimmed.
+    shaped_since_trim: usize,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     loaded_fonts: Vec<LoadedFont>,
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
+    missing_glyphs: MissingGlyphs,
 }
+
+/// After this much shaped text, the words that were not in it nor in as much before it are dropped.
+const TRIM_WORDS_AFTER: usize = 64 * 1024;
 
 struct LoadedFont {
     font: Arc<CosmicTextFont>,
@@ -50,18 +61,60 @@ struct LoadedFont {
     is_known_emoji_font: bool,
 }
 
+/// A text with the characters in it that the fonts asked for do not have.
+#[derive(Default)]
+struct Missing {
+    /// A space stands for each character that no font has.
+    text: String,
+    runs: Vec<FontRun>,
+    /// Where those spaces are. They are drawn as the box a font has for what it does not know.
+    nowhere: Vec<usize>,
+    /// What one certain font has, and the font it was to be in.
+    late: Vec<(Range<usize>, FontId, ID)>,
+    /// From here on `text` is so many bytes shorter than it was.
+    moved: Vec<(usize, usize)>,
+    shorter: usize,
+}
+
+impl Missing {
+    /// Where the character at `index` of the shaped text was.
+    fn index(&self, index: usize) -> usize {
+        let before = self.moved.partition_point(|(from, _)| *from <= index);
+        index + before.checked_sub(1).map_or(0, |ix| self.moved[ix].1)
+    }
+}
+
+const GLYPH_OF_NONE: ttf_parser::GlyphId = ttf_parser::GlyphId(0);
+
 impl CosmicTextSystem {
     pub(crate) fn new() -> Self {
-        // todo(linux) make font loading non-blocking
-        let mut font_system = FontSystem::new();
+        // Reading what the system has installed takes longer than a first frame may, which needs
+        // none of it: see `take_system_fonts`.
+        let system_fonts = std::thread::Builder::new()
+            .name("fonts".into())
+            .spawn(|| FontSystem::new().into_locale_and_db())
+            .expect("a thread for the fonts");
 
         Self(RwLock::new(CosmicTextSystemState {
-            font_system,
+            font_system: FontSystem::new_with_locale_and_db(String::new(), Database::new()),
+            system_fonts: Some(system_fonts),
             swash_cache: SwashCache::new(),
             scratch: ShapeBuffer::default(),
+            shaped_since_trim: 0,
             loaded_fonts: Vec::new(),
             font_ids_by_family_cache: HashMap::default(),
+            missing_glyphs: MissingGlyphs::default(),
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_system_fonts(&self) -> bool {
+        self.0.read().system_fonts.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn font_searches(&self) -> usize {
+        self.0.read().missing_glyphs.searches
     }
 }
 
@@ -76,10 +129,16 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().add_fonts(fonts)
     }
 
+    fn forget_shaped(&self) {
+        let mut state = self.0.write();
+        state.font_system.shape_run_cache = Default::default();
+        state.swash_cache.image_cache = Default::default();
+    }
+
     fn all_font_names(&self) -> Vec<String> {
-        let mut result = self
-            .0
-            .read()
+        let mut state = self.0.write();
+        state.take_system_fonts();
+        let mut result = state
             .font_system
             .db()
             .faces()
@@ -180,6 +239,11 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().rasterize_glyph(params, raster_bounds)
     }
 
+    /// cosmic-text shapes in em and multiplies by the font size at the end.
+    fn scales_with_font_size(&self) -> bool {
+        true
+    }
+
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         self.0.write().layout_line(text, font_size, runs)
     }
@@ -192,11 +256,12 @@ impl CosmicTextSystemState {
 
     #[profiling::function]
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
+        self.missing_glyphs = MissingGlyphs::default();
         let db = self.font_system.db_mut();
         for bytes in fonts {
             match bytes {
                 Cow::Borrowed(embedded_font) => {
-                    db.load_font_data(embedded_font.to_vec());
+                    db.load_font_source(Source::Binary(Arc::new(embedded_font)));
                 }
                 Cow::Owned(bytes) => {
                     db.load_font_data(bytes);
@@ -204,6 +269,39 @@ impl CosmicTextSystemState {
             }
         }
         Ok(())
+    }
+
+    /// The fonts installed in the system join those the app added; false: they are here already.
+    /// Until then text is set with the app's own, and this is called by whatever they cannot do: a
+    /// family that is not theirs, a character they do not have. So nothing looks different later.
+    /// Waits for the thread that reads them, if it is not done.
+    fn take_system_fonts(&mut self) -> bool {
+        let Some(reading) = self.system_fonts.take() else {
+            return false;
+        };
+        let Some((locale, system)) = reading.join().ok() else {
+            log::error!("the system's fonts could not be read");
+            return false;
+        };
+        let empty = FontSystem::new_with_locale_and_db(String::new(), Database::new());
+        // The app's fonts keep their ids, which loaded fonts and pictures of glyphs go by.
+        let (_, mut all) = std::mem::replace(&mut self.font_system, empty).into_locale_and_db();
+        for face in system.faces() {
+            all.push_face_info(face.clone());
+        }
+        // As `FontSystem::new` sets them.
+        all.set_monospace_family("Noto Sans Mono");
+        all.set_sans_serif_family("Open Sans");
+        all.set_serif_family("DejaVu Serif");
+        self.font_system = FontSystem::new_with_locale_and_db(locale, all);
+        true
+    }
+
+    fn faces_of(&self, name: &str) -> SmallVec<[(ID, String); 4]> {
+        (self.font_system.db().faces())
+            .filter(|face| face.families.iter().any(|family| *name == family.0))
+            .map(|face| (face.id, face.post_script_name.clone()))
+            .collect()
     }
 
     #[profiling::function]
@@ -215,13 +313,10 @@ impl CosmicTextSystemState {
         // TODO: Determine the proper system UI font.
         let name = crate::text_system::font_name_with_fallbacks(name, "IBM Plex Sans");
 
-        let families = self
-            .font_system
-            .db()
-            .faces()
-            .filter(|face| face.families.iter().any(|family| *name == family.0))
-            .map(|face| (face.id, face.post_script_name.clone()))
-            .collect::<SmallVec<[_; 4]>>();
+        let mut families = self.faces_of(name);
+        if families.is_empty() && self.take_system_fonts() {
+            families = self.faces_of(name);
+        }
 
         let mut loaded_font_ids = SmallVec::new();
         for (font_id, postscript_name) in families {
@@ -240,6 +335,7 @@ impl CosmicTextSystemState {
                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
             {
                 self.font_system.db_mut().remove_face(font.id());
+                self.missing_glyphs = MissingGlyphs::default();
                 continue;
             };
 
@@ -371,34 +467,111 @@ impl CosmicTextSystemState {
         }
     }
 
+    /// How text is asked for that is to be in `font_id`; its glyphs are those of `instead`, if given.
+    fn attrs(&self, font_id: FontId, instead: Option<ID>) -> Attrs<'_> {
+        let loaded_font = self.loaded_font(font_id);
+        let id = instead.unwrap_or(loaded_font.font.id());
+        let font = self.font_system.db().face(id).unwrap();
+        Attrs::new()
+            .metadata(font_id.0)
+            .family(Family::Name(&font.families.first().unwrap().0))
+            .stretch(font.stretch)
+            .style(font.style)
+            .weight(font.weight)
+            .font_features(loaded_font.features.clone())
+    }
+
+    /// `text` as it can be shaped without a search through all fonts, if there is anything in it
+    /// that would start one.
+    fn replace_missing(&mut self, text: &str, font_runs: &[FontRun]) -> Option<Missing> {
+        if text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~')) {
+            return None;
+        }
+        let beside = scripts_of(text);
+        let mut missing = Missing::default();
+        let mut start = 0;
+        for run in font_runs {
+            let first = missing.text.len();
+            for c in text[start..start + run.len].chars() {
+                let at = missing.text.len();
+                let font = &self.loaded_fonts[run.font_id.0].font;
+                match (self.missing_glyphs).find(c, &beside, font, &mut self.font_system) {
+                    Has::Nowhere => {
+                        missing.nowhere.push(at);
+                        missing.shorter += c.len_utf8() - 1;
+                        missing.moved.push((at + 1, missing.shorter));
+                        missing.text.push(' ');
+                        continue;
+                    }
+                    Has::Late(id) => {
+                        (missing.late).push((at..at + c.len_utf8(), run.font_id, id));
+                    }
+                    Has::Soon => {}
+                }
+                missing.text.push(c);
+            }
+            missing.runs.push(FontRun {
+                len: missing.text.len() - first,
+                font_id: run.font_id,
+            });
+            start += run.len;
+        }
+        missing.text.push_str(&text[start..]);
+        (!missing.nowhere.is_empty() || !missing.late.is_empty()).then_some(missing)
+    }
+
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        // With the app's fonts alone nothing is worth remembering, see below.
+        let missing = (self.system_fonts.is_none())
+            .then(|| self.replace_missing(text, font_runs))
+            .flatten();
         let mut attrs_list = AttrsList::new(&Attrs::new());
         let mut offs = 0;
-        for run in font_runs {
-            let loaded_font = self.loaded_font(run.font_id);
-            let font = self.font_system.db().face(loaded_font.font.id()).unwrap();
-
-            attrs_list.add_span(
-                offs..(offs + run.len),
-                &Attrs::new()
-                    .metadata(run.font_id.0)
-                    .family(Family::Name(&font.families.first().unwrap().0))
-                    .stretch(font.stretch)
-                    .style(font.style)
-                    .weight(font.weight)
-                    .font_features(loaded_font.features.clone()),
-            );
-            offs += run.len;
+        for run in missing.as_ref().map_or(font_runs, |missing| &missing.runs) {
+            let range = offs..offs + run.len;
+            attrs_list.add_span(range.clone(), &self.attrs(run.font_id, None));
+            offs = range.end;
+        }
+        for (range, asked_for, id) in missing.iter().flat_map(|missing| &missing.late) {
+            attrs_list.add_span(range.clone(), &self.attrs(*asked_for, Some(*id)));
         }
 
-        let line = ShapeLine::new(
+        self.shaped_since_trim += text.len();
+        if self.shaped_since_trim > TRIM_WORDS_AFTER {
+            self.shaped_since_trim = 0;
+            self.font_system.shape_run_cache.trim(1);
+        }
+
+        let mut line = ShapeLine::new(
             &mut self.font_system,
-            text,
+            missing.as_ref().map_or(text, |missing| &missing.text),
             &attrs_list,
             cosmic_text::Shaping::Advanced,
             4,
         );
+        if let Some(missing) = &missing {
+            let words = line.spans.iter_mut().flat_map(|span| &mut span.words);
+            for glyph in words.flat_map(|word| &mut word.glyphs) {
+                if missing.nowhere.binary_search(&glyph.start).is_ok() {
+                    let font = &self.loaded_fonts[glyph.metadata].font;
+                    let face = font.rustybuzz();
+                    let advance = face.glyph_hor_advance(GLYPH_OF_NONE).unwrap_or_default();
+                    glyph.glyph_id = GLYPH_OF_NONE.0;
+                    glyph.x_advance = advance as f32 / face.units_per_em() as f32;
+                }
+            }
+        }
+        #[cfg(test)]
+        if self.system_fonts.is_none() {
+            // What is still missing here was looked for in all fonts by cosmic-text.
+            let mut glyphs = (line.spans.iter().flat_map(|span| &span.words))
+                .flat_map(|word| word.glyphs.iter());
+            let known = |at| (missing.as_ref()).is_some_and(|m| m.nowhere.contains(&at));
+            if glyphs.any(|glyph| glyph.glyph_id == 0 && !known(glyph.start)) {
+                self.missing_glyphs.searches += 1;
+            }
+        }
         let mut layout_lines = Vec::with_capacity(1);
         line.layout_to_buffer(
             &mut self.scratch,
@@ -410,6 +583,14 @@ impl CosmicTextSystemState {
             None,
         );
         let layout = layout_lines.first().unwrap();
+        if self.system_fonts.is_some() {
+            let asked_for = |g: &cosmic_text::LayoutGlyph| {
+                g.glyph_id != 0 && self.loaded_font(FontId(g.metadata)).font.id() == g.font_id
+            };
+            if !layout.glyphs.iter().all(asked_for) && self.take_system_fonts() {
+                return self.layout_line(text, font_size, font_runs);
+            }
+        }
 
         let mut runs: Vec<ShapedRun> = Vec::new();
         for glyph in &layout.glyphs {
@@ -429,7 +610,9 @@ impl CosmicTextSystemState {
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
                 position: point(glyph.x.into(), glyph.y.into()),
-                index: glyph.start,
+                index: missing
+                    .as_ref()
+                    .map_or(glyph.start, |missing| missing.index(glyph.start)),
                 is_emoji,
             };
 

@@ -573,6 +573,7 @@ pub struct App {
     pub(crate) release_listeners: SubscriberSet<EntityId, ReleaseListener>,
     pub(crate) global_observers: SubscriberSet<TypeId, Handler>,
     pub(crate) quit_observers: SubscriberSet<(), QuitHandler>,
+    pub(crate) on_quiet: Option<crate::quiet::OnQuiet>,
     pub(crate) restart_observers: SubscriberSet<(), Handler>,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) window_closed_observers: SubscriberSet<(), WindowClosedHandler>,
@@ -649,6 +650,7 @@ impl App {
                 keyboard_layout_observers: SubscriberSet::new(),
                 global_observers: SubscriberSet::new(),
                 quit_observers: SubscriberSet::new(),
+                on_quiet: None,
                 restart_observers: SubscriberSet::new(),
                 restart_path: None,
                 window_closed_observers: SubscriberSet::new(),
@@ -795,14 +797,12 @@ impl App {
         &mut self,
         callback: impl FnOnce(&mut App) -> R,
     ) -> (R, FxHashSet<EntityId>) {
-        let accessed_entities_start = self.entities.accessed_entities.borrow().clone();
+        let before = mem::take(&mut *self.entities.accessed_entities.borrow_mut());
         let result = callback(self);
-        let accessed_entities_end = self.entities.accessed_entities.borrow().clone();
-        let entities_accessed_in_callback = accessed_entities_end
-            .difference(&accessed_entities_start)
-            .copied()
-            .collect::<FxHashSet<EntityId>>();
-        (result, entities_accessed_in_callback)
+        let mut all = self.entities.accessed_entities.borrow_mut();
+        let accessed = mem::replace(&mut *all, before);
+        all.extend(accessed.iter().copied());
+        (result, accessed)
     }
 
     pub(crate) fn record_entities_accessed(
@@ -1996,8 +1996,17 @@ impl App {
 
     /// Remove an asset from GPUI's cache
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
+        self.take_asset::<A>(source);
+    }
+
+    /// Removes an asset, loaded or not, and returns it.
+    pub(crate) fn take_asset<A: Asset>(
+        &mut self,
+        source: &A::Source,
+    ) -> Option<Shared<Task<A::Output>>> {
         let asset_id = (TypeId::of::<A>(), hash(source));
-        self.loading_assets.remove(&asset_id);
+        let task = self.loading_assets.remove(&asset_id)?;
+        Some(*task.downcast::<Shared<Task<A::Output>>>().unwrap())
     }
 
     /// Asynchronously load an asset, if the asset hasn't finished loading this will return None.

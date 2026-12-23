@@ -1,8 +1,5 @@
-//! H8a: the Hub's New, after the folder picker.
 use super::*;
 
-/// alpha, beta, gamma (newest) plus an archived delta, filed: alpha in Work, the rest in the
-/// Inbox.
 fn filed() -> Live {
     let mut l = three();
     l.collections.push(Collection {
@@ -17,7 +14,6 @@ fn filed() -> Live {
     l
 }
 
-/// The daemon's new canvas: made now, so newest of all.
 fn fresh(l: &mut Live, collection_id: CollectionId) -> Project {
     let p = Project {
         collection_id,
@@ -53,7 +49,6 @@ fn a_new_canvas_is_the_cursors_row_at_the_top_of_recent_and_stays_shut() {
     let h = home_of(&l, &st);
     assert_eq!(names(&h)[0], "fresh");
     assert_eq!(h.table.rows().position(|r| r.cursor), Some(0));
-    // No toast, nothing to open, nothing to undo.
     assert_eq!((st.toast_text(), st.opening), (None, None));
     assert_eq!(open_timer(&mut st), None);
 }
@@ -88,7 +83,6 @@ fn an_existing_canvas_is_shown_in_recent_said_and_opened_after_the_toast() {
     keys(&mut st, &l, &["/", "x", "enter"]);
     assert_eq!(st.filter.as_deref(), Some("x"));
     let (_, before) = begin(&mut st, &l);
-    // alpha (in Work): the daemon answers the canvas it has for the path.
     added(&mut st, &l, &l.projects[0].clone(), before);
     assert_eq!(
         (st.home_view, st.filter.as_deref()),
@@ -101,7 +95,6 @@ fn an_existing_canvas_is_shown_in_recent_said_and_opened_after_the_toast() {
         st.toast_text(),
         Some("Already a canvas in Work, opening it")
     );
-    // One timer per opening; it opens only the opening it was started for.
     let serial = open_timer(&mut st).unwrap();
     assert_eq!(open_timer(&mut st), None);
     assert_eq!(open_due(&mut st, serial + 1), None);
@@ -121,8 +114,6 @@ fn an_archived_canvas_says_it_was_restored() {
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Nav(1));
     let (_, before) = begin(&mut st, &l);
-    // The restore's `project_updated` may land before the answer: what counts is the call's
-    // time.
     l.projects[3].state = ItemState::Active;
     l.projects[3].restored_at = Some(NOW);
     let p = l.projects[3].clone();
@@ -132,14 +123,12 @@ fn an_archived_canvas_says_it_was_restored() {
         st.toast_text(),
         Some("Already a canvas in Inbox, restored from Archive, opening it")
     );
-    // Restored now: the top of Recent, though it has no message newer than the others'.
     let h = home_of(&l, &st);
     assert_eq!(names(&h)[0], "delta");
     assert_eq!(h.table.rows().position(|r| r.cursor), Some(0));
     assert!(st.opening.is_some());
 }
 
-/// A later add replaces the opening: the first timer opens nothing.
 #[test]
 fn a_second_existing_canvas_replaces_the_first_opening() {
     let l = filed();
@@ -157,8 +146,6 @@ fn a_second_existing_canvas_replaces_the_first_opening() {
     ));
 }
 
-/// The Hub asks the folder picker's answer to be added: the collection it files a new canvas in,
-/// and its snapshot as the daemon's answer finds it.
 fn begin(st: &mut MenuState, l: &Live) -> (Option<CollectionId>, Adding) {
     let call = begin_add(st, l, "/home/me/picked".into());
     let Call::ProjectAdd { collection_id, .. } = call else {
@@ -167,9 +154,6 @@ fn begin(st: &mut MenuState, l: &Live) -> (Option<CollectionId>, Adding) {
     (collection_id, add_answered(st, &call).expect("in flight"))
 }
 
-/// H8afix: whatever was open when the add went out (a sheet, a text field, the sidebar's keys)
-/// is closed when its answer comes, new canvas or existing: Enter then opens the
-/// canvas under the cursor, and never answers a request behind it.
 #[test]
 fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
     for (layer, existing) in [Layer::None, Layer::Settings, Layer::Waiting]
@@ -181,7 +165,6 @@ fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
         keys(&mut st, &l, &["ctrl-h"]);
         assert_eq!(st.zone, Zone::Side);
         let (_, before) = begin(&mut st, &l);
-        // Opened while the picker was up.
         st.layer = layer;
         st.keys = true;
         st.sheet.keys = true;
@@ -197,7 +180,6 @@ fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
             (Layer::None, Editing::None, "", Zone::List),
             "{layer:?}, existing: {existing}"
         );
-        // The closed sheet's own keys sheet went with it (on the list: the list's `?` sheet).
         let keys_sheet = match layer {
             Layer::Settings => st.sheet.keys,
             _ => st.keys,
@@ -207,8 +189,6 @@ fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
     }
 }
 
-/// H8afix: an existing canvas waiting to open is dropped by the next add, sent or answered: its
-/// timer must not open it behind the new canvas.
 #[test]
 fn a_later_add_drops_the_opening_that_was_waiting() {
     let mut l = filed();
@@ -220,7 +200,6 @@ fn a_later_add_drops_the_opening_that_was_waiting() {
     assert_eq!(st.opening, None, "dropped when the next add goes out");
     assert_eq!(open_due(&mut st, serial), None);
 
-    // Two adds out at once; the existing one's answer comes first.
     let (_, first) = begin(&mut st, &l);
     let (_, second) = begin(&mut st, &l);
     added(&mut st, &l, &l.projects[0].clone(), first);
@@ -231,8 +210,6 @@ fn a_later_add_drops_the_opening_that_was_waiting() {
     assert_eq!(open_due(&mut st, serial), None);
 }
 
-/// MERGE-C doubt: opening Waiting or Settings while an existing canvas waits out its toast
-/// cancels that open: its timer must not close the sheet the user just opened.
 #[test]
 fn opening_waiting_or_settings_cancels_the_pending_open() {
     for c in [Click::Waiting, Click::Settings, Click::Daemon] {
@@ -248,8 +225,6 @@ fn opening_waiting_or_settings_cancels_the_pending_open() {
     }
 }
 
-/// Hfix: the timer opens the canvas only while nothing is open over the list (a sheet, the
-/// list's `?` sheet, a text field): the user moved on, and the opening is dropped.
 #[test]
 fn the_pending_open_waits_for_nothing_over_the_list() {
     let set: [fn(&mut MenuState); 4] = [
@@ -270,8 +245,6 @@ fn the_pending_open_waits_for_nothing_over_the_list() {
     }
 }
 
-/// H8afix: the cursor jumps to the added canvas, so a live `v` range ends when the add goes out
-/// (its rows join the marks) and one started while the picker was up is dropped.
 #[test]
 fn an_add_ends_the_range() {
     let mut l = filed();
@@ -287,9 +260,6 @@ fn an_add_ends_the_range() {
     assert_eq!(st.marked, BTreeSet::from([3, 2]));
 }
 
-/// H8afix (the viewed collection, else the Inbox): from Waiting or over the settings
-/// sheet no collection is viewed, though Home behind still names one; the new canvas goes to the
-/// Inbox and the Hub lands on Recent, where it shows.
 #[test]
 fn a_new_canvas_from_waiting_or_settings_goes_to_the_inbox_and_recent() {
     for over in [Click::Waiting, Click::Settings] {
@@ -307,8 +277,6 @@ fn a_new_canvas_from_waiting_or_settings_goes_to_the_inbox_and_recent() {
     }
 }
 
-/// H8afix: New is a click away from nothing open: not over a sheet (Settings, Waiting) or while a text
-/// field other than the filter (which the click ends) takes the keys.
 #[test]
 fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
     let l = filed();
@@ -319,14 +287,13 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
         assert!(!can_add(&st));
         assert_eq!(click(&mut st, &l, Click::New), None, "{layer:?}");
     }
-    // The list's own `?` sheet is modal: New waits for it to close.
     let mut st = MenuState {
         keys: true,
         ..MenuState::default()
     };
     assert!(!can_add(&st));
     assert_eq!(click(&mut st, &l, Click::New), None);
-    for e in [Editing::Why, Editing::Model, Editing::Collection] {
+    for e in [Editing::Why, Editing::Collection] {
         let mut st = MenuState {
             editing: e,
             ..MenuState::default()
@@ -339,8 +306,6 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
     assert_eq!(click(&mut st, &l, Click::New), Some(Action::PickFolder));
 }
 
-/// H8afix: each add in flight is answered with the snapshot taken when it went out, matched by
-/// its call; one never answered (refused, never sent) is dropped with its call.
 #[test]
 fn adds_in_flight_are_matched_by_their_call() {
     let mut l = filed();

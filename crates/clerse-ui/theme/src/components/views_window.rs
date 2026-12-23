@@ -1,214 +1,393 @@
-//! A chat section's Views window: its folder tab and frame.
-
+use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
 
-/// What a press on a Views window's tab landed on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ViewsWinHit {
-    /// The + : the menu of View types opens under it.
     Add,
-    /// The dash: fold (or unfold) the window to its tab.
-    Fold,
-    /// A double-click on the tab: rename the window.
+    Minimise,
+    Close,
     Rename,
-    /// A press on the tab, at this screen point: the window is held, to be dragged to another
-    /// side of its section (`.vptab`).
     Hold(gpui::Point<gpui::Pixels>),
+    HoldTab(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>),
+    Show(i64),
+    CloseTab(i64),
+    RenameTab(i64),
+    Back,
 }
+
+type TabLaid = Box<dyn Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels)>;
 
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 
-/// A chat section's Views window (UX page `.vpanel`): the tab above with its label ("Views ·
-/// 2"), then + and the fold dash to its right; the frame below (2 px outline, square top-left,
-/// radius 12). It fills its parent, which is `size` design px: the tab's height ([`TILE_TAB`])
-/// and the frame under it. The cards are windows drawn over it. `field`: a rename field in
-/// place of the label. `drop`: a card is held over it (the outline turns brick). `flash`: lit
-/// for a moment.
-pub fn views_window(
-    label: impl Into<SharedString>,
+#[derive(IntoElement)]
+pub struct ViewsWindow {
+    id: u64,
+    label: SharedString,
     size: (f32, f32),
-    folded: bool,
-    look: (bool, bool, bool),
-    field: Option<gpui::AnyElement>,
-    menu: Option<gpui::AnyElement>,
+    tone: TabTone,
+    tabs: Vec<RowTab>,
+    held: Option<i64>,
+    laid: Option<TabLaid>,
+    field: Option<AnyElement>,
+    menu: Option<AnyElement>,
     on: ViewsWinHandler,
-) -> Div {
-    let (drop, flash, accent) = look;
-    let (w, h) = size;
-    let menu_open = menu.is_some();
-    let tab_w = (w - VIEWS_WIN_TAB_KEEP).max(0.);
-    let label = text_w(TYPE_VIEWS_WIN_LABEL, VIEWS_WIN_LABEL, WEIGHT_BOLD)
-        .debug_selector(|| "views-win-label".to_string())
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .child(label.into());
-    let tab = {
-        let on = on.clone();
-        div()
-            .id("views-win-tab")
-            .debug_selector(|| "views-win-tab".to_string())
-            .absolute()
-            .left_0()
-            .top_0()
-            .w(u(tab_w))
-            .h(u(TILE_TAB))
-            .child(
-                super::folder_tab(TILE_TAB, accent)
-                    .viewer(!accent)
-                    .tile(true)
-                    .pad_left(12.)
-                    .pad_right(VIEWS_WIN_TAB_PAD_R)
-                    .child(match field {
-                        Some(f) => f,
-                        None => label.into_any_element(),
-                    }),
-            )
-            .cursor(gpui::CursorStyle::OpenHand)
-            .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
-                cx.stop_propagation();
-                on(
-                    if e.click_count == 2 {
-                        ViewsWinHit::Rename
-                    } else {
-                        ViewsWinHit::Hold(e.position)
-                    },
-                    w,
-                    cx,
-                );
-            })
-    };
-    // A button brightens with its hover box, and stays lit while its menu is open.
-    let button = |name: &'static str, hit: ViewsWinHit, x: f32, glyph: Icon, size: f32, lit| {
-        let on = on.clone();
-        div()
-            .id(name)
-            .debug_selector(move || name.to_string())
-            .absolute()
-            .left(u(x))
-            .top(u(2.))
-            .size(u(VIEWS_WIN_BTN))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .cursor_pointer()
-            .group(name)
-            .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
-            .when(lit, |d| d.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
-            .child(
-                icon(
-                    glyph,
-                    u(size),
-                    color(if lit { TEXT } else { VIEWS_WIN_BTN_FG }),
-                )
-                .group_hover(name, |s| s.text_color(color(TEXT))),
-            )
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, w, cx| on(hit, w, cx))
-    };
-    let fold_tip = if folded {
-        "Unfold the Views window"
-    } else {
-        "Fold the Views window"
-    };
-    let frame = div()
-        .absolute()
-        .left_0()
-        .top(u(TILE_TAB))
-        .w(u(w))
-        .h(u((h - TILE_TAB).max(0.)))
-        .bg(color(VIEWS_WIN_BG))
-        .border(u(VIEWS_WIN_BORDER_W))
-        .border_color(color(if drop {
-            VIEWS_WIN_DROP
-        } else {
-            VIEWS_WIN_BORDER
-        }))
-        .rounded_tr(u(VIEWS_WIN_RADIUS))
-        .rounded_br(u(VIEWS_WIN_RADIUS))
-        .rounded_bl(u(VIEWS_WIN_RADIUS))
-        .when(flash, |d| {
-            d.child(
-                div()
-                    .size_full()
-                    .rounded(u(VIEWS_WIN_RADIUS))
-                    .bg(color_a(VIEWS_WIN_FLASH_FILL)),
-            )
-        });
-    div()
-        .debug_selector(|| "views-win".to_string())
-        .relative()
-        .size_full()
-        .when(flash, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(u(-6.))
-                    .top(u(TILE_TAB - 6.))
-                    .w(u(w + 12.))
-                    .h(u(h - TILE_TAB + 12.))
-                    .rounded(u(VIEWS_WIN_RADIUS + 6.))
-                    .bg(color_a(VIEWS_WIN_FLASH_RING)),
-            )
-        })
-        .child(frame)
-        .child(tab)
-        .when(!folded, |d| {
-            d.child(
-                button(
-                    "views-win-add",
-                    ViewsWinHit::Add,
-                    tab_w + 6.,
-                    Icon::Plus,
-                    14.,
-                    menu_open,
-                )
-                .tooltip(text_tip("Add a View")),
-            )
-        })
-        .child(
-            button(
-                "views-win-fold",
-                ViewsWinHit::Fold,
-                tab_w + 32.,
-                Icon::Minus,
-                12.,
-                false,
-            )
-            .tooltip(text_tip(fold_tip)),
-        )
-        .children(menu.map(|m| {
-            // Its right edge under the +'s.
-            let x = tab_w + 6. + VIEWS_WIN_BTN - VIEWS_WIN_MENU_W;
-            div().absolute().left(u(x)).top(u(2.)).child(m)
-        }))
 }
 
-/// The rename field of a Views window's tab (UX `.sx-in`): a dark pill with a light ring, over
-/// where the name was. `field` is the text input.
-pub fn rename_pill(width: f32, field: impl IntoElement) -> Div {
+pub fn views_window(
+    id: u64,
+    label: impl Into<SharedString>,
+    size: (f32, f32),
+    tone: TabTone,
+    on: impl Fn(ViewsWinHit, &mut Window, &mut App) + 'static,
+) -> ViewsWindow {
+    ViewsWindow {
+        id,
+        label: label.into(),
+        size,
+        tone,
+        tabs: vec![],
+        held: None,
+        laid: None,
+        field: None,
+        menu: None,
+        on: Rc::new(on),
+    }
+}
+
+impl ViewsWindow {
+    pub fn tabs(mut self, tabs: Vec<RowTab>) -> Self {
+        self.tabs = tabs;
+        self
+    }
+    pub fn held_tab(mut self, id: Option<i64>) -> Self {
+        self.held = id;
+        self
+    }
+    pub fn on_tab_laid(
+        mut self,
+        f: impl Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels) + 'static,
+    ) -> Self {
+        self.laid = Some(Box::new(f));
+        self
+    }
+    pub fn field(mut self, field: Option<NameField>) -> Self {
+        self.field =
+            field.map(|f| (div().ml(u(-NAME_FIELD_PAD)).min_w_0().child(f)).into_any_element());
+        self
+    }
+    pub fn menu(mut self, menu: Option<AnyElement>) -> Self {
+        self.menu = menu;
+        self
+    }
+}
+
+fn lone_tab(
+    w: f32,
+    tone: TabTone,
+    label: SharedString,
+    field: Option<AnyElement>,
+    on: ViewsWinHandler,
+) -> impl IntoElement {
+    let brick = tone == TabTone::Selected;
+    let label = row_label(TYPE_VIEWS_WIN_LABEL, color(VIEWS_WIN_LABEL), label)
+        .debug_selector(|| "views-win-label".to_string());
     div()
-        .w(u(width))
-        .h(u(20.))
-        .ml(u(-4.))
-        .px(u(6.))
+        .id("views-win-tab")
+        .debug_selector(|| "views-win-tab".to_string())
+        .absolute()
+        .left_0()
+        .top_0()
+        .w(u(w))
+        .h(u(TILE_TAB))
+        .child(
+            super::folder_tab(TILE_TAB, brick)
+                .viewer(!brick)
+                .tile(true)
+                .pad_left(12.)
+                .pad_right(VIEWS_WIN_TAB_PAD_R)
+                .child(field.unwrap_or_else(|| label.into_any_element())),
+        )
+        .cursor(gpui::CursorStyle::OpenHand)
+        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+            cx.stop_propagation();
+            on(
+                if e.click_count == 2 {
+                    ViewsWinHit::Rename
+                } else {
+                    ViewsWinHit::Hold(e.position)
+                },
+                w,
+                cx,
+            );
+        })
+}
+
+fn button(
+    name: &'static str,
+    (glyph, size): (Icon, f32),
+    x: f32,
+    lit: bool,
+    tip: &'static str,
+    hit: ViewsWinHit,
+    on: &ViewsWinHandler,
+) -> impl IntoElement + use<> {
+    let on = on.clone();
+    div()
+        .id(name)
+        .debug_selector(move || name.to_string())
+        .absolute()
+        .left(u(x))
+        .top(u(2.))
+        .size(u(VIEWS_WIN_BTN))
         .flex()
         .items_center()
-        .rounded(u(5.))
-        .bg(color(RENAME_FILL))
-        .border(u(1.5))
-        .border_color(color(VIEWS_WIN_BTN_FG))
-        .text_size(u(12.5))
-        .text_color(color(TEXT))
-        .font_weight(WEIGHT_MEDIUM)
-        .child(field)
+        .justify_center()
+        .rounded(u(6.))
+        .cursor_pointer()
+        .group(name)
+        .hover(|s| s.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
+        .when(lit, |d| d.bg(color(VIEWS_WIN_BTN_HOVER_BG)))
+        .child(
+            icon(
+                glyph,
+                u(size),
+                color(if lit { TEXT } else { VIEWS_WIN_BTN_FG }),
+            )
+            .group_hover(name, |s| s.text_color(color(TEXT))),
+        )
+        .keeps_press()
+        .on_click(move |_, w, cx| on(hit, w, cx))
+        .tooltip(text_tip(tip))
+}
+
+impl RenderOnce for ViewsWindow {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (w, h) = self.size;
+        let tab_w = (w - VIEWS_WIN_TAB_KEEP).max(0.);
+        let menu_open = self.menu.is_some();
+        let on = self.on;
+        let frame = div()
+            .absolute()
+            .left_0()
+            .top(u(TILE_TAB))
+            .w(u(w))
+            .h(u((h - TILE_TAB).max(0.)))
+            .bg(color(VIEWS_WIN_BG))
+            .border(u(VIEWS_WIN_BORDER_W))
+            .border_color(color(VIEWS_WIN_BORDER))
+            .rounded_tr(u(VIEWS_WIN_RADIUS))
+            .rounded_br(u(VIEWS_WIN_RADIUS))
+            .rounded_bl(u(VIEWS_WIN_RADIUS));
+        let id = ("views-win", self.id as usize);
+        let tab = if self.tabs.len() > 1 {
+            let (on, hold) = (on.clone(), on.clone());
+            let tip = "Close this window (u undoes)";
+            let row = tab_row("views-tab", self.tone, self.tabs, tip, move |hit, w, cx| {
+                let hit = match hit {
+                    TabRowHit::Show(id) => ViewsWinHit::Show(id),
+                    TabRowHit::Close(id) => ViewsWinHit::CloseTab(id),
+                    TabRowHit::Rename(id) => ViewsWinHit::RenameTab(id),
+                    TabRowHit::Hold(at) => ViewsWinHit::Hold(at),
+                };
+                on(hit, w, cx);
+            });
+            let row = row
+                .free_end()
+                .held(self.held)
+                .when_some(self.laid, TabRow::on_laid);
+            div()
+                .debug_selector(|| "views-win-tab".to_string())
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(u(tab_w))
+                .child(
+                    row.field(self.field)
+                        .on_hold_tab(move |id, at, tab, w, cx| {
+                            hold(ViewsWinHit::HoldTab(id, at, tab), w, cx);
+                        }),
+                )
+                .into_any_element()
+        } else {
+            lone_tab(tab_w, self.tone, self.label, self.field, on.clone()).into_any_element()
+        };
+        div()
+            .id(id)
+            .debug_selector(|| "views-win".to_string())
+            .relative()
+            .size_full()
+            .child(frame)
+            .child(tab)
+            .child(button(
+                "views-win-add",
+                (Icon::Plus, 14.),
+                tab_w + 6.,
+                menu_open,
+                "Add a View",
+                ViewsWinHit::Add,
+                &on,
+            ))
+            .child(button(
+                "views-win-min",
+                (Icon::Minus, 12.),
+                tab_w + 32.,
+                false,
+                "Minimise to a symbol at the section's top right",
+                ViewsWinHit::Minimise,
+                &on,
+            ))
+            .child(button(
+                "views-win-close",
+                (Icon::X, 12.),
+                tab_w + 58.,
+                false,
+                "Close this window (u undoes)",
+                ViewsWinHit::Close,
+                &on,
+            ))
+            .children(self.menu.map(|m| {
+                let x = tab_w + 6. + VIEWS_WIN_BTN - VIEWS_WIN_MENU_W;
+                div().absolute().left(u(x)).top(u(2.)).child(m)
+            }))
+    }
+}
+
+pub fn symbol_tip(name: &str, cards: usize) -> String {
+    let s = if cards == 1 { "" } else { "s" };
+    format!("{name} \u{b7} {cards} card{s}")
+}
+
+type SymbolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct ViewsSymbol {
+    id: u64,
+    tip: SharedString,
+    own: bool,
+    dim: bool,
+    on: SymbolHandler,
+}
+
+pub fn views_symbol(
+    id: u64,
+    tip: impl Into<SharedString>,
+    on: impl Fn(&mut Window, &mut App) + 'static,
+) -> ViewsSymbol {
+    ViewsSymbol {
+        id,
+        tip: tip.into(),
+        own: false,
+        dim: false,
+        on: Rc::new(on),
+    }
+}
+
+impl ViewsSymbol {
+    pub fn own(mut self, on: bool) -> Self {
+        self.own = on;
+        self
+    }
+    pub fn dim(mut self, on: bool) -> Self {
+        self.dim = on;
+        self
+    }
+}
+
+impl RenderOnce for ViewsSymbol {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let group = SharedString::from(format!("views-symbol-{}", self.id));
+        let (name, said) = (group.clone(), self.tip.clone());
+        let over = window.use_keyed_state(
+            ElementId::Name(format!("{group}-over").into()),
+            cx,
+            |_, _| false,
+        );
+        let to = if *over.read(cx) { 1. } else { 0. };
+        let shown: f32 = motion::glide(
+            ElementId::Name(format!("{group}-tip").into()),
+            to,
+            motion::HINT,
+            window,
+            cx,
+        );
+        let tip = div()
+            .debug_selector(move || format!("symbol-tip: {said}"))
+            .absolute()
+            .right_0()
+            .bottom(u(SYMBOL + SYMBOL_TIP_ABOVE))
+            .px(u(10.))
+            .py(u(5.))
+            .rounded(u(8.))
+            .bg(color(VIEWS_WIN_BTN_HOVER_BG))
+            .whitespace_nowrap()
+            .opacity(shown)
+            .when(shown <= 0., gpui::Styled::invisible)
+            .child(
+                text_w(TYPE_SYMBOL_TIP, TEXT, WEIGHT_MEDIUM)
+                    .debug_selector(move || format!("symbol-tip-at-{shown:.1}"))
+                    .child(self.tip),
+            );
+        let ring = |c: u32| {
+            let disc = |c: u32, reach: f32| {
+                div()
+                    .absolute()
+                    .left(u(-reach))
+                    .top(u(-reach))
+                    .size(u(SYMBOL + 2. * reach))
+                    .rounded_full()
+                    .bg(color(c))
+            };
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(disc(c, SYMBOL_RING_OUT))
+                .child(disc(SYMBOL_RING_BG, SYMBOL_RING_IN))
+        };
+        let fill = if self.dim {
+            SYMBOL_FILL_DIM
+        } else {
+            SYMBOL_FILL
+        };
+        let on = self.on;
+        div()
+            .id(group.clone())
+            .debug_selector(move || name.to_string())
+            .group(group.clone())
+            .relative()
+            .size(u(SYMBOL))
+            .cursor_pointer()
+            .keeps_press()
+            .on_click(move |_, w, cx| on(w, cx))
+            .on_hover(move |on, _, cx| {
+                over.update(cx, |o, cx| {
+                    *o = *on;
+                    cx.notify();
+                });
+            })
+            .children(self.own.then(|| ring(BRICK)))
+            .child(
+                ring(VIEWS_WIN_LABEL)
+                    .invisible()
+                    .group_hover(group.clone(), gpui::Styled::visible),
+            )
+            .child(
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .bg(color(fill))
+                    .group_hover(group, |s| s.bg(color(VIEWS_WIN_LABEL)))
+                    .child(icon(Icon::ViewsWindow, u(SYMBOL), color(SYMBOL_INK))),
+            )
+            .child(tip)
+    }
 }

@@ -1,338 +1,753 @@
-//! Persistent `claude` processes (ADR 0009).
-//!
-//! A `claude -p --input-format stream-json` process takes a second user message after `result`,
-//! so a turn that continues from the node a process last produced can write to its stdin instead
-//! of paying a spawn + `--resume` (recorded: `dev/fixtures/claude/multiturn.ndjson`).
-//!
-//! Ownership: a [`Live`] is owned by exactly one place. While a turn runs it, the `Turn` owns it
-//! (so it is neither idle nor evictable). When the turn ends well it goes into the [`Pool`], keyed
-//! by the assistant node it produced (its "tip"); the next turn from that node takes it back out.
-//! Dropping a `Live` SIGKILLs its process group, so eviction, idle timeout, cancel and daemon
-//! shutdown all just drop it.
+//! Sessions kept between turns (ADR 0009). A session has one owner: its `Turn` while one runs, else
+//! its [`watch`] task here. Dropping it kills its process.
 
 use crate::App;
-use crate::drivers::claude::{AbortOnDrop, KillGroup, STDERR_TAIL_BYTES};
-use clerse_protocol::{Effort, NodeId, PermissionMode};
-use std::collections::HashSet;
-use std::path::PathBuf;
+use crate::control::paths;
+use crate::control::permissions::{self, Asks, Decided};
+use crate::drivers::event::{AgentLine, DriverEvent, Woke};
+use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
+use crate::errors::internal;
+use crate::execution::reply;
+use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
+use crate::execution::turn::{add_own_turn, stop_pending};
+use crate::features::accounts::Cli;
+use crate::features::agents::TurnAgents;
+use crate::features::shells::{Busy, Running};
+use crate::features::{commands, mode, reports, usage};
+use clerse_protocol::{
+    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
+};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
-use tokio::sync::Notify;
-use tokio::sync::mpsc::{self, error::TryRecvError};
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::time::Instant;
 
-/// `global/max_live_processes`: idle processes kept (0-8, default 3, LRU).
-const DEFAULT_MAX_LIVE: usize = 3;
-/// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
-const DEFAULT_IDLE_SECS: u64 = 600;
-
-/// What a running process was started with. A process is reused only for a turn whose own
-/// choices are identical (ADR 0006: model, effort and permission mode are per turn and fixed on
-/// the command line; there is no recorded control request that changes them, so a difference
-/// means a fresh spawn).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Key {
-    pub bin: PathBuf,
-    pub cwd: PathBuf,
-    pub model: Option<String>,
-    pub effort: Option<Effort>,
-    pub mode: PermissionMode,
-}
+const DEFAULT_MEMORY_MB: u64 = 4096;
+pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
+pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
+const LOOK_SECS: u64 = 60;
+const TAKE_WAIT: Duration = Duration::from_secs(1);
+const STORE_AGAIN: Duration = Duration::from_secs(5);
 
 pub(crate) struct Live {
-    child: Child,
-    group: KillGroup,
-    /// Lines for the process's stdin (a task writes them, so a stalled process cannot block us).
-    pub tx: mpsc::UnboundedSender<String>,
-    /// Stdout lines; closed (`None`) once the process's stdout ends.
-    pub lines: mpsc::UnboundedReceiver<String>,
-    /// Set while parked: the reader task kills the process if it starts a turn on its own.
-    parked: Arc<AtomicBool>,
-    tail: Arc<Mutex<Vec<u8>>>,
-    stderr_task: AbortOnDrop,
-    _writer: AbortOnDrop,
-    _pump: AbortOnDrop,
-}
-
-impl Live {
-    pub(crate) fn spawn(cmd: &mut Command) -> std::io::Result<Live> {
-        let mut child = cmd.spawn()?;
-        let group = KillGroup(child.id());
-        let mut stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-
-        // Keep the last few KB of stderr for the error message if the process dies.
-        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let tail_w = tail.clone();
-        let stderr_task = AbortOnDrop(tokio::spawn(async move {
-            let mut buf = [0u8; 1024];
-            while let Ok(n) = stderr.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
-                t.drain(..excess);
-            }
-        }));
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let writer = AbortOnDrop(tokio::spawn(async move {
-            while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
-                    break;
-                }
-            }
-        }));
-        // Stdout is read by a task, not by whoever holds the process now: an idle process's
-        // output (and its exit) must not be lost between turns.
-        let (line_tx, lines) = mpsc::unbounded_channel::<String>();
-        let parked = Arc::new(AtomicBool::new(false));
-        let (parked_p, pid) = (parked.clone(), child.id());
-        let pump = AbortOnDrop(tokio::spawn(async move {
-            let mut out = BufReader::new(stdout).lines();
-            while let Ok(Some(l)) = out.next_line().await {
-                if parked_p.load(Ordering::Acquire) && starts_a_turn(&l) {
-                    // Paid output nobody asked for (a finished background shell wakes the CLI,
-                    // recorded: `bg.ndjson`). Kill now so it cannot go on; the next send forks.
-                    eprintln!(
-                        "clerse-daemon: parked process {pid:?} started a turn on its own; killed"
-                    );
-                    KillGroup(pid).kill();
-                    break;
-                }
-                if line_tx.send(l).is_err() {
-                    break;
-                }
-            }
-        }));
-        Ok(Live {
-            child,
-            group,
-            tx,
-            lines,
-            parked,
-            tail,
-            stderr_task,
-            _writer: writer,
-            _pump: pump,
-        })
-    }
-
-    pub(crate) fn pid(&self) -> Option<u32> {
-        self.child.id()
-    }
-
-    pub(crate) fn kill(&self) {
-        self.group.kill(); // the whole tree, so a hung tool can't linger
-    }
-
-    /// Still usable for a new message? Throws away whatever it printed while idle (a late context
-    /// answer, rate-limit notices); false when its stdout closed or it exited, or when it printed
-    /// output of a turn nobody sent (review-7 #2: then it is killed, the caller forks).
-    pub(crate) fn alive(&mut self) -> bool {
-        loop {
-            match self.lines.try_recv() {
-                Ok(l) if starts_a_turn(&l) => {
-                    self.kill();
-                    return false;
-                }
-                Ok(_) => {}
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return false,
-            }
-        }
-        matches!(self.child.try_wait(), Ok(None))
-    }
-
-    /// The process is done (or being killed): its exit status, killing it if it will not exit
-    /// within 10 s.
-    pub(crate) async fn reap(&mut self) -> String {
-        match tokio::time::timeout(Duration::from_secs(10), self.child.wait()).await {
-            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
-            Err(_) => {
-                self.group.kill();
-                let _ = self.child.wait().await;
-                "killed after not exiting within 10s".into()
-            }
-        }
-    }
-
-    /// The last bytes of stderr, once the process has ended (waits a moment for the reader).
-    pub(crate) async fn stderr_tail(&mut self) -> String {
-        let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.stderr_task.0).await;
-        let t = self.tail.lock().unwrap_or_else(|e| e.into_inner());
-        String::from_utf8_lossy(&t).trim().to_owned()
-    }
-}
-
-/// A line only a turn prints. Late context answers, rate-limit and task bookkeeping lines are
-/// not; a `task_notification` / new `init` / `assistant` / `result` / `control_request` while
-/// parked means the CLI woke up by itself.
-fn starts_a_turn(line: &str) -> bool {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-        return false;
-    };
-    match v["type"].as_str() {
-        Some("assistant" | "result" | "control_request") => true,
-        Some("system") => matches!(v["subtype"].as_str(), Some("init" | "task_notification")),
-        _ => false,
-    }
+    pub session: AnySession,
+    pub running: Running,
+    pub agents: TurnAgents,
+    pub asks: Asks,
+    pub woken: Option<Woke>,
 }
 
 struct Idle {
     id: u64,
     tip: NodeId,
-    key: Key,
-    live: Live,
+    setup: Setup,
+    pid: Option<u32>,
+    users: Option<Users>,
+    busy: Busy,
+    agents: Arc<AtomicBool>,
+    retired: bool,
+    give_back: oneshot::Sender<oneshot::Sender<Live>>,
+    questions: mpsc::UnboundedSender<Question>,
+    stop: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
 }
 
-/// Idle processes, least recently used first.
+impl Idle {
+    fn rests(&self) -> bool {
+        !self.busy.is() && !self.agents.load(Ordering::Relaxed)
+    }
+}
+
+type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
+
 #[derive(Default)]
+struct Rest {
+    idle: Vec<Idle>,
+    kept: bool,
+    settling: HashMap<NodeId, bool>,
+}
+
 pub(crate) struct Pool {
-    idle: Mutex<Vec<Idle>>,
+    rest: Mutex<Rest>,
+    look: Notify,
+    idle_for: tokio::sync::watch::Sender<Duration>,
+    memory: Memory,
     next_id: AtomicU64,
-    /// Tips whose turn has its `result` but still holds the process (waiting for the context
-    /// answer, up to 3 s). A turn from such a tip waits for it instead of spawning a fork.
-    settling: Mutex<HashSet<NodeId>>,
     changed: Notify,
 }
 
-/// Marks `tip` as settling until dropped (after the process was parked or killed).
+impl Default for Pool {
+    fn default() -> Self {
+        Self {
+            rest: Default::default(),
+            look: Default::default(),
+            idle_for: tokio::sync::watch::Sender::new(Duration::from_secs(DEFAULT_IDLE_SECS)),
+            memory: Arc::new(process::memory),
+            next_id: Default::default(),
+            changed: Default::default(),
+        }
+    }
+}
+
 pub(crate) struct Settling(Arc<App>, NodeId);
 impl Drop for Settling {
     fn drop(&mut self) {
-        self.0
-            .live
-            .settling
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.1);
+        self.0.live.rest().settling.remove(&self.1);
         self.0.live.changed.notify_waiters();
     }
 }
 
 impl Pool {
     pub(crate) fn settling(app: &Arc<App>, tip: NodeId) -> Settling {
-        app.live
-            .settling
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(tip);
+        app.live.rest().settling.insert(tip, false);
         Settling(app.clone(), tip)
     }
 
-    /// [`Self::take`], first waiting for a turn that is just finishing with that process.
-    pub(crate) async fn take_wait(&self, tip: NodeId, key: &Key) -> Option<Live> {
+    fn rest(&self) -> MutexGuard<'_, Rest> {
+        self.rest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) async fn take_wait(
+        app: &App,
+        tip: NodeId,
+        window: Option<NodeId>,
+        wanted: &Setup,
+    ) -> Option<Live> {
+        let pool = &app.live;
+        let of_tip = mode::window_head(&app.store, tip).ok();
+        let own = of_tip.is_some() && of_tip == window;
         loop {
-            let changed = self.changed.notified();
+            let changed = pool.changed.notified();
             tokio::pin!(changed);
-            changed.as_mut().enable(); // before the checks: a change in between must wake us
-            if let Some(l) = self.take(tip, key) {
-                return Some(l);
+            changed.as_mut().enable();
+            let settling = pool.rest().settling.contains_key(&tip);
+            if let Some(w) = Self::take(app, tip, own, wanted).await {
+                return Some(w);
             }
-            if !self
-                .settling
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(&tip)
-            {
+            if !settling {
                 return None;
             }
             changed.await;
         }
     }
 
-    /// The idle process that last produced `tip`, if it was started with `key` and still lives.
-    pub(crate) fn take(&self, tip: NodeId, key: &Key) -> Option<Live> {
-        let mut live = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            let i = idle.iter().position(|p| p.tip == tip && p.key == *key)?;
-            idle.remove(i).live
+    async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
+        struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
+        impl Drop for Coming<'_> {
+            fn drop(&mut self) {
+                self.1.close();
+                if let Ok(mut live) = self.1.try_recv() {
+                    drop(live.session);
+                    live.agents.settle(self.0, AgentStatus::Stopped);
+                }
+            }
+        }
+        let entry = {
+            let idle = &mut app.live.rest().idle;
+            let i = idle.iter().position(|p| {
+                let may = (own || p.rests()) && !p.stopping.load(Ordering::Relaxed);
+                p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
+            })?;
+            idle.remove(i)
         };
-        live.parked.store(false, Ordering::Release);
-        live.alive().then_some(live)
+        let (tx, rx) = oneshot::channel();
+        let mut coming = Coming(app, rx);
+        entry.give_back.send(tx).ok()?;
+        (&mut coming.1).await.ok()
     }
 
-    /// Park `live` as the process of `tip`; evicts (kills) the least recently used beyond `cap`.
-    /// Returns the entry's id, for [`Self::expire`].
-    pub(crate) fn put(&self, tip: NodeId, key: Key, live: Live, cap: usize) -> u64 {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        live.parked.store(true, Ordering::Release);
-        let evicted: Vec<Idle> = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            idle.push(Idle { id, tip, key, live });
-            let over = idle.len().saturating_sub(cap);
-            idle.drain(..over).collect()
+    pub(crate) fn stop_agents(app: &App, node: NodeId) -> Result<(), RpcError> {
+        let unread = Cell::new(None);
+        let head = |id| app.store.window_head(id);
+        let here = |tip| match head(node).and_then(|of_node| Ok(of_node == head(tip)?)) {
+            Ok(here) => here,
+            Err(e) => {
+                let why =
+                    format!("agents may still run in this chat, its messages cannot be read: {e}");
+                unread.set(Some(internal(why)));
+                false
+            }
         };
-        drop(evicted); // kills them, outside the lock
-        id
+        app.live.stop_in(here);
+        unread.into_inner().map_or(Ok(()), Err)
     }
 
-    /// Kill the least recently used idle processes beyond `cap` (the cap was lowered).
-    pub(crate) fn trim(&self, cap: usize) {
-        let evicted: Vec<Idle> = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            let over = idle.len().saturating_sub(cap);
-            idle.drain(..over).collect()
-        };
-        drop(evicted);
+    pub(crate) fn stop_agents_after(&self, reply: NodeId) {
+        self.stop_in(|tip| tip == reply);
     }
 
-    /// Snapshot of `(entry_id, tip, mode)` for every currently idle process, so a caller can
-    /// decide which to evict without holding the pool lock across store reads.
-    pub(crate) fn idle_modes(&self) -> Vec<(u64, NodeId, PermissionMode)> {
-        self.idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|p| (p.id, p.tip, p.key.mode))
+    fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
+        let mut rest = self.rest();
+        for (tip, stopped) in &mut rest.settling {
+            *stopped |= here(*tip);
+        }
+        for p in &rest.idle {
+            if p.agents.load(Ordering::Relaxed) && here(p.tip) {
+                p.stopping.store(true, Ordering::Relaxed);
+                p.stop.notify_one();
+            }
+        }
+    }
+
+    pub(crate) fn ask(&self, cli: &Cli, tip: Option<NodeId>, question: Question) -> bool {
+        let rest = self.rest();
+        let one = (rest.idle.iter().rev())
+            .find(|p| p.setup.cli == *cli && tip.is_none_or(|tip| tip == p.tip));
+        one.is_some_and(|p| p.questions.send(question).is_ok())
+    }
+
+    pub(crate) fn is_settling(&self, tip: NodeId) -> bool {
+        self.rest().settling.contains_key(&tip)
+    }
+
+    pub(crate) async fn settled(&self) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let none = self.rest().settling.is_empty();
+            if none {
+                return;
+            }
+            changed.await;
+        }
+    }
+
+    pub(crate) fn trim(&self, app: &App) {
+        if let Some(set) = idle_for(app) {
+            (self.idle_for).send_if_modified(|now| std::mem::replace(now, set) != set);
+        }
+        if budget(app) == 0 {
+            let evicted = over_budget(&mut self.rest().idle, 0, &HashMap::new());
+            drop(evicted);
+        }
+        self.look.notify_one();
+    }
+
+    fn used_until_now(&self, id: u64) {
+        let idle = &mut self.rest().idle;
+        if let Some(i) = idle.iter().position(|p| p.id == id) {
+            let entry = idle.remove(i);
+            idle.push(entry);
+        }
+    }
+
+    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
+        (self.rest().idle.iter())
+            .map(|p| (p.id, p.tip, p.setup.purpose.clone()))
             .collect()
     }
 
-    /// Kill entry `id` if it is still idle (the idle timer).
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            idle.iter().position(|p| p.id == id).map(|i| idle.remove(i))
+            let idle = &mut self.rest().idle;
+            let at = idle.iter().position(|p| p.id == id);
+            match at {
+                Some(i) if !idle[i].rests() => {
+                    idle[i].retired = true;
+                    None
+                }
+                Some(i) => Some(idle.remove(i)),
+                None => None,
+            }
         };
         drop(gone);
     }
 
-    /// Kill everything (daemon shutdown).
-    pub(crate) fn clear(&self) {
-        let all = std::mem::take(&mut *self.idle.lock().unwrap_or_else(|e| e.into_inner()));
-        drop(all);
+    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+        let ended: Vec<Idle> = (self.rest().idle)
+            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .collect();
+        drop(ended);
+    }
+
+    fn remove(&self, id: u64) -> bool {
+        let idle = &mut self.rest().idle;
+        let was = idle.len();
+        idle.retain(|p| p.id != id);
+        idle.len() < was
+    }
+
+    fn is_retired(&self, id: u64) -> bool {
+        self.rest().idle.iter().any(|p| p.id == id && p.retired)
+    }
+
+    #[cfg(test)]
+    fn any_busy(&self) -> bool {
+        self.rest().idle.iter().any(|p| p.busy.is())
     }
 }
 
-fn setting_u64(app: &App, key: &str) -> Option<u64> {
-    app.store
-        .get_setting("global", key)
-        .ok()
-        .flatten()?
-        .as_u64()
+struct IdleProcess {
+    pid: Option<u32>,
+    sessions: Vec<u64>,
 }
 
-pub(crate) fn max_live(app: &App) -> usize {
-    setting_u64(app, "max_live_processes").map_or(DEFAULT_MAX_LIVE, |n| n.min(8) as usize)
-}
-
-pub(crate) fn idle_for(app: &App) -> Duration {
-    Duration::from_secs(
-        setting_u64(app, "live_idle_secs").map_or(DEFAULT_IDLE_SECS, |n| n.clamp(1, 86_400)),
-    )
-}
-
-/// Park a finished turn's process and arm its idle timer.
-pub(crate) fn park(app: &Arc<App>, tip: NodeId, key: Key, live: Live) {
-    let id = app.live.put(tip, key, live, max_live(app));
-    let (a, idle) = (app.clone(), idle_for(app));
-    app.spawn(async move {
-        tokio::time::sleep(idle).await;
-        a.live.expire(id);
+fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
+    let mut all: Vec<IdleProcess> = vec![];
+    for p in idle.iter().rev() {
+        match all.iter_mut().find(|a| a.pid.is_some() && a.pid == p.pid) {
+            Some(same) => same.sessions.push(p.id),
+            None => all.push(IdleProcess {
+                pid: p.pid,
+                sessions: vec![p.id],
+            }),
+        }
+    }
+    all.retain(|a| {
+        let mut parked = idle.iter().filter(|p| a.sessions.contains(&p.id));
+        let all_parked = |u: &Users| u.sessions(a.sessions.len()) <= a.sessions.len();
+        parked.all(|p| p.rests() && p.users.as_ref().is_none_or(all_parked))
     });
+    all.reverse();
+    all
 }
+
+fn over_budget(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> Vec<Idle> {
+    let of = |p: &IdleProcess| p.pid.and_then(|pid| used.get(&pid)).copied().unwrap_or(0);
+    let processes = idle_processes(idle);
+    let mut sum: u64 = processes.iter().map(of).sum();
+    let mut cut = vec![];
+    for p in &processes {
+        if budget > 0 && (sum <= budget || of(p) == 0) {
+            continue;
+        }
+        sum -= of(p);
+        cut.extend(idle.extract_if(.., |i| p.sessions.contains(&i.id)));
+    }
+    cut
+}
+
+async fn keep(app: Arc<App>) {
+    let mut unread = HashSet::new();
+    loop {
+        let budget = budget(&app);
+        let pids: Vec<_> = (idle_processes(&app.live.rest().idle).iter())
+            .filter_map(|p| p.pid)
+            .collect();
+        let mut used = HashMap::new();
+        if budget > 0 && !pids.is_empty() {
+            let (memory, asked) = (app.live.memory.clone(), pids.clone());
+            let read = tokio::task::spawn_blocking(move || memory(&asked)).await;
+            used = read.unwrap_or_default();
+            for pid in pids {
+                if !used.contains_key(&pid) && unread.insert(pid) {
+                    eprintln!("clerse-daemon: the memory of idle process {pid} is not known");
+                }
+            }
+        }
+        let evicted = over_budget(&mut app.live.rest().idle, budget, &used);
+        drop(evicted);
+        {
+            let mut rest = app.live.rest();
+            if rest.idle.is_empty() {
+                rest.kept = false;
+                return;
+            }
+        }
+        let wait = Duration::from_secs(LOOK_SECS);
+        let _ = tokio::time::timeout(wait, app.live.look.notified()).await;
+    }
+}
+
+fn setting(app: &App, key: &str, default: u64) -> Option<u64> {
+    let set = app.store.global(key);
+    let set = set.inspect_err(|e| eprintln!("clerse-daemon: {e}")).ok()?;
+    Some(set.unwrap_or(default))
+}
+
+fn budget(app: &App) -> u64 {
+    let set = setting(app, "live_memory_mb", DEFAULT_MEMORY_MB);
+    set.map_or(u64::MAX, |mb| mb.min(MAX_MEMORY_MB) * 1024 * 1024)
+}
+
+fn idle_for(app: &App) -> Option<Duration> {
+    let set = setting(app, "live_idle_secs", DEFAULT_IDLE_SECS)?;
+    Some(Duration::from_secs(set.clamp(1, 86_400)))
+}
+
+pub(crate) struct Parked {
+    pub tip: NodeId,
+    pub project_id: ProjectId,
+    pub chat_root: NodeId,
+    pub setup: Setup,
+}
+
+impl Parked {
+    pub(crate) fn mode(&self) -> PermissionMode {
+        match self.setup.purpose {
+            Purpose::Chat { mode } => mode,
+            Purpose::Aside | Purpose::Describe | Purpose::Question => Default::default(),
+        }
+    }
+}
+
+pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
+    park_until(app, whose, live, None, false)
+}
+
+pub(super) fn park_until(
+    app: &Arc<App>,
+    whose: Parked,
+    live: Live,
+    store_at: Option<Instant>,
+    stopped: bool,
+) -> u64 {
+    let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
+    let (give_back, asked) = oneshot::channel();
+    let (questions, to_ask) = mpsc::unbounded_channel();
+    let agents = Arc::new(AtomicBool::new(agents_need(&live)));
+    let stop = Arc::new(Notify::new());
+    {
+        let mut rest = app.live.rest();
+        let stopped = stopped || rest.settling.get(&whose.tip) == Some(&true);
+        if stopped {
+            stop.notify_one();
+        }
+        let stopping = stopped && agents.load(Ordering::Relaxed);
+        let stopping = Arc::new(AtomicBool::new(stopping));
+        rest.idle.push(Idle {
+            id,
+            tip: whose.tip,
+            setup: whose.setup.clone(),
+            pid: live.session.pid(),
+            users: live.session.users(),
+            busy: live.running.busy().clone(),
+            agents: agents.clone(),
+            retired: false,
+            give_back,
+            questions,
+            stop: stop.clone(),
+            stopping: stopping.clone(),
+        });
+        app.spawn(watch(
+            app.clone(),
+            id,
+            whose,
+            live,
+            (asked, to_ask, stop),
+            (agents, stopping),
+            store_at,
+        ));
+        if !std::mem::replace(&mut rest.kept, true) {
+            app.spawn(keep(app.clone()));
+        }
+    }
+    app.live.trim(app);
+    id
+}
+
+fn agents_need(live: &Live) -> bool {
+    live.woken.is_some() || live.session.agents_open()
+}
+
+fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Live>) {
+    if live.woken.is_some() && live.session.has_exited() {
+        drop(back);
+        park(app, whose, live);
+        return;
+    }
+    if let Err(live) = back.send(live) {
+        park_until(app, whose, live, None, true);
+    }
+}
+
+async fn watch(
+    app: Arc<App>,
+    id: u64,
+    whose: Parked,
+    mut live: Live,
+    (mut asked, mut to_ask, stop): (
+        oneshot::Receiver<oneshot::Sender<Live>>,
+        mpsc::UnboundedReceiver<Question>,
+        Arc<Notify>,
+    ),
+    (has_agents, stopping): (Arc<AtomicBool>, Arc<AtomicBool>),
+    store_at: Option<Instant>,
+) {
+    let mut limit = app.live.idle_for.subscribe();
+    let mut idle_since = Instant::now();
+    let timer = tokio::time::sleep(*limit.borrow());
+    tokio::pin!(timer);
+    let busy = live.running.busy().clone();
+    let mut apart = false;
+    let mut ends_by = None;
+    let mut agents_by = None;
+    let mut worked = false;
+    if let Some(at) = store_at {
+        loop {
+            tokio::select! {
+                biased;
+                back = &mut asked => {
+                    if let Ok(back) = back {
+                        return give(&app, whose, live, back);
+                    }
+                    return over(&app, id, live);
+                }
+                _ = stop.notified() => {
+                    live.woken = None;
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => {
+                            ends_by = Some(Instant::now() + limit);
+                            agents_by = ends_by;
+                        }
+                        Stop::MustKill => return over(&app, id, live),
+                    }
+                    break;
+                }
+                task = live.running.stop_asked() => live.session.stop_task(&task),
+                decided = live.asks.decided() => {
+                    tell_decided(&app, decided, &mut live.agents, &mut live.session);
+                }
+                _ = tokio::time::sleep_until(at) => break,
+            }
+        }
+    }
+    loop {
+        agents_by = agents_by.filter(|_| agents_need(&live));
+        (live.running).report_due(live.woken.is_some() || live.session.report_due());
+        has_agents.store(agents_need(&live), Ordering::Relaxed);
+        if !agents_need(&live) && ends_by.is_none() {
+            stopping.store(false, Ordering::Relaxed);
+        }
+        let works = busy.is() || has_agents.load(Ordering::Relaxed);
+        if worked && !works {
+            if app.live.is_retired(id) {
+                break;
+            }
+            idle_since = Instant::now();
+            timer.as_mut().reset(idle_since + *limit.borrow());
+            app.live.used_until_now(id);
+            app.live.trim(&app);
+        }
+        worked = works;
+        if let Some(woke) = live.woken.take() {
+            match own_place(&app, &whose, apart) {
+                Ok(place) if app.live.remove(id) => {
+                    if stop_pending(&stop) {
+                        place.slot.cancel.notify_one();
+                    }
+                    return tell_own_turn(&app, whose, place, woke, live, store_at.is_none());
+                }
+                Err(NoPlace::Failed(e)) if app.live.remove(id) => {
+                    let stopped = stop_pending(&stop);
+                    return store_later(&app, whose, live, woke, &e, store_at.is_none(), stopped);
+                }
+                Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
+                    match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
+                        Ok(Ok(back)) => {
+                            live.woken = Some(woke);
+                            return give(&app, whose, live, back);
+                        }
+                        Ok(Err(_)) => break,
+                        Err(_) => (live.woken, apart) = (Some(woke), true),
+                    }
+                    continue;
+                }
+                Err(NoPlace::Never) => {
+                    reports::owe(&app, &live.session, &live.agents);
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
+                        Stop::MustKill => break,
+                    }
+                }
+            }
+        }
+        let Live {
+            session,
+            running,
+            agents,
+            asks,
+            woken,
+        } = &mut live;
+        tokio::select! {
+            biased;
+            back = &mut asked => {
+                let Ok(back) = back else { break };
+                return give(&app, whose, live, back);
+            }
+            _ = tokio::time::sleep_until(ends_by.unwrap_or_else(Instant::now)),
+                if ends_by.is_some() => break,
+            _ = tokio::time::sleep_until(agents_by.unwrap_or_else(Instant::now)),
+                if agents_by.is_some() =>
+            {
+                eprintln!("clerse-daemon: process {:?}: its agents do not stop; killed", session.pid());
+                break;
+            }
+            _ = stop.notified(), if agents_by.is_none() => {
+                if woken.is_some() || session.agents_open() {
+                    match session.interrupt() {
+                        Stop::Asked(limit) => {
+                            agents_by = Some(Instant::now() + limit);
+                        }
+                        Stop::MustKill => break,
+                    }
+                }
+            }
+            Ok(()) = limit.changed() => {
+                timer.as_mut().reset(idle_since + *limit.borrow_and_update());
+            }
+            _ = &mut timer, if !works => break,
+            Some(question) = to_ask.recv() => session.ask(question),
+            task = running.stop_asked() => session.stop_task(&task),
+            decided = asks.decided() => tell_decided(&app, decided, agents, session),
+            said = session.next() => {
+                let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                running.report_due(wakes || session.report_due());
+                match said {
+                Ok(DriverEvent::SelfTurn) => {
+                    self_turn(session);
+                    break;
+                }
+                Ok(DriverEvent::OwnTurn { cost }) => add_own_turn(&app, whose.tip, cost),
+                Ok(DriverEvent::Woken(woke)) => *woken = Some(woke),
+                Ok(DriverEvent::TurnEnd(turn)) => {
+                    ends_by = None;
+                    add_own_turn(&app, whose.tip, turn.cost_turn);
+                }
+                Ok(DriverEvent::Background(line)) => {
+                    running.on_line(line, whose.tip, agents.tools(), false);
+                }
+                Ok(DriverEvent::Agent(line)) => {
+                    if let AgentLine::ToolResult(l) = &line {
+                        asks.call_over(&l.tool_use_id);
+                    }
+                    agents.on_event(&app, line, &whose.setup.cwd, None);
+                }
+                Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
+                Ok(DriverEvent::Ask(mut ask)) => {
+                    paths::look(&app.looking, &mut ask, &whose.setup.cwd);
+                    if let Some(tool) = &ask.tool_id {
+                        agents.ask_tool(&app, tool);
+                    }
+                    let agent = agents.asking(ask.tool_id.as_deref(), ask.agent.as_deref());
+                    let driver = whose.setup.cli.driver;
+                    let ask = permissions::Ask {
+                        outlives: true,
+                        ..permissions::Ask::new(ask, driver, whose.mode(), agent)
+                    };
+                    asks.ask(whose.project_id, whose.tip, ask);
+                }
+                Ok(DriverEvent::AskGone(ask)) => permissions::withdraw(&app, ask),
+                Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
+                    if let Some((node, update)) = asks.yes_not_said(ask, told_no, &why)
+                        && !agents.answer_tool(&app, &update)
+                    {
+                        reply::answer_late(&app, node, &update);
+                    }
+                }
+                Ok(DriverEvent::Limits(windows)) => {
+                    usage::record(&app, &whose.setup.cli, windows);
+                }
+                Ok(DriverEvent::Commands(line)) => {
+                    let list = commands::Whose {
+                        chat_root: whose.chat_root,
+                        account: whose.setup.cli.account,
+                    };
+                    commands::record(&app, whose.project_id, list, &line);
+                }
+                Ok(DriverEvent::Warning(text)) => {
+                    eprintln!("clerse-daemon: warn: after node {}: {text}", whose.tip);
+                }
+                Ok(DriverEvent::Notice(text)) => {
+                    reply::change_late(&app, whose.tip, |n| {
+                        let error = n.content.error.as_mut();
+                        error.map(|e| *e = format!("{e}. {text}")).is_some()
+                    });
+                    reply::notice(&app, whose.project_id, text);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+                }
+            }
+        }
+    }
+    over(&app, id, live);
+}
+
+fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &mut AnySession) {
+    if let Some(update) = decided.update {
+        agents.answer_tool(app, &update);
+    }
+    if let Some(verdict) = decided.verdict {
+        session.answer(verdict);
+    }
+}
+
+fn over(app: &App, id: u64, mut live: Live) {
+    reports::owe(app, &live.session, &live.agents);
+    drop(live.session);
+    live.agents.settle(app, AgentStatus::Stopped);
+    app.live.remove(id);
+}
+
+fn tell_own_turn(
+    app: &Arc<App>,
+    whose: Parked,
+    place: OwnPlace,
+    woke: Woke,
+    live: Live,
+    first: bool,
+) {
+    let cancel = place.slot.cancel.clone();
+    if let Err(back) = start_own_turn(app, whose, place, &woke, live) {
+        let (e, whose, live) = *back;
+        store_later(app, whose, live, woke, &e, first, stop_pending(&cancel));
+    }
+}
+
+fn store_later(
+    app: &Arc<App>,
+    whose: Parked,
+    live: Live,
+    woke: Woke,
+    e: &RpcError,
+    first: bool,
+    stopped: bool,
+) {
+    let live = Live {
+        woken: Some(woke),
+        ..live
+    };
+    if e.code != ErrorCode::Internal {
+        park_until(app, whose, live, None, stopped);
+        return;
+    }
+    if first && !stopped {
+        tell_unsaved(app, &whose, e);
+    }
+    let again = Instant::now() + STORE_AGAIN;
+    park_until(app, whose, live, Some(again), stopped);
+}
+
+fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
+    let why = e.message.trim_end_matches('.');
+    eprintln!("clerse-daemon: a turn of the CLI's own could not be stored: {why}");
+    let message = format!(
+        "An agent or a command of a chat has ended, and what the chat says about it could not be \
+         saved: {why}. It is tried again every {} seconds.",
+        STORE_AGAIN.as_secs()
+    );
+    let error = Event::Error {
+        node_id: None,
+        message,
+        reason: Some(EndReason::NotSaved),
+    };
+    app.emit(whose.project_id, error);
+}
+
+pub(crate) fn self_turn(session: &mut AnySession) {
+    eprintln!(
+        "clerse-daemon: process {:?} started a turn on its own; killed",
+        session.pid()
+    );
+    session.kill();
+}
+
+#[cfg(test)]
+mod tests;

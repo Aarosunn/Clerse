@@ -1,9 +1,5 @@
-//! Syntax colours for a View's file and output cards (artifact `highlight` / `outHtml`).
-//! Pure: a line goes in, runs of text with a kind come out; the kinds' colours are the theme's.
-
 use crate::canvas::scene::CodeLang;
 
-/// What a run of text is, for its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tok {
     Plain,
@@ -17,9 +13,9 @@ pub enum Tok {
     Heading,
     Prompt,
     Ok,
+    Bad,
 }
 
-/// A line cut into runs that together are the whole line.
 pub type Runs<'a> = Vec<(Tok, &'a str)>;
 
 const KEYWORDS: &[&str] = &[
@@ -32,14 +28,12 @@ fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Add `line[from..to]` as a run of `tok`, unless it is empty.
 fn push<'a>(runs: &mut Runs<'a>, line: &'a str, from: usize, to: usize, tok: Tok) {
     if from < to {
         runs.push((tok, &line[from..to]));
     }
 }
 
-/// `line` in `lang`'s colours.
 pub fn highlight(line: &str, lang: CodeLang) -> Runs<'_> {
     match lang {
         CodeLang::Plain => vec![(Tok::Plain, line)],
@@ -71,7 +65,6 @@ fn rust(line: &str) -> Runs<'_> {
     let mut runs = vec![];
     let mut plain_from = 0;
     let mut i = 0;
-    // Close the plain stretch before a coloured run at `from`, and add that run.
     macro_rules! coloured {
         ($from:expr, $to:expr, $tok:expr) => {{
             push(&mut runs, line, plain_from, $from, Tok::Plain);
@@ -134,8 +127,6 @@ fn rust(line: &str) -> Runs<'_> {
     runs
 }
 
-/// The length of the string literal `rest` starts with (a backslash takes the next character),
-/// or `None` when it never closes.
 fn string_end(rest: &str) -> Option<usize> {
     let mut chars = rest.char_indices().skip(1);
     while let Some((i, c)) = chars.next() {
@@ -150,8 +141,6 @@ fn string_end(rest: &str) -> Option<usize> {
     None
 }
 
-/// A command output line (artifact `outHtml`): the `$ command` line is the prompt's colour, and
-/// the `... ok` ending of a test and `test result: ok.` are the passing colour.
 pub fn output(line: &str) -> Runs<'_> {
     if line.starts_with('$') {
         return vec![(Tok::Prompt, line)];
@@ -172,6 +161,34 @@ pub fn output(line: &str) -> Runs<'_> {
         }
         push(&mut runs, line, at, from, Tok::Plain);
         push(&mut runs, line, from, to, Tok::Ok);
+        at = to;
+    }
+    push(&mut runs, line, at, line.len(), Tok::Plain);
+    if runs.is_empty() {
+        runs.push((Tok::Plain, line));
+    }
+    runs
+}
+
+pub fn shell_output(line: &str) -> Runs<'_> {
+    let tick = line.find('\u{2713}').map(|at| (at, at + 3, Tok::Ok));
+    let squiggle = || {
+        let at = line.find("~~~")?;
+        let n = line[at..].bytes().take_while(|b| *b == b'~').count();
+        Some((at, at + n, Tok::Bad))
+    };
+    let word = line.find("error").map(|at| (at, at + 5, Tok::Bad));
+    let bad = match (word, squiggle()) {
+        (Some(a), Some(b)) => Some(if a.0 < b.0 { a } else { b }),
+        (a, b) => a.or(b),
+    };
+    let mut marks: Vec<_> = tick.into_iter().chain(bad).collect();
+    marks.sort_unstable_by_key(|m| m.0);
+    let mut runs = vec![];
+    let mut at = 0;
+    for (from, to, tok) in marks {
+        push(&mut runs, line, at, from, Tok::Plain);
+        push(&mut runs, line, from, to, tok);
         at = to;
     }
     push(&mut runs, line, at, line.len(), Tok::Plain);

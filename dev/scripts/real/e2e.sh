@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # dev/scripts/test/e2e.sh's flow with the real claude (haiku, capped) instead of the fake. SPENDS QUOTA.
 #
-#   CLERSE_REAL=1 dev/scripts/real/e2e.sh <out-dir>      (needs `cargo build` first; test/e2e.sh builds too)
+#   CLERSE_REAL=1 dev/scripts/real/e2e.sh <out-dir>
 #
-# Runs test/e2e.sh with E2E_REAL=1 under dev/scripts/lib/realrun.py: CLERSE_REAL=1 is required; the run holds
-# the ledger lock, is refused when its reserve could pass the $50 cap, and its spend (the sum of
-# <out>/claude/claude-*.ndjson) replaces a provisional row in docs/status/cost-ledger.csv at exit. The daemon's
-# claude is the guard's wrapper: $0.50 per process, at most LIVE_REAL_MAX processes (default 60). The flow, its
-# private sway / socket / data dir and its checks are those of test/e2e.sh; what rests on the fake's fixed reply
-# text is adapted there (see its header) and the skipped stages are listed in <out>/skipped.txt. Screenshots:
-# <out>/e2e-*.png. A global/claude_bin setting would bypass the cap: test/e2e.sh refuses it.
-# Exit status: that of test/e2e.sh (1 on the first failed check, which it names on stderr), or 1 when refused.
+# Runs test/e2e.sh with E2E_REAL=1 (its header says what that changes) under dev/scripts/lib/realrun.py: ledger lock, refused
+# when its reserve could pass the $50 cap, its spend (<out>/claude/claude-*.ndjson) in docs/status/cost-ledger.csv at exit;
+# $0.50 per process, at most LIVE_REAL_MAX processes (60). The parts run one after another.
+# Screenshots: <out>/<part>/NN-*.png. Exits as test/e2e.sh does, or 1 when refused.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=$(realpath -m "${1:?usage: real/e2e.sh <out-dir>}")

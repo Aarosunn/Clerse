@@ -9,22 +9,23 @@ fake_claude := justfile_directory() / ".target/debug/clerse-fake-claude"
 default:
     @just --list --unsorted
 
-# ---- Checks ----
-
-# the four checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests
+# the five checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests, gpui's own tests
 check:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings
     cargo nextest run --workspace
     cargo test --workspace --doc
+    dev/scripts/test/gpui.sh
 
 # all tests, then doc tests (args go to nextest, e.g. `just test -p clerse-daemon`)
 test *args:
     cargo nextest run --workspace "$@"
     cargo test --workspace --doc
 
-# ---- Build and run ----
+# fails when drawing costs more work than the baseline (counts, not times): `just gate [--update]`
+gate *args:
+    dev/scripts/tools/perf-gate.sh "$@"
 
 # debug build of every crate (args go to cargo build)
 build *args:
@@ -50,11 +51,9 @@ daemon *args:
 # the daemon alone, driving clerse-fake-claude (fixture replay, no quota)
 fake *args:
     cargo build -p clerse-daemon
-    CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
+    CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
 
-# ---- Free dev scripts (fake Claude, headless; each script's header has the details) ----
-
-# end-to-end run of the app against fake Claude: `just e2e [out-dir]`
+# end-to-end run of the app against fake Claude: `just e2e [out-dir] [part...]`
 e2e *args:
     dev/scripts/test/e2e.sh "$@"
 
@@ -79,9 +78,13 @@ rows *args:
     @case " $* " in *" --real "*) echo "just rows: fake only; --real spends real Claude quota (run dev/scripts/test/rows.sh yourself)" >&2; exit 1 ;; esac
     dev/scripts/test/rows.sh "$@"
 
-# ---- REAL CLAUDE QUOTA ----
-# The recipes below run the real `claude` and spend real quota (ledger: docs/status/cost-ledger.csv,
-# $50 cap, CLAUDE.md "Hard rules"). Never run them unattended or as part of `check`.
+# the longer runs of the real window, fake Claude only: `just long break|crowd|cut|full|soak|two|update <out-dir> [...]`
+long name *args:
+    @case " $* " in *" --real "*) echo "just long: fake only; --real spends real Claude quota (run dev/scripts/test/$1.sh yourself)" >&2; exit 1 ;; esac
+    @case "$1" in break|crowd|cut|full|soak|two|update) ;; *) echo "just long: break, crowd, cut, full, soak, two or update, not $1" >&2; exit 1 ;; esac
+    name=$1; shift; dev/scripts/test/"$name".sh "$@"
+
+# The recipes below spend real Claude quota (CLAUDE.md, Hard rules). Never run them unattended or as part of `check`.
 
 # REAL QUOTA: the e2e flow on the real CLI, needs CLERSE_REAL=1: `CLERSE_REAL=1 just e2e-real <out-dir>`
 e2e-real *args:

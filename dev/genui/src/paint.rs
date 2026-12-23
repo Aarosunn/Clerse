@@ -1,5 +1,3 @@
-//! Draws a [`Motion`]'s frame into a gpui window. The only gpui code of the engine.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,7 +32,6 @@ fn run(len: usize, f: Font, color: Hsla) -> TextRun {
 
 type Seen = HashMap<(String, u32, Weight, bool), f32>;
 
-/// Real text widths, remembered: the same words are measured on every delta.
 pub struct Ruler {
     text: Arc<WindowTextSystem>,
     seen: RefCell<Seen>,
@@ -76,8 +73,6 @@ fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     }
 }
 
-/// Draw `frame` with its origin at `at`, only what falls inside `view`. `pulse` (0..1) breathes
-/// in the skeletons.
 pub fn paint(
     frame: &[Drawn],
     at: P,
@@ -88,7 +83,6 @@ pub fn paint(
 ) {
     let (top, bottom) = (f32::from(view.top()) - 40., f32::from(view.bottom()) + 40.);
     for d in frame {
-        // A line's own box is empty: its points say where it is.
         let line = matches!(d.kind, Kind::Line { .. } | Kind::Poly { .. });
         if d.alpha <= 0.004 || (!line && (d.y + d.h + at.1 < top || d.y + at.1 > bottom)) {
             continue;
@@ -166,7 +160,6 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
         } => {
             let k = 10f64.powi(*decimals as i32);
             let s = format!("{}{}{}", unit.0, num((value * k).round() / k), unit.1);
-            // At its box's right edge: a label beside a growing bar rides on its tip.
             words(
                 &s,
                 *font,
@@ -198,7 +191,6 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
             if total < 0.1 {
                 return;
             }
-            // Drawn from its start; it is solid early so the drawing is what one sees.
             let ink = fade(
                 *color,
                 if d.show < 1. {
@@ -213,7 +205,6 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
                 && !arrow_back
                 && ((a.0 - b.0).abs() < 0.01 || (a.1 - b.1).abs() < 0.01)
             {
-                // Straight along an axis: a crisp quad.
                 let e = along(pts, shown);
                 let (l, t) = (a.0.min(e.0) + at.0, a.1.min(e.1) + at.1);
                 let (w, h) = ((a.0 - e.0).abs(), (a.1 - e.1).abs());
@@ -226,7 +217,6 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
                 return;
             }
             let head = 7.;
-            // The line stops inside its arrow head, so the tip stays sharp.
             let end = if *arrow {
                 (shown - head * 0.7).max(0.)
             } else {
@@ -282,7 +272,6 @@ fn stroke(pts: &[P], radius: f32, width: f32, at: P, ink: Hsla, window: &mut Win
     }
 }
 
-/// An arrow head from `a` to its point `b`.
 fn tip(a: P, b: P, at: P, ink: Hsla, window: &mut Window) {
     let l = (b.0 - a.0).hypot(b.1 - a.1);
     if l < 0.5 {
@@ -304,7 +293,10 @@ fn tip(a: P, b: P, at: P, ink: Hsla, window: &mut Window) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one plain coordinate or style"
+)]
 fn words(
     s: &str,
     f: Font,

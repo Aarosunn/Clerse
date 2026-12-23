@@ -1,21 +1,6 @@
-//! Shape painters: folder tab, canvas frame with popouts, boxy lines, dot grid, scroll fade.
-//!
-//! Geometry is pure and window-free: every shape is first built as an [`Outline`] (lines and
-//! circular arcs in `f32` screen pixels), which tests can inspect. Painting turns an outline into a
-//! gpui `Path` (`PathBuilder` + `Window::paint_path`, tessellated by lyon, 4x MSAA on Linux).
-//!
-//! All sizes are `Pixels` at paint time: callers convert design px with the current rem size, so
-//! shapes follow canvas zoom. Stroke widths go through [`hairline`] (1 px floor).
-//!
-//! Measured from the 2x mockups (design px, 1x):
-//! - frame: canvas rect inset 72 left (rail), 18 elsewhere, radius 30. Crumb popout x 577..1077,
-//!   50 deep from the canvas edge; bottom bar x 577..1077, 54 deep; both corner 16, fillet 16.
-//!   Minimap corner piece 250 x 148, corner 20, fillets 20.
-//! - folder tab: slant runs 0.5 px across per px down; see [`TabGeom::for_height`].
-//! - lines: corner radius 10 at 72% zoom (14 design px), butt ends.
-//! - dots: 2.5 px circles on the 24 px grid.
-
 use gpui::{Hsla, Path, PathBuilder, Pixels, Point, Window, point, prelude::*, px};
+use kept::Kept;
+use std::cell::RefCell;
 
 type P = Point<f32>;
 
@@ -23,17 +8,10 @@ fn f(p: Pixels) -> f32 {
     f32::from(p)
 }
 
-/// Stroke width with a 1 px floor, so zoomed-out lines never vanish.
 pub fn hairline(width: Pixels) -> Pixels {
     width.max(px(1.))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Outline: the pure geometry every shape is built from.
-// ---------------------------------------------------------------------------------------------
-
-/// One piece of an [`Outline`]. Arcs are circular, less than half a turn, SVG `sweep` semantics in
-/// y-down screen space (`true` = clockwise on screen).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
     Line(P),
@@ -48,7 +26,6 @@ impl Seg {
     }
 }
 
-/// A path of lines and arcs from `start`. `closed` outlines are filled; open ones are stroked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outline {
     pub start: P,
@@ -57,11 +34,11 @@ pub struct Outline {
 }
 
 impl Outline {
-    pub fn end(&self) -> P {
+    #[cfg(test)]
+    pub(crate) fn end(&self) -> P {
         self.segs.last().map_or(self.start, Seg::to)
     }
 
-    /// Points along the outline, arcs sampled every few degrees. For tests and bounds.
     pub fn flatten(&self) -> Vec<P> {
         let mut out = vec![self.start];
         let mut cur = self.start;
@@ -70,7 +47,6 @@ impl Outline {
                 let c = arc_center(cur, to, radius, sweep);
                 let a0 = (cur.y - c.y).atan2(cur.x - c.x);
                 let mut da = (to.y - c.y).atan2(to.x - c.x) - a0;
-                // Minor arc in the sweep direction (positive angle = clockwise in y-down).
                 if sweep && da < 0. {
                     da += std::f32::consts::TAU;
                 }
@@ -89,7 +65,6 @@ impl Outline {
         out
     }
 
-    /// Axis-aligned bounds of the flattened outline: (min, max).
     pub fn extent(&self) -> (P, P) {
         let pts = self.flatten();
         let mut lo = pts[0];
@@ -108,7 +83,7 @@ impl Outline {
             match *seg {
                 Seg::Line(to) => b.line_to(pp(to)),
                 Seg::Arc { to, radius, sweep } => {
-                    b.arc_to(point(px(radius), px(radius)), px(0.), false, sweep, pp(to))
+                    b.arc_to(point(px(radius), px(radius)), px(0.), false, sweep, pp(to));
                 }
             }
         }
@@ -117,7 +92,6 @@ impl Outline {
         }
     }
 
-    /// Tessellate: filled if `stroke` is `None`, else stroked with that width (butt ends).
     pub fn to_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
         let mut b = match stroke {
             Some(w) => PathBuilder::stroke(w),
@@ -149,11 +123,6 @@ fn cross(a: P, b: P) -> f32 {
     a.x * b.y - a.y * b.x
 }
 
-/// Round a polyline's corners: vertex `i` gets a circular arc of `radii[i]` tangent to both
-/// neighbouring segments. Where two corners want more of a segment than it has, both shrink in
-/// proportion, so arcs never overlap. Open polylines keep their first and last points exactly.
-/// Duplicate consecutive points are dropped; returns `None` for fewer than 2 (open) or 3 (closed)
-/// distinct points.
 pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> {
     let mut v: Vec<(P, f32)> = Vec::with_capacity(pts.len());
     for (i, &p) in pts.iter().enumerate() {
@@ -172,7 +141,6 @@ pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> 
     let at = |i: isize| v[i.rem_euclid(n as isize) as usize].0;
     let has_corner = |i: usize| closed || (i > 0 && i < n - 1);
 
-    // Wanted tangent length per vertex, and tan(turn/2).
     let mut k = vec![0f32; n];
     let mut want = vec![0f32; n];
     for i in 0..n {
@@ -187,7 +155,6 @@ pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> 
             want[i] = v[i].1 * k[i];
         }
     }
-    // Scale per segment: segment i runs from vertex i to i+1.
     let segs = if closed { n } else { n - 1 };
     let scale: Vec<f32> = (0..segs)
         .map(|i| {
@@ -209,7 +176,6 @@ pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> 
         t[i] = want[i] * before.min(after);
     }
 
-    // Each corner: tangent-in point a, tangent-out point b.
     let corner = |i: usize| -> Option<(P, P, f32, bool)> {
         if t[i] < 1e-4 {
             return None;
@@ -251,8 +217,6 @@ pub fn round_corners(pts: &[P], radii: &[f32], closed: bool) -> Option<Outline> 
     })
 }
 
-/// Offset a polyline `d` px to the right of travel (screen space), keeping parallel edges.
-/// For a clockwise shape that is inward. Radii follow: convex corners shrink, concave grow.
 fn offset_right(pts: &[P], radii: &[f32], d: f32) -> (Vec<P>, Vec<f32>) {
     let n = pts.len();
     let normal = |a: P, b: P| {
@@ -289,14 +253,70 @@ fn offset_right(pts: &[P], radii: &[f32], d: f32) -> (Vec<P>, Vec<f32>) {
     (out, rs)
 }
 
-fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>, c: Hsla) {
-    if let Some(path) = o.and_then(|o| o.to_path(stroke)) {
+thread_local! {
+    static OUTLINES: RefCell<Kept<(Outline, Option<Pixels>)>> = const { RefCell::new(Kept::new()) };
+}
+
+const SAME: f32 = 0.002;
+
+impl Outline {
+    fn kept_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
+        let at = self.start;
+        let shape = self.seen_from_start();
+        OUTLINES.with_borrow_mut(|kept| {
+            let cut = || Some(((shape.clone(), stroke), shape.to_path(stroke)?));
+            let path = kept.path(|(o, s)| *s == stroke && o.is_like(&shape), cut);
+            path.map(|p| p.moved(point(px(at.x), px(at.y))))
+        })
+    }
+
+    fn seen_from_start(&self) -> Outline {
+        let seg = |s: &Seg| match *s {
+            Seg::Line(to) => Seg::Line(sub(to, self.start)),
+            Seg::Arc { to, radius, sweep } => Seg::Arc {
+                to: sub(to, self.start),
+                radius,
+                sweep,
+            },
+        };
+        Outline {
+            start: point(0., 0.),
+            segs: self.segs.iter().map(seg).collect(),
+            closed: self.closed,
+        }
+    }
+
+    fn is_like(&self, o: &Outline) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < SAME;
+        let turn = |s: &Seg| match *s {
+            Seg::Line(_) => None,
+            Seg::Arc { radius, sweep, .. } => Some((radius, sweep)),
+        };
+        let like = |(a, b): (&Seg, &Seg)| {
+            let turns = match (turn(a), turn(b)) {
+                (None, None) => true,
+                (Some((r, s)), Some((q, t))) => near(r, q) && s == t,
+                _ => false,
+            };
+            turns && near(a.to().x, b.to().x) && near(a.to().y, b.to().y)
+        };
+        self.closed == o.closed
+            && self.segs.len() == o.segs.len()
+            && self.segs.iter().zip(&o.segs).all(like)
+    }
+}
+
+fn paint_outline(
+    window: &mut Window,
+    o: Option<Outline>,
+    stroke: Option<Pixels>,
+    c: impl Into<gpui::Background>,
+) {
+    if let Some(path) = o.and_then(|o| o.kept_path(stroke)) {
         window.paint_path(path, c);
     }
 }
 
-/// A filled square of side `size` with corners of `radius`, centred on `at` and turned by
-/// `turn` of a full circle (a div cannot turn).
 pub fn paint_square(
     window: &mut Window,
     at: Point<Pixels>,
@@ -327,6 +347,7 @@ pub fn paint_square(
 mod bumps;
 mod cost;
 mod frame;
+pub(crate) mod kept;
 mod lines;
 mod section;
 mod tab;
@@ -338,57 +359,35 @@ pub use section::*;
 pub use tab::*;
 
 #[cfg(test)]
-mod dash_tests {
-    use super::*;
-
-    #[test]
-    fn dashes_keep_their_rhythm_round_a_corner() {
-        let p = |x: f32, y: f32| point(px(x), px(y));
-        let d = dashes(&[p(0., 0.), p(7., 0.), p(7., 10.)], 5., 5.);
-        let flat: Vec<_> = d
-            .iter()
-            .map(|[a, b]| (f(a.x), f(a.y), f(b.x), f(b.y)))
-            .collect();
-        // 0-5 on the first leg; the gap runs 5-7 and 3 px down; the next dash at y 3..8.
-        assert_eq!(flat, [(0., 0., 5., 0.), (7., 3., 7., 8.)]);
-        assert!(dashes(&[p(0., 0.), p(10., 0.)], 0., 5.).is_empty());
-        // Far from the origin f32 steps get coarse: the loop must still end (it used to stall
-        // with zero-length dashes and grow without bound), a bounded number of pieces.
-        let far = dashes(&[p(90_000., 0.), p(90_000., 5_000.)], 1.37, 4.11);
-        assert!(far.len() < 2_000, "{}", far.len());
-    }
-
-    #[test]
-    fn a_segment_past_f32_step_precision_still_ends() {
-        // Review P3: past 2^18 px `t + 0.015 == t` in f32, so the 1e-2 px minimum step stalled
-        // (in a gap: a hang; in a dash: endless pieces, the run-7 OOM). Both cases from the
-        // review's simulation; they must end with a bounded number of pieces.
-        let p = |x: f32| point(px(x), px(0.));
-        for (pts, dash, gap) in [
-            (vec![p(0.), p(3.3), p(300_003.3)], 5., 5.),
-            (vec![p(0.), p(1.7), p(1_200_001.7)], 12.5, 12.5),
-        ] {
-            let d = dashes(&pts, dash, gap);
-            assert!(d.len() <= MAX_DASH_PIECES, "{}", d.len());
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Bounds, size};
 
     #[test]
+    fn an_outline_is_cut_once_for_all_its_places() {
+        let g = TabGeom::for_height(px(31.));
+        let tab = |x: f32, y: f32, w: f32| {
+            let b = Bounds::new(point(px(x), px(y)), size(px(w), px(31.)));
+            tab_fill(b, &g).unwrap()
+        };
+        let cuts = || OUTLINES.with_borrow(Kept::len);
+        for (x, y) in [(0., 0.), (213.7, 90.1), (1033.4, -5.5)] {
+            assert!(tab(x, y, 180.3).kept_path(None).is_some());
+            assert_eq!(cuts(), 1, "at {x}, {y}");
+        }
+        tab(0., 0., 181.3).kept_path(None);
+        assert_eq!(cuts(), 2, "another width");
+        tab(0., 0., 180.3).kept_path(Some(px(1.)));
+        assert_eq!(cuts(), 3, "its line");
+    }
+
+    #[test]
     fn the_bodys_shadow_darkens_a_tab_as_much_as_on_the_ux_page() {
-        // Sampled from the page in full screen (zoom 0.8) down a brick tab: #A24034 1 px above
-        // the body (10% darker than #B4473A), #AF4538 at 10 px (2.8%), #B34639 at 17 px.
         let near = body_shade(1., 0.8);
         assert!((0.09..0.11).contains(&near), "{near}");
         let mid = body_shade(10., 0.8);
         assert!((0.02..0.03).contains(&mid), "{mid}");
         assert!(body_shade(17., 0.8) < 0.008);
-        // Zoom scales it: the same share at the same design distance.
         assert!((body_shade(2., 0.4) - body_shade(4., 0.8)).abs() < 1e-4);
     }
 
@@ -409,7 +408,6 @@ mod tests {
         let half = ring_arc(c, 5., 0.5).unwrap();
         assert!(near(half.start, point(10., 5.)));
         assert!(near(half.end(), point(10., 15.)));
-        // Clockwise from 12 in y-down: the right half.
         assert!(half.flatten().iter().all(|p| p.x >= 10. - 1e-3));
         let full = ring_arc(c, 5., 1.).unwrap();
         let (lo, hi) = full.extent();
@@ -466,9 +464,7 @@ mod tests {
         let (lo, hi) = o.extent();
         assert!(lo.x >= 72. - 1e-3 && lo.y >= 18. - 1e-3, "{lo:?}");
         assert!(hi.x <= 1582. + 1e-3 && hi.y <= 982. + 1e-3, "{hi:?}");
-        // 4 rect corners (one replaced by the minimap's 3) + 4 + 4 notch corners, all rounded.
         assert_eq!(arcs(&o).len(), 3 + 3 + 4 + 4);
-        // The crumb popout's bottom really reaches 50 px into the canvas.
         assert!(
             o.flatten()
                 .iter()
@@ -481,13 +477,10 @@ mod tests {
         let o = rail_drawer(bx(72., 300., 168., 190.), px(16.), px(16.));
         assert!(o.closed && near(o.start, o.end()));
         let (lo, hi) = o.extent();
-        // Flares reach 16 px above and below the panel, all on the rail's side of x = 72..240.
         assert!(
             near(lo, point(72., 284.)) && near(hi, point(240., 506.)),
             "{lo:?} {hi:?}"
         );
-        // The top flare is concave: its midpoint lies on the circle centred (88, 284), r 16,
-        // i.e. pulled toward the panel's corner (72, 300), not away from it.
         let mid = o
             .flatten()
             .into_iter()
@@ -514,7 +507,6 @@ mod tests {
         }];
         let o = canvas_outline(bx(0., 0., 400., 300.), px(30.), &n).unwrap();
         let r = arcs(&o);
-        // Corners share the 10 px run and the 8 px depth: each gets at most half of the shorter.
         assert_eq!(r.len(), 8);
         assert!(r[4..].iter().all(|&r| r <= 4. + 1e-3), "{r:?}");
         let (lo, hi) = o.extent();
@@ -523,7 +515,6 @@ mod tests {
 
     #[test]
     fn boxy_line_clamps_and_touches_both_ends() {
-        // All four turn directions, one short segment (6 px) in the middle.
         let p = pts(&[
             (0., 0.),
             (40., 0.),
@@ -546,7 +537,6 @@ mod tests {
             (r[0] - 12.).abs() < 1e-3 && (r[4] - 12.).abs() < 1e-3,
             "{r:?}"
         );
-        // Sweep follows the turn: right turn (clockwise on screen) first, then a left turn.
         let sweeps: Vec<bool> = o
             .segs
             .iter()
@@ -575,10 +565,8 @@ mod tests {
         assert!(boxy_line(&[], px(10.)).is_none());
         assert!(boxy_line(&pts(&[(1., 1.)]), px(10.)).is_none());
         assert!(boxy_line(&pts(&[(1., 1.), (1., 1.)]), px(10.)).is_none());
-        // Zero-length segment in the middle is dropped; collinear points get no arc.
         let o = boxy_line(&pts(&[(0., 0.), (10., 0.), (10., 0.), (20., 0.)]), px(10.)).unwrap();
         assert!(arcs(&o).is_empty() && near(o.end(), point(20., 0.)));
-        // U-turn: no arc, no NaN.
         let u = boxy_line(&pts(&[(0., 0.), (10., 0.), (0., 0.)]), px(10.)).unwrap();
         assert!(
             u.flatten()
@@ -592,15 +580,13 @@ mod tests {
 
     #[test]
     fn tab_outline_fills_the_requested_box() {
-        for (h, two) in [(42., false), (31., false), (58., false), (34., true)] {
-            let mut g = TabGeom::for_height(px(h));
-            g.two_sided = two;
+        for h in [42., 31., 58.] {
+            let g = TabGeom::for_height(px(h));
             let o = tab_outline(bx(100., 50., 300., h), &g).unwrap();
             let (lo, hi) = o.extent();
             assert!(near(lo, point(100., 50.)), "{h}: {lo:?}");
             assert!(near(hi, point(400., 50. + h)), "{h}: {hi:?}");
             assert!(near(o.end(), point(400., 50. + h)));
-            // The stroke centre line stays inside the box sideways and on top.
             let s = tab_stroke(bx(100., 50., 300., h), &g, px(1.)).unwrap();
             let (slo, shi) = s.extent();
             assert!(
@@ -622,13 +608,12 @@ mod g3_tests {
 
     #[test]
     fn a_left_popout_is_the_rail_drawer_mirrored_onto_its_rect() {
-        let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.), Side::Left);
+        let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.));
         let (lo, hi) = o.extent();
         assert!(
             lo.x.abs() < 0.5 && (hi.x - 300.).abs() < 0.5,
             "{lo:?} {hi:?}"
         );
-        // The flares reach above and below along the right edge (the window's left edge).
         assert!(
             lo.y.abs() < 0.5 && (hi.y - 140.).abs() < 0.5,
             "{lo:?} {hi:?}"

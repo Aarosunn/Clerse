@@ -1,0 +1,155 @@
+use super::super::command::path_text;
+use super::super::wire::{Access, Open, Opened, Rights, ThreadOptions};
+use super::receive::thread_of;
+use super::{Connection, STOPPED, ThreadEvents, take, warn};
+use crate::drivers::rpc::inbox::inbox;
+use crate::drivers::rpc::link::Error;
+use crate::features::agent_tools::SERVER;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
+
+impl Connection {
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new
+    /// thread marks a folder as trusted: that would let the folder's own settings change later
+    /// chats (ADR 0029).
+    pub(crate) async fn open_thread(
+        &self,
+        open: &Open,
+        options: &ThreadOptions,
+    ) -> Result<(Opened, ThreadEvents), Error> {
+        let trusted = match open {
+            Open::New { .. } => self.trusted_folders(options).await?,
+            Open::Fork { .. } => None,
+        };
+        let mut asked = options.clone();
+        if options.access == Access::Aside {
+            self.turn_tools_off(&mut asked).await?;
+        }
+        let (method, params) = open.request(&asked);
+        let limits = &self.shared.link.limits;
+        let (slot, messages) = inbox(limits);
+        let mut events = ThreadEvents {
+            thread_id: String::new(),
+            messages,
+            shared: self.shared.clone(),
+        };
+        let shared = self.shared.clone();
+        let narrow = open.widen(options.access, "").is_some();
+        let opens = move |result: &Value| {
+            if let Some(thread_id) = thread_of(result) {
+                if narrow {
+                    shared.state().narrow.insert(thread_id.to_owned());
+                }
+                shared.give_thread(thread_id, slot);
+            }
+        };
+        let reply = (self.shared.link)
+            .call(method, params, Some(Box::new(opens)), limits.open)
+            .await?;
+        let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
+        events.thread_id = opened.thread_id.clone();
+        let settings;
+        let rights = match open.widen(options.access, &opened.thread_id) {
+            Some(params) => {
+                settings = self.shared.change(&opened.thread_id, params).await?;
+                Rights::settings(&settings)
+            }
+            None => Rights::opened(&reply),
+        };
+        let mut differs = options.access.differs(&rights);
+        opened.cwd = rights.cwd.clone();
+        if let Some(before) = trusted {
+            let now = self.trusted_folders(options).await?.unwrap_or_default();
+            let marked = now.difference(&before);
+            differs.extend(marked.map(|f| format!("it now trusts {f} in your Codex settings")));
+        }
+        if options.access == Access::Aside {
+            differs.extend(self.servers_on(&opened.thread_id).await?);
+        }
+        if !differs.is_empty() {
+            return Err(Error::OtherRights(differs));
+        }
+        opened.access = Some(options.access);
+        Ok((opened, events))
+    }
+
+    async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
+        let params = json!({ "cwd": path_text(&options.cwd) });
+        let mut reply = self.request("config/read", params).await?;
+        Ok(take(&mut reply, "config"))
+    }
+
+    /// Without the tools that the sandbox does not hold (ADR 0029). Whether that worked,
+    /// [`Self::servers_on`] says for the servers; for the web search and the making of images
+    /// nothing does.
+    async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => Value::Null,
+            Err(e) => return Err(e),
+        };
+        let servers = config["mcp_servers"].as_object().into_iter().flatten();
+        let mut off: Map<_, _> = servers
+            .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
+            .collect();
+        off.entry(SERVER)
+            .or_insert_with(|| json!({ "command": "true", "enabled": false }));
+        let features = json!({
+            "apps": false,
+            "plugins": false,
+            "image_generation": false,
+            "standalone_web_search": false,
+        });
+        options.config.insert("mcp_servers".into(), off.into());
+        options.config.insert("features".into(), features);
+        options
+            .config
+            .insert("web_search".into(), "disabled".into());
+        Ok(())
+    }
+
+    pub(super) async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
+        let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
+        let servers = match self.shared.list("mcpServerStatus/list", params).await {
+            Ok(servers) => servers,
+            Err(e) if e.not_served() => {
+                return Ok(vec!["it does not say which MCP servers it uses".into()]);
+            }
+            Err(e) => return Err(e),
+        };
+        let no_tools = |s: &Value| s["tools"].as_object().is_some_and(Map::is_empty);
+        let off = |s: &Value| {
+            no_tools(s)
+                && s["toolsError"].is_null()
+                && (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now))
+        };
+        let on = servers.iter().filter(|s| !off(s));
+        Ok(on
+            .map(|s| match &s["runtimeStatus"] {
+                Value::Null if no_tools(s) => {
+                    format!("the MCP server {} may be on: Codex does not say", s["name"])
+                }
+                Value::Null => format!("the MCP server {} is on", s["name"]),
+                now => format!("the MCP server {} is not off but {now}", s["name"]),
+            })
+            .collect())
+    }
+
+    async fn trusted_folders(
+        &self,
+        options: &ThreadOptions,
+    ) -> Result<Option<BTreeSet<String>>, Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => {
+                let what = "cannot check that a new chat leaves its folder untrusted";
+                self.shared.unchecked.call_once(|| warn(what, &e));
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let folders = config["projects"].as_object().into_iter().flatten();
+        let trusted = folders.filter(|(_, folder)| folder["trust_level"] == "trusted");
+        Ok(Some(trusted.map(|(path, _)| path.clone()).collect()))
+    }
+}

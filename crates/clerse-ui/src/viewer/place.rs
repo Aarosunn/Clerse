@@ -1,26 +1,16 @@
-//! Where a card sits (UX page `cardOut`, `cardIn`, `looseDrag`): in its chat's Views
-//! window, or loose on the canvas at the rect its View stores (`View::place`, one source of
-//! truth). A loose card is unlinked; a card that tiles again is linked to its chat. Each move is
-//! one `view.update` and one undo step. Pure: no gpui.
-
 use clerse_protocol::{Call, NodeId, ViewId, ViewPlace};
 
 use crate::canvas::scene::Rect;
 use crate::state::Model;
 
-/// The least a card pulled out of its window gets (`cardOut`: 420 x 300).
 pub const LOOSE_MIN: (f32, f32) = (420., 300.);
-/// A new loose card's width and its height bounds (`vwSize`: 460 x min(max(320, chat h), 460)).
 pub const LOOSE_W: f32 = 460.;
 const LOOSE_H: (f32, f32) = (320., 460.);
 
-/// A loose card's size beside a chat `chat_h` tall (`vwSize`); a double-click on its edge puts
-/// it back.
 pub fn loose_size(chat_h: f32) -> (f32, f32) {
     (LOOSE_W, chat_h.clamp(LOOSE_H.0, LOOSE_H.1))
 }
 
-/// `r` as a View's place.
 pub fn place_of(r: Rect) -> ViewPlace {
     ViewPlace {
         x: f64::from(r.x),
@@ -30,8 +20,6 @@ pub fn place_of(r: Rect) -> ViewPlace {
     }
 }
 
-/// A `view.update` that only moves View `id`: `place` (loose there) or `None` (tile it), and
-/// links it to `link` or unlinks it.
 fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
     Call::ViewUpdate {
         view_id: id,
@@ -44,9 +32,36 @@ fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
     }
 }
 
-/// View `id` goes to `to` (`None`: into its chat's Views window, linked to `chat`; `Some`: loose
-/// there, unlinked when it leaves the window, its link kept when it only moves), as undo step
-/// `label`. Nothing when the View is gone or already there.
+pub fn step(
+    model: &Model,
+    id: ViewId,
+    to: Option<Rect>,
+    chat: NodeId,
+) -> Option<(Vec<Call>, Vec<Call>)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    let (place, link) = (v.place, v.linked_id);
+    let to = to.map(place_of);
+    let new_link = match (place, to) {
+        (_, None) => Some(chat),
+        (None, Some(_)) => None,
+        (Some(_), Some(_)) => link,
+    };
+    (to != place).then(|| {
+        (
+            vec![update(id, place, link)],
+            vec![update(id, to, new_link)],
+        )
+    })
+}
+
+pub fn cross(model: &Model, id: ViewId, chat: NodeId) -> Option<(Vec<Call>, Vec<Call>)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    Some((
+        vec![update(id, v.place, v.linked_id)],
+        vec![update(id, None, Some(chat))],
+    ))
+}
+
 pub fn put(
     model: &mut Model,
     id: ViewId,
@@ -54,25 +69,16 @@ pub fn put(
     chat: NodeId,
     label: &str,
 ) -> Vec<Call> {
-    let Some(v) = model.views.iter().find(|v| v.id == id) else {
-        return vec![];
-    };
-    let (place, link) = (v.place, v.linked_id);
-    let to = to.map(place_of);
-    if to == place {
-        return vec![];
+    match step(model, id, to, chat) {
+        Some((undo, redo)) => model.act(label, undo, redo),
+        None => vec![],
     }
-    let new_link = match (place, to) {
-        (_, None) => Some(chat),
-        (None, Some(_)) => None,
-        (Some(_), Some(_)) => link,
-    };
-    let undo = update(id, place, link);
-    let redo = update(id, to, new_link);
-    model.act(label, vec![undo], vec![redo])
 }
 
-/// The rect a card pulled out to `at` gets: its own size, at least [`LOOSE_MIN`].
+pub fn loose_at(id: ViewId, r: Rect) -> Call {
+    update(id, Some(place_of(r)), None)
+}
+
 pub fn pulled_out(at: Rect) -> Rect {
     Rect {
         w: at.w.max(LOOSE_MIN.0),
@@ -81,8 +87,6 @@ pub fn pulled_out(at: Rect) -> Rect {
     }
 }
 
-/// View `id` named `title` (its item's title; a head double-click's field), one undo step
-/// "rename View". Nothing when the View is gone, or the name is empty or unchanged.
 pub fn rename(model: &mut Model, id: ViewId, title: &str) -> Vec<Call> {
     let title = title.trim();
     let Some(v) = model.views.iter().find(|v| v.id == id) else {

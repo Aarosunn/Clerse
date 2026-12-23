@@ -1,12 +1,3 @@
-//! The order a finished diagram is drawn in: from where a person would start, a line grows, the
-//! part it leads to appears when the line gets there, then its label.
-//!
-//! Ink spreads by touch and at one speed: every line and part is timed from the moment something
-//! drawn before reaches it. Only positions are read, so a builder need not know about it. That
-//! gives the order; how much ink it lays down at once still goes up and down. So the clock is bent
-//! last ([`Play::clock`]): time runs slower where a lot is drawn at once, and the ink of the whole
-//! figure flows evenly.
-
 use std::sync::Arc;
 
 use clerse_theme::tokens::TEXT;
@@ -15,17 +6,11 @@ use crate::build::PANEL;
 use crate::motion::{along, cut, length, smooth};
 use crate::node::{Cue, Kind, Node, P, Play};
 
-/// How slowly everything is drawn: 2 is twice as long. The one number to tune.
 pub const TEMPO: f32 = 1.;
-/// Seconds a drawing takes: the first however small, the second more for every 1000 px of ink, and
-/// never above the third.
 const SECONDS: (f32, f32, f32) = (1.3, 0.65, 3.);
-/// Seconds the ink takes to come up to speed, and to come to rest.
 pub const EASE: f32 = 0.35 * TEMPO;
-/// Closer than this touches.
 const NEAR: f32 = 3.;
 
-/// Gives every part of `fig` its cue and returns how it is played.
 pub fn cues(fig: &mut Node, name: &str) -> Play {
     if name == "Plot" {
         plot(fig);
@@ -55,13 +40,11 @@ pub fn cues(fig: &mut Node, name: &str) -> Play {
     play(g)
 }
 
-/// How much a colour stands out from the panel: 1 for text.
 fn weight(c: u32) -> f32 {
     let light = |c: u32| ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) as f32;
     ((light(c) - light(PANEL)).abs() / (light(TEXT) - light(PANEL))).min(1.)
 }
 
-/// (first moment, how long, px of ink, whether it is a stroke) of everything in `n`.
 fn inks(n: &Node, out: &mut Vec<(f32, f32, f32, bool)>) {
     if let Some(c) = n.cue.filter(|c| !c.out) {
         let around = 2. * (n.w + n.h);
@@ -80,7 +63,6 @@ fn inks(n: &Node, out: &mut Vec<(f32, f32, f32, bool)>) {
     n.children.iter().for_each(|c| inks(c, out));
 }
 
-/// Bends the clock so the figure's ink comes at one rate, up to speed and to rest softly.
 fn play(g: &Node) -> Play {
     const N: usize = 240;
     let mut all = Vec::new();
@@ -95,7 +77,6 @@ fn play(g: &Node) -> Play {
             .sum::<f32>()
             / total
     };
-    // Ink at every moment; a little for time itself, so a moment without ink still passes.
     let ink: Vec<f32> = (0..=N)
         .map(|i| {
             let t = i as f32 / N as f32;
@@ -119,9 +100,7 @@ fn play(g: &Node) -> Play {
     }
 }
 
-/// 0..1 with a speed that rises softly over `ease`, holds, and falls the same way.
 fn ramp(u: f32, ease: f32) -> f32 {
-    // The integral of `smooth`.
     let part = |x: f32| ease * (x.powi(3) - x.powi(4) / 2.);
     let all = 1. - ease;
     let up = |u: f32| {
@@ -138,7 +117,6 @@ fn ramp(u: f32, ease: f32) -> f32 {
     }
 }
 
-/// Axes, then the curve, then what it says about them.
 fn plot(g: &mut Node) {
     for part in &mut g.children {
         let area = part.key == "area";
@@ -163,7 +141,6 @@ fn all(n: &mut Node, at: f32, dur: f32) {
     n.children.iter_mut().for_each(|c| all(c, at, dur));
 }
 
-/// When something is drawn, and from which side.
 #[derive(Clone, Copy, Default)]
 struct Span {
     at: f32,
@@ -171,18 +148,12 @@ struct Span {
     from: P,
 }
 
-/// A child of the figure as the pen sees it.
 struct Item {
-    /// Every polyline in it, absolute.
     lines: Vec<Vec<P>>,
-    /// Those of them with an arrow head: they only grow one way.
     heads: Vec<bool>,
-    /// left, top, right, bottom, without its labels.
     area: [f32; 4],
     is_line: bool,
-    /// Only words.
     words: bool,
-    /// A joint: it lands when a line passes over it, and nothing leaves from it.
     dot: bool,
     arrow: bool,
 }
@@ -191,7 +162,6 @@ fn dist(a: P, b: P) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-/// Distance of `p` to a polyline, and how far along it that is (0..1).
 fn beside(p: P, l: &[P]) -> (f32, f32) {
     let total = length(l).max(0.01);
     let (mut best, mut done) = ((f32::MAX, 0.), 0.);
@@ -266,12 +236,10 @@ impl Item {
         let a = &self.area;
         ((a[0] + a[2]) / 2., (a[1] + a[3]) / 2.)
     }
-    /// Both ends of its line.
     fn ends(&self) -> [P; 2] {
         let l = &self.lines[0];
         [l[0], l[l.len() - 1]]
     }
-    /// Inside its area, or as good as.
     fn holds(&self, p: P) -> bool {
         let a = &self.area;
         p.0 > a[0] - NEAR && p.0 < a[2] + NEAR && p.1 > a[1] - NEAR && p.1 < a[3] + NEAR
@@ -295,7 +263,6 @@ impl Item {
     }
 }
 
-/// Wires that say where they go: a tree's edges. A part waits for the wire that leads to it.
 fn follow(items: &[Item]) -> Vec<Span> {
     let mut out: Vec<Span> = items
         .iter()
@@ -308,7 +275,6 @@ fn follow(items: &[Item]) -> Vec<Span> {
     let part = |p: P| {
         (0..items.len()).find(|i| !items[*i].is_line && !items[*i].dot && items[*i].holds(p))
     };
-    // (wire, from, to)
     let wires: Vec<(usize, Option<usize>, Option<usize>)> = (0..items.len())
         .filter(|i| items[*i].is_line)
         .map(|i| {
@@ -328,7 +294,6 @@ fn follow(items: &[Item]) -> Vec<Span> {
                 .filter(move |w| w.2 == Some(p) && w.1 != Some(p))
         };
         let known = |w: &(usize, Option<usize>, Option<usize>)| w.1.is_none_or(|f| drawn[f]);
-        // One whose wires are all there; in a loop, one that at least something leads to.
         let next = left
             .iter()
             .position(|p| into(*p).all(known))
@@ -340,7 +305,6 @@ fn follow(items: &[Item]) -> Vec<Span> {
             .map(|w| (out[w.0].at + out[w.0].dur, items[w.0].ends()[1]))
             .collect();
         if reached.is_empty() {
-            // Where it all begins: one after another.
             out[p].at = 24. * sources as f32;
             sources += 1;
             let a = &items[p].area;
@@ -365,7 +329,6 @@ fn follow(items: &[Item]) -> Vec<Span> {
     out
 }
 
-/// How far along a line it is reached, and the longer way from there to an end, both 0..1.
 fn reached(i: &Item, from: P) -> (f32, f32) {
     let t = if i.arrow {
         0.
@@ -375,18 +338,14 @@ fn reached(i: &Item, from: P) -> (f32, f32) {
     (t, t.max(1. - t).max(0.01))
 }
 
-/// Wires without a direction: round the circuit from its source, out at the top and back below.
 fn spread(items: &[Item]) -> Vec<Span> {
     let mut out: Vec<Option<Span>> = vec![None; items.len()];
     let solid = |i: usize| !items[i].is_line && !items[i].dot && !items[i].words;
-    // (time, item, where it is reached)
     let mut open: Vec<(f32, usize, P)> = Vec::new();
-    // Where the first part begins; the wire that comes back to it waits for its turn.
     let mut sealed: Option<(usize, P)> = None;
     let mut begun = false;
     let mut clock = 0f32;
     loop {
-        // Nothing came back round to where it began (a single column): go on from there.
         if open.is_empty()
             && clock > 0.
             && let Some((_, p)) = sealed.take()
@@ -395,7 +354,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
             open.extend(from.map(|i| (clock, i, p)));
         }
         if open.is_empty() && clock > 0. {
-            // A stroke of its own beside what is there: the bars of a ground sign.
             let gap = |i: usize, j: usize| beside(items[i].middle(), &items[j].lines[0]).0;
             let line = |i: &usize| items[*i].is_line;
             let next = (0..items.len())
@@ -411,7 +369,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
         if open.is_empty() {
             let rest = || (0..items.len()).filter(|i| out[*i].is_none() && !items[*i].words);
             let left = rest().map(|i| items[i].area[0]).fold(f32::MAX, f32::min);
-            // The leftmost part, the lowest of those: a source stands there and points up.
             let Some(i) = rest()
                 .filter(|i| solid(*i))
                 .filter(|i| items[*i].area[0] < left + 24.)
@@ -422,7 +379,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
             };
             let a = &items[i].area;
             let from = if a[3] - a[1] > a[2] - a[0] {
-                // On its axis: where its lowest line ends.
                 let low = items[i].lines.iter().flatten().copied();
                 low.max_by(|p, q| p.1.total_cmp(&q.1))
                     .unwrap_or(((a[0] + a[2]) / 2., a[3]))
@@ -459,7 +415,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
         } else {
             growths(me, from)
         };
-        // When the ink in it gets to `p`.
         let when = |p: P| {
             let t = if let Some((t, long)) = way {
                 (beside(p, &me.lines[0]).1 - t).abs() / long
@@ -505,7 +460,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
             })
         })
         .collect();
-    // Loose words come after what they stand beside.
     for w in (0..items.len()).filter(|i| items[*i].words) {
         let c = items[w].middle();
         let near = |i: usize| {
@@ -520,7 +474,6 @@ fn spread(items: &[Item]) -> Vec<Span> {
     out
 }
 
-/// How far from `from` its lines and area go.
 fn extent(i: &Item, from: P) -> f32 {
     let a = &i.area;
     [(a[0], a[1]), (a[2], a[1]), (a[0], a[3]), (a[2], a[3])]
@@ -529,16 +482,14 @@ fn extent(i: &Item, from: P) -> f32 {
         .fold(1., f32::max)
 }
 
-fn cue(at: f32, dur: f32) -> Option<Cue> {
-    Some(Cue {
+fn cue(at: f32, dur: f32) -> Cue {
+    Cue {
         at,
         dur,
         out: false,
-    })
+    }
 }
 
-/// A line that grows from where it was reached: both ways when that is not one of its ends. The
-/// longer way takes `dur`. `t`: how far along it was reached.
 fn grow(n: Node, t: f32, at: f32, dur: f32) -> Vec<Node> {
     let Kind::Line {
         pts,
@@ -565,7 +516,7 @@ fn grow(n: Node, t: f32, at: f32, dur: f32) -> Vec<Node> {
         .map(|(i, (len, way))| {
             let mut c = n.clone();
             c.key = format!("{}{}", n.key, ["", "~"][i]);
-            c.cue = cue(at, if one { dur } else { dur * len / long });
+            c.cue = Some(cue(at, if one { dur } else { dur * len / long }));
             if let Kind::Line { pts, .. } = &mut c.kind {
                 *pts = way;
             }
@@ -574,7 +525,6 @@ fn grow(n: Node, t: f32, at: f32, dur: f32) -> Vec<Node> {
         .collect()
 }
 
-/// Cues for one child of the figure: itself, or everything in it from where it was reached.
 fn set(mut n: Node, s: &Span) -> Vec<Node> {
     match &n.kind {
         Kind::Line { pts, .. } => {
@@ -582,9 +532,8 @@ fn set(mut n: Node, s: &Span) -> Vec<Node> {
             return grow(n, t, s.at, s.dur);
         }
         Kind::Group => symbol(&mut n, s),
-        // A box and what is written in it.
         _ => {
-            n.cue = cue(s.at, s.dur);
+            n.cue = Some(cue(s.at, s.dur));
             for c in &mut n.children {
                 all(c, s.at + s.dur * 0.45, s.dur * 0.75);
             }
@@ -593,8 +542,6 @@ fn set(mut n: Node, s: &Span) -> Vec<Node> {
     vec![n]
 }
 
-/// How a stroke of a symbol grows, in fractions of the symbol's time: from how far along it, where
-/// that is, when, and how long.
 #[derive(Clone, Copy)]
 struct Growth {
     t: f32,
@@ -603,8 +550,6 @@ struct Growth {
     dur: f32,
 }
 
-/// Every stroke of a symbol out of one that is there, or else as close to where the ink came from
-/// as it gets.
 fn growths(i: &Item, from: P) -> Vec<Growth> {
     let reach = extent(i, from);
     let nearest = |l: &[P]| along(l, length(l) * beside(from, l).1);
@@ -629,8 +574,6 @@ fn growths(i: &Item, from: P) -> Vec<Growth> {
                         .collect::<Vec<_>>()
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            // Over a gap the ink goes straight on: to a capacitor's other plate, and past the
-            // open end of a switch to the side it hangs from.
             let p = nearest(l);
             let astray = (p.0 - from.0).abs().min((p.1 - from.1).abs()) > 2.;
             let rank = match meet {
@@ -655,7 +598,6 @@ fn growths(i: &Item, from: P) -> Vec<Growth> {
     out.into_iter().flatten().collect()
 }
 
-/// A symbol is drawn along: its strokes, each with its fill, then its name.
 fn symbol(g: &mut Node, s: &Span) {
     let item = Item::new(g);
     let reach = extent(&item, s.from);
@@ -686,12 +628,10 @@ fn symbol(g: &mut Node, s: &Span) {
         .collect();
 }
 
-/// A wire between two gates as it is drawn.
 struct Wire {
     item: usize,
     from: Option<usize>,
     to: Option<usize>,
-    /// All of it, and what of it another wire from the same place has drawn already, px.
     pts: Vec<P>,
     len: f32,
     cut: f32,
@@ -700,15 +640,12 @@ struct Wire {
 }
 
 impl Wire {
-    /// When its ink is `d` px along.
     fn when(&self, d: f32) -> f32 {
         let part = (d - self.cut) / (self.len - self.cut).max(0.01);
         self.at + (self.till - self.at) * part.clamp(0., 1.)
     }
 }
 
-/// Logic runs from left to right, column by column. A column begins when the ink that travels
-/// longest to it is there; the other wires take their time, so they arrive together with it.
 fn gates(g: &mut Node) {
     let items: Vec<Item> = g.children.iter().map(Item::new).collect();
     let is_part = |i: usize| !items[i].is_line && !items[i].dot;
@@ -757,7 +694,6 @@ fn gates(g: &mut Node) {
                 .map(|w| w.pts[w.pts.len() - 1])
                 .collect();
             let start = if at.is_empty() {
-                // Where it all begins: from the top down.
                 sources += 1;
                 start + 10. * (sources - 1) as f32
             } else {
@@ -775,8 +711,6 @@ fn gates(g: &mut Node) {
             w.till = w.at + w.len;
         }
     }
-    // Those that leave from one place share their first stretch: the most hurried draws it, the
-    // others come out of it where they part.
     let mut order: Vec<usize> = (0..wires.len()).collect();
     let hurry = |w: &Wire| (w.till - w.at) / w.len;
     order.sort_by(|a, b| hurry(&wires[*a]).total_cmp(&hurry(&wires[*b])));
@@ -798,7 +732,7 @@ fn gates(g: &mut Node) {
     }
     for w in &wires {
         let n = &mut g.children[w.item];
-        n.cue = cue(w.at, w.till - w.at);
+        n.cue = Some(cue(w.at, w.till - w.at));
         let (x, y) = (n.x, n.y);
         if let Kind::Line { pts, .. } = &mut n.kind {
             *pts = cut(&w.pts, w.cut, w.len)
@@ -806,7 +740,6 @@ fn gates(g: &mut Node) {
                 .map(|p| (p.0 - x, p.1 - y))
                 .collect();
         }
-        // A pin whose wire comes back from the right waits for it.
         if let Some(p) = w.to.filter(|_| !ahead(w)) {
             let g = &mut g.children[p];
             let end = w.pts[w.pts.len() - 1];
@@ -816,7 +749,7 @@ fn gates(g: &mut Node) {
                     && pts.len() == 2
                     && dist((here.0 + pts[0].0, here.1 + pts[0].1), end) < NEAR
                 {
-                    c.cue = cue(w.till, length(pts).max(4.));
+                    c.cue = Some(cue(w.till, length(pts).max(4.)));
                 }
             }
         }
@@ -830,11 +763,10 @@ fn gates(g: &mut Node) {
                 (far < NEAR + 1. && t * w.len > w.cut - 1.).then(|| w.when(t * w.len))
             })
             .fold(f32::MAX, f32::min);
-        g.children[d].cue = cue(if at == f32::MAX { before } else { at }, 24.);
+        g.children[d].cue = Some(cue(if at == f32::MAX { before } else { at }, 24.));
     }
 }
 
-/// How far two routes from one place are the same, px.
 fn shared(a: &[P], b: &[P]) -> f32 {
     let most = length(a).min(length(b));
     let mut d = 0.;
@@ -844,8 +776,6 @@ fn shared(a: &[P], b: &[P]) -> f32 {
     (d - 1.).max(0.)
 }
 
-/// A gate or a name whose wires end at `ends` (absolute) at `start`: the pins go on into it, its
-/// outline runs from them both ways round to its tip. Returns when the ink is at its far side.
 fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
     let ends: Vec<P> = if ends.is_empty() {
         vec![(0., g.h / 2.)]
@@ -861,14 +791,12 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
         _ => None,
     };
     if !g.children.iter().any(|c| lines(c).is_some()) {
-        // Only a name, or a box with one.
         let boxed = g.children.len() > 1;
         for (i, c) in g.children.iter_mut().enumerate() {
             all(c, start + 25. * i as f32, 50.);
         }
         return start + if boxed { 50. } else { 30. };
     }
-    // The way each wire goes on inside.
     let ways: Vec<Vec<P>> = ends
         .iter()
         .map(|e| {
@@ -887,11 +815,10 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
             continue;
         };
         if l.len() == 2 {
-            c.cue = cue(start, length(&l).max(4.));
+            c.cue = Some(cue(start, length(&l).max(4.)));
             done.push(c);
             continue;
         }
-        // Where the pins meet this stroke: (px along it, when).
         let total = length(&l);
         let mut met: Vec<(f32, f32)> = ways
             .iter()
@@ -910,7 +837,6 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
             .collect();
         met.sort_by(|a, b| a.0.total_cmp(&b.0));
         let closed = dist(l[0], l[l.len() - 1]) < 0.5;
-        // From one meeting point to the next, half from each side.
         let mut runs: Vec<(f32, f32, f32)> = Vec::new();
         for (i, (s, at)) in met.iter().enumerate() {
             let (n, last) = (met.len(), i + 1 == met.len());
@@ -940,7 +866,7 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
             }
             let mut n = c.clone();
             n.key = format!("{}~{k}", c.key);
-            n.cue = cue(at, by.abs());
+            n.cue = Some(cue(at, by.abs()));
             if closed {
                 tip = tip.max(at + by.abs());
             }
@@ -954,9 +880,9 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
     for c in &mut done {
         match c.kind {
             Kind::Line { .. } => {}
-            Kind::Rect { .. } => c.cue = cue(tip, 20.),
-            Kind::Text { .. } => c.cue = cue(start + took * 0.55, took * 0.6),
-            _ => c.cue = cue(start + took * 0.45, took * 0.55),
+            Kind::Rect { .. } => c.cue = Some(cue(tip, 20.)),
+            Kind::Text { .. } => c.cue = Some(cue(start + took * 0.55, took * 0.6)),
+            _ => c.cue = Some(cue(start + took * 0.45, took * 0.55)),
         }
     }
     let bubble = done.iter().any(|c| matches!(c.kind, Kind::Rect { .. }));
@@ -964,7 +890,6 @@ fn gate(g: &mut Node, start: f32, ends: &[P]) -> f32 {
     tip + if bubble { 10. } else { 0. }
 }
 
-/// The end of the last cue.
 fn last(n: &Node) -> f32 {
     n.children
         .iter()

@@ -1,6 +1,3 @@
-//! `Bar(title?, [labels], [values] | [Series(name, [values]), …], unit?)`, `Line(…)` with the same
-//! arguments, and `Plot(title?, ["n^2", …], [x0, x1], x label?, y label?)`.
-
 use clerse_theme::tokens::*;
 
 use super::{Args, SERIES, SMALL, number, text::paragraph};
@@ -18,7 +15,6 @@ struct Series {
 fn series(v: Option<&Value>) -> Vec<Series> {
     let Some(v) = v else { return Vec::new() };
     let nums = |v: &[Value]| v.iter().map(|v| v.num().unwrap_or(0.)).collect::<Vec<_>>();
-    // A cell cut mid-string is not a number yet.
     let items: Vec<Value> = v
         .list()
         .iter()
@@ -38,7 +34,7 @@ fn series(v: Option<&Value>) -> Vec<Series> {
     for v in &items {
         let (name, values) = match v {
             Value::Call { args, .. } => (
-                args.first().map(Value::text).unwrap_or_default(),
+                args.first().map_or_default(Value::text),
                 args.get(1).map_or(&[][..], Value::list),
             ),
             v => (String::new(), v.list()),
@@ -48,12 +44,10 @@ fn series(v: Option<&Value>) -> Vec<Series> {
             values: nums(values),
         });
     }
-    // More would repeat a colour, and a repeated colour lies.
     out.truncate(SERIES.len());
     out
 }
 
-/// Round axis steps covering `lo..hi`.
 fn scale(lo: f64, hi: f64) -> (f64, f64, f64) {
     let span = if hi - lo <= 0. {
         hi.abs().max(1.)
@@ -94,18 +88,13 @@ fn legend(m: &dyn Measure, names: &[&str], w: f32, line: bool) -> Node {
     g.size(w, y + 28.)
 }
 
-pub fn build(m: &dyn Measure, a: &Args, w: f32, line: bool) -> Option<Node> {
+pub(super) fn build(m: &dyn Measure, a: &Args, w: f32, line: bool) -> Option<Node> {
     let labels: Vec<String> = a.list(0).iter().map(Value::text).collect();
-    // The labels decide the shape of the chart, so wait for all of them.
     if labels.is_empty() || !a.get(0)?.done() {
         return None;
     }
     let ss = series(a.get(1));
-    let unit = a
-        .get(2)
-        .filter(|v| v.done())
-        .map(Value::text)
-        .unwrap_or_default();
+    let unit = a.get(2).filter(|v| v.done()).map_or_default(Value::text);
     let mut g = Node::group("chart");
     let mut top = 0.;
     if ss.iter().any(|s| !s.name.is_empty()) {
@@ -115,7 +104,6 @@ pub fn build(m: &dyn Measure, a: &Args, w: f32, line: bool) -> Option<Node> {
         g.push(l);
     }
     let body = if line {
-        // The value at the end belongs to a line that is alone, known once the list is closed.
         let alone = ss.len() == 1 && a.get(1).is_some_and(Value::done);
         lines(m, &labels, &ss, alone, &unit, w)
     } else {
@@ -139,7 +127,6 @@ fn with_unit(v: String, unit: &str) -> String {
     format!("{before}{v}{after}")
 }
 
-/// Horizontal bars: room for real labels, and the value at the tip.
 fn bars(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -> Node {
     let mut g = Node::group("bars");
     let lw = labels
@@ -178,7 +165,6 @@ fn bars(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -
                     .size(len, bh)
                     .enter(Enter::GrowX),
             );
-            // Square where it stands on the baseline.
             g.push(
                 Node::rect(format!("q{i}-{s}"), SERIES[s], 0.)
                     .at(if *v < 0. { zero - len.min(4.) } else { zero }, y)
@@ -199,7 +185,6 @@ fn bars(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32) -
     g.size(w, y - 10.)
 }
 
-/// Gridlines and their numbers; returns the plot's left edge and the value → y map's parts.
 fn grid(m: &dyn Measure, g: &mut Node, lo: f64, hi: f64, step: f64, w: f32, unit: &str) -> f32 {
     let mut ticks = Vec::new();
     let mut v = lo;
@@ -239,7 +224,6 @@ fn grid(m: &dyn Measure, g: &mut Node, lo: f64, hi: f64, step: f64, w: f32, unit
             ink,
             1.,
         ));
-        // A short unit sits on the top number, a longer name above the axis.
         let last = i + 1 == ticks.len();
         let s = if last && brief {
             with_unit(short(*v), unit)
@@ -290,7 +274,6 @@ fn columns(m: &dyn Measure, labels: &[String], ss: &[Series], unit: &str, w: f32
                 .size(bw, h)
                 .enter(Enter::GrowUp);
             if ss.len() == 1 && labels.len() <= 10 {
-                // Part of the bar, so it stands on top of it however high the bar is by now.
                 let mut v = number("v", *v, "", SMALL, TEXT_SECONDARY).at(bw / 2., -20.);
                 if let Kind::Num { center, .. } = &mut v.kind {
                     *center = true;
@@ -322,7 +305,6 @@ fn lines(
         all().fold(f64::MIN, f64::max),
         all().fold(f64::MAX, f64::min),
     );
-    // Zero belongs on the axis unless the values are all far from it.
     let from = if min.is_finite() && min > 0. && min > max * 0.6 && max < f64::MAX {
         min - (max - min) * 0.2
     } else {
@@ -343,7 +325,6 @@ fn lines(
             10. + PLOT_H * (1. - ((v - lo) / (hi - lo)) as f32),
         )
     };
-    // As many labels as fit, evenly.
     let widest = labels.iter().map(|l| m.width(l, AXIS)).fold(0., f32::max) + 12.;
     let every = (widest / dx).ceil().max(1.) as usize;
     for (i, l) in labels.iter().enumerate().step_by(every) {
@@ -392,12 +373,10 @@ fn lines(
     g.size(w, PLOT_H + 38.)
 }
 
-/// Functions of one variable.
-pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
+pub(super) fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
     let fs = super::strings(a.list(0));
     let fs = &fs[..fs.len().min(SERIES.len())];
     let range = a.get(1).filter(|v| v.done());
-    // Without its range a curve has no shape.
     if fs.is_empty() || (range.is_none() && !a.done) {
         return None;
     }
@@ -420,7 +399,6 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
                 .collect()
         })
         .collect();
-    // One curve that shoots up must not flatten the others: past 20x the second one it is cut.
     let mut tops: Vec<f64> = curves
         .iter()
         .map(|c| {
@@ -443,7 +421,6 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
         .filter(|v| v.is_finite())
         .fold(0., f64::min)
         .max(-max.max(1.) * 3.);
-    // n·log n dips a hair under zero before 1: not worth an axis step.
     let min = if min > -0.15 * max { 0. } else { min };
     let (lo, hi, step) = scale(min, max.max(min + 1e-6));
     let mut g = Node::group("plot");
@@ -491,7 +468,6 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
         h += 18.;
     }
     for (s, c) in curves.iter().enumerate() {
-        // Broken where it leaves the frame, so a pole is a gap and not a wall.
         let mut part: Vec<P> = Vec::new();
         let mut k = 0;
         let mut flush = |part: &mut Vec<P>, p: &mut Node| {
@@ -519,7 +495,6 @@ pub fn plot(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
     Some(g.size(w, top + h))
 }
 
-/// A formula of one variable (any single letter): + − * / ^, implied products, common functions.
 fn eval(s: &str, x: f64) -> Option<f64> {
     let mut e = Eval {
         c: s.trim().chars().collect(),
@@ -575,7 +550,7 @@ impl Eval {
         loop {
             if self.eat('*') || self.eat('·') || self.eat('×') {
                 if self.eat('*') {
-                    v = v.powf(self.unary()?); // `**`
+                    v = v.powf(self.unary()?);
                 } else {
                     v *= self.unary()?;
                 }
@@ -651,7 +626,6 @@ impl Eval {
             self.i += 1;
         }
         let w: String = self.c[start..self.i].iter().collect();
-        // log2(n), log₂(n), log10(n)
         let base = if w == "log" {
             let at = self.i;
             while self
@@ -683,7 +657,6 @@ impl Eval {
             w if w.chars().count() == 1 => return Some(self.x),
             _ => return None,
         };
-        // `log n` as well as `log(n)`.
         let v = self.power()?;
         Some(f(v, base))
     }

@@ -1,27 +1,17 @@
-//! The Waiting sheet (docs/artifact/menu.js `makeWaiting`, menu.css 259-344 `.wtsheet`): a header,
-//! one list of rows (the selected one open in place: countdown bar, why, the code box, the
-//! buttons, the reply box), the say line, and the `?` keys sheet over it all.
-//!
-//! Motion: the sheet fades in (170 ms), the selected row opens in place (380 ms), the bar drains
-//! with its clock ([`motion::drain`]), and an answered row collapses over 520 ms
-//! ([`motion::wait_leave`]). Keys and clicks act on the model's state at once.
-use super::Tx;
 use super::shell::icon_of;
+use super::{Tx, sh};
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{kbd, mono, text, text_w, thin_scroll};
+use clerse_theme::components::{kbd, mono, text, text_tip, text_w, thin_scroll};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::FluentBuilder,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
+    prelude::FluentBuilder,
 };
+use std::rc::Rc;
 
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
-}
-
-/// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitLeaving {
     pub index: usize,
@@ -29,9 +19,6 @@ pub struct WaitLeaving {
     pub serial: u64,
 }
 
-/// What the view keeps showing for a while (see `MenuView::wait_ui`): the say line's text,
-/// whether the open row's Copy reads "Copied", an opening row's animation serial (only when
-/// switching rows while Waiting is already open), and an answered row while it collapses.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaitUi {
     pub say: Option<String>,
@@ -40,90 +27,199 @@ pub struct WaitUi {
     pub leaving: Option<WaitLeaving>,
 }
 
-/// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): lines are broken by it.
-// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) is clipped at the
-// box's edge. Upgrade: measure with `window.text_system().shape_text` at the box's width.
-const CODE_CHAR_W: f32 = 7.5;
-/// A numbered line's column: the number's 26 px and its 12 px gap.
 const CODE_NUMBER_W: f32 = 38.;
-/// Rows the capped code box shows (menu.css `.full pre` max-height 160 with 10 px padding).
 const CAP_ROWS: usize = 7;
 
-/// The sheet's width in a window `w` wide (menu.css: min(800, 100% - 48)).
 pub fn width(w: f32) -> f32 {
     WAIT_W.min(w - 48.).max(0.)
 }
 
-/// The code box's text width: the sheet less its border, the open body's padding (20 a side),
-/// the box's border and its padding (14 left, 84 right, where Copy sits).
 pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
 }
 
-/// A line as the box draws it at `per` characters a row (menu.css `.full pre`: pre-wrap,
-/// `break-all`, so a row is broken where it fills, inside a word too). An empty line is one row.
-pub fn break_line(line: &[Tok], per: usize) -> Vec<Vec<Tok>> {
+#[derive(Debug, Clone, PartialEq)]
+struct Of {
+    lines: Vec<Vec<Tok>>,
+    numbered: bool,
+    details: Vec<String>,
+    reason: Option<String>,
+    sheet_w: f32,
+    rem: Pixels,
+}
+
+impl Of {
+    fn is(&self, o: &WaitOpen, sheet_w: f32, rem: Pixels) -> bool {
+        (self.sheet_w, self.rem, self.numbered) == (sheet_w, rem, o.code.numbered)
+            && self.reason == o.reason
+            && self.details == o.details
+            && self.lines == o.code.lines
+    }
+}
+
+#[derive(Default)]
+pub struct Kept(Vec<(Of, Rc<Laid>)>);
+
+impl Kept {
+    fn laid(&mut self, o: &WaitOpen, sheet_w: f32, window: &Window) -> Rc<Laid> {
+        let rem = window.rem_size();
+        if let Some((_, laid)) = self.0.iter().find(|(of, _)| of.is(o, sheet_w, rem)) {
+            return laid.clone();
+        }
+        let of = Of {
+            lines: o.code.lines.clone(),
+            numbered: o.code.numbered,
+            details: o.details.clone(),
+            reason: o.reason.clone(),
+            sheet_w,
+            rem,
+        };
+        let laid = Rc::new(Laid::new(o, sheet_w, window));
+        self.0.push((of, laid.clone()));
+        laid
+    }
+
+    fn drop_unused(&mut self) {
+        self.0.retain(|(_, laid)| Rc::strong_count(laid) > 1);
+    }
+
+    #[cfg(test)]
+    pub fn all(&self) -> Vec<Rc<Laid>> {
+        self.0.iter().map(|(_, laid)| laid.clone()).collect()
+    }
+}
+
+pub struct Laid {
+    code: Vec<Vec<Vec<Tok>>>,
+    details: Vec<Vec<Tok>>,
+    reason: usize,
+}
+
+impl Laid {
+    pub fn new(o: &WaitOpen, sheet_w: f32, window: &Window) -> Laid {
+        let number = if o.code.numbered { CODE_NUMBER_W } else { 0. };
+        let (code, open) = (code_w(sheet_w) - number, sheet_w - 2. - 40.);
+        let detail = |d: &String| {
+            let tok = Tok {
+                text: d.clone(),
+                tone: Tone::Dim,
+            };
+            break_line(&[tok], open, window)
+        };
+        Laid {
+            code: (o.code.lines.iter())
+                .map(|l| break_line(l, code, window))
+                .collect(),
+            details: o.details.iter().flat_map(detail).collect(),
+            reason: (o.reason.as_ref()).map_or(0, |r| reason_rows(r, open, window)),
+        }
+    }
+
+    fn code_rows(&self) -> usize {
+        self.code.iter().map(Vec::len).sum()
+    }
+
+    pub fn long(&self) -> bool {
+        self.code_rows() > CAP_ROWS
+    }
+}
+
+fn drawn_px(design_px: f32, window: &Window) -> Pixels {
+    u(design_px).to_pixels(window.rem_size())
+}
+
+fn break_line(line: &[Tok], w: f32, window: &Window) -> Vec<Vec<Tok>> {
+    let (text, runs) = code_runs(line);
+    let size = drawn_px(TYPE_MONO_CODE, window);
+    let layout = window.text_system().layout_line(&text, size, &runs, None);
+    let starts: Vec<(usize, f32)> = (layout.graphemes(&text))
+        .map(|(at, _, x)| (layout.runs[at.run_ix].glyphs[at.glyph_ix].index, x.into()))
+        .collect();
+    let ends = (starts.iter().skip(1).map(|(_, x)| *x)).chain([layout.width.into()]);
+    let mut chars: Vec<(usize, f32)> = (starts.iter().zip(ends))
+        .map(|((i, x), end)| (*i, end - x))
+        .collect();
+    chars.sort_by_key(|(i, _)| *i);
+    split(line, &breaks(&chars, drawn_px(w, window).into()))
+}
+
+fn breaks(chars: &[(usize, f32)], room: f32) -> Vec<usize> {
+    let room = room + 0.01;
+    let mut starts = vec![];
+    let mut used = 0.;
+    for (n, (i, w)) in chars.iter().enumerate() {
+        if n > 0 && used + w > room {
+            starts.push(*i);
+            used = 0.;
+        }
+        used += w;
+    }
+    starts
+}
+
+fn split(line: &[Tok], starts: &[usize]) -> Vec<Vec<Tok>> {
     let mut rows = vec![vec![]];
-    let mut room = per.max(1);
+    let mut starts = starts.iter().copied().peekable();
+    let mut at = 0;
     for t in line {
-        let mut rest = t.text.as_str();
-        while !rest.is_empty() {
-            if room == 0 {
+        let end = at + t.text.len();
+        while at < end {
+            if starts.next_if_eq(&at).is_some() {
                 rows.push(vec![]);
-                room = per.max(1);
             }
-            let end = rest.char_indices().nth(room).map_or(rest.len(), |(i, _)| i);
-            let (head, tail) = rest.split_at(end);
-            room -= head.chars().count();
+            let to = starts.peek().map_or(end, |s| end.min(*s));
             rows.last_mut().expect("one row at least").push(Tok {
-                text: head.into(),
+                text: t.text[t.text.len() - (end - at)..t.text.len() - (end - to)].into(),
                 tone: t.tone,
             });
-            rest = tail;
+            at = to;
         }
     }
     rows
 }
 
-/// Characters a row of `c` holds in a box whose text is `w` wide.
-fn per_row(c: &Code, w: f32) -> usize {
-    let number = if c.numbered { CODE_NUMBER_W } else { 0. };
-    ((w - number) / CODE_CHAR_W).floor().max(1.) as usize
+fn reason_rows(reason: &str, w: f32, window: &Window) -> usize {
+    let run = TextRun {
+        len: reason.len(),
+        font: gpui::font(ui_font()),
+        color: color(WAIT_REASON),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let (size, w) = (drawn_px(TYPE_WAIT_REASON, window), drawn_px(w, window));
+    let lines = (window.text_system()).shape_text(sh(reason), size, &[run], Some(w), None);
+    lines.map_or(1, |lines| {
+        lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
+    })
 }
 
-/// Rows the code takes laid out `w` wide.
-pub fn code_rows(c: &Code, w: f32) -> usize {
-    let per = per_row(c, w);
-    c.lines.iter().map(|l| break_line(l, per).len()).sum()
+fn folds(c: &Code, laid: &Laid) -> bool {
+    c.change || laid.long()
 }
 
-/// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
-pub fn long(c: &Code, w: f32) -> bool {
-    code_rows(c, w) > CAP_ROWS
-}
-
-/// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
-/// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
-/// 20 bottom) and gaps of 16 between why, the code box and the buttons (28), the reply box when
-/// it is open. Used by the geometry test.
-pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
-    let w = code_w(sheet_w);
-    let rows = if o.code.expanded || !long(&o.code, w) {
-        code_rows(&o.code, w)
+pub fn open_h(o: &WaitOpen, laid: &Laid, first: bool) -> f32 {
+    let rows = if o.code.expanded || !laid.long() {
+        laid.code_rows()
     } else {
         CAP_ROWS
     };
-    // "Show all" / "Show less": 32 tall, its top border inside it.
-    let more = if long(&o.code, w) { 32. } else { 0. };
+    let more = if folds(&o.code, laid) { 32. } else { 0. };
     let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
     let divider = if first { 0. } else { 1. };
     let bar = if o.bar.is_some() { 2. } else { 0. };
-    let reason = o.reason.as_ref().map_or(0., |_| 20. + 16.);
+    let reason = match laid.reason {
+        0 => 0.,
+        n => n as f32 * WAIT_CODE_LINE + 16.,
+    };
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
-    divider + WAIT_ROW_H + bar + 16. + reason + code + 16. + 28. + reply + 20.
+    let details = match laid.details.len() {
+        0 => 0.,
+        n => 16. + n as f32 * WAIT_CODE_LINE,
+    };
+    divider + WAIT_ROW_H + bar + 16. + reason + code + details + 16. + 28. + reply + 20.
 }
 
-/// Hover groups of the open row: the code box, its Copy button, its "Show all" line.
 const CODE: &str = "wait-code";
 const COPY: &str = "wait-copy";
 const MORE: &str = "wait-more";
@@ -136,23 +232,26 @@ fn tone(t: Tone) -> (u32, FontWeight) {
         Tone::Str => (WAIT_STRING, WEIGHT_REGULAR),
         Tone::Var => (WAIT_VAR, WEIGHT_REGULAR),
         Tone::Keyword => (ACCENT_TEXT, WEIGHT_REGULAR),
-        // Geist Mono has no italic face (menu.css draws comments italic).
+        // Geist Mono has no italic face.
         Tone::Comment => (WAIT_COMMENT, WEIGHT_REGULAR),
         Tone::Op => (WAIT_COUNTDOWN, WEIGHT_REGULAR),
         Tone::Dim => (TEXT_HINT, WEIGHT_REGULAR),
         Tone::Lit => (WAIT_LIT, WEIGHT_REGULAR),
+        Tone::Added => (PERM_DIFF_ADD, WEIGHT_REGULAR),
+        Tone::Removed => (PERM_DIFF_DEL, WEIGHT_REGULAR),
     }
 }
 
-/// One row of a code line as coloured runs.
 fn code_line(toks: &[Tok]) -> StyledText {
-    let mut whole = String::new();
-    let mut runs = vec![];
-    for t in toks.iter().filter(|t| !t.text.is_empty()) {
-        whole.push_str(&t.text);
-        let (c, weight) = tone(t.tone);
-        runs.push(TextRun {
-            len: t.text.len(),
+    let (text, runs) = code_runs(toks);
+    StyledText::new(text).with_runs(runs)
+}
+
+fn code_runs(toks: &[Tok]) -> (String, Vec<TextRun>) {
+    let run = |len, t| {
+        let (c, weight) = tone(t);
+        TextRun {
+            len,
             font: gpui::Font {
                 weight,
                 ..gpui::font(mono_font())
@@ -161,34 +260,33 @@ fn code_line(toks: &[Tok]) -> StyledText {
             background_color: None,
             underline: None,
             strikethrough: None,
-        });
+        }
+    };
+    let toks = || toks.iter().filter(|t| !t.text.is_empty());
+    let text: String = toks().map(|t| t.text.as_str()).collect();
+    match text.is_empty() {
+        true => (" ".into(), vec![run(1, Tone::Plain)]),
+        false => (text, toks().map(|t| run(t.text.len(), t.tone)).collect()),
     }
-    if whole.is_empty() {
-        // An empty line keeps its height.
-        whole.push(' ');
-        runs.push(TextRun {
-            len: 1,
-            font: gpui::font(mono_font()),
-            color: color(TEXT),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        });
-    }
-    StyledText::new(whole).with_runs(runs)
 }
 
-/// The code box (menu.js `wtFull`): the lines, Copy at the top right, and when it is long its
-/// fade and the "Show all" / "Show less" line.
-fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
-    let long = long(c, code_w(sheet_w));
-    let capped = long && !c.expanded;
-    let per = per_row(c, code_w(sheet_w));
-    let lines = c.lines.iter().enumerate().map(|(i, l)| {
-        let row = div().flex().items_start();
+fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
+    let capped = !c.expanded && laid.long();
+    let lines = (c.lines.iter().zip(&laid.code).enumerate()).map(|(i, (l, rows))| {
+        let tint = match l.first().map(|t| t.tone) {
+            Some(Tone::Added) => Some(PERM_DIFF_ADD_BG),
+            Some(Tone::Removed) => Some(PERM_DIFF_DEL_BG),
+            _ => None,
+        };
+        let row = div()
+            .flex()
+            .items_start()
+            .when_some(tint, |d, tint| d.bg(color_a(tint)));
         let row = if c.numbered {
             row.child(
                 mono(TYPE_MONO_CODE, TEXT_FAINT)
+                    .debug_selector(move || format!("wait-number-{}", i + 1))
+                    .line_height(u(WAIT_CODE_LINE))
                     .w(u(26.))
                     .mr(u(12.))
                     .flex_none()
@@ -203,7 +301,7 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .children(break_line(l, per).iter().map(|r| code_line(r))),
+                .children(rows.iter().map(|r| code_line(r))),
         )
     });
     let pre = mono(TYPE_MONO_CODE, TEXT)
@@ -216,8 +314,6 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .flex_col()
         .overflow_hidden()
         .children(lines);
-    // Capped: its first rows, the last ones under a 40 px fade at its own bottom (menu.css
-    // `.full.cap pre::after`).
     let pre = if capped {
         div()
             .relative()
@@ -260,7 +356,6 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .border_1()
         .border_color(color(STATUS_RULE))
         .opacity(if copied { 1. } else { 0.75 })
-        // Full over the code box; lit under the pointer (`.full:hover .cp`, `.cp:hover`).
         .group(COPY)
         .group_hover(CODE, |d| d.opacity(1.))
         .cursor_pointer()
@@ -286,12 +381,12 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .overflow_hidden()
         .child(pre.debug_selector(|| "wait-pre".into()))
         .child(copy);
-    if long {
-        let n = c.lines.len();
-        let label = if c.expanded {
-            "Show less".to_string()
-        } else {
-            format!("Show all {n} lines")
+    if folds(c, laid) {
+        let label = match (c.change, c.expanded) {
+            (true, false) => "Show changes".to_string(),
+            (true, true) => "Hide changes".to_string(),
+            (false, true) => "Show less".to_string(),
+            (false, false) => format!("Show all {} lines", c.lines.len()),
         };
         b = b.child(
             div()
@@ -328,20 +423,14 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
     b
 }
 
-/// The countdown's drain: one per scene, keyed by its request and its time left, so a scene
-/// drawn mid-second starts its own drain from its own value (no time taken off twice, no snap
-/// back at the next tick) and two requests never share one.
 pub fn drain_id(c: &Countdown) -> gpui::ElementId {
     gpui::ElementId::NamedInteger(sh(&format!("wait-bar-{}", c.request)), c.left_ms)
 }
 
-/// The bar's fill `t` of the way through its drain: from the scene's share of the `full` track
-/// to empty, over the time left (menu.js `drain`).
 pub fn bar_w(full: f32, fraction: f32, t: f32) -> f32 {
     full * fraction * (1. - t)
 }
 
-/// Text at `size` in the UI face that takes its colour from its parent.
 fn text_inherit(size: f32) -> Div {
     div()
         .font_family(ui_font())
@@ -350,8 +439,6 @@ fn text_inherit(size: f32) -> Div {
         .whitespace_nowrap()
 }
 
-/// A decision button (menu.css `.ch button`): its keycap, then its label; the primary's keycap
-/// is the request colour.
 fn button(b: &Btn, tx: &Tx) -> AnyElement {
     let go = b.style == BtnStyle::Raised;
     let (cap_bg, cap_c) = if go {
@@ -361,6 +448,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
     };
     let cap = mono(TYPE_KEYCAP, cap_c)
         .font_weight(WEIGHT_SEMIBOLD)
+        .flex_none()
         .min_w(u(20.))
         .h(u(20.))
         .px(u(5.))
@@ -370,43 +458,46 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .justify_center()
         .rounded(u(5.))
         .bg(color(cap_bg));
-    let cap = if b.key == "↵" {
+    let cap = if b.key == KeyBtn::Enter {
         cap.child(icon(Icon::CornerDownLeft, u(12.), color(cap_c)))
     } else {
-        cap.child(sh(&b.key))
+        cap.child(b.key.cap())
     };
-    let key = KeyBtn::of(&b.key);
+    let key = b.key;
+    let long = b.key == KeyBtn::Always;
     let el = div()
-        .id(SharedString::from(format!("wait-btn-{}", b.key)))
-        .debug_selector({
-            let k = b.key.clone();
-            move || format!("wait-btn-{k}")
-        })
+        .id(SharedString::from(format!("wait-btn-{}", key.cap())))
+        .debug_selector(move || format!("wait-btn-{}", key.cap()))
         .h(u(28.))
         .pl(u(4.))
         .pr(u(10.))
         .flex()
-        .flex_none()
+        .map(|d| if long { d.min_w_0() } else { d.flex_none() })
         .items_center()
         .rounded(u(7.))
         .text_color(color(WAIT_MUTED))
         .cursor_pointer()
         .hover(|d| d.bg(color_a(WAIT_TRACK_A)).text_color(color(CREAM)))
         .child(cap)
-        // The label takes the button's colour, so it lights with the hover (menu.css 294).
-        .child(text_inherit(TYPE_MONO_CODE).child(sh(&b.label)));
-    // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
-    // spacer before it, see `open_body`).
-    let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
-    match key {
-        Some(k) => el.on_click(tx.on(Click::Key(k))).into_any_element(),
-        None => el.into_any_element(),
-    }
+        .child(
+            text_inherit(TYPE_MONO_CODE)
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(sh(&b.label)),
+        )
+        .when(long, |d| {
+            d.tooltip(text_tip(sh(b.tip.as_ref().unwrap_or(&b.label))))
+        });
+    let el = if key == KeyBtn::Enter {
+        el.mr(u(-10.))
+    } else {
+        el
+    };
+    el.on_click(tx.on(Click::Key(key))).into_any_element()
 }
 
-/// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
-/// the reply box.
-fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
+fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Stateful<Div> {
     let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
         let fraction = c.fraction;
@@ -426,13 +517,16 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
             .bg(color_a(WAIT_TRACK_A))
             .child(fill)
     });
-    let reason = o
-        .reason
-        .as_ref()
-        .map(|r| text(13.5, WAIT_REASON).line_height(u(20.)).child(sh(r)));
+    let reason = o.reason.as_ref().map(|r| {
+        text(TYPE_WAIT_REASON, WAIT_REASON)
+            .debug_selector(|| "wait-reason".into())
+            .line_height(u(WAIT_CODE_LINE))
+            .whitespace_normal()
+            .child(sh(r))
+    });
     let reply = o.reply.as_ref().map(|t| {
         let shown = if t.is_empty() {
-            text(TYPE_LABEL, TEXT_HINT).child("Tell Claude why")
+            text(TYPE_LABEL, TEXT_HINT).child(SharedString::from(format!("Tell {} why", o.agent)))
         } else {
             text(TYPE_LABEL, TEXT).child(sh(t))
         };
@@ -454,7 +548,8 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
                     .child("Enter sends and denies · Esc goes back"),
             )
     });
-    div().flex().flex_col().children(bar).child(
+    let body = div().id(SharedString::from(o.request.clone()));
+    body.flex().flex_col().children(bar).child(
         div()
             .pt(u(16.))
             .px(u(20.))
@@ -463,16 +558,25 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
             .flex_col()
             .gap(u(16.))
             .children(reason)
-            .child(code_box(&o.code, sheet_w, ui_.copied, tx))
+            .child(code_box(&o.code, laid, ui_.copied, tx))
+            .children((!o.details.is_empty()).then(|| {
+                mono(TYPE_MONO_CODE, TEXT_HINT)
+                    .debug_selector(|| "wait-details".into())
+                    .line_height(u(WAIT_CODE_LINE))
+                    .flex()
+                    .flex_col()
+                    .children(laid.details.iter().map(|r| code_line(r)))
+            }))
             .child(
-                // A spacer, not `ml_auto`, puts "open thread" at the end: taffy drops a row's
-                // gaps when a child has an auto margin (they went to the free space instead).
+                // taffy 0.9.0 drops the gaps of a row that holds an auto margin
+                // (`distribute_remaining_free_space`): a spacer instead of `ml_auto`.
                 div()
                     .flex()
                     .gap(u(8.))
                     .ml(u(-4.))
                     .children(o.buttons.iter().flat_map(|b| {
-                        let spacer = (b.key == "↵").then(|| div().flex_1().into_any_element());
+                        let spacer =
+                            (b.key == KeyBtn::Enter).then(|| div().flex_1().into_any_element());
                         spacer.into_iter().chain([button(b, tx)])
                     })),
             )
@@ -480,8 +584,27 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
     )
 }
 
-/// One request row (menu.js `row`); the open one has the accent header and its body.
-fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement {
+fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
+    let time = |c: u32, t: &String| mono(TYPE_META, c).flex_none().child(sh(t));
+    let since = (r.since.as_ref()).map(|t| time(since_c, t).debug_selector(|| "wait-since".into()));
+    let clock = r.clock.as_ref().map(|t| {
+        time(clock_c, t)
+            .debug_selector(|| "wait-clock".into())
+            .min_w(u(36.))
+            .flex()
+            .justify_end()
+    });
+    since.into_iter().chain(clock)
+}
+
+fn row(
+    i: usize,
+    r: &WaitRow,
+    laid: Option<&Laid>,
+    sheet_w: f32,
+    ui_: &WaitUi,
+    tx: &Tx,
+) -> AnyElement {
     let open = r.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
         (CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
@@ -532,29 +655,20 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
     } else {
         place.flex_none()
     };
-    head = head.child(place).child(
-        mono(TYPE_META, clock_c)
-            .min_w(u(36.))
-            .flex_none()
-            .flex()
-            .justify_end()
-            .child(sh(&r.clock)),
-    );
+    head = head.child(place).children(times(r, place_c, clock_c));
     let mut el = div().flex().flex_col().child(head);
     if i > 0 {
         el = el.border_t_1().border_color(color(ROW_DIVIDER));
     }
-    if let Some(o) = &r.open {
-        let body = open_body(o, sheet_w, ui_, tx);
+    if let (Some(o), Some(laid)) = (&r.open, laid) {
+        let body = open_body(o, laid, sheet_w, ui_, tx);
         let divider = if i == 0 { 0. } else { 1. };
-        let body_h = (open_h(o, sheet_w, i == 0) - divider - WAIT_ROW_H).max(0.);
-        let req_id = o.bar.as_ref().map(|c| c.request.as_str());
-        let child = match (&ui_.opening, req_id) {
-            (Some((id, serial)), Some(cur)) if id == cur => motion::animate_eased(
+        let body_h = (open_h(o, laid, i == 0) - divider - WAIT_ROW_H).max(0.);
+        let child = match &ui_.opening {
+            Some((id, serial)) if *id == o.request => motion::play(
                 div().overflow_hidden().child(body),
                 ("wait-open-body", *serial as usize),
-                motion::wait_open(),
-                motion::ease_slide,
+                motion::WAIT_OPEN,
                 move |d, k| {
                     if k >= 1. {
                         d.opacity(1.)
@@ -573,12 +687,10 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
     el.into_any_element()
 }
 
-/// An answered row collapsing out of the list over 520 ms (`ux-menu.css` `.wr.out`). Non-interactive
-/// and without the live row's debug selectors so clicks and queries target the new open row.
-fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
-    let full_h = match &l.row.open {
-        Some(o) => open_h(o, sheet_w, l.index == 0),
-        None => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
+fn leaving_row(l: &WaitLeaving, laid: Option<&Laid>) -> AnyElement {
+    let full_h = match (&l.row.open, laid) {
+        (Some(o), Some(laid)) => open_h(o, laid, l.index == 0),
+        _ => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
     };
     let open = l.row.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
@@ -617,36 +729,38 @@ fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
                 .text_ellipsis()
                 .child(sh(&l.row.place)),
         )
-        .child(
-            mono(TYPE_META, clock_c)
-                .min_w(u(36.))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child(sh(&l.row.clock)),
-        );
+        .children(times(&l.row, place_c, clock_c));
     let mut inner = div().flex().flex_col().h(u(full_h)).child(head);
     if open {
         inner = inner.bg(color(WAIT_ROW_OPEN));
     }
-    motion::animate_eased(
+    motion::timeline(
         div()
             .debug_selector(|| "wait-row-leaving".into())
             .overflow_hidden()
             .child(inner),
         ("wait-row-leaving", l.serial as usize),
-        motion::wait_leave_dur(),
-        |t| t,
-        move |d, t| {
-            let (o, h) = motion::wait_leave(t);
+        motion::WAIT_LEAVE_FOLD.total_ms(),
+        move |d, ms| {
+            let (o, h) = motion::wait_leave(ms);
             d.max_h(u(full_h * h)).opacity(o)
         },
     )
 }
 
-/// The sheet in a `w` x `h` window, with its keys sheet over everything when it is up.
-pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyElement {
+pub fn sheet(
+    s: &Waiting,
+    (w, h): (f32, f32),
+    tx: &Tx,
+    ui_: &WaitUi,
+    kept: &mut Kept,
+    window: &Window,
+) -> AnyElement {
     let sheet_w = width(w);
+    let mut laid = |r: &WaitRow| (r.open.as_ref()).map(|o| kept.laid(o, sheet_w, window));
+    let rows_laid: Vec<_> = s.rows.iter().map(&mut laid).collect();
+    let leaving_laid = ui_.leaving.as_ref().and_then(|l| laid(&l.row));
+    kept.drop_unused();
     let header = div()
         .h(u(56.))
         .flex_none()
@@ -661,7 +775,6 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
             s.count
                 .map(|n| mono(TYPE_META, TEXT_FAINT).child(sh(&n.to_string()))),
         )
-        // (A spacer, not `ml_auto`: see the buttons in `open_body`.)
         .child(div().flex_1())
         .child(
             div()
@@ -672,18 +785,19 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
                 .gap(u(6.))
                 .cursor_pointer()
                 .on_click(tx.on(Click::Key(KeyBtn::Keys)))
-                .child(kbd(sh(&s.keys_hint.keys)).soft())
+                .child(kbd(s.keys_hint.key.cap()).soft())
                 .child(text(TYPE_META, TEXT_HINT).child(sh(&s.keys_hint.label))),
         );
     let mut items: Vec<AnyElement> = s
         .rows
         .iter()
+        .zip(&rows_laid)
         .enumerate()
-        .map(|(i, r)| row(i, r, sheet_w, ui_, tx))
+        .map(|(i, (r, laid))| row(i, r, laid.as_deref(), sheet_w, ui_, tx))
         .collect();
     if let Some(l) = &ui_.leaving {
         let at = l.index.min(items.len());
-        items.insert(at, leaving_row(l, sheet_w));
+        items.insert(at, leaving_row(l, leaving_laid.as_deref()));
     }
     let body = div()
         .id("wait-list")
@@ -738,21 +852,14 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
             body,
         ))
         .children(say);
-    // `wtPop`: it rises and grows to its place while it fades in.
-    let card = motion::animate_eased(
-        card,
-        "wait-sheet",
-        motion::dur(motion::WAIT_POP_MS),
-        motion::ease_slide,
-        move |c, t| {
-            let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
-            c.relative()
-                .top(u((1. - t) * motion::WAIT_POP_RISE))
-                .left(u(sheet_w * (1. - k) / 2.))
-                .w(u(sheet_w * k))
-                .opacity(t)
-        },
-    );
+    let card = motion::play(card, "wait-sheet", motion::WAIT_IN, move |c, t| {
+        let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
+        c.relative()
+            .top(u((1. - t) * motion::WAIT_POP_RISE))
+            .left(u(sheet_w * (1. - k) / 2.))
+            .w(u(sheet_w * k))
+            .opacity(t)
+    });
     let placed = div()
         .absolute()
         .top(u(WAIT_TOP))
@@ -778,14 +885,27 @@ mod tests {
             tone,
         };
         let line = [tok("cargo", Tone::Command), tok(" clippy", Tone::Plain)];
+        let chars = |text: &str| -> Vec<(usize, f32)> {
+            let w = |c: char| if c.is_ascii() { 1. } else { 2. };
+            text.char_indices().map(|(i, c)| (i, w(c))).collect()
+        };
         assert_eq!(
-            break_line(&line, 8),
+            split(&line, &breaks(&chars("cargo clippy"), 8.)),
             vec![
                 vec![tok("cargo", Tone::Command), tok(" cl", Tone::Plain)],
                 vec![tok("ippy", Tone::Plain)],
             ]
         );
-        assert_eq!(break_line(&line, 12).len(), 1);
-        assert_eq!(break_line(&[], 8), vec![Vec::<Tok>::new()]);
+        let whole = split(&line, &breaks(&chars("cargo clippy"), 12.));
+        assert_eq!(whole, [line.to_vec()]);
+        let wide = |room| {
+            let text = "a\u{4e00}\u{4e00}b";
+            let rows = split(&[tok(text, Tone::Plain)], &breaks(&chars(text), room));
+            let text = |r: Vec<Tok>| r.iter().map(|t| t.text.as_str()).collect::<String>();
+            rows.into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(wide(4.), ["a\u{4e00}", "\u{4e00}b"]);
+        assert_eq!(wide(1.), ["a", "\u{4e00}", "\u{4e00}", "b"]);
+        assert_eq!(split(&[], &[]), vec![Vec::<Tok>::new()]);
     }
 }

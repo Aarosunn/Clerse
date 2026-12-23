@@ -1,12 +1,7 @@
-//! Curved outlines of the section view (UX page `drawSect`, `fitTab`): a section's box and its
-//! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
-//! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
-
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
-use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, px};
+use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
-/// One piece of a [`CurvePath`]; the last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Line(P),
@@ -14,15 +9,12 @@ pub enum Curve {
     Cubic(P, P, P),
 }
 
-/// A closed path of lines and Bézier curves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePath {
     pub start: P,
     pub curves: Vec<Curve>,
 }
 
-/// The one line round a section `w` x `h` and its folder tab, [`SECTION_TAB`] tall above the
-/// box: out of the top-left corner, the tab `tab_w` wide with its tail sloping into the top edge.
 pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     let (r, t) = (SECTION_RADIUS, -SECTION_TAB);
     let p = |x: f32, y: f32| point(x, y);
@@ -37,7 +29,6 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
                 p(tab_w - 41., t + 7.),
                 p(tab_w - 36., t + 16.),
             ),
-            // The tail's second half mirrors the first through its middle.
             Curve::Cubic(
                 p(tab_w - 31., t + 25.),
                 p(tab_w - 24., 0.),
@@ -53,8 +44,32 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     }
 }
 
-/// A tile's tab `w` x `h`, stretched up to the window's controls: its tail keeps its length
-/// whatever the width. It reaches `cover` px further down, over the body's top border.
+const TAB_STRETCH: f32 = 1.7;
+
+pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
+    let sx = (w / 300.).min(TAB_STRETCH);
+    let p = |x: f32, y: f32| {
+        let x = if x < 150. {
+            x * sx
+        } else {
+            w - (300. - x) * sx
+        };
+        point(x, y * h / 42.)
+    };
+    let low = |x: f32| point(x, h + cover);
+    CurvePath {
+        start: low(0.),
+        curves: vec![
+            Curve::Line(p(0., 11.)),
+            Curve::Quad(p(0., 0.), p(11., 0.)),
+            Curve::Line(p(236., 0.)),
+            Curve::Cubic(p(251., 0.), p(256., 9.), p(261., 21.)),
+            Curve::Cubic(p(266., 33.), p(273., 42.), p(290., 42.)),
+            Curve::Line(low(w - 10. * sx)),
+        ],
+    }
+}
+
 pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     let p = |x: f32, y: f32| point(x, y);
     CurvePath {
@@ -70,8 +85,22 @@ pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A View card's tab in a `w` x `h` box (UX `.tf-t.on` + `.tf-curve`): a 6 px top-left corner,
-/// flat top, then the S-curve down to the card, drawn from the page's 36 x 34 path at 31 px wide.
+pub fn stack_tab_outline(w: f32, h: f32, tail: f32, cover: f32) -> CurvePath {
+    let (sx, sy) = (tail / 36., h / 34.);
+    let c = |x: f32, y: f32| point(w - 1. + x * sx, y * sy);
+    CurvePath {
+        start: point(0., h + cover),
+        curves: vec![
+            Curve::Line(point(0., 6.)),
+            Curve::Quad(point(0., 0.), point(6., 0.)),
+            Curve::Line(c(0., 0.)),
+            Curve::Cubic(c(8.4, 0.), c(11.2, 7.3), c(14., 17.)),
+            Curve::Cubic(c(16.8, 26.7), c(20.8, 34.), c(30.4, 34.)),
+            Curve::Line(point(w - 1. + 30.4 * sx, h + cover)),
+        ],
+    }
+}
+
 pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
     let (sx, sy) = (31. / 36., h / 34.);
     let x0 = w - 30.4 * sx;
@@ -89,6 +118,23 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
+    fn kept(
+        &self,
+        pen: Option<Pixels>,
+        bounds: Bounds<Pixels>,
+        k: f32,
+    ) -> Option<gpui::Path<Pixels>> {
+        CURVES.with_borrow_mut(|kept| {
+            let cut = || {
+                let b = pen.map_or_else(PathBuilder::fill, PathBuilder::stroke);
+                let path = self.path(b, Point::default(), k)?;
+                Some(((self.clone(), k, pen), path))
+            };
+            let path = kept.path(|(s, at, w)| *at == k && *w == pen && s == self, cut);
+            path.map(|p| p.moved(bounds.origin))
+        })
+    }
+
     fn path(&self, mut b: PathBuilder, at: Point<Pixels>, k: f32) -> Option<gpui::Path<Pixels>> {
         let q = |p: P| at + point(px(p.x * k), px(p.y * k));
         b.move_to(q(self.start));
@@ -104,23 +150,28 @@ impl CurvePath {
     }
 }
 
-/// Paint `shape` from the top-left of `bounds`, `k` px per design px: filled, then its line.
+type CurveKey = (CurvePath, f32, Option<Pixels>);
+
+thread_local! {
+    static CURVES: RefCell<Kept<CurveKey>> = const { RefCell::new(Kept::new()) };
+}
+
 pub fn paint_curves(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     shape: &CurvePath,
     k: f32,
-    fill: Hsla,
+    fill: impl Into<gpui::Background>,
     line: Option<(f32, Hsla)>,
 ) {
-    if let Some(p) = shape.path(PathBuilder::fill(), bounds.origin, k) {
-        window.paint_path(p, fill);
-    }
-    if let Some((w, c)) = line {
-        let pen = PathBuilder::stroke(hairline(px(w * k)));
-        if let Some(p) = shape.path(pen, bounds.origin, k) {
-            window.paint_path(p, c);
+    let mut paint = |pen: Option<Pixels>, color: gpui::Background| {
+        if let Some(path) = shape.kept(pen, bounds, k) {
+            window.paint_path(path, color);
         }
+    };
+    paint(None, fill.into());
+    if let Some((w, c)) = line {
+        paint(Some(hairline(px(w * k))), c.into());
     }
 }
 
@@ -128,7 +179,6 @@ pub fn paint_curves(
 mod tests {
     use super::*;
 
-    /// UX page `drawSect` for a section 600 x 400 with a 200 px tab.
     #[test]
     fn a_sections_outline_is_the_pages_path() {
         let o = section_outline(600., 400., 200.);
@@ -156,7 +206,46 @@ mod tests {
         );
     }
 
-    /// The tail takes the same room in a narrow and a wide tile.
+    #[test]
+    fn a_windows_tab_is_the_pages_path_stretched() {
+        let o = window_tab_outline(150., 84., 2.);
+        assert_eq!(o.curves[2], Curve::Line(point(118., 0.)));
+        assert_eq!(
+            o.curves[4],
+            Curve::Cubic(point(133., 66.), point(136.5, 84.), point(145., 84.))
+        );
+        assert_eq!(o.curves[5], Curve::Line(point(145., 86.)));
+    }
+
+    #[test]
+    fn a_long_names_tab_keeps_its_label_inside_the_curve() {
+        let letters = 13.;
+        for w in [200., 300., 500., 700., 1200.] {
+            let o = window_tab_outline(w, 42., 2.);
+            let Curve::Line(from) = o.curves[2] else {
+                panic!("a line along the top")
+            };
+            let Curve::Cubic(a, b, to) = o.curves[3] else {
+                panic!("the slope")
+            };
+            let at = |t: f32| {
+                let s = 1. - t;
+                let mix = |p: f32, q: f32, r: f32, z: f32| {
+                    s * s * s * p + 3. * s * s * t * q + 3. * s * t * t * r + t * t * t * z
+                };
+                (mix(from.x, a.x, b.x, to.x), mix(from.y, a.y, b.y, to.y))
+            };
+            let x = (0..=100)
+                .map(|i| at(i as f32 / 100.))
+                .find(|p| p.1 >= letters);
+            let x = x.expect("it goes down").0;
+            assert!(x >= w - crate::tokens::WINDOW_TAB_TAIL, "{w}: {x}");
+            assert!(from.x < to.x && from.x > w / 2., "{w}");
+        }
+        let o = window_tab_outline(510., 42., 2.);
+        assert_eq!(o.curves[2], Curve::Line(point(510. - 64. * 1.7, 0.)));
+    }
+
     #[test]
     fn a_tiles_tab_keeps_its_tail() {
         for w in [200., 900.] {

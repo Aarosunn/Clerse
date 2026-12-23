@@ -1,5 +1,3 @@
-//! Words: wrapping, inline code and bold, and the little markdown a reply needs around its UI.
-
 use clerse_theme::tokens::*;
 
 use super::PANEL;
@@ -13,8 +11,6 @@ struct Word {
     space: bool,
 }
 
-/// `code`, **bold** and plain words. An unclosed mark styles what follows it: the closing one is
-/// most likely still on its way.
 fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
     let (mut code, mut bold, mut space, mut em) = (false, false, false, false);
@@ -62,7 +58,6 @@ fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
                 flush(&mut cur, &mut space, code, bold, &mut out);
                 bold = !bold;
             }
-            // *emphasis*: opens before a letter, closes after one.
             '*' if !code
                 && if em {
                     !cur.is_empty()
@@ -83,9 +78,14 @@ fn words(s: &str, font: Font, color: u32) -> Vec<Word> {
     out
 }
 
-/// Wrapped text, one node per word so each can come in on its own.
-pub fn paragraph(m: &dyn Measure, key: &str, s: &str, w: f32, font: Font, color: u32) -> Node {
-    // The only tags models write in prose; there is no smaller, lower type here.
+pub(super) fn paragraph(
+    m: &dyn Measure,
+    key: &str,
+    s: &str,
+    w: f32,
+    font: Font,
+    color: u32,
+) -> Node {
     let s = &["<sub>", "</sub>", "<sup>", "</sup>"]
         .iter()
         .fold(s.to_string(), |s, t| s.replace(t, ""));
@@ -97,7 +97,6 @@ pub fn paragraph(m: &dyn Measure, key: &str, s: &str, w: f32, font: Font, color:
     let mut n = 0;
     let mut i = 0;
     while i < ws.len() {
-        // Pieces with no space between them (`code`, then a comma) wrap as one.
         let end = (i + 1..ws.len()).find(|j| ws[*j].space).unwrap_or(ws.len());
         let widths: Vec<f32> = ws[i..end]
             .iter()
@@ -134,7 +133,6 @@ pub fn paragraph(m: &dyn Measure, key: &str, s: &str, w: f32, font: Font, color:
     g.size(widest.min(w), if n == 0 { 0. } else { y + lh })
 }
 
-/// A word wider than the line, cut into pieces that fit.
 fn broken(m: &dyn Measure, s: &str, f: Font, sw: f32, w: f32) -> Vec<(String, f32)> {
     if sw <= w {
         return vec![(s.to_string(), sw)];
@@ -152,13 +150,11 @@ fn broken(m: &dyn Measure, s: &str, f: Font, sw: f32, w: f32) -> Vec<(String, f3
     out
 }
 
-/// Something that can't be drawn, as it was written.
-pub fn source(m: &dyn Measure, key: &str, src: &str, w: f32) -> Node {
+pub(super) fn source(m: &dyn Measure, key: &str, src: &str, w: f32) -> Node {
     let mut b = Node::rect(format!("{key}!"), PANEL, 8.);
     b.clip = true;
     let mut y = 10.;
     for (i, l) in src.lines().enumerate() {
-        // Marks mean nothing in source: show them.
         let plain = l.replace(['`', '*'], "");
         let t = paragraph(
             m,
@@ -175,7 +171,7 @@ pub fn source(m: &dyn Measure, key: &str, src: &str, w: f32) -> Node {
     b.size(w, y + 10.)
 }
 
-pub fn markdown(m: &dyn Measure, key: &str, s: &str, w: f32) -> Node {
+pub(super) fn markdown(m: &dyn Measure, key: &str, s: &str, w: f32) -> Node {
     let mut g = Node::group(key);
     let mut y = 0.;
     let mut code: Option<Vec<&str>> = None;

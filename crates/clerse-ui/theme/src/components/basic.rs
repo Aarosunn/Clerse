@@ -1,20 +1,78 @@
-//! Small atoms: keycap, dot, badge, checkbox, toggle, slider, context meter.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, div, relative,
+    App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
-/// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
-/// warm primary button, whose outline and text are lighter.
+pub trait KeepsPress: InteractiveElement + Sized {
+    fn keeps_press(self) -> Self {
+        self.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+}
+
+impl<E: InteractiveElement> KeepsPress for E {}
+
+pub(super) fn newest<T: Default + 'static>(
+    key: ElementId,
+    now: T,
+    window: &mut Window,
+) -> std::rc::Rc<std::cell::RefCell<T>> {
+    let cell = window.with_global_id(key, |key, window| {
+        window.with_element_state(
+            key,
+            |cell: Option<std::rc::Rc<std::cell::RefCell<T>>>, _| {
+                let cell = cell.unwrap_or_default();
+                (cell.clone(), cell)
+            },
+        )
+    });
+    *cell.borrow_mut() = now;
+    cell
+}
+
+pub(super) fn newest_handler<H: Clone + 'static>(
+    key: ElementId,
+    now: H,
+    through: impl FnOnce(std::rc::Rc<std::cell::RefCell<H>>) -> H,
+    window: &mut Window,
+) -> H {
+    type Kept<H> = (std::rc::Rc<std::cell::RefCell<H>>, H);
+    window.with_global_id(key, |key, window| {
+        window.with_element_state(key, |kept: Option<Kept<H>>, _| {
+            let (cell, handler) = kept.unwrap_or_else(|| {
+                let cell = std::rc::Rc::new(std::cell::RefCell::new(now.clone()));
+                (cell.clone(), through(cell))
+            });
+            *cell.borrow_mut() = now;
+            (handler.clone(), (cell, handler))
+        })
+    })
+}
+
+pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
+    let out = gap + w;
+    div()
+        .absolute()
+        .top(u(-out))
+        .right(u(-out))
+        .bottom(u(-out))
+        .left(u(-out))
+        .rounded(u(radius + out))
+        .border(u(w))
+}
+
+pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
+    text(TYPE_CLOSE_X, ink)
+        .line_height(relative(1.))
+        .group_hover(group, |s| s.text_color(color(TEXT)))
+        .child("\u{d7}")
+}
+
 #[derive(IntoElement)]
 pub struct Kbd {
     label: SharedString,
-    warm: bool,
-    dim: bool,
     soft: bool,
     large: bool,
 }
@@ -22,31 +80,16 @@ pub struct Kbd {
 pub fn kbd(label: impl Into<SharedString>) -> Kbd {
     Kbd {
         label: label.into(),
-        warm: false,
-        dim: false,
         soft: false,
         large: false,
     }
 }
 
 impl Kbd {
-    /// Keycap inside a warm (orange) button.
-    pub fn on_warm(mut self) -> Self {
-        self.warm = true;
-        self
-    }
-    /// Keycap with no outline, only a faint label (the key of a focused/primary button).
-    pub fn bare(mut self) -> Self {
-        self.dim = true;
-        self
-    }
-    /// The soft keycap of the Hub's status bar (`? keys`): 20 x 20 minimum, no outline, a raised
-    /// fill, the text colour.
     pub fn soft(mut self) -> Self {
         self.soft = true;
         self
     }
-    /// The soft keycap at the size of a keys sheet's (`.cm-keys .cm-kbd`): 24 high, 12 px label.
     pub fn large(mut self) -> Self {
         self.soft = true;
         self.large = true;
@@ -56,7 +99,6 @@ impl Kbd {
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // The return key is drawn, not typed (menu.js `kbd`).
         let cap = |c: u32| match self.label.as_ref() {
             "\u{21b5}" => icon(Icon::CornerDownLeft, u(11.), color(c)).into_any_element(),
             _ => self.label.clone().into_any_element(),
@@ -79,12 +121,7 @@ impl RenderOnce for Kbd {
                 .bg(color(KEYCAP_SOFT))
                 .child(cap(TEXT));
         }
-        let (border, c) = if self.warm {
-            (TEXT_SECONDARY, TEXT)
-        } else {
-            (KEYCAP_BORDER, TEXT_HINT)
-        };
-        let base = mono(TYPE_KEYCAP, c)
+        mono(TYPE_KEYCAP, TEXT_HINT)
             .h(u(18.))
             .min_w(u(18.))
             .px(u(4.))
@@ -92,50 +129,22 @@ impl RenderOnce for Kbd {
             .items_center()
             .justify_center()
             .rounded(u(4.5))
-            .flex_none();
-        let base = if self.dim {
-            base.text_color(color(TEXT_FAINT))
-        } else {
-            base.border_1().border_color(color(border))
-        };
-        base.child(cap(if self.dim { TEXT_FAINT } else { c }))
+            .flex_none()
+            .border_1()
+            .border_color(color(KEYCAP_BORDER))
+            .child(cap(TEXT_HINT))
     }
 }
 
-/// A keycap holding an icon (the return key).
-pub fn kbd_icon(i: Icon) -> Div {
-    div()
-        .h(u(18.))
-        .min_w(u(18.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(4.5))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .flex_none()
-        .child(icon(i, u(11.), color(TEXT_HINT)))
-}
-
-/// State of a thread: the small dot beside its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DotState {
-    /// Nothing is drawn (the slot keeps no width).
     None,
-    /// Waiting on you: warm orange.
     Waiting,
-    /// Running: a grey dot in a halo.
     Running,
-    /// Idle: faint grey.
     Idle,
-    /// Done: hint grey.
-    Done,
-    /// On the selected tab: near-white on the accent fill.
     OnAccent,
 }
 
-/// A status dot at its natural size: waiting, idle and done 6.5, running a 13 px ring round the
-/// core (canvas-1 Parked dots, canvas-2/3 running dots).
 pub fn dot(state: DotState) -> Div {
     let core = match state {
         DotState::OnAccent => 8.,
@@ -144,15 +153,13 @@ pub fn dot(state: DotState) -> Div {
     dot_sized(state, core)
 }
 
-/// A status dot whose core is `core` design px wide (a running dot's ring is twice that).
 pub fn dot_sized(state: DotState, core: f32) -> Div {
     let d = div().flex_none().size(u(core)).rounded_full();
     match state {
         DotState::None => div().w(u(0.)),
         DotState::Waiting => d.bg(color(PRIMARY_WARM)),
-        DotState::Idle | DotState::Done => d.bg(color(TEXT_FAINT)),
+        DotState::Idle => d.bg(color(TEXT_FAINT)),
         DotState::OnAccent => d.bg(color(TEXT)),
-        // The ring overhangs the core without taking layout width (canvas-1 title x).
         DotState::Running => div()
             .relative()
             .flex_none()
@@ -170,7 +177,6 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
     }
 }
 
-/// Count badge on the rail's inbox: warm orange disc, grows for two digits.
 pub fn badge(n: u32) -> Div {
     text_w(10., TEXT, WEIGHT_SEMIBOLD)
         .h(u(16.))
@@ -185,47 +191,6 @@ pub fn badge(n: u32) -> Div {
         .child(SharedString::from(n.to_string()))
 }
 
-/// 16 px checkbox: empty outline, or filled with a check.
-pub fn checkbox(checked: bool) -> Div {
-    let b = div()
-        .size(u(16.))
-        .flex_none()
-        .rounded(u(4.))
-        .flex()
-        .items_center()
-        .justify_center();
-    if checked {
-        b.bg(color(CHECKBOX_FILL))
-            .child(icon(Icon::Check, u(12.), color(MENU_CARD)))
-    } else {
-        b.border_1().border_color(color(CHECKBOX_BORDER))
-    }
-}
-
-/// 36 x 21 toggle. On: light track, dark knob at the right. Off: dark track, grey knob at the left.
-pub fn toggle(on: bool) -> Div {
-    let knob = div()
-        .size(u(15.))
-        .rounded_full()
-        .bg(color(if on { MENU_CARD } else { TEXT_HINT }));
-    let t = div()
-        .w(u(36.))
-        .h(u(21.))
-        .flex_none()
-        .rounded_full()
-        .px(u(3.))
-        .flex()
-        .items_center()
-        .bg(color(if on { TOGGLE_ON } else { KEYCAP_BORDER }));
-    if on {
-        t.justify_end().child(knob)
-    } else {
-        t.justify_start().child(knob)
-    }
-}
-
-/// Slider: 4 px track, filled up to `fraction` (0..1), 16 px thumb. `width` in design px. The
-/// fill and thumb are the accent's outline and text tones (menu.css `.slider`).
 pub fn slider(fraction: f32, width: f32) -> Div {
     let f = fraction.clamp(0., 1.);
     let thumb = 16.;
@@ -262,25 +227,70 @@ pub fn slider(fraction: f32, width: f32) -> Div {
         )
 }
 
-/// Context meter: ten 3 x 11 bars, the first `filled` bright, then the "11.8k" label in mono.
-pub fn context_meter(filled: usize, label: &str) -> Div {
-    let bars = (0..10).map(|i| {
-        div()
-            .w(u(3.))
-            .h(u(11.))
-            .flex_none()
-            .rounded(u(1.))
-            .bg(color(if i < filled { TEXT_SECONDARY } else { TAG_FILL }))
-    });
-    div()
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .child(div().flex().items_center().gap(u(2.)).children(bars))
-        .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
+#[derive(IntoElement, Clone, Debug, Default, PartialEq)]
+pub struct ContextMeter {
+    pub share: Option<f32>,
+    pub inherited: Option<f32>,
+    pub warn: bool,
+    pub label: SharedString,
+    pub open: bool,
 }
 
-/// Overlay shown over a chat window while dragging files onto it (M60, artifact `.play .cdrop`).
+pub const METER_GROUP: &str = "context-meter";
+
+impl ContextMeter {
+    fn number_ink(&self, hovered: bool) -> u32 {
+        if self.warn {
+            WARN_AMBER
+        } else if self.open || hovered {
+            TEXT
+        } else {
+            TEXT_HINT
+        }
+    }
+}
+
+impl RenderOnce for ContextMeter {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let share = self.share.map(|s| s.clamp(0., 1.));
+        let to = share.unwrap_or(0.);
+        let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
+        let base = self.inherited.map(|s| s.clamp(0., 1.));
+        let lit = if self.warn { WARN_AMBER } else { TEXT };
+        let (number, hovered) = (self.number_ink(false), self.number_ink(true));
+        let bars = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let k = b.size.height / METER_H;
+                let dot = f32::from(k) * window.scale_factor();
+                let mut bar = |x: f32, w: f32, c: u32| {
+                    let at = b.origin + point(k * x, px(0.));
+                    window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
+                };
+                let wide = (METER_BAR * dot).round().max(1.) / dot;
+                for i in 0..(METER_W / METER_STEP).ceil() as usize {
+                    let x = (i as f32 * METER_STEP * dot).round() / dot;
+                    bar(x, wide.min(METER_W - x), METER_TRACK);
+                }
+                if share.is_some() {
+                    bar(0., (now * METER_W).max(METER_BAR), lit);
+                }
+                if let Some(base) = base {
+                    bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
+                }
+            },
+        )
+        .flex_none()
+        .w(u(METER_W))
+        .h(u(METER_H));
+        div().flex().items_center().gap(u(9.)).child(bars).child(
+            mono(TYPE_KEYCAP, number)
+                .group_hover(METER_GROUP, move |s| s.text_color(color(hovered)))
+                .child(self.label),
+        )
+    }
+}
+
 pub fn drop_overlay() -> Div {
     div()
         .debug_selector(|| "chat-drop-overlay".into())
@@ -288,7 +298,8 @@ pub fn drop_overlay() -> Div {
         .inset(u(10.))
         .rounded(u(10.))
         .border_2()
-        .border_color(color(ACCENT_OUTLINE))
+        .border_dashed()
+        .border_color(color(ACCENT))
         .bg(color_a(DROP_OVERLAY_BG_A))
         .flex()
         .items_center()
@@ -300,36 +311,28 @@ pub fn drop_overlay() -> Div {
         )
 }
 
-/// Anything that can sit in a row: lets callers pass `AnyElement`s without ceremony.
-pub fn any(e: impl IntoElement) -> AnyElement {
-    e.into_any_element()
-}
-
-/// A pill whose word changes slides the new one up into place (UX page `pillSwap`). The first
-/// draw is still: only a change plays, every time.
 #[derive(IntoElement)]
 pub struct Swap {
     key: ElementId,
     value: SharedString,
     child: Div,
-    ms: u64,
+    motion: motion::Motion,
 }
 
 pub fn swap(
     key: impl Into<ElementId>,
     value: impl Into<SharedString>,
-    ms: u64,
+    motion: motion::Motion,
     child: Div,
 ) -> Swap {
     Swap {
         key: key.into(),
         value: value.into(),
         child,
-        ms,
+        motion,
     }
 }
 
-/// The value last drawn and how many times it has changed.
 #[derive(Default)]
 struct Swaps {
     value: SharedString,
@@ -337,7 +340,6 @@ struct Swaps {
 }
 
 impl Swaps {
-    /// Draw `value`; the number of the swap to play (0: none yet).
     fn see(&mut self, value: &SharedString) -> usize {
         if self.value != *value {
             self.value = value.clone();
@@ -355,11 +357,10 @@ impl RenderOnce for Swap {
         if count == 0 {
             return self.child.into_any_element();
         }
-        motion::animate_eased(
+        motion::play(
             self.child.relative(),
             (self.key, count.to_string()),
-            motion::dur(self.ms),
-            motion::ease_lift,
+            self.motion,
             |d, t| d.top(u(motion::SWAP_RISE * (1. - t))).opacity(t),
         )
     }
@@ -368,6 +369,22 @@ impl RenderOnce for Swap {
 #[cfg(test)]
 mod swap_tests {
     use super::*;
+
+    #[test]
+    fn the_context_number_is_bright_when_open_or_hovered_and_amber_when_nearly_full() {
+        let of = |open, warn| {
+            let m = ContextMeter {
+                open,
+                warn,
+                ..Default::default()
+            };
+            (m.number_ink(false), m.number_ink(true))
+        };
+        assert_eq!(of(false, false), (TEXT_HINT, TEXT));
+        assert_eq!(of(true, false), (TEXT, TEXT));
+        assert_eq!(of(false, true), (WARN_AMBER, WARN_AMBER));
+        assert_eq!(of(true, true), (WARN_AMBER, WARN_AMBER));
+    }
 
     #[test]
     fn a_swap_plays_on_each_change_and_not_on_the_first_draw() {

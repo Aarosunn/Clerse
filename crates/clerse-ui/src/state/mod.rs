@@ -1,51 +1,64 @@
-//! Everything the window shows, as plain data, plus the rules that change it.
+//! Everything the window shows, as plain data, plus the rules that change it. No gpui: keys, daemon
+//! events and answers go through `Model` methods that return the calls to send.
 //!
-//! No gpui in here on purpose: keys, daemon events and daemon responses all go
-//! through `Model` methods that return the protocol calls to send, so the whole
-//! UI behaviour is unit-testable without a window or a socket.
-//!
-//! Key names (what `Model::key` receives): a printable character is itself
-//! (`"j"`, `"G"`, `"+"`, `" "`); named keys are `"enter"`, `"escape"`,
-//! `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`,
-//! `"end"`; control chords are `"ctrl-n"` etc.
+//! Key names (what `Model::key` receives): a printable character is itself (`"j"`, `"G"`, `" "`);
+//! named keys are `"enter"`, `"escape"`, `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`,
+//! `"down"`, `"home"`, `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
-    CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall,
-    ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
+    Account, AccountId, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput,
+    Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
+    ToolPermission, TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::chat::queue::Message;
+use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
+use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::undo::{Entry, Placements, Surface, Token, Undo};
+use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
-/// The top-level view in live mode (`c`, `tab`).
+pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
+pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
+
+fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
+    match account {
+        Some(a) if a.driver == Driver::Unknown => (a.driver, &a.name),
+        a => {
+            let driver = a.map_or(Driver::Claude, |a| a.driver);
+            (driver, crate::derive::agent_name(driver))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Canvas,
     Menu,
 }
 
-/// The popups that grow out of a chat's left edge (artifact `.vlib`, `.cside`, `.tpanel`): only
-/// one is open at a time, so it is one field of the model, not a flag each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    Data(String),
+    Refused,
+    Lost,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPopup {
-    /// The chat's Views list (`a`, the left radial's Views button).
     Views,
-    /// The btw panel (`+` > btw, `B`, the left radial's clock): one panel, two modes.
     Btw(BtwMode),
-    /// The tool panel of a finished group of reads or searches (a click on its line).
+    Side(side_windows::SideKey),
     Tools,
 }
 
-/// What the btw panel shows (`#side-q`: its `data-hv` attribute).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtwMode {
-    /// The box and the answer to what was asked.
     Ask,
-    /// The window's past btws as a list, `open` the one shown in full (one at a time).
     History { open: Option<AsideId> },
 }
 
@@ -53,13 +66,10 @@ pub enum BtwMode {
 pub enum Mode {
     Normal,
     Insert,
-    /// A permission request is on screen; only its keys work.
     Modal,
-    /// The one-line "add project path" input (ctrl-n).
     AddProject,
 }
 
-/// A one-line text field: the text and a cursor (a byte offset on a char boundary).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Input {
     pub text: String,
@@ -78,49 +88,31 @@ impl Input {
     }
 
     pub fn insert(&mut self, s: &str) {
-        // ponytail: one-line field; pasted newlines become spaces. Multi-line prompts
-        // need a real editor element.
         let s = s.replace(['\n', '\r'], " ");
         self.text.insert_str(self.cursor, &s);
-        self.cursor += s.len();
+        self.cursor = ceil_boundary(&self.text, self.cursor + s.len());
     }
 
-    fn prev_boundary(&self) -> usize {
-        self.text[..self.cursor]
-            .char_indices()
-            .last()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn next_boundary(&self) -> usize {
-        self.text[self.cursor..]
-            .chars()
-            .next()
-            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
-    }
-
-    /// Handles an editing key; returns false if the key is not an editing key.
     fn edit(&mut self, key: &str) -> bool {
         match key {
             "backspace" => {
-                let at = self.prev_boundary();
+                let at = prev_boundary(&self.text, self.cursor);
                 self.text.replace_range(at..self.cursor, "");
-                self.cursor = at;
+                self.cursor = ceil_boundary(&self.text, at);
             }
             "delete" => {
-                let end = self.next_boundary();
+                let end = next_boundary(&self.text, self.cursor);
                 self.text.replace_range(self.cursor..end, "");
+                self.cursor = ceil_boundary(&self.text, self.cursor);
             }
-            "left" => self.cursor = self.prev_boundary(),
-            "right" => self.cursor = self.next_boundary(),
+            "left" => self.cursor = prev_boundary(&self.text, self.cursor),
+            "right" => self.cursor = next_boundary(&self.text, self.cursor),
             "home" | "ctrl-a" => self.cursor = 0,
             "end" | "ctrl-e" => self.cursor = self.text.len(),
             "ctrl-u" => {
                 self.text.replace_range(..self.cursor, "");
                 self.cursor = 0;
             }
-            // A single char, or a multi-codepoint cluster (emoji, combining marks):
-            // every key name is ASCII, so non-ASCII text can't be one.
             k if k.chars().count() == 1 || !k.is_ascii() => self.insert(k),
             _ => return false,
         }
@@ -128,44 +120,86 @@ impl Input {
     }
 }
 
-/// One question of an `AskUserQuestion` request, pulled out of its JSON input.
+type Words = (NodeId, String);
+
+pub type HalfGiven = (usize, Map<String, Value>, Ticks);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     pub question: String,
     pub header: String,
-    /// `(label, description)`
     pub options: Vec<(String, String)>,
+    pub optional: bool,
+    pub typed: bool,
+    pub several: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Ticks {
+    pub options: std::collections::BTreeSet<usize>,
+    pub words: Option<String>,
+    pub none: bool,
+}
+
+pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let mut all = vec![];
+    for (question, said) in answers {
+        let q = qs.iter().find(|q| q.question == *question);
+        let own = |said: &str| q.is_some_and(|q| q.options.iter().all(|o| o.0 != said));
+        let said = match said {
+            Value::Array(several) => &several[..],
+            one => std::slice::from_ref(one),
+        };
+        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
+            true => format!("\u{201c}{s}\u{201d}"),
+            false => s.to_string(),
+        }));
+    }
+    all.join(", ")
+}
+
+const LEAVE_EMPTY: &str = "leave it empty";
+
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
-    let Some(list) = req.input.get("questions").and_then(Value::as_array) else {
+    let mut qs = questions_in(&req.input);
+    if req.driver == Driver::Claude {
+        qs.iter_mut().for_each(|q| q.typed = true);
+    }
+    qs
+}
+
+pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     list.iter()
-        .map(|q| Question {
-            question: text(q, "question"),
-            header: text(q, "header"),
-            options: q
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|opts| {
-                    opts.iter()
-                        .map(|o| (text(o, "label"), text(o, "description")))
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|q| {
+            let options = q.get("options").and_then(Value::as_array);
+            let mut options: Vec<_> = (options.into_iter().flatten())
+                .map(|o| (text(o, "label"), text(o, "description")))
+                .collect();
+            let optional = q.get("optional").and_then(Value::as_bool) == Some(true);
+            options.extend(optional.then(|| (LEAVE_EMPTY.into(), String::new())));
+            Question {
+                question: text(q, "question"),
+                header: text(q, "header"),
+                options,
+                optional,
+                typed: q.get("typed").and_then(Value::as_bool) == Some(true),
+                several: q.get("multiSelect").and_then(Value::as_bool) == Some(true),
+            }
         })
         .collect()
 }
 
-/// An AskUserQuestion with at least one question; anything else (including a
-/// malformed one) gets the plain allow/deny modal.
+const NO_CARD: &str =
+    "a request waits at a message that is not shown: answer it in the Hub, Waiting";
+
 pub fn is_question(req: &PermissionRequest) -> bool {
-    req.tool_name == "AskUserQuestion" && !questions(req).is_empty()
+    req.kind == ToolKind::Question && !questions(req).is_empty()
 }
 
-/// `~` / `~/x` → home directory; anything else unchanged.
 pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     match (home, path.strip_prefix('~')) {
         (Some(h), Some("")) => h.to_string(),
@@ -176,8 +210,6 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// The socket and data paths for display. `clerse_protocol` panics when it has neither a home
-/// nor an override, so those cases show nothing.
 fn daemon_paths(home: Option<&str>) -> (String, String) {
     let set = |k| std::env::var_os(k).is_some();
     if home.is_none() && !(set("CLERSE_SOCKET") && set("CLERSE_DATA_DIR")) {
@@ -190,8 +222,6 @@ fn daemon_paths(home: Option<&str>) -> (String, String) {
     )
 }
 
-/// The inverse of [`expand_tilde`] for display: a path under `home` starts with `~`; anything
-/// else is unchanged.
 pub fn tildify(path: &str, home: Option<&str>) -> String {
     let Some(h) = home
         .map(|h| h.trim_end_matches('/'))
@@ -206,22 +236,25 @@ pub fn tildify(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// Ignores keys right after a permission modal's front request changes, so a
-/// keystroke aimed at something else can't answer it. Clock is injected.
+/// How long a card that comes to the front takes no key (ADR 0012, "a letter typed as text").
 pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
 pub struct ModalGuard {
-    front: Option<String>,
+    front: Option<(String, usize)>,
     since_ms: u64,
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<&str>, now_ms: u64) {
-        if self.front.as_deref() != front {
-            self.front = front.map(str::to_string);
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
+        if self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front {
+            self.front = front.map(|(id, n)| (id.to_string(), n));
             self.since_ms = now_ms;
         }
+    }
+
+    pub fn restart(&mut self, now_ms: u64) {
+        self.since_ms = now_ms;
     }
 
     pub fn blocks(&self, now_ms: u64) -> bool {
@@ -230,196 +263,165 @@ impl ModalGuard {
 }
 
 pub struct Model {
-    /// Every workspace, archived ones included (the lists filter them).
     pub projects: Vec<Project>,
-    /// The collections workspaces are in (`collection.list`, then `collections_updated`), in list
-    /// order. Loaded for the Hub: empty until it first shows.
     pub collections: Vec<Collection>,
     pub project: Option<ProjectId>,
-    /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
+    pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
+    places: RefCell<IdMap<NodeId, usize>>,
+    threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
-    /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
-    /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
-    /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
-    /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    pub named: Option<NodeId>,
+    pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
-    /// Where `tab` in the menu goes back to.
     view_before_menu: View,
-    /// Where Esc/answering a modal returns to.
     prev_mode: Mode,
     pub prompt: Input,
     pub path_input: Input,
-    /// Pending permission requests, oldest first; the front one is on screen.
     pub permissions: Vec<PermissionRequest>,
-    /// Resolved denial/deferral reason text by `tool_use_id` (M37: carries custom reply text).
-    pub permission_reasons: HashMap<String, String>,
-    /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
+    picked_card: Option<String>,
+    no_card: HashSet<String>,
     pub question_answers: HashMap<String, String>,
-    /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
+    pub own_words: bool,
+    pub ticked: Ticks,
     answers: Map<String, Value>,
+    answers_of: Option<String>,
+    answers_kept: HashMap<String, HalfGiven>,
+    picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
-    /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
-    /// The composer's model / effort / permission choices for the next send, set by the view from
-    /// its per-thread controls just before it submits. Empty = send nothing, daemon defaults.
-    pub turn_options: clerse_protocol::TurnOptions,
-    /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
-    /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
+    pub turn_options: TurnOptions,
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
-    /// The daemon's stored permission mode by window head node (`chat.get_mode` / `chat.set_mode`
-    /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
-    /// The pill shows this and nothing optimistic.
-    modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
-    /// Shown chains' tips whose window this connection has read (asked once per tip; forgotten on
-    /// a lost socket so every shown window is read again).
+    modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
-    /// The head of the daemon window each node belongs to, as the daemon named it in a
-    /// `chat.get_mode` / `chat.set_mode` / `chat.clear` answer for that node (ADR 0013). Kept
-    /// across a lost socket (shown meanwhile); the next read replaces it.
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
-    /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
-    /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
-    commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
-    /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
-    commands_asked: BTreeSet<NodeId>,
-    /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
-    /// `/` list only rebuilds and re-filters when the commands actually changed.
+    commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
+    commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
-    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    heard: heard::Heard,
+    listed: Vec<Call>,
+    lists_again: Vec<Call>,
+    lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
-    /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
-    /// keeps them across restarts; they are not nodes.
+    shells: crate::chat::shells::Book,
+    pub running_shells: Vec<clerse_protocol::Shell>,
+    pub shell_ask: Option<shells::ShellAsk>,
+    agent_chats: agents::AgentChats,
     pub asides: Vec<Aside>,
-    /// Daemon Views of the open project, oldest first (`view.list`, then `view_updated` /
-    /// `view_deleted` and the answers to this client's own `view.*` calls).
     pub views: Vec<clerse_protocol::View>,
-    /// Bumped each time View content comes into `views` (a list, an update, an answer): every
-    /// image string there arrived that way, so while it is unchanged each is still the string
-    /// the image cache decoded (`viewer::ImageCache`).
+    unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    /// The `view.create`s of texts by another window that ours went over; whether each is on its
+    /// way.
+    other_texts: Vec<(Call, bool)>,
+    pub(crate) view_calls: Vec<Call>,
+    again: Vec<lost::Again>,
+    lost_clicks: Vec<lost::LostClick>,
+    /// Those that were not done, and whether that is sure.
+    lost_said: Vec<(&'static str, bool)>,
+    /// Refused names, for their fields; whether it was the one in the tab.
+    pub(crate) names_back: Vec<(NodeId, bool, String)>,
+    /// Descriptions the daemon has not confirmed; whether each has to go again.
+    abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     pub views_rev: u64,
-    /// Plans by the node they are stored at: `plan.get` of each thread tip that used a Task tool
-    /// (on load), then `plan_updated`. Read them with `plan_at` (nearest ancestor, as the daemon).
+    pub(super) closed_with: HashMap<u64, Vec<Call>>,
     pub plans: HashMap<NodeId, Vec<PlanTask>>,
-    /// The open project's saved canvas (`canvas.get`); `None` until it answers. `set_layout`
-    /// changes it here at once and saves it.
     pub layout: Option<CanvasLayout>,
-    /// Requests this client answered whose `permission_resolved` has not arrived yet.
+    pub(super) layout_old: bool,
+    pub(super) layout_stored: Option<CanvasLayout>,
+    pub(super) layout_refused: bool,
+    pub(super) layout_derived: HashMap<NodeId, SectionLayout>,
+    pub layout_came: bool,
     answered: Vec<PermissionRequest>,
-    /// The popup out of the selected chat's left edge, if one is open (canvas). One at a time:
-    /// opening one replaces the other.
     pub left_popup: Option<LeftPopup>,
-    /// Undo / redo stacks, one per surface (`u` / `ctrl-r`; `act` records an action).
     pub undo: Undo,
-    /// UI-only steps an undo / redo took or did, until the workbench applies them.
     pub local_steps: Vec<crate::undo::Local>,
-    /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
-    pub btw_armed: bool,
-    /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
-    pub refused_ask: Option<(NodeId, String)>,
-    /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
+    pub refused_asks: Vec<(NodeId, String)>,
+    lost_reasons: HashMap<String, Words>,
+    sent_words: HashMap<String, Words>,
+    lost_answers: HashMap<String, lost_answers::LostAnswer>,
+    pub(crate) set_aside: Vec<unsent::Unsent>,
+    pub(crate) card_replaced: bool,
     pub clear_busy: bool,
-    /// The files of the last `project.files` answer, with the letters it was asked for, until
-    /// the composer's `@` list takes it.
+    cleared: Vec<NodeId>,
     files_answer: Option<(String, Vec<String>)>,
-    /// The letters of the newest `project.files` asked: answers run in parallel in the daemon,
-    /// so an older query's answer can come last and must not replace this one's.
     files_asked: Option<String>,
-    /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
-    /// Chats (root ids) with a `chat.describe` out: their row says "Claude will rewrite".
     pub(crate) describing: BTreeSet<NodeId>,
-    /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
-    queued_attachments: Vec<AttachmentInput>,
+    pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
-    /// The daemon has answered the first `project.list` of this run (the launch splash waits for it).
     pub loaded: bool,
-    /// First `g` of `g g` seen.
+    opening: Option<start::Opening>,
+    writes_when_loaded: Option<ProjectId>,
     pending_g: bool,
-    /// Prompt typed in an empty project: sent once `branch.create` answers.
-    queued_prompt: Option<String>,
-    /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
-    /// Dropped when the editor closes (back to Normal).
+    first_message: Option<picked_mode::FirstMessage>,
+    first_returned: Vec<picked_mode::FirstMessage>,
+    picked_mode: picked_mode::Picked,
     pub resend: Option<NodeId>,
-    /// The node each `turn.send` / `turn.resend` written to the daemon and not answered yet goes
-    /// from (its `node_id`): the turn has no node of its own to see until the answer comes.
-    turns_out: Vec<NodeId>,
+    pub in_place: HashMap<NodeId, NodeId>,
+    turns_out: Vec<TurnOut>,
+    asks_out: Vec<TurnOut>,
+    lost_sends: Vec<(TurnOut, Call)>,
+    pub(crate) keys_to_box: bool,
+    pub(crate) coming: coming::AllComing,
+    shown_edits_out: Vec<(NodeId, String)>,
+    pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
-    /// For expanding `~` in the add-project path.
     pub home: Option<String>,
-    /// The daemon's socket and data directory as the Hub's Daemon page shows them (home as `~`),
-    /// resolved once at start (`CLERSE_SOCKET` is set by then). Empty where they cannot be
-    /// resolved (no home and no override). Tests set them.
     pub daemon_paths: (String, String),
-    /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
-    /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
+    pub(super) closed: Option<String>,
+    unreachable: Option<NoDaemon>,
+    pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
-    /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
-    /// with `settings.set project:<id> ui.fork_heads`.
-    pub fork_heads: BTreeSet<NodeId>,
-    /// The menu's cursor, screen and text fields (`hub::live`).
     pub menu: MenuState,
-    /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
-    /// (tests never touch the data dir).
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
-    /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
-    /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
-    menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
-    /// The selection each workspace had when it was left: put back on return, with its camera,
-    /// so actions on "the selected message" never land on a chat off screen.
+    menu_agents: HashMap<ProjectId, Vec<Driver>>,
     left_selection: HashMap<ProjectId, NodeId>,
-    /// `global/permission_timeout_secs`, read when the menu opens.
     pub timeout_secs: Option<u64>,
-    /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
-    /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
-    /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
+    pub opened_at_chat: bool,
+    pub(crate) opened_on: start::OpenedOn,
     menu_list_pending: bool,
-    /// The New button asked for the folder picker: the view takes this after each key or click
-    /// and opens the system dialog (a view action, so the pure model only flags it).
+    refused: Vec<Call>,
+    pub(super) subscribed: Option<ProjectId>,
     pub pick_folder: bool,
-    /// `view.create` calls the daemon refused since the view last took this count: each one's
-    /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
-    pub views_refused: usize,
-    /// Replies moved into a note View whose `view.create` has not answered: the reply and the
-    /// note's text. The answer gives the View its id, which the one undo step needs (M23).
+    pub views_made: Vec<clerse_protocol::ViewId>,
+    pub first_texts: Vec<(NodeId, String)>,
     pub reply_notes: Vec<(NodeId, String)>,
-    /// Waiting's `c` asked to copy this text: the view takes it after each key or click and puts
-    /// it on the clipboard (a view action, like `pick_folder`).
     pub clipboard: Option<String>,
-    /// The time zone the Hub's "Last active" and day groups read in: UTC (tests, fixtures)
-    /// until the live app sets the system's.
     pub tz: crate::hub::live::when::Tz,
-    /// The live app's: [`Self::tz`] is the system zone, read again each time the Hub opens
-    /// ([`Self::menu_refresh`]), so a changed zone shows without a restart.
     pub system_tz: bool,
-    /// `project_activity` per workspace since connecting (`hub::live::Live::activity`);
-    /// cleared on disconnect.
     pub activity: HashMap<ProjectId, Option<i64>>,
-    /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
-    /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
-    /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
+    pub folders: Vec<FolderAnswered>,
+    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    folder_waits: Vec<clerse_protocol::Agent>,
+    pub returned: Vec<(NodeId, Message)>,
+    pub(crate) went_on: Vec<(NodeId, Message)>,
+    pub questions_wait: Option<bool>,
     pub on_timeout: Option<String>,
-    /// `global/usage.claude`, read when the Hub opens and updated live by `usage_updated`.
-    pub claude_usage: Option<ClaudeUsage>,
-    /// `usage.cost`, read when the Hub opens.
+    pub accounts: Vec<Account>,
+    pub usage: Vec<AccountUsage>,
     pub cost_report: Option<CostReport>,
 }
 
-/// What a timed-out request does besides being denied ("continue" or "stop").
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
-/// The settings the menu may write; `global/claude_bin` never.
-const MENU_SETTINGS: [&str; 3] = ["permission_timeout_secs", "model", ON_TIMEOUT];
+const QUESTIONS_WAIT: &str = "questions_wait";
+
+const MENU_SETTINGS: [&str; 4] = [
+    "permission_timeout_secs",
+    "model",
+    ON_TIMEOUT,
+    QUESTIONS_WAIT,
+];
 
 impl Model {
     pub fn new(cwd: &str) -> Self {
@@ -430,9 +432,14 @@ impl Model {
             collections: vec![],
             project: None,
             nodes: vec![],
+            nodes_of: None,
             depth: vec![],
+            threads: Default::default(),
+            places: RefCell::default(),
             selected: None,
             followed: None,
+            named: None,
+            left: None,
             mode: Mode::Normal,
             view: View::Canvas,
             view_before_menu: View::Canvas,
@@ -440,70 +447,128 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
-            permission_reasons: HashMap::new(),
+            picked_card: None,
+            no_card: HashSet::new(),
             question_answers: HashMap::new(),
             option_cursor: 0,
+            own_words: false,
+            ticked: Ticks::default(),
             answers: Map::new(),
+            answers_of: None,
+            answers_kept: HashMap::new(),
+            picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            heard: Default::default(),
+            listed: vec![],
+            lists_again: vec![],
+            lists_failed: vec![],
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
             commands_rev: 0,
             agents: Default::default(),
+            shells: Default::default(),
+            running_shells: vec![],
+            shell_ask: None,
+            agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
+            unsaved: Default::default(),
+            other_texts: vec![],
+            view_calls: vec![],
+            abouts: Default::default(),
             views_rev: 0,
+            closed_with: HashMap::new(),
             plans: HashMap::new(),
             layout: None,
+            layout_old: false,
+            layout_stored: None,
+            layout_refused: false,
+            layout_derived: HashMap::new(),
+            layout_came: false,
             answered: vec![],
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
-            btw_armed: false,
-            refused_ask: None,
+            refused_asks: vec![],
+            lost_reasons: HashMap::new(),
+            sent_words: HashMap::new(),
+            lost_answers: HashMap::new(),
+            set_aside: vec![],
+            card_replaced: false,
             clear_busy: false,
+            cleared: vec![],
+            again: vec![],
+            lost_clicks: vec![],
+            lost_said: vec![],
+            names_back: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
             describing: BTreeSet::new(),
             attachments: vec![],
-            queued_attachments: vec![],
+            fetched: vec![],
             turn_options: Default::default(),
             help: false,
             connected: false,
             loaded: false,
+            opening: None,
+            writes_when_loaded: None,
             pending_g: false,
-            queued_prompt: None,
+            first_message: None,
+            first_returned: vec![],
+            picked_mode: Default::default(),
             resend: None,
             cwd: cwd.to_string(),
             home,
             daemon_paths,
             error_status: None,
+            closed: None,
+            unreachable: None,
+            pressed: None,
             status_node: None,
-            fork_heads: BTreeSet::new(),
+            in_place: HashMap::new(),
             turns_out: Vec::new(),
+            asks_out: Vec::new(),
+            lost_sends: Vec::new(),
+            keys_to_box: false,
+            coming: Default::default(),
+            shown_edits_out: vec![],
+            shown_edits_back: vec![],
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
-            menu_forks: HashMap::new(),
+            menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            opened_at_chat: false,
+            opened_on: Default::default(),
             menu_list_pending: false,
+            refused: vec![],
+            subscribed: None,
             pick_folder: false,
-            views_refused: 0,
+            views_made: vec![],
+            first_texts: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),
             system_tz: false,
             activity: HashMap::new(),
             allow_rules: vec![],
+            folders: vec![],
+            folder_asks: HashMap::new(),
+            folder_waits: vec![],
+            returned: vec![],
+            went_on: vec![],
+            questions_wait: None,
             on_timeout: None,
-            claude_usage: None,
+            accounts: vec![],
+            usage: vec![],
             cost_report: None,
         }
     }
@@ -513,21 +578,16 @@ impl Model {
         self.error_status = Some(msg);
     }
 
-    /// `call` did not happen (refused, or offline so never sent): put back what the Hub moved for
-    /// it ahead of the answer (a collection delete's sidebar focus, the marks and the cut a move
-    /// or an archive took).
     pub(super) fn hub_refused(&mut self, call: &Call) {
         match call {
             Call::CollectionDelete { collection_id } => {
-                menu_live::collection_refused(&mut self.menu, *collection_id)
+                menu_live::collection_refused(&mut self.menu, *collection_id);
             }
             Call::ProjectUpdateMany { .. } => menu_live::update_refused(&mut self.menu, call),
             _ => {}
         }
     }
 
-    /// An error the user must see wherever they are: the canvas status line and, while the Hub
-    /// shows, its toast (the Hub does not draw the canvas status).
     pub fn notice(&mut self, msg: String) {
         if self.view == View::Menu {
             self.menu.say(msg.clone());
@@ -535,12 +595,20 @@ impl Model {
         self.set_error(msg);
     }
 
-    /// Pin the current status to `node`: only the composer of that node's window shows it.
+    fn refused(&mut self, call: &Call, e: &RpcError) {
+        eprintln!("clerse: {}: {}", method_name(call), e.message);
+        self.notice(sentence(&e.message));
+    }
+
+    fn unread(&mut self, call: &Call) {
+        eprintln!("clerse: {}: the answer does not read", method_name(call));
+        self.notice("Clerse could not read the daemon's answer".into());
+    }
+
     fn scope_status(&mut self, node: NodeId) {
         self.status_node = Some((node, self.status.clone()));
     }
 
-    /// The node whose window alone shows the current status (None: every composer shows it).
     pub fn status_scope(&self) -> Option<NodeId> {
         self.status_node
             .as_ref()
@@ -552,30 +620,15 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Nodes that start a window of their own: the persisted fork heads plus every btw's branch
-    /// (a btw turned into a branch at the newest reply is that reply's only child, and must
-    /// still draw as a branch). UI-only: nothing is written back (review-p4).
-    pub fn window_heads(&self) -> BTreeSet<NodeId> {
-        let mut heads = self.fork_heads.clone();
-        heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
-        heads
+    pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
+        self.modes.get(&head).map(|&(mode, _)| mode)
     }
 
-    /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
-    pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.modes.get(&head).copied().unwrap_or_default()
-    }
-
-    /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
-    /// carries it, as `node.list` does after a reconnect, so the divider is derived from nodes
-    /// alone. True when this moved the window on (an answer repeating an event does not).
     fn remember_epoch(&mut self, head: NodeId, epoch: u32) -> bool {
         let Some(i) = self.index_of(head) else {
             return false;
         };
         let content = &mut self.nodes[i].content;
-        // A window with no clear yet is in the epoch its head was made in (a branch made after
-        // a clear starts above 0).
         let moved = epoch
             > content
                 .window_session_epoch
@@ -586,17 +639,14 @@ impl Model {
         moved
     }
 
-    /// A `chat.clear` answer or `chat_cleared` event: whichever arrives first moves the window's
-    /// epoch and says so; the other repeats it and says nothing (no-op clears say nothing).
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
+            self.cleared.push(head);
             self.status = "chat cleared: your next message starts a fresh session".into();
             self.scope_status(head);
         }
     }
 
-    /// The read of the current workspace's files matching `query` (the composer's `@word`).
-    /// Remembers `query` as the newest asked: only its answer is kept (`take_files_answer`).
     pub fn files_request(&mut self, query: &str) -> Option<Call> {
         let call = Call::ProjectFiles {
             project_id: self.project?,
@@ -607,95 +657,199 @@ impl Model {
         Some(call)
     }
 
-    /// The newest `project.files` answer, once: the letters it was asked for and the paths, in
-    /// the daemon's order.
     pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
         self.files_answer.take()
     }
 
-    /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.
+    pub fn take_cleared(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.cleared)
+    }
+
     pub fn take_clear_busy(&mut self) -> bool {
         std::mem::take(&mut self.clear_busy)
     }
 
-    fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
-        self.modes.insert(head, mode);
+    fn remember_mode(
+        &mut self,
+        head: NodeId,
+        mode: clerse_protocol::PermissionMode,
+        cli: Option<Driver>,
+    ) {
+        self.modes.insert(head, (mode, cli));
     }
 
-    /// An answer about `node`'s window named its head.
     fn remember_window(&mut self, node: NodeId, head: NodeId) {
         self.daemon_windows.insert(node, head);
     }
 
-    /// The head of the daemon window `node` belongs to, once an answer about `node` named it.
     pub fn daemon_window(&self, node: NodeId) -> Option<NodeId> {
         self.daemon_windows.get(&node).copied()
     }
 
-    /// The read of the window a shown chain's `tip` belongs to: its head ([`Model::daemon_window`])
-    /// and stored mode. Once per tip and connection: a mode set while this client was away (or
-    /// before it started) only reaches it this way.
+    pub(super) fn listens(&self) -> bool {
+        self.connected && self.subscribed == self.project
+    }
+
     pub fn mode_request(&mut self, tip: NodeId) -> Option<Call> {
-        if !self.connected || !self.modes_asked.insert(tip) {
+        if !self.listens() || !self.modes_asked.insert(tip) {
             return None;
         }
         Some(Call::ChatGetMode { node_id: tip })
     }
 
-    /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and
-    /// the daemon told this client).
-    pub fn slash_commands(&self, win: NodeId) -> &[clerse_protocol::SlashCommand] {
+    pub fn slash_commands(
+        &self,
+        win: NodeId,
+        account: AccountId,
+    ) -> &[clerse_protocol::SlashCommand] {
         (self.root_of(win))
-            .and_then(|root| self.commands.get(&root))
+            .and_then(|root| self.commands.get(&(root, account)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The read of window `win`'s chat's slash commands, once per chat and connection (when the
-    /// composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
-    /// stored show meanwhile, and after a lost socket until the new read answers.
-    pub fn commands_request(&mut self, win: NodeId) -> Option<Call> {
+    pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
-        if !self.connected || !self.commands_asked.insert(root) {
+        if !self.listens() || !self.commands_asked.insert((root, account)) {
             return None;
         }
-        Some(Call::ChatCommands { node_id: root })
+        Some(Call::ChatCommands {
+            node_id: root,
+            account_id: Some(account),
+        })
     }
 
-    /// Revision of `commands`: unchanged while no chat's command list changed.
+    pub fn driver_of(&self, node: NodeId) -> Driver {
+        driver_and_agent(self.account_of(node)).0
+    }
+
+    pub fn agent_of(&self, node: NodeId) -> &str {
+        driver_and_agent(self.account_of(node)).1
+    }
+
+    pub fn cli_of(&self, account: AccountId) -> (Driver, &str) {
+        driver_and_agent(self.accounts.iter().find(|a| a.id == account))
+    }
+
+    fn account_of(&self, node: NodeId) -> Option<&Account> {
+        let own = || self.agent_chats.nodes().find(|n| n.id == node);
+        let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
+        let id = n?.account_id;
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
+    pub fn lacks(&self, node: NodeId, what: Lack) -> Option<String> {
+        lacks(&self.accounts, self.account_of(node)?.id, what)
+    }
+
+    pub fn has_agents(&self, node: NodeId) -> bool {
+        self.account_of(node).is_none_or(|a| a.capabilities.agents)
+    }
+
+    pub fn ask_models(&self) -> Vec<Call> {
+        let known = |a: &&Account| self.connected && a.driver != Driver::Unknown;
+        let ask = |a: &Account| Call::AccountModels { account_id: a.id };
+        self.accounts.iter().filter(known).map(ask).collect()
+    }
+
     pub fn commands_rev(&self) -> u64 {
         self.commands_rev
     }
 
-    /// Chat `root`'s commands, as the daemon answered or announced them.
-    fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
-        self.commands_asked.insert(root);
-        if self.commands.get(&root).map(Vec::as_slice) == Some(commands.as_slice()) {
+    fn remember_commands(
+        &mut self,
+        of: (NodeId, AccountId),
+        commands: Vec<clerse_protocol::SlashCommand>,
+    ) {
+        self.commands_asked.insert(of);
+        if self.commands.get(&of) == Some(&commands) {
             return;
         }
-        self.commands.insert(root, commands);
+        self.commands.insert(of, commands);
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
-    /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
-    /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
-    /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
-    /// badge and are answered in the Hub (review-p4 high 1).
+    fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
+        self.permissions.iter().filter(|p| {
+            Some(p.project_id) == self.project
+                && self.index_of(p.node_id).is_some()
+                && !self.is_off_canvas(p.node_id)
+                && !self.no_card.contains(&p.request_id)
+        })
+    }
+
+    pub fn cards_drawn(&mut self, drawn: &HashSet<&str>) -> bool {
+        let was = std::mem::take(&mut self.no_card);
+        let without = self.drawn_requests().map(|p| p.request_id.as_str());
+        let without = without.filter(|id| !drawn.contains(id)).map(String::from);
+        self.no_card = without.collect();
+        if self.no_card == was {
+            return false;
+        }
+        if self.no_card.iter().any(|id| !was.contains(id)) {
+            self.status = NO_CARD.into();
+        }
+        self.sync_modal();
+        true
+    }
+
+    pub fn oldest_request(&self) -> Option<&PermissionRequest> {
+        self.drawn_requests().next()
+    }
+
     pub fn front_request(&self) -> Option<&str> {
         self.front().map(|p| p.request_id.as_str())
     }
 
+    pub fn given(&self, id: &str) -> usize {
+        self.half_given(id).1.len()
+    }
+
     pub fn front(&self) -> Option<&PermissionRequest> {
-        self.permissions.iter().find(|p| {
-            Some(p.project_id) == self.project
-                && self.index_of(p.node_id).is_some()
-                && !self.is_off_canvas(p.node_id)
+        let at = self.live_selected()?;
+        let here = |p: &&PermissionRequest| p.node_id == at || self.same_window(at, p.node_id);
+        let mut waits = self.drawn_requests().filter(here);
+        let oldest = waits.next()?;
+        let picked = |p: &&PermissionRequest| self.picked_card.as_ref() == Some(&p.request_id);
+        if picked(&oldest) {
+            return Some(oldest);
+        }
+        Some(waits.find(picked).unwrap_or(oldest))
+    }
+
+    pub fn half_given(&self, id: &str) -> (usize, &Map<String, Value>, &Ticks) {
+        static NONE: std::sync::LazyLock<(Map<String, Value>, Ticks)> =
+            std::sync::LazyLock::new(Default::default);
+        if self.answers_of.as_deref() == Some(id) {
+            return (self.option_cursor, &self.answers, &self.ticked);
+        }
+        match self.answers_kept.get(id) {
+            Some((cursor, answers, ticks)) => (*cursor, answers, ticks),
+            None => (0, &NONE.0, &NONE.1),
+        }
+    }
+
+    pub fn messages(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().chain(self.agent_chats.nodes())
+    }
+
+    pub fn message(&self, id: NodeId) -> Option<&Node> {
+        (self.kept_place(id).map(|i| &self.nodes[i]))
+            .or_else(|| self.agent_chats.nodes().find(|n| n.id == id))
+            .or_else(|| self.index_of(id).map(|i| &self.nodes[i]))
+    }
+
+    pub fn index_of(&self, id: NodeId) -> Option<usize> {
+        self.kept_place(id).or_else(|| {
+            let at = self.nodes.iter().position(|n| n.id == id)?;
+            let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
+            *self.places.borrow_mut() = places.collect();
+            Some(at)
         })
     }
 
-    // ---------- reading ----------
-
-    pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+    fn kept_place(&self, id: NodeId) -> Option<usize> {
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        self.places.borrow().get(&id).copied().filter(stands)
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -705,63 +859,26 @@ impl Model {
     pub fn current_project(&self) -> Option<&Project> {
         self.projects.iter().find(|p| Some(p.id) == self.project)
     }
+}
 
-    /// Model label for the status line: the setting, else the latest one claude reported.
-    pub fn model_label(&self) -> Option<String> {
-        self.model_name.clone().or_else(|| {
-            self.nodes
-                .iter()
-                .rev()
-                .find_map(|n| n.content.model.clone())
-        })
-    }
+#[derive(Debug, Clone, Copy)]
+struct TurnOut {
+    from: NodeId,
+    stood: Option<NodeId>,
+    newest: NodeId,
+    request: u64,
+}
 
-    /// "main" while the selection is on the first-child chain from its root,
-    /// else "fork of #N" for the nearest ancestor where a later child was taken.
-    pub fn branch_label(&self) -> String {
-        let mut at = self.selected_index();
-        while let Some(i) = at {
-            let Some(parent) = self.nodes[i].parent_id.and_then(|p| self.index_of(p)) else {
-                break;
-            };
-            if parent + 1 != i {
-                return format!("fork of #{}", self.nodes[parent].id);
-            }
-            at = Some(parent);
-        }
-        "main".into()
-    }
-
-    // ---------- connection ----------
-
-    /// The live app's first screen is the menu's Home (launch → Home → a project): the first
-    /// connection then loads every project for it, not only the current one.
-    pub fn start_in_menu(&mut self) {
-        self.view = View::Menu;
-        self.menu.opened();
+impl TurnOut {
+    fn made(&self, n: &Node) -> bool {
+        n.content.send_id == Some(self.request)
     }
 }
 
-/// Claude's plan tools: the daemon builds the plan from them; the plan card stands
-/// in for their tool lines.
-pub fn is_task_tool(name: &str) -> bool {
-    matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
-}
+pub use answer::{Left, leaves_question};
+pub use no_daemon::{NoDaemon, Press};
 
-/// Settings key holding a project's fork heads (scope `project:<id>`).
-pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
-
-/// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
-pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";
-
-/// `text` on one line, at most `max` characters, "…" when cut.
-fn one_line(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match flat.char_indices().nth(max) {
-        Some((i, _)) => format!("{}…", &flat[..i]),
-        None => flat,
-    }
-}
+pub use clerse_protocol::is_task_tool;
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
@@ -771,8 +888,15 @@ fn first_line_of(text: &str) -> &str {
     text.trim().lines().next().unwrap_or("")
 }
 
+pub(crate) fn sentence(why: &str) -> String {
+    let mut rest = why.chars();
+    match rest.next() {
+        Some(first) => first.to_uppercase().chain(rest).collect(),
+        None => String::new(),
+    }
+}
+
 fn method_name(call: &Call) -> String {
-    // The serialized `method` tag is the name users see in docs (e.g. "turn.send").
     serde_json::to_value(call)
         .ok()
         .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string))
@@ -781,13 +905,29 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
-pub use about::{DESCRIPTION_MAX, edited};
+mod answer;
+pub use about::DESCRIPTION_MAX;
 mod chats;
-pub(crate) use chats::chat_root;
+pub(crate) use chats::ADD_VIEWS_WINDOW;
+pub(crate) mod coming;
 mod daemon;
+mod folder;
+mod heard;
 mod keys;
+pub mod looks;
+mod lost;
+mod lost_answers;
 mod nav;
+pub mod no_daemon;
+mod notes;
+mod picked_mode;
 mod send;
+pub(crate) use send::inherited_options;
+pub mod shells;
+pub mod side_windows;
+mod start;
+pub(crate) use start::OpenedOn;
+pub mod unsent;
 
 #[cfg(test)]
 pub(crate) mod tests;

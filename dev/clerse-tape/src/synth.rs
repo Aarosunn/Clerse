@@ -1,10 +1,9 @@
-//! Synthetic long-stream tape: a tree of finished threads plus one long streaming turn on the
-//! main chain. Built from the protocol types, deterministic (seeded PRNG), no I/O.
+//! A synthetic long-stream tape, the same for the same arguments.
 
 use crate::{Dir, Entry, Tape};
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, Outcome, Project, Request, Response, Role,
-    ToolCall, TurnStarted,
+    ToolCall, ToolKind, TurnStarted,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -68,7 +67,7 @@ const PROMPTS: &[&str] = &[
     "What breaks if two clients subscribe to the same project?",
 ];
 
-/// xorshift64*: small, fixed, seeded; enough for picking sentences.
+/// xorshift64*.
 struct Rng(u64);
 
 impl Rng {
@@ -112,7 +111,6 @@ impl Builder {
         });
     }
 
-    /// Request then its response 2 ms later; returns the request id.
     fn call(&mut self, call: Call, result: Value) {
         self.next_req += 1;
         let id = self.next_req;
@@ -143,13 +141,10 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, tools: Vec<T
             tools,
             cost_usd: assistant.then_some((40 + id) as f64 / 10_000.0),
             model: assistant.then(|| MODEL.to_owned()),
-            error: None,
-            finished_at: None,
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: assistant.then(|| format!("synth-session-{id}")),
-        x: 0.0,
-        y: 0.0,
         created_at: T0_MS + id * 1000,
     }
 }
@@ -158,13 +153,13 @@ fn edit_tool(id: NodeId) -> ToolCall {
     ToolCall {
         id: format!("toolu_synth_{id:04}"),
         name: "Edit".into(),
+        kind: ToolKind::Edit,
         input: json!({
             "file_path": "/home/user/code/demo/src/permissions.rs",
             "old_string": "const TIMEOUT_SECS: u64 = 30;",
             "new_string": "const TIMEOUT_SECS: u64 = 60;",
         }),
         result: Some("The file /home/user/code/demo/src/permissions.rs has been updated.".into()),
-        is_error: false,
         ..Default::default()
     }
 }
@@ -173,15 +168,13 @@ fn bash_tool(id: NodeId) -> ToolCall {
     ToolCall {
         id: format!("toolu_synth_{id:04}"),
         name: "Bash".into(),
+        kind: ToolKind::Command,
         input: json!({"command": "cargo test -p clerse-daemon permissions"}),
         result: Some("running 6 tests\ntest result: ok. 6 passed; 0 failed".into()),
-        is_error: false,
         ..Default::default()
     }
 }
 
-/// Nodes of `T` finished threads, in id order. Main chain: 4 turns (ids 1..=8); each of the
-/// `T-1` branches forks from a main-chain assistant node (round robin) and has 1-2 turns.
 fn tree(rng: &mut Rng, threads: usize) -> Vec<Node> {
     let mut nodes = vec![];
     let mut parent = None;
@@ -215,8 +208,6 @@ fn tree(rng: &mut Rng, threads: usize) -> Vec<Node> {
     nodes
 }
 
-/// Words of the streamed text, each with its separator: a space, or a paragraph break after
-/// a sentence now and then.
 fn stream_words(rng: &mut Rng, words: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut sep = String::new();
@@ -250,8 +241,6 @@ fn deltas(rng: &mut Rng, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// A plausible session: project.add, events.subscribe, node.list, then one `turn.send` on the
-/// last main-chain assistant node that streams `n_deltas` deltas `gap_ms` apart.
 pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let nodes = tree(&mut rng, threads.max(1));
@@ -305,6 +294,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
             prompt: prompt.into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         },
         serde_json::to_value(&started).unwrap(),
     );
@@ -314,7 +304,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
 
     let parts = deltas(&mut rng, n_deltas);
     let tool = bash_tool(asst_id);
-    let tool_id = format!("toolu_synth_{:04}_live", asst_id);
+    let tool_id = format!("toolu_synth_{asst_id:04}_live");
     let mut tool = ToolCall {
         id: tool_id.clone(),
         ..tool
@@ -327,6 +317,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 node_id: asst_id,
                 id: tool_id.clone(),
                 name: tool.name.clone(),
+                kind: tool.kind,
                 input: tool.input.clone(),
                 started_at: None,
                 text_offset: tool.text_offset,
@@ -337,7 +328,8 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 tool_use_id: tool_id.clone(),
                 content: tool.result.clone().unwrap_or_default(),
                 is_error: false,
-                patch: vec![],
+                stopped: None,
+                files: vec![],
                 finished_at: None,
             });
             b.t += gap_ms;
@@ -345,6 +337,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         b.event(Event::AssistantDelta {
             node_id: asst_id,
             text: text.clone(),
+            offset: None,
         });
     }
 
@@ -356,7 +349,6 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         node_id: asst_id,
         text: full.clone(),
         cost_usd: Some(cost),
-        session_id: Some(session.clone()),
         usage: json!({
             "input_tokens": 4,
             "output_tokens": full.split_whitespace().count() * 13 / 10,
@@ -374,8 +366,6 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         tools: vec![tool],
         cost_usd: Some(cost),
         model: Some(MODEL.into()),
-        error: None,
-        finished_at: None,
         ..Default::default()
     };
     b.t += 3;

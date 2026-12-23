@@ -1,0 +1,281 @@
+use super::*;
+use crate::state::NoDaemon;
+
+const FOLDER: &str = "/tmp/a";
+
+fn start(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = Model::new(FOLDER);
+    m.start_in_folder(FOLDER.into());
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    wb.update(cx, super::super::Workbench::show_splash);
+    draw(cx);
+    (wb, cx)
+}
+
+fn answer(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: Call,
+    value: serde_json::Value,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&call, Ok(value));
+        });
+    });
+}
+
+fn play(cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(10));
+        draw(cx);
+    }
+}
+
+#[gpui::test]
+fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut TestAppContext) {
+    let (wb, cx) = start(cx);
+    let splash = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.splash.is_some());
+    let add = Call::ProjectAdd {
+        path: FOLDER.into(),
+        collection_id: None,
+    };
+    let project = crate::state::tests::project(1, "a");
+    let steps = [
+        (Call::ProjectList {}, json!([])),
+        (add, json!(project)),
+        (Call::NodeList { project_id: 1 }, json!([])),
+        (Call::CanvasGet { project_id: 1 }, json!(null)),
+    ];
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_connected();
+        });
+    });
+    for (call, value) in steps {
+        play(cx);
+        assert!(splash(cx), "before {call:?} is answered");
+        answer(&wb, cx, call, value);
+    }
+    play(cx);
+    assert!(!splash(cx));
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.view(), View::Canvas);
+        assert!(
+            !t.menu_was_shown && t.menu_view.is_none(),
+            "no Home on the way"
+        );
+        assert_eq!(t.composer_win, Some(EMPTY_WIN));
+    });
+    cx.simulate_input("hello");
+    draw(cx);
+    wb.read_with(cx, |t, cx| assert_eq!(t.input.read(cx).text(), "hello"));
+}
+
+#[gpui::test]
+fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
+    let (wb, cx) = start(cx);
+    assert!(cx.debug_bounds("canvas-no-daemon").is_none());
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_unreachable(NoDaemon::Down("no room".into()));
+        });
+    });
+    play(cx);
+    assert!(wb.read_with(cx, |t, _| t.splash.is_none() && t.view() == View::Canvas));
+    assert!(cx.debug_bounds("canvas-no-daemon").is_some());
+    let button = cx.debug_bounds("canvas-restart").unwrap();
+    click(cx, button.center());
+    draw(cx);
+    let pressed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.pressed);
+    assert_eq!(pressed, Some(crate::state::Press::TryAgain));
+    let says = |cx: &mut VisualTestContext| {
+        let c = crate::app::chrome::canvas_rect(1600., 1000.);
+        wb.update(cx, |t, cx| t.no_daemon_notice(c, cx).is_some())
+    };
+    assert!(says(cx), "until one answers");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_connected();
+        });
+    });
+    assert!(!says(cx));
+}
+
+fn start_with_chats(
+    layout: serde_json::Value,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = start(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let add = Call::ProjectAdd {
+        path: FOLDER.into(),
+        collection_id: None,
+    };
+    let mut nodes = vec![];
+    for root in [1, 3, 5] {
+        nodes.push(node(root, None, Role::User));
+        nodes.push(node(root + 1, Some(root), Role::Assistant));
+    }
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_connected();
+        });
+    });
+    let steps = [
+        (Call::ProjectList {}, json!([])),
+        (add, json!(crate::state::tests::project(1, "a"))),
+        (Call::NodeList { project_id: 1 }, json!(nodes)),
+        (Call::CanvasGet { project_id: 1 }, layout),
+    ];
+    for (call, value) in steps {
+        answer(&wb, cx, call, value);
+        draw(cx);
+    }
+    play(cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut TestAppContext) {
+    let (wb, cx) = start_with_chats(json!(null), cx);
+    let change = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| f(&mut l.model)));
+        draw(cx);
+    };
+    let chat = cx.debug_bounds("win-5").expect("the chat");
+    change(cx, &|m| m.on_disconnected("gone"));
+    assert!(cx.debug_bounds("canvas-restart").is_none(), "not tried yet");
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()));
+    });
+    let notice = cx.debug_bounds("canvas-no-daemon").expect("why");
+    let c = crate::app::chrome::canvas_rect(1600., 1000.);
+    for win in ["win-1", "win-3", "win-5"] {
+        let covered = cx.debug_bounds(win).is_some_and(|w| w.intersects(&notice));
+        assert!(!covered, "{win} under {notice:?}");
+    }
+    let bar = px(c.x + crate::canvas::fit::popout_start(c, crate::canvas::fit::BAR_LEN));
+    assert!(notice.right() < bar && notice.bottom() < px(c.y + c.h));
+    assert_eq!(cx.debug_bounds("win-5"), Some(chat), "the chats stay");
+    let model = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            (m.pressed, m.unreachable().cloned())
+        })
+    };
+    assert_eq!(model(cx).0, None, "it starts none by itself");
+    let button = cx.debug_bounds("canvas-restart").unwrap();
+    let old = NoDaemon::Old {
+        work: Default::default(),
+        restarting: false,
+    };
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::default());
+    change(cx, &|m| m.on_unreachable(old.clone()));
+    let instead = cx.debug_bounds("canvas-restart").unwrap();
+    assert!(instead.contains(&button.center()), "in the same place");
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
+    assert_eq!(model(cx), (None, Some(old)), "pressed on another one");
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()));
+    });
+    click(cx, button.center());
+    draw(cx);
+    let starting = Some(NoDaemon::Starting(None));
+    assert_eq!(model(cx), (Some(crate::state::Press::TryAgain), starting));
+    change(cx, &|m| {
+        m.on_connected();
+    });
+    wb.update(cx, |t, cx| assert!(t.no_daemon_notice(c, cx).is_none()));
+}
+
+fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Point<Pixels>, f32, i64) {
+    wb.read_with(cx, |t, _| {
+        let selected = t.live_ref().unwrap().model.selected.unwrap();
+        let pan = point(px(t.camera.pan.x), px(t.camera.pan.y));
+        (pan, t.camera.zoom, selected)
+    })
+}
+
+fn last_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> serde_json::Value {
+    let saved = sent(wb, cx).into_iter().rev().find_map(|c| match c {
+        Call::CanvasSet { layout, .. } => Some(json!(layout)),
+        _ => None,
+    });
+    saved.expect("the canvas was saved")
+}
+
+fn assert_on_screen(cx: &mut VisualTestContext, win: i64) {
+    let at = cx.debug_bounds(sel(format!("win-{win}"))).expect("drawn");
+    let c = at.center();
+    let inside = c.x > px(0.) && c.x < px(1600.) && c.y > px(0.) && c.y < px(1000.);
+    assert!(inside, "chat {win} is at {at:?}");
+}
+
+#[gpui::test]
+fn a_start_selects_the_chat_that_was_selected_last(cx: &mut TestAppContext) {
+    let (layout, left) = {
+        let (wb, cx) = start_with_chats(json!(null), cx);
+        assert_eq!(stands(&wb, cx).2, 6, "nothing is known: the newest");
+        wb.update(cx, |t, cx| {
+            t.glide = None;
+            t.camera.zoom = 0.3;
+            t.camera.pan = point(60., 120.);
+            cx.notify();
+        });
+        play(cx);
+        sent(&wb, cx);
+        let at = cx.debug_bounds("win-1").expect("the first chat");
+        click(cx, point(at.center().x, at.top() + px(3.)));
+        play(cx);
+        let left = stands(&wb, cx);
+        assert_eq!(left.2, 2);
+        (last_layout(&wb, cx), left)
+    };
+    let (wb, cx) = start_with_chats(layout, cx);
+    let there = stands(&wb, cx);
+    let off = there.0 - left.0;
+    assert!(off.x.abs() < px(0.1) && off.y.abs() < px(0.1), "{there:?}");
+    assert_eq!((there.1, there.2), (left.1, left.2));
+    assert_on_screen(cx, 1);
+    cx.simulate_keystrokes("i");
+    cx.simulate_input("hello");
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        assert_eq!(t.composer_win, Some(1));
+        assert_eq!(t.input.read(cx).text(), "hello");
+    });
+    assert_eq!(stands(&wb, cx), there, "the box was on the screen");
+}
+
+#[gpui::test]
+fn a_start_without_the_last_chat_selects_one_on_the_screen(cx: &mut TestAppContext) {
+    let mut layout = {
+        let (wb, cx) = start_with_chats(json!(null), cx);
+        let first = wb.read_with(cx, |t, _| {
+            let of = |w: &&Win| w.id == 1;
+            t.scene.windows.iter().find(of).unwrap().rect
+        });
+        wb.update(cx, |t, cx| {
+            t.glide = None;
+            t.camera.zoom = 1.;
+            t.camera.pan = point(200. - first.x, 100. - first.y);
+            cx.notify();
+        });
+        play(cx);
+        last_layout(&wb, cx)
+    };
+    let camera: clerse_protocol::Camera = serde_json::from_value(layout["camera"].clone()).unwrap();
+    for selected in [json!(null), json!(99)] {
+        layout["selected"] = selected;
+        let (wb, cx) = start_with_chats(layout.clone(), cx);
+        let (pan, zoom, node) = stands(&wb, cx);
+        assert_eq!(node, 2);
+        assert_on_screen(cx, 1);
+        assert_eq!(zoom, camera.zoom as f32);
+        assert!((f32::from(pan.x) + camera.x as f32).abs() < 1., "{pan:?}");
+        assert!((f32::from(pan.y) + camera.y as f32).abs() < 1., "{pan:?}");
+    }
+}

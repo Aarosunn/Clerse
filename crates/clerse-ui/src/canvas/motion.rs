@@ -1,36 +1,18 @@
-//! Section motion (C26, C17, C18; UX page `glideTo`, `relax`, `.cwin.lifted`): what is drawn
-//! while a section's tiles move by themselves. Pure: no gpui; the workbench feeds it each new
-//! scene ([`Motion::arrived`]) and asks it every frame what to draw ([`Motion::show`]).
-//!
-//! The scene always holds the end state (the model and the stored layout are already there), so
-//! keys and gestures act on it at once. Only the drawing lags: when a section's layout changes
-//! by itself (a fold, a tile dropped, the chat moved to the other end, the default layout, an
-//! undo, a View that leaves or comes back) every rect of it tweens from where it was drawn last
-//! frame to its new place over [`motion::TILE_GLIDE_MS`], ease-out cubic. What is folding away
-//! stays where it was, clipped by the shrinking frame like a blind; what comes in is clipped by
-//! the growing one. A View card that comes back into its Views window fades in over
-//! [`motion::TILE_FADE_MS`]. A section that only moved (pushed out of another's way) glides over
-//! [`motion::RELAX_MS`]. A press of the pointer lands every glide at once ([`Motion::finish`]).
-//! With motion off every duration is 0 and the end state is drawn at once.
-//!
-//! A section held by its chat's head lifts the chat a touch ([`motion::LIFT_SCALE`]) and eases it
-//! back down when let go.
-
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout};
+use clerse_protocol::{NodeId, SectionLayout, ViewsWindowId};
 use clerse_theme::motion;
 
 use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+use crate::canvas::views_window::{ViewsWin, symbol_rect};
 
-/// How a window is drawn this frame besides its rect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
-    /// Nothing of it below this y (canvas px) shows: its section's frame is closing over it.
     pub clip: Option<f32>,
     pub opacity: f32,
-    /// Its content's scale (a lifted chat); its rect is already scaled.
     pub scale: f32,
+    pub full: Option<(f32, f32)>,
 }
 
 impl Default for Look {
@@ -39,83 +21,124 @@ impl Default for Look {
             clip: None,
             opacity: 1.,
             scale: 1.,
+            full: None,
         }
     }
 }
 
-/// What to draw this frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flying {
+    pub win: Rc<ViewsWin>,
+    pub rect: Rect,
+    pub opacity: f32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
-    /// Every drawn window and its rect, in drawing order (windows still folding away last).
     pub rects: Vec<(WinId, Rect)>,
-    /// The windows drawn other than plainly.
     pub look: HashMap<WinId, Look>,
-    /// Sections drawn somewhere other than their rect.
     pub frames: HashMap<SectionId, Rect>,
-    /// Something still moves: ask for another frame.
+    pub views: HashMap<Key, (Rect, f32)>,
+    pub eased: HashMap<SectionId, f32>,
+    pub flying: Vec<Flying>,
     pub moving: bool,
 }
 
-/// One section's glide.
 #[derive(Debug, Clone, PartialEq)]
 struct Glide {
     t0: f64,
     ms: f64,
-    /// Its frame where it was drawn.
     frame: Rect,
-    /// Its windows where they were drawn.
     from: HashMap<WinId, Rect>,
-    /// Windows that left it: drawn where they were until the glide ends.
-    leaving: Vec<(WinId, Rect)>,
-    /// Windows that fade in.
+    tiles: HashMap<Key, Rect>,
     fade: HashSet<WinId>,
 }
 
 impl Glide {
-    /// Linear progress at `now`, 0..1.
     fn k(&self, now: f64) -> f32 {
         ((now - self.t0) / self.ms).clamp(0., 1.) as f32
     }
 }
 
-/// A chat picked up by its head, or being put down.
+#[derive(Debug, Clone)]
+struct Fly {
+    t0: f64,
+    ms: f64,
+    away: bool,
+    win: Rc<ViewsWin>,
+    cards: Vec<(WinId, Rect)>,
+    symbol: Rect,
+}
+
+impl Fly {
+    fn home(&self) -> Rect {
+        let tab = self.win.tab();
+        Rect {
+            h: tab.h + self.win.frame.h,
+            ..tab
+        }
+    }
+
+    fn k(&self, now: f64) -> f32 {
+        let k = motion::ease_land(((now - self.t0) / self.ms).clamp(0., 1.) as f32);
+        if self.away { k } else { 1. - k }
+    }
+
+    fn done(&self, now: f64) -> bool {
+        now - self.t0 >= self.ms
+    }
+
+    fn at(&self, r: Rect, k: f32) -> Rect {
+        let home = self.home();
+        let s = 1. - (1. - self.symbol.w / home.w.max(1.)) * k;
+        Rect {
+            x: home.x + (self.symbol.x - home.x) * k + (r.x - home.x) * s,
+            y: home.y + (self.symbol.y - home.y) * k + (r.y - home.y) * s,
+            w: r.w * s,
+            h: r.h * s,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Lift {
     win: WinId,
     t0: f64,
-    /// Held (rising, then up); false: let go (easing back down).
     held: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Motion {
     glides: HashMap<SectionId, Glide>,
-    /// Each section's chat and frame as drawn last frame.
+    flies: Vec<Fly>,
+    views: Vec<Rc<ViewsWin>>,
+    symbols: Vec<(Key, Rect)>,
     frames: HashMap<SectionId, (NodeId, Rect)>,
-    /// Each window as drawn last frame (unscaled), with its section.
     wins: HashMap<WinId, (Rect, Option<SectionId>)>,
+    tiles: HashMap<Key, Rect>,
     lift: Option<Lift>,
-    /// Each section's chat in the last scene.
     roots: HashMap<SectionId, NodeId>,
-    /// The stored sections the last scene was derived from.
     stored: Option<Vec<SectionLayout>>,
-    /// The next scene glides even if nothing stored changed (a held tile let go where it was).
-    armed: bool,
 }
 
-/// What a new scene came from ([`Motion::arrived`]).
+pub type Key = (NodeId, ViewsWindowId);
+
+fn key(w: &ViewsWin) -> Key {
+    (w.chat, w.id)
+}
+
+pub fn place(w: &ViewsWin) -> Key {
+    (w.chat, w.place())
+}
+
 pub struct Arrival<'a> {
-    /// Each section's chat.
     pub roots: HashMap<SectionId, NodeId>,
-    /// The stored sections (the canvas layout's).
     pub stored: Option<&'a [SectionLayout]>,
-    /// A tile or View came or went in some section.
     pub tiles_changed: bool,
-    /// The pointer holds a section, a tile or a chat: what it moves follows it, no glide.
     pub held: bool,
 }
 
-fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
+pub(super) fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
     let l = |x: f32, y: f32| x + (y - x) * e;
     Rect {
         x: l(a.x, b.x),
@@ -125,7 +148,14 @@ fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
     }
 }
 
-/// `r` scaled by `s` about the point [`motion::LIFT_ORIGIN`] of it.
+fn flown(r: Rect, k: f32) -> Look {
+    Look {
+        opacity: 1. - k,
+        full: Some((r.w, r.h)),
+        ..Look::default()
+    }
+}
+
 pub fn scaled(r: Rect, s: f32) -> Rect {
     let (ox, oy) = (
         r.x + r.w * motion::LIFT_ORIGIN.0,
@@ -140,17 +170,12 @@ pub fn scaled(r: Rect, s: f32) -> Rect {
 }
 
 impl Motion {
-    /// A new scene arrived from `a`. When its sections changed by themselves (a stored layout
-    /// changed, or tiles came or went, and the pointer holds none of it), a section drawn last
-    /// frame whose rects differ glides from there. `ms` maps a design duration to the one used
-    /// (0 with motion off).
     pub fn arrived(&mut self, scene: &Scene, a: Arrival, now: f64, ms: impl Fn(u64) -> f64) {
         let stored = a.stored.map(<[SectionLayout]>::to_vec);
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
         let fresh = std::mem::replace(&mut self.roots, a.roots);
-        let roots = &self.roots;
-        let armed = std::mem::take(&mut self.armed);
-        let by_itself = (stored_changed || a.tiles_changed || armed) && !a.held;
+        let by_itself = (stored_changed || a.tiles_changed) && !a.held;
+        self.fly(scene, by_itself && scene.expanded.is_none(), now, &ms);
         if !by_itself || scene.expanded.is_some() {
             return;
         }
@@ -158,8 +183,7 @@ impl Motion {
             let Some(&(root, frame)) = self.frames.get(&s.id) else {
                 continue;
             };
-            // Another chat now stands under this id (another workspace): nothing to glide from.
-            if roots.get(&s.id) != Some(&root) || fresh.get(&s.id) != Some(&root) {
+            if self.roots.get(&s.id) != Some(&root) || fresh.get(&s.id) != Some(&root) {
                 continue;
             }
             let to: HashMap<WinId, Rect> = (scene.windows.iter())
@@ -170,45 +194,42 @@ impl Motion {
                 .filter(|(_, (_, sec))| *sec == Some(s.id))
                 .map(|(id, (r, _))| (*id, *r))
                 .collect();
-            let leaving: Vec<(WinId, Rect)> = (from.iter())
-                .filter(|(id, _)| !to.contains_key(id))
-                .map(|(id, r)| (*id, *r))
+            let views = || s.tiled.iter().flat_map(|t| &t.views);
+            let tiles: HashMap<Key, Rect> = views()
+                .filter_map(|v| Some((place(v), *self.tiles.get(&place(v))?)))
                 .collect();
+            let left = from.keys().any(|id| !to.contains_key(id));
             let came: Vec<WinId> = (to.keys())
                 .filter(|id| !from.contains_key(id))
                 .copied()
                 .collect();
             let same = |a: Rect, b: Rect| a == b;
             let moved = !same(frame, s.rect)
-                || !leaving.is_empty()
                 || !came.is_empty()
-                || to.iter().any(|(id, r)| !same(from[id], *r));
+                || to.iter().any(|(id, r)| !same(from[id], *r))
+                || views().any(|v| tiles.get(&place(v)).is_some_and(|t| !same(*t, v.tile())));
             if !moved {
                 continue;
             }
-            // Only pushed: the frame and every window moved by one delta, none resized.
             let (dx, dy) = (s.rect.x - frame.x, s.rect.y - frame.y);
-            let pushed = leaving.is_empty()
+            let along = |f: Rect, r: Rect| (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h);
+            let pushed = !left
                 && came.is_empty()
                 && (frame.w, frame.h) == (s.rect.w, s.rect.h)
-                && (to.iter()).all(|(id, r)| {
-                    let f = from[id];
-                    (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h)
-                });
+                && to.iter().all(|(id, r)| along(from[id], *r))
+                && views().all(|v| tiles.get(&place(v)).is_none_or(|t| along(*t, v.tile())));
             let ms = ms(if pushed {
-                motion::RELAX_MS
+                motion::RELAX.ms
             } else {
-                motion::TILE_GLIDE_MS
+                motion::TILE_GLIDE.ms
             });
             if ms <= 0. {
                 self.glides.remove(&s.id);
                 continue;
             }
-            // A View card that comes back into a Views window standing there before fades in;
-            // not what an unfolding section uncovers.
             let fade = (came.iter())
                 .filter(|id| crate::viewer::view_of_win(**id).is_some())
-                .filter(|_| frame.h == s.rect.h)
+                .filter(|_| a.tiles_changed && frame.h == s.rect.h)
                 .copied()
                 .collect();
             self.glides.insert(
@@ -218,30 +239,80 @@ impl Motion {
                     ms,
                     frame,
                     from,
-                    leaving,
+                    tiles,
                     fade,
                 },
             );
         }
     }
 
-    /// The next scene glides back to its place whatever changed: a tile let go goes home.
-    pub fn arm(&mut self) {
-        self.armed = true;
+    fn fly(&mut self, scene: &Scene, go: bool, now: f64, ms: &impl Fn(u64) -> f64) {
+        let sections = || (scene.sections.iter()).filter_map(|s| Some((s.rect, s.tiled.as_ref()?)));
+        let views: Vec<Rc<ViewsWin>> = sections()
+            .flat_map(|(_, t)| &t.views)
+            .map(|w| Rc::new(w.clone()))
+            .collect();
+        let symbols: Vec<(Key, Rect)> = sections()
+            .flat_map(|(r, t)| {
+                let n = t.symbols.len();
+                (t.symbols.iter().enumerate())
+                    .map(move |(i, m)| ((m.chat, m.id), symbol_rect(r, i, n)))
+            })
+            .collect();
+        let ms = ms(motion::WINDOW_FLY.ms);
+        let was = |k: Key| self.symbols.iter().find(|(o, _)| *o == k).map(|(_, r)| *r);
+        let is = |k: Key| symbols.iter().find(|(o, _)| *o == k).map(|(_, r)| *r);
+        let mut new: Vec<Fly> = vec![];
+        if go && ms > 0. {
+            for win in self.views.iter().filter(|w| was(key(w)).is_none()) {
+                if let Some(symbol) = is(key(win)) {
+                    let at = |id: &WinId| Some((*id, self.wins.get(id)?.0));
+                    new.push(Fly {
+                        t0: now,
+                        ms,
+                        away: true,
+                        win: win.clone(),
+                        cards: win.cards.iter().filter_map(at).collect(),
+                        symbol,
+                    });
+                }
+            }
+            for win in views.iter().filter(|w| is(key(w)).is_none()) {
+                if let Some(symbol) = was(key(win)) {
+                    new.push(Fly {
+                        t0: now,
+                        ms,
+                        away: false,
+                        win: win.clone(),
+                        cards: vec![],
+                        symbol,
+                    });
+                }
+            }
+        }
+        self.flies.retain(|f| {
+            let k = key(&f.win);
+            let ends = if f.away {
+                is(k).is_some()
+            } else {
+                views.iter().any(|w| key(w) == k)
+            };
+            ends && new.iter().all(|n| key(&n.win) != k)
+        });
+        self.flies.extend(new);
+        self.views = views;
+        self.symbols = symbols;
     }
 
-    /// The pointer went down: every glide lands now (UX page: "a pointer going down finishes
-    /// it at once"), so nothing slides on under the pointer.
     pub fn finish(&mut self) {
         self.glides.clear();
+        self.flies.clear();
     }
 
-    /// Window `id` still shows (folding away): keep its view.
     pub fn keeps(&self, id: WinId) -> bool {
-        (self.glides.values()).any(|g| g.leaving.iter().any(|(w, _)| *w == id))
+        (self.flies.iter()).any(|f| f.cards.iter().any(|(w, _)| *w == id))
     }
 
-    /// The chat `win` is picked up at `now` (`lift_ms`: the rise, 0 with motion off).
     pub fn lift(&mut self, win: WinId, now: f64) {
         if self.lift.is_none_or(|l| l.win != win || !l.held) {
             self.lift = Some(Lift {
@@ -252,7 +323,6 @@ impl Motion {
         }
     }
 
-    /// The lifted chat is let go at `now`: it eases back down.
     pub fn drop_lift(&mut self, now: f64) {
         if let Some(l) = &mut self.lift
             && l.held
@@ -262,14 +332,12 @@ impl Motion {
         }
     }
 
-    /// The lifted chat's scale at `now` (`ms` as in [`Motion::arrived`]), and whether it still
-    /// changes.
     fn lift_scale(&self, now: f64, ms: &impl Fn(u64) -> f64) -> Option<(WinId, f32, bool)> {
         let l = self.lift?;
         let span = ms(if l.held {
-            motion::LIFT_MS
+            motion::CHAT_LIFT.ms
         } else {
-            motion::DROP_MS
+            motion::CHAT_DROP.ms
         });
         let k = if span <= 0. {
             1.
@@ -285,7 +353,6 @@ impl Motion {
         Some((l.win, s, k < 1.))
     }
 
-    /// What to draw at `now`: `rects` are the scene's (`drawn_rects`), at their end places.
     pub fn show(
         &mut self,
         scene: &Scene,
@@ -297,15 +364,40 @@ impl Motion {
             .filter_map(|w| Some((w.id, w.section?)))
             .collect();
         let mut out = Shown::default();
-        // Each gliding section's frame now, and the eased progress.
         let mut at: HashMap<SectionId, (Rect, f32)> = HashMap::new();
+        let fading = |g: &Glide| {
+            let fade = ms(motion::TILE_FADE.ms);
+            let k = if fade <= 0. {
+                1.
+            } else {
+                ((now - g.t0) / fade).clamp(0., 1.) as f32
+            };
+            motion::ease_out(k)
+        };
+        let mut tiles = HashMap::new();
         for s in &scene.sections {
             if let Some(g) = self.glides.get(&s.id) {
                 let e = motion::ease_out_cubic(g.k(now));
                 let f = lerp(g.frame, s.rect, e);
                 at.insert(s.id, (f, e));
+                out.eased.insert(s.id, e);
                 if f != s.rect {
                     out.frames.insert(s.id, f);
+                }
+            }
+            for v in s.tiled.iter().flat_map(|t| &t.views) {
+                let (key, end) = (place(v), v.tile());
+                let (mut tile, mut opacity) = (end, 1.);
+                if let Some(g) = self.glides.get(&s.id) {
+                    match g.tiles.get(&key) {
+                        Some(from) => tile = lerp(*from, end, out.eased[&s.id]),
+                        None if v.cards.iter().any(|c| g.fade.contains(c)) => opacity = fading(g),
+                        None => {}
+                    }
+                }
+                tiles.insert(key, tile);
+                if tile != end || opacity < 1. {
+                    out.views.insert(key, (tile, opacity));
                 }
             }
         }
@@ -325,16 +417,15 @@ impl Motion {
                 r = lerp(g.from.get(&id).copied().unwrap_or(r), r, e);
                 look.clip = clip(f, r);
                 if g.fade.contains(&id) {
-                    let fade = ms(motion::TILE_FADE_MS);
-                    let k = if fade <= 0. {
-                        1.
-                    } else {
-                        ((now - g.t0) / fade).clamp(0., 1.) as f32
-                    };
-                    look.opacity = motion::ease_hub_out(k);
+                    look.opacity = fading(g);
                 }
             }
             wins.insert(id, (r, sec));
+            if let Some(f) = (self.flies.iter()).find(|f| !f.away && f.win.cards.contains(&id)) {
+                let k = f.k(now);
+                look = flown(r, k);
+                r = f.at(r, k);
+            }
             if let Some((_, s, _)) = lift.filter(|l| l.0 == id && l.1 != 1.) {
                 look.scale = s;
                 r = scaled(r, s);
@@ -344,31 +435,29 @@ impl Motion {
             }
             out.rects.push((id, r));
         }
-        for (sec, g) in &self.glides {
-            let Some(&(f, _)) = at.get(sec) else {
-                continue;
-            };
-            for &(id, r) in &g.leaving {
-                if wins.contains_key(&id) {
-                    continue;
-                }
-                wins.insert(id, (r, Some(*sec)));
-                out.look.insert(
-                    id,
-                    Look {
-                        clip: Some(f.y + f.h - 2.),
-                        ..Look::default()
-                    },
-                );
-                out.rects.push((id, r));
+        for f in &self.flies {
+            let k = f.k(now);
+            for &(id, r) in f.cards.iter().filter(|(id, _)| !wins.contains_key(id)) {
+                out.look.insert(id, flown(r, k));
+                out.rects.push((id, f.at(r, k)));
             }
         }
+        for f in &self.flies {
+            let k = f.k(now);
+            out.flying.push(Flying {
+                win: f.win.clone(),
+                rect: f.at(f.home(), k),
+                opacity: 1. - k,
+            });
+        }
+        self.flies.retain(|f| !f.done(now));
         self.glides.retain(|_, g| g.k(now) < 1.);
         if lift.is_some_and(|(_, s, going)| !going && s == 1.) {
             self.lift = None;
         }
-        out.moving = !self.glides.is_empty() || lift.is_some_and(|l| l.2);
+        out.moving = !self.glides.is_empty() || !self.flies.is_empty() || lift.is_some_and(|l| l.2);
         self.wins = wins;
+        self.tiles = tiles;
         self.frames = (scene.sections.iter())
             .filter(|s| s.tiled.is_some())
             .filter_map(|s| {
@@ -412,17 +501,14 @@ mod tests {
             id: SEC,
             label: "c".into(),
             count: None,
-            detail: None,
-            dot: crate::canvas::scene::Dot::None,
-            label_inset: 0.,
             rect: frame,
             tiled: Some(Tiled {
                 chat: 1,
+                alone: None,
                 state: SectionState::Idle,
                 gutters: vec![],
-                views: None,
-                folded: false,
-                mark: None,
+                views: vec![],
+                symbols: vec![],
             }),
         }];
         s.expanded = None;
@@ -442,7 +528,6 @@ mod tests {
         s.windows.iter().map(|w| (w.id, w.rect)).collect()
     }
 
-    /// Draws `a`, then `b` arrives with its stored layout changed: the motion as it runs.
     fn run(a: &Scene, b: &Scene, ms: fn(u64) -> f64) -> Motion {
         let mut m = Motion::default();
         m.arrived(a, arrival(&[]), 0., ms);
@@ -452,7 +537,6 @@ mod tests {
         m
     }
 
-    /// C26: a changed section tweens every rect over 260 ms, ease-out cubic, and lands exactly.
     #[test]
     fn a_tile_change_glides_260_ms_ease_out_cubic() {
         let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
@@ -471,7 +555,6 @@ mod tests {
         assert!(end.frames.is_empty() && !end.moving);
     }
 
-    /// C26: with motion off it is the end state at once.
     #[test]
     fn reduced_motion_is_instant() {
         let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
@@ -482,7 +565,6 @@ mod tests {
         assert!(!now.moving && now.frames.is_empty());
     }
 
-    /// C17: a section that was only pushed glides 300 ms; nothing glides while it is held.
     #[test]
     fn a_pushed_section_glides_300_ms_and_a_held_one_follows_at_once() {
         let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
@@ -503,24 +585,117 @@ mod tests {
         assert_eq!(m.show(&b, rects(&b), 20., ON).rects, rects(&b));
     }
 
-    /// C32 / C26: folding, the windows stay where they were, clipped by the closing frame, until
-    /// the glide ends; a press lands it at once.
-    #[test]
-    fn a_folding_section_closes_over_its_windows() {
-        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
-        let b = scene(r(0., 0., 500., 56.), &[]);
-        let mut m = run(&a, &b, ON);
-        assert!(m.keeps(1));
-        let mid = m.show(&b, vec![], 1130., ON);
-        assert_eq!(mid.rects, [(1, r(14., 12., 200., 300.))]);
-        let f = mid.frames[&SEC];
-        assert_eq!(mid.look[&1].clip, Some(f.y + f.h - 2.));
-        m.finish();
-        assert!(!m.keeps(1));
-        assert!(m.show(&b, vec![], 1140., ON).rects.is_empty());
+    fn views_scene(minimised: bool) -> (Scene, WinId) {
+        use crate::canvas::views_window::Symbol;
+        let card = crate::viewer::view_win(7);
+        let mut wins = vec![(1, r(14., 12., 400., 300.))];
+        if !minimised {
+            wins.push((card, r(434., 70., 192., 200.)));
+        }
+        let mut s = scene(r(0., 0., 900., 400.), &wins);
+        let t = s.sections[0].tiled.as_mut().unwrap();
+        if minimised {
+            t.symbols = vec![Symbol {
+                chat: 1,
+                id: 3,
+                name: "Views".into(),
+                cards: 1,
+                own: false,
+            }];
+        } else {
+            t.views = vec![ViewsWin {
+                chat: 1,
+                id: 3,
+                frame: r(430., 66., 200., 240.),
+                name: "Views".into(),
+                cards: vec![card],
+                tabs: vec![],
+                sel: false,
+            }];
+        }
+        (s, card)
     }
 
-    /// C26: a View card that comes back into its Views window fades in over 200 ms.
+    #[test]
+    fn a_minimised_views_window_flies_into_its_symbol_and_back() {
+        let ((a, card), (b, _)) = (views_scene(false), views_scene(true));
+        let symbol = symbol_rect(b.sections[0].rect, 0, 1);
+        let mut m = run(&a, &b, ON);
+        assert!(m.keeps(card), "its view is needed on the way");
+        let start = m.show(&b, rects(&b), 1000., ON);
+        assert_eq!(start.flying[0].rect, r(430., 40., 200., 266.));
+        assert_eq!(start.rects.last(), Some(&(card, r(434., 70., 192., 200.))));
+        let mid = m.show(&b, rects(&b), 1100., ON);
+        let f = &mid.flying[0];
+        assert!(f.opacity > 0. && f.opacity < 1. && f.rect.w < 200.);
+        assert_eq!(mid.look[&card].opacity, f.opacity);
+        assert_eq!(
+            mid.look[&card].full,
+            Some((192., 200.)),
+            "cut, not laid out anew"
+        );
+        let end = m.show(&b, rects(&b), 1260., ON);
+        let to = end.flying[0].rect;
+        assert!((to.x - symbol.x).abs() < 0.01 && (to.w - symbol.w).abs() < 0.01);
+        assert!(!end.moving && !m.keeps(card));
+        assert_eq!(m.show(&b, rects(&b), 1270., ON).rects, rects(&b));
+
+        let mut m = run(&b, &a, ON);
+        let out = m.show(&a, rects(&a), 1000., ON);
+        assert!((out.flying[0].rect.x - symbol.x).abs() < 0.01 && out.flying[0].opacity == 0.);
+        m.finish();
+        let landed = m.show(&a, rects(&a), 1010., ON);
+        assert_eq!((landed.flying.len(), landed.rects), (0, rects(&a)));
+    }
+
+    #[test]
+    fn a_views_windows_box_glides_with_its_cards() {
+        let ((a, card), (mut b, _)) = (views_scene(false), views_scene(false));
+        let end = r(530., 40., 100., 266.);
+        b.sections[0].tiled.as_mut().unwrap().views[0].frame = r(530., 66., 100., 240.);
+        b.windows[1].rect = r(534., 70., 92., 200.);
+        let mut m = run(&a, &b, ON);
+        let key = (1, 3);
+        let start = m.show(&b, rects(&b), 1000., ON);
+        assert_eq!(start.views[&key], (r(430., 40., 200., 266.), 1.));
+        let mid = m.show(&b, rects(&b), 1100., ON);
+        let (tile, card_now) = (mid.views[&key].0, mid.rects[1].1);
+        assert!(tile.x > 430. && tile.x < 530.);
+        assert!((card_now.x - tile.x - 4.).abs() < 0.01 && (tile.w - card_now.w - 8.).abs() < 0.01);
+        let landed = m.show(&b, rects(&b), 1260., ON);
+        assert!(landed.views.is_empty(), "{:?} at {end:?}", landed.views);
+
+        let mut none = a.clone();
+        none.windows.truncate(1);
+        none.sections[0].tiled.as_mut().unwrap().views.clear();
+        let mut m = Motion::default();
+        m.arrived(&none, arrival(&[]), 0., ON);
+        m.show(&none, rects(&none), 0., ON);
+        let came = Arrival {
+            tiles_changed: true,
+            ..arrival(&[])
+        };
+        m.arrived(&a, came, 1000., ON);
+        let mid = m.show(&a, rects(&a), 1100., ON);
+        let (tile, opacity) = mid.views[&key];
+        assert_eq!(tile, r(430., 40., 200., 266.));
+        assert!(opacity > 0. && opacity < 1.);
+        assert_eq!(opacity, mid.look[&card].opacity);
+    }
+
+    #[test]
+    fn a_window_that_left_is_not_drawn_any_more() {
+        let a = scene(
+            r(0., 0., 500., 400.),
+            &[(1, r(14., 12., 200., 300.)), (2, r(230., 12., 200., 300.))],
+        );
+        let b = scene(r(0., 0., 300., 400.), &[(1, r(14., 12., 270., 300.))]);
+        let mut m = run(&a, &b, ON);
+        let mid = m.show(&b, rects(&b), 1130., ON);
+        assert_eq!(mid.rects.iter().map(|w| w.0).collect::<Vec<_>>(), [1]);
+        assert!(mid.moving);
+    }
+
     #[test]
     fn a_returning_card_fades_in() {
         let card = crate::viewer::view_win(7);
@@ -550,8 +725,6 @@ mod tests {
         assert_eq!(o(&mut m, 1200.), None, "opaque from 200 ms");
     }
 
-    /// C18: a chat picked up scales to 1.012 about 30% / 10% of it over 160 ms; let go it eases
-    /// back down over 220 ms.
     #[test]
     fn a_lifted_chat_scales_up_and_drops_back() {
         let a = scene(r(0., 0., 500., 400.), &[(1, r(100., 100., 200., 300.))]);

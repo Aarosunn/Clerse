@@ -69,6 +69,7 @@ wayland = [
     "bytemuck",
     "ashpd/wayland",
     "cosmic-text",
+    "unicode-script",
     "font-kit",
     "calloop-wayland-source",
     "wayland-backend",
@@ -88,6 +89,7 @@ x11 = [
     "bytemuck",
     "ashpd",
     "cosmic-text",
+    "unicode-script",
     "font-kit",
     "as-raw-xcb-connection",
     "x11rb",
@@ -160,6 +162,15 @@ package = "gpui_http_client"
 
 [dependencies.image]
 version = "0.25.1"
+features = [
+    "bmp",
+    "gif",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+]
+default-features = false
 
 [dependencies.inventory]
 version = "0.3.19"
@@ -271,6 +282,9 @@ version = "=0.9.0"
 [dependencies.thiserror]
 version = "2.0.12"
 
+[dependencies.unicode-segmentation]
+version = "1.10"
+
 [dependencies.usvg]
 version = "0.45.0"
 default-features = false
@@ -322,9 +336,6 @@ features = ["unstable"]
 [dev-dependencies.rand]
 version = "0.9"
 
-[dev-dependencies.unicode-segmentation]
-version = "1.10"
-
 [dev-dependencies.util]
 version = "0.2.2"
 features = ["test-support"]
@@ -365,6 +376,11 @@ optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.cosmic-text]
 version = "0.14.0"
+features = ["shape-run-cache"]
+optional = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-script]
+version = "0.5"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.filedescriptor]

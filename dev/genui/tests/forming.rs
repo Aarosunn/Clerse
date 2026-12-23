@@ -1,5 +1,3 @@
-//! Real recorded replies (`samples/`), formed at 60 fps without a window.
-
 use std::collections::HashMap;
 
 use clerse_genui::build::{Look, reply};
@@ -8,7 +6,6 @@ use clerse_genui::motion::{Motion, along, length};
 use clerse_genui::node::{Font, Kind, Measure, Node, P};
 use clerse_genui::pace::{LAG, Pace};
 
-/// The old way of forming and the new one hold to the same rules.
 const LOOKS: [Look; 2] = [Look::Direct, Look::Drawn];
 
 struct Rough;
@@ -20,7 +17,6 @@ impl Measure for Rough {
 
 fn samples() -> Vec<(String, Vec<(f32, String)>)> {
     let mut out = Vec::new();
-    // GENUI_SAMPLES: another folder of recordings.
     let dir = std::env::var("GENUI_SAMPLES")
         .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/samples").into());
     for e in std::fs::read_dir(dir).unwrap() {
@@ -70,13 +66,11 @@ fn check(n: &Node, at: &str) {
     n.children.iter().for_each(|c| check(c, at));
 }
 
-/// Cut after every character, at a wide and a narrow width: always a sane tree.
 #[test]
 fn every_cut_of_every_reply_draws() {
     std::thread::scope(|s| {
         for (name, d) in samples() {
             s.spawn(move || {
-                // Drawn as source text.
                 fn fell_back(n: &Node) -> bool {
                     n.key.ends_with('!') || n.children.iter().any(fell_back)
                 }
@@ -85,7 +79,6 @@ fn every_cut_of_every_reply_draws() {
                     for (w, look) in [760., 300.].into_iter().flat_map(|w| LOOKS.map(|l| (w, l))) {
                         let tree = reply(&split(&text[..i], false), false, &Rough, w, look);
                         check(&tree, &format!("{name} cut at {i}"));
-                        // Not even for a moment, while what it names is still on its way.
                         assert!(!fell_back(&tree), "{name} cut at {i}: shows its source");
                     }
                 }
@@ -102,7 +95,6 @@ fn every_cut_of_every_reply_draws() {
     });
 }
 
-/// Damaged input: characters dropped, doubled and swapped. It may look odd, it may not panic.
 #[test]
 fn damaged_replies_never_panic() {
     std::thread::scope(|s| {
@@ -125,7 +117,7 @@ fn damaged_replies_never_panic() {
                             1 => t.insert(i, t[i]),
                             2 => {
                                 t[i] = ['"', '[', ']', '(', ')', ',', '\n', '*', '-', '9', '`']
-                                    [rnd(11)]
+                                    [rnd(11)];
                             }
                             _ => {
                                 let j = rnd(t.len());
@@ -143,11 +135,8 @@ fn damaged_replies_never_panic() {
     });
 }
 
-/// Place, step and opacity on the frame before.
 type Was = ((f32, f32), Option<(f32, f32)>, f32);
 
-/// Plays a reply at 60 fps the way the player does: (what is on screen, ms) after every frame until
-/// 3 s after its last text, and the motion as it ended.
 fn play(d: &[(f32, String)], look: Look, mut each: impl FnMut(&Motion, f32)) -> Motion {
     let (mut m, mut pace) = (Motion::default(), Pace::default());
     let (mut text, mut used, mut t) = (String::new(), 0, d[0].0 - 50.);
@@ -188,9 +177,6 @@ fn play(d: &[(f32, String)], look: Look, mut each: impl FnMut(&Motion, f32)) -> 
     m
 }
 
-/// Played as recorded: nothing visible jumps, and the finished picture stands still. A jump is a
-/// sudden change of speed: a spring sets off on a 600 px move with 12 px in its first frame, a
-/// teleport of 30 px is 30.
 #[test]
 fn nothing_jumps_while_forming() {
     for (name, d) in samples() {
@@ -204,9 +190,7 @@ fn nothing_jumps_while_forming() {
                     if let Some((at, before, alpha)) = last.get(&n.id) {
                         let s = (n.x - at.0, n.y - at.1);
                         step = Some(s);
-                        // What has just come has no speed to compare with: it joins its neighbours'.
                         let jerk = before.map_or(0., |b| (s.0 - b.0).hypot(s.1 - b.1));
-                        // Words re-wrap at once, by design.
                         if *alpha > 0.05 && !matches!(n.kind, Kind::Text { .. }) && jerk > worst.0 {
                             let what: String = format!("{:?}", n.kind).chars().take(80).collect();
                             worst = (jerk, format!("{what} at {t:.0} ms"));
@@ -234,7 +218,6 @@ fn nothing_jumps_while_forming() {
     }
 }
 
-/// A row must know its columns from the start: finding out halfway sends its panels across each other.
 #[test]
 fn a_row_keeps_its_columns_while_it_is_written() {
     let text = "```ui\nroot = Row([a, b, c, d])\na = Stat(\"A\", 1)\nb = Stat(\"B\", 2)\nc = Stat(\"C\", 3)\nd = Stat(\"D\", 4)\n```";
@@ -261,7 +244,6 @@ fn a_row_keeps_its_columns_while_it_is_written() {
     assert_eq!(seen.len(), 1, "{seen:?}");
 }
 
-/// Bars that come while the scale changes under them.
 #[test]
 fn bars_never_leave_their_axis() {
     let text =
@@ -295,7 +277,6 @@ fn bars_never_leave_their_axis() {
     );
 }
 
-/// Models like to name a figure's parts first and put them together after.
 #[test]
 fn a_figure_finds_its_named_parts() {
     let count = |body: &str| {
@@ -318,11 +299,9 @@ fn a_figure_finds_its_named_parts() {
     let parts = "root = Circuit(\"t\", [src, load])\nsrc = Down([V(\"V\", \"5 V\")])\nload = Down([r, Par([m, d])])\nr = R(\"R1\", \"1 k\")\nm = L(\"M\")\nd = DUp(\"D\")";
     assert!(whole.iter().all(|n| *n > 10));
     assert_eq!(count(parts), whole);
-    // Names that go in circles end.
     count("root = Circuit(\"t\", [a, a, a])\na = Down([b, b, b, b])\nb = Par([a, a, a, a])");
 }
 
-/// Every figure of a finished tree that is drawn by hand, with its place.
 fn drawings<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
     if n.play.is_some() {
         out.push(n);
@@ -330,7 +309,6 @@ fn drawings<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
     n.children.iter().for_each(|c| drawings(c, out));
 }
 
-/// The part of `n` that holds the wires and boxes.
 fn board(n: &Node) -> Option<&Node> {
     if ["tree", "logic", "circuit"].contains(&n.key.as_str()) {
         return Some(n);
@@ -338,7 +316,6 @@ fn board(n: &Node) -> Option<&Node> {
     n.children.iter().find_map(board)
 }
 
-/// Lines (absolute) and boxes (l, t, r, b) in a node, and the first and last moment of its cues.
 #[derive(Default)]
 struct Ink {
     lines: Vec<Vec<P>>,
@@ -390,10 +367,12 @@ impl Ink {
         };
         ends(self).iter().any(|p| o.at(*p))
             || ends(o).iter().any(|p| self.at(*p))
-            // The bars of a ground sign hang under each other.
             || self.lines.len() == 1 && {
                 let l = &self.lines[0];
-                let c = ((l[0].0 + l[l.len() - 1].0) / 2., (l[0].1 + l[l.len() - 1].1) / 2.);
+                let c = (
+                    (l[0].0 + l[l.len() - 1].0) / 2.,
+                    (l[0].1 + l[l.len() - 1].1) / 2.,
+                );
                 o.at((c.0, c.1 - 5.))
             }
             || self
@@ -403,7 +382,6 @@ impl Ink {
     }
 }
 
-/// A part never comes before the line that leads to it, and everything is in at the end.
 #[test]
 fn a_drawing_goes_along_its_lines() {
     let mut seen = 0;
@@ -427,7 +405,6 @@ fn a_drawing_goes_along_its_lines() {
             let is_line = |i: usize| matches!(b.children[i].kind, Kind::Line { .. });
             let start = |i: usize| ink[i].from.unwrap_or(0.);
             if b.key == "circuit" {
-                // Whatever is drawn touches something that is there already; only one part begins.
                 let alone = (0..ink.len())
                     .filter(|i| !matches!(b.children[*i].kind, Kind::Text { .. }))
                     .filter(|i| {
@@ -446,7 +423,6 @@ fn a_drawing_goes_along_its_lines() {
             for l in (0..ink.len()).filter(|i| is_line(*i)) {
                 let pts = &ink[l].lines[0];
                 let (a, z) = (pts[0], pts[pts.len() - 1]);
-                // Feedback comes back from the right, to a gate that has to be there first.
                 if b.key == "logic" && a.0 > z.0 {
                     continue;
                 }
@@ -471,11 +447,8 @@ fn a_drawing_goes_along_its_lines() {
     assert!(seen > 0 || std::env::var("GENUI_SAMPLES").is_ok());
 }
 
-/// From its first ink on, every part of a drawing is where it stays, and the drawing takes as long
-/// as it should.
 #[test]
 fn a_drawing_never_moves() {
-    // (first place, last place, first seen, whole since)
     type Seen = (P, P, f32, f32);
     for (name, d) in samples() {
         let text: String = d.iter().map(|d| d.1.as_str()).collect();
@@ -515,7 +488,6 @@ fn a_drawing_never_moves() {
         );
         assert!(last < end + 3000., "{name}: never whole");
         assert!(moved < 1., "{name}: a part moved {moved} px");
-        // The three the drawing was made for, as slow as the owner asked for.
         if !["6a-bst", "7a-adder", "7b-lowpass"].contains(&name.as_str()) {
             continue;
         }
@@ -528,7 +500,6 @@ fn a_drawing_never_moves() {
     }
 }
 
-/// A stroke of a figure: its points (absolute), and when it grows.
 struct Stroke {
     pts: Vec<P>,
     at: f32,
@@ -538,7 +509,6 @@ struct Stroke {
 }
 
 impl Stroke {
-    /// Is there ink of it within `near` of `p` at a moment?
     fn inked(&self, p: P, t: f32, near: f32) -> bool {
         let total = length(&self.pts);
         let done = total * ((t - self.at) / self.dur.max(1e-5)).clamp(0., 1.);
@@ -549,7 +519,6 @@ impl Stroke {
     }
 }
 
-/// Strokes, and what is not drawn but fades in (l, t, r, b, from): boxes, and names a wire leaves.
 fn strokes(n: &Node, at: P, out: &mut Vec<Stroke>, boxes: &mut Vec<([f32; 4], f32)>) {
     let at = (at.0 + n.x, at.1 + n.y);
     let only = n.children.len() == 1;
@@ -563,7 +532,6 @@ fn strokes(n: &Node, at: P, out: &mut Vec<Stroke>, boxes: &mut Vec<([f32; 4], f3
                 arrow: *arrow,
                 key: c.key.clone(),
             }),
-            // The filled body of a diode bridges the wires on both sides of it.
             (Kind::Poly { pts, .. }, Some(q)) => {
                 let by = |f: fn(f32, f32) -> f32, g: fn(&P) -> f32| {
                     pts.iter().map(g).reduce(f).unwrap_or(0.)
@@ -582,7 +550,6 @@ fn strokes(n: &Node, at: P, out: &mut Vec<Stroke>, boxes: &mut Vec<([f32; 4], f3
     }
 }
 
-/// No ink out of nowhere: every stroke sets off from ink that is there at that moment.
 #[test]
 fn every_stroke_grows_out_of_ink() {
     for (name, d) in samples() {
@@ -593,7 +560,6 @@ fn every_stroke_grows_out_of_ink() {
         for b in all.into_iter().filter_map(board) {
             let (mut ink, mut boxes) = (Vec::new(), Vec::new());
             strokes(b, (-b.x, -b.y), &mut ink, &mut boxes);
-            // Symbols have gaps of their own: a capacitor's plates, a ground sign, a lamp's rays.
             let near = if b.key == "circuit" { 9. } else { 2.5 };
             let first = ink.iter().map(|s| s.at).fold(f32::MAX, f32::min);
             for (i, s) in ink.iter().enumerate() {
@@ -620,8 +586,6 @@ fn every_stroke_grows_out_of_ink() {
     }
 }
 
-/// Logic runs from left to right: no part begins before one that stands left of it, and no wire
-/// waits, finished, for its gate.
 #[test]
 fn logic_is_drawn_from_left_to_right() {
     for (name, d) in samples() {
@@ -667,8 +631,6 @@ fn logic_is_drawn_from_left_to_right() {
     }
 }
 
-/// How much ink is on screen, px of stroke at full contrast: a line as far as it is drawn, the
-/// outline of a box and half the width of a word as far as they have faded in.
 fn ink(m: &Motion) -> f32 {
     let light = |c: u32| ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) as f32;
     let weight = |c: u32| {
@@ -691,9 +653,6 @@ fn ink(m: &Motion) -> f32 {
         .sum()
 }
 
-/// The ink of a drawing flows: over any 80 ms in its middle (between 15% and 85% of the ink) the
-/// rate stays near the average of that stretch. Neither a burst nor a pause, also not where one
-/// figure hands over to the next.
 #[test]
 fn ink_flows_evenly() {
     const OVER: usize = 5;
@@ -702,13 +661,11 @@ fn ink_flows_evenly() {
         let tree = reply(&split(&text, true), true, &Rough, 760., Look::Drawn);
         let mut all = Vec::new();
         drawings(&tree, &mut all);
-        // Each figure alone, and all of them after each other.
         let mut runs: Vec<(String, Node)> = all
             .iter()
             .enumerate()
             .map(|(i, f)| (format!("figure {i}"), (*f).clone()))
             .collect();
-        // From the third on they hurry, so three do not have one rate.
         if runs.len() == 2 {
             runs.push(("all".into(), tree.clone()));
         }
@@ -729,7 +686,6 @@ fn ink_flows_evenly() {
             let most = rates.iter().copied().fold(0., f32::max);
             let least = rates.iter().copied().fold(f32::MAX, f32::min);
             println!("{name:<18} {what:<9} ink rate {least:.2}..{most:.2} of its average");
-            // Figures of their own length and ink: each keeps its own rate.
             let (low, high) = if what == "all" {
                 (0.35, 1.9)
             } else {
@@ -743,7 +699,6 @@ fn ink_flows_evenly() {
     }
 }
 
-/// On the real replies: nothing is lost, nothing waits long, and the end is quick.
 #[test]
 fn text_is_let_out_whole_in_order_and_soon() {
     for (name, d) in samples() {
@@ -763,7 +718,6 @@ fn text_is_let_out_whole_in_order_and_soon() {
             }
             p.until(t);
             assert!(all.starts_with(p.text()), "{name}");
-            // How long the oldest text still inside has waited.
             let mut n = 0;
             if let Some(x) = d.iter().find(|x| {
                 n += x.1.len();

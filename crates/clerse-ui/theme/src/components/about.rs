@@ -1,6 +1,3 @@
-//! A chat's description row (`.cdesc`, `docs/artifact/index.html:5156-5168`): one line above the
-//! messages, or, while it is being written, the field with its bar.
-
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*};
@@ -8,13 +5,8 @@ use gpui::{AnyElement, App, Div, FontWeight, MouseButton, SharedString, Window, 
 use super::{text, text_w};
 use crate::tokens::*;
 
-/// What the form's button does when pressed.
 pub type OnHand = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The read-only row: the description `label` clamped to one line (its newlines read as spaces,
-/// an ellipsis cuts it). The page draws it only once there is a description, and never a "by
-/// Claude" note (`.cdesc[data-empty]` hidden, `.cdesc .cby { display: none !important }`). The
-/// caller makes it clickable.
 pub fn about_row(label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
     let label = if label.contains('\n') {
@@ -44,8 +36,6 @@ pub fn about_row(label: impl Into<SharedString>) -> Div {
         .child(label)
 }
 
-/// The row while it is written: the `editor` in its field, and under it the bar with the keys
-/// (`keys`) and the "Let Claude write it" button.
 pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -> Div {
     let field = div()
         .w_full()
@@ -64,8 +54,6 @@ pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -
         .rounded(u(6.))
         .cursor_pointer()
         .hover(|s| s.bg(color(WINDOW_RAISED)))
-        // Mouse down, not click: the field loses focus on the press, which would save the text
-        // before the click arrived; the press is the request.
         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
             cx.stop_propagation();
             on_hand(w, cx);
@@ -90,12 +78,10 @@ pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -
         .child(bar)
 }
 
-/// The editor's least height: two rows of the row's type.
 pub fn about_field_min_h() -> f32 {
     ABOUT_FIELD_ROWS * ABOUT_SIZE * ABOUT_LINE
 }
 
-/// The editor's most height, past which it scrolls: a few rows of the row's type.
 pub fn about_field_max_h() -> f32 {
     ABOUT_FIELD_MAX_ROWS * ABOUT_SIZE * ABOUT_LINE
 }

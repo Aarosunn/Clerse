@@ -1,8 +1,5 @@
-//! Component gallery: every component in every state, on the real frame (page 0, "canvas family")
-//! and on the menu surfaces (page 1, "menu family"). 1600 x 1000 design px, like the mockups.
-//! Sample words are the mockups' own. Open with `clerse --fixture gallery` / `gallery-menu` /
-//! `gallery-md` / `gallery-parts`.
-//! The gallery only arranges components; nothing here is a component of its own.
+//! Component gallery: every component in every state. Open with `clerse --fixture gallery`,
+//! `gallery-menu`, `gallery-md`, `gallery-parts` or `gallery-motion`.
 
 use crate::Icon;
 use crate::components::*;
@@ -11,8 +8,6 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples,
-/// 3 the shared canvas pieces (C0).
 pub struct Gallery {
     pub page: usize,
 }
@@ -25,7 +20,6 @@ impl Gallery {
 
 type R = (f32, f32, f32, f32);
 
-/// Absolutely positioned box at a design-px rect.
 fn at(r: R) -> Div {
     div()
         .absolute()
@@ -35,74 +29,87 @@ fn at(r: R) -> Div {
         .h(u(r.3))
 }
 
+fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
+    ContextMeter {
+        share: Some(share),
+        inherited,
+        warn: share > 0.75,
+        label: s(label),
+        open: false,
+    }
+}
+
 fn s(x: &str) -> SharedString {
     SharedString::from(x.to_string())
 }
 
-/// Small hint caption above a group.
 fn caption(x: &str) -> Div {
     text(11., TEXT_HINT).child(s(x))
 }
 
-/// A section at a rect: label above, fill below holding `body`.
-fn sec(rect: R, name: &str, count: u32, fill: Div) -> Div {
-    at(rect).child(section(name, Some(count)).size_full().child(fill))
+fn sec(rect: R, name: &str, fill: Div) -> Div {
+    at(rect)
+        .flex()
+        .flex_col()
+        .gap(u(9.))
+        .child(caption(name))
+        .child(fill)
 }
 
-fn perm_options() -> Vec<PermOption> {
-    vec![
-        PermOption {
-            key: "y".into(),
-            label: "Allow once".into(),
-            kind: ButtonKind::Warm,
-            muted: false,
-        },
-        PermOption {
-            key: "a".into(),
-            label: "Always allow clippy".into(),
-            kind: ButtonKind::Secondary,
-            muted: false,
-        },
-        PermOption {
-            key: "n".into(),
-            label: "Deny".into(),
-            kind: ButtonKind::Ghost,
-            muted: true,
-        },
-    ]
+fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
+    let key = |key: &'static str, label: &'static str, primary| {
+        perm_key_button(key, key, label, primary, false, |_, _, _| {}).into_any_element()
+    };
+    let buttons = vec![
+        key("y", "allow once", true),
+        key("a", "always allow Bash in this project", false),
+        key("n", "deny", false),
+    ];
+    let ask = PermAsk {
+        title,
+        command,
+        time_left: "41 s left",
+        soon: false,
+        preview,
+    };
+    permission_card_with_soon(ask, buttons)
+}
+
+fn said(text: &str) -> Vec<Inline> {
+    (text.split('`').zip([false, true].into_iter().cycle()))
+        .map(|(part, code)| Inline {
+            code,
+            ..Inline::plain(part)
+        })
+        .collect()
+}
+
+fn yours(text: &'static str, mark: Option<MessageMark>) -> Div {
+    let bubble = bubble_fit(text, TYPE_BODY, mark);
+    div().w_full().flex().justify_end().child(bubble)
 }
 
 fn selected_body() -> Div {
-    // Messages are a 432 px column; the margin at its right holds the attachment buttons.
     let messages = div()
         .w(u(432.))
         .flex()
         .flex_col()
         .gap(u(17.))
-        .child(bubble(
-            "Show permission requests on the canvas instead of denying them in headless mode.",
-            TYPE_BODY,
-        ))
+        .child(yours("Show permission requests on the canvas instead of denying them in headless mode.", None))
         .child(
             prose(TYPE_BODY)
-                .text("Requests now appear as an inline card with the command, a countdown and three choices. Answers go back to Claude through ")
-                .code("permission.respond")
-                .text("."),
+                .inlines(&said("Requests now appear as an inline card with the command, a countdown and three choices. Answers go back to Claude through `permission.respond`.")),
         )
-        .child(bubble(
-            "Requests from Claude should time out after 60 seconds and be denied automatically.",
-            TYPE_BODY,
-        ))
-        // A minimised tool line: its wrench after the last word, its time and mark at the right.
+        .child(yours("Requests from Claude should time out after 60 seconds and be denied automatically.", None))
         .child(
             div()
                 .relative()
                 .pr(u(tool_tail_w("3.1s", 1.) + TOOL_TAIL_ROOM))
                 .child(
                     prose(TYPE_BODY)
-                        .text("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on.")
+                        .inlines(&said("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
                         .trail(Some(Trail::new(
-                            div().flex().child(tool_wrench(1., false)),
+                            div().flex().child(tool_wrench(1.)),
                             tool_wrenches_w(1, 1.),
                         ))),
                 )
@@ -113,24 +120,71 @@ fn selected_body() -> Div {
                     tool_unfold(1.).into_any_element(),
                 ))),
         )
-        // The message j / k picked in a chat: the bar left of its bubble.
-        .child(bubble_marked(
-            "Make the timeout configurable, up to 120 seconds.",
-            TYPE_BODY,
-            Some(MessageMark::Bar),
-        ))
+        .child(yours("Make the timeout configurable, up to 120 seconds.", Some(MessageMark::Bar)))
         .child(
             prose(TYPE_BODY)
-                .text("Added ")
-                .code("permission.timeout")
-                .text(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
+                .inlines(&said("Added `permission.timeout` to settings, clamped to 10–120 s. I'd like to run clippy before finishing.")),
         )
-        .child(permission_card(
+        .child(perm_card(
             "Allow Claude to run this command?",
             "cargo clippy -p clerse-daemon -- -D warnings",
-            "41 s left",
-            perm_options(),
             None,
+        ))
+        .child(perm_card(
+            "Codex wants to run",
+            "",
+            Some(
+                perm_facts(
+                    Some("/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'".into()),
+                    vec!["in the folder /srv/data".into()],
+                    vec![],
+                )
+                .into_any_element(),
+            ),
+        ))
+        .child(folder_card(
+                "This folder has its own Claude settings",
+            [
+                ("Hook Stop \u{b7} .claude/settings.json".into(), vec!["make lint".into()]),
+                ("Sets variables \u{b7} .claude/settings.json".into(), vec!["RUST_LOG=debug".into(), "PORT=8080".into()]),
+            ]
+            .into_iter(),
+            "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
+            [
+                perm_button("Yes, use them", true).into_any_element(),
+                perm_button("No, leave them out", false).into_any_element(),
+            ],
+            "What you sent waits for the answer.",
+        ))
+        .child(perm_card(
+            "Codex wants to edit",
+            "2 files",
+            Some(
+                perm_facts(
+                    None,
+                    vec!["also opens /srv/data for writing".into()],
+                    vec![
+                        perm_file("src/settings.rs", None, Some((2, 1)), None),
+                        perm_file("src/old.rs", Some("deleted"), None, None),
+                    ],
+                )
+                .into_any_element(),
+            ),
+        ))
+        .child(perm_card(
+            "Claude wants to edit",
+            "src/settings.rs",
+            Some(
+                diff_preview(
+                    "gallery-diff",
+                    vec![
+                        diff_line(1, "pub timeout: u64,", DiffKind::Removed),
+                        diff_line(1, "/// Seconds before denying.", DiffKind::Added),
+                    ],
+                    Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
+                )
+                .into_any_element(),
+            ),
         ));
     div()
         .size_full()
@@ -164,22 +218,22 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                fill: WINDOW,
+                quiet: false,
                 busy: false,
+                turn: false,
+                agents: 0,
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
-                context_filled: 1,
-                context_label: "11.8k".into(),
+                context: meter(0.06, None, "11.8k"),
                 model: "Opus 5.5".into(),
                 effort: "High".into(),
             },
         )))
 }
 
-/// Body of a small unselected window: `content` rows, then the compact reply box.
 fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
-    // The reply box is anchored to the bottom with absolute left/right: a wrapping paragraph above it
-    // would otherwise let gpui shrink a `w_full` flex child to its content.
     div()
         .size_full()
         .relative()
@@ -198,7 +252,7 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
                 .left(u(10.))
                 .right(u(10.))
                 .bottom(u(9.))
-                .child(Composer::compact(
+                .child(compact_composer(
                     text(TYPE_SMALL_WINDOW, TEXT_HINT).child(s(placeholder)),
                 )),
         )
@@ -214,33 +268,15 @@ fn legend_row(state: DotState, word: &str) -> Div {
 }
 
 fn canvas_page() -> impl IntoElement {
-    let lead_icon = |i: Icon| TabLead::Icon(i);
-    // Chats have no dot: a live, waiting, failed or stopped one gets a pill instead.
-    let no_lead = TabLead::Dot(DotState::None);
-    let col = |fill: Div| fill.flex().flex_col().gap(u(10.));
-
-    let context = sec(
-        (96., 78., 250., 174.),
-        "Context",
-        2,
-        col(section_fill())
-            .child(folded(lead_icon(Icon::File), "design-v0.pdf", "p. 4"))
-            .child(folded(lead_icon(Icon::FolderTree), "Files", "3 changed")),
-    );
-    let parked = sec(
-        (96., 284., 250., 294.),
-        "Parked",
-        4,
-        col(section_fill())
-            .child(folded(no_lead, ":set modal", "merged"))
-            .child(folded_pill("Codex", "waiting for you", Pill::Waiting))
-            .child(folded_pill("Fork storage", "running", Pill::Live))
-            .child(folded_pill("Tidy tree", "stopped", Pill::Stopped)),
+    let folded = at((96., 284., 250., TILE_TAB + FOLD_STRIP)).child(
+        window_frame(true, "Main")
+            .id("folded")
+            .tile(true)
+            .folded(true),
     );
     let states = sec(
         (96., 604., 250., 144.),
         "Dot states",
-        4,
         section_fill()
             .flex()
             .flex_col()
@@ -248,37 +284,9 @@ fn canvas_page() -> impl IntoElement {
             .px(u(16.))
             .child(legend_row(DotState::Waiting, "waiting on you"))
             .child(legend_row(DotState::Running, "running"))
-            .child(legend_row(DotState::Idle, "idle"))
-            .child(legend_row(DotState::Done, "done")),
+            .child(legend_row(DotState::Idle, "idle")),
     );
-    let sample = |y: f32, name: &str, what: &str| {
-        at((100., y, 140., 40.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .child(text(TYPE_META, TEXT_SECONDARY).child(s(name)))
-            .child(text(11., TEXT_HINT).child(s(what)))
-    };
-    let lines = sec(
-        (96., 768., 250., 166.),
-        "Lines",
-        2,
-        section_fill()
-            .relative()
-            .child(connector(
-                &[(20., 36.), (50., 36.), (50., 58.), (84., 58.)],
-                LineKind::Attachment,
-            ))
-            .child(connector(
-                &[(20., 96.), (50., 96.), (50., 118.), (84., 118.)],
-                LineKind::Branch,
-            ))
-            .child(sample(17., "Attachment", "what a message produced").left(u(104.)))
-            .child(sample(77., "Branch", "where a thread split").left(u(104.))),
-    );
-
     let sel = div().w_full().h_full().child(
-        // Longer than the tab has room for: the title gives way, the pill and controls stay.
         window_frame(
             true,
             "Permission timeouts on the canvas, per tool, with a countdown",
@@ -291,26 +299,27 @@ fn canvas_page() -> impl IntoElement {
     let main = sec(
         (364., 78., 548., 856.),
         "Main thread",
-        2,
         section_fill().px(u(18.)).pt(u(20.)).pb(u(36.)).child(sel),
     );
 
     let w1 = window_frame(false, "Survive a daemon restart")
         .id("win-restart")
+        .cut_from(
+            "forked from a cleared chat",
+            "The message this branch forked from was cleared",
+        )
         .meta("failed")
         .pill(Pill::Failed)
         .child(branch_body(
             vec![
-                // The message j / k picked in a branch: an outline round it.
-                bubble_marked(
+                bubble_fit(
                     "Is that worth doing for v0?",
                     TYPE_SMALL_WINDOW,
                     Some(MessageMark::Outline),
                 )
-                .w(u(528.))
                     .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
-                    .text("Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.")
+                    .inlines(&said("Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation."))
                     .into_any_element(),
             ],
             "Reply on restart",
@@ -320,42 +329,37 @@ fn canvas_page() -> impl IntoElement {
         .branch_point("Show the message this branch forks", |_, _, _| {})
         .meta("writing")
         .pill(Pill::Live)
-        .scrolled(0.12, 0.5)
         .child(branch_body(
             vec![
                 div()
                     .mt(u(-9.))
                     .child(
                         prose(TYPE_SMALL_WINDOW)
-                            .text("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it."),
+                            .inlines(&said("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.")),
                     )
                     .into_any_element(),
-                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done, 0)
+                tool_row_warned(TYPE_TOOL_LINE, Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
-                    ["Edit", "views/input.rs", "+2 \u{2212}4"],
+                    Some(TEXT_HINT),
+                    ToolText { lead: "Edit", rest: "views/input.rs", note: "+2 \u{2212}4", ..Default::default() },
                     None,
                     ToolMark::Done,
-                    1,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
                 )
                 .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
-                    ["Edited 2 files", "", "+24 \u{2212}8"],
+                    Some(ACCENT_TEXT),
+                    ToolText { lead: "Edited 2 files", counts: "+24 \u{2212}8", note: "3.1s", ..Default::default() },
                     None,
                     ToolMark::Done,
-                    2,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
                 )
                 .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
-                    .text("Adding a ")
-                    .code("per_tool")
-                    .text(" map to PermissionSettings. A tool that isn't listed falls back to the default.")
+                    .inlines(&said("Adding a `per_tool` map to PermissionSettings. A tool that isn't listed falls back to the default."))
                     .into_any_element(),
             ],
             "Reply on per-tool",
@@ -363,7 +367,6 @@ fn canvas_page() -> impl IntoElement {
     let branches = sec(
         (944., 78., 616., 470.),
         "Branches",
-        2,
         section_fill()
             .pl(u(16.))
             .pr(u(10.))
@@ -375,46 +378,22 @@ fn canvas_page() -> impl IntoElement {
             .child(div().w_full().h(u(187.)).child(w2)),
     );
 
-    let stack = tab_stack(vec![
-        StackTab {
-            lead: TabLead::Icon(Icon::Diff),
-            title: "ipc.rs".into(),
-            meta: Some("+24 −3".into()),
-            pill: None,
-        },
-        StackTab {
-            lead: TabLead::Icon(Icon::Diff),
-            title: "settings.rs".into(),
-            meta: Some("+18 −2".into()),
-            pill: None,
-        },
-    ])
-    .child(
-        diff_block(
-            vec![
-                diff_line(12, "pub struct PermissionSettings {", DiffKind::Context),
-                diff_line(13, "    pub enabled: bool,", DiffKind::Context),
-                diff_line(14, "    pub retries: u8,", DiffKind::Removed),
-                diff_line(15, "}", DiffKind::Context),
-            ],
-            vec![
-                diff_line(12, "pub struct PermissionSettings {", DiffKind::Context),
-                diff_line(13, "    pub enabled: bool,", DiffKind::Context),
-                diff_line(14, "    /// Seconds before denying.", DiffKind::Added),
-                diff_line(15, "    pub timeout: u64,", DiffKind::Added),
-                diff_line(16, "}", DiffKind::Context),
-            ],
-        )
-        .into_any_element(),
+    let diff = diff_stacked(
+        "gallery-stack-diff",
+        vec![
+            diff_line(13, "    pub enabled: bool,", DiffKind::Context),
+            diff_line(14, "    pub retries: u8,", DiffKind::Removed),
+            diff_line(14, "    /// Seconds before denying.", DiffKind::Added),
+            diff_line(15, "    pub timeout: u64,", DiffKind::Added),
+        ],
     );
     let changes = sec(
         (944., 574., 616., 262.),
         "Changes",
-        2,
         section_fill()
             .px(u(16.))
             .pt(u(10.))
-            .child(div().w_full().h(u(214.)).child(stack)),
+            .child(div().w_full().h(u(214.)).child(diff)),
     );
 
     let note = |x: f32, y: f32, t: &str| {
@@ -427,32 +406,8 @@ fn canvas_page() -> impl IntoElement {
     let world = div()
         .absolute()
         .size_full()
-        .child(connector(
-            &[(895., 263.1), (913.9, 263.1), (913.9, 136.1), (960., 136.1)],
-            LineKind::Branch,
-        ))
-        .child(connector(
-            &[
-                (895., 426.5),
-                (927.75, 426.5),
-                (927.75, 354.1),
-                (960., 354.1),
-            ],
-            LineKind::Branch,
-        ))
-        .child(connector(
-            &[
-                (895., 571.25),
-                (921., 571.25),
-                (921., 639.75),
-                (960., 639.75),
-            ],
-            LineKind::Attachment,
-        ))
-        .child(context)
-        .child(parked)
+        .child(folded)
         .child(states)
-        .child(lines)
         .child(main)
         .child(branches)
         .child(changes)
@@ -469,21 +424,21 @@ fn canvas_page() -> impl IntoElement {
         .child(note(1090., 574., "tab stack with diff block"))
         .child(note(214., 284., "folded items"));
 
-    use TileState::{Active, InView, Outside};
-    let tiles: Vec<Div> = [
-        ((1376., 881., 12., 22.), Outside),
+    use TileState::{Active, InView};
+    let mut marks: Vec<MapMark> = [
         ((1408., 893., 31., 44.), Active),
         ((1443., 893., 35., 9.), InView),
         ((1443., 906., 35., 9.), InView),
         ((1443., 923., 35., 8.), InView),
-        ((1484., 893., 31., 25.), Outside),
-        ((1484., 923., 31., 16.), Outside),
-        ((1402., 946., 60., 24.), Outside),
-        ((1467., 946., 31., 19.), Outside),
     ]
     .iter()
-    .map(|&(r, a)| minimap_tile(r, a))
+    .map(|&(r, a)| MapMark::Tile(r, a))
     .collect();
+    marks.push(MapMark::Lines {
+        x: 1392.5,
+        w: 13.,
+        ys: vec![893., 896.3, 905.2, 908.5, 911.8, 915.],
+    });
 
     frame(
         (
@@ -501,25 +456,20 @@ fn canvas_page() -> impl IntoElement {
     .on_canvas(world)
     .overlay(rail(Some(1)))
     .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
-    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(72)))
+    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(std::rc::Rc::new(72.into()))))
     .overlay(
         popout((1350., 850., 212., 22.))
             .justify_between()
-            .child(minimap_header(false).w_full()),
+            .child(minimap_header_on(false, None).w_full()),
     )
-    .overlay(div().absolute().size_full().children(tiles))
-    .overlay(minimap_lines(
-        1392.5,
-        13.,
-        &[893., 896.3, 905.2, 908.5, 911.8, 915.],
-    ))
-    .overlay(minimap_viewport((1390., 884., 90., 58.)))
+    .overlay(minimap_marks(marks, (1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )
 }
 
 mod menu;
+mod motion;
 mod parts;
 use menu::menu_page;
 use parts::parts_page;
@@ -534,13 +484,12 @@ impl Render for Gallery {
                 0 => canvas_page().into_any_element(),
                 1 => menu_page().into_any_element(),
                 3 => parts_page().into_any_element(),
+                4 => motion::motion_page().into_any_element(),
                 _ => markdown_page().into_any_element(),
             })
     }
 }
 
-/// Markdown page: a sample reply using every construct at message width (14 px), and a reply cut
-/// mid-`**bold` with the caret.
 fn markdown_page() -> impl IntoElement {
     fn t(x: &str) -> Inline {
         Inline::plain(x)
@@ -682,10 +631,9 @@ fn markdown_page() -> impl IntoElement {
             "streaming: cut mid-**bold",
             div().child(
                 markdown(&streaming, TYPE_BODY)
-                    .fade(Some(Fade {
-                        len: 40,
-                        newest: 0.1,
-                    }))
+                    .fade(Some(Fade::new(
+                        [(12, 0.9), (9, 0.6), (11, 0.3), (8, 0.1)].into_iter(),
+                    )))
                     .id("m-stream"),
             ),
         ))

@@ -16,10 +16,13 @@ const MOMENT = {
   "cv-tile": [".bmark.on", 2200],                   /* the window in the hand, the box round its new place */
   "cv-fold": [".cwin.maxed", 900],                  /* full screen */
   "cv-focus": [".focus-stage .cwin.fo", 700],       /* the others dimmed */
+  "hub-mark": [".cm-tr.marked ~ .cm-tr.marked ~ .cm-tr.marked", 300],                 /* three marked, not yet moved */
+  "co-send": [".cqueued", 500],                     /* the next message waits in line */
+  "co-model": ['#pop-model [data-acct="1"].on', 700],                                /* the second account and its models */
   "ch-live": [".cwin.busy", 2700],                  /* half an answer */
   "ch-plan": [".cprog.open .cp-list li.done:nth-child(2)", 700],                     /* two steps done, one running */
   "ch-ask": [".tq", 1000],                          /* the question, not yet answered */
-  "br-fold": [".cwin .batt .ba-br", 900],           /* the folded branch, shown on its message */
+  "br-fold": [".cwin .batt.on", 900],                /* the folded branch, shown on its message */
   "perm-card": [".tperm", 1200],                    /* the question, not yet answered */
   "perm-modes": ['.pmode[data-m="bypass"]', 500],   /* a mode that is not the usual one */
   "set-usage": ['.cs-seg .on[data-act="cby"][data-i="2"]', 700],                     /* cost by model: the list of canvases names projects */

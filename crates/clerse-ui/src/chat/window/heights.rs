@@ -1,86 +1,66 @@
-//! Which of a thread's messages a frame builds. A message keeps the height it was last laid out
-//! at, so everything out of view is one blank box of the right size; a message nobody has laid
-//! out yet has an estimate, and a few of those are measured per frame, nearest the view first.
-//! No frame ever builds a whole long thread (gpui keeps the memory of its largest frame).
-//!
-//! Pure: heights and offsets in, what to build out. Px are screen px at the current scale.
-
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::ItemKey;
+use super::rows::RowId;
 
-/// How far past each edge of the view messages are still built, as a share of its height: enough
-/// that a wheel step lands on built messages, little enough that most of a frame is what shows.
 pub(super) const OVERDRAW: f32 = 0.25;
 
-/// Messages measured ahead per frame. A thread with no more than this left to measure (and
-/// within [`MEASURE_BUDGET`] blocks) builds them in place at once.
 pub(super) const MEASURE_BATCH: usize = 16;
 
-/// Maximum block/element weight measured in one frame (gpui retains the element arena, taffy
-/// tree, and line-layout capacity of its largest single frame). At least one message is always
-/// measured when any wait, so a single long reply still makes progress without piling 16 long
-/// replies into one frame.
 pub(super) const MEASURE_BUDGET: usize = 64;
 
-/// What every height depends on besides the message itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Basis {
-    /// Screen px per design px.
     pub scale: f32,
-    /// The window's width in design px.
     pub width: f32,
-    /// Main-thread type, and the text column beside the margin icons.
     pub big: bool,
     pub column: bool,
 }
 
+impl Basis {
+    pub(super) fn wraps_as(self, other: Basis) -> bool {
+        Basis { scale: 1., ..self } == Basis { scale: 1., ..other }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Height {
-    /// As laid out.
     Laid(f32),
-    /// As laid out before the message changed out of view: good enough until it is near the view.
+    Scaled(f32),
     Stale(f32),
-    /// Never laid out like this: to be measured.
     Guess(f32),
 }
 
 impl Height {
     fn px(self) -> f32 {
         match self {
-            Height::Laid(h) | Height::Stale(h) | Height::Guess(h) => h,
+            Height::Laid(h) | Height::Scaled(h) | Height::Stale(h) | Height::Guess(h) => h,
         }
     }
 }
 
-/// One child of the scroll list.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Part {
     Item(usize),
-    /// The messages `range`, out of view: a blank box this tall.
-    Blank(Range<usize>, f32),
+    Blank(Range<usize>, f64),
 }
 
-/// A frame's scroll list.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Plan {
     pub parts: Vec<Part>,
-    /// Messages to measure beside the list, for the next frame.
     pub measure: Vec<usize>,
+    pub in_parts: Option<usize>,
+    pub pushes: bool,
 }
 
-/// Where the list scrolls to as it is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Goal {
-    /// It stays at this offset (0 at the top, negative below).
     Stay(f32),
     Tail,
-    /// Message `i` comes into view by the shortest way from this offset.
+    Start(usize),
     Show(usize, f32),
 }
 
-/// The list's fixed measures: space above the first message, between two, and the view's height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Frame {
     pub pad_top: f32,
@@ -92,52 +72,58 @@ pub(super) struct Frame {
 #[derive(Debug, Default)]
 pub(super) struct Heights {
     basis: Option<Basis>,
-    keys: Vec<ItemKey>,
-    /// Parallel to `keys`.
+    keys: Vec<RowId>,
     rows: Vec<Height>,
-    /// The heights of the last frame's list, while its messages and basis are still these.
     drawn: Vec<f32>,
+    resettling: bool,
+    in_parts: Option<usize>,
+    pushing: Vec<usize>,
+    pushed: f64,
 }
 
 impl Heights {
-    /// The thread is now `keys`, laid out by `basis`. `changed(i)`: message `i` is not what it
-    /// was when its height was taken; `guess(i)`: its height by the length of its text.
-    pub fn update(
+    pub(super) fn update(
         &mut self,
         basis: Basis,
-        keys: &[ItemKey],
+        keys: &[RowId],
         changed: impl Fn(usize) -> bool,
         guess: impl Fn(usize) -> f32,
     ) {
         let same_keys = self.keys == keys;
         if self.basis == Some(basis) && same_keys {
             for (i, row) in self.rows.iter_mut().enumerate() {
-                if matches!(row, Height::Laid(_)) && changed(i) {
+                if matches!(row, Height::Laid(_) | Height::Scaled(_)) && changed(i) {
                     *row = Height::Stale(row.px());
                 }
             }
             return;
         }
-        // Text wraps the same at every zoom, so the old heights scaled are close.
         let ratio = match self.basis {
             Some(old) if old.scale > 0. => basis.scale / old.scale,
             _ => 1.,
         };
         let same_basis = self.basis == Some(basis);
-        let old: HashMap<ItemKey, Height> = (self.keys.iter().copied())
+        let same_wrap = self.basis.is_some_and(|b| b.wraps_as(basis));
+        let old: HashMap<RowId, Height> = (self.keys.iter().copied())
             .zip(self.rows.drain(..))
             .collect();
-        // The last message reserves room for its icons, so becoming or ceasing to be it counts
-        // as a change.
         let last = (self.keys.last().copied(), keys.last().copied());
         self.rows = (keys.iter().enumerate())
             .map(|(i, k)| match old.get(k) {
-                Some(Height::Laid(h))
-                    if same_basis
+                Some(h @ (Height::Laid(_) | Height::Scaled(_)))
+                    if same_wrap
                         && !changed(i)
                         && (last.0 == last.1 || (Some(*k) != last.0 && Some(*k) != last.1)) =>
                 {
-                    Height::Laid(*h)
+                    match h {
+                        Height::Laid(h) if same_basis => Height::Laid(*h),
+                        h => Height::Scaled(h.px() * ratio),
+                    }
+                }
+                Some(h @ (Height::Laid(_) | Height::Scaled(_) | Height::Stale(_)))
+                    if same_wrap && same_keys =>
+                {
+                    Height::Stale(h.px() * ratio)
                 }
                 Some(h) => Height::Guess(h.px() * ratio),
                 None => Height::Guess(guess(i)),
@@ -146,20 +132,61 @@ impl Heights {
         self.keys = keys.to_vec();
         self.basis = Some(basis);
         self.drawn.clear();
+        self.pushing.clear();
+        self.pushed = 0.;
     }
 
-    /// How tall message `key` is, in px, as last laid out or guessed.
-    pub fn px_of(&self, key: ItemKey) -> Option<f32> {
-        let i = self.keys.iter().position(|k| *k == key)?;
-        Some(self.rows[i].px())
+    pub(super) fn rest(&mut self, now: impl Fn(usize) -> bool) {
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if let Height::Scaled(h) = *row
+                && now(i)
+            {
+                *row = Height::Guess(h);
+                self.resettling = true;
+            }
+        }
     }
 
-    /// Message `key` was laid out `h` px tall by `basis`.
-    pub fn laid(&mut self, basis: Basis, key: ItemKey, h: f32, in_list: bool) {
+    pub(super) fn in_parts(&mut self, i: usize) {
+        self.in_parts = Some(i);
+    }
+
+    pub(super) fn grow(&mut self, basis: Basis, key: RowId, by: f32) {
         if self.basis != Some(basis) {
             return;
         }
-        if let Some(i) = self.keys.iter().position(|k| *k == key) {
+        if let Some(i) = self.place(key) {
+            let (Height::Laid(h) | Height::Scaled(h) | Height::Stale(h) | Height::Guess(h)) =
+                &mut self.rows[i];
+            *h += by;
+            if let Some(d) = self.drawn.get_mut(i) {
+                *d += by;
+            }
+        }
+    }
+
+    pub(super) fn px_of(&self, key: RowId) -> Option<f32> {
+        Some(self.px_at(self.place(key)?))
+    }
+
+    pub(super) fn px_at(&self, i: usize) -> f32 {
+        self.rows.get(i).map_or(0., |r| r.px())
+    }
+
+    fn place(&self, key: RowId) -> Option<usize> {
+        self.keys.iter().rposition(|k| *k == key)
+    }
+
+    pub(super) fn laid(&mut self, basis: Basis, key: RowId, h: f32, in_list: bool) {
+        if self.basis != Some(basis) {
+            return;
+        }
+        if let Some(i) = self.place(key) {
+            let pushing = self.pushing.iter().position(|p| *p == i);
+            if in_list && let Some(at) = pushing {
+                self.pushing.swap_remove(at);
+                self.pushed += f64::from(h) - f64::from(self.rows[i].px());
+            }
             self.rows[i] = Height::Laid(h);
             if in_list && let Some(d) = self.drawn.get_mut(i) {
                 *d = h;
@@ -167,37 +194,45 @@ impl Heights {
         }
     }
 
-    /// How much further down the message at the top of the view sits than in the last frame,
-    /// because heights above it were corrected: the list scrolls by this to keep it in place.
-    pub fn shift(&self, f: Frame, offset: f32) -> f32 {
+    pub(super) fn take_pushed(&mut self) -> f64 {
+        std::mem::take(&mut self.pushed)
+    }
+
+    pub(super) fn shift(&self, f: Frame, offset: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
         }
-        let (mut top, mut moved) = (f.pad_top, 0.);
+        let (mut top, mut moved) = (f64::from(f.pad_top + offset), 0.);
         for (was, now) in self.drawn.iter().zip(&self.rows) {
-            if top + was + offset > 0. {
+            let (was, now) = (f64::from(*was), f64::from(now.px()));
+            if top + was > 0. {
                 break;
             }
-            top += was + f.gap;
-            moved += now.px() - was;
+            top += was + f64::from(f.gap);
+            moved += now - was;
         }
         moved
     }
 
-    fn content(&self, f: Frame) -> f32 {
-        let gaps = self.rows.len().saturating_sub(1) as f32 * f.gap;
-        f.pad_top + self.rows.iter().map(|r| r.px()).sum::<f32>() + gaps + f.pad_bottom
+    fn content(&self, f: Frame) -> f64 {
+        let rows: f64 = self.rows.iter().map(|r| f64::from(r.px())).sum();
+        let gaps = self.rows.len().saturating_sub(1) as f64 * f64::from(f.gap);
+        f64::from(f.pad_top) + rows + gaps + f64::from(f.pad_bottom)
     }
 
-    /// The offset the list will have once `goal` is reached.
-    pub fn offset(&self, f: Frame, goal: Goal) -> f32 {
-        let end = (f.view - self.content(f)).min(0.);
+    pub(super) fn offset(&self, f: Frame, goal: Goal) -> f32 {
+        let end = (f64::from(f.view) - self.content(f)).min(0.) as f32;
+        let above = |i| {
+            let rows = self.rows.iter().take(i);
+            rows.map(|r| f64::from(r.px()) + f64::from(f.gap))
+                .sum::<f64>() as f32
+        };
         match goal {
             Goal::Stay(at) => at.clamp(end, 0.),
             Goal::Tail => end,
+            Goal::Start(i) => (-above(i)).max(end),
             Goal::Show(i, from) => {
-                let before = self.rows.iter().take(i);
-                let top = f.pad_top + before.map(|r| r.px() + f.gap).sum::<f32>();
+                let top = f.pad_top + above(i);
                 let h = self.rows.get(i).map_or(0., |r| r.px());
                 let at = if top + from < 0. {
                     -top
@@ -211,31 +246,29 @@ impl Heights {
         }
     }
 
-    /// Where each message's top is, in px below the top of the view, for a view `offset` down
-    /// the list (by the heights the last `plan` went by).
-    pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
-        let mut top = f.pad_top + offset;
+    pub(super) fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
+        let mut top = f64::from(f.pad_top + offset);
         (self.rows.iter())
             .map(|r| {
-                let at = top;
-                top += r.px() + f.gap;
+                let at = top as f32;
+                top += f64::from(r.px()) + f64::from(f.gap);
                 at
             })
             .collect()
     }
 
-    /// What to build for a view `offset` down the list. `keep`: a message built wherever it is
-    /// (a scroll lands on it and goes by its height). `weight(i)`: layout cost of message `i`
-    /// (block count for prose messages, 1 for rows) so long replies are measured one per frame
-    /// instead of piling 16 full replies into a single gpui arena peak.
-    pub fn plan(
+    pub(super) fn plan(
         &mut self,
         f: Frame,
         offset: f32,
         keep: Option<usize>,
         weight: impl Fn(usize) -> usize,
     ) -> Plan {
-        let margin = f.view * OVERDRAW;
+        let (margin, view, gap) = (
+            f64::from(f.view * OVERDRAW),
+            f64::from(f.view),
+            f64::from(f.gap),
+        );
         let (mut to_measure, mut guess_weight) = (0usize, 0usize);
         for (i, r) in self.rows.iter().enumerate() {
             if matches!(r, Height::Guess(_)) {
@@ -243,30 +276,53 @@ impl Heights {
                 guess_weight = guess_weight.saturating_add(weight(i).max(1));
             }
         }
-        let at_once = to_measure <= MEASURE_BATCH && guess_weight <= MEASURE_BUDGET;
-        let mut plan = Plan::default();
-        // Unmeasured messages left out, with how far from the view they are.
-        let mut waiting: Vec<(f32, usize)> = vec![];
-        let mut top = f.pad_top + offset;
+        self.resettling &= to_measure > 0;
+        let in_parts = self.in_parts.take();
+        let at_once = to_measure <= MEASURE_BATCH
+            && guess_weight <= MEASURE_BUDGET
+            && !self.resettling
+            && in_parts.is_none();
+        let mut plan = Plan {
+            in_parts,
+            ..Default::default()
+        };
+        let by_offset = keep.is_none() && offset > self.offset(f, Goal::Tail);
+        self.pushing.clear();
+        let mut last: Vec<usize> = vec![];
+        let mut waiting: Vec<(f64, usize)> = vec![];
+        let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
-            let bottom = top + row.px();
-            let away = (-bottom).max(top - f.view);
+            let h = f64::from(row.px());
+            let bottom = top + h;
+            let away = (-bottom).max(top - view);
             let guess = matches!(row, Height::Guess(_));
-            if away <= margin || keep == Some(i) || (guess && at_once) {
+            let unseen_above = guess && by_offset && bottom <= 0.;
+            if !unseen_above
+                && (away <= margin || keep == Some(i) || in_parts == Some(i) || (guess && at_once))
+            {
                 plan.parts.push(Part::Item(i));
+                if guess && by_offset && bottom > 0. {
+                    last.push(i);
+                } else if !guess && bottom > 0. && top < view {
+                    self.pushing.append(&mut last);
+                }
             } else {
                 if guess {
                     waiting.push((away, i));
                 }
                 match plan.parts.last_mut() {
-                    Some(Part::Blank(range, h)) => {
+                    Some(Part::Blank(range, blank)) => {
                         range.end = i + 1;
-                        *h += f.gap + row.px();
+                        *blank += gap + h;
                     }
-                    _ => plan.parts.push(Part::Blank(i..i + 1, row.px())),
+                    _ => plan.parts.push(Part::Blank(i..i + 1, h)),
                 }
             }
-            top = bottom + f.gap;
+            top = bottom + gap;
+        }
+        plan.pushes = !self.pushing.is_empty();
+        if in_parts.is_some() {
+            waiting.clear();
         }
         waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut budget = 0usize;
@@ -289,6 +345,7 @@ impl Heights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::window::RowKind;
 
     const BASIS: Basis = Basis {
         scale: 1.,
@@ -303,11 +360,10 @@ mod tests {
         view: 400.,
     };
 
-    fn keys(n: i64) -> Vec<ItemKey> {
-        (0..n).map(|i| (i, 0, 0)).collect()
+    fn keys(n: i64) -> Vec<RowId> {
+        (0..n).map(|i| RowId::new(i, RowKind::User, 0)).collect()
     }
 
-    /// `n` messages, all laid out 95 px tall: each takes 100 px with its gap.
     fn measured(n: i64) -> Heights {
         let mut h = Heights::default();
         h.update(BASIS, &keys(n), |_| false, |_| 50.);
@@ -329,15 +385,12 @@ mod tests {
     #[test]
     fn a_measured_thread_builds_what_is_near_the_view_and_blanks_the_rest() {
         let mut h = measured(100);
-        // The view shows 2010..2410 and builds 100 px more each way; message n is at 10 + 100 n.
         let p = h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(built(&p), (19..=25).collect::<Vec<_>>());
         assert!(p.measure.is_empty());
-        // The blanks stand for their messages and the gaps between them.
         assert_eq!(p.parts[0], Part::Blank(0..19, 19. * 95. + 18. * 5.));
         let below = Part::Blank(26..100, 74. * 95. + 73. * 5.);
         assert_eq!(p.parts.last(), Some(&below));
-        // A scroll target far off is built too.
         assert!(built(&h.plan(FRAME, -2010., Some(90), |_| 1)).contains(&90));
     }
 
@@ -361,12 +414,16 @@ mod tests {
                 "nearest the view first"
             );
             for i in b.iter().chain(&p.measure) {
-                h.laid(BASIS, (*i as i64, 0, 0), 120., b.contains(i));
+                h.laid(
+                    BASIS,
+                    RowId::new(*i as i64, RowKind::User, 0),
+                    120.,
+                    b.contains(i),
+                );
             }
             frames += 1;
             assert!(frames < 20, "it ends");
         }
-        // A short one is built at once, as it always was.
         let mut short = Heights::default();
         short.update(BASIS, &keys(16), |_| false, |_| 95.);
         assert_eq!(built(&short.plan(FRAME, 0., None, |_| 1)).len(), 16);
@@ -374,9 +431,6 @@ mod tests {
 
     #[test]
     fn heavy_replies_are_measured_within_the_per_frame_block_budget() {
-        // 12 long replies (200 blocks each, tall enough that only one fits in view): even though
-        // count <= MEASURE_BATCH, total weight >> MEASURE_BUDGET, so only the tail is built in the
-        // list and measure_beside takes at most one heavy reply per frame.
         let mut h = Heights::default();
         h.update(BASIS, &keys(12), |_| false, |_| 2000.);
         let at = h.offset(FRAME, Goal::Tail);
@@ -388,7 +442,6 @@ mod tests {
             "at most one heavy reply beside per frame"
         );
 
-        // Medium replies (20 blocks each): up to 3 (60 <= 64) fit in one measure batch.
         let mut mid = Heights::default();
         mid.update(BASIS, &keys(10), |_| false, |_| 2000.);
         let at = mid.offset(FRAME, Goal::Tail);
@@ -397,24 +450,85 @@ mod tests {
     }
 
     #[test]
+    fn heights_of_another_zoom_are_measured_beside_the_list_at_rest() {
+        let half = Basis {
+            scale: 0.5,
+            ..BASIS
+        };
+        let mut h = measured(12);
+        h.plan(FRAME, 0., None, |_| 1);
+        h.update(half, &keys(12), |_| false, |_| 50.);
+        let at = h.offset(FRAME, Goal::Tail);
+        assert!(
+            h.plan(FRAME, at, None, |_| 1).measure.is_empty(),
+            "it moves"
+        );
+        h.rest(|i| i > 0);
+        h.in_parts(0);
+        let p = h.plan(FRAME, at, None, |_| 1);
+        assert!(built(&p).contains(&0) && p.measure.is_empty());
+        h.grow(half, RowId::new(0, RowKind::User, 0), 3.);
+        assert_eq!(h.px_of(RowId::new(0, RowKind::User, 0)), Some(50.5));
+        assert_eq!(h.shift(FRAME, at), 0., "the list corrects for it by itself");
+        let p = h.plan(FRAME, at, None, |_| 1);
+        assert!(!p.measure.is_empty() && !built(&p).contains(&p.measure[0]));
+    }
+
+    #[test]
     fn corrected_heights_above_the_view_do_not_move_what_shows() {
         let mut h = measured(100);
         h.plan(FRAME, -2010., None, |_| 1);
         assert_eq!(h.shift(FRAME, -2010.), 0.);
-        // Measured again beside the list: 3 is above the view, 60 below it.
-        h.laid(BASIS, (3, 0, 0), 125., false);
-        h.laid(BASIS, (60, 0, 0), 195., false);
+        h.laid(BASIS, RowId::new(3, RowKind::User, 0), 125., false);
+        h.laid(BASIS, RowId::new(60, RowKind::User, 0), 195., false);
         assert_eq!(h.shift(FRAME, -2010.), 30.);
-        // Laid out taller in the list itself: the frame on screen already has it.
         h.plan(FRAME, -2040., None, |_| 1);
-        h.laid(BASIS, (4, 0, 0), 145., true);
+        h.laid(BASIS, RowId::new(4, RowKind::User, 0), 145., true);
         assert_eq!(h.shift(FRAME, -2040.), 0.);
+    }
+
+    #[test]
+    fn a_message_that_comes_in_with_a_guess_does_not_move_the_ones_in_view() {
+        for real in [340_f32, 20.] {
+            let mut h = Heights::default();
+            h.update(BASIS, &keys(200), |_| false, |_| 95.);
+            let mut at = h.offset(FRAME, Goal::Tail);
+            let frame = |h: &mut Heights, at: f32| {
+                let p = h.plan(FRAME, at, None, |_| 60);
+                let list = built(&p);
+                for i in list.iter().chain(&p.measure) {
+                    h.laid(
+                        BASIS,
+                        RowId::new(*i as i64, RowKind::User, 0),
+                        real,
+                        list.contains(i),
+                    );
+                }
+                h.shift(FRAME, at) + h.take_pushed()
+            };
+            for _ in 0..4 {
+                frame(&mut h, at);
+                at = h.offset(FRAME, Goal::Tail);
+            }
+            let mut held = 0;
+            for step in 0..40 {
+                let tops = h.tops(FRAME, at);
+                let shown = |i: &usize| tops[*i] < 200. && matches!(h.rows[*i], Height::Laid(_));
+                let seen = (0..200).rev().find(shown);
+                at += 190.;
+                at -= frame(&mut h, at) as f32;
+                let Some(seen) = seen else { continue };
+                let off = h.tops(FRAME, at)[seen] - tops[seen] - 190.;
+                assert!(off.abs() < 0.1, "{real}, step {step}: {off} px too far");
+                held += 1;
+            }
+            assert!(held > 20, "{real}: {held}");
+        }
     }
 
     #[test]
     fn heights_outlive_new_messages_and_scale_with_the_zoom() {
         let mut h = measured(100);
-        // One message more: only the old last one and the new one are measured.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         let guesses = |h: &Heights| {
             (h.rows.iter().enumerate())
@@ -423,16 +537,45 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(guesses(&h), vec![99, 100]);
-        // Zoomed to half: every height is a guess, half of what it was.
         let half = Basis {
             scale: 0.5,
             ..BASIS
         };
         h.update(half, &keys(101), |_| false, |_| 50.);
-        assert_eq!(h.rows[7], Height::Guess(47.5));
-        // A height taken before the zoom arrives late: it says nothing now.
-        h.laid(BASIS, (7, 0, 0), 95., false);
-        assert_eq!(h.rows[7], Height::Guess(47.5));
+        assert_eq!(h.rows[7], Height::Scaled(47.5));
+        assert_eq!(guesses(&h), vec![99, 100], "only what never was laid out");
+        h.laid(BASIS, RowId::new(7, RowKind::User, 0), 95., false);
+        assert_eq!(h.rows[7], Height::Scaled(47.5));
+        let half_frame = Frame {
+            view: 200.,
+            ..FRAME
+        };
+        assert!(built(&h.plan(half_frame, -350., None, |_| 1)).contains(&7));
+        h.laid(half, RowId::new(7, RowKind::User, 0), 48., true);
+        assert_eq!(h.rows[7], Height::Laid(48.));
+        h.update(half, &keys(102), |_| false, |_| 50.);
+        assert_eq!(
+            (h.rows[7], h.rows[8]),
+            (Height::Laid(48.), Height::Scaled(47.5))
+        );
+        let narrow = Basis {
+            width: 400.,
+            ..half
+        };
+        h.update(narrow, &keys(102), |_| false, |_| 50.);
+        assert_eq!(h.rows[8], Height::Guess(47.5));
+    }
+
+    #[test]
+    fn zooming_out_and_back_step_by_step_keeps_the_heights() {
+        let mut h = measured(20);
+        for pct in (100..200).chain((100..=200).rev()) {
+            let scale = pct as f32 / 100.;
+            h.update(Basis { scale, ..BASIS }, &keys(20), |_| false, |_| 50.);
+        }
+        assert!((h.rows[3].px() - 95.).abs() < 0.01, "{:?}", h.rows[3]);
+        h.update(Basis { scale: 2., ..BASIS }, &keys(20), |i| i == 4, |_| 50.);
+        assert!(matches!(h.rows[4], Height::Stale(_)), "{:?}", h.rows[4]);
     }
 
     #[test]
@@ -443,7 +586,6 @@ mod tests {
         let p = h.plan(FRAME, -2010., None, |_| 1);
         assert!(p.measure.is_empty() && !built(&p).contains(&2));
         assert!(built(&h.plan(FRAME, 0., None, |_| 1)).contains(&2));
-        // The thread changed around it: it is measured with the rest.
         h.update(BASIS, &keys(101), |_| false, |_| 50.);
         assert_eq!(h.rows[2], Height::Guess(95.));
     }
@@ -459,7 +601,6 @@ mod tests {
         let h = measured(100);
         assert_eq!(h.offset(FRAME, Goal::Tail), 400. - 10_015.);
         assert_eq!(h.offset(FRAME, Goal::Stay(50.)), 0., "not past the top");
-        // Message 20 (2010..2105): above the view, below it, in it.
         assert_eq!(h.offset(FRAME, Goal::Show(20, -3000.)), -2010.);
         assert_eq!(h.offset(FRAME, Goal::Show(20, 0.)), 400. - 2105.);
         assert_eq!(h.offset(FRAME, Goal::Show(20, -1900.)), -1900.);

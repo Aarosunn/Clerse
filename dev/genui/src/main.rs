@@ -1,15 +1,3 @@
-//! `genui [sample.json …]`: plays recorded Claude replies and forms their UI as the text arrives.
-//!
-//! No arguments: every file in `dev/genui/samples`. A sample is
-//! `{"prompt", "model", "deltas": [[ms since the request, "text"], …]}`, recorded from the real CLI
-//! by `dev/genui/record.py`.
-//!
-//! Keys: left / right another sample, space again, s slow motion, t skip to the end, r raw text,
-//! o the old way of forming (every part at once, as the text arrives) and back.
-//! For checks: `--at <ms>` runs to that moment in 60 fps steps and holds it; `--stats <file>` plays
-//! the sample once, writes frame times and quits; `--size <w>x<h>`; `--no-wait` cuts the time
-//! before the first word; `--old` starts the old way.
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -29,7 +17,6 @@ use gpui::{
 
 const COLUMN: f32 = 760.;
 const HEAD: f32 = 52.;
-/// Samples waiting for the owner's look, by name: played first, under a notice. Empty: none waiting.
 const REVIEW: &[&str] = &[];
 const NOTICE: f32 = 40.;
 
@@ -37,7 +24,6 @@ struct Sample {
     name: String,
     prompt: String,
     model: String,
-    /// (ms, text)
     deltas: Vec<(f32, String)>,
 }
 
@@ -49,8 +35,7 @@ impl Sample {
         Ok(Self {
             name: path
                 .file_stem()
-                .map(|s| s.to_string_lossy().into())
-                .unwrap_or_default(),
+                .map_or_default(|s| s.to_string_lossy().into()),
             prompt: v["prompt"].as_str().unwrap_or("").into(),
             model: v["model"].as_str().unwrap_or("").into(),
             deltas: deltas
@@ -58,7 +43,6 @@ impl Sample {
                 .collect(),
         })
     }
-    /// Its place among those to review.
     fn review(&self) -> Option<usize> {
         REVIEW.iter().position(|r| *r == self.name)
     }
@@ -70,7 +54,6 @@ impl Sample {
 #[derive(Default)]
 struct Stats {
     path: Option<String>,
-    /// ms between frames, and spent in parse + layout + springs, and in painting.
     gaps: Vec<f32>,
     work: Vec<f32>,
     paint: Vec<f32>,
@@ -79,13 +62,11 @@ struct Stats {
 struct Player {
     samples: Vec<Sample>,
     at: usize,
-    /// Playback position, ms.
     t: f32,
     slow: bool,
     raw: bool,
     skip_wait: bool,
     look: Look,
-    /// The text as it is let out; the old way shows it as it arrives.
     pace: Pace,
     text: String,
     used: usize,
@@ -94,7 +75,6 @@ struct Player {
     ruler: Option<Ruler>,
     width: f32,
     scroll: Spring,
-    /// Following the newest line; off once the wheel moves up.
     follow: bool,
     last: Option<Instant>,
     freeze: Option<f32>,
@@ -124,7 +104,6 @@ impl Player {
             .first()
             .map_or(0., |d| (d.0 - 300.).max(0.))
     }
-    /// The same reply again, the other way.
     fn other_look(&mut self) {
         self.look = match self.look {
             Look::Drawn => Look::Direct,
@@ -138,7 +117,6 @@ impl Player {
         self.restart();
     }
 
-    /// Move time on by `ms`; `true` while there is more to come or something moves.
     fn advance(&mut self, ms: f32, view_h: f32) -> bool {
         self.t += ms;
         let s = &self.samples[self.at];
@@ -248,7 +226,6 @@ impl Render for Player {
         let view = window.viewport_size();
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
         let width = (vw - 64.).clamp(240., COLUMN);
-        // The prompt's lines are only known roughly here; the reply follows its end either way.
         let lines = (self.samples[self.at].prompt.len() as f32 * 6.9 / (width * 0.8 - 32.))
             .ceil()
             .max(1.);
@@ -258,7 +235,7 @@ impl Render for Player {
         if (width - self.width).abs() > 0.5 {
             self.width = width;
             if self.freeze.is_some() {
-                self.restart(); // the window took another size: form again at this one
+                self.restart();
             }
             self.build();
         }
@@ -273,7 +250,6 @@ impl Render for Player {
             }
             false
         } else {
-            // After an idle spell the clock starts again, it does not catch up.
             let ms = gap.unwrap_or(0.).min(100.);
             let ms = if self.slow { ms / 5. } else { ms };
             self.clock += ms;
@@ -463,13 +439,11 @@ fn main() {
     }
     if files.is_empty() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/samples");
-        files = std::fs::read_dir(dir)
-            .map(|d| {
-                d.filter_map(|e| Some(e.ok()?.path()))
-                    .filter(|p| p.extension().is_some_and(|x| x == "json"))
-                    .collect()
-            })
-            .unwrap_or_default();
+        files = std::fs::read_dir(dir).map_or_default(|d| {
+            d.filter_map(|e| Some(e.ok()?.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .collect()
+        });
         files.sort();
     }
     let mut samples: Vec<Sample> = files

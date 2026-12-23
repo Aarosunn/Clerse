@@ -1,6 +1,4 @@
-//! Views and links (ADR 0011).
-
-use crate::harness::{Client, Env, PNG_B64, last_stdin};
+use crate::harness::{Client, Env, PNG_B64, last_stdin, setting};
 use clerse_protocol::{Event, Node, ViewState};
 use serde_json::{Value, json};
 
@@ -32,7 +30,6 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
         .await;
     assert_eq!(v["state"], "minimised");
     assert!(v.get("linked_id").is_none(), "{v}");
-    // Bad input never reaches the table.
     for (m, p, code) in [
         (
             "view.create",
@@ -72,7 +69,6 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
             .len(),
         1
     );
-    // Soft delete: hidden, kept across a restart, restorable with its state.
     c.call("view.delete", json!({"view_id": id})).await;
     c.wait_event(|e| matches!(e, Event::ViewDeleted { view_id } if *view_id == id))
         .await;
@@ -98,8 +94,6 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
 
 #[tokio::test]
 async fn view_events_are_logged_without_their_image_bytes() {
-    // review-p2: every `view.update` (a minimise, a link click) emits the whole View; the event
-    // log must not get a copy of each image tab every time. Subscribers still get the bytes.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, _) = c.setup(&env.proj()).await;
@@ -131,7 +125,6 @@ async fn view_events_are_logged_without_their_image_bytes() {
         )
         .unwrap();
     assert_eq!((rows, with_bytes), (4, 0));
-    // review-p4 low: events without a View are logged as sent (no stray `"view":{"item":null}`).
     let stray: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
@@ -144,8 +137,6 @@ async fn view_events_are_logged_without_their_image_bytes() {
 
 #[tokio::test]
 async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
-    // review-p4: the attachment rows are written before the process starts; a turn stopped (or
-    // failed) before its answer never gave Claude the View, so the next send must carry it.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -172,9 +163,151 @@ async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
 }
 
 #[tokio::test]
+async fn linked_views_go_again_when_the_history_goes_as_text() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root,
+            "item": {"kind": "note", "title": "idea", "text": "try x"}}),
+    )
+    .await;
+    let a1 = c.turn(root, "hi").await;
+    let a2 = c.turn(a1, "next").await;
+    assert!(!last_stdin(&env).contains("try x"), "it is known");
+    let cli = async |c: &mut Client, bin: serde_json::Value| {
+        c.call(
+            "settings.set",
+            json!({"scope": "global", "key": "claude_bin", "value": bin}),
+        )
+        .await;
+    };
+    cli(&mut c, json!(env.dir.path().join("no-such-claude"))).await;
+    let started = (c.call("turn.send", json!({"node_id": a2, "prompt": "and?"}))).await;
+    let failed = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == failed))
+        .await;
+    cli(&mut c, json!("")).await;
+    let a4 = c.turn(failed, "again").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("Earlier conversation") && line.contains("try x"),
+        "{line}"
+    );
+    c.turn(a4, "once is enough").await;
+    assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
+}
+
+#[tokio::test]
+async fn a_reply_names_the_linked_views_that_a_lost_session_left_out() {
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let link = async |c: &mut Client, title: &str, text: String| {
+        let item = json!({"kind": "note", "title": title, "text": text});
+        let view = json!({"project_id": pid, "linked_id": root, "item": item});
+        c.call("view.create", view).await;
+    };
+    for n in 0..20 {
+        link(&mut c, &format!("note {n}"), format!("text {n};")).await;
+    }
+    let a1 = c.turn(root, "hi").await;
+    link(&mut c, "one more", "try x".into()).await;
+    let a2 = c.turn(a1, "next").await;
+    let nodes = c.nodes(pid).await;
+    let content = |id| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert!(content(a2).resume_fallback, "{:?}", content(a2).error);
+    assert_eq!(content(a1).replayed, None);
+    let left_out = &content(a2).replayed.as_ref().unwrap().views_left_out;
+    let names: Vec<_> = left_out.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["note 19"], "after what it brings itself");
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation") && line.contains("try x"));
+    let told = line.matches("text 19;").count();
+    assert_eq!(told, 1, "only with the message that had it");
+
+    let brought = |nodes: &[Node], reply| -> Vec<String> {
+        let parent = nodes.iter().find(|n| n.id == reply).unwrap().parent_id;
+        let sent = nodes.iter().find(|n| Some(n.id) == parent).unwrap();
+        (sent.content.attachments.iter())
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    let a3 = c.turn(a2, "with room").await;
+    assert_eq!(brought(&c.nodes(pid).await, a3), ["note 19"]);
+    let a4 = c.turn(a3, "and on").await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(brought(&nodes, a4), ["one more"], "left out by that one");
+}
+
+#[tokio::test]
+async fn the_history_as_text_tells_the_views_that_no_longer_go_along() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut ids = vec![];
+    for text in ["still linked", "since unlinked", "since deleted"] {
+        let made = c
+            .call(
+                "view.create",
+                json!({"project_id": pid, "linked_id": root,
+                    "item": {"kind": "note", "title": "idea", "text": text}}),
+            )
+            .await;
+        ids.push(made["id"].clone());
+    }
+    let a1 = c.turn(root, "hi").await;
+    let unlink = json!({"view_id": ids[1], "unlink": true});
+    c.call("view.update", unlink).await;
+    c.call("view.delete", json!({"view_id": ids[2]})).await;
+    let gone = json!(env.dir.path().join("no-such-claude"));
+    setting(&mut c, "claude_bin", gone).await;
+    let started = (c.call("turn.send", json!({"node_id": a1, "prompt": "and?"}))).await;
+    let failed = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == failed))
+        .await;
+    setting(&mut c, "claude_bin", json!("")).await;
+    c.turn(failed, "again").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation"), "{line}");
+    for text in ["still linked", "since unlinked", "since deleted"] {
+        assert_eq!(line.matches(text).count(), 1, "{text}: {line}");
+    }
+}
+
+#[tokio::test]
+async fn linked_views_go_again_when_the_session_is_gone() {
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    for text in ["try x", "try y"] {
+        c.call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root,
+                "item": {"kind": "note", "title": "idea", "text": text}}),
+        )
+        .await;
+    }
+    let a1 = c.turn(root, "hi").await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root,
+            "item": {"kind": "note", "title": "idea", "text": "try z"}}),
+    )
+    .await;
+    c.turn(a1, "next").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation"), "{line}");
+    for text in ["try x", "try y", "try z"] {
+        assert_eq!(line.matches(text).count(), 1, "{text}: {line}");
+    }
+}
+
+#[tokio::test]
 async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_ones_never() {
-    // Appended before a message when missing from the chat's context or
-    // changed since last sent; what was sent is read back from the chain's own attachments.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -191,7 +324,6 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         json!({"project_id": pid, "item": {"kind": "note", "title": "secret", "text": "unlinked-text"}}),
     )
     .await;
-    // A Claude-made tab is read from its tool call in the DAG (recorded `allow`: one Bash call).
     let tool = c
         .nodes(pid)
         .await
@@ -213,7 +345,6 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     assert!(line.contains("try x") && line.contains("next"), "{line}");
     let out = tool.result.unwrap();
     let probe = out.lines().next().unwrap();
-    // `ls` was made by `a1` on this chat's own session chain (`t.from === T`): skipped here.
     assert!(
         !line.contains(&probe.replace('"', "\\\"")),
         "self-made tool tab must be skipped on its own chat: {probe} in {line}"
@@ -231,11 +362,9 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .content
         .attachments
         .iter()
-        .map(|a| a.name.as_str())
+        .map(|a| (a.name.as_str(), a.view_id))
         .collect();
-    assert_eq!(names, ["idea"]);
-    // Re-link the Claude-made tool tab to another chat: that chat does not have `a1`, so `tool_text`
-    // resolves it from the DAG and sends it once.
+    assert_eq!(names, [("idea", linked["id"].as_i64())]);
     let root2 = c.new_chat(pid).await;
     c.call(
         "view.update",
@@ -254,10 +383,8 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         "{}",
         last_stdin(&env)
     );
-    // Unchanged: not sent again.
     let a3 = c.turn(a2, "again").await;
     assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
-    // Changed: sent again once, then not resent on the next turn.
     c.call(
         "view.update",
         json!({"view_id": linked["id"], "item": {"kind": "note", "title": "idea", "text": "try y"}}),
@@ -267,11 +394,9 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     assert!(last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
     c.turn(a4, "still unchanged").await;
     assert!(!last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
-    // A fork from before it was sent does not have it in its context: sent there too.
     c.turn(a1, "fork").await;
     let line = last_stdin(&env);
     assert!(line.contains("try y") && line.contains("fork"), "{line}");
-    // Unlinked: nothing more.
     c.call("view.update", json!({"view_id": linked["id"], "unlink": true, "item": {"kind": "note", "title": "idea", "text": "try z"}}))
         .await;
     c.turn(a3, "last").await;
@@ -280,8 +405,6 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
 
 #[tokio::test]
 async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
-    // Artifact `vwLinkedTo`: a note is skipped while blank; once written it goes, named by its
-    // first line (the editor saves with `view.update`).
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -326,8 +449,6 @@ async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
 
 #[tokio::test]
 async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits() {
-    // review-p2: editing a note must not re-send a linked image; linked Views count
-    // toward the message limits (refused up front, like a client's own attachments).
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -363,12 +484,10 @@ async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits
     let a3 = c.turn(a2, "more").await;
     assert_eq!(names(&c.nodes(pid).await, a3), ["idea"]);
     assert!(!last_stdin(&env).contains(PNG_B64), "{}", last_stdin(&env));
-    // Five 250 kB notes: over the 1 MB text total of one message.
     let big = "x".repeat(250_000);
     for i in 0..5 {
         let item = json!({"kind": "note", "title": format!("n{i}"), "text": big});
         let id = make(&mut c, item).await["id"].as_i64().unwrap();
-        // This client reads only while it waits: take each large event before writing more.
         c.wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
             .await;
     }
@@ -382,8 +501,6 @@ async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits
 
 #[tokio::test]
 async fn a_linked_view_tracks_seen_state_independently_per_chat() {
-    // Artifact `seenBy(T)`: each chat keeps its own seen state for linked View tabs, persisting
-    // across unlink/relink and daemon restarts; editing a note resends once to each chat.
     let mut env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root1) = c.setup(&env.proj()).await;
@@ -400,7 +517,6 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
         .await;
     let vid = v["id"].as_i64().unwrap();
 
-    // Chat 1 receives it once, not twice.
     let a2 = c.turn(a1, "c1 t2").await;
     assert!(
         last_stdin(&env).contains("body one"),
@@ -414,7 +530,6 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
         last_stdin(&env)
     );
 
-    // Re-link the same View to Chat 2: Chat 2 has not seen it, so it gets it once.
     c.call("view.update", json!({"view_id": vid, "linked_id": root2}))
         .await;
     let b2 = c.turn(b1, "c2 t2").await;
@@ -430,7 +545,6 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
         last_stdin(&env)
     );
 
-    // Re-link back to Chat 1 and restart daemon: Chat 1 still remembers seeing it.
     c.call("view.update", json!({"view_id": vid, "linked_id": root1}))
         .await;
     drop(c);
@@ -444,8 +558,6 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
         last_stdin(&env)
     );
 
-    // Edit the note (via `view.update` as C2b does): Chat 1 gets the edit once, then Chat 2 gets
-    // it independently once when re-linked.
     c.call(
         "view.update",
         json!({"view_id": vid,
@@ -483,9 +595,6 @@ async fn a_linked_view_tracks_seen_state_independently_per_chat() {
 
 #[tokio::test]
 async fn a_linked_progress_tab_resends_when_its_plan_changes() {
-    // Artifact `vwSig`: a Progress tab's signature includes the plan items; when a plan changes
-    // (here via recorded `plan_tasks` + `btw_tasks` ticking task #3 back to pending), a linked
-    // chat gets the updated Progress tab once.
     let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
     let mut c = env.client().await;
     let (pid, root1) = c.setup(&env.proj()).await;
@@ -500,14 +609,12 @@ async fn a_linked_progress_tab_resends_when_its_plan_changes() {
     )
     .await;
 
-    // First send on Chat 2: includes Chat 1's 3 completed plan tasks.
     let b2 = c.turn(b1, "check progress").await;
     let line = last_stdin(&env);
     assert!(
         line.contains("Choose file name for hello-world script") && line.contains("[x] #3"),
         "{line}"
     );
-    // Unchanged plan: not resent.
     let b3 = c.turn(b2, "still same").await;
     assert!(
         !last_stdin(&env).contains("Choose file name for hello-world script"),
@@ -515,7 +622,6 @@ async fn a_linked_progress_tab_resends_when_its_plan_changes() {
         last_stdin(&env)
     );
 
-    // A btw ticks task #3 from completed back to pending on Chat 1.
     let aside = c
         .call(
             "aside.ask",
@@ -526,7 +632,6 @@ async fn a_linked_progress_tab_resends_when_its_plan_changes() {
         .await;
     c.aside_done(aside["id"].as_i64().unwrap()).await;
 
-    // Chat 2 now receives the updated plan once, then suppresses it again.
     let b4 = c.turn(b3, "see update").await;
     let line = last_stdin(&env);
     assert!(
@@ -543,9 +648,6 @@ async fn a_linked_progress_tab_resends_when_its_plan_changes() {
 
 #[tokio::test]
 async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
-    // A View linked only to branch B is never sent on the parent/main chat or a sibling branch;
-    // an unlinked View made on branch B is never sent anywhere. Branch B itself (a chat window in
-    // Rust) gets the View linked to it once.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -578,7 +680,6 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
     )
     .await;
 
-    // Parent/main chat and sibling branch C never receive it.
     c.turn(a2, "main continues").await;
     assert!(
         !last_stdin(&env).contains("only-branch-b")
@@ -594,7 +695,6 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
         last_stdin(&env)
     );
 
-    // Branch B receives its own linked View once (and never the unlinked one).
     let ba2 = c.turn(ba1, "branch B continues").await;
     let line = last_stdin(&env);
     assert!(
@@ -606,5 +706,92 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
         !last_stdin(&env).contains("only-branch-b"),
         "{}",
         last_stdin(&env)
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_branchs_card_keeps_its_call() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let reply = c.turn(b, "run it").await;
+    let nodes = c.nodes(pid).await;
+    let tool = nodes.iter().find(|n| n.id == reply).unwrap().content.tools[0].clone();
+    let item = json!({"kind": "output", "title": "out", "node_id": reply, "tool_use_id": tool.id});
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "node_id": reply, "item": item}),
+        )
+        .await;
+    assert!(v.get("calls").is_none(), "the node has it: {v}");
+    let id = v["id"].as_i64().unwrap();
+
+    c.call("node.delete", json!({"node_id": b})).await;
+    let first = c
+        .wait_event(|e| {
+            matches!(e, Event::NodeDeleted { .. })
+                || matches!(e, Event::ViewUpdated { view } if !view.calls.is_empty())
+        })
+        .await;
+    assert!(
+        matches!(&first, Event::ViewUpdated { view } if view.id == id && view.calls == [tool.clone()]),
+        "{first:?}"
+    );
+    let listed = c.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0]["calls"], json!([tool]));
+    let moved = c
+        .call("view.update", json!({"view_id": id, "state": "minimised"}))
+        .await;
+    assert_eq!(moved["calls"], json!([tool]));
+
+    c.call("node.restore", json!({"node_id": b})).await;
+    c.wait_event(|e| matches!(e, Event::NodeCreated { node } if node.id == reply))
+        .await;
+    c.wait_event(
+        |e| matches!(e, Event::ViewUpdated { view } if view.id == id && view.calls.is_empty()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_note_changed_in_another_window_since_this_one_read_it_is_refused() {
+    let env = Env::new("allow").await;
+    let mut a = env.client().await;
+    let (pid, _root) = a.setup(&env.proj()).await;
+    let note = |text: &str| json!({"kind": "note", "title": "n", "text": text});
+    let made = a
+        .call(
+            "view.create",
+            json!({"project_id": pid, "item": note("one")}),
+        )
+        .await;
+    let id = made["id"].as_i64().unwrap();
+    let mut b = env.client().await;
+    b.call("view.list", json!({"project_id": pid})).await;
+    let write = |text: &str| json!({"view_id": id, "item": note(text)});
+    a.call("view.update", write("two")).await;
+    a.call("view.update", write("three")).await;
+    let refused = b.try_call("view.update", write("bee")).await.unwrap_err();
+    assert_eq!(refused.0, "conflict", "{refused:?}");
+    let place = json!({"view_id": id, "place": {"x": 1.0, "y": 2.0, "w": 30.0, "h": 40.0}});
+    b.call("view.update", place).await;
+    let listed = b.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0]["item"]["text"], "three");
+    assert_eq!(
+        b.call("view.update", write("bee")).await["item"]["text"],
+        "bee"
+    );
+    let mut never_read = env.client().await;
+    let last = never_read.call("view.update", write("last")).await;
+    assert_eq!(
+        last["item"]["text"], "last",
+        "a window that never read it writes over it"
     );
 }

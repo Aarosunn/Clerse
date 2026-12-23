@@ -1,0 +1,55 @@
+use super::command::Launch;
+use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
+use crate::drivers::process::KillTree;
+use clerse_protocol::UsageWindow;
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::io::AsyncReadExt;
+
+const MAX_BYTES: u64 = 1024 * 1024;
+
+pub(super) async fn ask(launch: &Launch) -> Option<Vec<UsageWindow>> {
+    let failed = |e| eprintln!("clerse-daemon: cannot run {}: {e}", launch.bin.display());
+    let mut child = launch.usage().spawn().map_err(failed).ok()?;
+    let _tree = KillTree::new(&child);
+    let mut said = Vec::new();
+    let out = child.stdout.take()?;
+    (out.take(MAX_BYTES).read_to_end(&mut said).await).ok()?;
+    windows(&serde_json::from_slice(&said).ok()?)
+}
+
+#[derive(Deserialize)]
+struct Bucket {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    window: String,
+    remaining_fraction: f64,
+    reset_time: Option<String>,
+}
+
+pub(super) fn windows(said: &Value) -> Option<Vec<UsageWindow>> {
+    let groups = said["command"]["data"]["groups"].as_array()?;
+    let all = groups.iter().flat_map(|group| {
+        let buckets = group["buckets"].as_array().into_iter().flatten();
+        buckets.filter_map(|b| Some(window(&group["name"], Bucket::deserialize(b).ok()?)))
+    });
+    Some(all.collect())
+}
+
+fn window(group: &Value, b: Bucket) -> UsageWindow {
+    let resets = b.reset_time.and_then(|t| t.parse::<jiff::Timestamp>().ok());
+    UsageWindow {
+        label: match &b.window[..] {
+            "5h" => SESSION_LIMIT.into(),
+            "weekly" => WEEK_LIMIT.into(),
+            _ if b.name.is_empty() => "Limit".into(),
+            _ => b.name,
+        },
+        id: b.id,
+        group: group.as_str().map(Into::into),
+        used: 1.0 - b.remaining_fraction,
+        resets_at: resets.map(jiff::Timestamp::as_millisecond),
+    }
+}

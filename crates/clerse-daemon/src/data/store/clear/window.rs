@@ -1,0 +1,214 @@
+use super::super::{DbResult, Store};
+use clerse_protocol::{Node, NodeId};
+use rusqlite::{Connection, OptionalExtension};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Child {
+    pub id: NodeId,
+    pub deleted_seq: Option<NodeId>,
+    pub candidate: bool,
+    pub user: bool,
+    pub draft: bool,
+}
+
+pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
+    let draft = siblings.iter().any(|s| s.id == id && s.draft);
+    (siblings.iter())
+        .filter(|s| s.candidate)
+        .any(|s| match s.deleted_seq {
+            None => (s.draft, s.id) < (draft, id),
+            Some(seq) => !s.draft && s.id < id && seq >= id,
+        })
+}
+
+pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
+    let first = (children.iter())
+        .filter(|c| c.candidate && c.deleted_seq.is_none())
+        .min_by_key(|c| (c.draft, c.id))?;
+    let forked = first.user && forked_off(children, first.id);
+    (!forked).then_some(first.id)
+}
+
+#[inline]
+pub(crate) fn is_window_boundary(
+    parent_id: Option<NodeId>,
+    is_marked_head: bool,
+    forked: bool,
+) -> bool {
+    parent_id.is_none() || is_marked_head || forked
+}
+
+pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
+    cleared.unwrap_or(0).max(head).max(last)
+}
+
+macro_rules! marked {
+    ($id:literal) => {
+        concat!(
+            "EXISTS(SELECT 1 FROM settings WHERE scope = 'window:' || ",
+            $id,
+            " AND key = 'permission_mode' AND json_valid(value_json))"
+        )
+    };
+}
+
+pub(in crate::data::store) const WINDOW_CHILDREN: &str = concat!(
+    "SELECT id, deleted_seq, ",
+    marked!("nodes.id"),
+    ", role = 'user', status = 'draft'
+    FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id"
+);
+
+pub(crate) struct WindowPath {
+    pub head: NodeId,
+    pub stands: bool,
+}
+
+pub(in crate::data::store) const WINDOW_UP: &str = concat!(
+    "WITH RECURSIVE up(parent_id, first, replaced, user) AS (
+         SELECT parent_id, COALESCE(resend_of, id), replaced, role = 'user'
+         FROM nodes WHERE id = ?1
+         UNION ALL SELECT n.parent_id, COALESCE(n.resend_of, n.id), n.replaced, n.role = 'user'
+         FROM up JOIN nodes n ON n.id = up.parent_id)
+     SELECT parent_id, first, replaced, ",
+    marked!("up.first"),
+    ", user AND EXISTS(SELECT 1 FROM nodes b WHERE b.parent_id = up.parent_id
+                       AND b.resend_of IS NULL AND b.id <> up.first)
+     FROM up"
+);
+
+pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
+    "WITH RECURSIVE line(id) AS (
+         SELECT COALESCE((SELECT id FROM nodes WHERE replaced = 0 AND COALESCE(resend_of, id) =
+                             (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)), ?1)
+         UNION ALL
+         SELECT CASE WHEN c.replaced THEN COALESCE(
+                    (SELECT s.id FROM nodes s
+                     WHERE s.replaced = 0 AND COALESCE(s.resend_of, s.id) = +c.id), c.id)
+                ELSE c.id END
+         FROM line JOIN nodes c ON c.parent_id = line.id
+         WHERE c.resend_of IS NULL AND c.deleted_seq IS NULL
+           AND NOT EXISTS(SELECT 1 FROM nodes b WHERE b.parent_id = line.id
+                          AND b.resend_of IS NULL AND b.id <> c.id)
+           AND NOT ",
+    marked!("c.id"),
+    ")
+     SELECT id FROM line"
+);
+
+fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
+    db.prepare_cached(WINDOW_CHILDREN)?
+        .query_map([parent_id], |r| {
+            Ok(Child {
+                id: r.get(0)?,
+                deleted_seq: r.get(1)?,
+                candidate: !r.get::<_, bool>(2)?,
+                user: r.get(3)?,
+                draft: r.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+impl Store {
+    pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self
+            .get_setting(&format!("window:{id}"), "permission_mode")?
+            .is_some())
+    }
+
+    pub(super) fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
+        children(&self.db(), parent_id)
+    }
+
+    pub(crate) fn window_continuation(&self, parent_id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(continuation(&self.window_children(parent_id)?))
+    }
+
+    pub(crate) fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
+        Ok((self.window_children(parent_id)?.iter())
+            .any(|c| c.candidate && !c.draft && c.deleted_seq.is_none()))
+    }
+
+    pub(crate) fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+        let db = self.db();
+        let mut stmt = db.prepare_cached(WINDOW_UP)?;
+        let mut up = stmt.query([node_id])?;
+        let mut path: Option<WindowPath> = None;
+        while let Some(r) = up.next()? {
+            let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
+            let (replaced, marked, has_siblings): (bool, bool, bool) =
+                (r.get(2)?, r.get(3)?, r.get(4)?);
+            let forked = match parent {
+                Some(p) if !marked && has_siblings => forked_off(&children(&db, p)?, id),
+                _ => false,
+            };
+            path = Some(WindowPath {
+                head: id,
+                stands: !replaced && path.is_none_or(|p| p.stands),
+            });
+            if is_window_boundary(parent, marked, forked) {
+                break;
+            }
+        }
+        Ok(path)
+    }
+
+    pub(crate) fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(self.window_path(node_id)?.map(|p| p.head))
+    }
+
+    pub(crate) fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        (self.window_line_ids(head)?.into_iter())
+            .filter_map(|id| self.get_node(id).transpose())
+            .collect()
+    }
+
+    pub(crate) fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
+        let db = self.db();
+        let mut down = db.prepare_cached(WINDOW_DOWN)?;
+        let mut line: Vec<NodeId> = Vec::new();
+        let mut next = Some(head);
+        while let Some(first) = next {
+            for id in down.query_map([first], |r| r.get(0))? {
+                line.push(id?);
+            }
+            let last = line.last().expect("the head at least");
+            next = continuation(&children(&db, *last)?);
+        }
+        Ok(line)
+    }
+
+    pub(crate) fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        let mut nodes = Vec::new();
+        let mut messages = vec![head];
+        while let Some(first) = messages.pop() {
+            for id in self.attempts(first)? {
+                messages.extend(self.window_continuation(id)?);
+                nodes.extend(self.get_node(id)?);
+            }
+        }
+        Ok(nodes)
+    }
+
+    pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
+        let line = self.window_line_ids(head)?;
+        let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
+            let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();
+            Ok(node.map_or(0, |n| n.content.session_epoch))
+        };
+        let cleared: Option<u32> = (self.db())
+            .query_row(
+                "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
+                [head],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|e| e as u32);
+        Ok(line_epoch(
+            cleared,
+            epoch_of(line.first())?,
+            epoch_of(line.last())?,
+        ))
+    }
+}

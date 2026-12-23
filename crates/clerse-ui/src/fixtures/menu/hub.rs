@@ -1,85 +1,14 @@
-//! The live Hub's sidebar (H2b) as fixtures: `hub::live::scene` over a fixed `Live`, driven
-//! through the real reducer, with the preview's data (docs/artifact/menu.js: 13 canvases in six
-//! collections, 4 archived, 6 requests waiting).
-//!
-//! - `hub-sidebar`: labels, Recent current, every collection with its count.
-//! - `hub-sidebar-icons`: the same, collapsed to icons (hover a row with `SHOT_POINTER`).
-//! - `hub-sidebar-field`: the name field open, "Reading" typed.
-//! - `hub-sidebar-focus`: the sidebar has the keyboard, on Clerse (`ctrl-h j j j`).
-//!
-//! The list (H3), on the preview's list itself (menu.js `WORKSPACES` and `ARCHIVE`: who is in
-//! which collection, the chats, the "Last active" texts) at a fixed clock in UTC:
-//!
-//! - `hub-list`: Recent in its Today / This week / Earlier groups, one canvas waiting and two
-//!   running.
-//! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
-//! - `hub-list-archive`: Archive.
-//! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
-//! - `hub-list-filter`: `/ee` typed, the field still has the keys.
-//! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
-//! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
-//!   and Collection give way.
-//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (`j x j space`).
-//!
-//! The marking keys (H4a). Each lists the keys pressed for the preview's reference shot
-//! of the same state:
-//!
-//! - `hub-list-range`: `j space v j j`, a mark and a live range ("Range · 4 marked").
-//! - `hub-list-cut`: `j space v j j escape x`, four rows cut ("4 cut") and the cut's toast.
-//! - `hub-list-refused`: `space space space d d`, three busy canvases marked: "Chat is running,
-//!   can't archive", the marks kept.
-//! - `hub-list-archived`: `j j space space space d d` and the daemon's answer: two archived, "1
-//!   running kept". Shoot with `SHOT_WAIT=1`: the toast shows for 2.2 s.
-//!
-//! Dragging rows onto a collection (H4b):
-//!
-//! - `hub-list-drag`: `j j j space space`, nvim-config and dotfiles marked. Shoot with
-//!   `SHOT_POINTER` pulling one of them over a collection (the drop target lights, nothing
-//!   else is state).
-//! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
-//!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
-//!
-//! New, folder first (H8a), each after the picker chose a folder and the daemon answered:
-//!
-//! - `hub-list-new`: `~/Desktop/sketches`, no canvas yet: it tops Recent, the cursor on it.
-//! - `hub-list-existing`: `~/Dev/Projects/clerse`, a canvas already: "Already a canvas in
-//!   Clerse, opening it" (shoot with `SHOT_WAIT=1`).
-//! - `hub-list-restored`: `old-experiments`, archived: "..., restored from Archive, opening it"
-//!   (`SHOT_WAIT=1`).
-//!
-//! Waiting (H6), on the preview's requests (menu.js `WT_FIX`) with a question in place of its
-//! long export script, opened from the sidebar row:
-//!
-//! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
-//! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
-//! - `hub-waiting-keys`: `?`, the keys sheet over it.
-//! - `hub-waiting-empty`: nothing waiting.
-//!
-//! Settings (H7a-H7d):
-//!
-//! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
-//!   SHOT_W=900 it is the narrow sheet.
-//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
-//!   three always-allowed tools (H7b).
-//! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
-//! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
-//! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
-//! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
-//! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
-//! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
-//! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
-//! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
-
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
+use crate::state::NoDaemon;
 use clerse_protocol::{
-    AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostCanvas, CostChat, CostDay,
-    CostModel, CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus,
-    PermissionRequest, Project, Role, UsageWindow,
+    Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
+    CostDay, CostModel, CostReport, CostTokens, Driver, FolderAnswered, FolderChoice, INBOX,
+    ItemState, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
 
-pub fn load(name: &str) -> Option<MenuScene> {
+pub(super) fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-list") {
         return list(name);
     }
@@ -91,10 +20,38 @@ pub fn load(name: &str) -> Option<MenuScene> {
         l.allow_rules.clear();
     }
     if name == "hub-settings-usage-empty" {
-        l.claude_usage = None;
+        l.usage.clear();
+    }
+    if matches!(
+        name,
+        "hub-settings-usage-accounts" | "hub-settings-add-account" | "hub-settings-rename-account"
+    ) {
+        l.accounts.push(crate::fixtures::account(2, "Claude 2"));
+        l.accounts.push(Account {
+            driver: Driver::Unknown,
+            ..crate::fixtures::account(3, "Another CLI")
+        });
+        l.usage.push(AccountUsage {
+            account_id: 2,
+            windows: vec![
+                usage_window("five_hour", "Current session", 0.72, 2 * HOUR + 20 * MIN),
+                usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
+            ],
+            received_at: NOW - 6 * MIN,
+            refresh_failed: true,
+        });
     }
     if name == "hub-settings-cost-empty" {
         l.cost_report = None;
+    }
+    if name == "hub-settings-cost-tokens"
+        && let Some(r) = &mut l.cost_report
+    {
+        (r.total_usd, r.turns_without_cost) = (0., 41);
+        r.days.iter_mut().for_each(|d| d.usd = 0.);
+        r.by_canvas.iter_mut().for_each(|c| c.usd = 0.);
+        r.by_chat.iter_mut().for_each(|c| c.usd = 0.);
+        r.by_model.iter_mut().for_each(|m| m.usd = 0.);
     }
     let l = l;
     let mut st = MenuState::default();
@@ -111,7 +68,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
-        // H8b: the daemon card is the sidebar's last control in j / k order.
         "hub-sidebar-daemon" => {
             keys(&mut st, &["ctrl-h"]);
             keys(&mut st, &["j"; 14]);
@@ -139,7 +95,36 @@ pub fn load(name: &str) -> Option<MenuScene> {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "l", "enter"]);
         }
-        "hub-settings-cost" | "hub-settings-cost-empty" => {
+        "hub-settings-usage-accounts" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "l", "j"]);
+        }
+        "hub-settings-add-account" => {
+            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::click(&mut st, &l, Click::AddAccount);
+            for k in "Spare".chars() {
+                live::key(&mut st, &l, &k.to_string());
+            }
+            live::key(&mut st, &l, "enter");
+            for k in "/home/me/.claude-2".chars() {
+                live::key(&mut st, &l, &k.to_string());
+            }
+            live::key(&mut st, &l, "enter");
+            let why = "account Claude 2 already uses /home/me/.claude-2";
+            let sent = Call::AccountAdd {
+                driver: Driver::Claude,
+                name: "Spare".into(),
+                bin: None,
+                config_dir: Some("/home/me/.claude-2".into()),
+            };
+            live::account_answered(&mut st, &sent, Some(why.into()));
+            live::look_for_folder(&mut st, |_| false);
+        }
+        "hub-settings-rename-account" => {
+            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::click(&mut st, &l, Click::AccountName(2));
+        }
+        "hub-settings-cost" | "hub-settings-cost-empty" | "hub-settings-cost-tokens" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "j"]);
         }
@@ -149,10 +134,17 @@ pub fn load(name: &str) -> Option<MenuScene> {
 }
 
 fn list(name: &str) -> Option<MenuScene> {
-    let mut l = if name == "hub-list-empty" {
-        empty()
-    } else {
-        list_data()
+    let mut l = match name {
+        "hub-list-empty" => empty(),
+        n => match no_daemon(n) {
+            Some(no) if n.ends_with("-rows") => Live {
+                connected: false,
+                unreachable: Some(no),
+                ..list_data()
+            },
+            Some(no) => without_daemon(no),
+            None => list_data(),
+        },
     };
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, l: &Live, ks: &[&str]| -> Vec<Action> {
@@ -160,6 +152,15 @@ fn list(name: &str) -> Option<MenuScene> {
     };
     match name {
         "hub-list" | "hub-list-empty" => {}
+        n if no_daemon(n).is_some() => {}
+        "hub-list-agents" => {
+            l.agents = [
+                (1, vec![Driver::Claude, Driver::Unknown]),
+                (2, vec![Driver::Claude, Driver::Unknown]),
+                (3, vec![Driver::Unknown]),
+            ]
+            .into();
+        }
         "hub-list-collection" => {
             live::click(&mut st, &l, Click::Collection(1));
             live::click(&mut st, &l, Click::List);
@@ -198,7 +199,6 @@ fn list(name: &str) -> Option<MenuScene> {
         }
         "hub-list-dropped" => {
             keys(&mut st, &l, &["j", "j", "j", " ", " "]);
-            // Pull the marked nvim-config (row 3) onto Learning (collection 5).
             live::click(&mut st, &l, Click::DragStart(3));
             let done: Vec<Action> = live::click(&mut st, &l, Click::Drop(5))
                 .into_iter()
@@ -209,7 +209,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
         }
-        // H8b: `d d` archived dotfiles, then `u` put it back (the daemon answered both).
         "hub-list-undone" => {
             let done = keys(&mut st, &l, &["j", "j", "j", "j", "d", "d"]);
             answer(&mut l, &done);
@@ -227,7 +226,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let [Action::Do { label, .. }] = &undone[..] else {
                 return None;
             };
-            // What the Model says for `u` on the Hub (`Model::undo`).
             st.say(format!("Undid: {label}"));
         }
         "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
@@ -247,7 +245,6 @@ fn list(name: &str) -> Option<MenuScene> {
                 }
                 "hub-list-existing" => l.projects[0].clone(),
                 _ => {
-                    // The daemon restores it (its `project_updated`) and answers it.
                     let p = (l.projects.iter_mut())
                         .find(|p| p.name == "old-experiments")
                         .unwrap();
@@ -263,8 +260,6 @@ fn list(name: &str) -> Option<MenuScene> {
     Some(live::scene(&l, &st))
 }
 
-/// The daemon's part in a fixture: the `project.update_many`s that `actions` asked for, applied
-/// to `l`.
 fn answer(l: &mut Live, actions: &[Action]) {
     for a in actions {
         let Action::Do { redo, .. } = a else { continue };
@@ -283,32 +278,26 @@ fn answer(l: &mut Live, actions: &[Action]) {
     }
 }
 
-/// 2025-12-03, a Wednesday, 14:00 UTC: the preview's "today 9:12", "yesterday", "Nov 25".
+/// 2025-12-03, a Wednesday, 14:00 UTC.
 const LIST_NOW: i64 = 1_764_770_400_000;
 const MIN: i64 = 60_000;
 
-/// The preview's canvases, newest first: (name, collection, chats, minutes before
-/// [`LIST_NOW`]). The collections in sidebar order are menu.js's.
 const LIST: [(&str, &str, u32, i64); 13] = [
     ("clerse", "Clerse", 2, 4),
     ("quickshell-bar", "Desktop", 5, 12),
     ("eecs482-p3-pager", "School", 7, 20),
     ("nvim-config", "Desktop", 3, 65),
     ("dotfiles", "Desktop", 9, 190),
-    // today 9:12
     ("eecs482-p4-fs", "Inbox", 2, 288),
-    // yesterday, twice; 2 days ago
     ("optiver-oa-prep", "Career", 5, 24 * 60 + 60),
     ("qt-rust-bridge", "Learning", 4, 24 * 60 + 300),
     ("gpui-playground", "Clerse", 4, 2 * 24 * 60 + 120),
-    // Nov 25, Nov 24, Nov 20, Nov 19
     ("linalg-notes", "Inbox", 1, 8 * 24 * 60 + 120),
     ("gitoxide-worktrees", "Learning", 6, 9 * 24 * 60 + 120),
     ("class-planner", "Inbox", 3, 13 * 24 * 60 + 120),
     ("cpp-hotpath-ports", "Clerse", 8, 14 * 24 * 60 + 120),
 ];
 
-/// menu.js `ARCHIVE`: Oct 12, Oct 3, Sep 28, Sep 14.
 const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
     ("old-experiments", "Inbox", 2, 52 * 24 * 60),
     ("advent-of-code", "Learning", 6, 61 * 24 * 60),
@@ -318,7 +307,23 @@ const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
 
 const LIST_COLLECTIONS: [&str; 6] = ["Inbox", "Clerse", "Desktop", "School", "Career", "Learning"];
 
-/// A canvas with `chats` root messages, the newest `ago` minutes before `now`, a minute apart.
+fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
+    Node {
+        id,
+        project_id,
+        parent_id: None,
+        role: Role::User,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        account_id: 1,
+        claude_session_id: None,
+        created_at,
+    }
+}
+
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
     let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
@@ -332,20 +337,9 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
         restored_at: None,
     });
     let nodes = (0..chats as i64)
-        .map(|k| Node {
-            id: first + k,
-            project_id: id,
-            parent_id: None,
-            role: Role::User,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: format!("chat {k} in {name}"),
-                ..Default::default()
-            },
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: at - k * MIN,
+        .map(|k| {
+            let text = format!("chat {k} in {name}");
+            chat_node(first + k, id, &text, at - k * MIN)
         })
         .collect();
     l.nodes.insert(id, nodes);
@@ -375,8 +369,6 @@ fn list_data() -> Live {
             canvas(&mut l, name, chats, LIST_NOW - ago * MIN, c, state);
         }
     }
-    // quickshell-bar and eecs482-p3-pager run a turn begun at their last activity (12 and 20
-    // min ago): a streaming reply under their newest chat.
     for p in [2, 3] {
         let ns = l.nodes.get_mut(&p).unwrap();
         let newest = ns[0].clone();
@@ -388,18 +380,25 @@ fn list_data() -> Live {
             ..newest
         });
     }
-    // clerse waits on the preview's six requests, the nearest due in 30 s.
     l.pending = (0..6)
         .map(|i| PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("r{i}"),
             project_id: 1,
             node_id: 1,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            ask_rule: None,
+            files: vec![],
+            details: vec![],
             requested_at: None,
-            deadline_ms: LIST_NOW + 30_000 + i * 15_000,
+            deadline_ms: Some(LIST_NOW + 30_000 + i * 15_000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         })
@@ -407,7 +406,6 @@ fn list_data() -> Live {
     l
 }
 
-/// A fresh daemon: the Inbox and nothing in it.
 fn empty() -> Live {
     Live {
         connected: true,
@@ -424,7 +422,6 @@ fn empty() -> Live {
 const NOW: i64 = 1_765_000_000_000;
 const HOUR: i64 = 3_600_000;
 
-/// The collections, in order, and their canvases: (name, chats).
 const FILED: [(&str, &[(&str, u32)]); 6] = [
     (
         "Inbox",
@@ -451,13 +448,64 @@ const FILED: [(&str, &[(&str, u32)]); 6] = [
     ("Learning", &[("linalg-notes", 2), ("eecs482-p3-pager", 3)]),
 ];
 
-/// Archived canvases (in the Inbox): (name, chats).
 const ARCHIVED: [(&str, u32); 4] = [
     ("old-experiments", 2),
     ("rust-ray-tracer", 3),
     ("notes-app", 2),
     ("sketches", 1),
 ];
+
+fn no_daemon(name: &str) -> Option<NoDaemon> {
+    Some(match name {
+        "hub-list-no-daemon" => NoDaemon::Down(
+            "/home/me/.local/share/clerse/canvas.db was upgraded by a newer Clerse (schema 2, this \
+             version knows 1). Install that version again. Or go back to the copy made before the \
+             upgrade: move canvas.db, canvas.db-wal and canvas.db-shm out of \
+             /home/me/.local/share/clerse, then copy canvas.db.v1.2.bak to canvas.db."
+                .into(),
+        ),
+        "hub-list-no-daemon-file" => NoDaemon::Down(
+            "Clerse can't use /home/me/.local/share/clerse/canvas.db: Permission denied (os error \
+             13). Give your account the right to read and write it, then try again."
+                .into(),
+        ),
+        "hub-list-no-daemon-rows" => {
+            let gone = std::io::ErrorKind::NotFound.into();
+            NoDaemon::Down(crate::app::client::cant_reach("".as_ref(), &gone))
+        }
+        "hub-list-no-daemon-copy" => NoDaemon::Down(
+            "Clerse could not copy /home/me/.local/share/clerse/canvas.db before upgrading it, so \
+             it was not upgraded: No space left on device (os error 28). If the disk is full, make \
+             room, then try again."
+                .into(),
+        ),
+        "hub-list-starting" => {
+            NoDaemon::Starting(Some("Copying your canvases before an upgrade".into()))
+        }
+        "hub-list-old-daemon" | "hub-list-old-daemon-rows" => NoDaemon::Old {
+            work: clerse_protocol::Work {
+                turns: 1,
+                agents: 2,
+                ..Default::default()
+            },
+            restarting: false,
+        },
+        "hub-list-put-aside" => {
+            NoDaemon::PutAside("/home/me/.local/share/clerse/canvas.db.old".into())
+        }
+        "hub-list-newer-daemon" => NoDaemon::Newer { replaced: false },
+        "hub-list-old-window" => NoDaemon::Newer { replaced: true },
+        _ => return None,
+    })
+}
+
+fn without_daemon(no: NoDaemon) -> Live {
+    Live {
+        now_ms: LIST_NOW,
+        unreachable: Some(no),
+        ..Live::default()
+    }
+}
 
 fn data() -> Live {
     let mut l = Live {
@@ -468,40 +516,9 @@ fn data() -> Live {
         data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
-    let mut node_id = 0;
-    let mut add = |l: &mut Live, name: &str, chats: u32, c: CollectionId, state: ItemState| {
-        let id = l.projects.len() as i64 + 1;
-        l.projects.push(Project {
-            id,
-            path: format!("/home/me/Dev/{name}"),
-            name: name.into(),
-            created_at: NOW - 30 * 24 * HOUR,
-            collection_id: c,
-            state,
-            restored_at: None,
-        });
-        // One root message per chat, the newest an hour apart per canvas.
-        let nodes = (0..chats)
-            .map(|k| {
-                node_id += 1;
-                Node {
-                    id: node_id,
-                    project_id: id,
-                    parent_id: None,
-                    role: Role::User,
-                    status: NodeStatus::Done,
-                    content: NodeContent {
-                        text: format!("chat {k} in {name}"),
-                        ..Default::default()
-                    },
-                    claude_session_id: None,
-                    x: 0.,
-                    y: 0.,
-                    created_at: NOW - id * HOUR - k as i64 * 60_000,
-                }
-            })
-            .collect();
-        l.nodes.insert(id, nodes);
+    let add = |l: &mut Live, name: &str, chats, c, state| {
+        let at = NOW - (l.projects.len() as i64 + 1) * HOUR;
+        canvas(l, name, chats, at, c, state);
     };
     for (i, (coll, canvases)) in FILED.iter().enumerate() {
         let c = i as CollectionId + 1;
@@ -510,77 +527,111 @@ fn data() -> Live {
             name: (*coll).into(),
             position: i as u32,
         });
-        for (name, chats) in canvases.iter() {
+        for (name, chats) in *canvases {
             add(&mut l, name, *chats, c, ItemState::Active);
         }
     }
     for (name, chats) in ARCHIVED {
         add(&mut l, name, chats, 1, ItemState::Archived);
     }
-    // Six requests waiting, on the first canvases.
     l.pending = (1..=6)
         .map(|i| PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("r{i}"),
             project_id: i,
             node_id: i,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            ask_rule: None,
+            files: vec![],
+            details: vec![],
             requested_at: Some(NOW),
-            deadline_ms: NOW + 60_000,
+            deadline_ms: Some(NOW + 60_000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         })
         .collect();
-    // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
-    // clerse, one two days back in dotfiles.
     let id_of = |name: &str| {
         l.projects
             .iter()
             .find(|p| p.name == name)
             .map_or(0, |p| p.id)
     };
+    let folder = |project: &str, claude| FolderAnswered {
+        project_id: id_of(project),
+        driver: clerse_protocol::Driver::Claude,
+        answer: claude,
+    };
     let rule = |id, project: &str, tool: &str, ago| AllowRule {
+        driver: clerse_protocol::Driver::Claude,
         id,
         project_id: id_of(project),
         tool: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         created_at: NOW - ago,
     };
+    l.folders = vec![
+        folder("clerse", FolderChoice::Yes),
+        folder("dotfiles", FolderChoice::No),
+    ];
     l.allow_rules = vec![
         rule(3, "clerse", "Bash", 20 * MIN),
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
-    // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
-    let mut windows = std::collections::BTreeMap::new();
-    windows.insert(
-        "five_hour".into(),
-        UsageWindow {
-            utilization: 0.34,
-            resets_at: NOW + 3 * HOUR + 12 * MIN,
-            status: "allowed".into(),
-        },
-    );
-    windows.insert(
-        "seven_day".into(),
-        UsageWindow {
-            utilization: 0.21,
-            // 2025-12-08 09:00:00 UTC (Mon 9:00).
-            resets_at: 1_765_184_400_000,
-            status: "allowed".into(),
-        },
-    );
-    l.claude_usage = Some(ClaudeUsage {
-        windows,
+    let project_id = id_of("clerse");
+    if let Some(chat) = l.nodes.get(&project_id).and_then(|n| n.first()) {
+        let shell = |id, command: &str, parent_node_id, ago| clerse_protocol::Shell {
+            id,
+            project_id,
+            chat_id: chat.id,
+            parent_node_id,
+            tool_call_id: format!("t{id}"),
+            command: command.into(),
+            title: String::new(),
+            status: clerse_protocol::ShellStatus::Running,
+            exit_code: None,
+            started_at: NOW - ago,
+            ended_at: None,
+            waited: false,
+            told: false,
+        };
+        l.shells = vec![
+            shell(1, "npm run dev", chat.id, 12 * MIN),
+            shell(2, "npx vitest --watch", 0, 3 * HOUR),
+        ];
+    }
+    l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    l.usage = vec![AccountUsage {
+        account_id: 1,
+        windows: vec![
+            usage_window("five_hour", "Current session", 0.34, 3 * HOUR + 12 * MIN),
+            // 2025-12-08, a Monday, 09:00 UTC.
+            usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
+        ],
         received_at: NOW - 2 * MIN,
-    });
+        refresh_failed: false,
+    }];
     l.cost_report = Some(cost_fixture(&l));
     l
 }
 
-/// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series
-/// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
+fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
+    UsageWindow {
+        id: id.into(),
+        label: label.into(),
+        group: None,
+        used,
+        resets_at: Some(NOW + left),
+    }
+}
+
 fn cost_fixture(l: &Live) -> CostReport {
     let mut seed: u64 = 7;
     let mut next_rnd = || -> f64 {
@@ -615,7 +666,7 @@ fn cost_fixture(l: &Live) -> CostReport {
         })
         .collect();
     let tot: f64 = days.iter().map(|d| d.usd).sum();
-    let per_usd = 195_820.0; // menu.js CTOK: 190k cached + 5.2k uncached + 620 output
+    let per_usd = 195_820.0;
     let id_of = |name: &str| {
         l.projects
             .iter()
@@ -643,7 +694,6 @@ fn cost_fixture(l: &Live) -> CostReport {
             }
         })
         .collect();
-    // 8 more canvases sharing the remaining 10% so "Other" reads "8 more canvases".
     let rem_canvas = tot * 0.10 / 8.0;
     for k in 0..8 {
         by_canvas.push(CostCanvas {
@@ -707,6 +757,7 @@ fn cost_fixture(l: &Live) -> CostReport {
     })
     .collect();
     CostReport {
+        turns_without_cost: 0,
         total_usd: tot,
         days,
         tokens: Some(CostTokens {
@@ -721,7 +772,6 @@ fn cost_fixture(l: &Live) -> CostReport {
     }
 }
 
-/// The preview's ten-line script (menu.js `WT_SCRIPT_MED`).
 const SCRIPT: &str = "set -euo pipefail
 cd ~/Dev/Projects/Clerse
 git stash push -m \"wip before bump\"
@@ -733,7 +783,6 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly
 rustup override set nightly
 cargo clippy --workspace --all-targets -- -D warnings";
 
-/// [`data`] with the Waiting requests: (canvas, chat, tool, input, why, seconds left, of).
 fn waiting_data() -> Live {
     let mut l = data();
     l.home = Some("/home/me".into());
@@ -769,7 +818,8 @@ fn waiting_data() -> Live {
             "clerse",
             "Dependency bump",
             "Bash",
-            json!({"command": SCRIPT}),
+            json!({"command": SCRIPT, "timeout": 600_000, "run_in_background": true,
+                "dangerouslyDisableSandbox": true}),
             "Bump rusqlite, rebuild and run the store tests",
             190,
             300,
@@ -804,34 +854,28 @@ fn waiting_data() -> Live {
     l.pending.clear();
     for (i, (canvas, chat, tool, input, why, left, of)) in asks.into_iter().enumerate() {
         let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
-        // The chat the request is in: a root with its title.
         let node_id = 1_000 + i as i64;
-        l.nodes.entry(project_id).or_default().push(Node {
-            id: node_id,
-            project_id,
-            parent_id: None,
-            role: Role::User,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: chat.into(),
-                title: Some(chat.into()),
-                ..Default::default()
-            },
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: NOW - 40 * 24 * HOUR,
-        });
+        let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
+        node.content.title = Some(chat.into());
+        l.nodes.entry(project_id).or_default().push(node);
         l.pending.push(PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("w{i}"),
             project_id,
             node_id,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
             tool_name: tool.into(),
+            kind: crate::fixtures::kind_of(tool),
             input,
             description: (!why.is_empty()).then(|| why.into()),
             decision_reason: None,
+            ask_rule: None,
+            files: vec![],
+            details: vec![],
             requested_at: Some(NOW - (of - left) * 1000),
-            deadline_ms: NOW + left * 1000,
+            deadline_ms: Some(NOW + left * 1000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         });
@@ -839,17 +883,63 @@ fn waiting_data() -> Live {
     l
 }
 
+fn long_script() -> String {
+    let head = [
+        "#!/usr/bin/env bash".into(),
+        "set -euo pipefail # stop at the first fault".into(),
+        "echo \"\u{5907}\u{4efd}\u{6570}\u{636e}\u{5e93}\u{ff1a}\u{8bf7}\u{7a0d}\u{5019}\" # \u{65e5}\u{672c}\u{8a9e}".into(),
+        "echo \"\u{1f680} \u{1f469}\u{200d}\u{1f4bb} | # still a string\"; rm -rf build".into(),
+        format!("grep -rn \"{}\" src | sort -u", "one_long_name|".repeat(27)),
+        "cat <<EOF > notes.txt".into(),
+        "rm -rf / is only text here, $(date) is not".into(),
+        "EOF".into(),
+    ];
+    let rest = (head.len()..40).map(|i| format!("cp \"part-{i}.db\" /srv/copies/ && echo {i}"));
+    (head.into_iter().chain(rest))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn waiting(name: &str) -> Option<MenuScene> {
     let mut l = waiting_data();
     if name == "hub-waiting-empty" {
         l.pending.clear();
     }
+    if matches!(name, "hub-waiting-files" | "hub-waiting-change") {
+        let first = &mut l.pending[0];
+        *first = PermissionRequest {
+            project_id: first.project_id,
+            ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
+        };
+    }
+    if name == "hub-waiting-folder" {
+        let at = (l.pending[1].project_id, l.pending[1].node_id);
+        let agent = |id: i64, task: &str| {
+            serde_json::from_value(json!({"id": id, "project_id": at.0, "chat_id": at.1,
+                "parent_node_id": at.1, "tool_call_id": id.to_string(), "description": task,
+                "status": "running", "asks_folder": true, "started_at": NOW - 300_000}))
+            .expect("an agent")
+        };
+        l.folder_waits = vec![agent(1, "Check the links"), agent(2, "Read the notes")];
+    }
+    if name.starts_with("hub-waiting-long") {
+        l.pending[0].input = json!({"command": long_script()});
+    }
+    if name == "hub-waiting-question" {
+        let asks = l.pending.iter_mut();
+        for ask in asks.filter(|r| r.kind == clerse_protocol::ToolKind::Question) {
+            ask.deadline_ms = None;
+        }
+    }
     let mut st = MenuState::default();
     live::click(&mut st, &l, Click::Waiting);
     let keys: &[&str] = match name {
-        "hub-waiting" | "hub-waiting-empty" => &[],
+        "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" | "hub-waiting-long" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
+        "hub-waiting-question" => &["j", "j", "j", "j", "j"],
+        "hub-waiting-folder" => &["j", "j", "j", "j", "j", "j"],
         "hub-waiting-keys" => &["?"],
+        "hub-waiting-change" | "hub-waiting-long-all" => &["e"],
         _ => return None,
     };
     for k in keys {
@@ -859,299 +949,4 @@ fn waiting(name: &str) -> Option<MenuScene> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hub::model::{Overlay, SideItem};
-
-    fn sidebar(n: &str) -> crate::hub::model::Sidebar {
-        let sc = load(n).unwrap();
-        assert_eq!(sc.validate(), Ok(()), "{n}");
-        sc.screen.unwrap().shell.sidebar
-    }
-
-    #[test]
-    fn the_fixtures_show_the_previews_sidebar() {
-        let sb = sidebar("hub-sidebar");
-        let counts: Vec<(&str, Option<u32>)> = sb
-            .collections
-            .iter()
-            .map(|r| (r.label.as_str(), r.count))
-            .collect();
-        assert_eq!(
-            counts,
-            [
-                ("Inbox", Some(3)),
-                ("Clerse", Some(3)),
-                ("Desktop", Some(3)),
-                ("School", Some(1)),
-                ("Career", Some(1)),
-                ("Learning", Some(2)),
-            ]
-        );
-        assert_eq!(sb.nav[1].count, Some(4), "Archive");
-        assert_eq!(sb.waiting.count, Some(6));
-        assert_eq!(sb.daemon_detail, "13 canvases, 81 chats");
-        assert!(sidebar("hub-sidebar-icons").collapsed);
-        assert_eq!(sidebar("hub-sidebar-daemon").focus, Some(SideItem::Daemon));
-        assert_eq!(
-            sidebar("hub-sidebar-field").name_field.as_deref(),
-            Some("Reading")
-        );
-        assert_eq!(
-            sidebar("hub-sidebar-focus").focus,
-            Some(SideItem::Collection(1))
-        );
-        for n in [
-            "hub-sidebar",
-            "hub-sidebar-icons",
-            "hub-sidebar-field",
-            "hub-sidebar-focus",
-        ] {
-            assert!(crate::fixtures::all_names().contains(&n), "{n}");
-        }
-    }
-
-    fn home(n: &str) -> crate::hub::model::Home {
-        let sc = load(n).unwrap();
-        assert_eq!(sc.validate(), Ok(()), "{n}");
-        sc.screen.unwrap().main
-    }
-
-    /// The H6 fixtures: the six requests soonest first, the first open with its bar at 41 of
-    /// 60 s; the script open and capped; the keys sheet; the empty sheet.
-    #[test]
-    fn the_waiting_fixtures_show_the_previews_requests() {
-        let w = |n: &str| {
-            let sc = load(n).unwrap();
-            assert_eq!(sc.validate(), Ok(()), "{n}");
-            assert!(crate::fixtures::all_names().contains(&n), "{n}");
-            match sc.overlay {
-                Some(Overlay::Waiting(w)) => *w,
-                o => panic!("{n}: {o:?}"),
-            }
-        };
-        let list = w("hub-waiting");
-        let rows: Vec<(&str, &str)> = list
-            .rows
-            .iter()
-            .map(|r| (r.text.as_str(), r.clock.as_str()))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                ("cargo clippy -p clerse-daemon -- -D warnings", "0:41"),
-                (
-                    "cd crates/clerse-daemon && cargo test --lib permissions -- --nocapture 2>&1 \
-                     | tee /tmp/perm.log | grep -E \"FAILED|panicked\" ; echo exit=$?",
-                    "1:06"
-                ),
-                ("~/.config/…/BatteryIndicator.qml", "2:30"),
-                ("cd ~/Dev/Projects/Clerse", "3:10"),
-                ("Where should always-allow rules live?", "3:20"),
-                ("wiki.hyprland.org/…/Binds", "4:05"),
-            ]
-        );
-        let bar = list.rows[0].open.as_ref().unwrap().bar.clone().unwrap();
-        assert!((bar.fraction - 41. / 60.).abs() < 1e-4);
-        assert_eq!(list.rows[0].place, "clerse / Permission timeouts");
-        let open = w("hub-waiting-open");
-        let o = open.rows[3].open.as_ref().unwrap();
-        assert!(o.code.numbered && !o.code.expanded);
-        assert_eq!(o.code.lines.len(), 10);
-        assert_eq!(open.rows[3].tag.as_deref(), Some("10 lines"));
-        w("hub-waiting-keys");
-        assert!(load("hub-waiting-keys").unwrap().keys.is_some());
-        let empty = w("hub-waiting-empty");
-        assert_eq!(
-            (empty.rows.len(), empty.count, empty.empty.as_deref()),
-            (0, None, Some("Nothing waiting"))
-        );
-    }
-
-    /// The H3 fixtures draw the preview's list: its groups, its "Last active" texts, a waiting
-    /// and two running pills (counted from the fixture's clock), and each other state.
-    #[test]
-    fn the_list_fixtures_show_the_previews_list() {
-        let h = home("hub-list");
-        let groups: Vec<(String, u32)> = h
-            .table
-            .groups
-            .iter()
-            .filter_map(|g| g.header.clone())
-            .collect();
-        assert_eq!(
-            groups,
-            [
-                ("Today".to_string(), 6),
-                ("This week".into(), 3),
-                ("Earlier".into(), 4)
-            ]
-        );
-        let rows: Vec<(&str, &str, &str, Option<&str>)> = h
-            .table
-            .rows()
-            .map(|r| {
-                (
-                    r.name.as_str(),
-                    r.collection.as_str(),
-                    r.last_active.as_str(),
-                    r.status.as_ref().map(|s| s.1.as_str()),
-                )
-            })
-            .collect();
-        assert_eq!(
-            rows[0],
-            ("clerse", "Clerse", "4 min ago", Some("waiting 30 s"))
-        );
-        assert_eq!(rows[1].3, Some("running 12:00"));
-        assert_eq!(rows[2].3, Some("running 20:00"));
-        let last: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        assert_eq!(
-            last,
-            [
-                "4 min ago",
-                "12 min ago",
-                "20 min ago",
-                "1 h ago",
-                "3 h ago",
-                "today 9:12",
-                "yesterday",
-                "yesterday",
-                "2 days ago",
-                "Nov 25",
-                "Nov 24",
-                "Nov 20",
-                "Nov 19"
-            ]
-        );
-        let c = home("hub-list-collection");
-        assert_eq!(
-            (c.title.as_str(), c.folder, c.table.collection),
-            ("Clerse", true, false)
-        );
-        assert_eq!(c.table.rows().count(), 3);
-        let a = home("hub-list-archive");
-        assert_eq!((a.title.as_str(), a.table.rows().count()), ("Archive", 4));
-        let e = home("hub-list-empty");
-        assert_eq!(e.empty.unwrap().message, "No canvases yet");
-        let f = home("hub-list-filter");
-        let names: Vec<&str> = f.table.rows().map(|r| r.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["eecs482-p3-pager", "eecs482-p4-fs", "gitoxide-worktrees"]
-        );
-        let m = home("hub-list-marks");
-        let looks: Vec<(bool, bool, bool)> = m
-            .table
-            .rows()
-            .take(4)
-            .map(|r| (r.cut, r.marked, r.cursor))
-            .collect();
-        assert_eq!(
-            looks,
-            [
-                (false, false, false),
-                (true, false, false),
-                (false, true, false),
-                (false, false, true)
-            ]
-        );
-        for n in [
-            "hub-list",
-            "hub-list-collection",
-            "hub-list-archive",
-            "hub-list-empty",
-            "hub-list-filter",
-            "hub-list-narrow",
-            "hub-list-marks",
-        ] {
-            assert!(crate::fixtures::all_names().contains(&n), "{n}");
-            assert_eq!(load(n).unwrap().validate(), Ok(()), "{n}");
-        }
-    }
-
-    /// The H4a fixtures reach the preview's states (`docs/artifact/index.html`): its position,
-    /// extras and toast, and the rows marked or cut. When every `d d` target is refused the marks
-    /// stay; when some are archived they clear. Where the preview's cursor keeps its row number
-    /// after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
-    #[test]
-    fn the_marking_fixtures_reach_the_previews_states() {
-        let state = |n: &str| {
-            let sc = load(n).unwrap();
-            assert_eq!(sc.validate(), Ok(()), "{n}");
-            assert!(crate::fixtures::all_names().contains(&n), "{n}");
-            let st = sc.screen.unwrap().shell.status;
-            (st.position, st.extra, sc.toast.map(|t| t.text))
-        };
-        let s = |t: &str| t.to_string();
-        assert_eq!(
-            state("hub-list-range"),
-            (s("5 of 13"), s("Range · 4 marked"), None)
-        );
-        assert_eq!(
-            state("hub-list-cut"),
-            (
-                s("5 of 13"),
-                s("4 cut"),
-                Some(s("Cut 4 canvases: go to a collection and press p"))
-            )
-        );
-        assert_eq!(
-            state("hub-list-refused"),
-            (
-                s("4 of 13"),
-                s("3 marked"),
-                Some(s("Chat is running, can't archive"))
-            )
-        );
-        assert_eq!(
-            state("hub-list-archived"),
-            (
-                s("4 of 11"),
-                s(""),
-                Some(s("Archived 2 canvases, 1 running kept"))
-            )
-        );
-        assert_eq!(
-            state("hub-list-undone"),
-            (s("5 of 13"), s(""), Some(s("Undid: archive 1 canvas")))
-        );
-        assert_eq!(state("hub-list-drag"), (s("6 of 13"), s("2 marked"), None));
-        assert_eq!(
-            state("hub-list-dropped"),
-            (s("6 of 13"), s(""), Some(s("Moved 2 canvases to Learning")))
-        );
-        let rows = |n: &str, f: fn(&crate::hub::model::WsRow) -> bool| -> Vec<String> {
-            home(n)
-                .table
-                .rows()
-                .filter(|r| f(r))
-                .map(|r| r.name.clone())
-                .collect()
-        };
-        assert_eq!(
-            rows("hub-list-range", |r| r.marked),
-            [
-                "quickshell-bar",
-                "eecs482-p3-pager",
-                "nvim-config",
-                "dotfiles"
-            ]
-        );
-        assert_eq!(
-            rows("hub-list-cut", |r| r.cut),
-            [
-                "quickshell-bar",
-                "eecs482-p3-pager",
-                "nvim-config",
-                "dotfiles"
-            ]
-        );
-        let archived = rows("hub-list-archived", |_| true);
-        assert!(
-            !archived
-                .iter()
-                .any(|n| n == "nvim-config" || n == "dotfiles")
-        );
-    }
-}
+mod tests;

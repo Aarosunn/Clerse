@@ -16,7 +16,6 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 state_file=${OBSERVE_STATE_FILE:-${XDG_RUNTIME_DIR:-/tmp}/clerse-observe.current}
 
-# Global session state read by the EXIT trap (cannot be local to cmd_run under set -u).
 _obs_cleaned=0
 _obs_out_dir=""
 _obs_ui_pid=""
@@ -42,8 +41,6 @@ require_python() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required for sampling and report generation"
 }
 
-# Locate the app's own window geometry ("X,Y WxH" in logical coordinates).
-# Never returns a full-screen fallback; returns non-zero if the app window cannot be found.
 window_geom() {
   local pid=${1:-0} geom=""
   [[ "$pid" =~ ^[0-9]+$ ]] || pid=0
@@ -103,18 +100,19 @@ preflight_tools() {
 
 run_sampler() {
   local out_dir=$1 ui_pid=$2 daemon_pid=$3 started_at=$4
-  python3 - "$out_dir" "$ui_pid" "$daemon_pid" "$started_at" <<'PY'
+  PYTHONPATH="$repo_root/dev/scripts/lib" python3 - "$out_dir" "$ui_pid" "$daemon_pid" "$started_at" <<'PY'
 import json
 import os
 import sys
 import time
+
+from proc_cpu import CLK, cpu_ticks
 
 out_dir = sys.argv[1]
 ui_pid = int(sys.argv[2])
 fixed_daemon_pid = int(sys.argv[3]) if sys.argv[3] else None
 started_at = float(sys.argv[4])
 
-CLK = os.sysconf("SC_CLK_TCK")
 MY_UID = os.getuid()
 INTERVAL = 2.0
 
@@ -138,15 +136,6 @@ def proc_rss_kb(pid):
                 return None
             return rss
     except OSError:
-        return None
-
-
-def proc_cpu_ticks(pid):
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            rest = f.read().rsplit(")", 1)[1].split()
-        return int(rest[11]) + int(rest[12])
-    except (OSError, IndexError, ValueError):
         return None
 
 
@@ -193,7 +182,7 @@ while not os.path.exists(stop_path):
     app_rss = proc_rss_kb(ui_pid)
     app_cpu = ""
     if app_rss is not None:
-        ticks = proc_cpu_ticks(ui_pid)
+        ticks = cpu_ticks(ui_pid)
         prev = prev_cpu.get(("app", ui_pid))
         if ticks is not None and prev is not None and now > prev[1]:
             app_cpu = f"{(ticks - prev[0]) / CLK / (now - prev[1]) * 100.0:.1f}"
@@ -206,7 +195,7 @@ while not os.path.exists(stop_path):
     daemon_rss = proc_rss_kb(dpid) if dpid is not None else None
     daemon_cpu = ""
     if dpid is not None and daemon_rss is not None:
-        ticks = proc_cpu_ticks(dpid)
+        ticks = cpu_ticks(dpid)
         prev = prev_cpu.get(("daemon", dpid))
         if ticks is not None and prev is not None and now > prev[1]:
             daemon_cpu = f"{(ticks - prev[0]) / CLK / (now - prev[1]) * 100.0:.1f}"
@@ -384,7 +373,6 @@ def parse_frames_log(path):
     if not raw:
         return "empty", None
 
-    # 1. Try single JSON summary object (CLERSE_FRAME_STATS format from crates/clerse-ui/src/app/stats.rs).
     try:
         obj = json.loads(raw)
         if isinstance(obj, dict) and ("frames" in obj or "render_ms" in obj or "gap_ms" in obj):
@@ -392,7 +380,6 @@ def parse_frames_log(path):
     except ValueError:
         pass
 
-    # 2. Try per-frame lines: NDJSON or CSV/whitespace (`<ts> <ms>` or `<ms>`).
     rows = []
     for idx, line in enumerate(raw.splitlines()):
         s = line.strip()
@@ -585,7 +572,6 @@ elif frames_kind == "summary":
         )
     lines.append("")
 
-    # Extract timestamped stall jumps from the 2s snapshot timeline.
     stalls = []
     prev_gap_max = 0.0
     prev_ren_max = 0.0
@@ -839,7 +825,6 @@ cmd_run() {
     [ "$_obs_cleaned" = "0" ] || return 0
     _obs_cleaned=1
 
-    # Stop app first if still alive (e.g. Ctrl-C) so FrameStats::drop flushes frames.log.
     if [ -n "$_obs_ui_pid" ] && kill -0 "$_obs_ui_pid" 2>/dev/null; then
       kill -TERM "$_obs_ui_pid" 2>/dev/null || true
       local i
@@ -884,6 +869,8 @@ cmd_run() {
     export CLERSE_TRANSCRIPTS_DIR="$sb/transcripts"
     export CLERSE_TASKS_DIR="$sb/tasks"
     export CLERSE_CLAUDE_BIN="$fake_bin"
+    export CLERSE_CODEX_BIN=none
+    export CLERSE_AGY_BIN=none
     export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 
     "$daemon_bin" >"$out_dir/daemon.log" 2>&1 &
@@ -902,9 +889,7 @@ cmd_run() {
   _obs_ui_pid=$!
 
   cat >"$out_dir/.session.env" <<EOF
-OUT_DIR='$out_dir'
 UI_PID='$_obs_ui_pid'
-DAEMON_PID='$_obs_daemon_pid'
 STARTED_AT='$started_at'
 MODE='$mode'
 COMPOSITOR='$comp'

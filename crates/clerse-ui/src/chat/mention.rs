@@ -1,16 +1,7 @@
-//! The composer's `@file` completion, the pure part (artifact `index.html` 2644-2654: the `@`
-//! branch of `sugQuery`, `sugHi`; the pick is `sugPick`'s `@` branch, in `slash.rs` beside the
-//! `/` list it shares its box with). The daemon lists and ranks the files (`project.files`); here
-//! is only what is typed and how an answer is lit.
-
 use std::ops::Range;
 
-/// How many files one answer lists (`project.files`' `limit`; the box scrolls them).
 pub const LIMIT: u32 = 50;
 
-/// The `@word` just before the caret: its byte offset (the `@`) and the letters after it. The
-/// `@` starts the text or follows whitespace, so an e-mail's `@` never opens it; the word has no
-/// whitespace and no second `@` (artifact `/(^|\s)@([^\s@]*)$/`).
 pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
     let before = text.get(..caret)?;
     let at = before.rfind('@')?;
@@ -22,11 +13,7 @@ pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
     (starts_word && !word.contains(char::is_whitespace)).then_some((at, word))
 }
 
-/// The part of `path` the typed letters match (`sugHi`): their first case-insensitive occurrence,
-/// empty when nothing is typed or the path does not contain them (the daemon may rank a path
-/// whose match is looser than a substring).
 pub fn matched(path: &str, q: &str) -> Range<usize> {
-    // ASCII lowercasing keeps every byte offset, so the hit indexes `path` itself.
     match path.to_ascii_lowercase().find(&q.to_ascii_lowercase()) {
         Some(at) if !q.is_empty() => at..at + q.len(),
         _ => 0..0,

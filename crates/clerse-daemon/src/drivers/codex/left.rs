@@ -1,0 +1,138 @@
+//! A command that Codex left running after its turn. Codex names no file with its output, so what
+//! it sends is written to one of ours (ADR 0029).
+
+use super::images::private_file;
+use crate::data::store::now_ms;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+const KEPT: usize = 64 * 1024;
+
+pub(super) const PREFIX: &str = "codex-shell-";
+
+pub(super) struct Left {
+    pub thread: String,
+    file: Option<Output>,
+    pub stop: Stop,
+    pub missing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stop {
+    No,
+    Asking,
+    Asked,
+}
+
+impl Left {
+    pub(super) fn new(thread: &str, folder: &Path) -> io::Result<(Self, PathBuf)> {
+        let file = Output::new(folder)?;
+        let path = file.path.clone();
+        let left = Self {
+            file: Some(file),
+            ..Self::without_file(thread)
+        };
+        Ok((left, path))
+    }
+
+    pub(super) fn without_file(thread: &str) -> Self {
+        Self {
+            thread: thread.to_owned(),
+            file: None,
+            stop: Stop::No,
+            missing: false,
+        }
+    }
+
+    pub(super) fn wrote(&mut self, text: &str) -> io::Result<()> {
+        let Some(file) = &mut self.file else {
+            return Ok(());
+        };
+        let written = file.add(text, MAX_FILE);
+        if written.is_err() {
+            self.file = None;
+        }
+        written
+    }
+
+    /// What it wrote before its first piece came is only in `output`, all it wrote (recorded:
+    /// `background-terminals`).
+    pub(super) fn wrote_in_all(&mut self, output: &str) -> io::Result<()> {
+        match &mut self.file {
+            Some(file) if file.told < output.len() as u64 => file.begin_again(output),
+            _ => Ok(()),
+        }
+    }
+}
+
+struct Output {
+    path: PathBuf,
+    file: File,
+    len: u64,
+    told: u64,
+}
+
+impl Output {
+    fn new(folder: &Path) -> io::Result<Self> {
+        crate::create_private_dir(folder, 0o700)?;
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let n = LAST.fetch_add(1, Ordering::Relaxed);
+        let (ms, pid) = (now_ms(), std::process::id());
+        let path = folder.join(format!("{PREFIX}{ms}-{pid}-{n}.output"));
+        let file = private_file(&path)?;
+        Ok(Self {
+            path,
+            file,
+            len: 0,
+            told: 0,
+        })
+    }
+
+    fn add(&mut self, text: &str, most: u64) -> io::Result<()> {
+        self.told += text.len() as u64;
+        if self.len + text.len() as u64 > most {
+            let mut kept = std::fs::read_to_string(&self.path)?;
+            kept.push_str(text);
+            let from = kept.ceil_char_boundary(kept.len().saturating_sub(KEPT));
+            return self.begin_again(&kept[from..]);
+        }
+        self.put(text)
+    }
+
+    fn begin_again(&mut self, text: &str) -> io::Result<()> {
+        self.file = File::create(&self.path)?;
+        self.len = 0;
+        self.put(text)
+    }
+
+    fn put(&mut self, text: &str) -> io::Result<()> {
+        self.file.write_all(text.as_bytes())?;
+        self.len += text.len() as u64;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_output_begins_again_with_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut output = Output::new(dir.path()).unwrap();
+        let read = |o: &Output| std::fs::read_to_string(&o.path).unwrap();
+        let most = KEPT as u64 + 10;
+        output.add(&"é".repeat(KEPT / 2), most).unwrap();
+        output.add("0123456789", most).unwrap();
+        assert_eq!(output.len, most);
+        output.add("more", most).unwrap();
+        let kept = read(&output);
+        assert!(kept.len() <= KEPT && kept.ends_with("é0123456789more"));
+        assert_eq!(output.len, kept.len() as u64);
+        output.add("!", most).unwrap();
+        assert!(read(&output).ends_with("more!"));
+    }
+}

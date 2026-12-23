@@ -1,22 +1,17 @@
-//! Project picker: `$TERMINAL -e yazi --cwd-file=<file>`; the user quits yazi
-//! inside the wanted folder and yazi writes that folder to the file. The caller falls back to the
-//! system folder dialog (gpui's `prompt_for_paths`, the desktop portal) when this returns `Err`.
 use std::path::Path;
 use std::process::Command;
 
-/// The folder yazi wrote, or `None` when there is nothing to read (the user quit without
-/// changing folder is still a path; a missing or empty file means yazi never wrote one).
 pub fn read_cwd_file(path: &Path) -> Option<String> {
     let s = std::fs::read_to_string(path).ok()?;
     let s = s.trim_end_matches(['\n', '\r']);
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// `$TERMINAL -e yazi --cwd-file=<file>`. `None` when `terminal` is blank.
-// ponytail: `$TERMINAL` is split on whitespace ("kitty --single-instance" works, a path with
-// spaces does not); use shell-words if someone needs quoting.
 pub fn yazi_command(terminal: &str, cwd_file: &Path) -> Option<Command> {
-    let mut words = terminal.split_whitespace();
+    let whole = Path::new(terminal).is_file().then_some(terminal);
+    let mut words = whole
+        .into_iter()
+        .chain(terminal.split_whitespace().filter(|_| whole.is_none()));
     let mut cmd = Command::new(words.next()?);
     cmd.args(words)
         .arg("-e")
@@ -25,10 +20,6 @@ pub fn yazi_command(terminal: &str, cwd_file: &Path) -> Option<Command> {
     Some(cmd)
 }
 
-/// Why no folder came back when yazi could not run (`why`) and the folder dialog then failed
-/// (`dialog` = its error) or closed without a folder (`None`: cancelled, or no portal answered).
-/// What to do comes first: the Hub footer cuts a long line, and a dialog error can be long. The
-/// dialog error keeps its first line only.
 pub fn no_folder(why: &str, dialog: Option<&str>) -> String {
     match dialog {
         Some(e) => {
@@ -39,21 +30,16 @@ pub fn no_folder(why: &str, dialog: Option<&str>) -> String {
     }
 }
 
-/// Is `name` an executable file on `$PATH`?
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
-/// Runs yazi in a terminal and blocks until it exits (call it off the UI thread).
-/// `Ok(None)` = the user closed it without a folder; `Err` = yazi or `$TERMINAL` is missing or
-/// failed to start (fall back to the folder dialog).
 pub fn pick_with_yazi() -> Result<Option<String>, String> {
     if !on_path("yazi") {
         return Err("yazi is not installed".into());
     }
     let terminal = std::env::var("TERMINAL").unwrap_or_default();
-    // In the user's own data dir, not a shared /tmp: nobody else can plant the answer.
     let dir = clerse_protocol::data_dir().join("picker");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = dir.join(format!("cwd-{}", std::process::id()));
@@ -102,7 +88,6 @@ mod tests {
             assert!(msg.contains(why) && msg.contains("ctrl-n"), "{msg}");
         }
         assert!(failed.contains("no portal"), "{failed}");
-        // The way on survives the footer cutting the line.
         assert!(failed.find("ctrl-n") < failed.find("yazi"), "{failed}");
     }
 
@@ -117,5 +102,11 @@ mod tests {
             ["--single-instance", "-e", "yazi", "--cwd-file=/run/x/cwd"]
         );
         assert!(yazi_command("  ", f).is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my terminal");
+        std::fs::write(&path, "").unwrap();
+        let c = yazi_command(path.to_str().unwrap(), f).unwrap();
+        assert_eq!(c.get_program(), path.as_os_str());
+        assert_eq!(c.get_args().next().unwrap(), "-e");
     }
 }

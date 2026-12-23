@@ -4,5 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
+[features]
+# What only tests call, for those of the crates that use this one.
+test-support = []
+
 [dependencies]
 gpui.workspace = true
+futures.workspace = true
+
+# The desktop's reduced-motion setting. The version gpui itself is built with.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }

@@ -1,8 +1,4 @@
-//! The tool panel's body (artifact `.tpanel`, `.tp-item`): a finished group of reads or searches
-//! as a list in the left popup; a click on a row opens that tool's output.
-
 use super::*;
-use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
@@ -10,34 +6,31 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One tool use of the panel.
 pub struct ToolsRow {
-    /// "Read", "Search", "Edit".
     pub kind: SharedString,
-    /// The path or pattern, wrapped in full.
     pub target: SharedString,
-    /// How long it ran ("1.2s"), if known.
     pub time: Option<SharedString>,
-    /// Its output is open in a View.
+    pub counts: Option<(usize, usize)>,
     pub open: bool,
 }
+
+const BAR_H: f32 = 16.;
 
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The body of the tool panel: a slim row with the close x, then one row per tool use (its kind
-/// and time on the first line, its target under them). `selected` is the row last opened.
 pub fn tools_list(
     rows: Vec<ToolsRow>,
     selected: Option<usize>,
     on_row: RowHandler,
     on_close: PanelHandler,
 ) -> Div {
-    // A slim row for the x: no title, little space (`.tp-bar`).
     let bar = div()
+        .absolute()
+        .top_0()
+        .right_0()
         .flex()
-        .justify_end()
-        .h(u(16.))
+        .h(u(BAR_H))
         .pt(u(5.))
         .pr(u(6.))
         .child(
@@ -53,10 +46,7 @@ pub fn tools_list(
                 .cursor_pointer()
                 .group("tools-close")
                 .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
-                .child(
-                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
-                        .group_hover("tools-close", |s| s.text_color(color(TEXT))),
-                )
+                .child(close_x(TEXT_PLACEHOLDER, "tools-close"))
                 .tooltip(text_tip("Close all (Esc)"))
                 .on_click(move |_, w, cx| on_close(w, cx)),
         );
@@ -90,6 +80,15 @@ pub fn tools_list(
                         .flex_1()
                         .child(r.kind),
                     )
+                    .children(r.counts.map(|(add, del)| {
+                        let n = |c, t: String| mono(TYPE_TOOL_PANEL * 0.95, c).child(t);
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(u(6.))
+                            .child(n(SUCCESS, format!("+{add}")))
+                            .child(n(DANGER, format!("\u{2212}{del}")))
+                    }))
                     .children(
                         r.time
                             .map(|t| mono(TYPE_TOOL_PANEL * 0.95, TEXT_HINT).flex_none().child(t)),
@@ -108,10 +107,11 @@ pub fn tools_list(
             .on_click(move |_, w, cx| on(i, w, cx))
     });
     div()
+        .relative()
         .flex()
         .flex_col()
         .min_h_0()
-        .child(bar)
+        .pt(u(BAR_H))
         .child(super::scroll_list(
             "tools-list-thumb",
             div(),
@@ -125,4 +125,5 @@ pub fn tools_list(
                 .overflow_y_scroll()
                 .children(list),
         ))
+        .child(bar)
 }

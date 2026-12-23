@@ -15,7 +15,7 @@ fn events(tape: &Tape) -> Vec<Event> {
 }
 
 fn node_list(tape: &Tape) -> Vec<Node> {
-    let e = &tape.entries[5]; // third response: node.list
+    let e = &tape.entries[5];
     serde_json::from_value(e.msg["result"].clone()).unwrap()
 }
 

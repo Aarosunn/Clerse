@@ -1,0 +1,941 @@
+use super::*;
+use crate::canvas::scene::{Link, LinkKind};
+use crate::state::IdMap;
+
+fn link(from: WinId, to: WinId) -> Link {
+    Link {
+        kind: LinkKind::Branch,
+        from_win: from,
+        from_item: 0,
+        from_attachment: None,
+        to_win: to,
+    }
+}
+
+#[test]
+fn children_are_every_window_reached_through_links() {
+    let mut s = crate::fixtures::load("canvas-1").expect("fixture");
+    s.links = vec![link(1, 2), link(2, 3), link(3, 1), link(4, 5)];
+    let mut d = descendants(&s, 1);
+    d.sort();
+    assert_eq!(d, [2, 3], "the chat itself is never its own child");
+    assert_eq!(descendants(&s, 5), Vec::<WinId>::new());
+}
+
+fn chat() -> Rect {
+    Rect {
+        x: 100.,
+        y: 0.,
+        w: 400.,
+        h: 400.,
+    }
+}
+
+#[test]
+fn the_zone_sits_outside_the_edge_on_the_middle_half() {
+    let r = chat();
+    let z = zone_rect(r);
+    assert_eq!((z.x, z.w), (66., 28.), "outside, 6 px off the left edge");
+    assert_eq!((z.y, z.h), (100., 200.), "middle half");
+}
+
+#[test]
+fn the_fan_hangs_from_the_middle_of_its_edge_and_holds_over_zone_and_fan() {
+    let r = chat();
+    let a = fan_anchor(r);
+    assert_eq!((a.x, a.y), (100., 200.));
+    assert!(over_fan(r, (70., 110.)));
+    assert!(over_fan(r, (10., 200.)));
+    assert!(!over_fan(r, (-20., 200.)));
+    assert!(!over_fan(r, (200., 200.)), "inside the window");
+}
+
+#[test]
+fn a_fan_is_hidden_on_a_folded_window_and_under_its_own_left_popup() {
+    assert!(fan_allowed(false, false));
+    assert!(!fan_allowed(true, false), "folded");
+    assert!(!fan_allowed(false, true), "its panel is open");
+}
+
+#[test]
+fn the_bump_edge_takes_the_windows_border_colour() {
+    assert_eq!(edge_line(false), WINDOW_HAIRLINE);
+    assert_eq!(edge_line(true), WAITING);
+}
+
+use crate::state::Model;
+use crate::state::tests::{heads_branch, node};
+use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
+use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use serde_json::json;
+
+fn open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = Model::new("/w");
+    m.on_connected();
+    let p = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+    let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.select(Some(2));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::components::fan_duration_ms(3, false) + 30,
+        ));
+    redraw(cx);
+}
+
+fn redraw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn settle_popup(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
+        ));
+    redraw(cx);
+}
+
+fn aside(id: i64) -> Aside {
+    Aside {
+        id,
+        project_id: 1,
+        node_id: Some(2),
+        question: "why".into(),
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: "because".into(),
+            ..Default::default()
+        },
+        created_at: 0,
+        account_id: 1,
+        branch_node_id: None,
+    }
+}
+
+fn badge_model() -> (Model, IdMap<NodeId, WinId>) {
+    let mut m = Model::new("/w");
+    m.nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+    ];
+    (m, [(1, 1), (2, 1), (3, 3)].into_iter().collect())
+}
+
+fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
+    clerse_protocol::View {
+        id,
+        project_id: 1,
+        node_id: Some(node),
+        linked_id: None,
+        state: clerse_protocol::ViewState::Open,
+        item: clerse_protocol::ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "n".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        },
+        place: None,
+        calls: vec![],
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+#[test]
+fn the_views_badge_counts_what_the_chats_list_shows() {
+    let (mut m, wins) = badge_model();
+    let left = |m: &Model, w| fan_badges(m, &wins, &[], w);
+    assert_eq!(left(&m, 1), [None, None], "nothing yet");
+    m.views = vec![a_view(5, 3)];
+    assert_eq!(left(&m, 1)[0], Some(1), "a branch's View too");
+    m.views.push(a_view(6, 2));
+    assert_eq!(left(&m, 1)[0], Some(2));
+    assert_eq!(left(&m, 3)[0], None, "a branch's fan counts no Views");
+    m.asides = vec![aside(1), aside(2)];
+    assert_eq!(left(&m, 1)[1], Some(2), "the window's btws");
+}
+
+fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, p: (f32, f32)) -> Point<Pixels> {
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        point(px(c.pan.x + p.0 * c.zoom), px(c.pan.y + p.1 * c.zoom))
+    })
+}
+
+fn chat_rect(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Rect {
+    wb.read_with(cx, |t, _| {
+        crate::canvas::select::drawn_rects(&t.scene, &t.hidden)
+            .into_iter()
+            .find(|(id, _)| *id == 1)
+            .unwrap()
+            .1
+    })
+}
+
+fn rest_in_zone(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let z = zone_rect(chat_rect(wb, cx));
+    let at = screen(wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+}
+
+#[gpui::test]
+fn a_ring_still_opens_while_a_request_waits(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.mode = Mode::Modal);
+    rest_in_zone(&wb, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |t, _| t.radial.fan.shown()), Some(1));
+}
+
+#[gpui::test]
+fn the_left_fan_comes_while_typing_and_its_buttons_leave_the_text(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update_in(cx, crate::app::workbench::Workbench::focus_composer);
+    redraw(cx);
+    cx.simulate_input("half a thought");
+    for button in ["radial-views", "radial-history"] {
+        open_left(&wb, cx);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Modifiers::none());
+        settle_popup(cx);
+        let typed = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+        assert_eq!(typed, "half a thought", "{button}");
+        assert_eq!(wb.read_with(cx, |t, _| t.left_popup_owner()), Some(1));
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.close_left_popup());
+        });
+        settle_popup(cx);
+    }
+}
+
+#[gpui::test]
+fn the_left_fans_history_button_opens_the_btw_history_and_the_fan_goes(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    open_left(&wb, cx);
+    let h = cx
+        .debug_bounds("radial-history")
+        .expect("history drawn")
+        .center();
+    cx.simulate_click(h, Modifiers::none());
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode()),
+        Some(crate::state::BtwMode::History { open: None })
+    );
+    redraw(cx);
+    assert_eq!(shown(&wb, cx), None, "the panel took the left");
+}
+
+#[gpui::test]
+fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    let r = chat_rect(&wb, cx);
+    let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
+    wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
+    redraw(cx);
+    let r = chat_rect(&wb, cx);
+    let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
+    let tab = clerse_theme::tokens::TAB_SELECTED;
+    assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
+    assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
+}
+
+#[gpui::test]
+fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    let r = chat_rect(&wb, cx);
+    let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
+    wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
+    redraw(cx);
+    let z = zone_rect(chat_rect(&wb, cx));
+    let at = screen(&wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
+    assert!(
+        f32::from(at.x) < rail,
+        "the left zone's middle is under the rail"
+    );
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    linger(cx);
+    assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
+}
+
+fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    rest_in_zone(wb, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(wb.read_with(cx, |t, _| t.radial.fan.shown()), Some(1));
+    assert!(cx.debug_bounds("radial-fan").is_some(), "fan drawn");
+}
+
+fn move_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, p: (f32, f32)) {
+    let at = screen(wb, cx, p);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId> {
+    wb.read_with(cx, |t, _| t.radial.fan.shown())
+}
+
+fn linger(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_LINGER_MS + 10));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_left_fan_closes_200_ms_after_the_pointer_left_however_it_left(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    let r = chat_rect(&wb, cx);
+    let z = zone_rect(r);
+    let (zx, my) = (z.x + z.w / 2., r.y + r.h / 2.);
+    let left = Some(1);
+
+    open_left(&wb, cx);
+    move_to(&wb, cx, (r.x - 200., my));
+    assert_eq!(shown(&wb, cx), left, "lingers");
+    linger(cx);
+    assert_eq!(shown(&wb, cx), None, "fast out");
+
+    open_left(&wb, cx);
+    let mut x = zx;
+    while x > r.x - 200. {
+        move_to(&wb, cx, (x, my));
+        x -= 3.;
+    }
+    assert_eq!(shown(&wb, cx), left);
+    linger(cx);
+    assert_eq!(shown(&wb, cx), None, "slow out");
+
+    open_left(&wb, cx);
+    move_to(&wb, cx, (r.x - 200., my));
+    move_to(&wb, cx, (r.x - 30., my));
+    linger(cx);
+    assert_eq!(shown(&wb, cx), left, "came back in time");
+
+    move_to(&wb, cx, (r.x + 60., my));
+    linger(cx);
+    assert_eq!(shown(&wb, cx), None, "zone straight onto the window");
+
+    open_left(&wb, cx);
+    cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
+    cx.run_until_parked();
+    linger(cx);
+    assert_eq!(shown(&wb, cx), None, "zone straight onto the crumb");
+}
+
+#[gpui::test]
+fn leaving_onto_chrome_before_the_open_delay_ends_opens_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    rest_in_zone(&wb, cx);
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.radial.fan.is_pending()));
+    cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    assert_eq!(shown(&wb, cx), None);
+}
+
+#[gpui::test]
+fn the_views_button_is_lit_on_its_owner_only_and_moves_the_list_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.extend([
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+            node(5, Some(2), Role::User),
+        ]);
+        l.model.toggle_collection();
+        l.dirty = true;
+    });
+    redraw(cx);
+    let lit = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_ref().unwrap();
+            t.fan_buttons(l, id, cx)[0].lit
+        })
+    };
+    let owner = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.views_owner())
+    };
+    assert_eq!(owner(&wb, cx), Some(1));
+    assert!(lit(&wb, cx, 1));
+    assert!(!lit(&wb, cx, 5), "another window's list");
+    wb.update_in(cx, |t, w, cx| t.ring_collection(5, w, cx));
+    redraw(cx);
+    assert_eq!(owner(&wb, cx), Some(5), "the list moved to the branch");
+    assert!(lit(&wb, cx, 5) && !lit(&wb, cx, 1));
+    wb.update_in(cx, |t, w, cx| t.ring_collection(5, w, cx));
+    redraw(cx);
+    assert_eq!(owner(&wb, cx), None, "and closes there");
+}
+
+#[gpui::test]
+fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.extend([
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+            node(5, Some(2), Role::User),
+        ]);
+        l.dirty = true;
+    });
+    redraw(cx);
+    let fans = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        let mut w: Vec<WinId> = wb.read_with(cx, |t, _| {
+            t.allowed_fans().iter().map(|(w, _)| *w).collect()
+        });
+        w.dedup();
+        w
+    };
+    assert_eq!(fans(&wb, cx), [1, 5], "the chat and its branch");
+    wb.update(cx, |t, cx| {
+        t.toggle(crate::app::workbench::Toggle::Focus, cx);
+    });
+    redraw(cx);
+    assert_eq!(fans(&wb, cx), [1], "the dimmed branch has none");
+    wb.update(cx, |t, cx| {
+        t.toggle(crate::app::workbench::Toggle::Focus, cx);
+    });
+    redraw(cx);
+
+    open_left(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.help = true);
+    redraw(cx);
+    assert_eq!(shown(&wb, cx), None, "help closed the open fan");
+    assert!(fans(&wb, cx).is_empty());
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.help = false);
+    type Open = fn(&mut Workbench, bool);
+    let overlays: [(&str, Open); 4] = [
+        ("Add drawer", |t, on| t.add_open = on),
+        ("switcher", |t, on| t.switcher = on.then_some(0)),
+        ("controls popover", |t, on| {
+            t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1));
+        }),
+        ("splash", |t, on| {
+            t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()));
+        }),
+    ];
+    for (what, set) in overlays {
+        wb.update(cx, |t, _| set(t, true));
+        assert!(fans(&wb, cx).is_empty(), "{what}");
+        wb.update(cx, |t, _| set(t, false));
+    }
+    assert_eq!(fans(&wb, cx), [1, 5]);
+}
+
+#[gpui::test]
+fn a_fan_buttons_title_shows_as_its_tooltip(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.extend([
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+            node(5, Some(2), Role::User),
+        ]);
+        l.dirty = true;
+    });
+    redraw(cx);
+    open_left(&wb, cx);
+    assert!(hover_shows(cx, "radial-views", "text-tip: Views"));
+    assert!(hover_shows(cx, "radial-history", "text-tip: btw history"));
+}
+
+/// The tooltip `tip` shows over button `id`. gpui keeps the box of what was drawn once
+/// (`debug_bounds`), so ask for each `tip` when it is drawn the first time.
+fn hover_shows(cx: &mut VisualTestContext, id: &'static str, tip: &'static str) -> bool {
+    let b = cx.debug_bounds(id).expect("button drawn");
+    assert!(cx.debug_bounds(tip).is_none(), "{tip}: not drawn yet");
+    cx.simulate_mouse_move(point(px(1500.), px(40.)), None, Modifiers::none());
+    redraw(cx);
+    redraw(cx);
+    cx.simulate_mouse_move(b.center(), None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    redraw(cx);
+    cx.debug_bounds(tip).is_some()
+}
+
+#[gpui::test]
+fn clicking_views_opens_the_list_and_the_left_fan_goes(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    open_left(&wb, cx);
+    let v = cx.debug_bounds("radial-views").expect("Views drawn");
+    cx.simulate_click(v.center(), Modifiers::none());
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+    redraw(cx);
+    assert_eq!(shown(&wb, cx), None, "the fan took itself away");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.radial.fan.closing()),
+        [1],
+        "and plays its close"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_REMOVE_MS + 10));
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.radial.fan.closing().is_empty()));
+    rest_in_zone(&wb, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    assert_eq!(shown(&wb, cx), None);
+}
+
+#[gpui::test]
+fn expanding_shuts_the_btw_panel_and_the_canvas_takes_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    assert!(cx.debug_bounds("btw-panel").is_some());
+    let canvas_keys = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.update(|w, cx| wb.read(cx).focus.is_focused(w))
+    };
+    assert!(!canvas_keys(&wb, cx), "the btw box has the keys");
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+    assert!(canvas_keys(&wb, cx), "the canvas has the keys back");
+}
+
+#[gpui::test]
+fn no_fan_opens_while_a_chat_is_expanded(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    redraw(cx);
+    rest_in_zone(&wb, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+    cx.run_until_parked();
+    assert_eq!(shown(&wb, cx), None);
+}
+
+#[gpui::test]
+fn the_btw_panel_opens_inside_an_expanded_chat_and_the_views_list_stays_shut(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open(cx);
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    redraw(cx);
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    let panel = cx.debug_bounds("btw-panel").expect("the btw panel opens");
+    let chat = cx.debug_bounds("win-1").expect("the expanded chat");
+    assert!(
+        panel.origin.x >= chat.origin.x
+            && panel.origin.x + panel.size.width <= chat.origin.x + chat.size.width,
+        "inside the chat: {panel:?} in {chat:?}"
+    );
+    assert!(
+        wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)),
+        "its box has the keys"
+    );
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert!(
+        wb.read_with(cx, |t, _| t.btw.panel.is_none()),
+        "Esc closes it"
+    );
+    cx.simulate_keystrokes("a");
+    redraw(cx);
+    assert!(cx.debug_bounds("views-panel").is_none(), "no Views list");
+    assert!(wb.read_with(cx, |t, _| t.views_owner().is_none()));
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+    redraw(cx);
+    cx.simulate_keystrokes("a");
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("views-panel").is_some(),
+        "put back: the Views list opens"
+    );
+}
+
+#[gpui::test]
+fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open(cx);
+    let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
+    type Drawn = fn(&Workbench) -> bool;
+    let popups: [(&str, Drawn); 2] = [("B", |t| t.btw.is_drawn()), ("a", |t| t.views.is_drawn())];
+    for (key, drawn) in popups {
+        cx.simulate_keystrokes(key);
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| drawn(t)), "{key} opens");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| drawn(t)), "{key}: still closing");
+        cx.executor().advance_clock(wipe);
+        redraw(cx);
+        assert!(!wb.read_with(cx, |t, _| drawn(t)), "{key}: gone");
+    }
+}
+
+#[gpui::test]
+fn a_views_list_row_flashes_its_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.views = vec![a_view(5, 2)];
+        l.dirty = true;
+    });
+    redraw(cx);
+    wb.update(cx, |t, cx| t.open_view(5, cx));
+    redraw(cx);
+    let lit = wb.read_with(cx, |t, cx| {
+        let e = &t.windows[&crate::viewer::view_win(5)];
+        e.read(cx).lit_strength(clerse_theme::components::now_ms())
+    });
+    assert_eq!(lit, 1.);
+}
+
+#[gpui::test]
+fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    assert!(cx.debug_bounds("btw-panel").is_some(), "panel drawn");
+    assert!(
+        wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)),
+        "its box has the keys"
+    );
+    cx.simulate_input("what is two plus two");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt }] if prompt == "what is two plus two"),
+        "{calls:?}"
+    );
+    let composer = wb.read_with(cx, |t, _| t.input.clone());
+    assert_eq!(
+        composer.read_with(cx, |i, _| i.text().to_string()),
+        "",
+        "nothing in the chat"
+    );
+    let mut a = aside(7);
+    a.question = "what is two plus two".into();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.asides.insert(0, a);
+        l.dirty = true;
+    });
+    settle_popup(cx);
+    let pin = cx
+        .debug_bounds("btw-pin")
+        .expect("pin shown when done")
+        .center();
+    cx.simulate_click(pin, Modifiers::none());
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewCreate { node_id: Some(2), item, .. }]
+            if item.text.as_deref() == Some("what is two plus two\n\nbecause")),
+        "{calls:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(
+        wb.read_with(cx, |t, _| t.btw.panel.is_none()),
+        "Esc hides it"
+    );
+}
+
+#[gpui::test]
+fn the_clock_in_the_panel_head_switches_between_the_box_and_the_history(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    settle_popup(cx);
+    let mode = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode())
+    };
+    assert_eq!(mode(&wb, cx), Some(crate::state::BtwMode::Ask));
+    let clock = cx
+        .debug_bounds("btw-history")
+        .expect("clock drawn")
+        .center();
+    cx.simulate_click(clock, Modifiers::none());
+    redraw(cx);
+    assert_eq!(
+        mode(&wb, cx),
+        Some(crate::state::BtwMode::History { open: None })
+    );
+    assert!(cx.debug_bounds("btw-row-7").is_some(), "the list is drawn");
+    let clock = cx
+        .debug_bounds("btw-history")
+        .expect("clock drawn")
+        .center();
+    cx.simulate_click(clock, Modifiers::none());
+    assert_eq!(mode(&wb, cx), Some(crate::state::BtwMode::Ask));
+}
+
+#[gpui::test]
+fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    cx.simulate_input("fourth question");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(
+            &calls[0],
+            Err(clerse_protocol::RpcError::new(
+                clerse_protocol::ErrorCode::Busy,
+                "3 btws run",
+            )),
+        );
+        l.dirty = true;
+    });
+    redraw(cx);
+    let composer = wb.read_with(cx, |t, _| t.input.clone());
+    assert_eq!(composer.read_with(cx, |i, _| i.text().to_string()), "");
+    let (asked, text) = wb.read_with(cx, |t, cx| {
+        let p = t.btw.panel.as_ref().unwrap();
+        (p.asked.clone(), p.input.read(cx).text().to_string())
+    });
+    assert_eq!(asked, None, "the box is back, not \"asking…\"");
+    assert_eq!(text, "fourth question");
+}
+
+#[gpui::test]
+fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    settle_popup(cx);
+    for i in 0..3 {
+        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        redraw(cx);
+        assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+        let at = cx.debug_bounds("btw-box").expect("the box");
+        let edge = gpui::point(px(3.), px(3.));
+        let spot = [at.center(), at.origin + edge, at.bottom_right() - edge][i];
+        cx.simulate_click(spot, gpui::Modifiers::none());
+        assert!(
+            wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)),
+            "{spot:?}"
+        );
+        cx.simulate_input("b");
+        let text = wb.read_with(cx, |t, cx| {
+            let p = t.btw.panel.as_ref().unwrap();
+            p.input.read(cx).text().to_string()
+        });
+        assert_eq!(text, "b".repeat(i + 1));
+    }
+}
+
+#[gpui::test]
+fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    assert!(wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.view = crate::state::View::Menu;
+        l.dirty = true;
+    });
+    redraw(cx);
+    assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
+        crate::state::View::Menu,
+        "Esc acts in the Hub, not on the unseen panel"
+    );
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
+        crate::state::View::Canvas
+    );
+    cx.simulate_keystrokes("B");
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let root = l
+            .model
+            .nodes
+            .iter_mut()
+            .find(|n| n.parent_id.is_none())
+            .unwrap();
+        root.content.off_canvas = true;
+        l.dirty = true;
+    });
+    redraw(cx);
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+}
+
+#[gpui::test]
+fn a_history_row_opens_and_delete_is_undone_with_u(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
+    cx.simulate_keystrokes("ctrl-b");
+    settle_popup(cx);
+    let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
+    cx.simulate_click(row, Modifiers::none());
+    settle_popup(cx);
+    let del = cx.debug_bounds("btw-delete").expect("detail open").center();
+    cx.simulate_click(del, Modifiers::none());
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::AsideDelete { aside_id: 7 }],
+        "no confirm"
+    );
+    cx.simulate_keystrokes("u");
+    assert_eq!(sent(&wb, cx), vec![Call::AsideRestore { aside_id: 7 }]);
+}
+
+#[gpui::test]
+fn turn_into_branch_closes_the_btw_history(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.asides.push(aside(7));
+        t.camera.pan.x += 400.;
+    });
+    cx.simulate_keystrokes("ctrl-b");
+    settle_popup(cx);
+    let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
+    cx.simulate_click(row, Modifiers::none());
+    settle_popup(cx);
+    let b = (cx.debug_bounds("btw-turn-branch"))
+        .expect("detail open")
+        .center();
+    cx.simulate_click(b, Modifiers::none());
+    assert_eq!(sent(&wb, cx), vec![Call::AsideBranch { aside_id: 7 }]);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode()),
+        None
+    );
+}
+
+#[gpui::test]
+fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, _| {
+        t.scene.links.push(Link {
+            kind: LinkKind::Branch,
+            from_win: 1,
+            from_item: 0,
+            from_attachment: None,
+            to_win: 42,
+        });
+    });
+    wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
+    assert!(wb.read_with(cx, |t, _| t.radial.kids.contains_key(&1)));
+    wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
+    assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)
+        && !t.hidden.contains(&42)));
+    let _ = MouseButton::Left;
+}
+
+#[gpui::test]
+fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+            message_id: None,
+            options: Default::default(),
+        };
+        l.model
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
+        l.model.select(Some(2));
+        l.dirty = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let kids = wb.read_with(cx, |t, _| descendants(&t.scene, 1));
+    assert!(!kids.is_empty(), "the fixture has a branch");
+    let hidden = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let mut h: Vec<WinId> = t.hidden.iter().copied().collect();
+            h.sort();
+            h
+        })
+    };
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let key = |cx: &mut VisualTestContext, k: &str| {
+        cx.simulate_keystrokes(k);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let calls = sent(&wb, cx);
+        assert!(calls.is_empty(), "{k}: no daemon call: {calls:?}");
+    };
+    key(cx, "X");
+    assert_eq!(hidden(cx), kids);
+    key(cx, "u");
+    assert_eq!(hidden(cx), Vec::<WinId>::new());
+    assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)));
+    key(cx, "ctrl-r");
+    assert_eq!(hidden(cx), kids);
+    key(cx, "X");
+    assert_eq!(hidden(cx), Vec::<WinId>::new());
+    key(cx, "u");
+    assert_eq!(hidden(cx), kids);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        "undid show all children"
+    );
+}
+
+#[gpui::test]
+fn the_left_fan_has_the_pages_icons(cx: &mut TestAppContext) {
+    use clerse_theme::icons::Icon;
+    let (wb, cx) = open(cx);
+    let icons: Vec<Icon> = wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        t.fan_buttons(l, 1, cx).iter().map(|b| b.icon).collect()
+    });
+    let page = [
+        Icon::ViewsPanel,
+        Icon::Bot,
+        Icon::ShellPrompt,
+        Icon::History,
+    ];
+    assert_eq!(icons, page);
+}

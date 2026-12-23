@@ -1,7 +1,5 @@
 use super::*;
 
-// ---- navigation -----------------------------------------------------------------------------
-
 #[test]
 fn j_k_enter_and_c_walk_and_open_workspaces() {
     let mut ns = turn(1, None, "first", NOW - 2 * MIN);
@@ -21,12 +19,10 @@ fn j_k_enter_and_c_walk_and_open_workspaces() {
     });
     assert_eq!(key(&mut st, &l, "enter"), open);
     assert_eq!(key(&mut st, &l, "c"), open);
-    // h and l no longer walk into a chat list (the details card went in H1): nothing moves.
     for k in ["l", "right", "h", "left"] {
         assert_eq!(key(&mut st, &l, k), None, "{k}");
         assert_eq!(scene(&l, &st).cursors(), ["a"], "{k}");
     }
-    // (H3: Esc no longer leaves the Hub; `esc_closes_the_filter_then_does_nothing` has it.)
 }
 
 #[test]
@@ -38,18 +34,13 @@ fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
     let mut st = MenuState::default();
     key(&mut st, &l, "j");
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
-    // b becomes the most recent: it moves to the top and keeps the cursor.
     l.nodes.get_mut(&2).unwrap()[1].created_at = NOW;
     assert_eq!(names(&home_of(&l, &st)), ["b", "a"]);
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
 }
 
-/// Rewritten (H3): `/` opens the filter in the top bar; it keeps the canvases whose
-/// name holds the text, any case. A chat's title no longer counts (the test that pinned that,
-/// `a_search_that_matches_a_chat_lists_its_workspace_and_counts_it`, went with it). (How the
-/// box shows it, typing or not: `the_search_box_names_the_location_until_the_filter_opens`.)
 #[test]
-fn the_filter_keeps_canvases_whose_name_holds_its_text() {
+fn the_filter_keeps_canvases_whose_name_or_chat_holds_its_text() {
     let l = live(vec![
         (project(1, "alpha", 0), turn(1, None, "beta notes", NOW)),
         (project(2, "Beta", 0), vec![]),
@@ -60,16 +51,43 @@ fn the_filter_keeps_canvases_whose_name_holds_its_text() {
     assert_eq!(st.filter.as_deref(), Some("ET"));
     let sc = screen_of(&l, &st);
     let h = &sc.main;
-    assert_eq!(names(h), ["Beta"]);
-    // The head and the status bar count what is shown.
-    assert_eq!(h.table_head.count, Some(1));
-    assert_eq!(sc.shell.status.position, "1 of 1");
+    assert_eq!(names(h), ["alpha", "Beta"], "alpha by its chat");
+    assert_eq!(h.table_head.count, Some(2));
+    assert_eq!(sc.shell.status.position, "1 of 2");
+    keys(&mut st, &l, &["a", " ", "N"]);
+    assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
 }
 
-/// Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc
-/// never leaves the Hub list"). In the field it clears and closes the filter; on the list it
-/// closes an open filter (after range, marks and cut, H4a), then does nothing. Enter or Down
-/// in the field hands the keys back with the text kept. Tab still leaves.
+#[test]
+fn backspace_in_the_filter_takes_a_whole_character() {
+    let l = live(vec![(project(1, "alpha", 0), vec![])]);
+    let mut st = MenuState::default();
+    let family = "👨‍👩‍👧";
+    keys(&mut st, &l, &["/", "a", family, "backspace"]);
+    assert_eq!(st.filter.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_canvas_found_by_a_chat_opens_at_that_chat() {
+    let mut ns = turn(1, None, "dark mode", NOW - 9 * MIN);
+    ns.extend(turn(3, None, "Dark mode again", NOW - 5 * MIN));
+    ns.extend(turn(5, None, "tests", NOW));
+    let l = live(vec![(project(1, "alpha", 0), ns)]);
+    let opened = |typed: &[&str]| {
+        let mut st = MenuState::default();
+        keys(&mut st, &l, typed);
+        match key(&mut st, &l, "enter") {
+            Some(Action::Open { project: 1, node }) => node,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(opened(&["/", "d", "a", "r", "k", "down"]), Some(4));
+    assert_eq!(opened(&["/", "t", "e", "s", "down"]), Some(6));
+    assert_eq!(opened(&["/", "a", "l", "p", "down"]), None);
+    assert_eq!(opened(&["/", "down"]), None);
+    assert_eq!(opened(&[]), None);
+}
+
 #[test]
 fn esc_closes_the_filter_then_does_nothing() {
     let l = three();
@@ -86,7 +104,6 @@ fn esc_closes_the_filter_then_does_nothing() {
     assert_eq!(keys(&mut st, &l, &["escape"]), []);
     assert_eq!(st.filter, None);
     assert_eq!(names(&home_of(&l, &st)).len(), 3);
-    // An open but empty filter closes the same way.
     keys(&mut st, &l, &["/", "enter", "escape"]);
     assert_eq!(st.filter, None);
     let before = st.clone();
@@ -95,8 +112,6 @@ fn esc_closes_the_filter_then_does_nothing() {
     assert_eq!(keys(&mut st, &l, &["tab"]), [Action::Close]);
 }
 
-/// `/` always starts an empty filter (menu.js resets `S.search`); a click on the box opens it
-/// keeping what was typed. Going to another location, or reopening the Hub, closes it.
 #[test]
 fn slash_starts_afresh_a_click_keeps_the_text_and_a_new_location_closes_it() {
     let l = three();
@@ -133,8 +148,6 @@ fn each_home_view_is_titled_by_its_sidebar_row() {
     }
 }
 
-/// The Hub has no command palette (menu.js: "ctrl k and : open nothing"): both keys leave the
-/// Hub as it was, on the list and over Waiting.
 #[test]
 fn ctrl_k_and_colon_do_nothing_in_the_hub() {
     let l = three();

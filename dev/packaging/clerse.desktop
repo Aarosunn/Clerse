@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Clerse
-GenericName=Claude Code canvas
-Comment=Keyboard-driven canvas for Claude Code
+GenericName=Canvas for coding agents
+Comment=Canvas for coding agents (Claude Code, Codex, Antigravity)
 Exec=clerse
 Icon=clerse
 Terminal=false
 Categories=Development;
-Keywords=claude;ai;chat;canvas;
+Keywords=claude;codex;antigravity;ai;chat;canvas;
 StartupWMClass=clerse

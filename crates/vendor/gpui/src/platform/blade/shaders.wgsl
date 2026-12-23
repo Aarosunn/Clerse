@@ -107,6 +107,7 @@ struct Background {
     // 0u is Solid
     // 1u is LinearGradient
     // 2u is PatternSlash
+    // 3u is PatternDots
     tag: u32,
     // 0u is sRGB linear color
     // 1u is Oklab color
@@ -159,6 +160,15 @@ fn to_device_position_transformed(unit_vertex: vec2<f32>, bounds: Bounds, transf
 fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
   let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
+}
+
+// Where a sprite may sample its tile: from the middle of its first pixel to the middle of its last.
+// Outside of that a scaled sprite mixes in the tile beside it.
+fn tile_sample_range(tile: AtlasTile) -> vec4<f32> {
+  let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+  let first = vec2<f32>(tile.bounds.origin) + 0.5;
+  let last = max(first, vec2<f32>(tile.bounds.origin) + vec2<f32>(tile.bounds.size) - 0.5);
+  return vec4<f32>(first, last) / atlas_size.xyxy;
 }
 
 fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
@@ -377,7 +387,7 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
     solid: Hsla, colors: array<LinearColorStop, 2>) -> GradientColor {
     var result = GradientColor();
 
-    if (tag == 0u || tag == 2u) {
+    if (tag == 0u || tag == 2u || tag == 3u) {
         result.solid = hsla_to_rgba(solid);
     } else if (tag == 1u) {
         // The hsla_to_rgba is returns a linear sRGB color
@@ -467,6 +477,15 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
             let distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
             background_color = solid_color;
             background_color.a *= saturate(0.5 - distance);
+        }
+        case 3u: {
+            // The soft edge goes all the way round: a quad per dot would cut it off at its box.
+            let spacing = background.gradient_angle_or_pattern_height;
+            let radius = background.colors[0].percentage / 2.0;
+            let from_corner = position - bounds.origin;
+            let from_dot = from_corner - spacing * round(from_corner / spacing);
+            background_color = solid_color;
+            background_color.a *= saturate(0.5 - (length(from_dot) - radius));
         }
     }
 
@@ -983,16 +1002,25 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
 struct PathRasterizationVertex {
     xy_position: vec2<f32>,
     st_position: vec2<f32>,
+    // Index in b_rasterized_paths.
+    path: u32,
+    pad: u32,
+}
+
+// What the vertices of a path have in common.
+struct RasterizedPath {
     color: Background,
     bounds: Bounds,
+    clip: Bounds,
 }
 
 var<storage, read> b_path_vertices: array<PathRasterizationVertex>;
+var<storage, read> b_rasterized_paths: array<RasterizedPath>;
 
 struct PathRasterizationVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) st_position: vec2<f32>,
-    @location(1) vertex_id: u32,
+    @location(1) @interpolate(flat) path: u32,
     //TODO: use `clip_distance` once Naga supports it
     @location(3) clip_distances: vec4<f32>,
 }
@@ -1004,8 +1032,8 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
     var out = PathRasterizationVarying();
     out.position = to_device_position_impl(v.xy_position);
     out.st_position = v.st_position;
-    out.vertex_id = vertex_id;
-    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.bounds);
+    out.path = v.path;
+    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, b_rasterized_paths[v.path].clip);
     return out;
 }
 
@@ -1017,9 +1045,8 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
         return vec4<f32>(0.0);
     }
 
-    let v = b_path_vertices[input.vertex_id];
-    let background = v.color;
-    let bounds = v.bounds;
+    let background = b_rasterized_paths[input.path].color;
+    let bounds = b_rasterized_paths[input.path].bounds;
 
     var alpha: f32;
     if (length(vec2<f32>(dx.x, dy.x)) < 0.001) {
@@ -1160,6 +1187,7 @@ struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) tile_range: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
 }
 
@@ -1172,6 +1200,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
 
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+    out.tile_range = tile_sample_range(sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
     return out;
@@ -1179,7 +1208,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+    let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_range.xy, input.tile_range.zw)).r;
     let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
 
     // Alpha clip after using the derivatives.
@@ -1209,6 +1238,7 @@ struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
+    @location(2) @interpolate(flat) tile_range: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
 }
 
@@ -1220,6 +1250,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     var out = PolySpriteVarying();
     out.position = to_device_position(unit_vertex, sprite.bounds);
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+    out.tile_range = tile_sample_range(sprite.tile);
     out.sprite_id = instance_id;
     out.clip_distances = distance_from_clip_rect(unit_vertex, sprite.bounds, sprite.content_mask);
     return out;
@@ -1227,7 +1258,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position);
+    let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_range.xy, input.tile_range.zw));
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);

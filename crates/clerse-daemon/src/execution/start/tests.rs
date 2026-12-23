@@ -1,0 +1,575 @@
+use super::*;
+use clerse_protocol::{Driver, ErrorCode, NodeContent};
+use serde_json::Value;
+
+fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+    let mut parent = None;
+    let nodes = [Role::User, Role::Assistant, Role::User, Role::Assistant].map(|role| {
+        let content = NodeContent {
+            text: "hi".into(),
+            ..Default::default()
+        };
+        let n = store.insert_node(project, parent, role, NodeStatus::Done, content);
+        parent = Some(n.unwrap().id);
+        parent.unwrap()
+    });
+    (dir, App::for_test(store), nodes)
+}
+
+#[tokio::test]
+async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    let asked = Request {
+        node_id: reply.id,
+        words: Words::Send("go on".into()),
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+        send_id: None,
+        goes_on: false,
+    };
+    let send = |ends: Option<&Node>| {
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        if let Some(reply) = ends {
+            app.store.save_node(reply).unwrap();
+        }
+        let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+        plan(&app, &place, epoch, &asked).map(|_| ())
+    };
+    assert_eq!(send(None).unwrap_err().code, ErrorCode::Busy);
+    reply.status = NodeStatus::Done;
+    send(Some(&reply)).unwrap();
+}
+
+fn send_from(node_id: NodeId) -> Request {
+    Request {
+        node_id,
+        words: Words::Send("mine".into()),
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+        send_id: None,
+        goes_on: false,
+    }
+}
+
+#[tokio::test]
+async fn nothing_starts_past_a_limit_that_cannot_be_read() {
+    let (_dir, app, nodes) = chat();
+    let send = || {
+        let asked = send_from(nodes[3]);
+        let (mut place, wrong) = find(&app, &asked)?;
+        claim(&app, &mut place, wrong).map(|_| ())
+    };
+    let why = |e: RpcError, key: &str| {
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert!(e.message.contains(key), "{}", e.message);
+    };
+    let keys = ["max_concurrent_turns", "max_agents"];
+    let set = |value: Value| {
+        for key in keys {
+            app.store.set_setting("global", key, &value).unwrap();
+        }
+    };
+    set("none".into());
+    why(send().unwrap_err(), keys[0]);
+    why(max_agents(&app).unwrap_err(), keys[1]);
+    set(0.into());
+    app.store.hide_table("settings", true);
+    why(max_turns(&app).unwrap_err(), keys[0]);
+    why(max_agents(&app).unwrap_err(), keys[1]);
+    app.store.hide_table("settings", false);
+    assert_eq!(max_agents(&app).unwrap(), 0);
+    set(Value::Null);
+    send().unwrap();
+    assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
+}
+
+#[tokio::test]
+async fn a_draft_is_sent_once() {
+    let (_dir, app, [_, reply, _, _]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let (done, content) = (NodeStatus::Done, NodeContent::default);
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        content(),
+        Some(PermissionMode::Auto),
+    );
+    let draft = draft.unwrap().id;
+    let second = send_from(draft);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    let first = |n: &mut Node| {
+        n.content.text = "theirs".into();
+        n.status = done;
+    };
+    let (_, theirs) = (app.store.send_draft(draft, first, content(), &[]))
+        .unwrap()
+        .unwrap();
+    app.store
+        .save_node(&Node {
+            status: done,
+            ..theirs
+        })
+        .unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let Err(e) = store(&app, &mut place, &mut told, vec![], &slot) else {
+        panic!("sent twice");
+    };
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    let message = app.store.get_node(draft).unwrap().unwrap();
+    assert_eq!(message.content.text, "theirs");
+    assert_eq!(count(&app, draft), 2);
+}
+
+#[tokio::test]
+async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
+    let (_dir, app, [.., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let second = send_from(answer);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    assert!(place.head.is_some());
+    let theirs = app.store.insert_node(
+        project,
+        Some(answer),
+        Role::User,
+        NodeStatus::Done,
+        NodeContent::default(),
+    );
+    theirs.unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    assert!(stored.user.content.branch_head);
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert!(app.is_window_busy(head).unwrap());
+}
+
+#[tokio::test]
+async fn a_send_that_goes_on_is_refused_once_something_follows() {
+    let (_dir, app, [.., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let draft = NodeContent {
+        branch_head: true,
+        ..Default::default()
+    };
+    let draft = (app.store)
+        .insert_node(project, Some(answer), Role::User, NodeStatus::Draft, draft)
+        .unwrap();
+    let window = format!("window:{}", draft.id);
+    (app.store)
+        .set_setting(&window, "permission_mode", &serde_json::json!("auto"))
+        .unwrap();
+    let send = |node_id, goes_on| {
+        let asked = Request {
+            goes_on,
+            ..send_from(node_id)
+        };
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        claim(&app, &mut place, wrong)
+            .map(|_| place.head)
+            .map_err(|e| e.code)
+    };
+    assert!(send(answer, true).unwrap().is_some());
+    assert_eq!(send(draft.id, true), Ok(Some(draft.id)));
+
+    (app.store)
+        .insert_node(
+            project,
+            Some(answer),
+            Role::User,
+            NodeStatus::Done,
+            NodeContent::default(),
+        )
+        .unwrap();
+    assert_eq!(send(answer, true), Err(ErrorCode::WentOn));
+    assert_eq!(send(answer, false), Ok(None), "a direct fork");
+    assert_eq!(send(draft.id, true), Ok(Some(draft.id)));
+
+    let mut filled = app.store.get_node(draft.id).unwrap().unwrap();
+    filled.status = NodeStatus::Done;
+    app.store.save_node(&filled).unwrap();
+    assert_eq!(send(draft.id, true), Err(ErrorCode::WentOn));
+    assert_eq!(send(draft.id, false), Err(ErrorCode::BadRequest));
+}
+
+#[tokio::test]
+async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own() {
+    let (_dir, app, [chat, _, _, answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let mine = send_from(answer);
+    let (mut place, wrong) = find(&app, &mine).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    assert_eq!(slot.window(), Some(chat));
+    let mut told = plan(&app, &place, epoch, &mine).unwrap();
+    (crate::features::chat::restore_branch(&app, old).await).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert_eq!(slot.window(), Some(head));
+}
+
+#[tokio::test]
+async fn a_turn_whose_window_cannot_be_read_is_looked_for_again() {
+    let (_dir, app, [chat, _, _, answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let mine = send_from(answer);
+    let (mut place, wrong) = find(&app, &mine).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &mine).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    assert_eq!(slot.window(), Some(chat));
+
+    let refused = |head| app.claim_turn(Some(head), 9).map(drop).unwrap_err().code;
+    assert!(app.store.restore_node(old).unwrap());
+    app.store.hide_table("nodes", true);
+    app.windows_changed();
+    app.store.hide_table("nodes", false);
+    assert!(!app.cancel_turns(Some(chat)), "it runs in its own by now");
+    let own = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_ne!(own, chat);
+    assert_eq!(refused(own), ErrorCode::Busy);
+    assert_eq!(slot.window(), Some(own));
+
+    app.store.hide_table("nodes", true);
+    slot.writes(stored.assistant.id);
+    assert_eq!(slot.window(), None);
+    assert_eq!(refused(own), ErrorCode::Internal, "one can run there");
+    app.store.hide_table("nodes", false);
+    assert_eq!(refused(own), ErrorCode::Busy);
+}
+
+#[tokio::test]
+async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
+    let need = |replies: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+        let mut last = None;
+        for role in [Role::User, Role::Assistant].repeat(replies) {
+            let content = NodeContent {
+                text: "a word ".repeat(500),
+                ..Default::default()
+            };
+            let n = store.insert_node(project, last, role, NodeStatus::Done, content);
+            let mut n = n.unwrap();
+            n.claude_session_id = (role == Role::Assistant).then(|| "s".into());
+            store.save_node(&n).unwrap();
+            last = Some(n.id);
+        }
+        let app = App::for_test(store);
+        let asked = Request {
+            node_id: last.unwrap(),
+            words: Words::Send("go on".into()),
+            new_window: None,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+            send_id: None,
+            goes_on: false,
+        };
+        let (plan, peak) = crate::memory::counted::peak(|| {
+            let (mut place, wrong) = find(&app, &asked).unwrap();
+            let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+            plan(&app, &place, epoch, &asked).unwrap()
+        });
+        assert!(matches!(plan.origin, Origin::Fork { .. }));
+        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
+        assert_eq!(again.matches("Assistant: a word").count(), replies);
+        peak
+    };
+    let (short, long) = (need(3), need(40));
+    assert!(long < short + 20_000, "{short} -> {long} bytes");
+}
+
+fn count(app: &App, node: NodeId) -> usize {
+    app.store.subtree(node).unwrap().len()
+}
+
+#[tokio::test]
+async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
+    let (_dir, app, [_, first_reply, message, _]) = chat();
+    app.store.refuse_replies();
+    let mut events = app.events.subscribe();
+    assert!(
+        resend_turn(
+            &app,
+            message,
+            Some("again".into()),
+            TurnOptions::default(),
+            1
+        )
+        .is_err()
+    );
+    assert_eq!(app.store.standing(message).unwrap(), message);
+    assert_eq!(
+        count(&app, first_reply),
+        3,
+        "and no attempt without a reply"
+    );
+    assert!(events.try_recv().is_err(), "nothing has happened");
+}
+
+#[tokio::test]
+async fn a_message_that_gets_no_reply_is_not_stored() {
+    let (_dir, app, [_, reply, message, answer]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let (user, draft) = (Role::User, NodeStatus::Draft);
+    let draft = (app.store).insert_node(project, Some(reply), user, draft, Default::default());
+    let draft = draft.unwrap();
+    app.store.refuse_replies();
+    let before = app.store.list_visible_nodes(project).unwrap();
+    let mut events = app.events.subscribe();
+    let branch = NewBranch {
+        mode: PermissionMode::Bypass,
+        aside: None,
+    };
+    for (node_id, new_window) in [(answer, None), (answer, Some(branch)), (draft.id, None)] {
+        let asked = Request {
+            node_id,
+            words: Words::Send("go on".into()),
+            new_window,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+            send_id: None,
+            goes_on: false,
+        };
+        assert!(begin_turn(&app, asked).is_err());
+    }
+    assert_eq!(app.store.list_visible_nodes(project).unwrap(), before);
+    assert_eq!(count(&app, message), 2);
+    assert!(events.try_recv().is_err(), "nothing has happened");
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
+    let (_dir, app, [.., answer]) = chat();
+    (app.store)
+        .update_plan(answer, |_, note| {
+            *note = Some("Task #1 is now pending".into());
+            true
+        })
+        .unwrap();
+    app.store.refuse_attachments();
+    assert!(begin_turn(&app, send_from(answer)).is_err());
+    let (_, note) = app.store.plan_at(answer).unwrap().unwrap();
+    assert_eq!(note.as_deref(), Some("Task #1 is now pending"));
+}
+
+#[tokio::test]
+async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
+    let (_dir, app, [_, reply, message, answer]) = chat();
+    let next = {
+        let n = app.store.get_node(answer).unwrap().unwrap();
+        let done = NodeStatus::Done;
+        (app.store).insert_node(n.project_id, Some(answer), Role::User, done, n.content)
+    };
+    next.unwrap();
+    let asked = Request {
+        node_id: answer,
+        words: Words::Send("a branch".into()),
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+        send_id: None,
+        goes_on: false,
+    };
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    assert!(place.head.is_none());
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut plan = plan(&app, &place, epoch, &asked).unwrap();
+    (crate::features::chat::delete_branch(&app, message).await).expect("it sees no turn there");
+    let Err(e) = store(&app, &mut place, &mut plan, asked.attachments, &slot) else {
+        panic!("a turn in a deleted branch");
+    };
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert_eq!(count(&app, reply), 4);
+}
+
+#[tokio::test]
+async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
+    let (_dir, app, [first, reply, ..]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let content = NodeContent::default;
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        content(),
+        Some(PermissionMode::Auto),
+    );
+    let branch = draft.unwrap().id;
+    let sent = |n: &mut Node| n.status = NodeStatus::Done;
+    let (_, answer) = (app.store.send_draft(branch, sent, content(), &[]))
+        .unwrap()
+        .unwrap();
+    let status = NodeStatus::Done;
+    app.store.save_node(&Node { status, ..answer }).unwrap();
+
+    let again = Request {
+        words: Words::Resend(Some("mine".into())),
+        ..send_from(branch)
+    };
+    let (mut place, wrong) = find(&app, &again).unwrap();
+    assert_eq!(place.root, first);
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &again).unwrap();
+    crate::features::clear::clear_window(&app, first).unwrap();
+    let was = app.store.get_node(branch).unwrap().unwrap();
+    assert_eq!(was.parent_id, None, "the clear cut it loose");
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    assert_eq!(stored.user.parent_id, None);
+    assert_eq!(place.root, branch);
+}
+
+#[test]
+fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_takes_the_deny_note()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let p = store.add_project("/tmp/notes", "demo").unwrap();
+    let app = App::for_test(store);
+    let node = |parent, role| {
+        app.store
+            .insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
+            .unwrap()
+            .id
+    };
+    let root = node(None, Role::User);
+    let reply = node(Some(root), Role::Assistant);
+    let btw_user = node(Some(reply), Role::User);
+    let btw_reply = node(Some(btw_user), Role::Assistant);
+    let aside = app
+        .store
+        .insert_aside(p.id, Some(reply), None, "q")
+        .unwrap();
+    app.store.set_aside_branch(aside.id, btw_user).unwrap();
+    app.store.set_aside_deny_note(aside.id, true).unwrap();
+    let plan_note = |app: &App| {
+        app.store
+            .update_plan(btw_reply, |_, note| {
+                *note = Some("Task #1 is now pending".into());
+                true
+            })
+            .unwrap();
+    };
+    plan_note(&app);
+    let notes = |continues| {
+        let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
+        (plan.is_some(), deny)
+    };
+    let told = || {
+        let (plan, _) = one_time_notes(&app, btw_reply, 1, false).unwrap();
+        crate::features::plan::take_note(&app, &plan.unwrap());
+    };
+    assert_eq!(notes(false), (true, false));
+    told();
+    assert_eq!(notes(false), (false, false));
+    plan_note(&app);
+    assert_eq!(notes(true), (true, true));
+    assert_eq!(notes(true), (true, true));
+    told();
+    assert_eq!(notes(true), (false, true));
+    let first = node(Some(btw_reply), Role::User);
+    assert!(app.store.take_deny_note(btw_reply, first).unwrap());
+    assert_eq!(notes(true), (false, false));
+    app.store.soft_delete_node(first).unwrap();
+    assert_eq!(notes(true), (false, true));
+}
+
+#[test]
+fn model_names_are_one_plain_token() {
+    for ok in ["opus", "claude-haiku-5-5", "a".repeat(100).as_str()] {
+        assert!(check_model(ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        "",
+        "-p",
+        "--help",
+        "a b",
+        "a\nb",
+        "a\tb",
+        "a".repeat(101).as_str(),
+    ] {
+        assert_eq!(
+            check_model(bad).unwrap_err().code,
+            ErrorCode::BadRequest,
+            "{bad:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
+    let (_dir, app, [.., reply]) = chat();
+    let mut node = app.store.get_node(reply).unwrap().unwrap();
+    node.status = NodeStatus::Streaming;
+    app.store.save_node(&node).unwrap();
+    let mut events = app.events.subscribe();
+    app.store.hide_table("nodes", true);
+    let turn = async { panic!("on purpose") };
+    in_task(&app, node.project_id, reply, turn);
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    let mut told = 0;
+    while let Ok((_, e)) = events.try_recv() {
+        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+    }
+    assert_eq!(told, 1);
+    app.store.hide_table("nodes", false);
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    let node = app.store.get_node(reply).unwrap().unwrap();
+    assert_eq!(node.status, NodeStatus::Error);
+}
+
+#[test]
+fn a_cli_is_only_started_in_a_mode_it_has() {
+    for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
+        check_mode(Driver::Claude, mode).unwrap();
+        check_mode(Driver::Codex, mode).unwrap();
+        let refused = check_mode(Driver::Unknown, mode).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest);
+    }
+}
+
+#[tokio::test]
+async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    app.store.set_coming(reply.id, Some(Default::default()));
+    let read = || app.store.get_node(reply.id).unwrap().unwrap();
+    assert!(read().content.coming.is_some());
+    in_task(&app, reply.project_id, reply.id, async {
+        panic!("a fault")
+    });
+    let failed = async {
+        while read().status != NodeStatus::Error {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(5), failed).await;
+    failed.expect("it is told as failed");
+    assert_eq!(read().content.coming, None);
+}

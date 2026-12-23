@@ -1,17 +1,3 @@
-//! A choice from a short list (menu.css `.pm .dd`, Settings > Permissions): a button with the
-//! picked option and a chevron; open, a menu of two-line options (name, what it does) under the
-//! button's right edge.
-//!
-//! Like [`popover`](super::popover) it only draws: which option is picked, where the cursor is
-//! and whether it is open come in as arguments, and clicks go out through the callbacks. The keys
-//! belong to the caller's state, so keys and mouse share one reducer.
-//!
-//! ```ignore
-//! choice("settings-when", choice_button("Deny and keep going", open), options, selected, cursor)
-//!     .on_pick(|i, window, cx| ...)
-//!     .on_dismiss(|window, cx| ...)   // a press outside; it reaches nothing else
-//! ```
-
 use super::*;
 use crate::icons::Icon;
 use gpui::{
@@ -21,8 +7,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The button (`.pm .ddb`): 34 high, a hairline outline, the option's name and a chevron that
-/// turns over while the menu is open.
 pub fn choice_button(label: impl Into<SharedString>, open: bool) -> Div {
     let chevron = turning_icon(
         "choice-chevron",
@@ -30,8 +14,7 @@ pub fn choice_button(label: impl Into<SharedString>, open: bool) -> Div {
         12.,
         TEXT_HINT,
         if open { std::f32::consts::PI } else { 0. },
-        crate::motion::CHEVRON_MS,
-        crate::motion::ease_css,
+        crate::motion::CHOICE_CHEVRON,
     );
     div()
         .h(u(34.))
@@ -51,20 +34,17 @@ pub fn choice_button(label: impl Into<SharedString>, open: bool) -> Div {
 type PickFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A button with its menu. See the module doc.
 #[derive(IntoElement)]
 pub struct Choice {
     id: ElementId,
     button: AnyElement,
     options: Vec<(SharedString, SharedString)>,
     selected: usize,
-    /// Open: the option under the cursor.
     cursor: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
 
-/// `options`: `(name, what it does)`; `cursor`: None while closed.
 pub fn choice(
     id: impl Into<ElementId>,
     button: impl IntoElement,
@@ -94,7 +74,6 @@ impl Choice {
     }
 }
 
-/// `.pm .ddm`'s shadow: `0 14px 36px rgba(0,0,0,.45)`.
 fn choice_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(CHOICE_SHADOW_A),
@@ -131,7 +110,6 @@ impl RenderOnce for Choice {
                         div()
                             .flex()
                             .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(name))
-                            // menu.css `.on b::after { content: " ✓" }`.
                             .when(i == selected, |d| {
                                 d.child(
                                     text_w(TYPE_LABEL, ACCENT_TEXT, WEIGHT_MEDIUM)
@@ -160,37 +138,12 @@ impl RenderOnce for Choice {
             .rounded(u(10.))
             .shadow(choice_shadow())
             .children(options);
-        // menu.css `pmPop`: it drops in from 4 px above while it fades in.
-        let menu = crate::motion::animate_eased(
-            menu,
-            "choice-in",
-            crate::motion::dur(crate::motion::CHOICE_MS),
-            crate::motion::ease_hub_in,
-            |d, t| d.opacity(t).mt(u(-crate::motion::RISE * (1. - t))),
-        );
-        // A press outside lands on a transparent backdrop under the menu: it closes the menu and
-        // goes no further (a press on the button closes it too, instead of reopening it).
-        let vp = window.viewport_size();
-        let backdrop = self.on_dismiss.map(|f| {
-            deferred(
-                anchored()
-                    .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-                    .child(
-                        div()
-                            .id("choice-backdrop")
-                            .occlude()
-                            .w(vp.width)
-                            .h(vp.height)
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                                cx.stop_propagation();
-                                f(w, cx)
-                            }),
-                    ),
-            )
-            .with_priority(1)
+        let menu = crate::motion::play(menu, "choice-in", crate::motion::CHOICE_IN, |d, t| {
+            d.opacity(t).mt(u(-crate::motion::RISE * (1. - t)))
         });
-        // A zero-size marker at the button's right edge, `CHOICE_MENU_TOP` below its top: the
-        // menu hangs from it, right edges aligned (`.ddm { right: 0; top: 40px }`).
+        let backdrop = self
+            .on_dismiss
+            .map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
         let marker = div().absolute().right_0().top(u(CHOICE_MENU_TOP));
         wrap.children(backdrop).child(
             marker.child(

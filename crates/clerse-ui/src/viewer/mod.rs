@@ -1,53 +1,59 @@
-//! Views: the daemon's `View`s drawn as cards, and the calls the View actions
-//! send. Pure: no gpui. A View holds one item; the daemon stores it with its state and link,
-//! and the canvas layout stores where the card sits (`placement`). Answers and `view_updated`
-//! events update `Model::views`, so nothing here changes local state optimistically.
-
+use crate::state::IdMap;
 use std::collections::HashMap;
 
-use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewItem, ViewKind, ViewState};
+use clerse_protocol::{
+    AttachmentRef, Call, Node, NodeId, NodeStatus, ToolCall, View, ViewId, ViewItem, ViewKind,
+    ViewState,
+};
 
+mod bodies;
 pub mod highlight;
 mod note;
 pub mod panel;
 pub mod place;
-pub use note::{
-    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
-};
+pub use bodies::Bodies;
+pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
+use crate::btw::root_of;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
-use crate::derive::{attach_kind, attachment_window, file_name, rejected, str_of};
+use crate::canvas::section::Drawn;
+use crate::canvas::views_window;
+use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
+use crate::terminal_text::shown;
 
-/// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
 const VIEW_TAG: u64 = 1 << 60;
-const LOW: u64 = 0xFFFF_FFFF;
+const LOW: u64 = u32::MAX as u64;
 
-/// The window of View `id`.
 pub fn view_win(id: ViewId) -> WinId {
     VIEW_TAG | (id as u64 & LOW)
 }
 
-/// The View a window id shows (not a tab id).
 pub fn view_of_win(w: WinId) -> Option<ViewId> {
     (w & !LOW == VIEW_TAG).then_some((w & LOW) as ViewId)
 }
 
-/// Whether a View has a card: an open one. A minimised card has left; the Views list brings it
-/// back.
 pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
 }
 
-/// About how many tokens View `v` adds to its linked chat's next turn (UX `vwTokens`): its text
-/// over 4 plus 12 for the header; an image about 400; an empty note nothing.
+pub fn resting(v: &View) -> bool {
+    matches!(v.state, ViewState::Minimised | ViewState::Hidden) && v.place.is_none()
+}
+
 pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let item = &v.item;
     if item.kind == ViewKind::Image {
         return if item.data.is_some() { 400 } else { 0 };
     }
     let text = (item.text.clone())
-        .or_else(|| tool_of(model, item).and_then(|(n, t)| n.content.tools[t].result.clone()))
+        .or_else(|| match tool_of(model, item) {
+            Some((n, t)) => n.content.tools[t].result.clone(),
+            None => {
+                let shown = |c: &&ToolCall| Some(&c.id) == item.tool_use_id.as_ref();
+                v.calls.iter().find(shown)?.result.clone()
+            }
+        })
         .unwrap_or_default();
     if item.kind == ViewKind::Note && text.trim().is_empty() {
         return 0;
@@ -55,46 +61,114 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     (text.len() as u64).div_ceil(4) + 12
 }
 
-/// The Views linked to chat `chat` that are still around, with their token estimates (the
-/// context popup's "View (linked)" row).
-pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
-    (model.views.iter())
-        .filter(|v| v.linked_id == Some(chat) && v.state != ViewState::Closed)
-        .map(|v| (v.item.title.clone(), view_tokens(model, v)))
-        .filter(|(_, t)| *t > 0)
-        .collect()
+pub fn linked_tokens<'a>(
+    model: &'a Model,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+    head: NodeId,
+    tip: NodeId,
+) -> u64 {
+    let linked = |v: &&View| v.linked_id.is_some() && v.state != ViewState::Closed;
+    let views: Vec<&View> = model.views.iter().filter(linked).collect();
+    if views.is_empty() {
+        return 0;
+    }
+    let up = |n: &&'a Node| node(n.parent_id?);
+    let path: Vec<&Node> = std::iter::successors(node(tip), up).collect();
+    let window = path.iter().position(|n| n.id == head).unwrap_or(0);
+    let cleared = node(head).and_then(|n| n.content.window_session_epoch);
+    let said = path.iter().position(|n| n.status != NodeStatus::Draft);
+    let session = &path[said.unwrap_or(path.len())..];
+    let epoch = session.first().map(|n| n.content.session_epoch);
+    let epoch = epoch.max(cleared);
+    let of_it = |n: &&&Node| Some(n.content.session_epoch) == epoch;
+    let session = &session[..session.iter().take_while(of_it).count()];
+
+    let on_path = |id| (path.iter()).any(|n| n.id == id || n.content.resend_of == Some(id));
+    let made_in = |of: &[&Node], id| of.iter().any(|n| n.id == id);
+    let copy = |v: &View| {
+        let asked = session
+            .windows(2)
+            .filter(|w| w[0].status != NodeStatus::Error);
+        let mut sent = asked.flat_map(|w| &w[1].content.attachments);
+        sent.find(|a| a.view_id == Some(v.id))
+    };
+    let has = |v: &View| {
+        let by = v.item.node_id;
+        let progress = v.item.kind == ViewKind::Progress;
+        by.is_some_and(|n| made_in(session, n))
+            || progress
+                && (by.or(v.node_id))
+                    .is_some_and(|n| made_in(session, n) || made_in(&path[..=window], n))
+            || copy(v).is_some_and(|a| is_copy(a, v))
+    };
+    (views.into_iter())
+        .filter(|v| v.linked_id.is_some_and(on_path) && !has(v))
+        .map(|v| view_tokens(model, v))
+        .sum()
 }
 
-/// The tool call an item refers to: its node and the tool's index in `content.tools`.
+fn is_copy(a: &AttachmentRef, v: &View) -> bool {
+    let title = &v.item.title;
+    let named = if title.trim().is_empty() {
+        a.name == format!("View {}", v.id)
+    } else {
+        a.name == *title
+    };
+    let size = match (&v.item.data, &v.item.text) {
+        (Some(data), _) if v.item.kind == ViewKind::Image => {
+            Some(data.trim_end_matches('=').len() * 3 / 4)
+        }
+        (_, Some(text)) if !text.is_empty() => Some(text.len()),
+        _ => None,
+    };
+    named && size.is_none_or(|s| s as u64 == a.size)
+}
+
 pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize)> {
-    let n = &model.nodes[model.index_of(item.node_id?)?];
+    let n = model.message(item.node_id?)?;
     let id = item.tool_use_id.as_deref()?;
     let t = n.content.tools.iter().position(|t| t.id == id)?;
     Some((n, t))
 }
 
-/// What a card shows: the window kind, a meta word ("+3 −1") and the body.
-pub fn item_window(model: &Model, item: &ViewItem) -> (WinKind, Option<String>, Body) {
-    item_window_with(model, item, image_bytes)
+fn uses_of<'a>(
+    model: &'a Model,
+    item: &ViewItem,
+    calls: &'a [ToolCall],
+) -> Option<Vec<&'a ToolCall>> {
+    match tool_of(model, item) {
+        Some((n, t)) => {
+            let uses = n.content.diff_of(t);
+            Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
+        }
+        None => (!calls.is_empty()).then(|| calls.iter().collect()),
+    }
 }
 
-/// Like [`item_window`], but caches decoded image bytes by View and content fingerprint so
-/// `derive()` does not base64-decode on every tick or streaming chunk.
-pub fn item_window_cached(
-    model: &Model,
-    view: ViewId,
-    item: &ViewItem,
-    cache: &ImageCache,
-) -> (WinKind, Option<String>, Body) {
-    item_window_with(model, item, |t| cache.decode(view, t, model.views_rev))
+pub type Shown = (WinKind, Option<String>, Body);
+
+#[cfg(test)]
+pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
+    item_window_with(model, item, &[], image_bytes)
+}
+
+pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
+    let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
+    item_window_with(model, &v.item, &v.calls, decode)
 }
 
 fn item_window_with(
     model: &Model,
     tab: &ViewItem,
+    calls: &[ToolCall],
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
-) -> (WinKind, Option<String>, Body) {
-    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+) -> Shown {
+    let lines = |s: &str| {
+        shown(s)
+            .lines()
+            .map(str::to_string)
+            .collect::<std::sync::Arc<[_]>>()
+    };
     let text = |kind, footer: Option<String>| {
         (
             kind,
@@ -107,16 +181,16 @@ fn item_window_with(
     };
     match tab.kind {
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
-            match tool_of(model, tab) {
-                Some((n, t)) => {
-                    let w = attachment_window(0, &n.content.tools[t], ZERO);
+            match uses_of(model, tab, calls) {
+                Some(uses) => {
+                    let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
                 }
                 None => (
                     WinKind::File,
                     None,
                     Body::Terminal {
-                        lines: vec!["gone: the message that made it was deleted".into()],
+                        lines: ["gone: the message that made it was deleted".into()].into(),
                         footer: None,
                     },
                 ),
@@ -159,7 +233,7 @@ fn item_window_with(
                 WinKind::File,
                 None,
                 Body::Terminal {
-                    lines: vec!["image could not be read".into()],
+                    lines: ["image could not be read".into()].into(),
                     footer: tab.path.clone(),
                 },
             ),
@@ -169,7 +243,6 @@ fn item_window_with(
     }
 }
 
-/// An image item's type and decoded bytes; `None` when it holds none or they are not base64.
 fn image_bytes(tab: &ViewItem) -> Option<(String, std::sync::Arc<[u8]>)> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -181,10 +254,8 @@ fn image_bytes(tab: &ViewItem) -> Option<(String, std::sync::Arc<[u8]>)> {
 #[derive(Debug, Clone)]
 struct CachedImage {
     media_type: String,
-    /// Where the base64 string lives in the model, its length, and the model's `views_rev` when
-    /// it was last checked: while all three are unchanged the string is the one decoded, so a
-    /// derive reads none of it. The address alone is not enough: a freed string's place can go
-    /// to the next one (same length, other content).
+    /// Address and length do not tell a string from another one that later takes the freed place;
+    /// `views_rev` does.
     data_addr: usize,
     views_rev: u64,
     data_len: usize,
@@ -192,12 +263,9 @@ struct CachedImage {
     bytes: std::sync::Arc<[u8]>,
 }
 
-/// Decoded image bytes cached by View and content fingerprint so `derive()` decodes
-/// each image once and `Arc::ptr_eq` survives window state changes (select, drag, resize, hover).
 #[derive(Debug, Default)]
 pub struct ImageCache {
     entries: std::cell::RefCell<HashMap<ViewId, CachedImage>>,
-    /// The keys looked up since the last [`sweep`](Self::sweep).
     visited: std::cell::RefCell<std::collections::HashSet<ViewId>>,
     #[cfg(test)]
     decodes: std::cell::Cell<usize>,
@@ -239,9 +307,6 @@ impl ImageCache {
             && hit.media_type == media_type
             && hit.data_len == data.len()
         {
-            // Same string in place, and no View content came in since: no need to read it.
-            // Otherwise (moved, or maybe replaced) it is compared by content once, then
-            // remembered at its place.
             let same = hit.data_addr == data_addr && hit.views_rev == views_rev;
             if same || hit.data_hash == self.hash(data) {
                 hit.data_addr = data_addr;
@@ -267,8 +332,6 @@ impl ImageCache {
         Some((mt, bytes))
     }
 
-    /// Drop the entries nothing looked up since the last sweep (deleted or closed Views, another project's Views): a derive calls this once it has looked up every
-    /// shown image.
     pub fn sweep(&self) {
         let visited = std::mem::take(&mut *self.visited.borrow_mut());
         self.entries.borrow_mut().retain(|k, _| visited.contains(k));
@@ -290,7 +353,6 @@ impl ImageCache {
         self.decodes.get()
     }
 
-    /// How many times image content was hashed.
     #[cfg(test)]
     pub fn hashes(&self) -> usize {
         self.hashes.get()
@@ -304,82 +366,13 @@ fn hash_str(s: &str) -> u64 {
     h.finish()
 }
 
-/// Natural pixel dimensions `(width, height)` parsed from PNG, GIF, JPEG, or WebP headers.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4) + height(4)
-    if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
-        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
-        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    // GIF: "GIF87a" / "GIF89a" + width(2 LE) + height(2 LE)
-    if bytes.len() >= 10 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
-        let w = u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32;
-        let h = u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32;
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    // WebP: "RIFF" + size(4) + "WEBP" + chunk("VP8 "|"VP8L"|"VP8X")
-    if bytes.len() >= 30 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        match &bytes[12..16] {
-            b"VP8 " => {
-                let w = (u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3FFF) as u32;
-                let h = (u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3FFF) as u32;
-                return (w > 0 && h > 0).then_some((w, h));
-            }
-            b"VP8L" => {
-                let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
-                let w = (bits & 0x3FFF) + 1;
-                let h = ((bits >> 14) & 0x3FFF) + 1;
-                return Some((w, h));
-            }
-            b"VP8X" => {
-                let w = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1;
-                let h = u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]) + 1;
-                return Some((w, h));
-            }
-            _ => {}
-        }
-    }
-    // JPEG: SOI (FF D8) followed by markers until SOF0..SOF15 (excluding DHT/JPG/DAC).
-    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
-        let mut i = 2;
-        while i + 4 <= bytes.len() {
-            if bytes[i] != 0xFF {
-                break;
-            }
-            while i < bytes.len() && bytes[i] == 0xFF {
-                i += 1;
-            }
-            if i >= bytes.len() {
-                break;
-            }
-            let marker = bytes[i];
-            i += 1;
-            if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
-                continue;
-            }
-            if i + 2 > bytes.len() {
-                break;
-            }
-            let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-            if len < 2 || i + len > bytes.len() {
-                break;
-            }
-            let is_sof = matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
-            if is_sof && len >= 7 {
-                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
-                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
-                return (w > 0 && h > 0).then_some((w, h));
-            }
-            i += len;
-        }
-    }
-    None
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    reader.with_guessed_format().ok()?.into_dimensions().ok()
 }
 
-/// `.tv-bar` metadata label: `name · W×H` when dimensions are known, else `name`.
-pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
-    match image_dimensions(bytes) {
+pub fn image_bar_label(name: &str, size: Option<(u32, u32)>) -> String {
+    match size {
         Some((w, h)) => format!("{name} · {w}×{h}"),
         None => name.to_string(),
     }
@@ -392,17 +385,16 @@ const ZERO: Rect = Rect {
     h: 0.,
 };
 
-/// The item for tool `t` of `n` (an edit, a command, a read), referenced, not copied.
 pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     let tc = n.content.tools.get(t)?;
-    let kind = match attach_kind(&tc.name)? {
+    let kind = match attach_kind(tc.kind)? {
         WinKind::Diff => ViewKind::Diff,
         WinKind::Terminal => ViewKind::Output,
         _ => ViewKind::File,
     };
     let path = Some(str_of(&tc.input, "file_path")).filter(|p| !p.is_empty());
     let title = match kind {
-        ViewKind::Output => str_of(&tc.input, "command"),
+        ViewKind::Output => shown(&str_of(&tc.input, "command")).into_owned(),
         _ => file_name(path.as_deref().unwrap_or(&tc.name)),
     };
     Some(ViewItem {
@@ -417,34 +409,27 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     })
 }
 
-/// At most `max` characters, no control characters (the daemon refuses longer titles).
+/// The daemon refuses control characters and a title over 200 characters (PROTOCOL.md,
+/// `view.create`).
 fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// The chat (root node) of node `id`.
-pub fn root(model: &Model, mut id: NodeId) -> NodeId {
-    while let Some(p) = model.index_of(id).and_then(|i| model.nodes[i].parent_id) {
-        id = p;
-    }
-    id
-}
-
-/// The View holding tool `t` of node `node`, if one does (the newest).
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
-    let n = &model.nodes[model.index_of(node)?];
-    let id = &n.content.tools.get(t)?.id;
-    model
-        .views
-        .iter()
-        .rev()
-        .find(|v| v.item.node_id == Some(node) && v.item.tool_use_id.as_ref() == Some(id))
-        .map(|v| v.id)
+    let n = model.message(node)?;
+    n.content.tools.get(t)?;
+    holder(model, n, &n.content.diff_of(t)).map(|v| v.id)
 }
 
-/// A click on a tool line: its content opens as a card. The View that holds it
-/// opens again if it was not open; else the daemon is asked for one (which hands back the
-/// file's View, showing this edit, when there is one).
+pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View> {
+    let made_from = |v: &View| {
+        let id = v.item.tool_use_id.as_ref();
+        let mut ids = uses.iter().filter_map(|&t| n.content.tools.get(t));
+        v.item.node_id == Some(n.id) && ids.any(|t| Some(&t.id) == id)
+    };
+    model.views.iter().rev().find(|v| made_from(v))
+}
+
 pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     if let Some(id) = find_tool(model, node, t) {
         let open = model
@@ -459,26 +444,11 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     }
     let (Some(project_id), Some(item)) = (
         model.project,
-        model
-            .index_of(node)
-            .and_then(|i| item_for_tool(&model.nodes[i], t)),
+        model.message(node).and_then(|n| item_for_tool(n, t)),
     ) else {
         return vec![];
     };
-    vec![create_call(project_id, node, None, item)]
-}
-
-/// A command that ran and failed opens its output by itself (M30; UX page `runCmd`). One the
-/// user refused never ran, so it opens nothing.
-pub fn open_failed_command(model: &Model, node: NodeId, tool_use_id: &str) -> Vec<Call> {
-    let failed = model.index_of(node).and_then(|i| {
-        model.nodes[i]
-            .content
-            .tools
-            .iter()
-            .position(|t| t.id == tool_use_id && t.name == "Bash" && t.is_error && !rejected(t))
-    });
-    failed.map_or_else(Vec::new, |t| open_tool(model, node, t))
+    vec![create_call(project_id, model.in_chat(node), None, item)]
 }
 
 fn create_call(
@@ -508,7 +478,7 @@ pub fn state_call(view_id: ViewId, state: ViewState) -> Call {
     }
 }
 
-fn item_call(view_id: ViewId, item: ViewItem) -> Call {
+pub(crate) fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     Call::ViewUpdate {
         view_id,
         state: None,
@@ -520,38 +490,93 @@ fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     }
 }
 
-/// One row of a window's Views list: a View of that window in any state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectionRow {
     pub view: ViewId,
-    /// Its item's title.
     pub name: String,
     pub state: ViewState,
+    pub place: Option<String>,
+    pub asleep: bool,
 }
 
-/// The Views list of window `owner` (a chat or a branch; artifact `libFill`), oldest first: the
-/// Views made at one of its turns, in whatever state (open, minimised, hidden, closed). A list
-/// follows where a View was MADE (`node_id`), not what it is linked to now: a View made from a
-/// tool click is unlinked from the start, and closing unlinks the rest. A branch's Views are not
-/// its chat's, and a View made from the Add menu (`node_id: None`) is no window's.
+impl CollectionRow {
+    pub fn says(&self) -> String {
+        let state = match self.asleep {
+            true if self.state != ViewState::Closed => ViewState::Minimised,
+            _ => self.state,
+        };
+        match &self.place {
+            Some(w) => format!("{w} \u{b7} {}", state_word(state)),
+            None => state_word(state).into(),
+        }
+    }
+}
+
+pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Option<NodeId> {
+    let win = owner as NodeId;
+    let home = (sections.iter())
+        .find(|s| s.layout.root == win || s.open.branches.contains(&win))
+        .map(|s| s.layout.root)?;
+    let drawn = (sections.iter()).find(|s| views_window::of_card(&s.layout, v).is_some());
+    let stored = || {
+        let chat = kept_in(model.layout.as_ref(), v)?;
+        model.closed_roots().contains(&chat).then_some(chat)
+    };
+    let at = drawn.map(|s| s.layout.root).or_else(stored)?;
+    (at != home).then_some(at)
+}
+
+pub fn chat_name(model: &Model, chat: NodeId) -> String {
+    let node = model.index_of(chat).map(|i| &model.nodes[i]);
+    node.map_or_default(crate::derive::branch_name)
+}
+
 pub fn collection(
     model: &Model,
-    win_of_node: &HashMap<NodeId, WinId>,
+    win_of_node: &IdMap<NodeId, WinId>,
+    sections: &[Drawn],
     owner: WinId,
 ) -> Vec<CollectionRow> {
-    model
-        .views
-        .iter()
-        .filter(|v| v.node_id.and_then(|n| win_of_node.get(&n)) == Some(&owner))
-        .map(|v| CollectionRow {
-            view: v.id,
-            name: v.item.title.clone(),
-            state: v.state,
+    let section = sections.iter().find(|s| s.layout.root as WinId == owner);
+    let mine = |v: &View| {
+        let Some(node) = v.node_id else {
+            return false;
+        };
+        let here = section.is_some_and(|s| views_window::of_card(&s.layout, v.id).is_some());
+        let made = |win: &WinId| {
+            let root = model.root_of(node);
+            let chat = root.and_then(|r| win_of_node.get(&r));
+            let branch = |s: &Drawn| root.is_some_and(|r| s.open.branches.contains(&r));
+            *win == owner || chat == Some(&owner) || section.is_some_and(branch)
+        };
+        here || win_of_node.get(&node).is_some_and(made)
+    };
+    let window = |v: &View| {
+        let (s, w) = sections
+            .iter()
+            .find_map(|s| Some((s, views_window::of_card(&s.layout, v.id)?)))?;
+        views_window::live(w, &s.open).then_some((s, w))
+    };
+    (model.views.iter().filter(|v| mine(v)))
+        .map(|v| {
+            let at = window(v).filter(|_| v.state != ViewState::Closed && v.place.is_none());
+            let several = |s: &Drawn| {
+                let living = |w: &&clerse_protocol::ViewsWindow| views_window::live(w, &s.open);
+                s.layout.windows.iter().filter(living).count() > 1
+            };
+            let window = || (at.filter(|(s, _)| several(s))).map(|(_, w)| views_window::name(w));
+            let other = abroad(model, sections, v.id, owner).map(|c| chat_name(model, c));
+            CollectionRow {
+                view: v.id,
+                name: v.item.title.clone(),
+                state: v.state,
+                place: other.or_else(window),
+                asleep: at.is_some_and(|(_, w)| w.minimised),
+            }
         })
         .collect()
 }
 
-/// The word a collection row shows for a state.
 pub fn state_word(s: ViewState) -> &'static str {
     match s {
         ViewState::Open => "open",
@@ -562,8 +587,6 @@ pub fn state_word(s: ViewState) -> &'static str {
     }
 }
 
-/// The user's own progress items in a progress tab's text: one per line, `- [ ] step` or
-/// `- [x] step` (a UI convention: the daemon stores the text and never sends a progress tab).
 pub fn own_items(text: &str) -> Vec<(String, bool)> {
     text.lines()
         .filter_map(|l| {
@@ -584,8 +607,23 @@ fn items_text(items: &[(String, bool)]) -> String {
         .collect()
 }
 
-/// The progress or list card `id` with its own steps changed by `f`, as one `view.update`.
-fn edit_items(model: &Model, id: ViewId, f: impl FnOnce(&mut Vec<(String, bool)>)) -> Vec<Call> {
+pub(crate) fn steps_of_both(ours: &str, theirs: &str) -> String {
+    let mut all = own_items(ours);
+    let mut open: Vec<usize> = (0..all.len()).collect();
+    for (step, done) in own_items(theirs) {
+        match open.iter().position(|&i| all[i].0 == step) {
+            Some(at) => all[open.remove(at)].1 |= done,
+            None => all.push((step, done)),
+        }
+    }
+    items_text(&all)
+}
+
+fn edit_items(
+    model: &mut Model,
+    id: ViewId,
+    f: impl FnOnce(&mut Vec<(String, bool)>),
+) -> Vec<Call> {
     let Some(v) = model.views.iter().find(|v| v.id == id) else {
         return vec![];
     };
@@ -595,12 +633,16 @@ fn edit_items(model: &Model, id: ViewId, f: impl FnOnce(&mut Vec<(String, bool)>
     let mut item = v.item.clone();
     let mut items = own_items(item.text.as_deref().unwrap_or(""));
     f(&mut items);
-    item.text = Some(items_text(&items));
+    let text = items_text(&items);
+    model.saving(id, &text);
+    item.text = Some(text);
+    if let Some(v) = model.views.iter_mut().find(|v| v.id == id) {
+        v.item = item.clone();
+    }
     vec![item_call(id, item)]
 }
 
-/// Tick or untick own item `i` of View `id`.
-pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
+pub fn toggle_item(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
     edit_items(model, id, |v| {
         if let Some(x) = v.get_mut(i) {
             x.1 = !x.1;
@@ -608,9 +650,7 @@ pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
     })
 }
 
-/// Add an own item to View `id`: control characters are dropped, ends are
-/// trimmed, and a blank line does nothing.
-pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
+pub fn add_item(model: &mut Model, id: ViewId, text: &str) -> Vec<Call> {
     let t: String = text.chars().filter(|c| !c.is_control()).collect();
     let t = t.trim();
     if t.is_empty() {
@@ -619,25 +659,19 @@ pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
     edit_items(model, id, |v| v.push((t.to_string(), false)))
 }
 
-/// A progress or list card's body: the plan at the chat's newest node (progress only) and the
-/// user's own steps.
 pub fn progress_body(model: &Model, v: &View) -> Body {
-    // Was a root walk per node per derive: O(nodes x depth x nodes) on long chats.
     let tip = v
         .node_id
         .filter(|_| v.item.kind == ViewKind::Progress)
-        .and_then(|n| model.chat_newest(root(model, n)));
+        .and_then(|n| model.chat_newest(root_of(model, n)));
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
-            .map(crate::derive::plan_steps)
-            .unwrap_or_default(),
+            .map_or_default(crate::derive::plan_steps),
         mine: own_items(v.item.text.as_deref().unwrap_or("")),
     }
 }
 
-/// A progress or list card's title: `progress done/total` across Claude's plan and the user's own
-/// items, or plain `progress` when both are empty (artifact `planRender` / `named`).
 pub fn progress_title(model: &Model, v: &View) -> String {
     let Body::Progress { plan, mine } = progress_body(model, v) else {
         return "progress".into();
@@ -654,23 +688,19 @@ pub fn progress_title(model: &Model, v: &View) -> String {
     format!("progress {done}/{total}")
 }
 
-/// Whether an open or minimised progress card belongs to `node`'s chat: while one does, the
-/// chat's plan card steps aside (artifact `planPinned`).
 pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
-    let chat = root(model, node);
+    let chat = root_of(model, node);
     model.views.iter().any(|v| {
         matches!(v.state, ViewState::Open | ViewState::Minimised)
             && v.item.kind == ViewKind::Progress
-            && v.node_id.is_some_and(|n| root(model, n) == chat)
+            && v.node_id.is_some_and(|n| root_of(model, n) == chat)
     })
 }
 
-/// The chat's ONE progress card: shown again when a View holds it, else a new View made at
-/// `node`. The View is known at once only when it exists.
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
-    let chat = root(model, node);
+    let chat = root_of(model, node);
     let has = model.views.iter().find(|v| {
-        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root(model, n) == chat)
+        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root_of(model, n) == chat)
     });
     if let Some(v) = has {
         let calls = match v.state {
@@ -695,13 +725,10 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
     (vec![create_call(project_id, node, None, item)], None)
 }
 
-/// Set a View's state as an undoable step (close from its x, open from the collection panel).
-pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
-    let Some(from) = model.views.iter().find(|v| v.id == id).map(|v| v.state) else {
-        return vec![];
-    };
-    if from == to {
-        return vec![];
+pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Call)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    if v.state == to {
+        return None;
     }
     let call = |state, linked_id, unlink| Call::ViewUpdate {
         view_id: id,
@@ -712,22 +739,22 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
         place: None,
         tile: false,
     };
-    // Closed = unlinked: the daemon sends every linked View as context whatever its state, and
-    // nothing on the canvas would show the link. The undo links it again.
-    let linked = model
-        .views
-        .iter()
-        .find(|v| v.id == id)
-        .and_then(|v| v.linked_id)
-        .filter(|_| to == ViewState::Closed);
-    let undo = call(from, linked, false);
-    let redo = call(to, None, linked.is_some());
-    model.act(label, vec![undo], vec![redo])
+    // The daemon sends every linked View along, whatever its state (PROTOCOL.md, "Linked Views").
+    let linked = v.linked_id.filter(|_| to == ViewState::Closed);
+    Some((
+        call(v.state, linked, false),
+        call(to, None, linked.is_some()),
+    ))
 }
 
-/// The item a picked or dropped file makes: an image holds its bytes, any other file its text.
-/// The client reads it (the daemon never opens a user path), with the attachment limits.
-fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
+pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
+    match state_step(model, id, to) {
+        Some((undo, redo)) => model.act(label, vec![undo], vec![redo]),
+        None => vec![],
+    }
+}
+
+pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     let a = crate::chat::attach::read_file(path)?;
     let mut item = ViewItem {
         kind: ViewKind::File,
@@ -749,33 +776,113 @@ fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     Ok(item)
 }
 
-/// Whether card `v` is one a file can be put in: an image card, or a file card with no content.
+pub struct PinRead {
+    path: String,
+    closed: Option<View>,
+}
+
+pub enum Pin {
+    Read(Vec<PinRead>),
+    Done(Vec<Call>),
+}
+
+pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> bool) -> Pin {
+    if model.project.is_none() {
+        return Pin::Done(vec![]);
+    }
+    let mut pinned = vec![];
+    let mut reads = vec![];
+    for path in paths {
+        let is_file = |v: &&View| {
+            matches!(v.item.kind, ViewKind::File | ViewKind::Image)
+                && v.item.tool_use_id.is_none()
+                && v.item.path.as_ref() == Some(path)
+        };
+        let held = (model.views.iter())
+            .filter(|v| is_file(v) && here(v))
+            .max_by_key(|v| v.state != ViewState::Closed);
+        match held {
+            Some(v) if v.state != ViewState::Closed => {
+                if !pinned.contains(&v.id) {
+                    pinned.push(v.id);
+                }
+            }
+            closed => reads.push(PinRead {
+                path: path.clone(),
+                closed: closed.cloned(),
+            }),
+        }
+    }
+    if !reads.is_empty() {
+        return Pin::Read(reads);
+    }
+    let steps = pinned
+        .iter()
+        .filter_map(|&id| state_step(model, id, ViewState::Closed));
+    let (undo, redo): (Vec<Call>, Vec<Call>) = steps.unzip();
+    match redo.is_empty() {
+        true => Pin::Done(vec![]),
+        false => Pin::Done(model.act("close pinned files", undo, redo)),
+    }
+}
+
+pub fn read_pin(reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
+    let mut failed = String::new();
+    for read in reads {
+        match file_item(std::path::Path::new(&read.path)) {
+            Ok(item) => return Ok((read, item)),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
+pub fn pinned_read(
+    model: &mut Model,
+    project_id: clerse_protocol::ProjectId,
+    node: NodeId,
+    read: Result<(PinRead, ViewItem), String>,
+) -> (Vec<Call>, Option<ViewId>) {
+    let (read, mut item) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            model.set_error(e);
+            return (vec![], None);
+        }
+    };
+    let Some(v) = read.closed else {
+        return (vec![create_call(project_id, node, None, item)], None);
+    };
+    item.title = v.item.title.clone();
+    let mut call = item_call(v.id, item);
+    if let Call::ViewUpdate { state, .. } = &mut call {
+        *state = Some(ViewState::Open);
+    }
+    (vec![call], Some(v.id))
+}
+
 fn takes_file(v: &View) -> bool {
     v.item.kind == ViewKind::Image
         || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())
 }
 
-/// Put the file at `path` in card `view` (an empty card's Choose, a file dropped on it, an image
-/// card's drop): one undo step. An image card only takes an image; an empty file card takes
-/// anything and becomes an image or a file card.
-pub fn fill_card(
-    model: &mut Model,
-    view: ViewId,
-    path: &std::path::Path,
-) -> Result<Vec<Call>, String> {
-    let v = model
-        .views
-        .iter()
+pub fn card_takes_file(model: &Model, view: ViewId) -> Result<(), String> {
+    let v = (model.views.iter())
         .find(|v| v.id == view)
         .ok_or("that View is gone")?;
-    if !takes_file(v) {
-        return Err("that card holds something else".into());
+    match takes_file(v) {
+        true => Ok(()),
+        false => Err("that card holds something else".into()),
     }
-    let new = file_item(path)?;
-    if v.item.kind == ViewKind::Image && new.kind != ViewKind::Image {
+}
+
+pub fn fill_card_with(model: &mut Model, view: ViewId, new: ViewItem) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    let v = (model.views.iter()).find(|v| v.id == view);
+    let old = v.ok_or("that View is gone")?.item.clone();
+    if old.kind == ViewKind::Image && new.kind != ViewKind::Image {
         return Err("pick an image file".into());
     }
-    let old = v.item.clone();
     Ok(model.act(
         "fill card",
         vec![item_call(view, old)],
@@ -783,9 +890,23 @@ pub fn fill_card(
     ))
 }
 
-/// A row of a Views window's + menu (`kind`: "Note", "Image" or "File"): an empty View made at
-/// chat `chat`'s newest turn, linked to the chat (a View made from a chat is linked: owner
-/// 2026-12-07), so it tiles into the chat's Views window.
+pub fn dropped_on_card(
+    model: &mut Model,
+    view: ViewId,
+    paths: &[std::path::PathBuf],
+    first: Result<ViewItem, String>,
+) -> Result<Vec<Call>, String> {
+    let calls = fill_card_with(model, view, first?)?;
+    if let [path, _, ..] = paths
+        && !calls.is_empty()
+    {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = crate::derive::plain_line(&name.to_string_lossy());
+        model.set_error(format!("a card holds one file: only {name} was taken"));
+    }
+    Ok(calls)
+}
+
 pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let node = model.chat_newest(chat).unwrap_or(chat);
@@ -813,16 +934,11 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
     Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
 
-/// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
-/// a View with no chat is never drawn). Unlinked, like every View made from the menu.
+#[cfg(test)]
 pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
     empty_note(model, node, None)
 }
 
-/// The composer `+` menu's New note: the same empty note, made at `node`, linked to the chat or
-/// branch it was made from (owner 2026-12-07: a View made from a chat is linked), so it goes
-/// with the next message. `head`: that window's head node, which a View's chain links to (as
-/// a chain's), not the selected message.
 pub fn linked_note_view(
     model: &Model,
     node: Option<NodeId>,
@@ -831,7 +947,6 @@ pub fn linked_note_view(
     empty_note(model, node, head.or(node))
 }
 
-/// An empty note View made at `node`, linked to `linked_id` (`None`: unlinked).
 fn empty_note(
     model: &Model,
     node: Option<NodeId>,
@@ -852,21 +967,21 @@ fn empty_note(
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
 
-/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
-/// titled with the text's first line. The reply itself is the caller's to hide.
-pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
-    let title: String = text
-        .lines()
+pub fn note_title(text: &str) -> String {
+    text.lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("note")
         .trim()
         .chars()
         .take(40)
-        .collect();
+        .collect()
+}
+
+pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
     let item = ViewItem {
         kind: ViewKind::Note,
-        title,
+        title: note_title(text),
         node_id: None,
         tool_use_id: None,
         path: None,

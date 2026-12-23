@@ -1,25 +1,18 @@
-//! Going to another window (M51 the branch point chip, M55 "also edited in X").
 use super::*;
 use clerse_protocol::{CanvasLayout, ToolCall};
-
-fn sel(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
-fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_protocol::Node {
-    let mut n = node(id, parent, role);
-    n.content.text = text.into();
-    n
-}
+use clerse_theme::components::now_ms;
+use clerse_theme::tokens::{FLASH_BODY_RING, FLASH_RING, color_a};
 
 fn edit(path: &str, n: usize) -> ToolCall {
     ToolCall {
-        patch: vec![],
+        files: vec![],
         id: format!("t{n}"),
         name: "Edit".into(),
+        kind: crate::fixtures::kind_of("Edit"),
         input: json!({"file_path": path, "old_string": "a", "new_string": "b"}),
         result: Some("ok".into()),
         is_error: false,
+        stopped: None,
         started_at: Some(0),
         finished_at: Some(1),
         permission: None,
@@ -27,8 +20,6 @@ fn edit(path: &str, n: usize) -> ToolCall {
     }
 }
 
-/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 forking reply 2. The chat's reply 2 edited two files
-/// and the branch's reply 6 one of them.
 fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -43,11 +34,10 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
         r2,
         said(3, Some(2), Role::User, "Deny when the timer fires"),
         r4,
-        said(5, Some(2), Role::User, "Try a table keyed by tool"),
+        heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool")),
         r6,
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(5);
     m.on_response(
         &Call::CanvasGet { project_id: 1 },
         Ok(json!(CanvasLayout::default())),
@@ -56,24 +46,131 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
     cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    wb.update(cx, |t, _| {
-        t.glide = None;
-        t.camera_auto = false;
-        t.camera.zoom = 1.;
-        t.camera.pan = point(-300., 0.);
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    sent(&wb, cx);
+    seen_from_300(&wb, cx);
     (wb, cx)
+}
+
+#[gpui::test]
+fn a_file_that_only_a_command_changed_in_one_window_is_warned_about_on_both_sides(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let mut r2 = said(2, Some(1), Role::Assistant, "A clamped field");
+    r2.content.tools = vec![edit("src/views/input.rs", 1)];
+    let mut r4 = said(4, Some(3), Role::Assistant, "Bash 30 s");
+    r4.content.changed_files = Some(clerse_protocol::ChangedFiles {
+        paths: vec!["/w/notes.txt".into(), "/w/src/views/input.rs".into()],
+        shared: false,
+    });
+    let nodes = vec![
+        said(
+            1,
+            None,
+            Role::User,
+            &"Make the timeout configurable ".repeat(8),
+        ),
+        r2,
+        heads_branch(said(3, Some(2), Role::User, "Try a table keyed by tool")),
+        r4,
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(json!(CanvasLayout::default())),
+    );
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let (edit_row, changed) = wb.read_with(cx, |t, _| {
+        let items = |id: WinId| {
+            let w = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!()
+            };
+            items.clone()
+        };
+        let (chat, branch) = (items(1), items(3));
+        let edit_row = chat.iter().find_map(|i| match i {
+            Item::Tool(r) => Some(r.clone()),
+            _ => None,
+        });
+        let changed = branch.iter().enumerate().find_map(|(at, i)| match i {
+            Item::Changed(c) => Some((at, c.clone())),
+            _ => None,
+        });
+        (
+            edit_row.unwrap(),
+            changed.expect("the branch shows what its commands changed"),
+        )
+    });
+    let (at, changed) = changed;
+    assert_eq!(changed.row.verb, crate::derive::CHANGED_BY_COMMANDS);
+    assert_eq!(changed.row.target, "notes.txt, input.rs");
+    assert_eq!(changed.paths, ["notes.txt", "src/views/input.rs"]);
+    assert_eq!(
+        changed.row.also.as_ref().map(|a| a.win),
+        Some(1),
+        "the branch names the chat"
+    );
+    assert_eq!(
+        edit_row.also.as_ref().map(|a| a.win),
+        Some(3),
+        "and the chat's edit row names the branch"
+    );
+    seen_from_300(&wb, cx);
+    land_rows(&wb, cx);
+    cx.next_frame();
+    let row = cx.debug_bounds("reply-changed").expect("drawn");
+    let also = cx
+        .debug_bounds(Box::leak(format!("also-3-{at}-0").into_boxed_str()))
+        .expect("with its mark");
+    assert!(row.intersects(&also), "{row:?} {also:?}");
+    let half = row.size.width / 2.;
+    assert!(
+        also.size.width <= half,
+        "the files keep their half: {row:?} {also:?}"
+    );
 }
 
 fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<usize> {
     wb.read_with(cx, |t, cx| t.windows[&win].read(cx).flash)
 }
 
-/// M51: the chip in a branch's tab goes to the message it forks: that message is selected, and
-/// lit for a moment; a chat has no chip.
+#[gpui::test]
+fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
+    let (wb, cx) = open_branch(cx);
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
+    land_rows(&wb, cx);
+    cx.next_frame();
+    let rings = |cx: &mut VisualTestContext| {
+        let colors = [FLASH_RING, FLASH_BODY_RING].map(|c| format!("{:?}", color_a(c)));
+        let scene = cx.scene();
+        colors.map(|c| scene.iter().filter(|l| l.contains(&c)).count())
+    };
+    assert_eq!(rings(cx), [0, 0]);
+    let before = cx.scene().len();
+    let start = cx.update(|w, _| w.draw_counters());
+    wb.update(cx, |t, cx| t.flash_window(FlashAt::Window(5), 250, cx));
+    cx.run_until_parked();
+    assert!(rings(cx).iter().all(|n| *n > 0), "{:?}", rings(cx));
+    while wb.read_with(cx, |t, cx| {
+        t.windows[&5].read(cx).lit_strength(now_ms()) > 0.
+    }) {
+        cx.next_frame();
+    }
+    cx.next_frame();
+    assert_eq!((rings(cx), cx.scene().len()), ([0, 0], before));
+    let end = cx.update(|w, _| w.draw_counters());
+    let (draws, views) = (end.draws - start.draws, end.views - start.views);
+    assert!(views <= draws, "{views} windows drawn in {draws} frames");
+}
+
 #[gpui::test]
 fn the_branch_point_chip_selects_and_flashes_the_message_the_branch_forks(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
@@ -97,15 +194,12 @@ fn the_branch_point_chip_selects_and_flashes_the_message_the_branch_forks(cx: &m
     assert_eq!(selected, Some(2), "the forked reply");
     assert_eq!(flash(&wb, cx, 1), item, "and it is lit");
     assert!(sent(&wb, cx).is_empty(), "going there is the UI's own");
-    // It goes out by itself.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1500));
     cx.run_until_parked();
     assert_eq!(flash(&wb, cx, 1), None);
 }
 
-/// M55: the chat's edit row of a file the branch also edited says so in amber, its group line
-/// carries the warning mark, and a click on the line goes to the branch.
 #[gpui::test]
 fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
@@ -141,7 +235,6 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
         Some(1),
         "and the branch names the chat"
     );
-    // Warn only: nothing was sent, the group is drawn with its mark.
     assert!(sent(&wb, cx).is_empty());
     let group = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
@@ -158,8 +251,6 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
             .is_some(),
         "the mark"
     );
-    // A lone edit row of the chat says it in amber too, and a click on that line goes to the other
-    // window: its first node is selected (not the row's own click).
     let lone = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {

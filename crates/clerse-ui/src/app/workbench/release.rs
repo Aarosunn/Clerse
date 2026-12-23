@@ -1,24 +1,70 @@
-//! The left button comes up: whatever the pointer held ends.
-//!
-//! gpui's element listeners fire only while the pointer is over the element, and the pointer keeps
-//! its window while a button is down: a drag let go outside the window sends its release there, at
-//! a point no element is under. [`outside`] listens on the window itself for that one release, so
-//! a drag ends the same way wherever the button comes up.
+//! gpui's element listeners fire only over the element with nothing that occludes it in between,
+//! and Wayland keeps the pointer on its window while a button is down: a drag let go outside sends
+//! its release to a point no element is under. So [`anywhere`] listens on the window itself.
 
 use super::*;
 
 impl Workbench {
-    /// Capture phase (windows stop the bubbling release): pans, version drags and holds end.
+    pub(super) fn pointer_holds(&self) -> bool {
+        self.drag.is_some()
+            || self.mid_drag.is_some()
+            || self.win_hold.is_some()
+            || self.map_drag.is_some()
+            || self.may_carry()
+            || self.link.is_pressed()
+    }
+
+    pub(super) fn pointer_moved(
+        &mut self,
+        e: &MouseMoveEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stream_move(e.position, w, cx);
+        self.link.press_moves(e.position);
+        if self.may_carry() {
+            if e.pressed_button == Some(MouseButton::Left) && self.on_canvas() {
+                return self.carry_moved(e.position, cx);
+            }
+            self.carry_home(cx);
+        }
+        self.radial_move(e.position, e.pressed_button.is_some(), cx);
+        if let Some(proj) = self.map_drag
+            && e.dragging()
+        {
+            return self.minimap_to(e.position, proj, w, cx);
+        }
+        if self.win_hold.is_some() {
+            if !self.on_canvas() {
+                self.cancel_hold();
+                cx.notify();
+            } else if e.pressed_button == Some(MouseButton::Left) {
+                return self.hold_moved(e.position, w, cx);
+            } else if self.end_hold() != HoldEnd::None {
+                cx.notify();
+            }
+        }
+        let last = match e.pressed_button {
+            Some(MouseButton::Left) => &mut self.drag,
+            Some(MouseButton::Middle) => &mut self.mid_drag,
+            _ => return,
+        };
+        if let Some(from) = *last {
+            *last = Some(e.position);
+            let d = e.position - from;
+            self.grabbed = true;
+            self.pan_by(d.x.into(), d.y.into(), cx);
+        }
+    }
+
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.take().is_some() && self.grabbed {
             cx.notify();
         }
-        self.version_released(at, cx);
-        // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
+        self.suppress_head_click |= self.carry_released(at, cx);
         if !self.on_canvas() {
             self.cancel_hold();
         }
-        // A drag cancelled mid-way (Esc) has already set the suppression.
         let ended = self.end_hold();
         self.suppress_head_click |= ended == HoldEnd::Moved;
         if ended != HoldEnd::None {
@@ -26,24 +72,51 @@ impl Workbench {
         }
     }
 
-    /// After the elements under the pointer had the release: a dragged free window lands.
     pub(super) fn left_dropped(&mut self) {
         self.drag = None;
         self.suppress_head_click = false;
-        self.commit_drag();
-        self.win_drag = None;
+        self.carry_clicked();
         self.map_drag = None;
     }
 }
 
-/// An element that ends every drag whose button comes up outside its bounds (the window's).
-pub(super) fn outside(cx: &mut Context<Workbench>) -> impl IntoElement + use<> {
+pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> {
     let this = cx.entity().downgrade();
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            let pressed = this.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    pressed.update(cx, |t, _| t.link.press_begins(e)).ok();
+                }
+            });
+            let exited = this.clone();
+            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    exited.update(cx, |t, _| t.stream.leave()).ok();
+                }
+            });
+            let moved = this.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    let held = |t: &mut Workbench, cx: &mut Context<Workbench>| {
+                        if t.pointer_holds() {
+                            t.pointer_moved(e, window, cx);
+                        }
+                    };
+                    moved.update(cx, held).ok();
+                }
+            });
             window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                if phase != gpui::DispatchPhase::Capture || bounds.contains(&e.position) {
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                if e.button == MouseButton::Left {
+                    this.update(cx, |t, cx| t.link_released(e.position, cx))
+                        .ok();
+                }
+                if bounds.contains(&e.position) {
                     return;
                 }
                 this.update(cx, |t, cx| match e.button {

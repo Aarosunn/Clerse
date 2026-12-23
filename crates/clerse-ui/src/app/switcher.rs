@@ -1,8 +1,3 @@
-//! The crumb's chat switcher: the chat title and its caret open a list of this
-//! workspace's chats on the canvas (status dot, branch count); arrows / j k move, Enter picks,
-//! Esc closes; a double click on the title renames the chat instead. Rows come from the scene,
-//! so the list shows exactly the chats drawn. Pure except `list`.
-
 use std::rc::Rc;
 
 use clerse_theme::components as ui;
@@ -14,22 +9,17 @@ use crate::canvas::scene::{Dot, Scene, TabStatus, WinId, WinKind};
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One chat in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// The chat's window (its root node).
     pub win: WinId,
     pub title: String,
     pub branches: usize,
     pub dot: Dot,
-    /// What the chat's section shows by its dot (the section's state, so "done" reads as done).
     pub state: ui::SectionState,
     pub word: String,
-    /// The selection is in this chat (its window or a branch of it).
     pub current: bool,
 }
 
-/// The chats drawn on the canvas, top row first.
 pub fn rows(scene: &Scene) -> Vec<Row> {
     let threads = || {
         scene
@@ -38,7 +28,7 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
             .filter(|w| w.kind == WinKind::Thread && w.section.is_some_and(|s| s >= MAIN))
     };
     let mut out: Vec<(Option<u32>, Row)> = threads()
-        .filter(|w| w.chat)
+        .filter(|w| w.is_chat())
         .map(|w| {
             let mates = || threads().filter(|o| o.section == w.section);
             let dot = match &w.status {
@@ -68,7 +58,6 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
-/// The cursor after `key` in a list of `n` rows, or `None` when the key is not a move.
 pub fn step(cursor: usize, n: usize, key: &str) -> Option<usize> {
     let n = n.max(1);
     match key {
@@ -85,7 +74,6 @@ fn branches(n: usize) -> String {
     }
 }
 
-/// A chat's state in words, as the list shows it at the right of the row (UX page `STL`).
 fn state_word(state: ui::SectionState) -> &'static str {
     match state {
         ui::SectionState::Working => "working",
@@ -95,11 +83,9 @@ fn state_word(state: ui::SectionState) -> &'static str {
     }
 }
 
-/// The open list: a clay panel hanging at `y` from the canvas's top edge, centred on the
-/// canvas (`x`, `w`: its left edge and width).
 pub fn list(
     rows: &[Row],
-    cursor: usize,
+    cursor: Option<usize>,
     (x, y, w): (f32, f32, f32),
     on_pick: OnPick,
     on_dismiss: OnDismiss,
@@ -117,7 +103,6 @@ pub fn list(
     let panel = ui::chat_switcher(items, cursor)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))
         .on_dismiss(move |w, cx| on_dismiss(w, cx));
-    // Centred on the canvas: a box as wide as it, the panel in the middle of it.
     gpui::div()
         .absolute()
         .left(gpui::px(x))
@@ -146,18 +131,17 @@ mod tests {
     #[test]
     fn rows_are_the_main_windows_of_chat_sections_with_their_branch_counts() {
         let mut scene = fixtures::load("canvas-1").unwrap();
-        // Two chat rows: window 1 with a branch, window 9 alone; window 9 is selected.
         let mut wins = scene.windows.clone();
         wins.retain(|w| w.kind == WinKind::Thread);
         let mut a = wins[0].clone();
         a.id = 1;
         a.section = Some(MAIN);
         a.branch = Some("main".into());
-        a.chat = true;
+        a.pane = Some(crate::chat::pane::WindowKind::Chat);
         let mut b = a.clone();
         b.id = 5;
         b.branch = Some("try".into());
-        b.chat = false;
+        b.pane = Some(crate::chat::pane::WindowKind::Branch);
         let mut c = a.clone();
         c.id = 9;
         c.section = Some(MAIN + 1);

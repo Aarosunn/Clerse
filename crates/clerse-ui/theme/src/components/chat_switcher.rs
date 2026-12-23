@@ -1,24 +1,16 @@
-//! The crumb's chat switcher (UX page `.chsw`): a clay list of the workspace's chats under the
-//! crumb, one row per chat with its state dot, its title, its branch count and its state in words.
-//! It only draws: the cursor row, the open chat and every callback come in as arguments.
-
 use super::*;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, prelude::FluentBuilder,
+    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, relative,
 };
 use std::rc::Rc;
 
-/// One chat in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitcherRow {
     pub title: SharedString,
-    /// "2 branches".
     pub branches: SharedString,
-    /// "working", "waiting on you", "done", "idle".
     pub status: SharedString,
     pub state: SectionState,
-    /// The selection is in this chat.
     pub current: bool,
 }
 
@@ -28,12 +20,12 @@ type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct ChatSwitcher {
     rows: Vec<SwitcherRow>,
-    cursor: usize,
+    cursor: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
 
-pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: usize) -> ChatSwitcher {
+pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: Option<usize>) -> ChatSwitcher {
     ChatSwitcher {
         rows,
         cursor,
@@ -47,7 +39,6 @@ impl ChatSwitcher {
         self.on_pick = Some(Rc::new(f));
         self
     }
-    /// A press outside the list: it closes and reaches nothing else.
     pub fn on_dismiss(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(f));
         self
@@ -65,7 +56,10 @@ impl RenderOnce for ChatSwitcher {
             };
             let row = div()
                 .id(i)
-                .debug_selector(move || format!("switcher-row-{i}"))
+                .debug_selector(move || match Some(i) == cursor {
+                    true => format!("switcher-row-{i}-on"),
+                    false => format!("switcher-row-{i}"),
+                })
                 .flex()
                 .items_center()
                 .gap(u(10.))
@@ -73,7 +67,7 @@ impl RenderOnce for ChatSwitcher {
                 .py(u(8.))
                 .rounded(u(9.))
                 .cursor_pointer()
-                .when(i == cursor, |d| d.bg(color(SWITCHER_ROW_ON)))
+                .when(Some(i) == cursor, |d| d.bg(color(SWITCHER_ROW_ON)))
                 .hover(|s| s.bg(color(SWITCHER_ROW_ON)))
                 .child(
                     div()
@@ -84,6 +78,7 @@ impl RenderOnce for ChatSwitcher {
                 )
                 .child(
                     text_w(TYPE_BODY, ink, weight)
+                        .line_height(u(SWITCHER_LINE))
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -122,36 +117,18 @@ impl RenderOnce for ChatSwitcher {
             }])
             .child(
                 text_w(11., TEXT_HINT, WEIGHT_MEDIUM)
+                    .line_height(relative(1.))
                     .px(u(10.))
                     .pt(u(6.))
                     .pb(u(5.))
                     .child("CHATS"),
             )
             .children(rows);
-        // A press outside lands on a transparent backdrop under the panel.
-        let vp = window.viewport_size();
-        let backdrop = self.on_dismiss.map(|f| -> AnyElement {
-            deferred(
-                anchored()
-                    .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-                    .child(
-                        div()
-                            .id("chat-switcher-backdrop")
-                            .occlude()
-                            .w(vp.width)
-                            .h(vp.height)
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                                cx.stop_propagation();
-                                f(w, cx)
-                            }),
-                    ),
-            )
-            .with_priority(1)
-            .into_any_element()
-        });
-        div().children(backdrop).child(
-            // In the flow, not `anchored`: the caller centres it by its own width.
-            deferred(panel).with_priority(2),
-        )
+        let backdrop = self
+            .on_dismiss
+            .map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
+        div()
+            .children(backdrop)
+            .child(deferred(panel).with_priority(2))
     }
 }

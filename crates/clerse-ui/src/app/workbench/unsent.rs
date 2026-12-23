@@ -1,0 +1,857 @@
+//! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left
+//! goes back.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
+use clerse_theme::components::EditMode;
+use futures::StreamExt;
+
+use super::rename::save_typed;
+use super::*;
+use crate::app::unsent::{Keeper, Said};
+use crate::chat::attach;
+use crate::chat::queue::{Held, Message, Until};
+use crate::state::BtwMode;
+use crate::state::unsent::{Made, Of, Unsent, What};
+
+const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
+const EDIT_IS_KEPT: &str =
+    "the text you changed is kept: its editor opens again when the message is back";
+
+const LAST_CALLS: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub(crate) struct Kept {
+    keeper: Option<Keeper>,
+    unread: Vec<String>,
+    not_saved: Option<String>,
+    told_at_end: bool,
+    pub(crate) changed: bool,
+    taken: usize,
+    waiting: Vec<Unsent>,
+    edits: Vec<Unsent>,
+    abouts: Vec<Unsent>,
+    late: Vec<Late>,
+    steps: Vec<Unsent>,
+    cards: HashMap<WinId, (Made, Made)>,
+    btw: Option<WinId>,
+    look: bool,
+    places: HashMap<NodeId, (Made, Made)>,
+}
+
+struct Late {
+    line: WinId,
+    text: String,
+    files: usize,
+    newest: Option<NodeId>,
+    request: Option<u64>,
+}
+
+impl Workbench {
+    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let (keeper, mut said) = Keeper::start(dir);
+        self.kept.keeper = Some(keeper);
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(said) = said.next().await {
+                if this.update(cx, |t, cx| t.keeper_said(said, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        self._tasks.push(task);
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            me.update(cx, super::Workbench::may_close).unwrap_or(true)
+        });
+        cx.on_release(|t, cx| t.end(cx)).detach();
+        cx.on_app_quit(|t, cx| {
+            t.end(cx);
+            async {}
+        })
+        .detach();
+    }
+
+    pub(crate) fn keeper_said(&mut self, said: Said, cx: &mut Context<Self>) {
+        match said {
+            Said::Found(all) => return self.unsent_found(all, cx),
+            Said::NotRead(why) => {
+                self.kept.unread.push(why);
+                self.redraw_queue(cx);
+            }
+            Said::NotSaved(why) => self.say_not_saved(&why),
+            Said::Saved => {
+                self.kept.told_at_end = false;
+                let was = self.kept.not_saved.take();
+                if let Some(l) = self.live_mut()
+                    && was.as_ref() == Some(&l.model.status)
+                {
+                    l.model.status = "what you typed is saved again".into();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn say_not_saved(&mut self, why: &str) {
+        let next = match self.kept.told_at_end {
+            true => "close Clerse again to lose it",
+            false => "it is tried again",
+        };
+        let text = format!("what you typed is not saved, {next}: {why}");
+        let new = self.kept.not_saved.replace(text.clone()).is_none();
+        if let Some(l) = self.live_mut() {
+            match new {
+                true => l.model.notice(text),
+                false => l.model.set_error(text),
+            }
+        }
+    }
+
+    fn say_unread(&mut self) {
+        let ready = (self.live_ref()).is_some_and(|l| l.model.connected && l.model.loaded);
+        if !ready || self.kept.unread.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.kept.unread).join("; ");
+        eprintln!("clerse: {text}");
+        if let Some(l) = self.live_mut() {
+            l.model.notice(text);
+        }
+    }
+
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_camera_at_end(cx);
+        self.keep_now(cx);
+        let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);
+        let Err(why) = saved else {
+            return true;
+        };
+        if std::mem::replace(&mut self.kept.told_at_end, true) {
+            return true;
+        }
+        self.kept.not_saved = None;
+        self.say_not_saved(&why);
+        cx.notify();
+        false
+    }
+
+    fn end(&mut self, cx: &App) {
+        if let Err(why) = self.keep_last(cx) {
+            eprintln!("clerse: the unsent text is not saved: {why}");
+        }
+    }
+
+    pub(crate) fn keep_unsent(&mut self, cx: &App) {
+        if std::mem::take(&mut self.kept.changed) {
+            self.keep_now(cx);
+        }
+    }
+
+    pub(crate) fn keep_now(&mut self, cx: &App) {
+        if self.kept.keeper.is_none() {
+            return;
+        }
+        let all = self.unsent(cx);
+        if let Some(keeper) = &self.kept.keeper {
+            keeper.keep(all, self.kept.taken);
+        }
+    }
+
+    fn keep_last(&mut self, cx: &App) -> Result<(), String> {
+        let notes = self.note_saves.take_all();
+        if let Some(l) = self.live_mut() {
+            let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
+            l.send_all(calls);
+            if let Some(conn) = &l.conn {
+                conn.finish(LAST_CALLS);
+            }
+        }
+        self.keep_now(cx);
+        self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
+    }
+
+    pub(crate) fn unsent(&mut self, cx: &App) -> Vec<Unsent> {
+        let was = std::mem::take(&mut self.kept.places);
+        let mut places = HashMap::new();
+        let Some(l) = self.live_ref() else {
+            return vec![];
+        };
+        let m = &l.model;
+        let mut all: Vec<Unsent> = vec![];
+        let mut at = |node: NodeId, what: What, all: &mut Vec<Unsent>| {
+            let Some(place) = m.made(node).or_else(|| was.get(&node).copied()) else {
+                return;
+            };
+            places.insert(node, place);
+            let (project, node) = (Some(place.0), Some(place.1));
+            all.push(Unsent {
+                project,
+                node,
+                what,
+            });
+        };
+        let new_chat = |project: Option<ProjectId>, message: Message, options, all: &mut Vec<_>| {
+            if !message.is_empty() {
+                let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
+                all.push(Unsent {
+                    project: project.map(Made::from),
+                    node: None,
+                    what: What::Draft {
+                        message,
+                        options,
+                        newest: None,
+                    },
+                });
+            }
+        };
+        let draft = |win: WinId, message: Message| What::Draft {
+            message,
+            options: self.picked(win),
+            newest: m.newest_before(win as NodeId),
+        };
+
+        let mut typed = Message {
+            text: self.input.read(cx).text().to_string(),
+            files: m.attachments.clone(),
+        };
+        let text = &mut typed.text;
+        let elsewhere = match (m.resend, m.desc_armed) {
+            _ if text.trim().is_empty() => None,
+            (Some(node), _) => Some((node, edited(std::mem::take(text)))),
+            (_, Some(chat)) => Some((chat, about_in_box(std::mem::take(text)))),
+            _ => None,
+        };
+        if let Some((node, what)) = elsewhere {
+            at(node, what, &mut all);
+        }
+        let open = self.workspace;
+        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
+        boxes.extend(
+            self.drafts
+                .iter()
+                .map(|(&win, message)| (win, open, message.clone())),
+        );
+        for (win, project, message) in &mut boxes {
+            if let Some(c) = m.coming.at(*win) {
+                (*win, *project) = (self.home_of(c), c.project);
+                if message.text == c.starts_with {
+                    message.text.clear();
+                }
+            }
+        }
+        for c in m.coming.all() {
+            let sent = Message::whole(c.sent.clone());
+            boxes.push((self.home_of(c), c.project, sent));
+        }
+        for (win, project, message) in boxes.into_iter().filter(|(.., m)| !m.is_empty()) {
+            match win == EMPTY_WIN {
+                true => {
+                    let left = project.filter(|_| project != open);
+                    let left = left.and_then(|p| self.left.get(&p));
+                    let options = left.map(|left| left.picks.options(win));
+                    let options = options.unwrap_or_else(|| self.picked(win));
+                    new_chat(project, message, options, &mut all);
+                }
+                false => at(win as NodeId, draft(win, message), &mut all),
+            }
+        }
+        for (&project, left) in &self.left {
+            let options = left.picks.options(EMPTY_WIN);
+            new_chat(Some(project), left.new_chat.clone(), options, &mut all);
+        }
+        for (project, message, options) in m.first_unsent() {
+            new_chat(Some(project), message, options, &mut all);
+        }
+        let open = self.controls.unsent().map(|pick| (self.workspace, pick));
+        let away = (self.left.iter()).flat_map(|(&project, left)| {
+            left.picks.unsent().map(move |pick| (Some(project), pick))
+        });
+        for (project, (win, options, newest)) in open.chain(away) {
+            let what = What::Pick { options, newest };
+            if win != EMPTY_WIN {
+                at(win as NodeId, what, &mut all);
+            } else if let Some(p) = m.projects.iter().find(|p| Some(p.id) == project) {
+                all.push(Unsent {
+                    project: Some(p.into()),
+                    node: None,
+                    what,
+                });
+            }
+        }
+        for (win, held) in self.queue.all() {
+            let known = m.made(held.node).or_else(|| was.get(&held.node).copied());
+            let Some(reply) = known else { continue };
+            let what = What::Held {
+                reply: reply.1,
+                messages: held.paragraphs.clone(),
+                after_stop: held.after_stop,
+                options: self.picked(win),
+            };
+            at(win as NodeId, what, &mut all);
+        }
+        let away = self.left.values().filter_map(|left| left.edit.as_ref());
+        for edit in away.chain(&self.msg_edit) {
+            if let Some(text) = edit.typed(cx) {
+                let reply = edit.mode() == EditMode::ReplyEdit;
+                at(edit.node(), What::Edit { reply, text }, &mut all);
+            }
+        }
+        for (node, text) in m.shown_edits_unsaved() {
+            let text = text.clone();
+            at(*node, What::Edit { reply: true, text }, &mut all);
+        }
+        if let Some(edit) = &self.about_edit
+            && let Some(crate::derive::TitleKey::Chat(root)) = l.title_key.get(&edit.win())
+        {
+            let text = edit.editor.read(cx).text();
+            if text.trim() != edit.was.trim() {
+                at(
+                    *root,
+                    What::About {
+                        text: text.to_string(),
+                    },
+                    &mut all,
+                );
+            }
+        }
+        for (root, text) in m.abouts_unsaved() {
+            at(
+                root,
+                What::About {
+                    text: text.to_string(),
+                },
+                &mut all,
+            );
+        }
+        let on_card = |project: Option<ProjectId>, what: What, all: &mut Vec<Unsent>| {
+            let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
+            if let Some(project) = project {
+                all.push(Unsent {
+                    project: Some(project.into()),
+                    node: None,
+                    what,
+                });
+            }
+        };
+        for (project, what) in m.notes_unsaved() {
+            on_card(Some(project), what, &mut all);
+        }
+        for (&win, w) in &self.windows {
+            let view = crate::viewer::view_of_win(win);
+            if let Some(text) = w.read(cx).step_typed(cx)
+                && let Some(v) = m.views.iter().find(|v| Some(v.id) == view)
+            {
+                let view = v.into();
+                on_card(m.project, What::Step { view, text }, &mut all);
+            }
+        }
+        if let Some((node, of, text)) = self.renaming.as_ref().and_then(|f| f.typed(m, cx)) {
+            let what = What::Name { of, text };
+            match node {
+                Some(node) => at(node, what, &mut all),
+                None => on_card(m.project, what, &mut all),
+            }
+        }
+        let wire = || {
+            l.conn
+                .iter()
+                .flat_map(super::super::client::Conn::unanswered)
+        };
+        for (of, value, known) in m.names_unsaved(wire()) {
+            let chat = match of {
+                Of::Chat(id, _) => Some(id),
+                _ => None,
+            };
+            let what = What::Again { of, value, known };
+            match chat {
+                Some(id) => at(id, what, &mut all),
+                _ => all.push(Unsent {
+                    project: None,
+                    node: None,
+                    what,
+                }),
+            }
+        }
+        if let Some((win, text)) = self.btw.typed(cx) {
+            at(win as NodeId, What::Question { text, open: true }, &mut all);
+        }
+        for (&win, text) in &self.btw.unsent {
+            at(win as NodeId, asked(text.clone()), &mut all);
+        }
+        for (node, what) in m.sent_unanswered(wire()) {
+            at(node, what, &mut all);
+        }
+        for (node, what) in m.answers_unsaved() {
+            at(node, what, &mut all);
+        }
+        all.extend(m.set_aside.iter().cloned());
+        for call in m.never_sent() {
+            match call {
+                Call::TurnSend {
+                    node_id,
+                    prompt: text,
+                    options,
+                    attachments: files,
+                    ..
+                } => {
+                    let what = What::Draft {
+                        message: Message { text, files },
+                        options,
+                        newest: None,
+                    };
+                    at(node_id, what, &mut all);
+                }
+                Call::TurnResend {
+                    node_id,
+                    prompt: Some(text),
+                    ..
+                } => at(node_id, edited(text), &mut all),
+                _ => {}
+            }
+        }
+        let kept = &self.kept;
+        all.extend(
+            (kept
+                .waiting
+                .iter()
+                .chain(&kept.edits)
+                .chain(&kept.steps)
+                .chain(&kept.abouts))
+            .cloned(),
+        );
+        all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
+        self.kept.places = places;
+        all
+    }
+
+    fn picked(&self, win: WinId) -> TurnOptions {
+        let open = self.live_ref().and_then(|l| l.model.made(win as NodeId));
+        let left = open.and_then(|(project, _)| {
+            let left = self.left.get(&project.id)?;
+            (self.workspace != Some(project.id)).then(|| left.picks.options(win))
+        });
+        left.unwrap_or_else(|| self.controls.options(win))
+    }
+
+    pub(crate) fn unsent_found(&mut self, all: Vec<Unsent>, cx: &mut Context<Self>) {
+        self.kept.taken += 1;
+        let here = self.unsent(cx);
+        let new = all.into_iter().filter(|u| !here.contains(u));
+        self.kept.waiting.extend(new);
+        self.kept.changed = true;
+        self.redraw_queue(cx);
+    }
+
+    pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
+        self.kept.look = true;
+        if let Some(l) = self.live_mut() {
+            let aside = std::mem::take(&mut l.model.set_aside);
+            self.kept.waiting.extend(aside);
+        }
+        self.say_unread();
+        self.late_messages(cx);
+        if self.kept.waiting.is_empty() {
+            return;
+        }
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let open = m.current_project().map(Made::from);
+        let read = open.is_some_and(|p| {
+            m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
+        });
+        let cards = m.views_read();
+        let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
+            read && (u.project.is_none() || u.project == open) && (cards || !u.on_card())
+        });
+        self.kept.waiting = away;
+        let here: Vec<Unsent> = here;
+        for u in here {
+            self.place(u, cx);
+        }
+    }
+
+    fn place(&mut self, u: Unsent, cx: &mut Context<Self>) {
+        let Unsent { node, what, .. } = u.clone();
+        let Some(l) = self.live_mut() else { return };
+        let m = &mut l.model;
+        if u.on_card() {
+            match what {
+                What::Note { view, text, known } => {
+                    let calls = m.note_again(view, text, known);
+                    l.send_all(calls);
+                }
+                What::Step { .. } => self.kept.steps.push(u),
+                What::Name { of, text } => save_typed(l, None, of, &text),
+                _ => {}
+            }
+            return;
+        }
+        if let What::Again { of, value, known } = what {
+            if node.is_none_or(|n| m.has(n)) {
+                let calls = m.name_again(of, value, known);
+                l.send_all(calls);
+            }
+            return;
+        }
+        if let What::Pick { options, newest } = what {
+            let line = node.map(|n| m.own_line(n.id).map_or(n.id, |l| l.head));
+            let old = line.is_some_and(|line| m.spoken_since(line, newest));
+            if old || node.is_some_and(|n| !m.has(n)) {
+                return;
+            }
+            let win = line.map_or(EMPTY_WIN, |line| line as WinId);
+            let tip = line.and_then(|line| m.own_line(line)).map(|l| l.tip);
+            if let Some((tip, chat)) = tip.map(|tip| (tip, m.inherited_options(tip))) {
+                self.controls.follow(win, tip, || chat);
+            }
+            self.controls.pick_again(win, options);
+            return self.pick_for_next(win, newest);
+        }
+        let Some(node) = node else {
+            let (
+                What::Draft {
+                    message, options, ..
+                },
+                Some(project),
+            ) = (what, m.project)
+            else {
+                return;
+            };
+            self.controls.pick_again(EMPTY_WIN, options);
+            let left = self.left.entry(project).or_default();
+            return left.new_chat.push_front(message);
+        };
+        if !m.has(node) {
+            return;
+        }
+        let line = m.own_line(node.id).map_or(node.id, |l| l.head) as WinId;
+        match what {
+            What::Draft {
+                message,
+                options,
+                newest,
+            } => {
+                if m.sent_since(line as NodeId, &message.text, newest, None) {
+                    return;
+                }
+                let old = m.spoken_since(line as NodeId, newest);
+                if !old {
+                    self.controls.pick_again(line, options);
+                }
+                self.kept.late.push(Late {
+                    line,
+                    text: message.text.clone(),
+                    files: message.files.len(),
+                    newest,
+                    request: None,
+                });
+                self.return_to_box(line, message, cx);
+            }
+            What::Held {
+                reply,
+                messages,
+                after_stop,
+                options,
+            } => {
+                let old = m.spoken_since(line as NodeId, Some(reply.id));
+                if !old {
+                    self.controls.pick_again(line, options);
+                }
+                self.place_held(line, reply, messages, after_stop, cx);
+            }
+            What::Edit { .. } => self.kept.edits.push(u),
+            What::AboutInBox { .. } => self.kept.abouts.push(u),
+            What::Question { text, open } => {
+                let unsent = self.btw.unsent.entry(line).or_default();
+                *unsent = Message::in_front(&text, unsent);
+                self.kept.btw = open.then_some(line).or(self.kept.btw);
+            }
+            What::About { text } => {
+                let calls = m.save_description(node.id, &text);
+                l.send_all(calls);
+            }
+            What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
+            What::Note { .. } | What::Step { .. } | What::Again { .. } | What::Pick { .. } => {}
+            What::Sent {
+                call,
+                request,
+                stood,
+                newest,
+            } => {
+                let mut late = None;
+                if let Call::TurnSend {
+                    prompt,
+                    attachments,
+                    ..
+                } = &call
+                {
+                    late = Some(Late {
+                        line,
+                        text: prompt.clone(),
+                        files: attachments.len(),
+                        newest: Some(newest),
+                        request: Some(request),
+                    });
+                }
+                m.sent_before(call, request, stood, newest);
+                self.kept.late.extend(late);
+                self.take_returned(cx);
+            }
+            What::Answer {
+                request,
+                lost,
+                field,
+                so_far,
+            } => {
+                m.answer_before(request, lost, field, so_far);
+                let calls = std::mem::take(&mut m.view_calls);
+                l.send_all(calls);
+                self.take_returned(cx);
+            }
+        }
+    }
+
+    fn late_messages(&mut self, cx: &mut Context<Self>) {
+        if self.kept.late.is_empty() {
+            return;
+        }
+        let late = std::mem::take(&mut self.kept.late);
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let (sent, late): (Vec<Late>, _) = (late.into_iter())
+            .partition(|t| m.sent_since(t.line as NodeId, &t.text, t.newest, t.request));
+        self.kept.late = late;
+        for t in sent {
+            let same = |text: &str, files: usize| text.trim() == t.text.trim() && files == t.files;
+            if self.composer_win != Some(t.line) {
+                if (self.drafts.get(&t.line)).is_some_and(|d| same(&d.text, d.files.len())) {
+                    self.drafts.remove(&t.line);
+                }
+                continue;
+            }
+            let input = self.input.clone();
+            if let Some(l) = self.live_mut()
+                && same(input.read(cx).text(), l.model.attachments.len())
+            {
+                l.model.attachments.clear();
+                input.update(cx, |i, cx| {
+                    i.fill(String::new());
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    fn place_held(
+        &mut self,
+        line: WinId,
+        reply: Made,
+        paragraphs: Vec<Message>,
+        after_stop: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_mut() else { return };
+        let m = &mut l.model;
+        let Some(project) = m.project else { return };
+        let held = Held {
+            project,
+            node: reply.id,
+            until: Until::ReplyEnds,
+            paragraphs,
+            after_stop,
+        };
+        let runs = (m.message(reply.id)).is_some_and(|n| n.status == NodeStatus::Streaming);
+        if m.has(reply) && runs {
+            return self.queue.hold_again(line, held);
+        }
+        let message = held.whole();
+        let same_files = |n: &Node| {
+            let mut sent = n.content.attachments.iter();
+            let held = message.files.iter().all(|f| {
+                let (name, size) = attach::key(f);
+                (sent.next())
+                    .is_some_and(|a| (a.kind, &*a.name, a.size) == (f.kind, name, size as u64))
+            });
+            held && sent.all(|a| a.view_id.is_some() || a.kind == AttachmentKind::Note)
+        };
+        let sent = m.nodes.iter().any(|n| {
+            n.parent_id == Some(reply.id)
+                && n.role == Role::User
+                && n.status != NodeStatus::Draft
+                && n.content.text.trim() == message.text.trim()
+                && same_files(n)
+                && m.own_line(n.id).is_some_and(|l| l.head as WinId == line)
+        });
+        if !sent {
+            m.status = QUEUE_IS_BACK.into();
+            self.return_to_box(line, message, cx);
+        }
+    }
+
+    pub(crate) fn unsent_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.kept.look) || !self.on_canvas() {
+            return;
+        }
+        if self.msg_edit.is_none() {
+            self.edit_again(window, cx);
+        }
+        self.steps_again(window, cx);
+        self.about_in_box_again(window, cx);
+        if let Some(win) = self.kept.btw
+            && self.scene.windows.iter().any(|w| w.id == win)
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal && l.model.left_popup.is_none())
+        {
+            self.kept.btw = None;
+            let keys = window.focused(cx);
+            self.open_panel(win, BtwMode::Ask, window, cx);
+            if let Some(keys) = keys {
+                window.focus(&keys);
+            }
+        }
+    }
+
+    fn about_in_box_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(u) = self.kept.abouts.first() else {
+            return;
+        };
+        let (Some(node), What::AboutInBox { text }) = (u.node, u.what.clone()) else {
+            return;
+        };
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let line = m.own_line(node.id).map(|l| (l.head as WinId, l.tip));
+        let free = m.mode == Mode::Normal
+            && m.attachments.is_empty()
+            && self.input.read(cx).text().is_empty()
+            && self.renaming.is_none();
+        let (true, true, Some((win, tip))) = (free, m.has(node), line) else {
+            return;
+        };
+        if self.drafts.get(&win).is_some_and(|d| !d.is_empty()) {
+            return;
+        }
+        self.kept.abouts.remove(0);
+        self.with_live(window, cx, |l| {
+            l.model.select(Some(tip));
+            l.model.arm_description();
+            l.model.prompt.set(&text);
+        });
+    }
+
+    pub(super) fn keep_steps(&mut self, ids: &HashSet<WinId>, cx: &App) {
+        let gone = |id: &WinId| !ids.contains(id);
+        for (&win, &(project, view)) in self.kept.cards.iter().filter(|(id, _)| gone(id)) {
+            if let Some(text) = self
+                .windows
+                .get(&win)
+                .and_then(|w| w.read(cx).step_typed(cx))
+            {
+                self.kept.steps.push(Unsent {
+                    project: Some(project),
+                    node: None,
+                    what: What::Step { view, text },
+                });
+                self.kept.changed = true;
+            }
+        }
+        self.kept.cards.retain(|id, _| !gone(id));
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let m = &l.model;
+        for w in &self.scene.windows {
+            if matches!(w.body, Body::Progress { .. })
+                && !self.kept.cards.contains_key(&w.id)
+                && let Some(project) = m.current_project()
+                && let Some(id) = crate::viewer::view_of_win(w.id)
+                && let Some(v) = m.views.iter().find(|v| v.id == id)
+            {
+                self.kept.cards.insert(w.id, (project.into(), v.into()));
+            }
+        }
+    }
+
+    fn steps_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for u in std::mem::take(&mut self.kept.steps) {
+            let What::Step { view, text } = &u.what else {
+                continue;
+            };
+            let there = self
+                .live_ref()
+                .is_some_and(|l| l.model.card(*view).is_some());
+            let drawn = self.windows.get(&crate::viewer::view_win(view.id));
+            let back = (drawn.filter(|_| there))
+                .is_some_and(|w| w.update(cx, |w, cx| w.step_again(text, window, cx)));
+            if !back {
+                self.kept.steps.push(u);
+            }
+        }
+    }
+
+    pub(super) fn put_edit_away(&mut self, cx: &App) {
+        let Some(edit) = self.msg_edit.take() else {
+            return;
+        };
+        let Some(text) = edit.typed(cx) else { return };
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let was = || self.kept.places.get(&edit.node()).copied();
+        let Some((project, node)) = m.made(edit.node()).or_else(was) else {
+            return;
+        };
+        let reply = edit.mode() == EditMode::ReplyEdit;
+        self.kept.edits.push(Unsent {
+            project: Some(project),
+            node: Some(node),
+            what: What::Edit { reply, text },
+        });
+        self.kept.changed = true;
+        if let Some(l) = self.live_mut() {
+            l.model.notice(EDIT_IS_KEPT.into());
+        }
+    }
+
+    fn edit_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut edits = std::mem::take(&mut self.kept.edits).into_iter();
+        for u in edits.by_ref() {
+            let (Some(node), What::Edit { reply, text }) = (u.node, &u.what) else {
+                continue;
+            };
+            let mode = match reply {
+                true => EditMode::ReplyEdit,
+                false => EditMode::Ask,
+            };
+            let l = self.live_ref().filter(|l| l.model.has(node));
+            let there = l.is_some();
+            let says = l.and_then(|l| l.editable(node.id, mode));
+            if says.is_some_and(|says| says.trim() == text.trim()) {
+                continue;
+            }
+            if there && self.editor_back(node.id, mode, text.clone(), window, cx) {
+                break;
+            }
+            self.kept.edits.push(u);
+        }
+        self.kept.edits.extend(edits);
+    }
+}
+
+fn edited(text: String) -> What {
+    What::Edit { reply: false, text }
+}
+
+fn about_in_box(text: String) -> What {
+    What::AboutInBox { text }
+}
+
+fn asked(text: String) -> What {
+    What::Question { text, open: false }
+}

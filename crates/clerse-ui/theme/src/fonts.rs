@@ -1,11 +1,7 @@
-//! Bundled Geist and Geist Mono (SIL OFL 1.1, see `assets/fonts/`).
-
 use gpui::App;
 use std::borrow::Cow;
 
-/// Family name for interface text.
 pub const UI_FAMILY: &str = "Geist";
-/// Family name for paths, times, commands and code.
 pub const MONO_FAMILY: &str = "Geist Mono";
 
 pub(crate) const FONT_FILES: [&[u8]; 6] = [
@@ -17,7 +13,6 @@ pub(crate) const FONT_FILES: [&[u8]; 6] = [
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];
 
-/// Hand the font bytes to gpui's text system. Failure is not fatal: text falls back to a system font.
 pub fn register(cx: &mut App) {
     let fonts = FONT_FILES.iter().map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {

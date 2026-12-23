@@ -1,18 +1,11 @@
-//! The scrollbar of a Hub list (the UX page's native thin bar, `#float-sb`): a thumb on the
-//! list's right edge that shows while it scrolls and goes [`SHOWN_MS`] after the last move.
-//! Only a sign of where you are; the wheel scrolls.
-
 use super::*;
 use crate::motion;
 use gpui::{
     App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
     Styled, Window, div,
 };
+use std::time::Duration;
 
-/// How long the thumb stays after the list last moved (`data-sc`, `ux.html`).
-pub const SHOWN_MS: u64 = 900;
-
-/// Whether a list scrolled recently. The first offset seen is where it starts, not a scroll.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScrollShown {
     offset: Option<f32>,
@@ -24,12 +17,16 @@ impl ScrollShown {
         if self.offset.replace(offset).is_some_and(|o| o != offset) {
             self.moved_at = Some(now_ms);
         }
-        self.moved_at.is_some_and(|t| now_ms - t < SHOWN_MS as f64)
+        self.moved_at
+            .is_some_and(|t| now_ms - t < motion::LIST_THUMB_MS as f64)
+    }
+
+    fn left(&self, now_ms: f64) -> Duration {
+        let end = (self.moved_at).map_or(0., |t| t + motion::LIST_THUMB_MS as f64);
+        Duration::from_secs_f64((end - now_ms).max(0.) / 1000.)
     }
 }
 
-/// `(top, height)` of the thumb in a box `view` high that scrolls `over` more, `scrolled` of it
-/// gone by. None when nothing overflows.
 pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     if over < 1. || view <= 0. {
         return None;
@@ -40,7 +37,6 @@ pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     Some(((view - h) * (scrolled / over).clamp(0., 1.), h))
 }
 
-/// `body` (a scrolling element already tracked by `handle`) inside `wrap`, with its thumb.
 #[derive(IntoElement)]
 pub struct ThinScroll {
     id: ElementId,
@@ -63,15 +59,18 @@ pub fn thin_scroll(
 
 impl RenderOnce for ThinScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let seen = window.use_keyed_state(self.id, cx, |_, _| ScrollShown::default());
-        // The Hub is never zoomed: the handle's pixels are design px.
+        let seen = window.use_keyed_state(self.id, cx, |_, _| {
+            <(ScrollShown, motion::Redraw)>::default()
+        });
         let scrolled = -f32::from(self.handle.offset().y);
-        let shown = seen.update(cx, |s, _| s.observe(scrolled, motion::now_ms()));
+        let now = motion::now_ms();
+        let (shown, left, redraw) = seen.update(cx, |(s, redraw), _| {
+            (s.observe(scrolled, now), s.left(now), redraw.clone())
+        });
         if !shown {
             return self.wrap;
         }
-        // Frames until it goes.
-        window.request_animation_frame();
+        redraw.after(left, window, cx);
         let span = thumb_span(
             f32::from(self.handle.bounds().size.height),
             f32::from(self.handle.max_offset().height),

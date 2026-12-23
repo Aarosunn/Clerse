@@ -1,27 +1,19 @@
-//! Boxes and wires: `Flow`, `Graph` and `Logic`, all placed by `layered`.
-//!
-//! Flow and graph lines read `a[Label] -> b[Label]: note`; a node is named where it first appears.
-//! A line counts once its string is closed, so the picture grows one whole edge at a time.
-
 use std::collections::HashMap;
 
 use clerse_theme::tokens::*;
 
-use super::{PANEL, marked, strings, text::paragraph};
+use super::{PANEL, WIRE, marked, strings, text::paragraph};
 use crate::lang::Value;
 use crate::layered::{Edge, Layout, Options, layout};
 use crate::motion::{along, length};
 use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
-const WIRE: u32 = LINE_ATTACHMENT;
 const BOX: u32 = PILL;
-pub const HOT: u32 = FOCUS_PILL;
+pub(super) const HOT: u32 = FOCUS_PILL;
 
 #[derive(Default)]
 struct Net {
-    /// (id, label, highlighted)
     nodes: Vec<(String, String, bool)>,
-    /// (from, to, label, arrow at end, arrow at start)
     edges: Vec<(usize, usize, String, bool, bool)>,
 }
 
@@ -30,7 +22,6 @@ impl Net {
         let (s, hot) = marked(s);
         let (id, label) = match s.find(['[', '(', '{']) {
             Some(i) if s.ends_with([']', ')', '}']) && i > 0 => {
-                // One pair of brackets, or mermaid's doubled ones.
                 let mut l = &s[i + 1..s.len() - 1];
                 if l.len() > 2 && l.starts_with(['[', '(', '{']) && l.ends_with([']', ')', '}']) {
                     l = &l[1..l.len() - 1];
@@ -70,7 +61,6 @@ impl Net {
                 None => (rest, None),
             };
             let mut note = String::new();
-            // `-->|note| b`
             if let Some((l, r)) = part
                 .trim_start()
                 .strip_prefix('|')
@@ -97,7 +87,6 @@ impl Net {
     }
 }
 
-/// First place outside brackets where `hit` holds.
 fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in s.char_indices() {
@@ -111,7 +100,6 @@ fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
     None
 }
 
-/// (start, end, points forward, points back) of the first connector.
 fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
     const FORMS: [(&str, bool, bool); 13] = [
         ("<-->", true, true),
@@ -145,7 +133,6 @@ fn flip(p: P) -> P {
     (p.1, p.0)
 }
 
-/// Leave room for the parts of a drawing that sit outside its boxes.
 fn margin(g: Node, m: f32) -> Node {
     let (w, h) = (g.w + 2. * m, g.h + 2. * m);
     let mut o = Node::group("m");
@@ -153,7 +140,7 @@ fn margin(g: Node, m: f32) -> Node {
     o.size(w, h)
 }
 
-pub fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::ui(12.);
     let net = net(lines)?;
@@ -217,7 +204,6 @@ pub fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     Some(margin(g.size(l.size.1, l.size.0), 2.))
 }
 
-/// Same two ends twice: numbered, so each keeps its own key.
 fn edge_key(net: &Net, i: usize, kind: &str) -> String {
     let e = &net.edges[i];
     let nth = net.edges[..i]
@@ -247,8 +233,7 @@ fn wires(g: &mut Node, net: &Net, l: &Layout) {
     }
 }
 
-/// Round nodes, straight edges: `A - B: 4`, `A -> C`. Highlight with `A*`.
-pub fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::medium(12.);
     let net = net(lines)?;
@@ -287,7 +272,6 @@ pub fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         let mut pts = vec![l.nodes[e.0]];
         pts.extend(&l.vias[i]);
         pts.push(l.nodes[e.1]);
-        // The way back beside the way there, not on top of it.
         if twins && pts.len() == 2 {
             let (a, b) = (pts[0], pts[1]);
             let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.);
@@ -347,15 +331,13 @@ pub fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     Some(margin(g.size(l.size.0, l.size.1), 2.))
 }
 
-/// How far from its centre a pill of width `w` ends, towards `to`.
 fn edge_of(w: f32, from: P, to: P) -> f32 {
     let (dx, dy) = ((to.0 - from.0).abs(), (to.1 - from.1).abs());
     let d = dx.hypot(dy).max(0.01);
     19. + (w / 2. - 19.) * dx / d
 }
 
-/// A round node, a pill when its label is long.
-pub fn disc(m: &dyn Measure, key: &str, label: &str, hot: bool, w: f32, at: P) -> Node {
+pub(super) fn disc(m: &dyn Measure, key: &str, label: &str, hot: bool, w: f32, at: P) -> Node {
     let mut n = Node::rect(key, if hot { HOT } else { BOX }, 19.)
         .stroke(
             if hot {
@@ -380,15 +362,12 @@ pub fn disc(m: &dyn Measure, key: &str, label: &str, hot: bool, w: f32, at: P) -
     n
 }
 
-// ---- logic gates
-
 #[derive(Debug, Clone, PartialEq)]
 enum Expr {
     Name(String),
     Gate(String, Vec<Expr>),
 }
 
-/// `XOR(A, B)`, `NOT(A AND B)`, `A & !B`: calls and infix, as either gets written.
 struct Logic {
     c: Vec<char>,
     i: usize,
@@ -456,7 +435,6 @@ impl Logic {
                 Some((op, p)) if p >= least => {
                     let b = self.expr(p + 1)?;
                     a = match a {
-                        // a AND b AND c is one gate.
                         Expr::Gate(o, mut v)
                             if o == op && !op.starts_with('N') && op != "XNOR" && v.len() < 4 =>
                         {
@@ -481,7 +459,6 @@ impl Logic {
                 self.i += 1;
                 let e = self.expr(1)?;
                 self.ws();
-                // Its `)`, unless the text ends first.
                 self.i = (self.i + 1).min(self.c.len());
                 Some(e)
             }
@@ -531,9 +508,7 @@ impl Logic {
 
 #[derive(Default)]
 struct Board {
-    /// (key, what)
     parts: Vec<(String, Part)>,
-    /// (from, to, input pin)
     wires: Vec<(usize, usize, usize)>,
 }
 
@@ -566,7 +541,6 @@ impl Board {
                 self.input(n)
             }
             Expr::Gate(..) => {
-                // The same gate on the same inputs is drawn once.
                 let key = format!("x:{e:?}");
                 match self.parts.iter().position(|p| p.0 == key) {
                     Some(i) => i,
@@ -595,7 +569,6 @@ impl Board {
         let Expr::Gate(op, args) = e else {
             return self.add(e, names, busy);
         };
-        // Its place first, so a loop back to it finds it.
         let at = self.parts.len();
         self.parts
             .push((key.into(), Part::Gate(op.clone(), args.len())));
@@ -617,8 +590,7 @@ fn pin_at(pin: usize, pins: usize) -> f32 {
     (pin as f32 - (pins as f32 - 1.) / 2.) * 18.
 }
 
-/// `Logic(title?, ["S = XOR(A, B)", …])`
-pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     const NAME: Font = Font::medium(13.5);
     let mut names: HashMap<String, Expr> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -658,7 +630,6 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             b.wires.push((at, b.parts.len() - 1, 0));
         }
     }
-    // Inputs first, so they stand in the order they were named.
     let rank = |p: &Part| usize::from(!matches!(p, Part::Input(_)));
     let mut perm: Vec<usize> = (0..b.parts.len()).collect();
     perm.sort_by_key(|i| rank(&b.parts[*i].1));
@@ -710,8 +681,6 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     };
     let mut wires = wires;
     let mut l = place(&wires);
-    // Swapping the inputs of these changes nothing but how the wires cross: take them in the order
-    // they come in.
     for _ in 0..2 {
         let before = wires.clone();
         for (at, (_, p)) in parts.iter().enumerate() {
@@ -723,7 +692,6 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             into.sort_by(|a, b| {
                 let y = |i: usize| {
                     let from = l.nodes[wires[i].0];
-                    // Feedback comes from underneath.
                     if from.0 >= l.nodes[at].0 {
                         f32::MAX
                     } else {
@@ -746,7 +714,6 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
     let mut routes: Vec<Vec<P>> = Vec::new();
     for (i, w) in wires.iter().enumerate() {
         let mut pts = l.edges[i].clone();
-        // Feedback: out of the gate's own output, under everything, and in at the pin.
         if w.0 == w.1 || pts.first().zip(pts.last()).is_some_and(|(a, b)| a.0 > b.0) {
             bottom += 14.;
             let a = l.nodes[w.0];
@@ -782,7 +749,6 @@ pub fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         g.push(n);
         routes.push(pts);
     }
-    // A dot where one signal splits.
     let mut dots: Vec<P> = Vec::new();
     for (i, a) in wires.iter().enumerate() {
         for (j, b) in wires.iter().enumerate().take(i) {
@@ -825,7 +791,6 @@ fn box_w(m: &dyn Measure, op: &str) -> f32 {
     }
 }
 
-/// Where two routes from the same start stop being the same.
 fn part_ways(a: &[P], b: &[P]) -> P {
     let most = length(a).min(length(b));
     let mut d = 0.;
@@ -885,7 +850,6 @@ fn gate(m: &dyn Measure, key: &str, op: &str, pins: usize, w: f32, h: f32) -> No
         }
     }
     if round_back {
-        // The pins reach the hollow back.
         for i in 0..pins {
             let y = c + pin_at(i, pins);
             let t = (y / h).clamp(0., 1.);

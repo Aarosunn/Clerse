@@ -1,0 +1,64 @@
+use super::{DbResult, Store};
+use clerse_protocol::{AgentId, NodeId};
+use rusqlite::{Connection, params};
+use serde::Deserialize;
+
+const KEY: &str = "agent_report";
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct OwedReport {
+    pub agent: AgentId,
+    pub after: NodeId,
+    pub told: Vec<NodeId>,
+}
+
+pub(super) fn owe_on(db: &Connection, agent: AgentId) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO settings (scope, key, value_json)
+         SELECT 'node:' || child_node_id, ?2,
+                json_object('agent', id, 'after', parent_node_id, 'told', json('[]'))
+         FROM agents
+         WHERE id = ?1 AND status IN ('done', 'failed') AND child_node_id IS NOT NULL
+         ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+        params![agent, KEY],
+    )?;
+    Ok(())
+}
+
+pub(super) fn told_on(db: &Connection, agents: &[AgentId], by: NodeId) -> DbResult<()> {
+    for agent in agents {
+        db.execute(
+            "UPDATE settings SET value_json = json_insert(value_json, '$.told[#]', ?3)
+             WHERE key = ?2 AND scope = (SELECT 'node:' || child_node_id FROM agents WHERE id = ?1)",
+            params![agent, KEY, by],
+        )?;
+    }
+    Ok(())
+}
+
+impl Store {
+    pub(crate) fn owe_report(&self, agent: AgentId) {
+        let db = self.db();
+        let mut late = self.late();
+        if !late.agents.contains_key(&agent) {
+            match owe_on(&db, agent) {
+                Ok(()) => {
+                    late.reports.remove(&agent);
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("clerse-daemon: could not keep the report of agent {agent}: {e}");
+                }
+            }
+        }
+        late.reports.insert(agent);
+    }
+
+    pub(crate) fn owed_reports(&self) -> DbResult<Vec<OwedReport>> {
+        self.save_late(&self.db());
+        let rows = self.settings_named(KEY)?.into_iter();
+        Ok(rows
+            .filter_map(|(_, value)| serde_json::from_value(value).ok())
+            .collect())
+    }
+}

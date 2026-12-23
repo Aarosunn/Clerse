@@ -1,12 +1,3 @@
-//! Resizing a loose card by its handles (C6; artifact `.rs-r` / `.rs-b` / `.rs-c`, View index.html
-//! 3690-3694): the right edge changes the width, the bottom edge the height, the corner both, by
-//! the pointer's move over the zoom. While the button is held the new size is a session override
-//! (`UiState::win_size`); the release saves it once as the View's placement (`canvas.set` w / h).
-//! The press, the held move and the release reach it through `canvas::drag::Hold`. A double-click
-//! on a handle puts a new View's size back where it stands, saved the same way.
-//! Tiles have no handles of their own: a section's edges and gutters size them (`canvas::drag`).
-//! Not undoable: the artifact has no undo for a View's resize.
-
 use clerse_theme::components::HitZone;
 use gpui::{Context, Pixels, Point};
 
@@ -15,14 +6,10 @@ use crate::canvas::drag::Hold;
 use crate::canvas::scene::{Rect, Win, WinId};
 use crate::chat::live::Live;
 
-/// A View's smallest size (artifact `Math.max(300, …)` / `Math.max(220, …)`, index.html 3690).
 pub const VIEW_MIN: (f32, f32) = (300., 220.);
 
-/// The status line after a double-click put the default size back.
 const SAY_RESET: &str = "View back to a new View's size";
 
-/// A resize in progress: which View, by which handle, the pointer where it was pressed, and the
-/// View's size then (canvas px).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Resize {
     pub id: WinId,
@@ -31,9 +18,6 @@ pub struct Resize {
     pub start: (f32, f32),
 }
 
-/// The size a window `start` (canvas px) takes when the pointer moved `delta` screen px from
-/// the press on handle `zone` at camera `zoom`: the right edge changes only the width, the
-/// bottom only the height, the corner both; never below `min`.
 pub fn resized(
     start: (f32, f32),
     delta: (f32, f32),
@@ -50,14 +34,10 @@ pub fn resized(
     }
 }
 
-/// Whether window `w` shows resize handles: an open View that stands free. A minimised one has no
-/// edges, and a pinned file is not saved, so it has none either.
 pub fn resizable(w: &Win) -> bool {
     crate::viewer::view_of_win(w.id).is_some() && w.section.is_none() && !w.folded
 }
 
-/// View `id` stands at `rect` (`View::place`, one undo step); nothing is sent when it already
-/// does.
 fn save_rect(l: &mut Live, id: WinId, rect: Rect) {
     let Some(v) = crate::viewer::view_of_win(id) else {
         return;
@@ -65,14 +45,12 @@ fn save_rect(l: &mut Live, id: WinId, rect: Rect) {
     let chat = (l.model.views.iter())
         .find(|x| x.id == v)
         .and_then(|x| x.node_id)
-        .map_or(0, |n| crate::viewer::root(&l.model, n));
+        .map_or(0, |n| crate::btw::root_of(&l.model, n));
     let calls = crate::viewer::place::put(&mut l.model, v, Some(rect), chat, "resize View");
     l.send_all(calls);
 }
 
 impl Workbench {
-    /// A press on handle `zone` (an edge or the corner) of View `id` (live mode, [`resizable`]):
-    /// the resize starts from its drawn size.
     pub(crate) fn start_resize(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         let w = (self.scene.windows.iter()).find(|w| w.id == id && resizable(w));
         if let Some(rect) = w.map(|w| w.rect)
@@ -87,20 +65,17 @@ impl Workbench {
         }
     }
 
-    /// A double-click on a handle of View `id`: a new View's size where it stands, saved once
-    /// (artifact index.html 3694).
     pub(crate) fn reset_size(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.win_hold = None;
         let w = (self.scene.windows.iter()).find(|w| w.id == id && resizable(w));
         let Some(rect) = w.map(|w| w.rect) else {
             return;
         };
-        // A new View's size beside its chat (`vwSize`).
         let chat_h = (crate::viewer::view_of_win(id))
             .zip(self.live_ref())
             .and_then(|(v, l)| {
                 let n = l.model.views.iter().find(|x| x.id == v)?.node_id?;
-                let root = crate::viewer::root(&l.model, n) as WinId;
+                let root = crate::btw::root_of(&l.model, n) as WinId;
                 self.scene
                     .windows
                     .iter()
@@ -119,8 +94,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The held handle of resize `r` moved to `to`: the View takes its new size now (a session
-    /// override).
     pub(crate) fn resize_window(&mut self, r: Resize, to: Point<Pixels>, cx: &mut Context<Self>) {
         let d = to - r.from;
         let size = resized(
@@ -137,15 +110,14 @@ impl Workbench {
         }
     }
 
-    /// The button came up on resize `r`: if it changed the size, that is saved once as the
-    /// View's placement (where it is drawn, at its new size); the override goes.
     pub(crate) fn end_resize(&mut self, r: Resize) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let Some((w, h)) = l.ui.win_size.remove(&r.id) else {
-            return; // a press without a move
+            return;
         };
+        self.keep_camera = true;
         l.dirty = true;
         if let Some(at) = self.scene.windows.iter().find(|w| w.id == r.id) {
             save_rect(l, r.id, Rect { w, h, ..at.rect });
@@ -207,38 +179,24 @@ mod tests {
 
     fn win(id: WinId, kind: WinKind, folded: bool) -> Win {
         Win {
-            id,
-            section: None,
-            kind,
-            title: "w".into(),
-            meta: None,
             status: crate::canvas::scene::TabStatus::None,
-            turn_time: None,
-            mode: None,
             folded,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            agents: None,
-            scale: 1.,
-            branch: None,
-            chat: false,
-            rect: Rect {
-                x: 0.,
-                y: 0.,
-                w: 600.,
-                h: 500.,
-            },
-            body: crate::canvas::scene::Body::Empty,
+            pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
+            ..Win::new(
+                id,
+                kind,
+                "w",
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 600.,
+                    h: 500.,
+                },
+                crate::canvas::scene::Body::Empty,
+            )
         }
     }
 
-    /// A chat or branch is sized by its section (`canvas::drag`), a View in the Views tile by
-    /// the tile: only a View that stands free has handles of its own.
     #[test]
     fn only_an_open_free_view_is_resizable() {
         let view = crate::viewer::view_win(1);
@@ -252,9 +210,5 @@ mod tests {
         );
         assert!(!resizable(&win(1, WinKind::Thread, false)), "chat");
         assert!(!resizable(&win(5, WinKind::Thread, false)), "branch");
-        assert!(
-            !resizable(&win(crate::derive::pinned_win(0), WinKind::File, false)),
-            "pinned file"
-        );
     }
 }

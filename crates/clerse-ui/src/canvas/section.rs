@@ -1,73 +1,49 @@
-//! A chat's section: one box that tiles the chat, its open branches and its Views (UX page
-//! `C.sect`, `tileNow`). Pure geometry over the stored [`SectionLayout`]; no gpui, no model.
-//!
-//! The chat is one whole column, at the left end (the right one when flipped). Every other tile
-//! is a leaf of the section's split tree (`canvas::split_tree`): each open branch, and one Views
-//! window.
-//!
-//! Two steps, both pure:
-//! - [`settle`] fits a stored layout to the tiles that are open now. A tile that is gone leaves
-//!   (its place is remembered in `away`), a new one joins the row: a branch after the last
-//!   branch, the Views window last. The section grows and shrinks by what came and went, so every
-//!   other tile keeps its size, and it never gets smaller than its tiles' minimums.
-//! - [`solve`] turns the settled layout into rects and gutters.
-//!
-//! The stored layout changes only when the owner arranges the section (a gutter, an edge, a move)
-//! or it is pushed: until then every frame settles the same stored layout, so a tile that closes
-//! and opens again is back exactly where it was.
+//! A chat's section (ADR 0028): one box that tiles the chat, its branches, its agents and shells
+//! windows and its Views windows.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashSet};
 
 use clerse_protocol::{
-    CanvasLayout, NodeId, SectionLayout, SectionTile, SplitDir, TileSide, TileTree,
+    AwayTile, CanvasLayout, NodeId, SectionLayout, SectionTile, SectionWas, SplitDir, TileSide,
+    TileTree, TileWidth, ViewId, ViewsWindowId,
 };
 
 use crate::canvas::layout;
 use crate::canvas::relax::{self, ChatSection, Mover};
 use crate::canvas::scene::{Rect, SectionId, WinId};
 use crate::canvas::split_tree::{
-    Area, Mins, fix_widths, insert_at, lay, min_h, min_w, recall, remove, set_share, split,
+    self, Area, Edge, Giving, Mins, beside, cut, lay, min_h, min_w, move_gutter, own_w, push,
+    recall, remove, share_widths, split,
 };
+use crate::canvas::views_window;
 use crate::derive::NO_CHAT;
+use crate::viewer::panel::{self, CardLayout, CardTree};
 
-/// Between tiles (`TG`), and between the tiles and the section's edges (`TPAD`).
 pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
-/// Above the tiles, under the section's top edge (`THEAD`); a chat's subagent strip adds to it.
 pub const HEAD: f64 = 12.;
-/// The folder tab every tile starts with (`T_CTAB`).
+const ALONE_PAD: f64 = 28.;
+const ALONE_HEAD: f64 = 50.;
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
-/// A chat or a branch is at least this wide (`T_CHAT_MIN`), a branch this tall (`T_BR_MIN`).
 pub const CHAT_MIN_W: f64 = 390.;
+pub const CHAT_MIN_H: f64 = 300.;
 pub const BRANCH_MIN_H: f64 = 440.;
-/// The Views window's least size (`T_COL_MIN`, `T_TILE_MIN`), and its height folded (`FOLD_P`).
 pub const VIEWS_MIN_W: f64 = 340.;
 pub const VIEWS_MIN_H: f64 = 200.;
-pub const VIEWS_FOLDED_H: f64 = TAB + 22.;
-/// A section folded to its tab is this tall (`SFOLD_H`).
-pub const FOLDED_H: f64 = 56.;
-/// A held tile or chat starts moving after the pointer travelled this far (screen px).
-pub const TILE_DRAG_SLOP: f32 = 6.;
-/// A section alone with its chat is at least this tall inside (`tMin`).
 const INNER_MIN_H: f64 = 250.;
-/// Default width for a Views window beside a chat, and the chat's part when the section is first
-/// laid out with Views already open (`cw0`).
 const VIEWS_W: f64 = 620.;
 const CHAT_PART: f64 = 0.52;
-/// With Views, the default section is at least this tall inside.
 const VIEWS_HOME_H: f64 = 300.;
+const AWAY_KEPT: usize = 64;
 
-/// A chat's first layout (`S.def`): what a double-click on a gutter or an edge puts back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Home {
     pub chat_w: f64,
     pub views_w: f64,
-    /// The section's height.
     pub h: f64,
 }
 
 impl Home {
-    /// For a chat made at `size`; `views`: it already has Views when it is first laid out.
     pub fn new(size: (f32, f32), views: bool) -> Self {
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         let chat_w = if views {
@@ -82,7 +58,6 @@ impl Home {
         }
     }
 
-    /// The layout of a chat `root` nobody arranged yet, its section's top-left at `at`.
     pub fn layout(&self, root: NodeId, at: (f64, f64)) -> SectionLayout {
         SectionLayout {
             root,
@@ -91,201 +66,364 @@ impl Home {
             w: self.chat_w + 2. * PAD,
             h: self.h,
             chat_w: self.chat_w,
+            col: TileTree::Leaf(SectionTile::Chat),
             tree: None,
+            widths: vec![TileWidth {
+                tile: SectionTile::Chat,
+                w: self.chat_w,
+            }],
             away: vec![],
-            flipped: false,
-            folded: false,
-            views_open: false,
-            views_folded: false,
-            views_name: String::new(),
-            views_tree: None,
-            views_away: vec![],
+            windows: vec![],
+            stacks: vec![],
         }
     }
 
-    /// `s` back at its first layout where it stands (`layoutDefault`): every tile in the row at
-    /// its first size, the chat first. What is folded and the Views window's name stay.
     pub fn reset(&self, s: &SectionLayout) -> SectionLayout {
+        let mut windows = s.windows.clone();
+        for w in &mut windows {
+            (w.tree, w.away) = (None, vec![]);
+        }
         SectionLayout {
-            folded: s.folded,
-            views_open: s.views_open,
-            views_folded: s.views_folded,
-            views_name: s.views_name.clone(),
+            windows,
+            stacks: s.stacks.clone(),
             ..self.layout(s.root, (s.x, s.y))
         }
     }
 }
 
-/// What is open in a section now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Open {
-    /// Its open branches, in the order they join the row: oldest first.
     pub branches: Vec<NodeId>,
-    /// It has an open View.
-    pub views: bool,
-    /// The room the chat's subagent strip takes above the tiles.
-    pub strip_h: f64,
+    pub agents: Vec<SectionTile>,
+    pub views: Vec<ViewId>,
+    pub resting: Vec<ViewId>,
 }
 
 impl Open {
-    /// The room between the section's top edge and its tiles.
-    fn head(&self) -> f64 {
-        HEAD + self.strip_h
-    }
-
     fn tiles(&self, s: &SectionLayout) -> Vec<SectionTile> {
-        let views = (self.views || s.views_open).then_some(SectionTile::Views);
+        let views = (s.windows.iter())
+            .filter(|w| views_window::shown(s, self, w.id))
+            .map(|w| SectionTile::Views(w.id));
+        let agents = (self.agents.iter()).copied().filter(|t| match owner(*t) {
+            Some(n) => n == s.root || self.branches.contains(&n),
+            None => false,
+        });
         (self.branches.iter().map(|&b| SectionTile::Branch(b)))
             .chain(views)
+            .chain(agents)
             .collect()
     }
 }
 
-// ---------------------------------------------------------------- the tiles' minimums
-
-/// The tiles beside the chat. `views_folded`: the Views window is only its tab.
-fn tile_mins(views_folded: bool) -> Mins<SectionTile> {
-    fn w(t: &SectionTile) -> f64 {
-        match t {
-            SectionTile::Branch(_) => CHAT_MIN_W,
-            SectionTile::Views => VIEWS_MIN_W,
-        }
-    }
-    fn h(t: &SectionTile) -> f64 {
-        match t {
-            SectionTile::Branch(_) => BRANCH_MIN_H,
-            SectionTile::Views => VIEWS_MIN_H,
-        }
-    }
-    fn h_folded(t: &SectionTile) -> f64 {
-        match t {
-            SectionTile::Branch(_) => BRANCH_MIN_H,
-            SectionTile::Views => VIEWS_FOLDED_H,
-        }
-    }
-    Mins {
-        w,
-        h: if views_folded { h_folded } else { h },
-        gap: GAP,
+fn owner(t: SectionTile) -> Option<NodeId> {
+    match t {
+        SectionTile::Agents(n) | SectionTile::Shells(n) => Some(n),
+        _ => None,
     }
 }
 
-/// Tile `t` joins the row (`tAddTop`): the Views window last, a branch before it.
+fn is_views(t: &SectionTile) -> bool {
+    matches!(t, SectionTile::Views(_))
+}
+
+const TILES: Mins<SectionTile> = Mins {
+    w: |t| match t {
+        SectionTile::Views(_) => VIEWS_MIN_W,
+        _ => CHAT_MIN_W,
+    },
+    h: |t| match t {
+        SectionTile::Views(_) => VIEWS_MIN_H,
+        SectionTile::Chat => CHAT_MIN_H,
+        _ => BRANCH_MIN_H,
+    },
+    gap: GAP,
+};
+
+fn own(widths: &[TileWidth], t: SectionTile) -> f64 {
+    (widths.iter().find(|w| w.tile == t)).map_or(0., |w| w.w)
+}
+
+pub(super) fn set_own(s: &mut SectionLayout, t: SectionTile, w: f64) {
+    match s.widths.iter_mut().find(|o| o.tile == t) {
+        Some(o) => o.w = w,
+        None => s.widths.push(TileWidth { tile: t, w }),
+    }
+}
+
+pub(super) fn chat_own(s: &SectionLayout) -> f64 {
+    own(&s.widths, SectionTile::Chat)
+}
+
+fn leaves(s: &SectionLayout) -> Vec<SectionTile> {
+    (s.col.leaves().into_iter())
+        .chain(s.tree.iter().flat_map(|t| t.leaves()))
+        .copied()
+        .collect()
+}
+
+pub(super) fn has(s: &SectionLayout, t: SectionTile) -> bool {
+    s.col.leaves().contains(&&t) || s.tree.as_ref().is_some_and(|n| n.leaves().contains(&&t))
+}
+
+fn areas(s: &SectionLayout) -> (Area, Area) {
+    let col = Area {
+        x: s.x + PAD,
+        y: s.y + HEAD,
+        w: s.chat_w,
+        h: s.h - HEAD - PAD,
+    };
+    let tree = Area {
+        x: col.x + s.chat_w + GAP,
+        w: s.w - 2. * PAD - GAP - s.chat_w,
+        ..col
+    };
+    (col, tree)
+}
+
+fn boxes(s: &SectionLayout) -> Vec<(SectionTile, Area)> {
+    let (col, right) = areas(s);
+    let mut out = lay(&s.col, col, &TILES).tiles;
+    if let Some(t) = &s.tree {
+        out.extend(lay(t, right, &TILES).tiles);
+    }
+    out
+}
+
+/// The rule for widths of ADR 0028. `had`: a tile stood right of the chat before the change.
+fn fit(s: &mut SectionLayout, had: bool) {
+    let mc = min_w(&s.col, &TILES);
+    let widths = std::mem::take(&mut s.widths);
+    let own = |t: &SectionTile| own(&widths, *t);
+    let inner = s.w - 2. * PAD;
+    match &mut s.tree {
+        None => s.chat_w = inner.max(mc),
+        Some(tree) => {
+            let (mt, all) = (min_w(tree, &TILES), own_w(tree, &own, &TILES));
+            let chat = own(&SectionTile::Chat);
+            let want = if had { inner } else { chat.max(mc) + GAP + all };
+            let inner = want.max(mc + GAP + mt);
+            let free = inner - GAP;
+            s.chat_w = cut((chat, mc), (all, mt), free, Giving::SecondFirst);
+            s.w = inner + 2. * PAD;
+            share_widths(tree, free - s.chat_w, &own, &TILES);
+        }
+    }
+    if s.tree.is_none() {
+        s.w = s.chat_w + 2. * PAD;
+    }
+    share_widths(&mut s.col, s.chat_w, &own, &TILES);
+    s.widths = widths;
+}
+
+fn fit_height(s: &mut SectionLayout) {
+    s.h = s.h.max(least_h(s, 0.) + HEAD + PAD);
+}
+
+fn least_h(s: &SectionLayout, alone: f64) -> f64 {
+    let col = match &s.col {
+        TileTree::Leaf(_) => alone,
+        n => min_h(n, &TILES).max(alone),
+    };
+    (s.tree.as_ref()).map_or(col, |t| col.max(min_h(t, &TILES)))
+}
+
+fn leave(s: &mut SectionLayout, t: SectionTile) {
+    let mut away = if s.col.leaves().contains(&&t) {
+        let (rest, away) = remove(s.col.clone(), t);
+        s.col = rest.unwrap_or(TileTree::Leaf(SectionTile::Chat));
+        away
+    } else {
+        let Some(tree) = s.tree.take() else {
+            return;
+        };
+        let (rest, away) = remove(tree, t);
+        s.tree = rest;
+        away
+    };
+    if s.tree.is_none() && away.is_none() {
+        away = Some(AwayTile {
+            tile: t,
+            beside: vec![],
+            side: TileSide::Right,
+            share: 0.5,
+            section: Some(SectionWas {
+                w: s.w,
+                chat_w: chat_own(s),
+            }),
+        });
+    }
+    s.away.retain(|a| a.tile != t);
+    s.away.extend(away);
+}
+
+fn come_back(s: &mut SectionLayout, t: SectionTile, had: &mut bool) -> bool {
+    let Some(i) = s.away.iter().position(|a| a.tile == t) else {
+        return false;
+    };
+    let mut m = s.away.remove(i);
+    if s.tree.is_none()
+        && let Some(was) = m.section
+        && was.chat_w == chat_own(s)
+    {
+        s.w = was.w;
+        *had = true;
+    }
+    if s.tree.is_none() && m.beside.is_empty() {
+        s.tree = Some(TileTree::Leaf(t));
+        return true;
+    }
+    let in_col = (m.beside.first()).is_some_and(|k| s.col.leaves().contains(&k));
+    let here: Vec<SectionTile> = if in_col {
+        s.col.leaves().into_iter().copied().collect()
+    } else {
+        (s.tree.iter()).flat_map(|n| n.leaves()).copied().collect()
+    };
+    m.beside.retain(|k| !is_views(k) || here.contains(k));
+    if in_col {
+        recall(&mut s.col, &m)
+    } else {
+        s.tree.as_mut().is_some_and(|n| recall(n, &m))
+    }
+}
+
+pub fn forget(s: &mut SectionLayout, t: SectionTile) {
+    s.away.retain(|a| a.tile != t);
+    forget_old(s);
+}
+
 fn join(tree: Option<TileTree<SectionTile>>, t: SectionTile) -> TileTree<SectionTile> {
     let new = TileTree::Leaf(t);
     let Some(tree) = tree else {
         return new;
     };
-    let views = TileTree::Leaf(SectionTile::Views);
-    if t != SectionTile::Views {
-        if tree == views {
-            return split(SplitDir::Row, 0.5, new, views);
+    let all_views = |n: &TileTree<SectionTile>| n.leaves().into_iter().all(is_views);
+    if !is_views(&t) {
+        if all_views(&tree) {
+            return split(SplitDir::Row, 0.5, new, tree);
         }
-        if let TileTree::Split(s) = &tree
-            && s.dir == SplitDir::Row
-            && s.b == views
-        {
-            let TileTree::Split(s) = tree else {
-                unreachable!("matched a split above")
-            };
+        if let TileTree::Split(s) = tree {
             let s = *s;
-            return split(
-                SplitDir::Row,
-                s.share,
-                split(SplitDir::Row, 0.5, s.a, new),
-                views,
-            );
+            return if s.dir == SplitDir::Row && all_views(&s.b) {
+                split(s.dir, s.share, join(Some(s.a), t), s.b)
+            } else {
+                let tree = split(s.dir, s.share, s.a, s.b);
+                split(SplitDir::Row, 0.5, tree, new)
+            };
         }
     }
     split(SplitDir::Row, 0.5, tree, new)
 }
 
-// ---------------------------------------------------------------- the section
+fn sound(s: &mut SectionLayout) {
+    let all = leaves(s);
+    if !s.col.chat_on_top() || all.iter().collect::<HashSet<_>>().len() != all.len() {
+        s.col = TileTree::Leaf(SectionTile::Chat);
+        s.tree = None;
+    }
+    let here = leaves(s);
+    s.away.retain(|a| !here.contains(&a.tile));
+}
 
-/// Fit stored layout `s` to what is open now.
 pub fn settle(s: &SectionLayout, home: &Home, open: &Open) -> SectionLayout {
-    let mut s = s.clone();
-    if open.views {
-        // With Views in it the window lives and goes with them.
-        s.views_open = false;
-    }
-    let mins = tile_mins(s.views_folded);
-    let mut width: HashMap<SectionTile, f64> = match &s.tree {
-        Some(t) => (lay(t, tiles_area(&s, open.head()), &mins).tiles.iter())
-            .map(|(t, r)| (*t, r.w))
-            .collect(),
-        None => HashMap::new(),
-    };
-    let tiles = open.tiles(&s);
-    let mut resized = false;
+    settle_from(s.clone(), s.tree.is_some(), home, open)
+}
 
-    let gone: Vec<SectionTile> = (s.tree.iter().flat_map(|t| t.leaves()))
-        .filter(|t| !tiles.contains(t))
-        .copied()
+pub(super) fn settle_from(
+    mut s: SectionLayout,
+    mut had: bool,
+    home: &Home,
+    open: &Open,
+) -> SectionLayout {
+    sound(&mut s);
+    let bare = |s: &SectionLayout, t| s.widths.iter().all(|w| w.tile != t);
+    if leaves(&s).into_iter().any(|t| bare(&s, t)) {
+        for (t, r) in boxes(&s) {
+            if bare(&s, t) {
+                set_own(&mut s, t, r.w);
+            }
+        }
+    }
+    views_window::settle(&mut s, open);
+
+    let tiles = open.tiles(&s);
+    for t in leaves(&s).into_iter().skip(1) {
+        if !tiles.contains(&t) {
+            leave(&mut s, t);
+        }
+    }
+    let known: Vec<SectionTile> = (s.away.iter().rev())
+        .map(|a| a.tile)
+        .filter(|t| tiles.contains(t))
         .collect();
-    for t in gone {
-        let Some(tree) = s.tree.take() else {
-            break;
-        };
-        let (rest, away) = remove(tree, t, width[&t]);
-        // A tile beside its neighbour takes its width with it; a stacked one leaves its room.
-        resized |=
-            (away.as_ref()).is_none_or(|a| matches!(a.side, TileSide::Left | TileSide::Right));
-        s.tree = rest;
-        s.away.retain(|a| a.tile != t);
-        s.away.extend(away);
+    for t in known {
+        come_back(&mut s, t, &mut had);
     }
-    let here = |s: &SectionLayout, t: SectionTile| {
-        (s.tree.as_ref()).is_some_and(|tree| tree.leaves().contains(&&t))
-    };
     for t in tiles {
-        if here(&s, t) {
+        if has(&s, t) {
             continue;
         }
-        let at = s.away.iter().position(|a| a.tile == t);
-        let memory = at.map(|i| s.away.remove(i));
-        if let (Some(tree), Some(m)) = (&mut s.tree, &memory)
-            && recall(tree, m)
-        {
-            width.insert(t, m.w);
-            resized |= matches!(m.side, TileSide::Left | TileSide::Right);
-            continue;
+        if bare(&s, t) {
+            let w = if is_views(&t) {
+                home.views_w
+            } else {
+                chat_own(&s)
+            };
+            set_own(&mut s, t, w);
         }
-        let first = match t {
-            SectionTile::Branch(_) => s.chat_w,
-            SectionTile::Views => home.views_w,
-        };
-        width.insert(t, first);
-        s.tree = Some(join(s.tree.take(), t));
-        resized = true;
+        let by = owner(t).map(SectionTile::Branch);
+        let tree = s.tree.take();
+        s.tree = Some(match (by, tree) {
+            (Some(b), Some(n)) if n.leaves().contains(&&b) => {
+                split_tree::insert_at(n, b, t, TileSide::Right)
+            }
+            (Some(_), Some(n)) => beside(n, t, TileSide::Left, 0.5),
+            (_, n) => join(n, t),
+        });
     }
-    if resized {
-        let beside = (s.tree.as_mut()).map_or(0., |t| GAP + fix_widths(t, &width, GAP));
-        s.w = s.chat_w + beside + 2. * PAD;
+    if had && s.tree.is_none() {
+        s.w = home.chat_w + 2. * PAD;
     }
-    // Never under what its tiles need: the section grows instead.
-    if let Some(tree) = &s.tree {
-        let (w, h) = (min_w(tree, &mins), min_h(tree, &mins));
-        s.w = s.w.max(CHAT_MIN_W + GAP + w + 2. * PAD);
-        s.h = s.h.max(h + open.head() + PAD);
-        s.chat_w = (s.chat_w.round()).clamp(CHAT_MIN_W, s.w - 2. * PAD - GAP - w);
-    } else {
-        s.chat_w = s.w - 2. * PAD;
-    }
+    fit(&mut s, had);
+    fit_height(&mut s);
+    settle_cards(&mut s, open);
+    forget_old(&mut s);
     s
 }
 
-/// Where the tiles beside the chat go, the tiles starting `head` under the section's top.
-fn tiles_area(s: &SectionLayout, head: f64) -> Area {
-    Area {
-        x: s.x + PAD + if s.flipped { 0. } else { s.chat_w + GAP },
-        y: s.y + head,
-        w: s.w - 2. * PAD - GAP - s.chat_w,
-        h: s.h - head - PAD,
+fn settle_cards(s: &mut SectionLayout, open: &Open) {
+    for (t, r) in boxes(s) {
+        let SectionTile::Views(id) = t else {
+            continue;
+        };
+        if let Some(w) = s.windows.iter_mut().find(|w| w.id == id) {
+            let cards = views_window::open_cards(w, open);
+            let mut tree = CardTree::of(w);
+            tree.settle(&cards, card_room(r));
+            tree.store(w);
+        }
     }
 }
 
-/// A gutter the pointer can drag: the room between two neighbours.
+fn card_room(tile: Area) -> Rect {
+    panel::room(under_tab(tile).into())
+}
+
+fn under_tab(r: Area) -> Area {
+    Area {
+        y: r.y + TAB,
+        h: (r.h - TAB).max(0.),
+        ..r
+    }
+}
+
+fn forget_old(s: &mut SectionLayout) {
+    let old = s.away.len().saturating_sub(AWAY_KEPT);
+    s.away.drain(..old);
+    let here = leaves(s);
+    let away = &s.away;
+    (s.widths).retain(|w| here.contains(&w.tile) || away.iter().any(|a| a.tile == w.tile));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gutter {
     pub which: GutterId,
@@ -295,306 +433,228 @@ pub struct Gutter {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GutterId {
-    /// Between the chat and the rest.
     Chat,
-    /// Between the two children of a split (its place in [`Laid::splits`]).
-    Split(usize),
+    Col(usize),
+    Tree(usize),
+    Card(ViewsWindowId, usize),
 }
 
-/// A settled section as it is drawn (canvas px).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Solved {
-    /// The section's box; its folder tab stands above it.
     pub frame: Rect,
-    /// The chat's tile. A tile's box starts with its folder tab.
     pub chat: Rect,
     pub tiles: Vec<(SectionTile, Rect)>,
+    pub cards: Vec<(ViewsWindowId, CardLayout)>,
     pub gutters: Vec<Gutter>,
 }
 
 impl Solved {
     pub fn tile(&self, t: SectionTile) -> Option<Rect> {
+        if t == SectionTile::Chat {
+            return Some(self.chat);
+        }
         self.tiles.iter().find(|(k, _)| *k == t).map(|(_, r)| *r)
     }
+
+    pub fn all(&self) -> impl Iterator<Item = (SectionTile, Rect)> + '_ {
+        std::iter::once((SectionTile::Chat, self.chat)).chain(self.tiles.iter().copied())
+    }
+
+    pub fn card(&self, v: ViewId) -> Option<Rect> {
+        self.cards.iter().find_map(|(_, c)| c.rect(v))
+    }
 }
 
-/// The rects of settled layout `s`.
-pub fn solve(s: &SectionLayout, open: &Open) -> Solved {
-    let head = open.head();
-    let area = tiles_area(s, head);
-    let chat = Area {
-        x: s.x + PAD + if s.flipped { area.w + GAP } else { 0. },
-        y: area.y,
-        w: s.chat_w,
-        h: area.h,
-    };
-    // Between two columns the gutter starts under their tabs.
-    let under_tabs = |r: Area| Area {
-        y: r.y + TAB,
-        h: r.h - TAB,
-        ..r
-    };
-    let mut out = Solved {
-        frame: Area {
-            x: s.x,
-            y: s.y,
-            w: s.w,
-            h: s.h,
+pub fn solve(s: &SectionLayout) -> Solved {
+    let (col, right) = areas(s);
+    let left = lay(&s.col, col, &TILES);
+    let rest = s.tree.as_ref().map(|t| lay(t, right, &TILES));
+    let gutter = |which, dir, area| Gutter {
+        which,
+        dir,
+        rect: match dir {
+            SplitDir::Row => under_tab(area),
+            SplitDir::Column => area,
         }
         .into(),
-        chat: chat.into(),
-        tiles: vec![],
-        gutters: vec![],
     };
-    out.frame.h = frame(s).h;
-    let Some(tree) = (s.tree.as_ref()).filter(|_| !s.folded) else {
-        return out;
-    };
-    let laid = lay(tree, area, &tile_mins(s.views_folded));
-    out.tiles = (laid.tiles.into_iter())
-        .map(|(t, mut r)| {
-            if t == SectionTile::Views && s.views_folded {
-                r.h = VIEWS_FOLDED_H;
-            }
-            (t, r.into())
-        })
-        .collect();
-    out.gutters.push(Gutter {
-        which: GutterId::Chat,
-        dir: SplitDir::Row,
-        rect: under_tabs(Area {
-            x: if s.flipped {
-                area.x + area.w
-            } else {
-                area.x - GAP
-            },
+    let mut gutters = vec![];
+    if rest.is_some() {
+        let area = Area {
+            x: right.x - GAP,
             w: GAP,
-            ..area
-        })
-        .into(),
-    });
-    out.gutters
-        .extend(laid.splits.iter().enumerate().map(|(i, p)| {
-            Gutter {
-                which: GutterId::Split(i),
-                dir: p.dir,
-                rect: match p.dir {
-                    SplitDir::Row => under_tabs(p.area),
-                    SplitDir::Column => p.area,
-                }
-                .into(),
-            }
-        }));
-    out
-}
-
-// ---------------------------------------------------------------- gestures
-
-/// `s` (as pressed) with gutter `g` moved by `(dx, dy)` canvas px.
-pub fn drag_gutter(
-    s: &SectionLayout,
-    open: &Open,
-    g: GutterId,
-    (dx, dy): (f64, f64),
-) -> SectionLayout {
-    let mut s = s.clone();
-    let mins = tile_mins(s.views_folded);
-    let area = tiles_area(&s, open.head());
-    let Some(tree) = &mut s.tree else {
-        return s;
+            ..right
+        };
+        gutters.push(gutter(GutterId::Chat, SplitDir::Row, area));
+    }
+    let splits = |l: &split_tree::Laid<SectionTile>, id: fn(usize) -> GutterId| -> Vec<Gutter> {
+        (l.splits.iter().enumerate())
+            .map(|(i, p)| gutter(id(i), p.dir, p.area))
+            .collect()
     };
-    match g {
-        GutterId::Chat => {
-            let most = (s.w - 2. * PAD - GAP - min_w(tree, &mins)).max(CHAT_MIN_W);
-            let dx = if s.flipped { -dx } else { dx };
-            s.chat_w = (s.chat_w + dx).round().clamp(CHAT_MIN_W, most);
-        }
-        GutterId::Split(i) => {
-            let laid = lay(tree, area, &mins);
-            if let Some(p) = laid.splits.get(i) {
-                let d = match p.dir {
-                    SplitDir::Row => dx,
-                    SplitDir::Column => dy,
-                };
-                set_share(tree, i, (p.a + d).clamp(p.a_min, p.a_max) / p.free);
-            }
-        }
-    }
-    s
-}
+    gutters.extend(splits(&left, GutterId::Col));
+    gutters.extend(rest.iter().flat_map(|l| splits(l, GutterId::Tree)));
 
-/// `s` (as pressed) with its right edge moved by `dx` and its bottom edge by `dy`, not under what
-/// its tiles need (`tMin`); the chat keeps its part of the width.
-pub fn drag_edges(s: &SectionLayout, open: &Open, (dx, dy): (f64, f64)) -> SectionLayout {
-    let mut s = s.clone();
-    let mins = tile_mins(s.views_folded);
-    let (w, h) = (s.tree.as_ref()).map_or((0., 0.), |t| (GAP + min_w(t, &mins), min_h(t, &mins)));
-    let part = s.chat_w / (s.w - 2. * PAD);
-    s.w = (s.w + dx).round().max(CHAT_MIN_W + w + 2. * PAD);
-    s.h = (s.h + dy)
-        .round()
-        .max(INNER_MIN_H.max(h) + open.head() + PAD);
-    s.chat_w = ((s.w - 2. * PAD) * part).round();
-    settled_width(&mut s, w);
-    s
-}
-
-/// Keep the chat's column between its minimum and what leaves the other tiles theirs
-/// (`beside`: their least width with the gap, 0 alone).
-fn settled_width(s: &mut SectionLayout, beside: f64) {
-    let inner = s.w - 2. * PAD;
-    s.chat_w = s.chat_w.clamp(CHAT_MIN_W.min(inner), inner - beside);
-}
-
-/// What a held tile is dropped onto: the chat, or another tile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Onto {
-    Chat,
-    Tile(SectionTile),
-}
-
-/// Which of `cands` the pointer at `at` points to and which of its edges is nearest
-/// (`dropSide`): the nearest box (0 when inside), then the nearest of its four edges, in the
-/// order left, right, top, bottom on a tie. `None` while the pointer is on `own`, the held
-/// tile's place (it stays).
-pub fn drop_side(cands: &[(Onto, Rect)], at: (f32, f32), own: Rect) -> Option<(Onto, TileSide)> {
-    if own.contains(at) {
-        return None;
-    }
-    let mut best = None;
-    let mut best_d = f32::INFINITY;
-    for &(k, r) in cands.iter().filter(|(_, r)| r.w > 0. && r.h > 0.) {
-        let dx = (r.x - at.0).max(0.).max(at.0 - r.x - r.w);
-        let dy = (r.y - at.1).max(0.).max(at.1 - r.y - r.h);
-        let d = dx * dx + dy * dy;
-        if d >= best_d {
+    let mut chat = col.into();
+    let mut tiles = vec![];
+    let mut cards = vec![];
+    for (t, r) in left
+        .tiles
+        .into_iter()
+        .chain(rest.into_iter().flat_map(|l| l.tiles))
+    {
+        if t == SectionTile::Chat {
+            chat = r.into();
             continue;
         }
-        best_d = d;
-        let nx = ((at.0 - r.x) / r.w).clamp(0., 1.);
-        let ny = ((at.1 - r.y) / r.h).clamp(0., 1.);
-        let m = nx.min(1. - nx).min(ny).min(1. - ny);
-        let side = if m == nx {
-            TileSide::Left
-        } else if m == 1. - nx {
-            TileSide::Right
-        } else if m == ny {
-            TileSide::Top
-        } else {
-            TileSide::Bottom
+        tiles.push((t, r.into()));
+        let SectionTile::Views(id) = t else {
+            continue;
         };
-        best = Some((k, side));
+        if let Some(w) = s.windows.iter().find(|w| w.id == id) {
+            let laid = CardTree::of(w).lay(card_room(r));
+            gutters.extend(laid.gutters.iter().enumerate().map(|(i, g)| Gutter {
+                which: GutterId::Card(id, i),
+                dir: g.dir,
+                rect: g.rect,
+            }));
+            cards.push((id, laid));
+        }
     }
-    best
+    Solved {
+        frame: frame(s),
+        chat,
+        tiles,
+        cards,
+        gutters,
+    }
 }
 
-/// `tree` with tile `t` taken out and put on `side` of `onto` (`tMove`). Onto the chat it takes
-/// the first place beside it, half the room: the row's first tile (its last when the section is
-/// flipped, so it still stands next to the chat). `None` when that changes nothing.
-pub fn move_tile(
-    tree: &TileTree<SectionTile>,
-    t: SectionTile,
-    onto: Onto,
-    side: TileSide,
-    flipped: bool,
-) -> Option<TileTree<SectionTile>> {
-    let (rest, _) = remove(tree.clone(), t, 0.);
-    let moved = match (onto, rest) {
-        (Onto::Chat, None) => TileTree::Leaf(t),
-        (Onto::Chat, Some(rest)) if flipped => split(SplitDir::Row, 0.5, rest, TileTree::Leaf(t)),
-        (Onto::Chat, Some(rest)) => split(SplitDir::Row, 0.5, TileTree::Leaf(t), rest),
-        (Onto::Tile(k), Some(rest)) => insert_at(rest, k, t, side),
-        (Onto::Tile(_), None) => return None,
-    };
-    (moved != *tree).then_some(moved)
-}
-
-/// Tile `t` of section `d` held with the pointer at `at` (canvas px): the layout a drop there
-/// gives and the box the tile takes in it (the see-through landing box), or `None` when the
-/// drop changes nothing.
-pub fn tile_drop(d: &Drawn, t: SectionTile, at: (f32, f32)) -> Option<(SectionLayout, Rect)> {
-    let s = &d.layout;
-    let tree = s.tree.as_ref().filter(|_| !s.folded)?;
-    let now = solve(s, &d.open);
-    let own = now.tile(t)?;
-    let cands: Vec<(Onto, Rect)> = std::iter::once((Onto::Chat, now.chat))
-        .chain(
-            (now.tiles.iter())
-                .filter(|(k, _)| *k != t)
-                .map(|&(k, r)| (Onto::Tile(k), r)),
-        )
-        .collect();
-    let (onto, side) = drop_side(&cands, at, own)?;
-    let side = if onto == Onto::Chat {
-        TileSide::Right
-    } else {
-        side
-    };
-    let moved = move_tile(tree, t, onto, side, s.flipped)?;
-    let new = settle(
-        &SectionLayout {
-            tree: Some(moved),
-            ..s.clone()
-        },
-        &d.home,
-        &d.open,
+fn set_col(s: &mut SectionLayout, start: &SectionLayout, cw: f64, edge: Edge) {
+    let right = |s: &SectionLayout, cw: f64| s.w - 2. * PAD - GAP - cw;
+    let was = (start.chat_w, right(start, start.chat_w));
+    let now = (cw, right(s, cw));
+    s.chat_w = cw;
+    let row = SplitDir::Row;
+    push(
+        &mut s.col,
+        &start.col,
+        (was.0, now.0),
+        Edge::Last,
+        row,
+        &TILES,
     );
-    let mark = solve(&new, &d.open).tile(t)?;
-    Some((new, mark))
-}
-
-/// The main chat of section `d` held by its tab with the pointer at `at` (canvas px): past the
-/// section's middle it goes to that end of the row. The flip a drop there gives and the box the
-/// chat takes then, or `None` (it stays: the pointer is on its own half, or off the section).
-pub fn chat_drop(d: &Drawn, at: (f32, f32)) -> Option<(bool, Rect)> {
-    let s = &d.layout;
-    let f = frame(s);
-    let want = at.0 > f.x + f.w / 2.;
-    if s.tree.is_none() || s.folded || !f.contains(at) || want == s.flipped {
-        return None;
+    if let (Some(n), Some(o)) = (&mut s.tree, &start.tree) {
+        push(n, o, (was.1, now.1), edge, row, &TILES);
     }
-    let head = d.open.head();
-    let inner = s.w - 2. * PAD;
-    let mark = Area {
-        x: s.x + PAD + if want { inner - s.chat_w } else { 0. },
-        y: s.y + head,
-        w: s.chat_w,
-        h: s.h - head - PAD,
-    };
-    Some((want, mark.into()))
 }
 
-/// What a held tile or chat shows while it is dragged (`UiState::section_drop`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct SectionDrop {
-    /// The section's chat.
-    pub root: NodeId,
-    pub held: Held,
-    /// The see-through box where it would land; `None`: a drop here changes nothing.
-    pub mark: Option<Rect>,
+fn col_range(s: &SectionLayout) -> (f64, f64) {
+    let least = min_w(&s.col, &TILES);
+    let rest = (s.tree.as_ref()).map_or(0., |t| GAP + min_w(t, &TILES));
+    (least, least.max(s.w - 2. * PAD - rest))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Held {
-    /// A branch tile, by its window, drawn this far (canvas px) from its place.
-    Tile(WinId, (f32, f32)),
-    /// The main chat by its tab: it dims where it is.
-    Chat,
-    /// The Views window by its tab: it dims where it is, and a blob follows the pointer.
-    Views,
+fn by_hand(s: &mut SectionLayout, start: &SectionLayout) {
+    let (was, now) = (boxes(start), boxes(s));
+    if was.iter().zip(&now).any(|(a, b)| a.1.w != b.1.w) {
+        for (t, r) in now {
+            set_own(s, t, r.w);
+        }
+        fit(s, s.tree.is_some());
+    }
 }
 
-// ---------------------------------------------------------------- the canvas's sections
+pub fn drag_gutter(start: &SectionLayout, g: GutterId, by: (f64, f64)) -> SectionLayout {
+    let mut s = start.clone();
+    let (col, right) = areas(start);
+    let (lo, hi) = col_range(start);
+    let to = |over: f64| (start.chat_w + over).clamp(lo, hi);
+    match g {
+        GutterId::Chat if start.tree.is_none() => return s,
+        GutterId::Chat => {
+            let cw = (start.chat_w + by.0).round().clamp(lo, hi);
+            if by.0 != 0. {
+                set_col(&mut s, start, cw, Edge::First);
+            }
+        }
+        GutterId::Col(i) => {
+            let mut n = s.col.clone();
+            let size = (col.w, col.h);
+            move_gutter(&mut n, &start.col, size, i, by, &TILES, &mut |n, over| {
+                if over < 0. || start.tree.is_none() {
+                    return 0.;
+                }
+                set_col(&mut s, start, to(over), Edge::First);
+                n.clone_from(&s.col);
+                s.chat_w - start.chat_w
+            });
+            s.col = n;
+        }
+        GutterId::Tree(i) => {
+            let Some(from) = &start.tree else {
+                return s;
+            };
+            let mut n = from.clone();
+            let size = (right.w, right.h);
+            move_gutter(&mut n, from, size, i, by, &TILES, &mut |n, over| {
+                if over > 0. {
+                    return 0.;
+                }
+                set_col(&mut s, start, to(over), Edge::First);
+                if let Some(t) = &s.tree {
+                    n.clone_from(t);
+                }
+                s.chat_w - start.chat_w
+            });
+            s.tree = Some(n);
+        }
+        GutterId::Card(id, i) => {
+            let tile = (boxes(start).into_iter()).find(|(t, _)| *t == SectionTile::Views(id));
+            let window = s.windows.iter_mut().find(|w| w.id == id);
+            if let (Some((_, r)), Some(w)) = (tile, window) {
+                let mut cards = CardTree::of(w);
+                cards.move_gutter(i, by, card_room(r));
+                cards.store(w);
+            }
+            return s;
+        }
+    }
+    by_hand(&mut s, start);
+    s
+}
 
-/// A chat's section as drawn: what gestures start from.
+pub fn drag_edges(start: &SectionLayout, (dx, dy): (f64, f64)) -> SectionLayout {
+    let mut s = start.clone();
+    let (_, right) = areas(start);
+    if dx != 0. {
+        let col = min_w(&start.col, &TILES);
+        let rest = start.tree.as_ref().map(|t| min_w(t, &TILES));
+        let least = col + rest.map_or(0., |r| GAP + r) + 2. * PAD;
+        s.w = (start.w + dx).round().max(least);
+        let inner = s.w - 2. * PAD;
+        let cw = rest.map_or(inner, |r| inner - GAP - (right.w + s.w - start.w).max(r));
+        set_col(&mut s, start, cw, Edge::Last);
+    }
+    if dy != 0. {
+        s.h = ((start.h + dy).round()).max(least_h(start, INNER_MIN_H) + HEAD + PAD);
+        let size = (right.h, s.h - HEAD - PAD);
+        let down = SplitDir::Column;
+        push(&mut s.col, &start.col, size, Edge::Last, down, &TILES);
+        if let (Some(n), Some(o)) = (&mut s.tree, &start.tree) {
+            push(n, o, size, Edge::Last, down, &TILES);
+        }
+    }
+    by_hand(&mut s, start);
+    s
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawn {
     pub id: SectionId,
-    /// The settled layout (its `root` is the chat; 0: the empty project's "New chat").
     pub layout: SectionLayout,
     pub home: Home,
     pub open: Open,
-    /// Windows of all the chat's drawn Views, the ones standing free too.
     pub views: Vec<WinId>,
 }
 
@@ -603,34 +663,38 @@ impl Drawn {
         frame(&self.layout)
     }
 
-    /// The tiles open in it, whatever their order.
+    pub fn footprint(&self) -> Rect {
+        footprint(&self.layout)
+    }
+
     pub fn same_tiles(&self, other: &Drawn) -> bool {
-        let set = |d: &Drawn| -> std::collections::HashSet<SectionTile> {
-            d.open.tiles(&d.layout).into_iter().collect()
+        let set = |d: &Drawn| -> HashSet<SectionTile> {
+            let place = |t| match t {
+                SectionTile::Views(w) => {
+                    let stack = d.layout.stacks.iter().find(|k| k.tabs.contains(&w));
+                    let first = stack.and_then(|k| k.tabs.iter().copied().min());
+                    SectionTile::Views(first.unwrap_or(w))
+                }
+                t => t,
+            };
+            leaves(&d.layout).into_iter().map(place).collect()
         };
         set(self) == set(other)
     }
 }
 
-/// The box of section `now` when its tiles are not the ones it had in `was` (a tile came or
-/// went: UX page `refit`), so the camera can fit it; `None` when they are the same, or its chat
-/// was not drawn before.
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
-    (!before.same_tiles(now)).then(|| now.frame())
+    let wider = before.layout.w != now.layout.w;
+    (wider && !before.same_tiles(now)).then(|| now.footprint())
 }
 
-/// The box of the selected chat's section `now` when the chats on the canvas changed (one was
-/// made, reopened or closed: UX page `fitChat(C, true)`), so the camera can show it at the zoom
-/// the user holds. `None` for the same chats, and while no real chat was drawn before (opening a
-/// canvas keeps its saved camera; an empty project's first chat takes the "New chat" window's
-/// place), unless `now` is a chat that was closed at the last derive (`was_closed`) coming back:
-/// it is shown even when only the "New chat" window was drawn before it.
 pub fn chats_changed(
     was: &[Drawn],
     all: &[Drawn],
     now: &Drawn,
     was_closed: &BTreeSet<NodeId>,
+    left: Option<NodeId>,
 ) -> Option<Rect> {
     let roots = |d: &[Drawn]| -> BTreeSet<NodeId> {
         (d.iter().map(|s| s.layout.root))
@@ -638,52 +702,76 @@ pub fn chats_changed(
             .collect()
     };
     let (before, after) = (roots(was), roots(all));
-    let closed = !before.is_subset(&after);
+    let closed = left.is_some_and(|r| before.contains(&r) && !after.contains(&r));
     let opened = !before.contains(&now.layout.root);
     let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
-    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.frame())
+    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.footprint())
 }
 
-/// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
-/// other chats' sections, closed ones too), at their left edge (UX page `placeBelow`). It is
-/// placed once and stored; `None` with no other chat.
 pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
-    let frames = || others.iter().filter(|s| s.root != new.root).map(frame);
-    let x = frames().map(|r| r.x).reduce(f32::min)?;
-    let bottom = frames().map(|r| r.y + r.h).reduce(f32::max)?;
+    let others = || others.iter().filter(|s| s.root != new.root);
+    let bottom = (others().map(footprint).map(|r| r.y + r.h)).reduce(f32::max)?;
     Some(SectionLayout {
-        x: f64::from(x),
-        y: f64::from(layout::next_top(bottom)),
+        x: others().map(|s| s.x).reduce(f64::min)?,
+        y: top_under(bottom),
         ..new.clone()
     })
 }
 
-/// A section's box: its tab and a strip while it is folded (`SFOLD_H`; its stored height is the
-/// one it unfolds to).
+pub fn top_under(bottom: f32) -> f64 {
+    f64::from(layout::next_top(bottom)) - HEAD
+}
+
+pub fn alone(s: &SectionLayout) -> bool {
+    s.tree.is_none() && s.col.leaves().len() == 1 && s.away.is_empty() && s.windows.is_empty()
+}
+
+pub fn footprint(s: &SectionLayout) -> Rect {
+    match alone(s) {
+        true => areas(s).0.into(),
+        false => boxed(s),
+    }
+}
+
 pub fn frame(s: &SectionLayout) -> Rect {
+    match alone(s) {
+        true => around(footprint(s)),
+        false => boxed(s),
+    }
+}
+
+pub fn around(chat: Rect) -> Rect {
+    let (m, top) = (ALONE_PAD as f32, ALONE_HEAD as f32);
+    Rect {
+        x: chat.x - m,
+        y: chat.y - top,
+        w: chat.w + 2. * m,
+        h: chat.h + top + m,
+    }
+}
+
+fn boxed(s: &SectionLayout) -> Rect {
     Rect {
         x: s.x as f32,
         y: s.y as f32,
         w: s.w as f32,
-        h: if s.folded { FOLDED_H } else { s.h } as f32,
+        h: s.h as f32,
     }
 }
 
-/// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
-/// new places, when `changed` is how one of them is now. `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
-    changed: Option<&SectionLayout>,
+    changed: &[SectionLayout],
     mover: Option<Mover>,
 ) -> Vec<SectionLayout> {
-    let now = |d: &Drawn| match changed {
-        Some(c) if c.root == d.layout.root => c.clone(),
-        _ => d.layout.clone(),
+    let now = |d: &Drawn| {
+        let c = changed.iter().find(|c| c.root == d.layout.root);
+        c.unwrap_or(&d.layout).clone()
     };
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {
             id: d.id,
-            rects: vec![frame(&now(d))],
+            rects: vec![footprint(&now(d))],
         })
         .collect();
     let deltas = relax::relax(&boxes, mover);
@@ -698,7 +786,6 @@ pub fn pushed(
         .collect()
 }
 
-/// `layout` with sections `new` stored, each in the place of the one its chat had.
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
     let mut out = layout.clone();
     for s in new {
@@ -707,546 +794,10 @@ pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
             None => out.sections.push(s.clone()),
         }
     }
+    let new: Vec<NodeId> = new.iter().map(|s| s.root).collect();
+    out.one_place(&new);
     out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ROOT: NodeId = 1;
-    const B1: SectionTile = SectionTile::Branch(2);
-    const B2: SectionTile = SectionTile::Branch(3);
-    const VIEWS: SectionTile = SectionTile::Views;
-
-    fn home() -> Home {
-        Home::new((860., 900.), false)
-    }
-    fn first() -> SectionLayout {
-        home().layout(ROOT, (368., 112.))
-    }
-    fn open(branches: &[i64], views: bool) -> Open {
-        Open {
-            branches: branches.to_vec(),
-            views,
-            strip_h: 0.,
-        }
-    }
-    fn settled(o: &Open) -> SectionLayout {
-        settle(&first(), &home(), o)
-    }
-    fn xywh(r: Rect) -> (f32, f32, f32, f32) {
-        (r.x, r.y, r.w, r.h)
-    }
-    /// Each tile and its width, left to right.
-    fn widths(s: &SectionLayout, o: &Open) -> Vec<(SectionTile, f32)> {
-        (solve(s, o).tiles.iter()).map(|(t, r)| (*t, r.w)).collect()
-    }
-
-    /// A chat alone fills its section: 14 at the sides and below, 12 above.
-    #[test]
-    fn a_chat_alone_fills_its_section() {
-        let o = open(&[], false);
-        let r = solve(&settled(&o), &o);
-        assert_eq!(xywh(r.frame), (368., 112., 888., 926.));
-        assert_eq!(xywh(r.chat), (382., 124., 860., 900.));
-        assert!(r.tiles.is_empty() && r.gutters.is_empty());
-    }
-
-    /// C23: the chat, two branches and the Views window stand in one row, 14 apart.
-    #[test]
-    fn main_two_branches_and_views_stand_in_a_row() {
-        let o = open(&[2, 3], true);
-        let s = settled(&o);
-        let r = solve(&s, &o);
-        assert_eq!(xywh(r.chat), (382., 124., 860., 900.));
-        assert_eq!(
-            r.tiles
-                .iter()
-                .map(|(t, r)| (*t, xywh(*r)))
-                .collect::<Vec<_>>(),
-            [
-                (B1, (1256., 124., 860., 900.)),
-                (B2, (2130., 124., 860., 900.)),
-                (VIEWS, (3004., 124., 620., 900.)),
-            ]
-        );
-        assert_eq!(
-            r.frame.w,
-            14. + 860. + 14. + 860. + 14. + 860. + 14. + 620. + 14.
-        );
-        // One gutter per neighbour pair, under the tabs.
-        let mut xs: Vec<f32> = r.gutters.iter().map(|g| g.rect.x).collect();
-        xs.sort_by(f32::total_cmp);
-        assert_eq!(xs, [1242., 2116., 2990.]);
-        assert!((r.gutters.iter()).all(|g| (g.rect.y, g.rect.w, g.rect.h) == (150., 14., 874.)));
-    }
-
-    /// The Views window stays last when a branch opens after it.
-    #[test]
-    fn a_branch_opens_before_the_views_window() {
-        let with_views = settled(&open(&[], true));
-        let o = open(&[2, 3], true);
-        let s = settle(&with_views, &home(), &o);
-        assert_eq!(widths(&s, &o), [(B1, 860.), (B2, 860.), (VIEWS, 620.)]);
-    }
-
-    /// A chat that already has Views when it is first laid out shares its width with them.
-    #[test]
-    fn a_chat_that_starts_with_views_is_narrower() {
-        let home = Home::new((860., 900.), true);
-        let o = open(&[], true);
-        let s = settle(&home.layout(ROOT, (0., 0.)), &home, &o);
-        assert_eq!(solve(&s, &o).chat.w, 777.);
-        assert_eq!(widths(&s, &o), [(VIEWS, 703.)]);
-        // A small chat with Views still gets 300 px of height.
-        assert_eq!(Home::new((390., 250.), true).h, 300. + HEAD + PAD);
-    }
-
-    /// C24: a tile that comes or goes changes the section by its own width, no other tile's.
-    #[test]
-    fn a_tile_that_comes_or_goes_takes_only_its_own_width() {
-        let one = settled(&open(&[2], false));
-        assert_eq!(one.w, first().w + 14. + 860.);
-        let o = open(&[2, 3], false);
-        let two = settle(&one, &home(), &o);
-        assert_eq!(two.w, one.w + 14. + 860.);
-        assert_eq!(two.chat_w, 860.);
-        let o = open(&[3], false);
-        let back = settle(&two, &home(), &o);
-        assert_eq!((back.w, back.chat_w), (one.w, 860.));
-        assert_eq!(widths(&back, &o), [(B2, 860.)]);
-        assert_eq!(settle(&two, &home(), &open(&[], false)).w, first().w);
-    }
-
-    /// C24: a section too small for its tiles' minimums grows to them.
-    #[test]
-    fn minimums_grow_the_section() {
-        let mut s = home().layout(ROOT, (0., 0.));
-        (s.w, s.h, s.chat_w) = (500., 300., 472.);
-        s.tree = Some(split(
-            SplitDir::Column,
-            0.5,
-            TileTree::Leaf(B1),
-            TileTree::Leaf(VIEWS),
-        ));
-        let o = open(&[2], true);
-        let s = settle(&s, &home(), &o);
-        assert_eq!(s.w, 390. + 14. + 390. + 28.);
-        assert_eq!(s.h, 440. + 14. + 200. + 26.);
-        let r = solve(&s, &o);
-        assert_eq!(r.chat.w, 390.);
-        assert_eq!((r.tiles[0].1.h, r.tiles[1].1.h), (440., 200.));
-    }
-
-    /// C25: a tile that left comes back beside the same neighbour, on its side, at its width.
-    #[test]
-    fn a_tile_comes_back_where_it_was() {
-        let o = open(&[2, 3], true);
-        let mut s = settled(&o);
-        // B1 | B2 to 1000 | 720, then B2 goes and comes back.
-        s = drag_gutter(&s, &o, GutterId::Split(0), (140., 0.));
-        let before = widths(&s, &o);
-        assert_eq!(before, [(B1, 1000.), (B2, 720.), (VIEWS, 620.)]);
-        let without = settle(&s, &home(), &open(&[2], true));
-        assert_eq!(without.away.len(), 1);
-        let again = settle(&without, &home(), &o);
-        assert_eq!(widths(&again, &o), before);
-        assert_eq!((again.w, again.chat_w), (s.w, s.chat_w));
-        assert!(again.away.is_empty());
-    }
-
-    /// C25: a stacked tile leaves its room to the other and takes its share back.
-    #[test]
-    fn a_stacked_tile_gives_and_takes_its_share() {
-        let mut s = first();
-        (s.w, s.h) = (1762., 1226.);
-        s.tree = Some(split(
-            SplitDir::Column,
-            0.6,
-            TileTree::Leaf(B1),
-            TileTree::Leaf(VIEWS),
-        ));
-        let o = open(&[2], true);
-        let before = solve(&settle(&s, &home(), &o), &o);
-        let folded = settle(&s, &home(), &open(&[2], false));
-        assert_eq!((folded.w, folded.h), (s.w, s.h));
-        assert_eq!(solve(&folded, &open(&[2], false)).tiles[0].1.h, 1200.);
-        assert_eq!(solve(&settle(&folded, &home(), &o), &o), before);
-    }
-
-    /// C25: when its neighbours are gone too, a tile joins the row instead.
-    #[test]
-    fn a_tile_without_its_neighbour_joins_the_row() {
-        let s = settle(&settled(&open(&[2, 3], false)), &home(), &open(&[2], false));
-        let o = open(&[3, 4], false);
-        let s = settle(&s, &home(), &o);
-        assert_eq!(s.tree.as_ref().unwrap().leaves().len(), 2);
-        assert_eq!(s.w, 3. * 860. + 2. * 14. + 28.);
-    }
-
-    /// C27: the chat's gutter moves the border between the chat and the rest, to their minimums.
-    #[test]
-    fn the_chat_gutter_shares_the_width() {
-        let o = open(&[2], false);
-        let s = settled(&o);
-        let d = drag_gutter(&s, &o, GutterId::Chat, (-100., 30.));
-        assert_eq!((d.chat_w, d.w), (760., s.w));
-        assert_eq!(widths(&d, &o), [(B1, 960.)]);
-        let least = drag_gutter(&s, &o, GutterId::Chat, (-9e3, 0.));
-        assert_eq!(least.chat_w, 390.);
-        let most = drag_gutter(&s, &o, GutterId::Chat, (9e3, 0.));
-        assert_eq!(widths(&most, &o), [(B1, 390.)]);
-    }
-
-    /// C27: a split's gutter keeps its children's sum and their minimums, in both directions.
-    #[test]
-    fn a_split_gutter_shares_two_tiles() {
-        let o = open(&[2, 3], false);
-        let s = settled(&o);
-        let d = drag_gutter(&s, &o, GutterId::Split(0), (9e3, 0.));
-        assert_eq!(widths(&d, &o), [(B1, 1330.), (B2, 390.)]);
-        let mut s = s;
-        s.h = 1226.;
-        s.tree = Some(split(
-            SplitDir::Column,
-            0.5,
-            TileTree::Leaf(B1),
-            TileTree::Leaf(B2),
-        ));
-        let d = drag_gutter(&s, &o, GutterId::Split(0), (0., 50.));
-        let r = solve(&d, &o);
-        assert_eq!((r.tiles[0].1.h, r.tiles[1].1.h), (643., 543.));
-        assert_eq!(r.gutters[1].dir, SplitDir::Column);
-        assert_eq!(xywh(r.gutters[1].rect), (1256., 767., 1734., 14.));
-    }
-
-    /// C28: an edge scales every tile and stops at what they need.
-    #[test]
-    fn an_edge_scales_the_tiles() {
-        let o = open(&[2], false);
-        let s = settled(&o);
-        let d = drag_edges(&s, &o, (-400., 100.));
-        assert_eq!((d.w, d.h), (s.w - 400., s.h + 100.));
-        // The chat keeps its part of the inner width, gap included: 860 / 1734 of 1334.
-        assert_eq!(solve(&d, &o).chat.w, 662.);
-        assert_eq!(widths(&d, &o), [(B1, 658.)]);
-        let least = drag_edges(&s, &o, (-9e3, -9e3));
-        assert_eq!((least.w, least.h), (390. + 14. + 390. + 28., 440. + 26.));
-        let alone = drag_edges(&first(), &open(&[], false), (-9e3, -9e3));
-        assert_eq!((alone.w, alone.h, alone.chat_w), (418., 276., 390.));
-    }
-
-    /// C29: the default puts every tile back in the row at its first size, the chat first.
-    #[test]
-    fn the_default_layout_undoes_every_arrangement() {
-        let o = open(&[2, 3], true);
-        let mut s = settled(&o);
-        s = drag_gutter(&s, &o, GutterId::Split(1), (200., 0.));
-        s = drag_edges(&s, &o, (300., -200.));
-        (s.flipped, s.views_folded) = (true, true);
-        (s.x, s.y) = (50., 60.);
-        let d = settle(&home().reset(&s), &home(), &o);
-        assert_eq!((d.x, d.y, d.w, d.h), (50., 60., settled(&o).w, 926.));
-        assert_eq!(widths(&d, &o), [(B1, 860.), (B2, 860.), (VIEWS, 620.)]);
-        assert!(!d.flipped && d.views_folded);
-    }
-
-    /// Flipped: the chat is the right column, and its gutter follows the pointer.
-    #[test]
-    fn a_flipped_section_has_the_chat_right() {
-        let o = open(&[2], false);
-        let mut s = settled(&o);
-        s.flipped = true;
-        let r = solve(&s, &o);
-        assert_eq!((r.tiles[0].1.x, r.chat.x), (382., 1256.));
-        assert_eq!(r.gutters[0].rect.x, 1242.);
-        let d = drag_gutter(&s, &o, GutterId::Chat, (100., 0.));
-        assert_eq!(solve(&d, &o).gutters[0].rect.x, 1342.);
-        assert_eq!(d.chat_w, 760.);
-    }
-
-    /// The Views window folded is its tab and a strip; unfolded it has its size again.
-    #[test]
-    fn a_folded_views_window_is_a_strip() {
-        let o = open(&[], true);
-        let mut s = settled(&o);
-        s.views_folded = true;
-        assert_eq!(solve(&s, &o).tile(VIEWS).unwrap().h, 48.);
-        s.views_folded = false;
-        assert_eq!(solve(&s, &o).tile(VIEWS).unwrap().h, 900.);
-    }
-
-    /// P4: an open Views window without a View is a tile; its first View takes it over.
-    #[test]
-    fn an_empty_views_window_stays_until_it_has_a_view() {
-        let mut s = first();
-        s.views_open = true;
-        let empty = settle(&s, &home(), &open(&[], false));
-        assert_eq!(empty.tree, Some(TileTree::Leaf(VIEWS)));
-        let used = settle(&empty, &home(), &open(&[], true));
-        assert!(!used.views_open);
-        assert_eq!(settle(&used, &home(), &open(&[], false)).tree, None);
-    }
-
-    /// The subagent strip pushes the tiles down inside the same box.
-    #[test]
-    fn the_subagent_strip_stands_above_the_tiles() {
-        let mut o = open(&[2], false);
-        o.strip_h = 30.;
-        let r = solve(&settled(&o), &o);
-        assert_eq!((r.chat.y, r.chat.h), (154., 870.));
-        assert_eq!((r.tiles[0].1.y, r.frame.h), (154., 926.));
-    }
-
-    fn drawn(s: SectionLayout, o: Open) -> Drawn {
-        Drawn {
-            id: crate::canvas::layout::MAIN,
-            layout: s,
-            home: home(),
-            open: o,
-            views: vec![],
-        }
-    }
-
-    /// C32: folded, the section is its tab on a 56 px strip with no tiles or gutters; it keeps the
-    /// height it unfolds to.
-    #[test]
-    fn a_folded_section_is_a_56_px_strip() {
-        let o = open(&[2], true);
-        let mut s = settled(&o);
-        s.folded = true;
-        let r = solve(&s, &o);
-        assert_eq!(xywh(r.frame), (368., 112., s.w as f32, 56.));
-        assert!(r.tiles.is_empty() && r.gutters.is_empty());
-        assert_eq!(frame(&s).h, 56.);
-        assert_eq!(settle(&s, &home(), &o).h, 926., "the stored height stays");
-        assert_eq!(drawn(s.clone(), o.clone()).frame().h, 56.);
-        s.folded = false;
-        assert_eq!(solve(&s, &o).frame.h, 926.);
-    }
-
-    /// C34 (`dropSide`): the nearest box, then its nearest edge; nothing on the tile's own place.
-    #[test]
-    fn the_nearest_edge_of_the_nearest_tile_takes_the_drop() {
-        let r = |x: f32| Rect {
-            x,
-            y: 0.,
-            w: 100.,
-            h: 200.,
-        };
-        let cands = [(Onto::Chat, r(0.)), (Onto::Tile(B1), r(200.))];
-        let own = r(400.);
-        assert_eq!(drop_side(&cands, (450., 50.), own), None);
-        assert_eq!(
-            drop_side(&cands, (10., 100.), own),
-            Some((Onto::Chat, TileSide::Left))
-        );
-        assert_eq!(
-            drop_side(&cands, (290., 100.), own),
-            Some((Onto::Tile(B1), TileSide::Right))
-        );
-        assert_eq!(
-            drop_side(&cands, (250., 5.), own),
-            Some((Onto::Tile(B1), TileSide::Top))
-        );
-        assert_eq!(
-            drop_side(&cands, (250., 195.), own),
-            Some((Onto::Tile(B1), TileSide::Bottom))
-        );
-        // Off every box: the nearest one, clamped to its edge.
-        assert_eq!(
-            drop_side(&cands, (330., 100.), own),
-            Some((Onto::Tile(B1), TileSide::Right))
-        );
-    }
-
-    /// C34 (`tMove`): onto a tile it splits that tile on the side; onto the chat it goes first
-    /// beside the chat (last when flipped); a move that changes nothing is none.
-    #[test]
-    fn a_tile_moves_beside_another_or_next_to_the_chat() {
-        let row = |a, b| split(SplitDir::Row, 0.5, TileTree::Leaf(a), TileTree::Leaf(b));
-        let t = row(B1, B2);
-        assert_eq!(
-            move_tile(&t, B2, Onto::Chat, TileSide::Right, false),
-            Some(row(B2, B1))
-        );
-        assert_eq!(move_tile(&t, B1, Onto::Chat, TileSide::Left, false), None);
-        assert_eq!(
-            move_tile(&t, B1, Onto::Chat, TileSide::Right, true),
-            Some(row(B2, B1))
-        );
-        assert_eq!(
-            move_tile(&t, B1, Onto::Tile(B2), TileSide::Bottom, false),
-            Some(split(
-                SplitDir::Column,
-                0.5,
-                TileTree::Leaf(B2),
-                TileTree::Leaf(B1)
-            ))
-        );
-        assert_eq!(
-            move_tile(&t, B1, Onto::Tile(B2), TileSide::Left, false),
-            None
-        );
-    }
-
-    /// C34: the landing box is the place and size the tile takes after the drop.
-    #[test]
-    fn the_landing_box_is_where_the_tile_lands() {
-        let o = open(&[2, 3], false);
-        let d = drawn(settled(&o), o.clone());
-        let r = solve(&d.layout, &o);
-        let b1 = r.tile(B1).unwrap();
-        // Onto the lower half of B1's bottom edge: B2 stacks under B1.
-        let (new, mark) = tile_drop(&d, B2, (b1.x + b1.w / 2., b1.y + b1.h - 5.)).unwrap();
-        assert_eq!(solve(&new, &o).tile(B2), Some(mark));
-        // B2's room went to B1 when it left, so the pair stacks across the whole row.
-        let b2 = r.tile(B2).unwrap();
-        assert_eq!((mark.x, mark.w), (b1.x, b1.w + 14. + b2.w));
-        assert!(mark.y > b1.y);
-        // On its own place: no drop.
-        assert_eq!(tile_drop(&d, B2, (b2.x + 5., b2.y + 5.)), None);
-    }
-
-    /// C35: the chat held past the section's middle lands at the other end; on its own half, or
-    /// off the section, it stays.
-    #[test]
-    fn the_chat_lands_at_the_end_the_pointer_is_past_the_middle_of() {
-        let o = open(&[2], false);
-        let d = drawn(settled(&o), o.clone());
-        let f = d.frame();
-        let mid = f.x + f.w / 2.;
-        assert_eq!(chat_drop(&d, (mid - 10., 500.)), None);
-        assert_eq!(chat_drop(&d, (mid + 10., -500.)), None, "off the section");
-        let (flipped, mark) = chat_drop(&d, (mid + 10., 500.)).unwrap();
-        assert!(flipped);
-        let s = SectionLayout {
-            flipped,
-            ..d.layout.clone()
-        };
-        assert_eq!(solve(&s, &o).chat, mark);
-        let alone = drawn(settled(&open(&[], false)), open(&[], false));
-        assert_eq!(
-            chat_drop(&alone, (f.x + f.w - 5., 500.)),
-            None,
-            "nothing to swap with"
-        );
-    }
-
-    /// Whatever opens, closes and is dragged: tiles stand side by side without a hole, never under
-    /// their minimums, and settling twice changes nothing. 400 made-up runs of 24 steps.
-    #[test]
-    fn any_arrangement_stays_a_tiling() {
-        let home = home();
-        let mut seed = 7u64;
-        let mut roll = move |n: u64| {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (seed >> 33) % n
-        };
-        for run in 0..400 {
-            let mut o = open(&[], false);
-            let mut s = settle(&first(), &home, &o);
-            for step in 0..24 {
-                let by = (roll(1800) as f64 - 900., roll(1800) as f64 - 900.);
-                match roll(6) {
-                    0 | 1 => {
-                        let b = 2 + roll(5) as i64;
-                        match o.branches.iter().position(|&x| x == b) {
-                            Some(at) => {
-                                o.branches.remove(at);
-                            }
-                            None => o.branches.push(b),
-                        }
-                    }
-                    2 => o.views = !o.views,
-                    3 => s = drag_gutter(&s, &o, GutterId::Chat, by),
-                    4 => s = drag_gutter(&s, &o, GutterId::Split(roll(5) as usize), by),
-                    _ => s = drag_edges(&s, &o, by),
-                }
-                s = settle(&s, &home, &o);
-                let at = format!("run {run} step {step}: {s:?}");
-                assert_eq!(settle(&s, &home, &o), s, "{at}");
-                let r = solve(&s, &o);
-                assert_eq!(
-                    r.tiles.len(),
-                    o.branches.len() + usize::from(o.views),
-                    "{at}"
-                );
-                let mut right = r.chat.x + r.chat.w;
-                for (t, q) in &r.tiles {
-                    let least = if *t == VIEWS { 340. } else { 390. };
-                    assert!(
-                        (q.x - right - 14.).abs() < 0.01 && q.w > least - 0.01,
-                        "{t:?} {at}"
-                    );
-                    right = q.x + q.w;
-                }
-                assert!((right + 14. - r.frame.x - r.frame.w).abs() < 0.01, "{at}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not() {
-        let drawn = |root: NodeId| Drawn {
-            id: 1,
-            layout: home().layout(root, (368., 112.)),
-            home: home(),
-            open: open(&[], false),
-            views: vec![],
-        };
-        let (a, b) = (drawn(ROOT), drawn(10));
-        let both = [a.clone(), b.clone()];
-        let one = [a.clone()];
-        let none = BTreeSet::new();
-        // Made or reopened.
-        assert_eq!(chats_changed(&one, &both, &b, &none), Some(b.frame()));
-        // Closed: the chat now selected is shown.
-        assert_eq!(chats_changed(&both, &one, &a, &none), Some(a.frame()));
-        assert_eq!(chats_changed(&both, &both, &a, &none), None);
-        // The canvas being opened, or the empty project's first chat.
-        assert_eq!(chats_changed(&[], &one, &a, &none), None);
-        assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a, &none), None);
-    }
-
-    #[test]
-    fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
-        let drawn = |root: NodeId| Drawn {
-            id: 1,
-            layout: home().layout(root, (368., 112.)),
-            home: home(),
-            open: open(&[], false),
-            views: vec![],
-        };
-        let a = drawn(ROOT);
-        let closed = BTreeSet::from([ROOT]);
-        // The only chat was closed (the "New chat" window was drawn) and came back.
-        assert_eq!(
-            chats_changed(&[drawn(NO_CHAT)], std::slice::from_ref(&a), &a, &closed),
-            Some(a.frame())
-        );
-        // The canvas being opened with that chat closed before: its saved camera stays.
-        assert_eq!(
-            chats_changed(&[], std::slice::from_ref(&a), &a, &closed),
-            None
-        );
-    }
-
-    #[test]
-    fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
-        let at = |root, x: f64, y: f64| SectionLayout {
-            x,
-            y,
-            h: 400.,
-            ..home().layout(root, (0., 0.))
-        };
-        let new = at(9, 0., 0.);
-        let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
-        let got = below(&new, &others).unwrap();
-        assert_eq!((got.x, got.y), (300., 1020.));
-        assert_eq!(below(&new, std::slice::from_ref(&new)), None);
-    }
-}
+pub(super) mod tests;

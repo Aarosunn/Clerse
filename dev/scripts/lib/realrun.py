@@ -1,26 +1,21 @@
 #!/usr/bin/env python3
 """The one script-side guard for every run that spends real Claude quota.
 
-Same rules, same ledger format and same cost calculation as the Rust real tier
-(crates/clerse-daemon/tests/real/run.rs, the reference; CLAUDE.md "Hard rules"):
-  - CLERSE_REAL=1 must be set, or nothing starts;
-  - the run holds a flock on docs/status/cost-ledger.csv from start to end (real runs go one at a time);
-  - a missing, empty, malformed or not newline-terminated ledger refuses the run (never read as $0);
-  - the run is refused when spent + its reserve (per-process cap x max processes) could pass $50;
-  - a provisional row charging the whole reserve goes in first, so a run killed outright (SIGKILL, OOM)
-    still counts; at exit it is replaced by the real spend, summed from each process's kept stdout
-    (`process_cost`); a run that started no process leaves no row;
-  - the run's `claude` is a wrapper (<run-dir>/claude) through dev/scripts/real/claude-capped.sh:
-    --max-budget-usd per process, at most <max> processes, each one's stdout kept in <run-dir>.
+Same rules, ledger format and cost calculation as the Rust real tier (crates/clerse-daemon/tests/real/run.rs, the
+reference; CLAUDE.md "Hard rules"): CLERSE_REAL=1; a lock on docs/status/cost-ledger.csv for the whole run; refused when the
+ledger cannot be read or spent + reserve (cap x processes) could pass $50; a row with the whole reserve goes in first and
+is replaced by the real spend at exit; `claude` is <run-dir>/claude, through dev/scripts/real/claude-capped.sh.
 
-Usage (scripts call it; see test/rows.sh, test/break.sh, real/e2e.sh, real/checks.py, real/cost.py):
-  python3 realrun.py run --test NAME [--model M] [--cap USD] --max N --dir RUN_DIR [--claude PATH] -- CMD...
-      runs CMD with CLERSE_REAL_RUN_DIR, CLERSE_REAL_CLAUDE_BIN (the wrapper), CLERSE_REAL_MODEL,
-      CLERSE_REAL_CAP_USD and CLERSE_REAL_MAX_PROCESSES in its env, then records the spend.
-  python3 realrun.py cost [--cap USD] FILE...    "<usd> <1 if settled, else 0>" per claude-<n>.ndjson
-  python3 realrun.py spent [LEDGER]              dollars spent so far, or why the ledger is refused
-`run --ledger PATH` points at another ledger (for testing the guard only; no script passes it).
-Python scripts import this module: process_cost, runs_dir, ensure_guarded.
+  realrun.py run --test NAME [--model M] [--cap USD] --max N --dir RUN_DIR [--claude PATH] [--ledger PATH] -- CMD...
+      runs CMD with CLERSE_REAL_RUN_DIR, _CLAUDE_BIN (the wrapper), _MODEL, _CAP_USD and _MAX_PROCESSES in its env
+  realrun.py cost [--cap USD] FILE...    "<usd> <1 if settled, else 0>" for each claude-<n>.ndjson
+  realrun.py spent [LEDGER]              dollars spent so far, or why the ledger is refused
+  realrun.py budget [--reserve USD] [--ledger PATH]
+      "<spent> <left>" in dollars; exit 1 (reason on stderr) when the ledger is refused, nothing is left, or spent +
+      reserve could pass the cap. Reads without the lock: the caller holds it (tests/real/run.rs)
+  realrun.py login                       `account.update` params for this shell's login (CLAUDE_CONFIG_DIR), or nothing
+  realrun.py runs-dir                    the run folder (.runs) of this checkout, also from a linked worktree
+Python scripts import process_cost, runs_dir, ensure_guarded, own_login.
 """
 
 from __future__ import annotations
@@ -47,11 +42,10 @@ LEDGER_REL = "docs/status/cost-ledger.csv"
 
 
 class RefusedError(Exception):
-    """A real run that must not start (or a ledger that cannot be trusted)."""
+    pass
 
 
 def micros(usd: float) -> int:
-    """Dollars to whole micro-dollars, rounded half away from zero (Rust `f64::round`)."""
     return int(usd * 1e6 + 0.5)
 
 
@@ -64,8 +58,6 @@ def ledger_path() -> Path:
 
 
 def runs_dir() -> Path:
-    """`.runs/` (gitignored: wrappers and outputs) exists only in the main checkout, so a linked worktree
-    finds it through the git common dir. CLERSE_RUNS_DIR overrides."""
     env = os.environ.get("CLERSE_RUNS_DIR")
     if env:
         return Path(env)
@@ -82,8 +74,6 @@ def runs_dir() -> Path:
 
 
 def find_claude(explicit: str | None) -> Path:
-    """The official binary the wrapper runs: --claude, CLERSE_REAL_CLAUDE, the second account's wrapper
-    (.runs/bin/c2-claude) when it exists, else `claude` on PATH. Always absolute."""
     cands: list[str | None] = [explicit, os.environ.get("CLERSE_REAL_CLAUDE")]
     c2 = runs_dir() / "bin/c2-claude"
     if c2.is_file() and os.access(c2, os.X_OK):
@@ -98,7 +88,12 @@ def find_claude(explicit: str | None) -> Path:
     raise RefusedError("no claude: pass --claude, set CLERSE_REAL_CLAUDE, or put claude on PATH")
 
 
-# ---- ledger text (the rules of `spent` in run.rs)
+def own_login() -> dict[str, object] | None:
+    """The `account.update` that keeps a real run on the login of the shell that started it: the daemon ignores an
+        inherited CLAUDE_CONFIG_DIR (ADR 0025). Only the path is handed on; nothing in the folder is read."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    return {"account_id": 1, "config_dir": config_dir} if config_dir else None
+
 
 def _plain_field(name: str, value: str) -> None:
     if not value or any(c in value for c in ',"\n\r'):
@@ -114,8 +109,6 @@ def _cost_field(field: str) -> int:
 
 
 def spent(text: str) -> int:
-    """Micro-dollars the ledger says were spent. An error, never a silent $0, for an empty ledger, a last
-    line without its newline, a wrong first line or a malformed row (named by its line number)."""
     if not text:
         raise RefusedError(f"the ledger is empty; its first line must be `{HEADER}`")
     if not text.endswith("\n"):
@@ -157,21 +150,11 @@ def local_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-# ---- what a process spent (the rules of `process_cost` in run.rs)
-
 def _reject_constant(name: str):
-    raise ValueError(name)  # NaN / Infinity are not JSON (serde_json skips such a line too)
+    raise ValueError(name)
 
 
 def process_cost(stdout: str, cap_m: int) -> tuple[int, bool]:
-    """One process's spend in micro-dollars from its kept stdout (claude-<n>.ndjson), and whether it settled.
-    The last `result`'s total_cost_usd (cumulative for the process's session) when no turn started after it.
-    Otherwise (a turn in flight, a kill, no result at all) the cap, or the last reported total if higher.
-    A turn starts with `system:init` and streams `stream_event`/`assistant`/`user` lines; control answers
-    and other notices after a `result` are not a turn. A `conversation_reset` (/clear) starts a new session
-    in the same process whose totals start again from 0: the last total before it is banked and added.
-    Lines that are not JSON (cut off by a kill) are skipped. Each total is rounded to the micro-dollar
-    before it is added."""
     banked = 0
     last_total: int | None = None
     settled = False
@@ -213,7 +196,6 @@ class RunSpend:
 
 
 def run_spend(run_dir: Path, cap_m: int) -> RunSpend:
-    """What a whole run spent: every claude-<n>.ndjson in its dir."""
     spend = RunSpend()
     for p in sorted(run_dir.iterdir()):
         if not (p.name.startswith("claude-") and p.name.endswith(".ndjson")):
@@ -225,14 +207,11 @@ def run_spend(run_dir: Path, cap_m: int) -> RunSpend:
     return spend
 
 
-# ---- the run
-
 def _sh_quote(s: str) -> str:
     return "'" + s.replace("'", "'\\''") + "'"
 
 
 class RealRun:
-    """One real run: holds the ledger lock and its provisional row from `open` until `finish`."""
 
     def __init__(self, test: str, model: str, cap_m: int, max_processes: int, run_dir: Path,
                  fd: int, start_len: int) -> None:
@@ -244,7 +223,6 @@ class RealRun:
     @classmethod
     def open(cls, test: str, model: str, cap_usd: float, max_processes: int, run_dir: Path,
              claude: Path, ledger: Path) -> "RealRun":
-        """Everything that can fail without spending is checked before the ledger is touched."""
         _plain_field("test", test)
         _plain_field("model", model)
         cap_m = micros(cap_usd)
@@ -262,7 +240,7 @@ class RealRun:
             return cls._open(test, model, cap_m, max_processes, run_dir, claude, ledger)
         except BaseException:
             if created:
-                shutil.rmtree(run_dir, ignore_errors=True)  # a refused run leaves nothing behind
+                shutil.rmtree(run_dir, ignore_errors=True)
             raise
 
     @classmethod
@@ -277,7 +255,7 @@ class RealRun:
         wrapper.chmod(0o755)
 
         try:
-            fd = os.open(ledger, os.O_RDWR | os.O_APPEND)  # never creates: a missing ledger is not $0
+            fd = os.open(ledger, os.O_RDWR | os.O_APPEND)
         except OSError as e:
             raise RefusedError(f"cannot open the ledger {ledger}: {e}") from None
         try:
@@ -308,8 +286,6 @@ class RealRun:
         return cls(test, model, cap_m, max_processes, run_dir, fd, len(raw))
 
     def finish(self) -> None:
-        """Replace the provisional row with what the run's processes spent, release the ledger.
-        Nothing that can fail runs after the provisional row goes."""
         if self.finished:
             return
         self.finished = True
@@ -352,7 +328,7 @@ def _run(args: argparse.Namespace) -> int:
                CLERSE_REAL_MAX_PROCESSES=str(args.max))
     proc = None
     try:
-        proc = subprocess.Popen(args.cmd, env=env)  # close_fds: the child holds no ledger fd
+        proc = subprocess.Popen(args.cmd, env=env)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
             signal.signal(sig, lambda n, _f: proc.send_signal(n))
         rc = proc.wait()
@@ -365,9 +341,6 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def ensure_guarded(test: str, cap_usd: float, max_processes: int, run_dir: Path) -> dict[str, str]:
-    """For a script that spends quota itself (real/checks.py, real/cost.py). Inside a guarded run, returns
-    the guard's settings (run_dir, claude_bin, model, cap_usd, max_processes). Otherwise re-runs the script
-    under the guard (this call does not return) with a new run dir."""
     if os.environ.get("CLERSE_REAL_RUN_DIR") and os.environ.get("CLERSE_REAL_CLAUDE_BIN"):
         e = os.environ
         return {"run_dir": e["CLERSE_REAL_RUN_DIR"], "claude_bin": e["CLERSE_REAL_CLAUDE_BIN"],
@@ -393,15 +366,40 @@ def main() -> int:
     c = sub.add_parser("cost")
     c.add_argument("--cap", type=float, default=DEFAULT_PROCESS_CAP)
     c.add_argument("files", nargs="+")
+    sub.add_parser("login")
+    sub.add_parser("runs-dir")
     s = sub.add_parser("spent")
     s.add_argument("ledger", nargs="?")
+    b = sub.add_parser("budget")
+    b.add_argument("--reserve", type=float, default=0.0)
+    b.add_argument("--ledger")
     args = ap.parse_args()
+    if args.cmd_name == "login":
+        if login := own_login():
+            print(json.dumps(login))
+        return 0
+    if args.cmd_name == "runs-dir":
+        print(runs_dir())
+        return 0
     if args.cmd_name == "cost":
         for f in args.files:
             usd, ok = process_cost(Path(f).read_bytes().decode("utf-8", errors="replace"), micros(args.cap))
             print(f"{fmt(usd)} {int(ok)}")
         return 0
     try:
+        if args.cmd_name == "budget":
+            p = Path(args.ledger) if args.ledger else ledger_path()
+            try:
+                text = p.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise RefusedError(f"cannot read the ledger: {e}") from None
+            spent_m = spent(text)
+            if spent_m >= CAP_MICROS:
+                raise RefusedError(f"real tier refused: the ledger shows ${fmt(spent_m)} spent, nothing is left of the "
+                                   f"${fmt(CAP_MICROS)} cap ({LEDGER_REL})")
+            check_budget(spent_m, micros(args.reserve))
+            print(f"{fmt(spent_m)} {fmt(CAP_MICROS - spent_m)}")
+            return 0
         if args.cmd_name == "spent":
             p = Path(args.ledger) if args.ledger else ledger_path()
             print(fmt(spent(p.read_bytes().decode("utf-8"))))

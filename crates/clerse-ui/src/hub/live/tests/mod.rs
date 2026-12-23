@@ -1,6 +1,6 @@
 use super::*;
-use crate::fixtures::menu as menu_fixtures;
-use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
+use crate::state::NoDaemon;
+use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent, ProjectPatch};
 
 mod added;
 mod drag;
@@ -36,9 +36,8 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, at: i64) -> 
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at: at,
     }
 }
@@ -53,26 +52,33 @@ fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
 
 fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
-        // Asked 19 s ago with the default 60 s timeout: 41 s left.
+        ask_rule: None,
+        files: vec![],
+        details: vec![],
         requested_at: Some(NOW - 19_000),
-        deadline_ms: NOW + 41_000,
+        deadline_ms: Some(NOW + 41_000),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     }
 }
 
-/// Projects with their nodes (project ids filled in), and the collection list a fresh daemon has.
 fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
+        accounts: vec![crate::fixtures::account(1, "Claude Code")],
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),
@@ -90,7 +96,6 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     l
 }
 
-/// One turn: user `id`, reply `id + 1`.
 fn turn(id: NodeId, parent: Option<NodeId>, prompt: &str, at: i64) -> Vec<Node> {
     vec![
         user(id, parent, prompt, at),
@@ -108,7 +113,6 @@ fn home_of(l: &Live, st: &MenuState) -> Home {
     screen_of(l, st).main
 }
 
-/// The Waiting sheet as the scene shows it (checked by `validate`).
 fn waiting_of(l: &Live, st: &MenuState) -> Waiting {
     let sc = scene(l, st);
     assert_eq!(sc.validate(), Ok(()));
@@ -140,4 +144,41 @@ fn set(key: &str, value: Value) -> Action {
         key: key.into(),
         value,
     })
+}
+
+const WORK: CollectionId = 2;
+
+fn five() -> Live {
+    let mut l = live(
+        ["a", "b", "c", "d", "e"]
+            .into_iter()
+            .zip(1..)
+            .map(|(name, i)| {
+                (
+                    project(i, name, 0),
+                    turn(2 * i - 1, None, name, NOW - i * MIN),
+                )
+            })
+            .collect(),
+    );
+    l.collections.push(Collection {
+        id: WORK,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[2].collection_id = WORK;
+    l.projects[4].collection_id = WORK;
+    l
+}
+
+fn to(project_id: ProjectId, collection_id: CollectionId) -> ProjectPatch {
+    ProjectPatch {
+        project_id,
+        collection_id: Some(collection_id),
+        state: None,
+    }
+}
+
+fn extra(l: &Live, st: &MenuState) -> String {
+    screen_of(l, st).shell.status.extra
 }

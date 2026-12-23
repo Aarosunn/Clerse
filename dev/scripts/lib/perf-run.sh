@@ -24,11 +24,14 @@ export CLERSE_SOCKET="$work/clerse.sock"
 export CLERSE_DATA_DIR="$work/data"
 export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
 export CLERSE_CLAUDE_BIN="$fake_claude"
+export CLERSE_CODEX_BIN=none
+export CLERSE_AGY_BIN=none
 unset CLERSE_NO_MOTION || true
 
 daemon_pid=
 sway_pid=
 
+source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
   if [ -n "${sway_pid:-}" ]; then
     kill "$sway_pid" 2>/dev/null || true
@@ -38,17 +41,11 @@ cleanup() {
     kill "$daemon_pid" 2>/dev/null || true
     wait "$daemon_pid" 2>/dev/null || true
   fi
-  # Stop any daemon spawned by the UI on our private socket.
-  for pid in $(pgrep -u "$(id -u)" -x clerse-daemon || true); do
-    if { tr '\0' '\n' <"/proc/$pid/environ"; } 2>/dev/null | grep -qx "CLERSE_SOCKET=$work/clerse.sock"; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
+  stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-source "$root/dev/scripts/lib/sway.sh"
 sway_start "$work" 1600 1000 1 perf-run || exit 1
 
 # shellcheck source=dev/scripts/lib/drive.sh
@@ -57,12 +54,24 @@ drive_init "$work"
 
 read_proc_mem() {
   local pid=$1 field=$2
-  awk -v f="$field:" '$1 == f { print $2; found=1; exit } END { if (!found) print 0 }' "/proc/$pid/status"
+  awk -v f="$field:" '$1 == f { print $2; found=1; exit } END { exit !found }' "/proc/$pid/status" ||
+    { echo "perf-run: no $field of process $pid ($scenario)" >&2; return 1; }
 }
 
 q() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+}
+
+reply_done() {
+  local i status=
+  for i in $(seq 150); do
+    status=$(q node.list '{"project_id":1}' | jq -r --argjson n "$1" '.[] | select(.id == $n) | .status') || status="not to be read"
+    [ "$status" != done ] || return 0
+    sleep 0.2
+  done
+  echo "perf-run: reply $1 is ${status:-not there}, not done ($scenario)" >&2
+  return 1
 }
 
 wait_projects_1() {
@@ -96,6 +105,8 @@ export CLERSE_SOCKET="$CLERSE_SOCKET"
 export CLERSE_DATA_DIR="$CLERSE_DATA_DIR"
 export CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_CODEX_BIN=none
+export CLERSE_AGY_BIN=none
 export CLERSE_FRAME_STATS="$stats_file"
 unset CLERSE_NO_MOTION || true
 exec "$clerse_bin" $extra_args
@@ -116,7 +127,7 @@ t0=$(date +%s.%N)
 case "$scenario" in
   idle)
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -148,18 +159,17 @@ case "$scenario" in
     ;;
 
   stream)
-    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=10
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
     keys -M ctrl n -m ctrl -s 400 -k Return
     wait_projects_1
     keys -k Return -s 300 "explain the canvas pipeline" -k Return
-    # Wait for the 800-chunk (~4000-token) stream to complete + FrameStats quiet flush.
     done_stream=0
     for _ in $(seq 120); do
       if [ -s "$work/stats.json" ] && jq -e '(.deltas // 0) >= 750 and .stream != null' "$work/stats.json" >/dev/null 2>&1; then
@@ -173,16 +183,49 @@ case "$scenario" in
     ;;
 
   drag)
-    launch_ui "--fixture perf-drag"
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
+    export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
+    export FAKE_CLAUDE_DELAY_MS=0
+    start_daemon
+    q project.add "{\"path\":\"$work/project\"}" >/dev/null
+    for i in 1 2 3; do
+      node=$(q branch.create '{"project_id":1}' | jq .id)
+      reply_done "$(q turn.send "{\"node_id\":$node,\"prompt\":\"Chat $i of the drag benchmark\"}" | jq .assistant_node.id)"
+    done
+    q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
+    launch_ui --home
     sleep 0.5
+    keys -k space
+    sleep 0.8
+    keys -k Return
+    sleep 1
     pointer_start
-    # Window 1 in perf-drag sits at (480, 140, 520, 620); its draggable head is around (700, 156).
-    # 300 glide steps * ~16 ms = ~5 s of continuous window dragging across the canvas.
     pointer_run "
-      hover 700 156; down;
-      glide 950 220 60; glide 950 380 60; glide 450 380 60; glide 450 200 60; glide 700 156 60;
+      hover 170 33; down;
+      glide 700 150 100; glide 1100 150 100; glide 1100 500 100; glide 600 500 100; glide 600 150 100; glide 170 33 100;
       up
     "
+    sleep 1.2
+    ;;
+
+  zoom)
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
+    export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
+    export FAKE_CLAUDE_DELAY_MS=0
+    start_daemon
+    q project.add "{\"path\":\"$work/project\"}" >/dev/null
+    node=$(q branch.create '{"project_id":1}' | jq .id)
+    for i in 1 2; do
+      node=$(q turn.send "{\"node_id\":$node,\"prompt\":\"Reply $i of the zoom benchmark\"}" | jq .assistant_node.id)
+      reply_done "$node"
+    done
+    launch_ui --home
+    sleep 0.5
+    keys -k space
+    sleep 0.8
+    keys -k Return
+    sleep 2
+    keys -d 150 "=============" -s 400 0 -s 600 "=============" -s 400 0
     sleep 1.2
     ;;
 
@@ -192,7 +235,6 @@ case "$scenario" in
     ;;
 esac
 
-# Let the 1 s FrameStats ticker flush the final snapshot before reading RSS and stats.
 sleep 1.1
 
 ui_pid=$(<"$work/ui.pid")

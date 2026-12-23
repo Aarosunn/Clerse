@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The soak: hundreds of turns through the daemon with the app beside it, to see what grows.
+#
+#   dev/scripts/test/soak.sh <out-dir> [seconds per phase (120)] [--until=HH:MM] [--chats=N] [phase...]
+#
+# One session (lib/live.sh: private sway, daemon, app, fake claude, no quota). lib/soak.py drives the daemon over its
+# socket, one kind of work per phase (its header lists them), while the app shows the chats. Build first (`cargo build`).
+# <out>/soak.csv: every 3 s, for both processes, memory of their own, open files, threads, children; the size of the
+# database and its log; what waits in the socket's queues. <out>/growth.md: per phase the growth of each per 100 rounds, over
+# its second half, beside what the same rounds stored. Flat have to be files, threads, children, queues and how far the app
+# is behind the events; memory and the database have a most (soak.py, MOST), judged from 140 rounds a phase on.
+# --chats: that many chats of 20 replies from the start; compare app_cpu_ms, daemon_cpu_ms and round_ms with a run without.
+# --until: all phases again and again until that time today; growth-<n>.md: each time through; times.csv: what each left.
+# Exits 1 when one of those is not as it has to be, a turn ended in an error, the app or the daemon died, or a process was
+# left after the session.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out=${1:?usage: soak.sh <out-dir> [seconds per phase] [phase...]}
+secs=${2:-120}
+shift $(($# > 2 ? 2 : $#))
+source "$root/dev/scripts/lib/live.sh"
+live_init "$out" || exit 1
+trap live_end EXIT
+printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
+chmod +x "$live_work/claude.sh"
+: >"$live_work/play.sh"
+export CLERSE_CLAUDE_BIN=$live_work/claude.sh FAKE_CLAUDE_DELAY_MS=0
+unset FAKE_CLAUDE_LOG
+chats=0
+for a in "$@"; do case $a in --chats=*) chats=${a#--chats=} ;; esac; done
+if [ "$chats" -gt 0 ]; then
+  LIVE_ARGS= live_start python3 "$root/dev/scripts/lib/soak.py" seed "$live_work" "$chats" || exit 1
+else
+  live_start && live_add_project || exit 1
+fi
+python3 "$root/dev/scripts/lib/soak.py" "$live_work" "$live_out" "$live_daemon_pid" "$live_ui_pid" "$secs" "$@"
+rc=$?
+ui_responsive 10 || { echo "soak: no frame within 10 s of input after the soak" >&2; rc=1; }
+live_shot end.png
+! live_failed || { cat "$live_out/FAILED" >&2; rc=1; }
+exit $rc

@@ -1,3 +1,2 @@
-//! CONTROL: the permission bridge; every tool approval goes through it.
-
-pub mod permissions;
+pub(crate) mod paths;
+pub(crate) mod permissions;

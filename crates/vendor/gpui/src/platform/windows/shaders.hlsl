@@ -45,6 +45,7 @@ struct Background {
     // 0u is Solid
     // 1u is LinearGradient
     // 2u is PatternSlash
+    // 3u is PatternDots
     uint tag;
     // 0u is sRGB linear color
     // 1u is Oklab color
@@ -304,7 +305,7 @@ float quad_sdf(float2 pt, Bounds bounds, Corners corner_radii) {
 
 GradientColor prepare_gradient_color(uint tag, uint color_space, Hsla solid, LinearColorStop colors[2]) {
     GradientColor output;
-    if (tag == 0 || tag == 2) {
+    if (tag == 0 || tag == 2 || tag == 3) {
         output.solid = hsla_to_rgba(solid);
     } else if (tag == 1) {
         output.color0 = hsla_to_rgba(colors[0].color);
@@ -395,6 +396,16 @@ float4 gradient_color(Background background,
             float distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
             color = solid_color;
             color.a *= saturate(0.5 - distance);
+            break;
+        }
+        case 3: {
+            // The soft edge goes all the way round: a quad per dot would cut it off at its box.
+            float dot_step = background.gradient_angle_or_pattern_height;
+            float radius = background.colors[0].percentage / 2.0;
+            float2 from_corner = position - bounds.origin;
+            float2 from_dot = from_corner - dot_step * round(from_corner / dot_step);
+            color = solid_color;
+            color.a *= saturate(0.5 - (length(from_dot) - radius));
             break;
         }
     }

@@ -1,24 +1,42 @@
-//! Popups over the canvas: the hover radials, the Views list and the tool panel.
-
 mod fan;
+mod link;
 pub(crate) mod radial;
+mod side_list;
+mod slide;
 mod tools_panel;
 mod views_list;
 
+pub(crate) use link::LinkPopup;
+pub(crate) use side_list::SideList;
+pub(crate) use slide::{Slide, cam_of};
+#[cfg(test)]
+pub(crate) use tools_panel::PanelRow;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
 
-use clerse_theme::tokens::LEFT_POPUP_CLOSE_MS;
 use gpui::Context;
 
 use crate::app::workbench::Workbench;
+use crate::canvas::scene::{Rect, WinId};
+use clerse_theme::tokens::{TAB_SELECTED, TILE_TAB};
 
-/// Run `done` once a left popup's close wipe is over: until then the popup is still drawn.
+impl Workbench {
+    pub(crate) fn under_tab(&self, id: WinId, r: Rect) -> Rect {
+        let tiled = (self.scene.windows.iter()).any(|w| w.id == id && self.scene.tiled(w));
+        let tab = if tiled { TILE_TAB } else { TAB_SELECTED };
+        Rect {
+            y: r.y + tab,
+            h: (r.h - tab).max(0.),
+            ..r
+        }
+    }
+}
+
 pub(crate) fn after_close(
     cx: &mut Context<Workbench>,
     done: impl FnOnce(&mut Workbench) + 'static,
 ) {
-    let wait = clerse_theme::motion::dur(LEFT_POPUP_CLOSE_MS);
+    let wait = clerse_theme::motion::LEFT_POPUP_OUT.dur();
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(wait).await;
         this.update(cx, |t, cx| {

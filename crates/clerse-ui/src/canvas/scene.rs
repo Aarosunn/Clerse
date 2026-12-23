@@ -1,45 +1,29 @@
-//! What a screen shows, independent of its source (fixture now, daemon later). No gpui.
+use crate::state::side_windows::SideKind;
 
-use std::collections::HashSet;
-
-/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`; pinned files: `derive::pinned_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
-/// Windows sharing a stack id are drawn as one stack of offset tabs.
-pub type StackId = u32;
 
-/// One screen: chrome state plus the canvas contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
-    /// Top crumb, e.g. clerse / Permission timeouts / main.
     pub crumb: Vec<Crumb>,
-    /// Labelled groups of windows.
     pub sections: Vec<Section>,
-    /// Every window on the canvas.
     pub windows: Vec<Win>,
-    /// Connection lines between windows.
     pub links: Vec<Link>,
-    /// The one window with the solid tab and full composer.
     pub selected: Option<WinId>,
-    /// Canvas zoom, percent.
+    pub views_lit: bool,
     pub zoom_percent: u32,
-    /// Pending approvals badge on the rail.
     pub inbox: u32,
-    /// Whether the minimap is shown.
     pub minimap: bool,
-    /// Show the "sample data" tag (fixtures only).
     pub sample_data: bool,
-    /// Focus stage: the bottom bar shows "Focus z" lit; windows marked `dimmed` recede.
     pub focus: bool,
-    /// The chat window in full screen (C12), and the rect it fills; `None` on the plain canvas.
     pub expanded: Option<Expanded>,
 }
 
 impl Scene {
-    /// Line `l` is drawn: not one between two windows of the same chat's section, whose tiles
-    /// say what belongs together (UX page `.insec-line`). The line stays in the scene: it still
-    /// marks where it leaves from (margin icons, anchors).
     pub fn line_drawn(&self, l: &Link) -> bool {
+        if l.kind == LinkKind::Attachment {
+            return false;
+        }
         let tiled = |id: WinId| {
             let s = self.windows.iter().find(|w| w.id == id)?.section?;
             (self.sections.iter()).find(|x| x.id == s && x.tiled.is_some())?;
@@ -49,21 +33,16 @@ impl Scene {
         from.is_none() || from != tiled(l.to_win)
     }
 
-    /// Window `w` is a chat or branch tiled in its chat's section.
     pub fn tiled(&self, w: &Win) -> bool {
+        let tiles = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_none());
         w.kind == WinKind::Thread
-            && !w.folded
-            && (self.sections.iter()).any(|s| Some(s.id) == w.section && s.tiled.is_some())
+            && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
 
-    /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
-    /// popups stay shut and the hover radials do not show (C12, owner plan).
     pub fn is_expanded(&self) -> bool {
         self.expanded.is_some()
     }
 
-    /// What the canvas wants of the minimap: open unless folded, and not drawn while a window
-    /// is in full screen (artifact `.exp-on .pmap`: hidden, the frame drops its notch).
     pub fn map_ask(&self) -> crate::canvas::fit::MapAsk {
         use crate::canvas::fit::MapAsk;
         match (self.is_expanded(), self.minimap) {
@@ -74,60 +53,38 @@ impl Scene {
     }
 }
 
-/// A chat window in full screen (artifact `#win-max`, `.cwin.maxed`): it is drawn over
-/// everything at `rect`, while its own rect (`Win::rect`) stays what layout, pushes, carries and
-/// the section frame use, so nothing else moves (artifact `lay()`, `box.before`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Expanded {
     pub win: WinId,
-    /// Where it is drawn (canvas px): the canvas between the crumb and the bottom bar at 80%.
     pub rect: Rect,
 }
 
-/// One crumb segment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Crumb {
     pub text: String,
-    /// Drawn in the mono face (branch names).
     pub mono: bool,
-    /// The bigger, brighter segment.
     pub current: bool,
 }
 
-/// A labelled group of windows with a faint fill.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     pub id: SectionId,
     pub label: String,
     pub count: Option<u32>,
-    /// Secondary part of the label, drawn dimmer: lanes show "from turn 2".
-    pub detail: Option<String>,
-    /// Status dot before the label (the board's "Waiting on you" column).
-    pub dot: Dot,
-    /// Extra x offset of the label from the section's left edge (lanes leave room for the gutter lines).
-    pub label_inset: f32,
     pub rect: Rect,
-    /// A chat's section, drawn with its folder tab; `None`: a plain labelled fill.
     pub tiled: Option<Tiled>,
 }
 
-/// What a chat's section shows besides its windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
-    /// The chat's root node.
     pub chat: clerse_protocol::NodeId,
+    pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
-    /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
-    /// Its Views window, when it has one (`views_window`).
-    pub views: Option<crate::canvas::views_window::ViewsWin>,
-    /// Folded to its tab: a strip with no tiles, edges or gutters.
-    pub folded: bool,
-    /// Where a held tile or chat would land: the see-through landing box.
-    pub mark: Option<Rect>,
+    pub views: Vec<crate::canvas::views_window::ViewsWin>,
+    pub symbols: Vec<crate::canvas::views_window::Symbol>,
 }
 
-/// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -137,110 +94,138 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// Whether point `(x, y)` is in the box, edges included.
     pub fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
 }
 
-/// A folder-shaped window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Win {
     pub id: WinId,
     pub section: Option<SectionId>,
     pub kind: WinKind,
     pub title: String,
-    /// Small word beside the title of a window that is not a chat: "p. 4", "+18 −2".
     pub meta: Option<String>,
-    /// What a chat is doing (`TabStatus::None` on every other kind of window).
     pub status: TabStatus,
-    /// How long a chat's running turn has taken so far ("12s", "1m 4s"), drawn after the status.
     pub turn_time: Option<String>,
-    /// A chat's stored permission mode (the pill in its head); `None` on every other window.
-    pub mode: Option<clerse_protocol::PermissionMode>,
-    /// Only the tab shows (parked and context items).
+    pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
     pub folded: bool,
-    /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
-    /// front in `Scene::windows` order; the last member is the front one with a body.
-    pub stack: Option<StackId>,
-    /// Drawn faded (focus stage: everything except the centred window).
     pub dimmed: bool,
-    /// A window of a chat other than the selected one: recoloured to clay.
     pub clay: bool,
-    /// The body starts scrolled to its end (a thread shown mid-conversation).
+    pub own: bool,
     pub scroll_end: bool,
-    /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
-    /// selection (`Scene::selected`) is separate; brick marks only the selected chat.
     pub picked: bool,
-    /// A View linked to a chat or branch: its chain is lit.
     pub linked: bool,
-    /// Content scale of this window relative to the canvas (1.0 normal; small side windows are drawn reduced).
     pub scale: f32,
-    /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
     pub branch: Option<String>,
-    /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or
-    /// a View: only a chat goes full screen (C12) and closes with x.
-    pub chat: bool,
+    pub pane: Option<crate::chat::pane::WindowKind>,
     pub rect: Rect,
     pub body: Body,
-    /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
-    /// every window that is not a chat's own).
     pub about: Option<About>,
-    /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
-    /// shown, or this is no chat.
-    pub agents: Option<crate::chat::agents::Agents>,
+    pub side: crate::chat::side::Side,
 }
 
 impl Win {
-    /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
-    /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
-    pub fn strip_h(&self) -> f32 {
-        if self.agents.is_some() {
-            crate::chat::agents::STRIP_H
-        } else {
-            0.
+    pub fn new(id: WinId, kind: WinKind, title: impl Into<String>, rect: Rect, body: Body) -> Self {
+        Win {
+            id,
+            section: None,
+            kind,
+            title: title.into(),
+            meta: None,
+            status: TabStatus::None,
+            turn_time: None,
+            mode: None,
+            folded: false,
+            dimmed: false,
+            clay: false,
+            own: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            scale: 1.0,
+            branch: None,
+            pane: None,
+            rect,
+            body,
+            about: None,
+            side: Default::default(),
         }
     }
 
-    /// The rect the window and what stands on it take: the section frame is fitted round this, and
-    /// a window pushing another counts it, so the strip never lies over what is above.
-    pub fn footprint(&self) -> Rect {
-        self.footprint_at(self.rect)
+    pub fn looks_like(&self, other: &Win) -> bool {
+        let Win {
+            id,
+            section,
+            kind,
+            title,
+            meta,
+            status,
+            turn_time,
+            mode,
+            folded,
+            dimmed,
+            clay,
+            own,
+            scroll_end,
+            picked,
+            linked,
+            scale,
+            branch,
+            pane,
+            rect,
+            body,
+            about,
+            side,
+        } = self;
+        *id == other.id
+            && *section == other.section
+            && *kind == other.kind
+            && *title == other.title
+            && *meta == other.meta
+            && *status == other.status
+            && *turn_time == other.turn_time
+            && *mode == other.mode
+            && *folded == other.folded
+            && *dimmed == other.dimmed
+            && *clay == other.clay
+            && *own == other.own
+            && *scroll_end == other.scroll_end
+            && *picked == other.picked
+            && *linked == other.linked
+            && *scale == other.scale
+            && *branch == other.branch
+            && *pane == other.pane
+            && (rect.w, rect.h) == (other.rect.w, other.rect.h)
+            && *body == other.body
+            && *about == other.about
+            && *side == other.side
     }
 
-    /// [`Self::footprint`] with the window at `r` instead.
-    pub fn footprint_at(&self, r: Rect) -> Rect {
-        let up = self.strip_h();
-        Rect {
-            y: r.y - up,
-            h: r.h + up,
-            ..r
-        }
+    pub fn is_chat(&self) -> bool {
+        self.pane == Some(crate::chat::pane::WindowKind::Chat)
+    }
+
+    pub fn is_own_chat(&self) -> bool {
+        self.is_chat() || self.pane == Some(crate::chat::pane::WindowKind::Detached)
     }
 }
 
-/// What a chat's description row says (artifact `.cdesc`, only the owner
-/// writes it, unless the owner asks Claude to).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
-    /// The stored description; empty: no row.
     pub text: String,
-    /// Claude wrote it (the owner pressed "Let Claude write it").
+    pub agent: gpui::SharedString,
+    pub describes: bool,
     pub by_agent: bool,
-    /// A `chat.describe` is out: nothing shown changes until it answers.
     pub rewriting: bool,
 }
 
 impl About {
-    /// The row's text, `None` while there is no description: the page draws no row then (no
-    /// "Add a description" invitation, `.cdesc[data-empty]` is hidden) and never a "by Claude"
-    /// or "Claude will rewrite" note (`.cdesc .cby { display: none !important }`).
     pub fn shown(&self) -> Option<&str> {
         (!self.text.is_empty()).then_some(self.text.as_str())
     }
 }
 
-/// What a window holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WinKind {
     Thread,
@@ -251,34 +236,22 @@ pub enum WinKind {
     Note,
 }
 
-/// What a chat is doing, shown on its tab. Derived from the nodes (`derive::tab_status`); the
-/// four live ones are a guess from what has streamed so far (the protocol has no "phase").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabStatus {
-    /// Not a chat, or a chat with nothing sent yet: nothing is shown.
     None,
-    /// Live: nothing has streamed yet.
     Thinking,
-    /// Live: a Read / Grep / Glob is out.
     Reading,
-    /// Live: an Edit / Write is out.
     Editing,
-    /// Live: a Bash (or any other tool) is out.
     Running,
-    /// Live: text is streaming.
     Writing,
-    /// A permission request or question of this chat waits for the user.
+    Compacting,
     Waiting,
-    /// The last turn ended in an error.
     Failed,
-    /// The last turn was cancelled by the user.
     Stopped,
-    /// Nothing is running: when the last message was ("4 min ago"), or a fixture's word ("merged").
     Idle(String),
 }
 
 impl TabStatus {
-    /// A turn is running.
     pub fn live(&self) -> bool {
         matches!(
             self,
@@ -287,10 +260,10 @@ impl TabStatus {
                 | TabStatus::Editing
                 | TabStatus::Running
                 | TabStatus::Writing
+                | TabStatus::Compacting
         )
     }
 
-    /// The words on the tab ("" shows nothing).
     pub fn word(&self) -> &str {
         match self {
             TabStatus::None => "",
@@ -299,6 +272,7 @@ impl TabStatus {
             TabStatus::Editing => "editing",
             TabStatus::Running => "running",
             TabStatus::Writing => "writing",
+            TabStatus::Compacting => "compacting",
             TabStatus::Waiting => "waiting for you",
             TabStatus::Failed => "failed",
             TabStatus::Stopped => "stopped",
@@ -307,100 +281,103 @@ impl TabStatus {
     }
 }
 
-/// Status dot before a section label (and, in the menu, a row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
     None,
     Waiting,
     Running,
     Idle,
-    Done,
 }
 
-/// The note over an edit that changed nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiffBanner {
     pub text: String,
-    /// The edit failed (drawn red); not set when the user rejected it.
     pub failed: bool,
 }
 
-/// Window contents.
+#[derive(Debug, Clone, Default)]
+pub struct Rows(std::sync::Arc<Vec<Item>>);
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl From<Vec<Item>> for Rows {
+    fn from(items: Vec<Item>) -> Self {
+        Rows(items.into())
+    }
+}
+
+impl FromIterator<Item> for Rows {
+    fn from_iter<I: IntoIterator<Item = Item>>(items: I) -> Self {
+        Vec::from_iter(items).into()
+    }
+}
+
+impl std::ops::Deref for Rows {
+    type Target = Vec<Item>;
+    fn deref(&self) -> &Vec<Item> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Rows {
+    fn deref_mut(&mut self) -> &mut Vec<Item> {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a> IntoIterator for &'a Rows {
+    type Item = &'a Item;
+    type IntoIter = std::slice::Iter<'a, Item>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
-    /// Chat: items plus the reply box.
     Thread {
-        items: Vec<Item>,
+        items: Rows,
         composer: Composer,
     },
-    /// Side-by-side before/after.
-    Diff {
-        before: Vec<DiffLine>,
-        after: Vec<DiffLine>,
-    },
-    /// One edit: path header, then its removed and added rows drawn side by side (old left, new
-    /// right), each numbered from 1 in its own text (the file is not read). `banner` is set when
-    /// the edit did not apply.
     Unified {
         path: String,
-        rows: Vec<DiffLine>,
+        rows: std::sync::Arc<[DiffLine]>,
         banner: Option<DiffBanner>,
-        /// The edit writes a whole new file (a Write): its head says so.
         new_file: bool,
-        /// How many separate changes the edit holds (a MultiEdit has several): "hunk 1 of n".
         hunks: usize,
     },
-    /// A file's lines under their numbers, in `lang`'s colours; `first` is the first line's
-    /// number. `footer` is a small line under them (a path, a size).
     Code {
-        lines: Vec<String>,
+        lines: std::sync::Arc<[String]>,
         lang: CodeLang,
         first: u32,
         footer: Option<String>,
     },
-    /// An empty image or file card: "Drop an image" / "Drop a file" and a Choose button.
-    Blank { want: Want },
-    /// Command output.
+    Blank {
+        want: Want,
+    },
     Terminal {
-        lines: Vec<String>,
+        lines: std::sync::Arc<[String]>,
         footer: Option<String>,
     },
-    /// Board card: the latest text of a thread plus a status footer ("writing +22 −4").
-    Summary {
-        spans: Vec<Span>,
-        /// Text cursor at the end (still writing).
-        streaming: bool,
-        /// First footer part: "writing", "running 0:48", "1 h ago".
-        meta: String,
-        /// Second footer part, plain: "4 messages".
-        note: Option<String>,
-        /// "+22", drawn green.
-        added: Option<String>,
-        /// "−4", drawn red.
-        removed: Option<String>,
-    },
-    /// A View's progress tab: Claude's plan (the daemon's, at the chat's tip)
-    /// and the user's own items (stored as the tab's text).
     Progress {
         plan: Vec<PlanStep>,
         mine: Vec<(String, bool)>,
     },
-    /// A View's image tab: the picture's bytes, drawn to fit the tab with its aspect kept.
-    /// `media_type` is `image/png|jpeg|gif|webp`.
     Image {
         name: String,
         media_type: String,
         bytes: ImageBytes,
     },
-    /// A View's note tab: an editor (`chat::note_editor`) holding `text`. The window draws the
-    /// editor entity the workbench keeps for the tab; `text` is what the daemon last stored.
-    Note { text: String },
-    /// Nothing to draw (folded windows).
+    Note {
+        text: String,
+    },
     Empty,
 }
 
-/// Shared encoded image bytes with an O(1) `Arc::ptr_eq` fast path for `PartialEq`, so
-/// `ThreadWindow::apply` does not byte-compare megabytes on every `derive()`.
 #[derive(Debug, Clone)]
 pub struct ImageBytes(pub std::sync::Arc<[u8]>);
 
@@ -428,17 +405,14 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
     }
 }
 
-/// One diff line.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub number: u32,
-    /// A context line's number in the new file, where it differs from `number` (the old one).
     pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
 }
 
-/// What a code body is written in, for its colours (V17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeLang {
     Plain,
@@ -447,7 +421,6 @@ pub enum CodeLang {
 }
 
 impl CodeLang {
-    /// The language of a file by its name: `.rs` and `.md`, else plain.
     pub fn of_path(path: &str) -> CodeLang {
         match path.rsplit_once('.').map(|(_, ext)| ext) {
             Some("rs") => CodeLang::Rust,
@@ -457,137 +430,86 @@ impl CodeLang {
     }
 }
 
-/// What an empty card waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
     Image,
     File,
 }
 
-/// How a diff line changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffKind {
     Added,
     Removed,
     Context,
-    /// The "n unchanged lines" row between two hunks; only `text` is shown.
     Gap,
 }
 
-/// Shared parsed Markdown blocks: O(1) clone across `PARSED` -> `Scene` -> `ThreadWindow` ->
-/// `ui::markdown_arc`, and O(1) equality short-circuit when two frames share the same parse.
-#[derive(Debug, Clone)]
-pub struct Blocks(pub std::sync::Arc<[Block]>);
-
-impl Default for Blocks {
-    fn default() -> Self {
-        Self(std::sync::Arc::from([]))
-    }
-}
-
-impl Blocks {
-    pub fn as_arc(&self) -> std::sync::Arc<[Block]> {
-        std::sync::Arc::clone(&self.0)
-    }
-}
-
-impl std::ops::Deref for Blocks {
-    type Target = [Block];
-    fn deref(&self) -> &[Block] {
-        &self.0
-    }
-}
-
-impl PartialEq for Blocks {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
-    }
-}
-
-impl Eq for Blocks {}
-
-impl PartialEq<[Block]> for Blocks {
-    fn eq(&self, other: &[Block]) -> bool {
-        &*self.0 == other
-    }
-}
-
-impl<const N: usize> PartialEq<[Block; N]> for Blocks {
-    fn eq(&self, other: &[Block; N]) -> bool {
-        &*self.0 == other.as_slice()
-    }
-}
-
-impl PartialEq<Vec<Block>> for Blocks {
-    fn eq(&self, other: &Vec<Block>) -> bool {
-        &*self.0 == other.as_slice()
-    }
-}
-
-impl From<Vec<Block>> for Blocks {
-    fn from(v: Vec<Block>) -> Self {
-        Self(std::sync::Arc::from(v))
-    }
-}
-
-impl From<std::sync::Arc<[Block]>> for Blocks {
-    fn from(a: std::sync::Arc<[Block]>) -> Self {
-        Self(a)
-    }
-}
-
-/// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// A message from the user. `attempts`: the `‹ n/N ›` pill under it when the message was
-    /// retried or edited (ADR 0016; this is the shown attempt), `None` for a single attempt.
     User {
         blocks: Blocks,
-        attempts: Option<clerse_theme::components::Attempts>,
+        files: Vec<clerse_protocol::AttachmentRef>,
+        attempts: Vec<clerse_theme::components::Attempts>,
+        unsent: bool,
     },
-    /// A reply from Claude, with margin icons for its attachments.
     Assistant {
         blocks: Blocks,
         attachments: Vec<Attachment>,
-        /// Text cursor shown at the end (still writing).
         streaming: bool,
-        /// What follows its last word on its line.
         after: After,
     },
-    /// One tool use on its own line: `$ cargo test`, `Edit src/settings.rs +22 −4`.
     Tool(ToolRow),
-    /// The reads and searches of a reply that follow each other, as one summary line.
     ToolGroup(ToolGroup),
-    /// Finished tool lines minimised (`UiState::tools_min`) with no sentence before them to
-    /// carry their wrenches (UX page `.tmin-bare`): a line of their own, each an `Item::Tool` or
-    /// `Item::ToolGroup`.
+    Changed(ChangedRow),
     ToolsFolded(Vec<Item>),
-    /// The thread's plan (the daemon's, from Claude's Task tools; `derive::plan_steps`), drawn as a
-    /// card in place of the thread's last Task tool line.
     Plan(Vec<PlanStep>),
-    /// The same list after its card was dismissed: `done` of `total`, one line that reopens it.
-    PlanNote { done: usize, total: usize },
-    /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
+    PlanNote {
+        done: usize,
+        total: usize,
+    },
     Stopped(Option<String>),
-    /// A turn that ended in an error: a quiet line with the reason.
-    Failed(String),
-    /// An inline approval card.
+    Quiet(String),
+    Failed {
+        why: String,
+        more: Option<String>,
+    },
     Permission(PermissionCard),
+    Folder(std::sync::Arc<FolderCard>, bool),
+    Question {
+        question: String,
+        options: Vec<String>,
+    },
+    Woken(String),
+    NowOn(String),
+    Compacted(String),
+    ShellEnded {
+        shell: clerse_protocol::ShellId,
+        text: String,
+        told: bool,
+        agent: String,
+    },
+    ShellRights {
+        shell: clerse_protocol::ShellId,
+        text: String,
+    },
+    AgentRights {
+        text: String,
+        stop: Option<(clerse_protocol::NodeId, usize)>,
+    },
+    Output {
+        n: u64,
+        line: std::sync::Arc<str>,
+    },
 }
 
-/// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
-/// the quiet Progress note (`.tplan-in`) and its minimised tool lines as wrenches (`.twrs`), whose
-/// time and mark sit at the text's right end (`.ptail`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct After {
-    /// The Progress note that stands for a dismissed plan card: done of total.
     pub plan: Option<(usize, usize)>,
-    /// Minimised finished tool lines, in order: each an `Item::Tool` or `Item::ToolGroup`.
+    pub card: Option<Vec<PlanStep>>,
     pub tools: Vec<Item>,
 }
 
 impl Item {
-    /// A reply with nothing after its last word.
     pub fn reply(blocks: impl Into<Blocks>, attachments: Vec<Attachment>, streaming: bool) -> Item {
         Item::Assistant {
             blocks: blocks.into(),
@@ -597,17 +519,26 @@ impl Item {
         }
     }
 
-    /// The Progress note this item shows (`done`, `total`): its own line, or after a reply's
-    /// last words.
     pub fn plan_note(&self) -> Option<(usize, usize)> {
         match self {
             Item::PlanNote { done, total } => Some((*done, *total)),
+            Item::Plan(steps) => {
+                let done = steps.iter().filter(|s| s.state == PlanState::Done);
+                Some((done.count(), steps.len()))
+            }
             Item::Assistant { after, .. } => after.plan,
             _ => None,
         }
     }
 
-    /// Minimised tool lines it shows as wrenches (after a reply's text, or on a line of their own).
+    pub fn plan_card(&self) -> Option<&[PlanStep]> {
+        match self {
+            Item::Plan(steps) => Some(steps),
+            Item::Assistant { after, .. } => after.card.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn minimised(&self) -> &[Item] {
         match self {
             Item::Assistant { after, .. } => &after.tools,
@@ -616,16 +547,16 @@ impl Item {
         }
     }
 
-    /// A message of the user's with one attempt (no pill).
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
             blocks: blocks.into(),
-            attempts: None,
+            files: vec![],
+            attempts: vec![],
+            unsent: false,
         }
     }
 }
 
-/// One line of Claude's task list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanStep {
     pub text: String,
@@ -649,166 +580,194 @@ impl From<PlanState> for clerse_theme::components::PlanMark {
     }
 }
 
-/// How a tool use stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolState {
     Running,
-    /// Running, but stopped on an approval card of its reply: no spinner.
     Waiting,
     Done,
     Failed,
-    /// No result, and its turn is over (stopped or failed): it will never finish.
     Stopped,
 }
 
 impl ToolState {
-    /// Not finished: it still runs or waits for the owner.
     pub fn busy(self) -> bool {
         matches!(self, ToolState::Running | ToolState::Waiting)
     }
 }
 
-/// One tool use.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
-    /// Bright lead: "$", "Edit", "Read", "Search", or the tool's name.
     pub verb: String,
-    /// Command, path or pattern.
     pub target: String,
-    /// Lines changed by an edit: "+22 −4".
     pub stat: Option<String>,
-    /// How long it ran ("1.2s"): only for a tool this UI saw start and finish.
     pub time: Option<String>,
     pub state: ToolState,
-    /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
     pub index: usize,
-    /// A click opens its attachment window (an edit, a command, a read; live threads only).
     pub opens: bool,
-    /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,
+    pub background: Option<SideKind>,
 }
 
-/// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").
+impl ToolRow {
+    pub fn over(&self) -> bool {
+        self.background.is_some() || !self.state.busy()
+    }
+
+    pub fn note(&self) -> String {
+        let (stat, time) = (self.stat.as_deref(), self.time.as_deref());
+        let said = match self.state {
+            _ if self.verb == "$" || self.background.is_some() => {
+                return [stat, time]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("  ");
+            }
+            ToolState::Done | ToolState::Failed => stat.or(time),
+            ToolState::Running | ToolState::Waiting | ToolState::Stopped => time.or(stat),
+        };
+        said.unwrap_or_default().to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangedRow {
+    pub row: ToolRow,
+    pub paths: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlsoEdited {
     pub win: WinId,
     pub name: String,
 }
 
-/// "Read 3 files · 1 search": a run of reads and searches. While one of them runs the line
-/// names it instead ("Reading store.rs").
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolGroup {
     pub lead: String,
     pub rest: String,
-    /// Lines changed by a group of edits: "+22 \u{2212}4".
     pub stat: Option<String>,
     pub state: ToolState,
-    /// The uses themselves, shown under the line when it is opened.
     pub rows: Vec<ToolRow>,
-    /// Its rows show under the line: while the group still runs. A finished group opens a panel.
     pub open: bool,
-    /// What the amber mark on an edit group's line says: a file in it was also edited elsewhere.
     pub warn: Option<String>,
 }
 
-pub use crate::markdown::Block;
-/// A styled run of text (code, bold, italic, strike, link): what excerpts and board cards hold.
 pub use crate::markdown::Inline as Span;
+pub use crate::markdown::{Block, Blocks};
 
-/// Small margin icon beside a message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attachment {
     pub kind: WinKind,
-    /// Window it opens as, if open.
     pub opens: Option<WinId>,
-    /// Marked as the open one.
     pub active: bool,
 }
 
-/// The "Allow Claude to run this command?" card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderCard {
+    pub driver: clerse_protocol::Driver,
+    pub parts: Vec<FolderPart>,
+    pub question: gpui::SharedString,
+    pub seen: gpui::SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderPart {
+    pub label: gpui::SharedString,
+    pub texts: Vec<gpui::SharedString>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermissionCard {
+    pub request_id: String,
+    pub question: usize,
     pub title: String,
     pub command: String,
-    pub seconds_left: u32,
+    pub active: bool,
+    pub whole: bool,
+    pub seconds_left: Option<u32>,
     pub options: Vec<PermOption>,
-    /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.
-    pub preview: Vec<DiffLine>,
-    /// Rows left out of `preview`.
-    pub preview_more: usize,
+    pub files: std::sync::Arc<[AskFile]>,
+    pub open: bool,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskFile {
+    pub path: String,
+    pub change: Option<&'static str>,
+    pub added: usize,
+    pub removed: usize,
+    pub rows: Vec<DiffLine>,
 }
 
 impl PermissionCard {
-    /// Claude asks a question (its answers are keyed 1, 2, ...), not for a tool's permission.
     pub fn is_question(&self) -> bool {
         self.options.first().is_some_and(|o| o.key == "1")
     }
+
+    pub fn takes_several(&self) -> bool {
+        self.options.iter().any(|o| o.picked.is_some())
+    }
 }
 
-/// One choice on a permission card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PermOption {
     pub key: String,
     pub label: String,
-    /// The highlighted default.
+    pub short: Option<String>,
+    pub tip: Option<String>,
     pub primary: bool,
+    pub picked: Option<bool>,
 }
 
-/// Reply box.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Composer {
-    /// Selected window: mode tag, context meter, model.
     Full {
         branch: String,
-        placeholder: String,
-        mode: String,
+        placeholder: gpui::SharedString,
+        mode: &'static str,
         context_tokens: String,
-        /// 0.0..=1.0
         context_fill: f32,
-        /// The context panel's numbers: the total, the bar and a row per category (biggest first);
-        /// totals only when the daemon has no breakdown.
-        context: Box<clerse_theme::components::ContextData>,
+        context_base: Option<f32>,
+        context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
+        model_id: Option<String>,
+        effort: String,
+        agents: usize,
     },
-    /// Every other window: just a reply box.
-    Compact { placeholder: String },
+    Compact {
+        placeholder: String,
+    },
+    Absent,
 }
 
-/// Line type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkKind {
-    /// Heavy grey: a message produced or uses a window.
     Attachment,
-    /// Thin orange: a thread split off a message.
     Branch,
-    /// A View linked to a chat or branch: solid; its tabs go with the next message
-    /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
     ViewLinked,
 }
 
-/// A connection line from a message to a window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub kind: LinkKind,
     pub from_win: WinId,
-    /// Index into the source thread's items.
     pub from_item: usize,
-    /// Index into that item's attachments (attachment links).
     pub from_attachment: Option<usize>,
     pub to_win: WinId,
 }
 
+#[cfg(test)]
 impl Scene {
-    /// Check ids are unique and every reference points at something that exists.
     pub fn validate(&self) -> Result<(), String> {
-        let mut ids = HashSet::new();
+        let mut ids = std::collections::HashSet::new();
         for w in &self.windows {
             if !ids.insert(w.id) {
                 return Err(format!("duplicate window id {}", w.id));
             }
         }
-        let mut sids = HashSet::new();
+        let mut sids = std::collections::HashSet::new();
         for s in &self.sections {
             if !sids.insert(s.id) {
                 return Err(format!("duplicate section id {}", s.id));
@@ -830,13 +789,14 @@ impl Scene {
             return Err("focus stage needs a selected window".into());
         }
         for w in &self.windows {
-            if let Some(k) = w.stack
-                && self
-                    .windows
-                    .iter()
-                    .any(|o| o.stack == Some(k) && o.section != w.section)
+            if (w.kind == WinKind::Thread) != w.pane.is_some() {
+                return Err(format!("window {}: a thread has a pane, a View none", w.id));
+            }
+            if let (Some(p), Body::Thread { composer, .. }) = (w.pane, &w.body)
+                && (p.look().text_box == crate::chat::pane::TextBox::Absent)
+                    != matches!(composer, Composer::Absent)
             {
-                return Err(format!("stack {k} spans sections"));
+                return Err(format!("window {}: only a shell has no text box", w.id));
             }
         }
         for w in &self.windows {
@@ -883,12 +843,38 @@ mod tests {
     use super::About;
     use crate::fixtures;
 
-    /// Owner 2026-12-20 (5.png): the page has no "Add a description" line and no note; the row
-    /// is the description alone, whoever wrote it and whether Claude is rewriting it.
+    #[test]
+    fn only_a_linked_view_outside_its_section_has_a_line() {
+        use super::LinkKind;
+        let scene = fixtures::load("canvas-1").unwrap();
+        let made = |l: &&super::Link| l.kind == LinkKind::Attachment;
+        let mut line = scene.links.iter().find(made).unwrap().clone();
+        assert!(!scene.line_drawn(&line));
+        line.kind = LinkKind::ViewLinked;
+        assert!(scene.line_drawn(&line));
+    }
+
+    #[test]
+    fn a_window_that_only_moved_looks_the_same_and_a_resized_one_does_not() {
+        let scene = fixtures::load("canvas-1").unwrap();
+        let win = &scene.windows[0];
+        let mut other = win.clone();
+        other.rect.x += 10.;
+        other.rect.y -= 10.;
+        assert!(win.looks_like(&other));
+        other.rect.w += 1.;
+        assert!(!win.looks_like(&other));
+        other.rect = win.rect;
+        other.title.push('!');
+        assert!(!win.looks_like(&other));
+    }
+
     #[test]
     fn the_description_row_is_the_description_alone_and_absent_without_one() {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
+            agent: "Claude".into(),
+            describes: true,
             by_agent,
             rewriting,
         };

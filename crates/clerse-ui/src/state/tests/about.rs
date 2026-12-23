@@ -1,5 +1,4 @@
-//! A chat's description row: what saving and "Let Claude write it" send, and what they leave.
-
+use super::super::about::edited;
 use super::*;
 use clerse_protocol::{Author, ChatDescribed};
 
@@ -28,6 +27,7 @@ fn saving_sends_chat_update_as_the_owner_and_nothing_when_unchanged() {
         vec![Call::ChatUpdate {
             node_id: root,
             title: None,
+            tab_named: None,
             description: Some("about the daemon".into()),
             by: Author::Owner,
             collection: None,
@@ -98,7 +98,7 @@ fn another_refusal_clears_the_wait_too() {
         )),
     );
     assert!(!m.rewriting(root));
-    assert!(m.status.contains("nothing to describe yet"), "{}", m.status);
+    assert!(m.status == "Nothing to describe yet", "{}", m.status);
 }
 
 #[test]

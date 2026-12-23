@@ -1,8 +1,3 @@
-//! From a parsed reply to a tree of drawable nodes at a given width.
-//!
-//! Every builder takes whatever part of its arguments has arrived. A name that is not written yet
-//! holds its room with a skeleton; a statement nothing can draw shows as its own source.
-
 mod chart;
 mod circuit;
 mod diagram;
@@ -16,32 +11,25 @@ use crate::lang::{Block, Doc, Value};
 use crate::node::{Cue, Enter, Font, Kind, Measure, Node};
 use crate::score;
 
-/// Series colours, fixed order (checked for colour blindness and contrast on the panel fill).
 pub const SERIES: [u32; 4] = [0xD06A48, 0x4F8FC4, 0x9A9A35, 0xB06FBC];
 pub const PANEL: u32 = MENU_CARD;
+const WIRE: u32 = 0x8F8883;
 const PAD: f32 = 16.;
 const GAP: f32 = 12.;
-/// Key of the outline that stands for what is to come; `motion` lets a panel grow out of it.
 pub const HOLD: &str = "hold";
-/// Its height where a diagram is on its way: about what a small one takes.
 const HOLD_H: f32 = 150.;
 
 pub const TITLE: Font = Font::semi(14.);
 pub const BODY: Font = Font::ui(14.);
 pub const SMALL: Font = Font::ui(12.5);
 
-/// How a reply comes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Look {
-    /// Every part at once, wherever it has got to.
     Direct,
-    /// Outlines first; the kinds of `is_drawn` wait for their whole text and are then drawn in the
-    /// order a person would.
     #[default]
     Drawn,
 }
 
-/// The one switch: which figures are drawn stroke by stroke.
 fn is_drawn(name: &str) -> bool {
     matches!(name, "Tree" | "Logic" | "Circuit" | "Plot")
 }
@@ -52,7 +40,6 @@ pub struct Cx<'a> {
     pub look: Look,
 }
 
-/// The arguments of a call: an optional leading title, then the rest by position.
 pub struct Args<'a> {
     all: &'a [Value],
     pub done: bool,
@@ -68,7 +55,6 @@ impl<'a> Args<'a> {
     pub fn list(&self, i: usize) -> &'a [Value] {
         self.get(i).map_or(&[], Value::list)
     }
-    /// The title, and the arguments after it (`Bar([..], [..])` leaves the title out).
     pub fn titled(self) -> (&'a str, Args<'a>) {
         match self.all.first() {
             Some(Value::Str { s, .. }) => (
@@ -83,8 +69,6 @@ impl<'a> Args<'a> {
     }
 }
 
-/// Finished strings (and bare numbers) of a list: what diagrams are built from, so no half-typed
-/// name makes a node of its own.
 pub fn strings(v: &[Value]) -> Vec<String> {
     v.iter()
         .filter(|v| v.done() && !matches!(v, Value::Null))
@@ -92,13 +76,11 @@ pub fn strings(v: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// A trailing `*` marks the thing to look at.
 pub fn marked(s: &str) -> (&str, bool) {
     let t = s.trim();
     t.strip_suffix('*').map_or((t, false), |x| (x.trim(), true))
 }
 
-/// The whole reply.
 pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
     let mut root = Node::group("reply");
     let mut y = 0.;
@@ -113,7 +95,6 @@ pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look)
             root.push(n);
         }
     }
-    // Until there is UI, one shape says more is coming. The first outlines grow out of it.
     if look == Look::Drawn && !ended && !blocks.iter().any(|b| matches!(b, Block::Ui(_))) {
         root.push(outline("wait", 132., 34.).at(0., y));
         y += 34. + 16.;
@@ -128,7 +109,6 @@ fn ui(cx: &Cx, key: &str, w: f32, ended: bool) -> Option<Node> {
         g.push(n);
         return Some(g);
     }
-    // No root (yet): what nothing else refers to, in the order it was written.
     let mut used = Vec::new();
     cx.doc.stmts.iter().for_each(|s| refs(&s.value, &mut used));
     let tops: Vec<Node> = cx
@@ -166,10 +146,8 @@ fn outline(key: &str, w: f32, h: f32) -> Node {
     Node::new(key, Kind::Outline).size(w, h)
 }
 
-/// The place of a statement that can't be drawn yet.
 fn hold(cx: &Cx, name: &str, w: f32) -> Node {
     match cx.look {
-        // Always the same key, so a name being typed stays one outline.
         Look::Drawn => outline(HOLD, w, 72.),
         Look::Direct => skeleton(&format!("{name}~"), w),
     }
@@ -186,15 +164,13 @@ pub fn column(key: &str, items: Vec<Node>, w: f32, gap: f32) -> Node {
     g.size(w, (y - gap).max(0.))
 }
 
-/// Draw the statement called `name`.
 fn named(cx: &Cx, name: &str, w: f32, inside: bool, depth: usize) -> Option<Node> {
     if depth > 12 {
-        return None; // refers to itself
+        return None;
     }
     match cx.doc.get(name) {
         Some(s) => match value(cx, name, &s.value, w, inside, depth) {
             Some(n) => Some(n),
-            // Nothing draws it, and that is not because a part of it is still to come.
             None if s.done && (cx.doc.done || whole(cx, &s.value, &mut 1500)) => {
                 Some(text::source(cx.m, name, &s.src, w))
             }
@@ -205,7 +181,6 @@ fn named(cx: &Cx, name: &str, w: f32, inside: bool, depth: usize) -> Option<Node
     }
 }
 
-/// `inside`: already in a panel, so figures don't draw another. `None`: can't be drawn (yet).
 fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> Option<Node> {
     let (name, args) = match v {
         Value::Ref(n) => return named(cx, n, w, inside, depth + 1),
@@ -224,7 +199,6 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
     };
     let mut room = 1500;
     let ready = cx.doc.done || args.done && args.all.iter().all(|v| whole(cx, v, &mut room));
-    // A figure's parts may have been given names of their own (`load = Down([..])`).
     let inline;
     let args = if is_box(name, &args) {
         args
@@ -255,8 +229,6 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             let items = children(cx, args.list(0), w, inside, depth);
             Some(column(key, items, w, GAP))
         }
-        // How many fit side by side depends on how many there are and of what kind: wait for the
-        // last name and the first item.
         "Row" if !args.get(0).is_some_and(Value::done) || !known(cx, args.list(0)) => None,
         "Row" => Some(row(cx, key, args.list(0), w, inside, depth)),
         "Card" => {
@@ -315,13 +287,10 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
     }
 }
 
-/// Holds components, which it draws by name.
 fn is_box(name: &str, a: &Args) -> bool {
     matches!(name, "Col" | "Column" | "Row" | "Card") || name == "Stack" && is_layout(a)
 }
 
-/// The value with every name that is a statement replaced by what it stands for. `open`: the names
-/// being replaced, so one that holds itself ends; `room`: how much there may be in all.
 fn inlined<'a>(cx: &'a Cx, v: &'a Value, open: &mut Vec<&'a str>, room: &mut usize) -> Value {
     if *room == 0 {
         return Value::Null;
@@ -351,7 +320,6 @@ fn inlined<'a>(cx: &'a Cx, v: &'a Value, open: &mut Vec<&'a str>, room: &mut usi
     }
 }
 
-/// `Stack` is a data structure here, but a model may mean a column: then it holds components.
 fn is_layout(a: &Args) -> bool {
     a.list(0)
         .iter()
@@ -374,14 +342,12 @@ fn children(cx: &Cx, items: &[Value], w: f32, inside: bool, depth: usize) -> Vec
         .collect()
 }
 
-/// A place in a list keeps its key while a skeleton turns into the real thing.
 fn wrap(i: usize, n: Node) -> Node {
     let mut g = Node::group(format!("#{i}")).size(n.w, n.h);
     g.push(n);
     g
 }
 
-/// Narrow enough to sit in a row of its own kind.
 const MIN_COL: f32 = 150.;
 
 fn row(cx: &Cx, key: &str, items: &[Value], w: f32, inside: bool, depth: usize) -> Node {
@@ -391,7 +357,6 @@ fn row(cx: &Cx, key: &str, items: &[Value], w: f32, inside: bool, depth: usize) 
             Value::Ref(r) => cx.doc.get(r).map(|s| &s.value),
             v => Some(v),
         };
-        // Not written yet, or only part of its name: like the ones before it.
         !matches!(v, Some(Value::Call { name, .. }) if name != "Stat")
     };
     let min = if items.iter().all(small) {
@@ -400,7 +365,6 @@ fn row(cx: &Cx, key: &str, items: &[Value], w: f32, inside: bool, depth: usize) 
         215.
     };
     let per = (((w + GAP) / (min + GAP)).floor() as usize).clamp(1, n);
-    // Four that don't fit in one line make 2 + 2, not 3 + 1.
     let per = if per < n && n.is_multiple_of(2) && !n.is_multiple_of(per) {
         n / 2
     } else {
@@ -414,7 +378,6 @@ fn row(cx: &Cx, key: &str, items: &[Value], w: f32, inside: bool, depth: usize) 
         let tall = nodes.iter().map(|n| n.h).fold(0., f32::max);
         for (c, mut n) in nodes.drain(..).enumerate() {
             n.key = format!("#{}", i + c);
-            // Panels of one row end together.
             stretch(&mut n, tall);
             g.push(n.at(c as f32 * (cw + GAP), y));
         }
@@ -444,7 +407,6 @@ fn panel_box(key: &str) -> Node {
     n
 }
 
-/// A titled figure, in a panel of its own unless it is `inside` one.
 fn panel(
     m: &dyn Measure,
     key: &str,
@@ -476,8 +438,6 @@ fn panel(
     n.size(w, y + pad)
 }
 
-/// A figure in its place. One that is drawn by hand stays an outline until all of its text is
-/// there, so it is laid out once; the outline then takes its size and makes way.
 fn stage(cx: &Cx, name: &str, ready: bool, body: Option<Node>, w: f32) -> Option<Node> {
     let plain = |n| if name == "Plot" { n } else { fit(n, w) };
     if cx.look == Look::Direct || !is_drawn(name) {
@@ -503,8 +463,6 @@ fn stage(cx: &Cx, name: &str, ready: bool, body: Option<Node>, w: f32) -> Option
     Some(g.size(w, h))
 }
 
-/// Written to its end, and so is every statement it names. `room`: how much is looked at, so names
-/// that go in circles end.
 fn whole(cx: &Cx, v: &Value, room: &mut usize) -> bool {
     if *room == 0 {
         return true;
@@ -521,7 +479,6 @@ fn whole(cx: &Cx, v: &Value, room: &mut usize) -> bool {
     }
 }
 
-/// Shrink a diagram that is wider than its room, and centre it.
 fn fit(mut n: Node, w: f32) -> Node {
     if n.w > w {
         let s = w / n.w;
@@ -535,7 +492,6 @@ fn fit(mut n: Node, w: f32) -> Node {
     g
 }
 
-/// `Stat(label, value, note?)`
 fn stat(m: &dyn Measure, key: &str, a: &Args, w: f32, inside: bool) -> Node {
     let pad = if inside { 0. } else { 14. };
     let mut n = if inside {
@@ -549,14 +505,12 @@ fn stat(m: &dyn Measure, key: &str, a: &Args, w: f32, inside: bool) -> Node {
     n.push(label);
     let font = Font::semi(24.);
     match a.get(1) {
-        // A bare number counts up; anything with a unit in it is text.
         Some(Value::Num(v)) => {
             n.push(number("value", *v, "", font, TEXT).at(pad, y));
             y += 34.;
         }
         Some(v) => {
             let t = v.text();
-            // Too long for the big size: a phrase, not a figure.
             let font = if m.width(&t, font) > iw {
                 Font::semi(15.)
             } else {
@@ -576,7 +530,6 @@ fn stat(m: &dyn Measure, key: &str, a: &Args, w: f32, inside: bool) -> Node {
     n.size(w, y + pad)
 }
 
-/// What stands before and after a number: `$42`, `42%`, `42 ms`.
 pub fn around(unit: &str) -> (String, String) {
     match unit.trim() {
         "" => Default::default(),
@@ -586,7 +539,6 @@ pub fn around(unit: &str) -> (String, String) {
     }
 }
 
-/// A number that counts up to `v`.
 pub fn number(key: &str, v: f64, unit: &str, font: Font, color: u32) -> Node {
     let shown = crate::lang::num(v);
     let decimals = shown.split_once('.').map_or(0, |x| x.1.len());
@@ -605,7 +557,6 @@ pub fn number(key: &str, v: f64, unit: &str, font: Font, color: u32) -> Node {
     n
 }
 
-/// `Steps(title, [Step(title, status, detail?)])`
 fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
     const X: f32 = 30.;
     let mut g = Node::group("steps");
@@ -628,11 +579,7 @@ fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
         if a.get(0).is_none() {
             continue;
         }
-        let status = a
-            .get(1)
-            .filter(|v| v.done())
-            .map(Value::text)
-            .unwrap_or_default();
+        let status = a.get(1).filter(|v| v.done()).map_or_default(Value::text);
         let (done, active, blocked) = match status.to_lowercase().as_str() {
             "done" | "complete" | "completed" => (true, false, false),
             "active" | "doing" | "current" | "in progress" | "in_progress" => (false, true, false),
@@ -675,7 +622,7 @@ fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
             s.push(Node::line("bar", vec![(6., cy), (14., cy)], DANGER, 2.));
         }
         let ink = if done { TEXT_SECONDARY } else { TEXT };
-        let title = a.get(0).map(Value::text).unwrap_or_default();
+        let title = a.get(0).map_or_default(Value::text);
         let t = text::paragraph(cx.m, "t", &title, w - X, Font::medium(14.), ink).at(X, 0.);
         let mut h = t.h;
         s.push(t);
@@ -700,7 +647,6 @@ fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
     g.size(w, (y - 14.).max(0.))
 }
 
-/// `Option(name, summary, [pros], [cons], recommended?)`
 fn option(m: &dyn Measure, key: &str, a: &Args, w: f32) -> Node {
     let mut n = panel_box(key);
     let iw = w - 2. * PAD;

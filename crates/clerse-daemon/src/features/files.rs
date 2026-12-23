@@ -1,12 +1,5 @@
-//! Workspace file listing for composer `@file` completion (`project.files`).
-//!
-//! Walks a project's folder off the socket's async task (`spawn_blocking`) using ripgrep's
-//! `ignore` walker so `.gitignore`, `.git/info/exclude`, and global gitignore rules are honored
-//! while `.git/` is never entered and symlinks are never followed or listed. Walks are bounded
-//! by both entry count and wall-clock time so large directories cannot stall the daemon.
-
 use crate::App;
-use crate::drivers::claude::{bad_request, internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{ProjectFiles, ProjectId, RpcError};
 use ignore::WalkBuilder;
 use std::collections::HashMap;
@@ -16,22 +9,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Default number of matching paths returned when the client omits `limit`.
 pub(crate) const DEFAULT_LIMIT: u32 = 50;
-/// Maximum accepted `limit` (keeps responses bounded for completion popups).
 pub(crate) const MAX_LIMIT: u32 = 500;
-/// Maximum filesystem entries inspected in a single walk before marking `truncated: true`.
 const MAX_WALK_ENTRIES: usize = 20_000;
-/// Maximum entries inspected inside any single directory so one huge unignored directory cannot
-/// exhaust `MAX_WALK_ENTRIES` before sibling directories like `src/` are reached.
 const MAX_DIR_ENTRIES: usize = 2_000;
-/// Wall-clock budget for a single walk before marking `truncated: true`.
 const MAX_WALK_DURATION: Duration = Duration::from_millis(2_000);
-/// Check the wall clock every N entries to avoid syscall overhead on every entry.
 const TIME_CHECK_INTERVAL: usize = 256;
 
-/// `project.files`: list workspace file paths matching `query`, sorted by match quality then
-/// path. Runs the directory walk on Tokio's blocking pool so the socket task stays responsive.
 pub(crate) async fn list(
     app: &Arc<App>,
     project_id: ProjectId,
@@ -49,7 +33,7 @@ pub(crate) async fn list(
         walk_files_bounded(&root, &query, limit, MAX_WALK_ENTRIES, MAX_WALK_DURATION)
     })
     .await
-    .map_err(|e| internal(format!("project.files worker failed: {e}")))?
+    .map_err(|e| internal(format!("the files could not be listed: {e}")))?
 }
 
 fn validate_limit(limit: Option<u32>) -> Result<usize, RpcError> {
@@ -60,8 +44,6 @@ fn validate_limit(limit: Option<u32>) -> Result<usize, RpcError> {
     Ok(limit as usize)
 }
 
-/// Convert a relative OS path to a `/`-separated protocol path, rejecting any non-normal
-/// components (`..`, root, prefix) or non-UTF-8 segments.
 fn to_proto_path(rel: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for comp in rel.components() {
@@ -74,7 +56,6 @@ fn to_proto_path(rel: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Precomputed lowercase forms of a query so per-file ranking avoids repeated allocations.
 struct PreparedQuery {
     lower: String,
     slash_lower: String,
@@ -94,19 +75,6 @@ impl PreparedQuery {
     }
 }
 
-/// Deterministic match quality: lower `(tier, span)` ranks higher; ties break by path ascending.
-///
-/// Tiers (all case-insensitive):
-/// - `0`: exact full path (`span = 0`) or exact basename (`span = 1`)
-/// - `1`: basename prefix (`basename.starts_with(q)`)
-/// - `2`: full path prefix (`path.starts_with(q)`)
-/// - `3`: path segment prefix (`path` contains `/{q}`)
-/// - `4`: basename substring (`basename.contains(q)`)
-/// - `5`: full path substring (`path.contains(q)`)
-/// - `6`: basename fuzzy subsequence (chars of `q` in order; `span` = tightest char span)
-/// - `7`: full path fuzzy subsequence (chars of `q` in order; `span` = tightest char span)
-///
-/// An empty query matches every path with `(0, 0)`, sorting purely by path ascending.
 fn rank_prepared(path: &str, q: &PreparedQuery) -> Option<(u8, usize)> {
     if q.lower.is_empty() {
         return Some((0, 0));
@@ -140,8 +108,6 @@ fn rank_prepared(path: &str, q: &PreparedQuery) -> Option<(u8, usize)> {
     subsequence_span(&lower, &q.chars).map(|span| (7, span))
 }
 
-/// If every char in `needle` appears in `haystack` in order, returns the char span
-/// (`end_char_idx - start_char_idx`) of the tightest window ending at the earliest full match.
 fn subsequence_span(haystack: &str, needle: &[char]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
@@ -168,27 +134,6 @@ fn subsequence_span(haystack: &str, needle: &[char]) -> Option<usize> {
         }
     }
     unreachable!("forward scan proved needle is a subsequence of haystack[..end_byte]")
-}
-
-/// Filter, rank, sort, and truncate an in-memory list of `/`-separated paths.
-#[cfg(test)]
-pub(crate) fn filter_and_sort(
-    paths: impl IntoIterator<Item = String>,
-    query: &str,
-    limit: usize,
-) -> ProjectFiles {
-    let prepared = PreparedQuery::new(query);
-    let mut ranked: Vec<((u8, usize), String)> = paths
-        .into_iter()
-        .filter_map(|p| rank_prepared(&p, &prepared).map(|r| (r, p)))
-        .collect();
-    ranked.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
-    let truncated = ranked.len() > limit;
-    ranked.truncate(limit);
-    ProjectFiles {
-        files: ranked.into_iter().map(|(_, p)| p).collect(),
-        truncated,
-    }
 }
 
 fn walk_files_bounded(
@@ -227,9 +172,6 @@ fn walk_files_bounded(
     let mut matches: Vec<((u8, usize), String)> = Vec::new();
     let per_dir_cap = MAX_DIR_ENTRIES.min((max_entries / 2).max(1));
 
-    // One WalkBuilder for the whole tree so global git config/excludes and ancestor .gitignore
-    // files are parsed once. A per-directory entry cap keeps a single oversized directory from
-    // exhausting `max_entries` before sibling directories like `src/` are reached.
     struct DirCap {
         counts: HashMap<PathBuf, usize>,
         truncated: bool,
@@ -250,7 +192,7 @@ fn walk_files_bounded(
         .require_git(false)
         .ignore(false)
         .parents(true)
-        .sort_by_file_name(|a, b| a.cmp(b))
+        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
@@ -259,7 +201,9 @@ fn walk_files_bounded(
                 return false;
             }
             if let Some(parent) = entry.path().parent() {
-                let mut state = dir_cap_filter.lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = dir_cap_filter
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let count = state.counts.entry(parent.to_path_buf()).or_insert(0);
                 if *count >= per_dir_cap {
                     state.truncated = true;
@@ -277,10 +221,7 @@ fn walk_files_bounded(
             continue;
         }
         if visited >= max_entries
-            || max_duration.is_zero()
-            || (visited > 0
-                && visited.is_multiple_of(TIME_CHECK_INTERVAL)
-                && start.elapsed() >= max_duration)
+            || (visited.is_multiple_of(TIME_CHECK_INTERVAL) && start.elapsed() >= max_duration)
         {
             walk_truncated = true;
             break;
@@ -293,7 +234,6 @@ fn walk_files_bounded(
         let Some(ft) = entry.file_type() else {
             continue;
         };
-        // Regular files only; never follow or list symlinks.
         if ft.is_symlink() || !ft.is_file() {
             continue;
         }
@@ -308,17 +248,29 @@ fn walk_files_bounded(
         }
     }
 
-    if dir_cap.lock().unwrap_or_else(|e| e.into_inner()).truncated {
+    if dir_cap
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .truncated
+    {
         walk_truncated = true;
     }
 
+    Ok(best(matches, limit, walk_truncated))
+}
+
+fn best(
+    mut matches: Vec<((u8, usize), String)>,
+    limit: usize,
+    walk_truncated: bool,
+) -> ProjectFiles {
     matches.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
     let truncated = walk_truncated || matches.len() > limit;
     matches.truncate(limit);
-    Ok(ProjectFiles {
+    ProjectFiles {
         files: matches.into_iter().map(|(_, p)| p).collect(),
         truncated,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -327,6 +279,14 @@ mod tests {
     use crate::data::store::Store;
     use clerse_protocol::ErrorCode;
     use std::fs;
+
+    fn filter_and_sort(paths: Vec<String>, query: &str, limit: usize) -> ProjectFiles {
+        let prepared = PreparedQuery::new(query);
+        let ranked = (paths.into_iter())
+            .filter_map(|p| rank_prepared(&p, &prepared).map(|r| (r, p)))
+            .collect();
+        best(ranked, limit, false)
+    }
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -380,16 +340,16 @@ mod tests {
     #[test]
     fn matching_ranks_by_tier_then_span_then_path_case_insensitively() {
         let input = paths(&[
-            "docs/my_input_notes/readme.md", // tier 5: path substring
-            "crates/ui/src/my_input.rs",     // tier 4: basename substring
-            "crates/input_pkg/src/mod.rs",   // tier 3: segment prefix (`/input`)
-            "input_tools/helper.rs",         // tier 2: path prefix
-            "crates/ui/src/input_box.rs",    // tier 1: basename prefix
-            "crates/ui/src/Input",           // tier 0 (exact basename, case-insensitive)
-            "input",                         // tier 0 (exact full path)
-            "crates/ui/src/in_x_p_u_t.rs",   // tier 6: basename subsequence
-            "i_dir/n_dir/p_dir/u_dir/t.rs",  // tier 7: path subsequence
-            "crates/ui/src/unrelated.rs",    // non-match
+            "docs/my_input_notes/readme.md",
+            "crates/ui/src/my_input.rs",
+            "crates/input_pkg/src/mod.rs",
+            "input_tools/helper.rs",
+            "crates/ui/src/input_box.rs",
+            "crates/ui/src/Input",
+            "input",
+            "crates/ui/src/in_x_p_u_t.rs",
+            "i_dir/n_dir/p_dir/u_dir/t.rs",
+            "crates/ui/src/unrelated.rs",
         ]);
 
         let out = filter_and_sort(input, "INPUT", 20);
@@ -412,18 +372,13 @@ mod tests {
 
     #[test]
     fn subsequence_matching_prefers_tighter_span_and_handles_unicode() {
-        let input = paths(&[
-            "src/a_xxxxx_b_c.rs", // span 10 (a..c)
-            "src/a_xxx_a_b_c.rs", // tightened span 4 (second a..c)
-            "src/a_b_c.rs", // span 4; tie breaks by path ("src/a_b_c.rs" < "src/a_xxx_a_b_c.rs")
-        ]);
+        let input = paths(&["src/a_xxxxx_b_c.rs", "src/a_xxx_a_b_c.rs", "src/a_b_c.rs"]);
         let out = filter_and_sort(input, "abc", 10);
         assert_eq!(
             out.files,
             paths(&["src/a_b_c.rs", "src/a_xxx_a_b_c.rs", "src/a_xxxxx_b_c.rs"])
         );
 
-        // Unicode-safe matching (multi-byte chars).
         let uni = filter_and_sort(paths(&["docs/café_notes.md", "docs/other.md"]), "cfn", 10);
         assert_eq!(uni.files, paths(&["docs/café_notes.md"]));
     }
@@ -443,17 +398,13 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let root = workspace.path();
 
-        // Outside files that symlinks point to (must never appear).
         write_file(outside.path(), "secret.txt", "outside secret");
         write_file(outside.path(), "nested/escape.rs", "escaped");
 
-        // .git directory with HEAD, config, and .git/info/exclude.
         write_file(root, ".git/HEAD", "ref: refs/heads/main\n");
         write_file(root, ".git/config", "[core]\n");
         write_file(root, ".git/info/exclude", "*.localonly\n");
 
-        // Root and nested .gitignore (including root-anchored `/rootonly`, path-anchored
-        // `web/dist/`, and root glob `*.gen` matched at depth >= 2).
         write_file(
             root,
             ".gitignore",
@@ -461,8 +412,6 @@ mod tests {
         );
         write_file(root, "sub/.gitignore", "nested_ignored/\n*.skip\n");
 
-        // Normal files (including dotfiles outside .git, and non-matching paths for root-anchored
-        // rules: `sub/rootonly` and `other/web/dist/app.js` must stay visible).
         write_file(root, "README.md", "# Demo\n");
         write_file(root, ".github/workflows/ci.yml", "name: ci\n");
         write_file(root, "src/main.rs", "fn main() {}\n");
@@ -470,7 +419,6 @@ mod tests {
         write_file(root, "sub/rootonly", "not at root, keep");
         write_file(root, "other/web/dist/app.js", "not root web/dist, keep");
 
-        // Ignored files & directories.
         write_file(root, "generated.gen", "ignore me");
         write_file(root, "sub/deep/x.gen", "ignore root glob at depth 2");
         write_file(root, "rootonly", "ignore root-anchored file");
@@ -480,7 +428,6 @@ mod tests {
         write_file(root, "sub/drop.skip", "ignore nested file");
         write_file(root, "private.localonly", "ignored by .git/info/exclude");
 
-        // Symlinks pointing outside (both file and directory).
         std::os::unix::fs::symlink(
             outside.path().join("secret.txt"),
             root.join("link_file.txt"),
@@ -509,7 +456,6 @@ mod tests {
             ])
         );
 
-        // Filtered query + limit/truncated.
         let limited = list(&app, proj.id, ".rs".into(), Some(1)).await.unwrap();
         assert_eq!(
             limited,
@@ -519,12 +465,10 @@ mod tests {
             }
         );
 
-        // Walk entry cap triggers truncated: true.
         let capped = walk_files_bounded(root, "", 50, 2, MAX_WALK_DURATION).unwrap();
         assert!(capped.truncated, "entry cap must mark truncated");
         assert!(capped.files.len() <= 2);
 
-        // Time budget exhaustion triggers truncated: true.
         let timed_out = walk_files_bounded(root, "", 50, MAX_WALK_ENTRIES, Duration::ZERO).unwrap();
         assert!(timed_out.truncated, "zero time budget must mark truncated");
     }
@@ -538,7 +482,6 @@ mod tests {
         let proj = store
             .add_project(gone_path.to_str().unwrap(), "gone")
             .unwrap();
-        // Drop the TempDir so the project folder no longer exists on disk.
         drop(gone_dir);
 
         let app = App::for_test(store);
@@ -565,15 +508,11 @@ mod tests {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path();
 
-        // Alphabetically early deep subtree `aaa/` has more entries than the walk cap.
         for i in 0..20 {
             write_file(root, &format!("aaa/sub/deep/f{i:02}.txt"), "x");
         }
         write_file(root, "src/main.rs", "fn main() {}\n");
 
-        // With an uncapped depth-first walk, `aaa/sub/deep/` consumes all 12 entries and starves
-        // `src/main.rs`. The per-directory entry cap bounds `aaa/sub/deep/` so the single walker
-        // still reaches `src/main.rs` before the overall cap hits.
         let out = walk_files_bounded(root, "main.rs", 50, 12, MAX_WALK_DURATION).unwrap();
         assert!(out.truncated);
         assert_eq!(out.files, paths(&["src/main.rs"]));

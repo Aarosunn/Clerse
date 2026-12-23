@@ -1,29 +1,32 @@
-//! Unix-socket server: NDJSON requests in, responses + subscribed events out.
-
 use crate::control::permissions;
-use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, clear, collections, commands, context, files, mode, subagents};
-use crate::{App, NO_PROJECT, execution};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::pool::Pool;
+use crate::execution::start;
+use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::features::{
+    accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
+    projects, shells, usage,
+};
+use crate::in_time::in_place;
+use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId,
-    Request, Response, Role, RpcError, SectionLayout, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
 };
 use serde_json::{Value, json};
-use std::fs::{File, TryLockError};
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 
-/// Bind the socket, refusing to steal it from a live daemon. Returns the listener and the
-/// lock file, which the caller must keep for the daemon's lifetime: the exclusive lock on
-/// `<socket>.lock` is what makes two daemons racing here resolve to exactly one winner.
-pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
+pub(crate) async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
-        // The socket is the whole API; only this user may reach it (the socket itself is 0600).
         crate::create_private_dir(dir, 0o700)?;
     }
     let in_use = || {
@@ -35,26 +38,15 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
             ),
         )
     };
-    let mut lock_path = path.as_os_str().to_owned();
-    lock_path.push(".lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&lock_path)?;
-    // Never removed: unlinking a lock file lets two daemons lock different inodes.
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(in_use()),
-        Err(TryLockError::Error(e)) => return Err(e),
-    }
-    // We are the only daemon starting now. Anything at `path` is stale or someone else's.
+    let Some(lock) = lock::take(path, || Some(path.to_owned())).await? else {
+        return Err(in_use());
+    };
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} exists and is not a socket; not removing it",
+                    "{} is in the way (it is not a socket): move it away, then try again.",
                     path.display()
                 ),
             ));
@@ -62,95 +54,157 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
         if UnixStream::connect(path).await.is_ok() {
             return Err(in_use());
         }
-        // Nobody answers: a stale file from a daemon that crashed.
-        std::fs::remove_file(path)?;
+        std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
-    let listener = UnixListener::bind(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
-    crate::private(path, 0o600)?;
-    Ok((listener, lock))
+    Ok(lock)
 }
 
-pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
+pub(crate) fn listen(path: &Path) -> io::Result<UnixListener> {
+    let listener = UnixListener::bind(path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Clerse can't listen on {}: {e}", path.display()),
+        )
+    })?;
+    crate::private(path, 0o600)?;
+    Ok(listener)
+}
+
+pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
+    app: Arc<App>,
+    listener: UnixListener,
+    serve: fn(Arc<App>, UnixStream) -> F,
+) {
+    let mut said = None;
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => app.spawn(serve(app.clone(), stream)),
+            Ok((stream, _)) => {
+                said = None;
+                app.spawn(serve(app.clone(), stream));
+            }
             Err(e) => {
-                eprintln!("clerse-daemon: accept failed: {e}");
+                if said != Some(e.kind()) {
+                    eprintln!("clerse-daemon: accept failed, trying on: {e}");
+                    said = Some(e.kind());
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
     }
 }
 
-/// One task per connection; one loop writes both responses and events. `biased` drains queued
-/// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request. Long-running or blocking async RPCs
-/// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
-/// `resp_tx` so events and other RPCs on the same connection never block.
-async fn serve(app: Arc<App>, stream: UnixStream) {
+/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
+/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
+pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
-    let mut sub = Sub {
-        project: None,
-        rx: Some(app.events.subscribe()),
-    };
-    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut rx = Some(app.events.subscribe());
+    let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
+    let mut calls = Calls::new(app.clone(), late_tx);
+    let mut end = None;
     loop {
+        let (idle, project) = (calls.is_idle(), calls.project());
         let out = tokio::select! {
             biased;
-            ev = next_event(&mut sub) => match ev {
-                Some(ev) => encode(&*ev),
-                None => { sub.rx = None; continue } // channel closed; don't spin on it
+            done = calls.done() => match done {
+                Ok(Some(out)) => out,
+                Ok(None) => continue,
+                Err(_) => break,
             },
-            Some(resp) = resp_rx.recv() => resp,
-            line = read_line(&mut rd, &mut buf) => match line {
-                Line::Got(line) if line.trim().is_empty() => continue,
-                Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
-                    Some(resp) => encode(&resp),
-                    None => continue,
-                },
-                Line::TooLong => {
-                    // Answer, then drop the connection: the rest of the line cannot be trusted.
-                    let r = Response {
-                        id: 0,
-                        outcome: Outcome::Error(bad_request(format!(
-                            "request line over {} MB",
-                            MAX_LINE >> 20
-                        ))),
-                    };
-                    let _ = wr.write_all(encode(&r).as_bytes()).await;
-                    // Discard what is still coming (not buffered), or closing with unread data
-                    // resets the connection and the client never sees the answer.
-                    let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        tokio::io::copy(&mut rd, &mut tokio::io::sink()),
-                    )
-                    .await;
+            ev = next_event(&mut rx, project), if idle => match ev {
+                Next::Event(ev) => encode(&*ev),
+                Next::Missed(n) => {
+                    say_missed(n);
                     break;
                 }
-                Line::Eof => break, // EOF or read error: client gone
+                Next::Closed => { rx = None; continue }
             },
+            Some(late) = late_rx.recv(), if idle => {
+                calls.begin(Job::Late(late));
+                continue;
+            }
+            () = std::future::ready(()), if idle && !calls.line.is_empty() => {
+                calls.begin_next();
+                continue;
+            }
+            () = std::future::ready(()), if idle && end.is_some() => {
+                if let Some(Line::TooLong) = end {
+                    refuse_long(&mut rd, &mut wr, rx.as_ref()).await;
+                }
+                break;
+            }
+            line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
+                match line {
+                    Line::Got(line) if line.trim().is_empty() => {}
+                    Line::Got(line) => calls.take(&line),
+                    Line::TooLong | Line::Eof => end = Some(line),
+                }
+                continue;
+            }
         };
-        if wr.write_all(out.as_bytes()).await.is_err() {
+        let written = write(&mut wr, rx.as_ref(), &out).await;
+        drop(out);
+        app.worked.notify_one();
+        if calls.stops_daemon() {
+            app.stop.notify_one();
+        }
+        if !written {
             break;
         }
     }
 }
 
-/// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
+async fn refuse_long(
+    rd: &mut BufReader<OwnedReadHalf>,
+    wr: &mut OwnedWriteHalf,
+    rx: Option<&Events>,
+) {
+    let r = Response {
+        id: 0,
+        outcome: Outcome::Error(bad_request(format!(
+            "request line over {} MB",
+            MAX_LINE >> 20
+        ))),
+    };
+    write(wr, rx, &encode(&r)).await;
+    // Discard what is still coming (not buffered), or closing with unread data resets the connection
+    // and the client never sees the answer.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::io::copy(rd, &mut tokio::io::sink()),
+    )
+    .await;
+}
+
+async fn write(wr: &mut OwnedWriteHalf, rx: Option<&Events>, out: &str) -> bool {
+    tokio::select! {
+        biased;
+        written = wr.write_all(out.as_bytes()) => written.is_ok(),
+        n = missed(rx) => {
+            say_missed(n);
+            false
+        }
+    }
+}
+
+fn say_missed(n: u64) {
+    eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
+}
+
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
-enum Line {
+pub(super) enum Line {
     Got(String),
     TooLong,
     Eof,
 }
 
-/// One `\n`-terminated line, never buffering more than `MAX_LINE`. `buf` keeps a partial line
-/// between calls, so a `select!` that drops this future loses nothing.
-async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mut Vec<u8>) -> Line {
+pub(super) async fn read_line(
+    rd: &mut BufReader<OwnedReadHalf>,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> Line {
     loop {
         let chunk = match rd.fill_buf().await {
             Ok(c) if !c.is_empty() => c,
@@ -160,7 +214,7 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
             Some(i) => (i + 1, true),
             None => (chunk.len(), false),
         };
-        if buf.len() + take > MAX_LINE {
+        if buf.len() + take > max {
             return Line::TooLong;
         }
         buf.extend_from_slice(&chunk[..take]);
@@ -173,165 +227,522 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
     }
 }
 
-/// What one connection receives. It listens from the moment it connects, for the events about no
-/// one workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
-/// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
+type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+
+#[derive(Default)]
 struct Sub {
     project: Option<ProjectId>,
-    /// `None` once the channel closed (the daemon is going away).
-    rx: Option<broadcast::Receiver<(ProjectId, Arc<Event>)>>,
+    canvases_seen: HashMap<ProjectId, u64>,
+    views_seen: crate::features::views::Seen,
+    stop: bool,
+    started: Vec<Started>,
 }
 
-/// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
-/// events go to every subscribed client: a user viewing project B must be able to approve a tool
-/// for a turn running in A.
+enum Started {
+    Reply(NodeId),
+    Telling(ShellId),
+}
+
+type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
+
+enum Job {
+    Call(Request),
+    StopStarted {
+        id: u64,
+        node_id: Option<NodeId>,
+        stopped: Stopped,
+    },
+    Late(Late),
+    Refuse(Response),
+}
+
+enum Ahead {
+    Call(Box<Request>),
+    Stop(Option<NodeId>, Stopped),
+}
+
+struct Waiting {
+    job: Job,
+    size: usize,
+}
+
+fn is_harmless(job: &Job) -> bool {
+    match job {
+        Job::Call(request) => changes_no_answer(&request.call),
+        Job::StopStarted { .. } => false,
+        Job::Late(_) | Job::Refuse(_) => true,
+    }
+}
+
+fn changes_no_answer(call: &Call) -> bool {
+    match call {
+        Call::ProjectList {}
+        | Call::CollectionList {}
+        | Call::NodeList { .. }
+        | Call::AsideList { .. }
+        | Call::CanvasGet { .. }
+        | Call::ViewList { .. }
+        | Call::AttachmentGet { .. }
+        | Call::ContextUsage { .. }
+        | Call::PlanGet { .. }
+        | Call::EventsSubscribe { .. }
+        | Call::InboxList { .. }
+        | Call::AllowRuleList {}
+        | Call::FolderGet { .. }
+        | Call::FolderList {}
+        | Call::SettingsGet { .. }
+        | Call::AccountList {}
+        | Call::UsageLimits {}
+        | Call::UsageCost { .. }
+        | Call::DaemonVersion {}
+        | Call::AgentList { .. }
+        | Call::AgentNodes { .. }
+        | Call::AgentWaiting {}
+        | Call::ShellList { .. }
+        | Call::ShellRunning {}
+        | Call::ShellOutput { .. }
+        | Call::ChatGetMode { .. }
+        | Call::ProjectFiles { .. } => true,
+        Call::ProjectAdd { .. }
+        | Call::ProjectUpdate { .. }
+        | Call::ProjectUpdateMany { .. }
+        | Call::CollectionAdd { .. }
+        | Call::CollectionMove { .. }
+        | Call::CollectionDelete { .. }
+        | Call::CollectionRestore { .. }
+        | Call::ChatUpdate { .. }
+        | Call::ChatCanvas { .. }
+        | Call::ReplyUpdate { .. }
+        | Call::BranchDock { .. }
+        | Call::CanvasSet { .. }
+        | Call::ViewCreate { .. }
+        | Call::ViewUpdate { .. }
+        | Call::ViewDelete { .. }
+        | Call::ViewRestore { .. } => true,
+        Call::NodeDelete { .. }
+        | Call::NodeRestore { .. }
+        | Call::BranchCreate { .. }
+        | Call::TurnSend { .. }
+        | Call::TurnResend { .. }
+        | Call::TurnRestore { .. }
+        | Call::TurnCancel { .. }
+        | Call::AsideAsk { .. }
+        | Call::AsideCancel { .. }
+        | Call::AsideDelete { .. }
+        | Call::AsideRestore { .. }
+        | Call::AsideBranch { .. }
+        | Call::ContextRefresh { .. }
+        | Call::PermissionRespond { .. }
+        | Call::AllowRuleDelete { .. }
+        | Call::AllowRuleRestore { .. }
+        | Call::FolderAnswer { .. }
+        | Call::SettingsSet { .. }
+        | Call::AccountAdd { .. }
+        | Call::AccountUpdate { .. }
+        | Call::AccountModels { .. }
+        | Call::UsageRefresh { .. }
+        | Call::ChatCommands { .. }
+        | Call::ChatDescribe { .. }
+        | Call::ChatSetMode { .. }
+        | Call::ChatClear { .. }
+        | Call::ShellStop { .. }
+        | Call::ShellTell { .. }
+        | Call::DaemonStop { .. } => false,
+    }
+}
+
+type Doing<T> = Option<oneshot::Receiver<T>>;
+
+/// One at a time, in the order they came, but for [`Ahead`] (PROTOCOL.md, Transport).
+struct Calls {
+    app: Arc<App>,
+    late: mpsc::UnboundedSender<Late>,
+    line: VecDeque<Waiting>,
+    sub: Option<Sub>,
+    doing: Doing<(Sub, Option<String>)>,
+    is_harmless: bool,
+    ahead: VecDeque<Ahead>,
+    doing_ahead: Doing<Option<String>>,
+}
+
+const MAX_WAITING: usize = 1024;
+
+impl Calls {
+    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>) -> Self {
+        Self {
+            app,
+            late,
+            line: VecDeque::new(),
+            sub: Some(Sub::default()),
+            doing: None,
+            is_harmless: true,
+            ahead: VecDeque::new(),
+            doing_ahead: None,
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.doing.is_none() && self.doing_ahead.is_none()
+    }
+
+    fn has_room(&self) -> bool {
+        self.line.len() + self.ahead.len() < MAX_WAITING
+            && self.line.iter().map(|w| w.size).sum::<usize>() < MAX_LINE
+    }
+
+    fn project(&self) -> Option<ProjectId> {
+        self.sub.as_ref()?.project
+    }
+
+    fn stops_daemon(&self) -> bool {
+        self.sub.as_ref().is_some_and(|sub| sub.stop)
+    }
+
+    fn take(&mut self, line: &str) {
+        let size = line.len();
+        let job = match serde_json::from_str::<Request>(line) {
+            Ok(request) => match self.go_ahead(request) {
+                Some(job) => job,
+                None => return,
+            },
+            Err(e) => Job::Refuse(no_request(line, &e)),
+        };
+        self.line.push_back(Waiting { job, size });
+    }
+
+    fn go_ahead(&mut self, request: Request) -> Option<Job> {
+        match &request.call {
+            Call::TurnCancel { node_id } if !self.can_go_ahead() => {
+                let (node_id, stopped) = (*node_id, Stopped::default());
+                self.ahead.push_back(Ahead::Stop(node_id, stopped.clone()));
+                self.begin_ahead();
+                Some(Job::StopStarted {
+                    id: request.id,
+                    node_id,
+                    stopped,
+                })
+            }
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
+            Call::TurnCancel { .. }
+            | Call::AsideCancel { .. }
+            | Call::ShellStop { .. }
+            | Call::PermissionRespond { .. } => {
+                self.ahead.push_back(Ahead::Call(Box::new(request)));
+                self.begin_ahead();
+                None
+            }
+            _ => Some(Job::Call(request)),
+        }
+    }
+
+    fn can_go_ahead(&self) -> bool {
+        self.is_harmless && self.line.iter().all(|w| is_harmless(&w.job))
+    }
+
+    fn begin_ahead(&mut self) {
+        if self.doing_ahead.is_some() {
+            return;
+        }
+        let Some(next) = self.ahead.pop_front() else {
+            return;
+        };
+        let (app, late) = (self.app.clone(), self.late.clone());
+        self.doing_ahead = Some(begin(&self.app, move || match next {
+            Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
+            Ahead::Stop(node_id, stopped) => {
+                let _ = stopped.set(stop(&app, node_id));
+                None
+            }
+        }));
+    }
+
+    fn begin_next(&mut self) {
+        if let Some(next) = self.line.pop_front() {
+            self.begin(next.job);
+        }
+    }
+
+    fn begin(&mut self, job: Job) {
+        self.is_harmless = is_harmless(&job);
+        let mut sub = self.sub.take().expect("nothing is being done");
+        let is_stop = |job: &Job| matches!(job, Job::StopStarted { .. });
+        if !is_stop(&job) && !self.line.iter().any(|w| is_stop(&w.job)) {
+            sub.started.clear();
+        }
+        let (app, late) = (self.app.clone(), self.late.clone());
+        self.doing = Some(begin(&self.app, move || {
+            let out = match job {
+                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::StopStarted {
+                    id,
+                    node_id,
+                    stopped,
+                } => {
+                    let at_once = stopped.get().expect("it went ahead").clone();
+                    let since = stop_started(&app, node_id, &sub.started);
+                    let outcome = outcome(at_once.and(since).map(|()| Value::Null));
+                    Some(encode(&Response { id, outcome }))
+                }
+                Job::Late(late) => Some(late()),
+                Job::Refuse(no) => Some(encode(&no)),
+            };
+            (sub, out)
+        }));
+    }
+
+    async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {
+        async fn result<T>(doing: &mut Doing<T>) -> Result<T, oneshot::error::RecvError> {
+            match doing {
+                Some(doing) => doing.await,
+                None => std::future::pending().await,
+            }
+        }
+        tokio::select! {
+            biased;
+            out = result(&mut self.doing_ahead) => {
+                self.doing_ahead = None;
+                self.begin_ahead();
+                out
+            }
+            done = result(&mut self.doing) => {
+                (self.doing, self.is_harmless) = (None, true);
+                let (sub, out) = done?;
+                self.sub = Some(sub);
+                Ok(out)
+            }
+        }
+    }
+}
+
+fn begin<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> oneshot::Receiver<T> {
+    let (done, result) = oneshot::channel();
+    app.spawn(async move {
+        let _ = done.send(in_place(work));
+    });
+    result
+}
+
 fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
     pid == NO_PROJECT
         || want.is_some_and(|want| {
             pid == want
                 || matches!(
                     ev,
-                    Event::ControlRequest(_) | Event::PermissionResolved { .. }
+                    Event::ControlRequest(_)
+                        | Event::PermissionDeadline { .. }
+                        | Event::PermissionResolved { .. }
                 )
         })
 }
 
-/// Next event this connection gets; pends forever once the channel closed.
-async fn next_event(sub: &mut Sub) -> Option<Arc<Event>> {
-    let Sub { project, rx } = sub;
+enum Next {
+    Event(Arc<Event>),
+    Missed(u64),
+    Closed,
+}
+
+async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next {
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(*project, pid, &ev) => return Some(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
             Ok(_) => continue,
-            // ponytail: a client this far behind silently misses events. Upgrade path: send it a
-            // "resync" error event so it re-runs node.list.
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                eprintln!("clerse-daemon: slow client skipped {n} events");
-                continue;
-            }
-            Err(broadcast::error::RecvError::Closed) => return None,
+            Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
+            Err(broadcast::error::RecvError::Closed) => return Next::Closed,
         }
     }
 }
 
-/// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
-/// `internal` error if the handler panics) so every request `id` is answered.
-///
-/// The handler runs directly in the daemon's task set (one task, no inner spawn), so
-/// `Handle::shutdown` waits until it is cancelled: a synchronous store write it was doing
-/// finishes first and nothing outlives the shutdown's final flush.
-fn spawn_async_response<F>(
-    app: &Arc<App>,
-    id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
-    fut: F,
-) where
+async fn missed(rx: Option<&Events>) -> u64 {
+    let Some(rx) = rx else {
+        return std::future::pending().await;
+    };
+    let mut later = rx.resubscribe();
+    loop {
+        if let Some(n @ 1..) = rx.len().checked_sub(EVENTS_KEPT) {
+            return n as u64;
+        }
+        if let Err(broadcast::error::RecvError::Closed) = later.recv().await {
+            return std::future::pending().await;
+        }
+    }
+}
+
+type Late = Box<dyn FnOnce() -> String + Send>;
+
+fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
+where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
 {
+    spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
+}
+
+fn spawn_late<T: Send + 'static>(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &mpsc::UnboundedSender<Late>,
+    fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
+    now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
+) {
     let mut answer = Answer {
         id,
         tx: Some(resp_tx.clone()),
     };
+    let app_c = app.clone();
     app.spawn(async move {
         let res = fut.await;
-        answer.send(res);
+        answer.send(move || res.and_then(|v| now(&app_c, v)));
     });
 }
 
-/// Answers one async request exactly once: with the handler's result, or, when the handler
-/// unwinds or is cancelled without one, with an `internal` error.
+fn answer_or_spawn(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &mpsc::UnboundedSender<Late>,
+    fut: impl Future<Output = Result<Vec<Node>, RpcError>> + Send + 'static,
+    now: fn(Vec<Node>) -> Result<Value, RpcError>,
+) -> Option<Response> {
+    let mut fut = Box::pin(fut);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match fut.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(r) => Some(Response {
+            id,
+            outcome: outcome(r.and_then(now)),
+        }),
+        std::task::Poll::Pending => {
+            spawn_late(app, id, resp_tx, fut, move |app, nodes| {
+                now(as_they_are(app, nodes)?)
+            });
+            None
+        }
+    }
+}
+
+fn as_they_are(app: &App, nodes: Vec<Node>) -> Result<Vec<Node>, RpcError> {
+    let mut now = vec![];
+    for n in nodes {
+        if !app.store.is_hidden(n.id).map_err(internal)? {
+            now.extend(app.store.get_node(n.id).map_err(internal)?);
+        }
+    }
+    Ok(now)
+}
+
+fn outcome(r: Result<Value, RpcError>) -> Outcome {
+    match r {
+        Ok(v) => Outcome::Result(v),
+        Err(e) => Outcome::Error(e),
+    }
+}
+
 struct Answer {
     id: u64,
-    tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    tx: Option<mpsc::UnboundedSender<Late>>,
 }
 
 impl Answer {
-    fn send(&mut self, res: Result<Value, RpcError>) {
+    fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
         let Some(tx) = self.tx.take() else { return };
-        let resp = Response {
-            id: self.id,
-            outcome: match res {
-                Ok(v) => Outcome::Result(v),
-                Err(e) => Outcome::Error(e),
-            },
-        };
-        // Err only means the connection is gone.
-        let _ = tx.send(encode(&resp));
+        let id = self.id;
+        let _ = tx.send(Box::new(move || {
+            encode(&Response {
+                id,
+                outcome: outcome(res()),
+            })
+        }));
     }
 }
 
 impl Drop for Answer {
     fn drop(&mut self) {
         let e = if std::thread::panicking() {
-            claude::internal("request task panicked")
+            internal("request task panicked")
         } else {
-            claude::internal("request task aborted")
+            internal("request task aborted")
         };
-        self.send(Err(e));
+        self.send(move || Err(e));
     }
 }
 
-fn handle_line(
+fn no_request(line: &str, e: &serde_json::Error) -> Response {
+    let id = serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|v| v["id"].as_u64())
+        .unwrap_or(0);
+    Response {
+        id,
+        outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
+    }
+}
+
+fn answer(
     app: &Arc<App>,
-    line: &str,
+    request: Request,
     sub: &mut Sub,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
-) -> Option<Response> {
-    let outcome = |r: Result<Value, RpcError>| match r {
-        Ok(v) => Outcome::Result(v),
-        Err(e) => Outcome::Error(e),
-    };
-    match serde_json::from_str::<Request>(line) {
-        Ok(Request {
-            id,
-            call: Call::ChatDescribe { node_id },
-        }) => {
-            let app_c = app.clone();
-            spawn_async_response(app, id, resp_tx, async move {
-                chat::describe(&app_c, node_id).await.and_then(to_value)
+    late: &mpsc::UnboundedSender<Late>,
+) -> Option<String> {
+    let Request { id, call } = request;
+    let app_c = app.clone();
+    let resp = match call {
+        Call::NodeList { project_id } => match node_list(app, id, project_id) {
+            Ok(line) => return Some(line),
+            Err(e) => Some(Response {
+                id,
+                outcome: Outcome::Error(e),
+            }),
+        },
+        Call::ChatDescribe { node_id } => {
+            spawn_async_response(app, id, late, async move {
+                describe::describe(&app_c, node_id).await.and_then(to_value)
             });
             None
         }
-        Ok(Request {
-            id,
-            call:
-                Call::ProjectFiles {
-                    project_id,
-                    query,
-                    limit,
-                },
-        }) => {
-            let app_c = app.clone();
-            spawn_async_response(app, id, resp_tx, async move {
+        Call::ProjectFiles {
+            project_id,
+            query,
+            limit,
+        } => {
+            spawn_async_response(app, id, late, async move {
                 files::list(&app_c, project_id, query, limit)
                     .await
                     .and_then(to_value)
             });
             None
         }
-        Ok(req) => Some(Response {
-            id: req.id,
-            outcome: outcome(dispatch(app, req.call, sub)),
-        }),
-        Err(e) => {
-            // Echo the id back if the line got that far, so the client can match the error.
-            let id = serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|v| v["id"].as_u64())
-                .unwrap_or(0);
-            Some(Response {
-                id,
-                outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
-            })
+        Call::ShellStop { shell_id } => {
+            spawn_async_response(app, id, late, async move {
+                shells::stop(&app_c, shell_id).await.and_then(to_value)
+            });
+            None
         }
-    }
+        Call::TurnRestore { node_id } => {
+            let restore = async move { Ok(vec![start::restore_attempt(&app_c, node_id).await?]) };
+            answer_or_spawn(app, id, late, restore, |n| to_value(n.first()))
+        }
+        Call::NodeDelete { node_id } => {
+            let delete = async move {
+                chat::delete_branch(&app_c, node_id).await?;
+                Ok(vec![])
+            };
+            answer_or_spawn(app, id, late, delete, |_| Ok(Value::Null))
+        }
+        Call::NodeRestore { node_id } => {
+            let restore = async move { chat::restore_branch(&app_c, node_id).await };
+            answer_or_spawn(app, id, late, restore, to_value)
+        }
+        call => Some(Response {
+            id,
+            outcome: outcome(dispatch(app, id, call, sub)),
+        }),
+    };
+    resp.map(|r| encode(&r))
 }
 
-/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
-/// and every section sound ([`check_section`]).
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 || l.sections.len() > 4096 {
@@ -357,26 +768,86 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
         }
         check_section(s).map_err(bad_request)?;
     }
+    let cards = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
+    let cards: Vec<Vec<_>> = l.sections.iter().map(cards).collect();
+    if !distinct(&cards.concat()) {
+        return bad("a View may be in one section");
+    }
     Ok(())
 }
 
-/// Tiles one section tree or its memory of left tiles may hold.
 const MAX_TILES: usize = 256;
-/// Longest name of a Views window (the rename field's limit).
+const MAX_CARDS: usize = 4096;
+const WINDOW_IDS: std::ops::RangeInclusive<i64> = 1..=0xFFFF;
 const MAX_VIEWS_NAME: usize = 80;
 
-/// One section of a `canvas.set`: a finite box with a size, shares inside their split, every tile
-/// at most once per tree.
 fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
-    let sized = [s.w, s.h, s.chat_w].iter().all(|&n| n > 0.0);
-    if !sized || ![s.x, s.y, s.w, s.h, s.chat_w].iter().all(|n| n.is_finite()) {
+    let width = |n: f64| n.is_finite() && n > 0.0;
+    if ![s.x, s.y].iter().all(|n| n.is_finite()) || ![s.w, s.h, s.chat_w].into_iter().all(width) {
         return Err("section needs finite x, y and a size > 0");
     }
-    if s.views_name.chars().count() > MAX_VIEWS_NAME || s.views_name.chars().any(char::is_control) {
-        return Err("views_name: at most 80 characters, no control characters");
+    if !s.col.chat_on_top() {
+        return Err("the chat must be the top tile of col");
     }
+    let tiles: Vec<&SectionTile> = (s.col.leaves().into_iter())
+        .chain(s.tree.iter().flat_map(|t| t.leaves()))
+        .collect();
+    if !distinct(&tiles) {
+        return Err("a tile may be in a section once");
+    }
+    let many = [s.widths.len(), s.windows.len(), s.stacks.len()];
+    if many.into_iter().any(|n| n > MAX_TILES) {
+        return Err("at most 256 widths, windows and stacks in a section");
+    }
+    if !s.widths.iter().all(|t| width(t.w)) {
+        return Err("a tile's own width must be > 0");
+    }
+    let was = |a: &AwayTile<SectionTile>| {
+        (a.section.as_ref()).is_none_or(|w| width(w.w) && width(w.chat_w))
+    };
+    if !s.away.iter().all(was) {
+        return Err("a left tile's section needs widths > 0");
+    }
+    if s.away.iter().any(|a| tiles.contains(&&a.tile)) {
+        return Err("a tile that shows has no place it left");
+    }
+    let named = (tiles.iter().copied())
+        .chain(s.widths.iter().map(|w| &w.tile))
+        .chain(s.away.iter().flat_map(|a| a.beside.iter().chain([&a.tile])))
+        .filter_map(|t| match t {
+            SectionTile::Views(id) => Some(*id),
+            _ => None,
+        })
+        .chain(s.windows.iter().map(|w| w.id))
+        .chain(s.stacks.iter().flat_map(|k| k.tabs.iter().copied()));
+    if !named.into_iter().all(|id| WINDOW_IDS.contains(&id)) {
+        return Err("a Views window's id must be 1 to 65535");
+    }
+    check_tiles(Some(&s.col), &[])?;
     check_tiles(s.tree.as_ref(), &s.away)?;
-    check_tiles(s.views_tree.as_ref(), &s.views_away)
+    let ids: Vec<_> = s.windows.iter().map(|w| w.id).collect();
+    let cards: Vec<_> = s.windows.iter().flat_map(|w| &w.cards).collect();
+    let tabs: Vec<_> = s.stacks.iter().flat_map(|k| &k.tabs).collect();
+    if !distinct(&ids) || !distinct(&cards) || !distinct(&tabs) {
+        return Err("a Views window, a View and a tab may be in a section once");
+    }
+    if tabs.len() > MAX_TILES || !s.stacks.iter().all(|k| k.tabs.contains(&k.shown)) {
+        return Err("a stack shows one of its at most 256 tabs");
+    }
+    for w in &s.windows {
+        if w.name.chars().count() > MAX_VIEWS_NAME || w.name.chars().any(char::is_control) {
+            return Err("a window's name: at most 80 characters, no control characters");
+        }
+        if w.cards.len() > MAX_CARDS {
+            return Err("at most 4096 Views in a window");
+        }
+        check_tiles(w.tree.as_ref(), &w.away)?;
+    }
+    Ok(())
+}
+
+fn distinct<T: Eq + std::hash::Hash>(all: &[T]) -> bool {
+    all.iter().collect::<std::collections::HashSet<_>>().len() == all.len()
 }
 
 fn check_tiles<T: Eq + std::hash::Hash>(
@@ -389,8 +860,7 @@ fn check_tiles<T: Eq + std::hash::Hash>(
         if leaves.len() > MAX_TILES {
             return Err("at most 256 tiles in a section");
         }
-        let distinct: std::collections::HashSet<&T> = leaves.iter().copied().collect();
-        if distinct.len() != leaves.len() {
+        if !distinct(&leaves) {
             return Err("a tile may be in a section once");
         }
         if !t.shares().into_iter().all(inside) {
@@ -400,11 +870,8 @@ fn check_tiles<T: Eq + std::hash::Hash>(
     if away.len() > MAX_TILES || away.iter().any(|a| a.beside.len() > MAX_TILES) {
         return Err("at most 256 tiles in a section");
     }
-    if !away
-        .iter()
-        .all(|a| inside(a.share) && a.w.is_finite() && a.w >= 0.0)
-    {
-        return Err("a left tile needs a share between 0 and 1 and a width >= 0");
+    if !away.iter().all(|a| inside(a.share)) {
+        return Err("a left tile needs a share between 0 and 1");
     }
     Ok(())
 }
@@ -413,7 +880,136 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
-fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
+fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError> {
+    let store = &app.store;
+    if store.get_project(project).map_err(internal)?.is_none() {
+        return Err(not_found(format!("no project {project}")));
+    }
+    let mut line = format!(r#"{{"id":{id},"result":["#).into_bytes();
+    let mut first = true;
+    store
+        .each_visible_node(project, |n| {
+            if !std::mem::take(&mut first) {
+                line.push(b',');
+            }
+            serde_json::to_writer(&mut line, &n).expect("protocol types always serialize");
+        })
+        .map_err(internal)?;
+    line.extend_from_slice(b"]}\n");
+    String::from_utf8(line).map_err(internal)
+}
+
+fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayout, RpcError> {
+    let stored = app.canvases_stored();
+    let layout = read_layout(app, project)?;
+    let times = stored.get(&project).copied().unwrap_or(0);
+    sub.canvases_seen.insert(project, times);
+    Ok(layout)
+}
+
+fn canvas_set(
+    app: &App,
+    project: ProjectId,
+    layout: CanvasLayout,
+    sub: &mut Sub,
+) -> Result<(), RpcError> {
+    let mut stored = app.canvases_stored();
+    let times = stored.entry(project).or_default();
+    match sub.canvases_seen.get(&project) {
+        Some(seen) if seen != times => {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "another window changed this canvas: read it again",
+            ));
+        }
+        Some(_) => {}
+        None => drop(read_layout(app, project)?),
+    }
+    let layout = to_value(layout)?;
+    (app.store
+        .set_setting(&format!("project:{project}"), CANVAS, &layout))
+    .map_err(internal)?;
+    *times += 1;
+    sub.canvases_seen.insert(project, *times);
+    Ok(())
+}
+
+const CANVAS: &str = "canvas_layout";
+
+fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
+    let scope = format!("project:{project}");
+    let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
+    let layout = v
+        .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+        .map(|mut l| {
+            l.one_place(&[]);
+            l
+        })
+        .filter(|l| check_layout(l).is_ok());
+    if let Some(l) = layout {
+        return Ok(l);
+    }
+    if (app
+        .store
+        .set_setting_aside(&scope, CANVAS, crate::data::store::now_ms()))
+    .map_err(internal)?
+    {
+        eprintln!("clerse-daemon: the canvas of workspace {project} does not read: kept beside");
+    }
+    Ok(CanvasLayout::default())
+}
+
+fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
+    let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
+    shells::untell(app, node_id, None)?;
+    let Some(id) = node_id else {
+        let replies = app.replies();
+        app.cancel_turns(None);
+        let agents = replies.iter().map(|&reply| Pool::stop_agents(app, reply));
+        return agents.fold(Ok(()), Result::and);
+    };
+    if stopped {
+        return Pool::stop_agents(app, id);
+    }
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, id)?;
+    let found = app.find_windows();
+    let stopped = app.cancel_turns(Some(head));
+    Pool::stop_agents(app, id).and(if stopped { Ok(()) } else { found })
+}
+
+fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
+    if started.is_empty() {
+        return Ok(());
+    }
+    for one in started {
+        if let Started::Telling(shell) = one {
+            shells::untell(app, node_id, Some(*shell))?;
+        }
+    }
+    let _order = app.clear_changes();
+    let window = |id| mode::window_head(&app.store, id);
+    let head = node_id.map(window).transpose()?;
+    let mut agents = Ok(());
+    for one in started {
+        let reply = match one {
+            Started::Reply(reply) => Some(*reply),
+            Started::Telling(shell) => shells::reply_telling(app, *shell)?,
+        };
+        if let Some(reply) = reply
+            && (head.is_none() || head == Some(window(reply)?))
+        {
+            if app.cancel_turn_of(reply) {
+                agents = agents.and(Pool::stop_agents(app, reply));
+            } else {
+                app.live.stop_agents_after(reply);
+            }
+        }
+    }
+    agents
+}
+
+fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
         match store.get_project(id).map_err(internal)? {
@@ -427,8 +1023,13 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             project_id,
             collection_id,
             state,
-        } => to_value(chat::update_project(app, project_id, collection_id, state)?),
-        Call::ProjectUpdateMany { updates } => to_value(chat::update_projects(app, &updates)?),
+        } => to_value(projects::update_project(
+            app,
+            project_id,
+            collection_id,
+            state,
+        )?),
+        Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
         Call::CollectionAdd { name } => to_value(collections::add(app, &name)?),
         Call::CollectionMove { collection_id, to } => {
@@ -444,6 +1045,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatUpdate {
             node_id,
             title,
+            tab_named,
             description,
             by,
             collection,
@@ -453,6 +1055,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             chat::ChatPatch {
                 title,
+                tab_named,
                 description,
                 by,
                 collection,
@@ -468,6 +1071,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             chat::ChatPatch {
                 title: None,
+                tab_named: None,
                 description: None,
                 by: clerse_protocol::Author::Owner,
                 collection: None,
@@ -484,19 +1088,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             path,
             collection_id,
         } => {
-            let canon =
-                std::fs::canonicalize(&path).map_err(|e| bad_request(format!("{path}: {e}")))?;
-            if !canon.is_dir() {
-                return Err(bad_request(format!("{path} is not a directory")));
-            }
-            let path = canon
-                .to_str()
-                .ok_or_else(|| bad_request("path is not valid UTF-8"))?;
-            let name = canon
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_owned());
-            to_value(chat::add_project(app, path, &name, collection_id)?)
+            let (path, name) = projects::folder_at(app, &path)?;
+            to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
         Call::PlanGet { node_id } => {
             store
@@ -504,111 +1097,31 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?
                 .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let tasks = store.plan_at(node_id).map_err(internal)?;
-            to_value(tasks.map(|p| p.0).unwrap_or_default())
-        }
-        Call::NodeList { project_id } => {
-            project_exists(project_id)?;
-            let nodes = store.list_visible_nodes(project_id).map_err(internal)?;
-            let ordered: Vec<_> = preorder(&nodes)
-                .into_iter()
-                .map(|(i, _)| &nodes[i])
-                .collect();
-            to_value(ordered)
-        }
-        Call::NodeDelete { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            claude::not_hidden(app, node_id)?;
-            if node.parent_id.is_none() {
-                return Err(bad_request(
-                    "a chat goes to the archive: chat.update with state \"archived\"",
-                ));
-            }
-            let sub = store.subtree(node_id).map_err(internal)?;
-            if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
-                return Err(bad_request("stop the branch's turn before deleting it"));
-            }
-            store.soft_delete_node(node_id).map_err(internal)?;
-            app.emit(node.project_id, Event::NodeDeleted { node_id });
-            Ok(Value::Null)
-        }
-        Call::NodeRestore { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            if !store.restore_node(node_id).map_err(internal)? {
-                return to_value(Vec::<Node>::new());
-            }
-            // What is visible now under it: a deeper branch deleted on its own stays deleted.
-            let sub: std::collections::HashSet<_> = store
-                .subtree(node_id)
-                .map_err(internal)?
-                .iter()
-                .map(|n| n.id)
-                .collect();
-            let nodes = store
-                .list_visible_nodes(node.project_id)
-                .map_err(internal)?;
-            let back: Vec<Node> = preorder(&nodes)
-                .into_iter()
-                .map(|(i, _)| nodes[i].clone())
-                .filter(|n| sub.contains(&n.id))
-                .collect();
-            for n in &back {
-                app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
-            }
-            to_value(back)
+            to_value(tasks.map_or_default(|p| p.0))
         }
         Call::BranchCreate {
             project_id,
             parent_id,
+            message_id,
+            options,
         } => {
             project_exists(project_id)?;
-            let parent_epoch = if let Some(pid) = parent_id {
-                let parent = store.get_node(pid).map_err(internal)?;
-                let Some(parent) = parent.filter(|p| p.project_id == project_id) else {
-                    return Err(not_found(format!("no node {pid} in project {project_id}")));
-                };
-                claude::not_hidden(app, pid)?;
-                parent.content.session_epoch
-            } else {
-                0
-            };
-            let node = store
-                .insert_node(
-                    project_id,
-                    parent_id,
-                    Role::User,
-                    NodeStatus::Draft,
-                    NodeContent {
-                        session_epoch: parent_epoch,
-                        ..Default::default()
-                    },
-                )
-                .map_err(internal)?;
-            if parent_id.is_some() {
-                mode::mark_window_head(store, node.id)?;
-            }
-            app.emit(project_id, Event::NodeCreated { node: node.clone() });
-            to_value(node)
+            to_value(chat::create_branch(
+                app, project_id, parent_id, message_id, options,
+            )?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
-        Call::BranchPromote { node_id } => to_value(chat::promote_attempt(app, node_id)?),
         Call::TurnSend {
             node_id,
             prompt,
             options,
             attachments,
-        } => to_value(claude::start_turn(
-            app,
-            node_id,
-            prompt,
-            options,
-            attachments,
-        )?),
+            goes_on,
+        } => {
+            let turn = start::start_turn(app, node_id, prompt, options, attachments, id, goes_on)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
+        }
         Call::AsideAsk { node_id, prompt } => {
             to_value(crate::features::btw::ask(app, node_id, prompt)?)
         }
@@ -625,10 +1138,19 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Ok(Value::Null)
         }
         Call::AsideRestore { aside_id } => to_value(crate::features::btw::restore(app, aside_id)?),
-        Call::AsideBranch { aside_id } => to_value(crate::features::btw::branch(app, aside_id)?),
+        Call::AsideBranch { aside_id } => {
+            let aside = crate::features::btw::branch(app, aside_id)?;
+            let reply = aside.branch_node_id.and_then(|head| app.reply_in(head));
+            sub.started.extend(reply.map(Started::Reply));
+            to_value(aside)
+        }
         Call::ViewList { project_id } => {
             project_exists(project_id)?;
-            to_value(store.list_views(project_id).map_err(internal)?)
+            to_value(crate::features::views::list(
+                app,
+                project_id,
+                &mut sub.views_seen,
+            )?)
         }
         Call::ViewCreate {
             project_id,
@@ -636,9 +1158,12 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             linked_id,
             state,
             item,
-        } => to_value(crate::features::views::create(
-            app, project_id, node_id, linked_id, state, item,
-        )?),
+        } => {
+            let made =
+                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
+            sub.views_seen.insert(made.id, 0);
+            to_value(made)
+        }
         Call::ViewUpdate {
             view_id,
             state,
@@ -658,6 +1183,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 place,
                 tile,
             },
+            &mut sub.views_seen,
         )?),
         Call::ViewDelete { view_id } => {
             crate::features::views::delete(app, view_id)?;
@@ -668,35 +1194,27 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
         },
-        Call::TurnResend { node_id, prompt } => {
-            to_value(claude::resend_turn(app, node_id, prompt)?)
+        Call::TurnResend {
+            node_id,
+            prompt,
+            options,
+        } => {
+            let turn = start::resend_turn(app, node_id, prompt, options, id)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
         }
-        Call::ContextUsage { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            let stored = store
-                .get_setting(&context::setting_scope(node.id), context::SETTING_KEY)
-                .map_err(internal)?;
-            match stored.and_then(|v| context::normalise(&v, node.id)) {
-                Some(u) => to_value(u),
-                None => Ok(Value::Null),
-            }
-        }
+        Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
+        Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
-            let root = node_id.map(|id| claude::root_of(app, id)).transpose()?;
-            app.cancel_turns(root);
+            stop(app, node_id)?;
             Ok(Value::Null)
         }
         Call::EventsSubscribe { project_id } => {
             project_exists(project_id)?;
-            // The connection has listened since it connected, so a request raised before the
-            // snapshot below is not lost.
             sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
-        Call::InboxList { since } => to_value(permissions::inbox(app, since)?),
+        Call::InboxList {} => to_value(permissions::inbox(app)),
         Call::PermissionRespond {
             request_id,
             decision,
@@ -706,6 +1224,39 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::respond(app, &request_id, decision, updated_input, message)?;
             Ok(Value::Null)
         }
+        Call::AccountList {} => to_value(accounts::list(app)?),
+        Call::AccountAdd {
+            driver,
+            name,
+            bin,
+            config_dir,
+        } => to_value(accounts::add(app, driver, name, bin, config_dir)?),
+        Call::AccountUpdate {
+            account_id,
+            name,
+            bin,
+            config_dir,
+        } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
+        Call::AccountModels { account_id } => {
+            accounts::ask_models(app, account_id)?;
+            Ok(Value::Null)
+        }
+        Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
+        Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
+        Call::FolderGet { project_id, driver } => to_value(folder::get(app, project_id, driver)?),
+        Call::FolderAnswer {
+            project_id,
+            driver,
+            answer,
+            seen,
+        } => to_value(folder::answer(
+            app,
+            project_id,
+            driver,
+            answer,
+            seen.as_deref(),
+        )?),
+        Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
             permissions::delete_rule(app, rule_id)?;
@@ -715,30 +1266,14 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::restore_rule(app, rule_id)?;
             Ok(Value::Null)
         }
-        // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
-        // no table of its own: always read and written whole, like the UI's `ui.fork_heads`.
         Call::CanvasGet { project_id } => {
             project_exists(project_id)?;
-            let v = store
-                .get_setting(&format!("project:{project_id}"), "canvas_layout")
-                .map_err(internal)?;
-            to_value(
-                // `settings.set` can write the row around `canvas.set`: never hand out a bad one.
-                v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
-                    .filter(|l| check_layout(l).is_ok())
-                    .unwrap_or_default(),
-            )
+            to_value(canvas_get(app, project_id, sub)?)
         }
         Call::CanvasSet { project_id, layout } => {
             project_exists(project_id)?;
             check_layout(&layout)?;
-            store
-                .set_setting(
-                    &format!("project:{project_id}"),
-                    "canvas_layout",
-                    &to_value(layout)?,
-                )
-                .map_err(internal)?;
+            canvas_set(app, project_id, layout, sub)?;
             Ok(Value::Null)
         }
         Call::SettingsGet { scope, key } => Ok(store
@@ -751,27 +1286,28 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "permission_mode cannot be set through settings.set; use chat.set_mode",
                 ));
             }
-            // `global/model` goes straight to `--model`: same check as a turn's own model.
-            // `null` or "" clears it (the settings sheet's "claude's default").
+            if folder::is_protected_setting(&key) {
+                return Err(bad_request("use folder.answer"));
+            }
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
                     Value::String(m) if m.is_empty() => {}
-                    Value::String(m) => claude::check_model(m)?,
+                    Value::String(m) => start::check_model(m)?,
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }
-            // How many chats may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
             if scope == "global" && key == "max_concurrent_turns" {
                 match value.as_u64() {
-                    Some(1..=8) => {}
+                    Some(1..=MAX_TURNS) => {}
                     _ if value.is_null() => {}
                     _ => {
-                        return Err(bad_request("max_concurrent_turns must be 1-8 or null"));
+                        return Err(bad_request(format!(
+                            "max_concurrent_turns must be 1-{MAX_TURNS} or null"
+                        )));
                     }
                 }
             }
-            // What a timed-out request does besides being denied: "continue" or "stop" the turn.
             if scope == "global"
                 && key == permissions::ON_TIMEOUT_KEY
                 && !value.is_null()
@@ -783,13 +1319,26 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
-            let live_range = match (scope.as_str(), key.as_str()) {
-                ("global", "max_live_processes") => Some(0..=8),
-                ("global", "live_idle_secs") => Some(1..=86_400),
+            let typed = match (scope.as_str(), key.as_str()) {
+                ("global", permissions::TIMEOUT_KEY) => Some(("a number", value.is_number())),
+                ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
+                    Some(("true, false", value.is_boolean()))
+                }
+                ("global", "claude_bin") => Some(("a string", value.is_string())),
                 _ => None,
             };
-            if let Some(range) = live_range
+            if let Some((what, false)) = typed
+                && !value.is_null()
+            {
+                return Err(bad_request(format!("{key} must be {what} or null")));
+            }
+            let range = match (scope.as_str(), key.as_str()) {
+                ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
+                ("global", "live_idle_secs") => Some(1..=86_400),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                _ => None,
+            };
+            if let Some(range) = range
                 && !value.is_null()
                 && !value.as_u64().is_some_and(|n| range.contains(&n))
             {
@@ -799,9 +1348,13 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     range.end()
                 )));
             }
+            if scope == "global" && key == permissions::QUESTIONS_WAIT_KEY {
+                permissions::set_questions_wait(app, &value)?;
+                return Ok(Value::Null);
+            }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "max_live_processes" {
-                app.live.trim(execution::pool::max_live(app));
+            if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
+                app.live.trim(app);
             }
             Ok(Value::Null)
         }
@@ -820,113 +1373,52 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?;
             to_value(report)
         }
-        Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
-        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatCommands {
+            node_id,
+            account_id,
+        } => to_value(commands::list(app, node_id, account_id)?),
+        Call::ChatSetMode {
+            node_id,
+            mode,
+            account_id,
+        } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
-        Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
-            unreachable!("handled asynchronously in handle_line")
+        Call::DaemonVersion {} => to_value(DaemonVersion {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol: PROTOCOL,
+            started_at: app.started_at,
+            work: app.work(),
+            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
+        }),
+        Call::DaemonStop { force } => {
+            app.accept_stop(force)?;
+            sub.stop = true;
+            Ok(Value::Null)
+        }
+        Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
+        Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::AgentWaiting {} => to_value(app.store.agents_that_wait().map_err(internal)?),
+        Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
+        Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
+        Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
+        Call::ShellTell { shell_id } => {
+            let shell = shells::tell(app, shell_id)?;
+            sub.started.push(Started::Telling(shell_id));
+            to_value(shell)
+        }
+        Call::NodeList { .. }
+        | Call::ChatDescribe { .. }
+        | Call::ProjectFiles { .. }
+        | Call::ShellStop { .. }
+        | Call::NodeDelete { .. }
+        | Call::NodeRestore { .. }
+        | Call::TurnRestore { .. } => {
+            unreachable!("handled in answer")
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Review fix 4: an event tagged `NO_PROJECT` reaches every connection, subscribed or not,
-    /// whatever the event; nothing else reaches one that has not subscribed.
-    #[test]
-    fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
-        let any = Event::NodeDeleted { node_id: 1 };
-        assert!(forwards(None, NO_PROJECT, &any));
-        assert!(forwards(Some(5), NO_PROJECT, &any));
-        assert!(!forwards(None, 5, &any));
-        assert!(forwards(Some(5), 5, &any));
-        assert!(!forwards(Some(5), 6, &any));
-    }
-
-    #[tokio::test]
-    async fn panicking_async_request_still_answers_with_internal_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-        let app = App::for_test(store);
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-
-        spawn_async_response(&app, 99, &tx, async {
-            panic!("simulated handler panic");
-        });
-
-        let line = rx.recv().await.expect("must answer panicking request");
-        let resp: Response = serde_json::from_str(&line).unwrap();
-        assert_eq!(resp.id, 99);
-        match resp.outcome {
-            Outcome::Error(e) => assert_eq!(e.code, clerse_protocol::ErrorCode::Internal),
-            Outcome::Result(v) => panic!("expected Internal error, got {v:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn shutting_down_app_tasks_aborts_in_flight_async_request_handler() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-        let app = App::for_test(store);
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
-
-        struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
-        impl Drop for OnDrop {
-            fn drop(&mut self) {
-                if let Some(tx) = self.0.take() {
-                    let _ = tx.send(());
-                }
-            }
-        }
-
-        spawn_async_response(&app, 100, &tx, async move {
-            let _guard = OnDrop(Some(dropped_tx));
-            let _ = started_tx.send(());
-            std::future::pending::<Result<Value, RpcError>>().await
-        });
-
-        started_rx.await.expect("handler must start");
-        let mut tasks = std::mem::take(&mut *app.tasks.lock().unwrap());
-        tasks.shutdown().await;
-
-        tokio::time::timeout(std::time::Duration::from_secs(2), dropped_rx)
-            .await
-            .expect("in-flight async handler must be aborted when App.tasks shuts down")
-            .expect("drop guard must signal");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
-        // R-B3: `Handle::shutdown` flushes the store right after `tasks.shutdown()`. A handler in
-        // a synchronous store write when shutdown starts must have finished it (and been
-        // dropped) by then, not still be writing SQLite beside that flush.
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let dir = tempfile::tempdir().unwrap();
-        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-        let app = App::for_test(store);
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let wrote = Arc::new(AtomicBool::new(false));
-        let flag = wrote.clone();
-        spawn_async_response(&app, 101, &tx, async move {
-            let _ = started_tx.send(());
-            // Stands in for a synchronous store write (no await point: abort can't cut it).
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            flag.store(true, Ordering::SeqCst);
-            std::future::pending::<Result<Value, RpcError>>().await
-        });
-        started_rx.await.expect("handler must start");
-        let mut tasks = std::mem::take(&mut *app.tasks.lock().unwrap());
-        tasks.shutdown().await;
-        assert!(
-            wrote.load(Ordering::SeqCst),
-            "shutdown returned while the handler was still writing"
-        );
-    }
-}
+mod tests;

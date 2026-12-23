@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Free. Plays samples in real time in the release build on a private headless sway, two at a time, and
-# prints ms per frame: dev/genui/speed.sh <sample.json>...   (build first: cargo build --release -p clerse-genui)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${1:-}" = --one ]; then

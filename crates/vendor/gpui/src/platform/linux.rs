@@ -3,6 +3,8 @@ mod headless;
 mod keyboard;
 mod platform;
 #[cfg(any(feature = "wayland", feature = "x11"))]
+mod missing_glyphs;
+#[cfg(any(feature = "wayland", feature = "x11"))]
 mod text_system;
 #[cfg(feature = "wayland")]
 mod wayland;

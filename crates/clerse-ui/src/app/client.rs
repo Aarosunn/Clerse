@@ -1,26 +1,29 @@
-//! The socket to the daemon: NDJSON over a Unix stream (see `clerse_protocol`).
-//!
-//! A reader thread turns each line into a `ServerMsg` and pushes it into a
-//! channel the window drains on its foreground task. Writes go straight to a
-//! clone of the stream from the UI thread; they are small and the daemon reads
-//! continuously, so they don't block in practice.
-//! ponytail: blocking writes on the UI thread; move them to a writer thread if a
-//! stalled daemon ever freezes the window.
+//! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
+//! 0036.
 
-use clerse_protocol::{Call, Request, ServerMsg, encode};
+mod writer;
+
+use self::writer::{Limits, Writer};
+use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
+use clerse_protocol::{
+    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
+};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub enum Incoming {
-    /// Boxed: a `Node` inside an event made `ServerMsg` much larger than `Closed`.
     Msg(Box<ServerMsg>),
-    /// The reader hit EOF or an error; the connection is gone.
+    Nodes(u64, Vec<Node>),
+    Stuck(bool),
     Closed(String),
 }
 
@@ -31,14 +34,21 @@ impl Incoming {
 }
 
 pub struct Conn {
-    writer: UnixStream,
+    writer: Writer,
     next_id: u64,
-    /// Calls waiting for their response, by request id.
     pending: HashMap<u64, Call>,
+    lists: Lists,
 }
 
+pub struct Open {
+    pub id: u64,
+    pub call: Call,
+    pub written: bool,
+}
+
+type Lists = Arc<Mutex<HashSet<u64>>>;
+
 impl Conn {
-    /// Write `call`; returns its request id (the response carries it back).
     pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
@@ -46,68 +56,428 @@ impl Conn {
             id,
             call: call.clone(),
         });
-        self.writer.write_all(line.as_bytes())?;
+        if matches!(call, Call::NodeList { .. })
+            && let Ok(mut lists) = self.lists.lock()
+        {
+            lists.insert(id);
+        }
+        self.writer.push(id, line)?;
         self.pending.insert(id, call);
         Ok(id)
     }
 
-    /// Requests that never got an answer (the socket closed under them), with their ids.
-    pub fn drain(&mut self) -> Vec<(u64, Call)> {
-        self.pending.drain().collect()
+    pub fn drain(&mut self) -> Vec<Open> {
+        let last = self.writer.written();
+        let open = |(id, call)| Open {
+            id,
+            call,
+            written: id <= last,
+        };
+        let mut all: Vec<_> = self.pending.drain().map(open).collect();
+        all.sort_by_key(|o| o.id);
+        all
     }
 
-    /// The call a response answers, so the model knows what the result means.
+    pub fn finish(&self, patience: Duration) {
+        self.writer.finish(patience);
+    }
+
+    pub fn unanswered(&self) -> impl Iterator<Item = (u64, &Call)> {
+        self.pending.iter().map(|(id, call)| (*id, call))
+    }
+
     pub fn take(&mut self, id: u64) -> Option<Call> {
         self.pending.remove(&id)
     }
 }
 
-/// Connect, starting the daemon if nobody is listening. Blocks up to ~3 s.
-pub fn connect_or_spawn(socket: &Path) -> Result<(Conn, UnboundedReceiver<Incoming>), String> {
-    if let Ok(c) = connect(socket) {
-        return Ok(c);
-    }
-    spawn_daemon()?;
-    let start = Instant::now();
-    // A new daemon answers within tens of milliseconds: ask soon, then ever less often.
-    let mut wait = Duration::from_millis(2);
-    loop {
-        match connect(socket) {
-            Ok(c) => return Ok(c),
-            Err(e) if start.elapsed() > Duration::from_secs(3) => {
-                return Err(format!(
-                    "can't reach clerse-daemon at {}: {e}",
-                    socket.display()
-                ));
-            }
-            Err(_) => {
-                std::thread::sleep(wait);
-                wait = (wait * 2).min(Duration::from_millis(100));
-            }
+pub(crate) type Connection = (Conn, UnboundedReceiver<Incoming>);
+
+const START_WAIT: Duration = Duration::from_secs(3);
+const OTHER_WAIT: Duration = Duration::from_millis(300);
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+const STOP_WAIT: Duration = Duration::from_secs(10);
+
+pub struct Finder {
+    may_start: bool,
+    replaced: bool,
+    connected: bool,
+    daemon: i64,
+    started: Option<Started>,
+    failure: Option<String>,
+    put_aside: Option<String>,
+    start_wait: Duration,
+}
+
+impl Default for Finder {
+    fn default() -> Finder {
+        Finder {
+            may_start: true,
+            replaced: false,
+            connected: false,
+            daemon: 0,
+            started: None,
+            failure: None,
+            put_aside: None,
+            start_wait: START_WAIT,
         }
     }
 }
 
-pub fn connect(socket: &Path) -> std::io::Result<(Conn, UnboundedReceiver<Incoming>)> {
-    let stream = UnixStream::connect(socket)?;
-    let writer = stream.try_clone()?;
-    let (tx, rx) = unbounded();
-    std::thread::spawn(move || {
-        let reason = read_loop(stream, |msg| tx.unbounded_send(Incoming::msg(msg)).is_ok());
-        let _ = tx.unbounded_send(Incoming::Closed(reason));
-    });
-    let conn = Conn {
-        writer,
-        next_id: 0,
-        pending: HashMap::new(),
-    };
-    Ok((conn, rx))
+impl Finder {
+    pub fn find(&mut self, socket: &Path, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
+        self.find_with(socket, pressed, start_daemon)
+    }
+
+    pub fn daemon(&self) -> i64 {
+        self.daemon
+    }
+
+    pub fn wait(&mut self, socket: &Path, wait: Duration) {
+        let until = Instant::now() + wait;
+        let Ok(mut link) = Link::open(socket) else {
+            return;
+        };
+        let answered = link.age().is_ok();
+        self.put_aside = link.put_aside.take().or(self.put_aside.take());
+        if answered && link.started_at == self.daemon {
+            link.ended(until.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn find_with(
+        &mut self,
+        socket: &Path,
+        pressed: Option<Press>,
+        start: impl Fn(&Path) -> Result<Started, String>,
+    ) -> Result<Connection, NoDaemon> {
+        if pressed.is_some() {
+            self.may_start = true;
+            self.replaced = false;
+            self.failure = None;
+        }
+        if pressed == Some(Press::GoOn) {
+            self.put_aside = None;
+        }
+        self.look(socket, pressed == Some(Press::RestartNow), start)
+    }
+
+    fn look(
+        &mut self,
+        socket: &Path,
+        end_work: bool,
+        start: impl Fn(&Path) -> Result<Started, String>,
+    ) -> Result<Connection, NoDaemon> {
+        use NoDaemon::Down;
+        loop {
+            let Some(mut link) = self.open(socket, &start)? else {
+                continue;
+            };
+            let age = match link.age().map_err(Down)? {
+                Age::Replaced { .. } if self.connected => Age::Same,
+                Age::Replaced { work } => Age::Older { work },
+                age => age,
+            };
+            self.put_aside = link.put_aside.take().or(self.put_aside.take());
+            match age {
+                Age::Same | Age::Replaced { .. } => {
+                    if let Some(kept) = &self.put_aside {
+                        return Err(NoDaemon::PutAside(kept.clone()));
+                    }
+                    self.may_start = false;
+                    self.connected = true;
+                    self.daemon = link.started_at;
+                    self.failure = None;
+                    return link.run().map_err(|e| Down(cant_reach(socket, &e)));
+                }
+                Age::Newer => {
+                    self.may_start = !self.connected;
+                    return Err(NoDaemon::Newer {
+                        replaced: self.connected,
+                    });
+                }
+                Age::BeforeVersions => {
+                    self.may_start = true;
+                    return Err(NoDaemon::BeforeVersions);
+                }
+                Age::Older { .. } if self.replaced => {
+                    return Err(Down(
+                        "The installed clerse-daemon is older than this app: install Clerse again."
+                            .into(),
+                    ));
+                }
+                Age::Older { work } => {
+                    self.may_start = true;
+                    if !link.stop(end_work).map_err(Down)? {
+                        return Err(NoDaemon::Old {
+                            work,
+                            restarting: false,
+                        });
+                    }
+                    if !link.ended(STOP_WAIT) {
+                        return Err(Down(
+                            "The old version was told to stop and has not ended yet.".into(),
+                        ));
+                    }
+                    self.replaced = true;
+                }
+            }
+        }
+    }
+
+    fn open(
+        &mut self,
+        socket: &Path,
+        start: impl Fn(&Path) -> Result<Started, String>,
+    ) -> Result<Option<Link>, NoDaemon> {
+        let error = match Link::open(socket) {
+            Ok(link) => {
+                self.started = None;
+                return Ok(Some(link));
+            }
+            Err(e) => e,
+        };
+        let failed = if let Some(ours) = &mut self.started {
+            match ours.wait(socket, self.start_wait) {
+                Answer::Link(link) => {
+                    self.started = None;
+                    return Ok(Some(link));
+                }
+                Answer::NotYet => return Err(NoDaemon::Starting(ours.says())),
+                Answer::Ended(why) => why,
+            }
+        } else if std::mem::take(&mut self.may_start) {
+            match start(socket) {
+                Ok(ours) => {
+                    self.started = Some(ours);
+                    return Ok(None);
+                }
+                Err(why) => why,
+            }
+        } else {
+            let why = (self.failure.clone()).unwrap_or_else(|| cant_reach(socket, &error));
+            return Err(NoDaemon::Down(why));
+        };
+        self.started = None;
+        self.failure = Some(failed.clone());
+        Err(NoDaemon::Down(failed))
+    }
 }
 
-/// Reads lines until EOF; returns why it stopped. `deliver` returning false
-/// (the window is gone) also stops it.
-fn read_loop(stream: UnixStream, mut deliver: impl FnMut(ServerMsg) -> bool) -> String {
-    for line in BufReader::new(stream).lines() {
+pub(crate) fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    match e.kind() {
+        NotFound | ConnectionRefused => {
+            "The part of Clerse that runs in the background (clerse-daemon) has stopped.".into()
+        }
+        _ => format!("Can't reach clerse-daemon at {}: {e}", socket.display()),
+    }
+}
+
+struct Started {
+    child: Option<Child>,
+    since: Instant,
+    note: PathBuf,
+    log: PathBuf,
+}
+
+enum Answer {
+    Link(Link),
+    NotYet,
+    Ended(String),
+}
+
+impl Started {
+    fn wait(&mut self, socket: &Path, patience: Duration) -> Answer {
+        let mut until = self.since + patience;
+        let mut ended = None;
+        let mut wait = Duration::from_millis(2);
+        loop {
+            if let Ok(link) = Link::open(socket) {
+                return Answer::Link(link);
+            }
+            if ended.is_none()
+                && let Some(Ok(Some(status))) = self.child.as_mut().map(Child::try_wait)
+            {
+                ended = Some(status);
+                until = Instant::now() + OTHER_WAIT;
+            }
+            if Instant::now() > until {
+                return match ended {
+                    Some(status) => Answer::Ended(self.why_it_ended(status)),
+                    None => Answer::NotYet,
+                };
+            }
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_millis(100));
+        }
+    }
+
+    fn says(&self) -> Option<String> {
+        let text = std::fs::read(&self.note).ok()?;
+        let text = String::from_utf8_lossy(&text).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn why_it_ended(&self, status: ExitStatus) -> String {
+        (self.says().filter(|_| status.code() == Some(1))).unwrap_or_else(|| {
+            format!(
+                "clerse-daemon stopped at its start ({status}). {} may say why.",
+                self.log.display()
+            )
+        })
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.note);
+        if let Some(mut child) = self.child.take() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+fn start_daemon(socket: &Path) -> Result<Started, String> {
+    let log = clerse_protocol::data_dir().join("daemon.log");
+    let mut note = socket.as_os_str().to_owned();
+    note.push(format!(".start.{}", std::process::id()));
+    let note = PathBuf::from(note);
+    new_note(&note).map_err(|e| format!("Clerse can't write {}: {e}", note.display()))?;
+    Ok(Started {
+        child: Some(spawn_daemon(&log, &note)?),
+        since: Instant::now(),
+        note,
+        log,
+    })
+}
+
+fn first_id() -> u64 {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    RandomState::new().build_hasher().finish() >> 12
+}
+
+struct Link {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+    next_id: u64,
+    put_aside: Option<String>,
+    started_at: i64,
+}
+
+impl Link {
+    fn open(socket: &Path) -> std::io::Result<Link> {
+        let writer = UnixStream::connect(socket)?;
+        writer.set_read_timeout(Some(ANSWER_WAIT))?;
+        Ok(Link {
+            reader: BufReader::new(writer.try_clone()?),
+            writer,
+            next_id: first_id(),
+            put_aside: None,
+            started_at: 0,
+        })
+    }
+
+    fn ask(&mut self, call: Call) -> Result<Result<serde_json::Value, RpcError>, String> {
+        let failed = |e: std::io::Error| format!("clerse-daemon does not answer: {e}");
+        self.next_id += 1;
+        let id = self.next_id;
+        let line = encode(&Request { id, call });
+        self.writer.write_all(line.as_bytes()).map_err(failed)?;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if self.reader.read_line(&mut line).map_err(failed)? == 0 {
+                return Err("clerse-daemon closed the connection".into());
+            }
+            if let Ok(ServerMsg::Response(r)) = serde_json::from_str(&line)
+                && r.id == id
+            {
+                return Ok(match r.outcome {
+                    Outcome::Result(v) => Ok(v),
+                    Outcome::Error(e) => Err(e),
+                });
+            }
+        }
+    }
+
+    fn age(&mut self) -> Result<Age, String> {
+        let answer = match self.ask(Call::DaemonVersion {})? {
+            Ok(v) => {
+                let mut version: DaemonVersion = serde_json::from_value(v)
+                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
+                self.put_aside = version.put_aside.take();
+                self.started_at = version.started_at;
+                Ok(version)
+            }
+            Err(e) => Err(e),
+        };
+        age_of(answer)
+    }
+
+    fn stop(&mut self, force: bool) -> Result<bool, String> {
+        match self.ask(Call::DaemonStop { force })? {
+            Ok(_) => Ok(true),
+            Err(e) if e.code == ErrorCode::Busy => Ok(false),
+            Err(e) => Err(format!("The old version does not stop: {}", e.message)),
+        }
+    }
+
+    fn ended(mut self, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
+        let mut line = Vec::new();
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.writer.set_read_timeout(Some(left)).is_err() {
+                return false;
+            }
+            line.clear();
+            match self.reader.read_until(b'\n', &mut line) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => return true,
+            }
+        }
+    }
+
+    fn run(self) -> std::io::Result<Connection> {
+        self.run_with(Limits::default())
+    }
+
+    fn run_with(self, limits: Limits) -> std::io::Result<Connection> {
+        self.writer.set_read_timeout(None)?;
+        let (tx, rx) = unbounded();
+        let lists = Lists::default();
+        let asked = lists.clone();
+        let told = tx.clone();
+        let stuck = move |on| {
+            told.unbounded_send(Incoming::Stuck(on)).ok();
+        };
+        let (writer, writing) = Writer::start(self.writer, limits, stuck)?;
+        std::thread::spawn(move || {
+            let deliver = |msg| tx.unbounded_send(msg).is_ok();
+            let reason = read_loop(self.reader, &asked, deliver);
+            // ADR 0036, "A daemon that stands still": what was not written by then did not arrive.
+            writing.join();
+            let _ = tx.unbounded_send(Incoming::Closed(reason));
+        });
+        let conn = Conn {
+            writer,
+            next_id: self.next_id,
+            pending: HashMap::new(),
+            lists,
+        };
+        Ok((conn, rx))
+    }
+}
+
+fn read_loop(
+    reader: BufReader<UnixStream>,
+    lists: &Lists,
+    mut deliver: impl FnMut(Incoming) -> bool,
+) -> String {
+    for line in reader.lines() {
         let line = match line {
             Ok(l) => l,
             Err(e) => return e.to_string(),
@@ -115,107 +485,101 @@ fn read_loop(stream: UnixStream, mut deliver: impl FnMut(ServerMsg) -> bool) -> 
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<ServerMsg>(&line) {
+        match read(&line, lists) {
             Ok(msg) => {
                 if !deliver(msg) {
                     return "window closed".into();
                 }
             }
-            // A message from a newer daemon we can't parse: skip it, keep the connection.
-            Err(e) => eprintln!("clerse: unparsable daemon line ({e}): {line}"),
+            // Its size only: it can hold the values of a folder's variables, which stand in no log
+            // (ADR 0032).
+            Err(e) => eprintln!(
+                "clerse: a daemon line of {} bytes does not read: {e}",
+                line.len()
+            ),
         }
     }
     "socket closed".into()
 }
 
-/// Start `clerse-daemon` from next to our own binary (dev builds and installs
-/// put them side by side), else from PATH. Detached into its own process group
-/// so it outlives this window and a Ctrl-C in our terminal.
-fn spawn_daemon() -> Result<(), String> {
+fn read(line: &str, lists: &Lists) -> serde_json::Result<Incoming> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        id: u64,
+        result: Vec<Node>,
+    }
+    let listed =
+        response_id(line).is_some_and(|id| lists.lock().is_ok_and(|mut lists| lists.remove(&id)));
+    if listed && let Ok(Answer { id, result }) = serde_json::from_str(line) {
+        return Ok(Incoming::Nodes(id, result));
+    }
+    serde_json::from_str(line).map(Incoming::msg)
+}
+
+fn response_id(line: &str) -> Option<u64> {
+    let rest = line.strip_prefix(r#"{"id":"#)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    rest[..end].parse().ok()
+}
+
+fn new_note(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let mut new = OpenOptions::new();
+    new.write(true).create(true).truncate(true).mode(0o600);
+    new.open(path).map(drop)
+}
+
+fn open_log(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+}
+
+fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("clerse-daemon")))
         .filter(|p| p.exists());
     let program = beside.unwrap_or_else(|| "clerse-daemon".into());
+    let messages =
+        open_log(log).map_err(|e| format!("Clerse can't write {}: {e}", log.display()))?;
     super::gpu::own_environment(&mut Command::new(&program))
+        .env("CLERSE_START_NOTE", note)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(messages)
         .process_group(0)
         .spawn()
-        .map(|mut child| {
-            // Reap it when it exits so it doesn't linger as a zombie while we run.
-            std::thread::spawn(move || child.wait());
-        })
         .map_err(|e| match e.kind() {
-            // `cargo run -p clerse-ui` builds only this binary, not the daemon beside it.
             std::io::ErrorKind::NotFound => {
-                "clerse-daemon not found next to clerse or on PATH — run `cargo build` \
-                 (builds every binary), then restart"
+                "clerse-daemon is missing: it belongs beside clerse or on PATH. Install Clerse again \
+                 (from a checkout: `cargo build` builds both)."
                     .to_string()
             }
-            _ => format!("can't start {}: {e}", program.display()),
+            _ => format!("Clerse can't start {}: {e}", program.display()),
         })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use clerse_protocol::{Event, Outcome, Response};
-    use std::io::{BufRead, Write};
-    use std::os::unix::net::UnixListener;
-
-    #[test]
-    fn round_trip_over_a_real_socket() {
-        let dir = std::env::temp_dir().join(format!("clerse-ui-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("s.sock");
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
-
-        // Fake daemon: answer one request, push one event, hang up.
-        let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(s.try_clone().unwrap())
-                .read_line(&mut line)
-                .unwrap();
-            let req: Request = serde_json::from_str(&line).unwrap();
-            assert_eq!(req.call, Call::ProjectList {});
-            let resp = Response {
-                id: req.id,
-                outcome: Outcome::Result(serde_json::json!([])),
-            };
-            s.write_all(encode(&resp).as_bytes()).unwrap();
-            s.write_all(b"not json\n").unwrap(); // must be skipped
-            let ev = Event::AssistantDelta {
-                node_id: 1,
-                text: "hi".into(),
-            };
-            s.write_all(encode(&ev).as_bytes()).unwrap();
-        });
-
-        let (mut conn, mut rx) = connect(&path).unwrap();
-        let id = conn.send(Call::ProjectList {}).unwrap();
-        let next = |rx: &mut UnboundedReceiver<Incoming>| {
-            futures::executor::block_on(futures::StreamExt::next(rx))
-        };
-        match next(&mut rx) {
-            Some(Incoming::Msg(m)) => match *m {
-                ServerMsg::Response(r) => {
-                    assert_eq!(r.id, id, "send returns the id the response carries");
-                    assert_eq!(conn.take(r.id), Some(Call::ProjectList {}));
-                }
-                _ => panic!("expected a response"),
-            },
-            _ => panic!("expected a message"),
-        }
-        assert!(matches!(
-            next(&mut rx),
-            Some(Incoming::Msg(m)) if matches!(&*m, ServerMsg::Event(e) if matches!(**e, Event::AssistantDelta { .. }))
-        ));
-        assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
-        server.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+pub(crate) fn pair() -> (Connection, UnixStream) {
+    let (mine, daemon) = UnixStream::pair().unwrap();
+    let link = Link {
+        reader: BufReader::new(mine.try_clone().unwrap()),
+        writer: mine,
+        next_id: 0,
+        put_aside: None,
+        started_at: 0,
+    };
+    (link.run().unwrap(), daemon)
 }
+
+#[cfg(test)]
+mod tests;

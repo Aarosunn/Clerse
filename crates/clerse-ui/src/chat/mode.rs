@@ -1,107 +1,198 @@
-//! The permission-mode pill of a chat or branch window (ADR 0013, artifact `.pmode`): which word,
-//! tone and tooltip each mode gets, and what a click or `ctrl-l` changes it to. The daemon owns the
-//! stored mode (`chat.set_mode`); nothing here keeps state.
+//! The permission-mode pill of a chat or branch window (ADR 0023). The daemon owns the stored mode
+//! (`chat.set_mode`).
 
-use clerse_protocol::PermissionMode;
+use clerse_protocol::{Account, AccountId, Driver, PermissionMode};
 use clerse_theme::components::{ModePill, PillTone};
 
-/// The mode a click on the pill asks for: ask, auto, plan, bypass, and round again.
-pub fn next(mode: PermissionMode) -> PermissionMode {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Modes {
+    pub driver: Driver,
+    pub bypass: bool,
+    pub asks: bool,
+    pub not_its_bypass: bool,
+    pub runs: Option<Runs>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Runs {
+    pub mode: PermissionMode,
+    pub driver: Driver,
+    pub asks: bool,
+}
+
+impl Modes {
+    pub fn all(driver: Driver) -> Self {
+        Self {
+            driver,
+            bypass: true,
+            asks: false,
+            not_its_bypass: false,
+            runs: None,
+        }
+    }
+
+    pub fn of(accounts: &[Account], account: AccountId) -> Self {
+        let known = accounts.iter().find(|a| a.id == account);
+        known.map_or(Self::all(Driver::Claude), |a| Self {
+            driver: a.driver,
+            bypass: a.capabilities.modes.contains(&PermissionMode::Bypass),
+            asks: a.auto_asks,
+            not_its_bypass: false,
+            runs: None,
+        })
+    }
+
+    fn next_word(&self, mode: PermissionMode) -> &'static str {
+        let mode = match self.not_its_bypass {
+            true => PermissionMode::Auto,
+            false => mode,
+        };
+        words(mode, self.driver, self.asks).0
+    }
+
+    pub fn next_differs(&self, mode: PermissionMode) -> Option<String> {
+        let runs = self.runs?;
+        let next = self.next_word(mode);
+        (words(runs.mode, runs.driver, runs.asks).0 != next)
+            .then(|| format!("Next message: {next}"))
+    }
+}
+
+pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
     match mode {
-        PermissionMode::Ask => PermissionMode::Auto,
-        PermissionMode::Auto => PermissionMode::Plan,
-        PermissionMode::Plan => PermissionMode::Bypass,
-        PermissionMode::Bypass => PermissionMode::Ask,
+        PermissionMode::Auto => bypass.then_some(PermissionMode::Bypass),
+        PermissionMode::Bypass => Some(PermissionMode::Auto),
     }
 }
 
-/// The mode `ctrl-l` (the artifact's `/plan`) asks for: Plan, or back to ask from Plan.
-pub fn toggle_plan(mode: PermissionMode) -> PermissionMode {
-    if mode == PermissionMode::Plan {
-        PermissionMode::Ask
-    } else {
-        PermissionMode::Plan
-    }
-}
-
-/// The pill for `mode`: lowercase word, the quiet tone for ask and auto, the tinted one for plan
-/// and the brick look for bypass (approvals off), and the artifact's tooltip style.
-pub fn pill(mode: PermissionMode) -> ModePill {
-    let (label, tone, what) = match mode {
-        PermissionMode::Ask => ("ask", PillTone::Quiet, "every tool use asks first"),
-        PermissionMode::Auto => (
-            "auto",
-            PillTone::Quiet,
-            "safe actions are approved, risky ones ask",
-        ),
-        PermissionMode::Plan => (
-            "plan",
-            PillTone::Plan,
-            "read-only, Claude proposes before changing anything",
-        ),
-        PermissionMode::Bypass => (
-            "bypass",
-            PillTone::ApprovalsOff,
-            "no permission prompts at all",
-        ),
+pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
+    let mode_next = match of.not_its_bypass {
+        true => PermissionMode::Auto,
+        false => mode,
+    };
+    let (label, tone, what) = match of.runs {
+        Some(r) => words(r.mode, r.driver, r.asks),
+        None => words(mode_next, of.driver, of.asks),
+    };
+    let click = match of.driver {
+        _ if next(mode_next, of.bypass).is_some() => "click to change",
+        Driver::Antigravity => "no bypass: its CLI has that only for all chats at once",
+        _ => "this account has no other mode",
+    };
+    let click = match of.next_differs(mode) {
+        Some(next) => format!("{next}, {click}"),
+        None => click.into(),
     };
     ModePill {
         label: label.into(),
         tone,
-        tip: format!("{label}: {what} \u{b7} click to change").into(),
+        tip: format!("{label}: {what} \u{b7} {click}").into(),
+    }
+}
+
+fn words(
+    mode: PermissionMode,
+    driver: Driver,
+    asks: bool,
+) -> (&'static str, PillTone, &'static str) {
+    match (mode, driver) {
+        (PermissionMode::Auto, _) if asks => (
+            "ask",
+            PillTone::Quiet,
+            "this login has no auto mode, so more asks",
+        ),
+        (PermissionMode::Auto, Driver::Antigravity) => (
+            "auto",
+            PillTone::Quiet,
+            "edits, and commands Antigravity takes for safe, run without asking",
+        ),
+        (PermissionMode::Auto, Driver::Codex) => (
+            "auto",
+            PillTone::Quiet,
+            "commands write in this project, /tmp and $TMPDIR, without network; more asks. Web \
+             search is on and does not ask",
+        ),
+        (PermissionMode::Auto, _) => (
+            "auto",
+            PillTone::Quiet,
+            "safe actions are approved, risky ones ask",
+        ),
+        (PermissionMode::Bypass, _) => (
+            "bypass",
+            PillTone::ApprovalsOff,
+            "no permission prompts at all",
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use PermissionMode::{Ask, Auto, Bypass, Plan};
+    use PermissionMode::{Auto, Bypass};
 
     #[test]
-    fn a_click_cycles_ask_auto_plan_bypass_and_round() {
-        let order = [Ask, Auto, Plan, Bypass, Ask];
-        for pair in order.windows(2) {
-            assert_eq!(next(pair[0]), pair[1]);
-        }
+    fn a_click_goes_between_auto_and_bypass() {
+        assert_eq!(next(Auto, true), Some(Bypass));
+        assert_eq!(next(Bypass, true), Some(Auto));
     }
 
     #[test]
-    fn ctrl_l_toggles_plan_and_leaves_it_for_ask() {
-        assert_eq!(toggle_plan(Ask), Plan);
-        assert_eq!(toggle_plan(Auto), Plan);
-        assert_eq!(toggle_plan(Bypass), Plan);
-        assert_eq!(toggle_plan(Plan), Ask);
-    }
-
-    #[test]
-    fn each_mode_has_its_word_and_tone() {
-        let got: Vec<_> = [Ask, Auto, Plan, Bypass]
-            .map(|m| {
-                let p = pill(m);
-                (p.label.to_string(), p.tone)
-            })
-            .into();
-        assert_eq!(
-            got,
-            [
-                ("ask".to_string(), PillTone::Quiet),
-                ("auto".to_string(), PillTone::Quiet),
-                ("plan".to_string(), PillTone::Plan),
-                ("bypass".to_string(), PillTone::ApprovalsOff),
-            ]
+    fn an_account_with_only_auto_has_no_bypass_step() {
+        let mut only_auto = crate::fixtures::account(2, "Small");
+        only_auto.capabilities.modes = vec![Auto];
+        let accounts = [crate::fixtures::account(1, "Claude"), only_auto];
+        let has = |id| Modes::of(&accounts, id).bypass;
+        assert_eq!((has(1), has(2), has(9)), (true, false, true));
+        assert_eq!(next(Auto, false), None);
+        assert_eq!(next(Bypass, false), Some(Auto), "out of it always");
+        assert!(
+            pill(Auto, Modes::of(&accounts, 2))
+                .tip
+                .ends_with("this account has no other mode")
         );
     }
 
     #[test]
-    fn the_tooltip_names_the_mode_and_says_click_changes_it() {
+    fn each_mode_has_its_word_tone_and_tooltip() {
+        let auto = pill(Auto, Modes::all(Driver::Claude));
+        assert_eq!((auto.label.as_ref(), auto.tone), ("auto", PillTone::Quiet));
         assert_eq!(
-            pill(Ask).tip.as_ref(),
-            "ask: every tool use asks first \u{b7} click to change"
+            auto.tip.as_ref(),
+            "auto: safe actions are approved, risky ones ask \u{b7} click to change"
+        );
+        let codex = pill(Auto, Modes::all(Driver::Codex)).tip;
+        for says in ["/tmp and $TMPDIR", "without network", "Web search is on"] {
+            assert!(codex.contains(says), "{codex}");
+        }
+        let bypass = pill(Bypass, Modes::all(Driver::Codex));
+        assert_eq!(bypass.label.as_ref(), "bypass");
+        assert_eq!(bypass.tone, PillTone::ApprovalsOff);
+        assert!(bypass.tip.starts_with("bypass: no permission prompts"));
+    }
+
+    #[test]
+    fn a_login_without_auto_says_ask() {
+        let mut agy = crate::fixtures::account(3, "Antigravity");
+        agy.driver = Driver::Antigravity;
+        agy.capabilities.modes = vec![Auto];
+        let auto = pill(Auto, Modes::of(&[agy.clone()], 3));
+        assert_eq!(auto.label.as_ref(), "auto");
+        assert!(
+            auto.tip
+                .contains("Antigravity takes for safe, run without asking")
         );
         assert!(
-            pill(Bypass)
-                .tip
-                .starts_with("bypass: no permission prompts")
+            auto.tip.contains("no bypass: its CLI has"),
+            "says why: {}",
+            auto.tip
+        );
+        agy.auto_asks = true;
+        let ask = pill(Auto, Modes::of(&[agy], 3));
+        assert_eq!((ask.label.as_ref(), ask.tone), ("ask", PillTone::Quiet));
+        assert!(
+            ask.tip.starts_with("ask: this login has no auto mode"),
+            "{}",
+            ask.tip
         );
     }
 }

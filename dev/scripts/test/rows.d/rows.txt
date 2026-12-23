@@ -1,19 +1,19 @@
-P1	Per chat section layout is stored and returned: width, height, main column width, split tree, Views tree, Views folded, section folded, Views window name, flipped. New `WindowKind::Section{root}` payload in `CanvasLayout`, sent by `canvas.get/set`.
+P1	Per chat section layout is stored and returned: size, main column width, both split trees, own widths, places of tiles that left, Views windows (name, cards, tree, minimised) and stacks. Sent by `canvas.get/set`.
 P2	A View holds exactly one item: `view.create` with the same kind+title in a chat returns the existing one; a newer edit of the same file replaces its diff; Views never merge. Stored tabbed Views are split one per tab by migration.
 P3	A View records where it sits: inside the chat's Views window or loose on the canvas (x,y,w,h).
-P4	A chat can have an empty Views window (opened, no View in it) that persists; one per chat.
+P4	A chat can have an empty Views window (opened, no View in it) that persists.
 P5	Closed and minimised Views stay listed per window with their state; reopening restores one.
 P6	An image or file View can be created empty and filled later (`view.update` sets media/data/path).
 P7	A reply carries a `hidden` flag, set and cleared by a new call; history sent to Claude is unchanged.
 P8	A reply carries an owner display edit (text); the original stays and is what Claude has.
 P9	A branch can be stored as docked (shown only on its message's version switcher) or as its own tile; the flag persists and undoes.
-P10	A retried or edited attempt can be promoted to its own branch without copying its turns.
+P10	A retry replaces the turn and what follows; a restore brings the old turn back, and then the new one.
 P11	Editing your message as "new version" with empty text keeps the current one and adds an attempt at the same parent.
 P12	A branch is auto-named from its first message (32 chars or fewer); a chat title is its first message (80 or fewer), later a short auto title (46 or fewer); a user rename always wins.
 P13	Chat description (200 chars or fewer) is written only by the owner unless asked; a branch takes one from its first message.
 P14	A project holds several chats; a closed chat keeps running, is stored as closed and can be reopened.
 P15	`/clear` starts a fresh session in the same window; branches detach as own chats labelled "forked from a cleared chat"; Views stay; title "New chat".
-P16	Permission mode per chat/branch: the page cycles auto, plan, bypass; the app cycles ask, auto, plan, bypass.
+P16	Permission mode per chat/branch: a click switches auto and bypass.
 P17	btw history: list, delete with restore, pin as note, turn into branch; a branch lists its parent's up to the fork.
 P18	Deny with a written reason is sent back to Claude as the tool's denial message.
 P19	Collections: stored list with Inbox first, add, delete (canvases go to Inbox), reorder.
@@ -45,7 +45,7 @@ C20	Expand: camera to 80%, window fills between top 58 and bar 62 with 8 px side
 C21	A chat and its branches and Views are one section: rounded r=22 outline with a folder tab (32) drawn as one path, padding 14, gap 14, head 12, tab row 26.
 C22	Section tab dot shows chat state (idle, working, waiting, done); waiting turns the outline brick.
 C23	Split-tree tiling: main chat is the left column (min 390); open branches (min 440) and one Views column (min 340, tile min 200) fill the rest; a new branch goes after the last branch, Views last.
-C24	Adding or removing a tile grows or shrinks the section by that width and refits the camera after 40 ms; minimums grow the section.
+C24	The first tile beside a chat widens its section by its own width and the camera fits it after 40 ms; a further tile takes room in the same width, and the section grows only by what the minimums lack.
 C25	A tile that leaves and returns gets its old place and share.
 C26	Tile changes glide 260 ms ease-out cubic with clipping; a returning card fades in 200 ms; reduced motion is instant.
 C27	Gutters between main and tiles and between splits drag to change shares; undo "resize in the section".
@@ -53,10 +53,10 @@ C28	Section right, bottom and corner edges resize the section.
 C29	Double-click a gutter or edge restores the default layout; undo "default section layout".
 C30	Dragging the section title moves the whole section; undo "move section".
 C31	Sections push each other as whole boxes (gap 80).
-C32	Fold a section to a 56 px bar; undoable and persisted.
-C33	Section size, main width, tree, folds, Views name and flip come back after restart.
+C32	A section has no fold (removed in v0.2.0, ADR 0028).
+C33	Section size, own widths, both split trees, Views windows and their names come back after restart.
 C34	Dragging a branch tile by its header (6 px, 2+ tiles) shows a see-through brick landing box on the nearest edge; onto the chat means first to its right; drop glides 0.26 s; undo "move a tile".
-C35	Dragging the main chat's tab past the section middle moves it to the other end; box preview, chat dims to 0.55; undo "move the chat".
+C35	The main chat stays top left: dragging its tab moves the whole section.
 C36	Outside a section, a branch opens at its parent's bottom-right corner (24/22 offsets) and nudges off siblings.
 C37	A chat window folds to a 32 px strip; an expanded one cannot.
 C38	Scrollbars are floating pills outside the window's right and bottom edge, shown on scroll, fade after 1.1 s, draggable, track click pages.
@@ -89,9 +89,9 @@ M26	Edit on a reply changes only what is shown (Enter save, Esc); a mark after t
 M27	Attached files are listed above your bubble.
 M28	Running tool rows show a spinner and ticking seconds.
 M29	Reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file.
-M30	A command has its own $ row; a failed one opens its output by itself.
+M30	A command has its own $ row; a failed one opens nothing by itself.
 M31	Minimise tools (global, remembered): finished tools become a wrench after the previous sentence with summed time and a check or cross; 220/240 ms.
-M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; edit groups open their diffs instead.
+M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; a group of edits lists its files, and a file's row opens its diff.
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
 M34	Card counts down "times out in Ns", red at 10 s or less.
 M35	Card shows the first 9 lines of the diff, then "... N more lines".
@@ -102,8 +102,8 @@ M39	Failed turn row "Failed · API overloaded (529) · Retry".
 M40	Stop marks unfinished tools with a square "not run".
 M41	Progress card: ring, n/m, current step, "All done" or "Paused · picks up next turn", expands.
 M42	Pin to View hides the card while pinned (tab "progress n/m"); Dismiss leaves a "Progress · ..." line that brings it back.
-M43	Subagent strip on the top edge: "N agents · M running", eyes, step segments.
-M44	Strip opens a panel (280 px max, upward; downward when expanded) with tabs, model and effort, last 3 tool calls, "clear finished", Esc; camera pans and returns; read only.
+M43	Chip in the head of a chat or branch counts its own agents ("3 agents", "1 stuck", "2 done"); none without agents.
+M44	The chip opens the list of agents; a row opens the agent as a tab of a window beside the chat, with its facts and conversation, read only; Esc closes the list, x the window; the camera makes room and returns.
 M45	Left edge radial: Views (top) and btw history with count badges; 28 px zone, opens after 90 ms, closes 200 ms after leaving; hidden when folded, expanded or panel open; branches too.
 M46	No right radial and no branch handle.
 M47	btw panel: from + > btw, 300 px left of the chat (inside when expanded), up to 80% height, box 3 lines to 180 px; Enter asks, Esc closes; streamed answer; not added to chat.
@@ -123,7 +123,7 @@ M60	Files dropped on a chat show an overlay and attach.
 M61	Context popup: meter button, warns at 75% "auto-compact soon", reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
 M62	Model picker (ctrl+m; 4 models, 5 efforts, two columns, j k h l Enter Esc).
 M63	After a model change show "Next message re-reads the chat (cache reset)" until the next send.
-M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, plan, context, usage plus pass-through commands.
+M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, context, usage plus pass-through commands.
 M65	Terminal-only commands answer "/x is not supported in Clerse (it only works in the terminal)".
 M66	@ list of project files.
 M67	Textarea max 110 px; Enter sends, Shift+Enter newline, Esc blurs or closes popups.
@@ -132,13 +132,14 @@ M69	Send button becomes Stop while busy; ctrl+c stops (not with a selection); Es
 M70	Enter while busy adds to a Queue tray (edit, x; later sends append; 3 shown "+N more"); sent at turn end with a 380 ms slide; stop or failure puts text back; Up in empty box edits.
 M71	Unsent drafts are kept per chat.
 M72	/clear: messages fade and lift 260 ms (18 ms stagger), lines retract 700 ms, composer moves 600 ms.
+M73	Typed text never answers a permission card: the composer keeps the keyboard after a send, and an Enter in the card's first 0.6 s goes to the composer.
 V1	Each View is its own card holding one item; same kind+title reuses; a newer edit of a file replaces its diff.
-V2	One Views window per chat, a section column, header "name · n" with + and fold.
+V2	A Views window of a chat, a tile of its section, header "name · n" with + and minimise.
 V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the largest along its longer side, side by side if w >= h*1.15).
 V4	Views window + menu: Note, Image, File.
-V5	Fold the Views window (undoable, persisted).
+V5	Minimise the Views window (undoable, persisted).
 V6	Views window and card names rename by double-click.
-V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens an empty Views window, or flashes the existing one; Chat makes a new section.
+V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens a new, empty Views window each time; Chat makes a new section.
 V8	Dragging a card by its header (5 px+) inside the window shows a landing box and reorders the tree.
 V9	Dropping a card outside the section makes it loose (unlinked, min 420x300); undo "pull View out".
 V10	A loose card dropped on the Views window tiles again (undo "tile View"); elsewhere it just moves.
@@ -198,7 +199,7 @@ S31	Settings sections Daemon, Permissions, Usage, Cost; no Appearance; l/Enter i
 S32	Daemon page rows Status, Canvases and chats, Socket, Data.
 S33	Permissions page: timeout slider 10-120 step 5 (h/l), timeout action.
 S34	Always-allowed list, d d removes with toast "X in Y asks again. u undoes", note "Covers the whole tool in that canvas."
-S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet. Usage appears after your first chat."
+S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet."
 S36	Cost page: 30-day total, per harness bars, three token tiles, stacked daily chart, hover tooltip.
 S37	"Where it went" toggles Canvas / Section / Model (c), top 5 + Other; empty "No cost yet..."
 S38	Settings ? sheet.

@@ -1,13 +1,3 @@
-//! C33: a chat's section comes back after a daemon restart: the layout the UI stores when the
-//! owner arranges it (size, chat width, tree, folds, the Views window's name, the flip) goes to a
-//! real daemon over its socket, the daemon restarts, and a fresh UI model fed what `canvas.get`
-//! returns draws the same section.
-//!
-//! This keeps the guardrail that the UI reaches the daemon only through the socket. `clerse-daemon`
-//! is a dev-dependency, so no shipped UI code can link it; the test uses it to start and stop a
-//! server ([`start`], [`Handle::shutdown`]) and for nothing else. Everything the UI side reads or
-//! writes goes over that server's socket as `clerse-protocol` messages, as in the app.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -20,25 +10,26 @@ use crate::canvas::section::Drawn;
 use crate::derive::{UiState, derive};
 use crate::state::Model;
 
-fn config(dir: &Path) -> Config {
+pub(crate) fn config(dir: &Path) -> Config {
     Config {
+        agent_tools: None,
         socket: dir.join("run/clerse.sock"),
         db_path: dir.join("data/clerse.db"),
-        // No turn is sent: the binary is never started.
         claude_bin: dir.join("no-claude"),
+        codex_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: dir.join("transcripts"),
     }
 }
 
-/// A line-per-message client on the daemon's socket.
-struct Client {
+pub(crate) struct Client {
     rd: BufReader<UnixStream>,
     wr: UnixStream,
     next: u64,
 }
 
 impl Client {
-    fn connect(dir: &Path) -> Client {
+    pub(crate) fn connect(dir: &Path) -> Client {
         let s = UnixStream::connect(dir.join("run/clerse.sock")).expect("the daemon answers");
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
@@ -49,8 +40,7 @@ impl Client {
         }
     }
 
-    /// Send `call` and return its result (events in between are skipped).
-    fn call(&mut self, call: Call) -> Value {
+    pub(crate) fn call(&mut self, call: Call) -> Value {
         let id = self.next;
         self.next += 1;
         let mut line = serde_json::to_string(&Request { id, call }).unwrap();
@@ -73,7 +63,6 @@ impl Client {
         }
     }
 
-    /// A UI model of project `pid` as it loads: projects, nodes, the saved canvas.
     fn model(&mut self, pid: i64) -> Model {
         let mut m = Model::new("/w");
         m.on_connected();
@@ -122,8 +111,6 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
         .unwrap(),
     );
     let root = root["id"].as_i64().unwrap();
-    // The owner arranges it: wider and taller, the chat narrower, the Views window opened
-    // beside it and renamed, the chat at the right end, the section folded.
     let mut m = c.model(pid);
     let drawn = section(&m);
     assert_eq!(drawn.layout.root, root);
@@ -131,10 +118,13 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
     arranged.w += 300.;
     arranged.h += 120.;
     arranged.chat_w = 420.;
-    arranged.views_open = true;
-    arranged.views_name = "Notes".into();
-    arranged.flipped = true;
-    arranged.folded = true;
+    use crate::canvas::views_window as windows;
+    let first = windows::add(&mut arranged, &drawn.open);
+    arranged.windows[0].name = "Notes".into();
+    windows::add(&mut arranged, &drawn.open);
+    let third = windows::add(&mut arranged, &drawn.open);
+    windows::minimise(&mut arranged, third, true);
+    windows::show(&mut arranged, first);
     let arranged = crate::canvas::section::settle(&arranged, &drawn.home, &drawn.open);
     let calls = m.arrange(
         std::slice::from_ref(&drawn.layout),
@@ -149,13 +139,15 @@ fn an_arranged_section_comes_back_after_a_daemon_restart() {
         c.call(call);
     }
     let before = section(&m).layout;
-    assert!(before.folded && before.flipped && before.views_name == "Notes");
+    assert_eq!(before.windows[0].name, "Notes");
+    assert_eq!(windows::tabs(&before, &drawn.open, first), [1, 2]);
+    assert_eq!(windows::minimised(&before, &drawn.open), [(third, 0)]);
     let tiles = before
         .tree
         .as_ref()
         .expect("a tile beside the chat")
         .leaves();
-    assert_eq!(tiles, [&SectionTile::Views], "the Views window is the tile");
+    assert_eq!(tiles, [&SectionTile::Views(first)], "the stack is one tile");
 
     drop(c);
     rt.block_on(daemon.shutdown());

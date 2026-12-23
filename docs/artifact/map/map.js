@@ -28,14 +28,14 @@
   Object.values(kids).forEach(list => list.sort((a, b) => !!scenes[b] - !!scenes[a]));   /* the demos stand nearest to their area */
   const tree = { root: root.id, areas: DATA.areas, kids };
   const inApp = f => f.in === "both" || f.in === "app";
-  const versionOf = f => (inApp(f) ? "v0.1.0" : f.ver);
+  const versionOf = f => (f.ver || "v0.1.0");
   const hitsOf = v => DATA.features.filter(f => versionOf(f) === v).map(f => f.id);
   const under = id => (kids[id] || []).flatMap(k => [k, ...under(k)]);
 
   /* ---------- the windows, made once ---------- */
   const PLACE = { both: "In the artifact and the app", app: "In the app", artifact: "In the artifact" };
   const verText = v => (/^v/.test(v) ? `<span class="ver">${v}</span>` : v);
-  const status = n => (n.in ? PLACE[n.in] + (n.ver ? ` · app: ${verText(n.ver)}` : "") : n.ver === "idea" ? "Idea, not decided" : `Planned · ${verText(n.ver)}`);
+  const status = n => (n.in ? PLACE[n.in] + (n.ver ? ` · ${inApp(n) ? "" : "app: "}${verText(n.ver)}` : "") : n.ver === "idea" ? "Idea, not decided" : `Planned · ${verText(n.ver)}`);
   const count = list => { const made = list.filter(n => n.in).length; return `<span>${made} made, ${list.length - made} planned</span>`; };
   const CHEVRON = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg>';
   const more = n => {
@@ -48,7 +48,8 @@
     return `<i class="dot"></i><span>${status(n)}</span>${more(n)}`;
   };
   const BORDER = 2, TAB = 26, page = DEMOS?.size || { w: 1280, h: 800 };   /* a normal window's border and tab, and the live page's size */
-  const MOCK = '<span class="mock">Planned, mockup</span>';
+  const mockWord = n => (inApp(n) ? "Mockup" : "Planned, mockup");   /* a mockup may outlive the plan: the real thing looks different */
+  const mock = n => `<span class="mock">${mockWord(n)}</span>`;
   const PLAY = '<i class="play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></i>';
   const picture = id => `pictures/${id}.webp`;   /* taken by pictures/capture.cjs */
   const tabHtml = (name, extra = "") => `<div class="tab"><svg aria-hidden="true"><path/></svg><b>${esc(name)}</b>${extra}</div>`;
@@ -56,7 +57,7 @@
     const s = scenes[n.id], show = s
       ? `<button type="button" class="shot" aria-label="Play: ${esc(s.title || n.name)}"><img src="${picture(n.id)}" alt="" width="${page.w}" height="${page.h}" draggable="false">${PLAY}</button>`
       : `<p>${esc(n.text)}</p>`;
-    return tabHtml(n.name, s?.planned ? MOCK : "") + `<div class="body">${show}<div class="foot">${foot(n)}</div></div>`;
+    return tabHtml(n.name, s?.planned ? mock(n) : "") + `<div class="body">${show}<div class="foot">${foot(n)}</div></div>`;
   };
   const el = {}, line = {};
   Object.values(node).forEach(n => {
@@ -177,7 +178,7 @@
      lies on top. */
   const large = document.createElement("div");
   large.id = "large";
-  large.innerHTML = tabHtml("", MOCK + '<button type="button" class="replay">Replay</button><button type="button" class="close">Close</button>')
+  large.innerHTML = tabHtml("", '<span class="mock"></span>' + '<button type="button" class="replay">Replay</button><button type="button" class="close">Close</button>')
     + `<div class="body" style="width:${page.w + 2 * BORDER}px;height:${page.h + 2 * BORDER}px"><img alt=""><span class="wait">Loading</span></div>`;
   view.appendChild(large);
   let inner = null, ready = false;   /* the live page, and can scenes play on it */
@@ -220,6 +221,7 @@
     used = id;
     large.querySelector("b").textContent = node[id].name;
     large.querySelector(".mock").hidden = !scenes[id].planned;
+    large.querySelector(".mock").textContent = mockWord(node[id]);
     large.querySelector("img").src = picture(id);
     drawTab(large.querySelector(".tab"));
     /* it grows out of the picture that was clicked */

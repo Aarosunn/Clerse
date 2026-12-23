@@ -1,195 +1,253 @@
-//! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
-
-use clerse_protocol::{PatchHunk, UsageWindow};
+use crate::data::store::ModelList;
+use crate::drivers::event::{
+    CommandMeta, Compacting, SESSION_LIMIT, Said, SubagentResultLine, SubagentToolResultLine,
+    SubagentToolUseLine, TaskNotificationLine, TaskProgressLine, TaskStartedLine, WEEK_LIMIT,
+};
+use crate::drivers::json;
+use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
+use crate::drivers::rpc::message::text_at;
+use crate::features::agent_tools;
+use clerse_protocol::{
+    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchHunk, RuleSource, ShellStatus,
+    ToolKind, ToolStop, UsageWindow,
+};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::path::PathBuf;
 
-const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
+const UNREADABLE_END: &str =
+    "Clerse could not read how Claude ended this reply, so its end may be missing";
 
 #[derive(Debug, PartialEq)]
-pub enum CliEvent {
+pub(crate) enum CliEvent {
     Init {
         session_id: String,
         model: Option<String>,
-        /// The `tools` array: what this process actually exposes.
         tools: Vec<String>,
-        /// The `slash_commands` array: CLI slash commands and skills.
         slash_commands: Vec<String>,
-        /// The `skills` array: skill names exposed to the session.
         skills: Vec<String>,
-        /// The `terminal_slash_commands` array: commands that only work in a terminal.
         terminal_slash_commands: Vec<String>,
     },
-    /// Detailed command metadata from a `system` / `commands_changed` line.
     CommandsChanged(Vec<CommandMeta>),
-    /// A new text content block starts (used to separate text blocks).
     TextStart,
     TextDelta(String),
-    /// Full text block from an `assistant` message; usually already seen as deltas.
     AssistantText(String),
-    /// The model that actually answered (top-level `message_start` or `assistant.message.model`,
-    /// ignoring `"<synthetic>"`). May differ from `Init.model` (e.g. Plan mode answering on Sonnet
-    /// when `--model haiku` was requested; ADR 0013, `dev/fixtures/claude/mode_plan.ndjson`).
+    ThinkingStart,
+    ThinkingDelta(String),
+    AssistantThinking(String),
+    /// The model that answered. It may differ from `Init.model` (ADR 0013; recorded:
+    /// `mode_plan.ndjson`).
     AssistantModel(String),
-    /// The `uuid` of a top-level `assistant` line: the last one of a turn is the point a fork
-    /// resumes at (`--resume-session-at`).
     MessageUuid(String),
+    MessageStart,
+    ToolStart {
+        id: String,
+        name: String,
+    },
+    ToolInput(String),
     ToolUse {
         id: String,
         name: String,
+        kind: ToolKind,
         input: Value,
     },
     ToolResult {
         tool_use_id: String,
         content: String,
         is_error: bool,
-        /// The line's `tool_use_result.structuredPatch` (Edit, Write).
-        patch: Vec<PatchHunk>,
+        stopped: Option<ToolStop>,
+        files: Vec<FilePatch>,
     },
     CanUseTool(AskLine),
-    /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
-    /// Recorded: `dev/fixtures/claude/context_usage.json` (see `features/context.rs`).
+    /// `None`: the CLI answered with an error (recorded: `context_usage.json`).
     ControlResponse {
         request_id: String,
         response: Option<Value>,
     },
-    /// Any other control request subtype; must still be answered or claude waits forever.
     OtherControl {
         request_id: String,
     },
-    /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
-    RateLimit(Vec<(String, UsageWindow)>),
-    /// A subagent's own tool call (`assistant` line with a non-null `parent_tool_use_id`).
-    /// Never turned into a top-level chat `ToolCall`.
+    UnreadControl {
+        request_id: String,
+    },
+    /// An answer to it does nothing any more (recorded: `interrupt_ask.ndjson`).
+    AskGone {
+        request_id: String,
+    },
+    RateLimit(Vec<UsageWindow>),
     SubagentToolUse(Box<SubagentToolUseLine>),
-    /// A subagent's own tool result (`user` line with a non-null `parent_tool_use_id`).
-    /// Used only to track the subagent's own `TaskCreate` / `TaskUpdate` steps.
     SubagentToolResult(SubagentToolResultLine),
-    /// Top-level `system:task_started` line (subagents and background tasks).
+    /// The task of the subagent of the call `call`, or its own words: whole messages, never deltas
+    /// (recorded: `subagent_forwarded.ndjson`).
+    SubagentSaid {
+        call: String,
+        said: Said,
+    },
     TaskStarted(TaskStartedLine),
-    /// Top-level `system:task_progress` line.
     TaskProgress(TaskProgressLine),
-    /// Top-level `system:task_updated` line (carries `task_id`, no `tool_use_id`).
     TaskUpdated {
         task_id: String,
         status: Option<String>,
-        end_time: Option<i64>,
+        background: bool,
     },
-    /// Top-level `system:task_notification` line.
     TaskNotification(TaskNotificationLine),
-    /// Subagent summary metadata carried on the spawn's top-level `tool_result` line
-    /// (`tool_use_result`: `agentId`, `agentType`, `resolvedModel`, `totalToolUseCount`, ...).
+    BackgroundStarted {
+        task: String,
+        call: Option<String>,
+        title: String,
+        shell: bool,
+    },
+    BackgroundOutput {
+        task: String,
+        path: PathBuf,
+    },
+    AgentsOpen(Vec<String>),
+    TaskEnded {
+        task: String,
+        run: Option<String>,
+        status: ShellStatus,
+        exit_code: Option<i32>,
+        output: Option<PathBuf>,
+    },
+    Requesting,
+    Compacting(Compacting),
+    Filled(u64),
     SubagentResult(SubagentResultLine),
     Result {
         text: String,
         is_error: bool,
+        aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
-        /// The CLI's `api_error_status` when it is a number (recorded: `api_error.ndjson`, 404).
+        /// When it is a number (recorded: `api_error.ndjson`, 404).
         api_status: Option<u16>,
-        /// This turn's cost alone: the `costUSD` of `result.model_usage_since_last_result`, which
-        /// unlike `total_cost_usd` never includes what the session had spent before.
+        /// This turn's alone: `cost_usd` can include what the session had spent before (recorded:
+        /// `resume.ndjson`).
         turn_cost_usd: Option<f64>,
-        /// Model reported in `result.model_usage_since_last_result` / `result.modelUsage`, if any.
         model: Option<String>,
-        /// How many tool calls the CLI itself denied (`permission_denials`; recorded:
-        /// `aside_deny.ndjson`, a btw under `--permission-prompts none`).
+        /// Tool calls the CLI itself refused (recorded: `aside_deny.ndjson`).
         denials: usize,
+        origin: Option<Origin>,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandMeta {
-    pub name: String,
-    pub description: Option<String>,
-    pub argument_hint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubagentToolUseLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub name: String,
-    pub input: Value,
-    pub model: Option<String>,
-    pub agent_id: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentToolResultLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskStartedLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskProgressLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub tool_uses: Option<u32>,
-    pub last_tool_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskNotificationLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub status: Option<String>,
-    pub tool_uses: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentResultLine {
-    pub tool_use_id: String,
-    pub agent_id: Option<String>,
-    pub agent_type: Option<String>,
-    pub status: Option<String>,
-    pub resolved_model: Option<String>,
-    pub total_tool_use_count: Option<u32>,
+#[derive(Debug, PartialEq)]
+pub(crate) struct Origin {
+    pub run: Option<String>,
+    pub from: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
-pub struct AskLine {
+pub(crate) struct AskLine {
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
+    pub kind: ToolKind,
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    pub ask_rule: Option<RuleSource>,
+    pub hook_asked: bool,
+    pub safety_check: bool,
+    pub no_always: bool,
     pub requires_user_interaction: bool,
+    pub agent_id: Option<String>,
+    pub unknown: Vec<(String, Value)>,
 }
 
-/// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
-/// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
+const ASK_PARTS: &[&str] = &[
+    "subtype",
+    "tool_use_id",
+    "tool_name",
+    "display_name",
+    "input",
+    "description",
+    "decision_reason",
+    "decision_reason_type",
+    "decision_reason_rule_source",
+    "ask_rule_source",
+    "matched_ask_rule",
+    "hook_asked",
+    "classifier_approvable",
+    "suppress_always_allow_rule",
+    "server_policy_ask_only",
+    "permission_suggestions",
+    "auto_mode_offered",
+    "requires_user_interaction",
+    "agent_id",
+];
+
+fn is_set(part: &Value) -> bool {
+    !matches!(part, Value::Null | Value::Bool(false))
+}
+
+fn ask_rule(request: &Value) -> Option<RuleSource> {
+    let says = |part: &str| is_set(&request[part]);
+    let kind = &request["decision_reason_type"];
+    if kind == "rule" {
+        Some(rule_source(&request["decision_reason_rule_source"]))
+    } else if says("ask_rule_source") || says("matched_ask_rule") {
+        Some(rule_source(&request["ask_rule_source"]))
+    } else {
+        // A command of several parts: with an `ask` rule for one of them it names none (recorded: `ask_rule`).
+        (kind == "subcommandResults").then_some(RuleSource::Unnamed)
+    }
+}
+
+/// Whose settings the CLI's word for them means (the words: CLI 2.1.356; recorded: `projectSettings`).
+fn rule_source(word: &Value) -> RuleSource {
+    match word.as_str() {
+        Some("projectSettings") => RuleSource::Project,
+        Some("localSettings") => RuleSource::Local,
+        Some("userSettings") => RuleSource::User,
+        Some("policySettings") => RuleSource::Managed,
+        _ => RuleSource::Other,
+    }
+}
+
+/// The session is gone, or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
 }
 
-/// The line the CLI prints for every few tokens, read as just the fields used: no JSON tree per
-/// token. `None`: not a `content_block_delta`, so [`parse_line`] reads it in full.
+/// With it an agent sends its report to whoever started it (recorded: `agent_nested.ndjson`).
+const HAND_BACK: &str = "SubagentHandback";
+
+/// The CLI gives no API status then (recorded: `not_logged_in.ndjson`).
+const NOT_LOGGED_IN: &str = "Not logged in";
+
+fn filled(usage: &Value) -> Option<CliEvent> {
+    let n = |k: &str| usage[k].as_u64();
+    let read = n("input_tokens")?;
+    let rest = [
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "output_tokens",
+    ];
+    let total = (rest.iter()).fold(read, |sum, k| sum.saturating_add(n(k).unwrap_or(0)));
+    (total > 0).then_some(CliEvent::Filled(total))
+}
+
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> EndReason {
+    match (is_error, api_status) {
+        (false, _) => EndReason::Completed,
+        (true, Some(529)) => EndReason::Overloaded,
+        (true, Some(429)) => EndReason::RateLimited,
+        (true, Some(401)) => EndReason::Auth,
+        (true, Some(_)) => EndReason::ApiError,
+        (true, None) if text.starts_with(NOT_LOGGED_IN) => EndReason::Auth,
+        (true, None) => EndReason::CliError,
+    }
+}
+
 fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow, rename = "type")]
         ty: Cow<'a, str>,
-        /// Present and not null on a subagent's line.
         parent_tool_use_id: Option<IgnoredAny>,
         #[serde(borrow)]
         event: StreamEvent<'a>,
@@ -206,6 +264,8 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
         #[serde(borrow, rename = "type")]
         ty: Option<Cow<'a, str>>,
         text: Option<String>,
+        thinking: Option<String>,
+        partial_json: Option<String>,
     }
     if !line.starts_with(r#"{"type":"stream_event""#) {
         return None;
@@ -214,85 +274,206 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
     if l.ty != "stream_event" || l.event.ty != "content_block_delta" {
         return None;
     }
-    let text = match l.event.delta {
-        Some(d) if l.parent_tool_use_id.is_none() && d.ty.as_deref() == Some("text_delta") => {
-            d.text
-        }
+    let Some(d) = (l.event.delta).filter(|_| l.parent_tool_use_id.is_none()) else {
+        return Some(vec![]);
+    };
+    let ev = match d.ty.as_deref() {
+        Some("text_delta") => d.text.map(CliEvent::TextDelta),
+        Some("thinking_delta") => said(d.thinking).map(CliEvent::ThinkingDelta),
+        Some("input_json_delta") => said(d.partial_json).map(CliEvent::ToolInput),
         _ => None,
     };
-    Some(text.map(CliEvent::TextDelta).into_iter().collect())
+    Some(ev.into_iter().collect())
 }
 
-/// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
-pub fn parse_line(line: &str) -> Vec<CliEvent> {
-    parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
+pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
+    if let Some(events) = parse_block_delta(line) {
+        return events;
+    }
+    match serde_json::from_str(line) {
+        Ok(v) => parse_tree(v),
+        Err(_) if line.trim().is_empty() => vec![],
+        Err(_) => parse_broken(line),
+    }
 }
 
-/// [`parse_line`] for every other kind of line.
-fn parse_tree(line: &str) -> Vec<CliEvent> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return vec![];
+fn parse_broken(line: &str) -> Vec<CliEvent> {
+    let mended = json::mend(line.as_bytes());
+    let line = mended.as_deref().unwrap_or(line);
+    if mended.is_some()
+        && let Ok(v) = serde_json::from_str(line)
+    {
+        return parse_tree(v);
+    }
+    eprintln!("clerse-daemon: warn: claude: a line that cannot be read");
+    let Some(at) = json::second_message(line) else {
+        return parse_part(line);
     };
-    let s = |v: &Value| v.as_str().map(str::to_owned);
-    let mut out = Vec::new();
+    let (part, whole) = line.split_at(at);
+    let mut out = parse_part(part);
+    out.extend(serde_json::from_str(whole).map_or_else(|_| vec![], parse_tree));
+    out
+}
+
+fn parse_part(line: &str) -> Vec<CliEvent> {
+    let text = |path: &[&str]| text_at(line.as_bytes(), path);
+    let is_result = || {
+        line.contains(r#""duration_api_ms":"#)
+            .then(|| "result".to_owned())
+    };
+    match text(&["type"]).or_else(is_result).as_deref() {
+        Some("result") => vec![CliEvent::Result {
+            text: UNREADABLE_END.into(),
+            is_error: true,
+            aborted: false,
+            session_id: text(&["session_id"]),
+            cost_usd: None,
+            usage: Value::Null,
+            api_status: None,
+            turn_cost_usd: None,
+            model: None,
+            denials: 0,
+            origin: None,
+        }],
+        Some("control_request") => match text(&["request_id"]) {
+            Some(request_id) => vec![CliEvent::UnreadControl { request_id }],
+            None => vec![],
+        },
+        _ => vec![],
+    }
+}
+
+fn parse_tree(v: Value) -> Vec<CliEvent> {
     let ty = v["type"].as_str().unwrap_or("");
-    // Subagent internals carry the parent `Agent` call's tool_use id: never emit them as
-    // top-level turn text, tool calls, or resume UUIDs. Only subagent tool calls/results are
-    // extracted into dedicated `Subagent*` events; subagent text and stream events stay ignored.
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
-        let Some(parent) = s(&v["parent_tool_use_id"]).filter(|p| !p.is_empty()) else {
-            return out;
-        };
-        match ty {
-            "assistant" => {
-                let model = s(&v["message"]["model"]);
-                let agent_id = s(&v["agent_id"]);
-                let subagent_type = s(&v["subagent_type"]);
-                let task_description = s(&v["task_description"]);
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "tool_use" {
+        return subagent_line(&v, ty);
+    }
+    // On an API error the CLI writes the error's text as a message first, then the `result` with
+    // the same text (recorded: `api_error.ndjson`).
+    if ty == "assistant" && v["is_api_error_message"] == true {
+        return vec![];
+    }
+    match ty {
+        "system" => system_line(&v),
+        "stream_event" => stream_event(&v["event"]),
+        "assistant" => assistant_line(&v),
+        "user" => user_line(&v),
+        "control_request" => vec![control_request(&v)],
+        "control_cancel_request" => vec![CliEvent::AskGone {
+            request_id: s(&v["request_id"]).unwrap_or_default(),
+        }],
+        "control_response" => {
+            let r = &v["response"];
+            vec![CliEvent::ControlResponse {
+                request_id: s(&r["request_id"]).unwrap_or_default(),
+                response: (r["subtype"] == "success").then(|| r["response"].clone()),
+            }]
+        }
+        "rate_limit_event" => {
+            let windows = parse_rate_limit(&v["rate_limit_info"]);
+            (!windows.is_empty())
+                .then_some(CliEvent::RateLimit(windows))
+                .into_iter()
+                .collect()
+        }
+        "result" => vec![result_line(&v)],
+        _ => vec![],
+    }
+}
+
+fn s(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_owned)
+}
+
+fn id(v: &Value) -> Option<String> {
+    s(v).filter(|x| !x.is_empty())
+}
+
+fn tool_uses(v: &Value) -> Option<u32> {
+    v["usage"]["tool_uses"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+}
+
+fn subagent_line(v: &Value, ty: &str) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let Some(parent) = id(&v["parent_tool_use_id"]) else {
+        return out;
+    };
+    let say = |said| CliEvent::SubagentSaid {
+        call: parent.clone(),
+        said,
+    };
+    let content = v["message"]["content"].as_array().into_iter().flatten();
+    match ty {
+        "assistant" => {
+            let words = v["is_api_error_message"] != true;
+            for block in content {
+                match block["type"].as_str() {
+                    Some("text") if words => {
+                        if let Some(t) = said(s(&block["text"])) {
+                            out.extend([Said::TextStart, Said::Text(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("thinking") => {
+                        if let Some(t) = said(s(&block["thinking"])) {
+                            out.extend([Said::Thinking(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("tool_use") if block["name"] == HAND_BACK => {
+                        if let Some(t) = said(s(&block["input"]["message"])) {
+                            out.extend([Said::TextStart, Said::Text(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("tool_use") => {
+                        let name = s(&block["name"]).unwrap_or_default();
                         out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
                             parent_tool_use_id: parent.clone(),
                             tool_use_id: s(&block["id"]).unwrap_or_default(),
-                            name: s(&block["name"]).unwrap_or_default(),
+                            kind: tool_kind(&name),
+                            name,
                             input: block["input"].clone(),
-                            model: model.clone(),
-                            agent_id: agent_id.clone(),
-                            subagent_type: subagent_type.clone(),
-                            task_description: task_description.clone(),
+                            model: s(&v["message"]["model"]),
+                            agent_id: s(&v["agent_id"]),
+                            subagent_type: s(&v["subagent_type"]),
+                            task_description: s(&v["task_description"]),
                         })));
                     }
+                    _ => {}
                 }
             }
-            "user" => {
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "tool_result" {
-                        out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
-                            parent_tool_use_id: parent.clone(),
-                            tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
-                            content: tool_result_text(&block["content"]),
-                            is_error: block["is_error"].as_bool().unwrap_or(false),
-                        }));
-                    }
-                }
-            }
-            _ => {}
         }
-        return out;
+        "user" => {
+            for block in content {
+                if block["type"] == "text" {
+                    out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
+                } else if block["type"] == "tool_result" {
+                    let stopped = stopped(v, &block["tool_use_id"]);
+                    out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
+                        parent_tool_use_id: parent.clone(),
+                        tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
+                        content: own_words(tool_result_text(&block["content"]), stopped),
+                        is_error: block["is_error"].as_bool().unwrap_or(false),
+                        stopped,
+                        files: file_patch(&v["tool_use_result"]).into_iter().collect(),
+                    }));
+                }
+            }
+        }
+        _ => {}
     }
-    // On an API error the CLI writes a synthetic assistant line holding the error text, then the
-    // error `result` with the same text. The text belongs in `content.error`, not the reply.
-    if ty == "assistant" && v["is_api_error_message"] == true {
-        return out;
-    }
-    match ty {
-        "system" if v["subtype"] == "init" => {
+    out
+}
+
+fn system_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let (task_id, tool_use_id) = (id(&v["task_id"]), id(&v["tool_use_id"]));
+    let names_a_task = task_id.is_some() || tool_use_id.is_some();
+    match v["subtype"].as_str().unwrap_or_default() {
+        "init" => {
             if let Some(session_id) = s(&v["session_id"]) {
                 let strings = |field: &str| -> Vec<String> {
-                    v[field]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
+                    (v[field].as_array().into_iter().flatten())
                         .filter_map(s)
                         .collect()
                 };
@@ -306,188 +487,284 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 });
             }
         }
-        "system" if v["subtype"] == "commands_changed" => {
+        "commands_changed" => {
             let cmds = parse_commands_changed(&v["commands"]);
             if !cmds.is_empty() {
                 out.push(CliEvent::CommandsChanged(cmds));
             }
         }
-        "system" if v["subtype"] == "task_started" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskStarted(TaskStartedLine {
-                    task_id,
-                    tool_use_id,
-                    description: s(&v["description"]),
-                    subagent_type: s(&v["subagent_type"]),
-                    task_type: s(&v["task_type"]),
-                }));
+        "task_started" => {
+            let background = v["is_backgrounded"] == true;
+            if let (true, Some(task)) = (background, &task_id) {
+                out.push(CliEvent::BackgroundStarted {
+                    task: task.clone(),
+                    call: tool_use_id.clone(),
+                    title: s(&v["description"]).unwrap_or_default(),
+                    shell: v["task_type"] == "local_bash",
+                });
+            }
+            if names_a_task {
+                out.insert(
+                    0,
+                    CliEvent::TaskStarted(TaskStartedLine {
+                        task_id,
+                        tool_use_id,
+                        description: s(&v["description"]),
+                        subagent_type: s(&v["subagent_type"]),
+                        task_type: s(&v["task_type"]),
+                        background,
+                    }),
+                );
             }
         }
-        "system" if v["subtype"] == "task_progress" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskProgress(TaskProgressLine {
-                    task_id,
-                    tool_use_id,
-                    description: s(&v["description"]),
-                    subagent_type: s(&v["subagent_type"]),
-                    tool_uses: v["usage"]["tool_uses"]
-                        .as_u64()
-                        .and_then(|n| u32::try_from(n).ok()),
-                    last_tool_name: s(&v["last_tool_name"]),
-                }));
-            }
+        "task_progress" if names_a_task => {
+            out.push(CliEvent::TaskProgress(TaskProgressLine {
+                task_id,
+                tool_use_id,
+                description: s(&v["description"]),
+                subagent_type: s(&v["subagent_type"]),
+                tool_uses: tool_uses(v),
+            }));
         }
-        "system" if v["subtype"] == "task_updated" => {
-            if let Some(task_id) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
+        "background_tasks_changed" => {
+            let tasks = v["tasks"].as_array().into_iter().flatten();
+            let agents = tasks.filter(|t| t["task_type"] != "local_bash");
+            out.push(CliEvent::AgentsOpen(
+                agents.filter_map(|t| s(&t["task_id"])).collect(),
+            ));
+        }
+        "task_updated" => {
+            if let Some(task_id) = task_id {
                 let patch = &v["patch"];
                 out.push(CliEvent::TaskUpdated {
                     task_id,
                     status: s(&patch["status"]).or_else(|| s(&v["status"])),
-                    end_time: patch["end_time"].as_i64(),
+                    background: patch["is_backgrounded"] == true,
                 });
             }
         }
-        "system" if v["subtype"] == "task_notification" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskNotification(TaskNotificationLine {
-                    task_id,
-                    tool_use_id,
-                    status: s(&v["status"]),
-                    tool_uses: v["usage"]["tool_uses"]
-                        .as_u64()
-                        .and_then(|n| u32::try_from(n).ok()),
-                }));
+        "task_notification" => {
+            if let Some(task) = task_id.clone() {
+                let (status, exit_code) = task_end(
+                    v["status"].as_str().unwrap_or_default(),
+                    v["summary"].as_str().unwrap_or_default(),
+                );
+                out.push(CliEvent::TaskEnded {
+                    output: output_path(&v["output_file"], &task),
+                    task,
+                    run: s(&v["run_id"]),
+                    status,
+                    exit_code,
+                });
             }
-        }
-        "stream_event" => {
-            let ev = &v["event"];
-            match ev["type"].as_str() {
-                Some("message_start") => {
-                    if let Some(m) = real_model(&ev["message"]["model"]) {
-                        out.push(CliEvent::AssistantModel(m));
-                    }
-                }
-                Some("content_block_start") if ev["content_block"]["type"] == "text" => {
-                    out.push(CliEvent::TextStart)
-                }
-                Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
-                    if let Some(t) = s(&ev["delta"]["text"]) {
-                        out.push(CliEvent::TextDelta(t));
-                    }
-                }
-                _ => {}
-            }
-        }
-        "assistant" => {
-            if let Some(m) = real_model(&v["message"]["model"]) {
-                out.push(CliEvent::AssistantModel(m));
-            }
-            for block in v["message"]["content"].as_array().into_iter().flatten() {
-                match block["type"].as_str() {
-                    Some("text") => {
-                        if let Some(t) = s(&block["text"]) {
-                            out.push(CliEvent::AssistantText(t));
-                        }
-                    }
-                    Some("tool_use") => out.push(CliEvent::ToolUse {
-                        id: s(&block["id"]).unwrap_or_default(),
-                        name: s(&block["name"]).unwrap_or_default(),
-                        input: block["input"].clone(),
-                    }),
-                    _ => {}
-                }
-            }
-            if let Some(u) = s(&v["uuid"]) {
-                out.push(CliEvent::MessageUuid(u));
-            }
-        }
-        "user" => {
-            let mut first_tool_use_id = None;
-            for block in v["message"]["content"].as_array().into_iter().flatten() {
-                if block["type"] == "tool_result" {
-                    let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
-                    if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
-                        first_tool_use_id = Some(tool_use_id.clone());
-                    }
-                    out.push(CliEvent::ToolResult {
+            if names_a_task {
+                out.insert(
+                    0,
+                    CliEvent::TaskNotification(TaskNotificationLine {
+                        task_id,
                         tool_use_id,
-                        content: tool_result_text(&block["content"]),
-                        is_error: block["is_error"].as_bool().unwrap_or(false),
-                        patch: patch_hunks(&v["tool_use_result"]["structuredPatch"]),
-                    });
-                }
-            }
-            if let Some(meta) = parse_subagent_result(&v["tool_use_result"], first_tool_use_id) {
-                out.push(CliEvent::SubagentResult(meta));
+                        status: s(&v["status"]),
+                        tool_uses: tool_uses(v),
+                    }),
+                );
             }
         }
-        "control_request" => {
-            let request_id = s(&v["request_id"]).unwrap_or_default();
-            let r = &v["request"];
-            if r["subtype"] == "can_use_tool" {
-                out.push(CliEvent::CanUseTool(AskLine {
-                    request_id,
-                    tool_use_id: s(&r["tool_use_id"]),
-                    tool_name: s(&r["tool_name"]).unwrap_or_default(),
-                    input: r["input"].clone(),
-                    description: s(&r["description"]),
-                    decision_reason: s(&r["decision_reason"]),
-                    requires_user_interaction: r["requires_user_interaction"]
-                        .as_bool()
-                        .unwrap_or(false),
-                }));
-            } else {
-                out.push(CliEvent::OtherControl { request_id });
-            }
+        "status" if v["status"] == "requesting" => out.push(CliEvent::Requesting),
+        "status" if v["status"] == "compacting" => {
+            out.push(CliEvent::Compacting(Compacting::Began));
         }
-        "control_response" => {
-            let r = &v["response"];
-            out.push(CliEvent::ControlResponse {
-                request_id: s(&r["request_id"]).unwrap_or_default(),
-                response: (r["subtype"] == "success").then(|| r["response"].clone()),
-            });
+        "status" => match v["compact_result"].as_str() {
+            Some("success") => out.push(CliEvent::Compacting(Compacting::Done {
+                before: None,
+                after: None,
+            })),
+            Some("failed") => out.push(CliEvent::Compacting(Compacting::Failed)),
+            _ => {}
+        },
+        "compact_boundary" => {
+            let sizes = &v["compact_metadata"];
+            out.push(CliEvent::Compacting(Compacting::Done {
+                before: sizes["pre_tokens"].as_u64(),
+                after: sizes["post_tokens"].as_u64(),
+            }));
         }
-        "rate_limit_event" => {
-            let windows = parse_rate_limit(&v["rate_limit_info"]);
-            if !windows.is_empty() {
-                out.push(CliEvent::RateLimit(windows));
-            }
-        }
-        "result" => out.push(CliEvent::Result {
-            // An `error_during_execution` result has no `result`; the reason is in `errors[]`.
-            text: s(&v["result"]).unwrap_or_else(|| {
-                v["errors"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }),
-            is_error: v["is_error"].as_bool().unwrap_or(false),
-            session_id: s(&v["session_id"]),
-            cost_usd: v["total_cost_usd"].as_f64(),
-            turn_cost_usd: turn_cost(&v),
-            usage: v["usage"].clone(),
-            api_status: v["api_error_status"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok()),
-            model: result_model(&v),
-            denials: v["permission_denials"].as_array().map_or(0, Vec::len),
-        }),
         _ => {}
     }
     out
 }
 
-/// Non-empty model name that is not the CLI's `"<synthetic>"` placeholder for local commands
-/// (such as `/model` in `dev/fixtures/claude/model_*.ndjson`).
+fn stream_event(ev: &Value) -> Vec<CliEvent> {
+    let block = &ev["content_block"];
+    let delta = &ev["delta"];
+    match (
+        ev["type"].as_str(),
+        block["type"].as_str(),
+        delta["type"].as_str(),
+    ) {
+        (Some("message_start"), ..) => {
+            let model = real_model(&ev["message"]["model"]).map(CliEvent::AssistantModel);
+            [CliEvent::MessageStart].into_iter().chain(model).collect()
+        }
+        (Some("message_delta"), ..) => filled(&ev["usage"]).into_iter().collect(),
+        (Some("content_block_start"), Some("text"), _) => vec![CliEvent::TextStart],
+        (Some("content_block_start"), Some("thinking"), _) => vec![CliEvent::ThinkingStart],
+        (Some("content_block_start"), Some("tool_use"), _) => {
+            let (id, name) = (s(&block["id"]), s(&block["name"]));
+            let start = id
+                .zip(name)
+                .map(|(id, name)| CliEvent::ToolStart { id, name });
+            start.into_iter().collect()
+        }
+        (Some("content_block_delta"), _, Some("input_json_delta")) => {
+            said(s(&delta["partial_json"]))
+                .map(CliEvent::ToolInput)
+                .into_iter()
+                .collect()
+        }
+        (Some("content_block_delta"), _, Some("text_delta")) => s(&delta["text"])
+            .map(CliEvent::TextDelta)
+            .into_iter()
+            .collect(),
+        (Some("content_block_delta"), _, Some("thinking_delta")) => said(s(&delta["thinking"]))
+            .map(CliEvent::ThinkingDelta)
+            .into_iter()
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn assistant_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    out.extend(real_model(&v["message"]["model"]).map(CliEvent::AssistantModel));
+    for block in v["message"]["content"].as_array().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("text") => out.extend(s(&block["text"]).map(CliEvent::AssistantText)),
+            Some("thinking") => {
+                out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking));
+            }
+            Some("tool_use") => {
+                let name = s(&block["name"]).unwrap_or_default();
+                let (name, kind, input) = call_row(name, block["input"].clone());
+                out.push(CliEvent::ToolUse {
+                    id: s(&block["id"]).unwrap_or_default(),
+                    kind,
+                    name,
+                    input,
+                });
+            }
+            _ => {}
+        }
+    }
+    out.extend(filled(&v["message"]["usage"]));
+    out.extend(s(&v["uuid"]).map(CliEvent::MessageUuid));
+    out
+}
+
+fn user_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let mut first_tool_use_id = None;
+    for block in v["message"]["content"].as_array().into_iter().flatten() {
+        if block["type"] == "tool_result" {
+            let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
+            if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
+                first_tool_use_id = Some(tool_use_id.clone());
+            }
+            let stopped = stopped(v, &block["tool_use_id"]);
+            out.push(CliEvent::ToolResult {
+                tool_use_id,
+                content: own_words(result_text(&block["content"]), stopped),
+                is_error: block["is_error"].as_bool().unwrap_or(false),
+                stopped,
+                files: file_patch(&v["tool_use_result"]).into_iter().collect(),
+            });
+        }
+    }
+    let result = &v["tool_use_result"];
+    if let Some(task) = s(&result["backgroundTaskId"])
+        && let Some(path) = output_path(&result["backgroundOutputPath"], &task)
+    {
+        out.push(CliEvent::BackgroundOutput { task, path });
+    }
+    out.extend(parse_subagent_result(result, first_tool_use_id).map(CliEvent::SubagentResult));
+    out
+}
+
+fn control_request(v: &Value) -> CliEvent {
+    let request_id = s(&v["request_id"]).unwrap_or_default();
+    let r = &v["request"];
+    if r["subtype"] != "can_use_tool" {
+        return CliEvent::OtherControl { request_id };
+    }
+    CliEvent::CanUseTool(AskLine {
+        request_id,
+        tool_use_id: s(&r["tool_use_id"]),
+        kind: tool_kind(r["tool_name"].as_str().unwrap_or_default()),
+        tool_name: s(&r["tool_name"]).unwrap_or_default(),
+        input: r["input"].clone(),
+        description: s(&r["description"]),
+        decision_reason: s(&r["decision_reason"]),
+        ask_rule: ask_rule(r),
+        hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
+        safety_check: r["classifier_approvable"] == false,
+        no_always: is_set(&r["suppress_always_allow_rule"]),
+        requires_user_interaction: r["requires_user_interaction"].as_bool().unwrap_or(false),
+        agent_id: id(&r["agent_id"]),
+        unknown: (r.as_object().into_iter().flatten())
+            .filter(|(name, v)| !v.is_null() && !ASK_PARTS.contains(&name.as_str()))
+            .map(|(name, v)| (name.clone(), v.clone()))
+            .collect(),
+    })
+}
+
+fn result_line(v: &Value) -> CliEvent {
+    CliEvent::Result {
+        // An `error_during_execution` has no `result` (recorded: `gone.ndjson`).
+        text: s(&v["result"]).unwrap_or_else(|| {
+            (v["errors"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("; ")
+        }),
+        is_error: (v["is_error"].as_bool())
+            .unwrap_or_else(|| (v["subtype"].as_str()).is_some_and(|s| s.starts_with("error"))),
+        aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
+        session_id: s(&v["session_id"]),
+        cost_usd: v["total_cost_usd"].as_f64(),
+        turn_cost_usd: turn_cost(v),
+        usage: v["usage"].clone(),
+        api_status: (v["api_error_status"].as_u64()).and_then(|n| u16::try_from(n).ok()),
+        model: result_model(v),
+        denials: v["permission_denials"].as_array().map_or(0, Vec::len),
+        origin: match v["origin"]["kind"].as_str() {
+            Some("task-notification" | "peer") => Some(Origin {
+                run: s(&v["origin"]["runId"]),
+                from: s(&v["origin"]["from"]),
+            }),
+            _ => None,
+        },
+    }
+}
+
+fn task_end(status: &str, summary: &str) -> (ShellStatus, Option<i32>) {
+    let summary = summary.trim_end();
+    let after = |words: &str, close: &str| -> Option<i32> {
+        let (_, code) = summary.strip_suffix(close)?.rsplit_once(words)?;
+        code.parse().ok()
+    };
+    match status {
+        "completed" => (ShellStatus::Done, after("completed (exit code ", ")")),
+        "stopped" | "killed" => (ShellStatus::Stopped, None),
+        _ => (ShellStatus::Failed, after("failed with exit code ", "")),
+    }
+}
+
+fn output_path(v: &Value, task: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(v.as_str()?);
+    let own = path.file_name()?.to_str()? == format!("{task}.output");
+    (own && path.is_absolute()).then_some(path)
+}
+
+/// `"<synthetic>"` stands on what the CLI answers itself (recorded: `model_haiku.ndjson`).
 fn real_model(v: &Value) -> Option<String> {
     v.as_str()
         .map(str::trim)
@@ -495,16 +772,11 @@ fn real_model(v: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The sum of `model_usage_since_last_result`'s `costUSD` over its models (subagents' included);
-/// `None` when the line lacks the map or an entry lacks the number.
 fn turn_cost(v: &Value) -> Option<f64> {
     let map = v["model_usage_since_last_result"].as_object()?;
     map.values().map(|entry| entry["costUSD"].as_f64()).sum()
 }
 
-/// Extract the answering model from a `result` line's `model_usage_since_last_result` (preferred
-/// for multi-turn sessions) or `modelUsage` object. Deterministic tie-breaking by output tokens,
-/// cost, then model name.
 fn result_model(v: &Value) -> Option<String> {
     let map = v["model_usage_since_last_result"]
         .as_object()
@@ -522,9 +794,6 @@ fn result_model(v: &Value) -> Option<String> {
         .map(|(_, _, name)| name)
 }
 
-/// Extract subagent metadata from a top-level `user` line's `tool_use_result` object.
-/// Only matches when subagent-identifying keys (`agentId`, `agentType`, or `resolvedModel`) are
-/// present, so ordinary tool results never emit a `SubagentResult`.
 fn parse_subagent_result(v: &Value, tool_use_id: Option<String>) -> Option<SubagentResultLine> {
     let obj = v.as_object()?;
     let tool_use_id = tool_use_id.filter(|id| !id.is_empty())?;
@@ -548,8 +817,6 @@ fn parse_subagent_result(v: &Value, tool_use_id: Option<String>) -> Option<Subag
     })
 }
 
-/// Parse `system:commands_changed`'s `commands` array defensively. Prefers `menuDescription`
-/// over `description` (full skill descriptions can be multi-paragraph prompt triggers).
 fn parse_commands_changed(v: &Value) -> Vec<CommandMeta> {
     const MAX_DESC_CHARS: usize = 160;
     let non_empty = |val: &Value| {
@@ -598,10 +865,17 @@ fn shorten_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// Parse every valid window in `rate_limit_info.unifiedWindows` (falling back to top-level
-/// `rateLimitType` when `unifiedWindows` is absent). Unknown or malformed fields are ignored.
-fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
-    let parse_entry = |entry: &Value| -> Option<UsageWindow> {
+fn limit_label(name: &str) -> String {
+    match name {
+        "five_hour" => SESSION_LIMIT.into(),
+        "seven_day" => WEEK_LIMIT.into(),
+        "seven_day_overage_included" => "This week, extra usage included".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
+    let parse_entry = |name: &str, entry: &Value| -> Option<UsageWindow> {
         let utilization = entry["utilization"].as_f64().filter(|u| u.is_finite())?;
         let resets_secs = entry["resetsAt"].as_i64().or_else(|| {
             entry["resetsAt"]
@@ -610,33 +884,117 @@ fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
                 .map(|n| n as i64)
         })?;
         Some(UsageWindow {
-            utilization,
-            resets_at: resets_secs.saturating_mul(1000),
-            status: entry["status"].as_str().unwrap_or_default().to_owned(),
+            id: name.to_owned(),
+            label: limit_label(name),
+            group: None,
+            used: utilization,
+            resets_at: Some(resets_secs.saturating_mul(1000)),
         })
     };
     let mut out = Vec::new();
     if let Some(windows) = info["unifiedWindows"].as_object() {
         for (name, entry) in windows {
-            if let Some(w) = parse_entry(entry) {
-                out.push((name.clone(), w));
+            if let Some(w) = parse_entry(name, entry) {
+                out.push(w);
             }
         }
     }
     if out.is_empty()
         && let Some(name) = info["rateLimitType"].as_str()
-        && let Some(w) = parse_entry(info)
+        && let Some(w) = parse_entry(name, info)
     {
-        out.push((name.to_owned(), w));
+        out.push(w);
     }
     out
 }
 
-/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
-fn patch_hunks(patch: &Value) -> Vec<PatchHunk> {
+pub(super) fn usage_answer(answer: &Value) -> Vec<UsageWindow> {
+    let windows = answer["rate_limits"].as_object();
+    let window = |(name, w): (&String, &Value)| {
+        let percent = w["utilization"].as_f64().filter(|p| *p >= 0.0)?;
+        let resets_at = match w.get("resets_at")? {
+            Value::Null => None,
+            at => {
+                let at: jiff::Timestamp = at.as_str()?.parse().ok()?;
+                Some(at.as_millisecond())
+            }
+        };
+        Some(UsageWindow {
+            id: name.clone(),
+            label: limit_label(name),
+            group: None,
+            used: percent / 100.0,
+            resets_at,
+        })
+    };
+    windows.into_iter().flatten().filter_map(window).collect()
+}
+
+/// The answer to `initialize`, without `default`: that is one of the others. **It has the user's
+/// e-mail and organisation too: nothing else of it may be read, kept or logged.**
+pub(super) fn models_answer(answer: &Value) -> Option<ModelList> {
+    let mut list = ModelList::default();
+    for m in answer["models"].as_array()? {
+        let word = |key: &str| m[key].as_str().filter(|s| !s.is_empty());
+        let Some(id) = word("value").filter(|id| *id != "default") else {
+            continue;
+        };
+        let efforts = (m["supportsEffort"] == true).then(|| m["supportedEffortLevels"].as_array());
+        let model = Model {
+            id: id.to_owned(),
+            name: word("displayName").unwrap_or(id).to_owned(),
+            efforts: (efforts.flatten().into_iter().flatten())
+                .filter_map(|e| e.as_str().map(str::to_owned))
+                .collect(),
+        };
+        match m["overflow"] == true {
+            true => list.older.push(model),
+            false => list.offered.push(model),
+        }
+    }
+    (!list.offered.is_empty()).then_some(list)
+}
+
+pub(crate) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Bash" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "Agent" | "Task" => ToolKind::Agent,
+        "AskUserQuestion" => ToolKind::Question,
+        _ => ToolKind::Other,
+    }
+}
+
+pub(super) fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
+    match agent_tools::ours(&name).and_then(|tool| agent_tools::row(tool, &input)) {
+        Some((name, kind, input)) => (name.into(), kind, input),
+        None => (name.clone(), tool_kind(&name), input),
+    }
+}
+
+fn said(text: Option<String>) -> Option<String> {
+    text.filter(|t| !t.is_empty())
+}
+
+fn file_patch(result: &Value) -> Option<FilePatch> {
+    let hunks = result["structuredPatch"].as_array()?;
+    Some(FilePatch {
+        path: result["filePath"].as_str()?.to_owned(),
+        change: match result["type"].as_str() {
+            Some("create") => FileChange::Added,
+            _ => FileChange::Edited,
+        },
+        hunks: patch_hunks(hunks),
+    })
+}
+
+fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
     let mut bytes = 0;
-    let hunks: Option<Vec<PatchHunk>> = (patch.as_array().into_iter().flatten())
+    let hunks: Option<Vec<PatchHunk>> = (patch.iter())
         .map(|h| {
             let lines = h["lines"]
                 .as_array()?
@@ -651,14 +1009,17 @@ fn patch_hunks(patch: &Value) -> Vec<PatchHunk> {
             })
         })
         .collect();
-    // Half a patch would show wrong gaps: all of it, or none.
     hunks
         .filter(|_| bytes <= MAX_PATCH_BYTES)
         .unwrap_or_default()
 }
 
 fn tool_result_text(content: &Value) -> String {
-    let full = match content {
+    truncate(result_text(content), MAX_OUTPUT_BYTES)
+}
+
+fn result_text(content: &Value) -> String {
+    match content {
         Value::String(s) => s.clone(),
         Value::Array(blocks) => blocks
             .iter()
@@ -670,474 +1031,61 @@ fn tool_result_text(content: &Value) -> String {
             .join("\n"),
         Value::Null => String::new(),
         other => other.to_string(),
-    };
-    truncate(full, MAX_TOOL_RESULT_BYTES)
+    }
 }
 
-/// `s` cut to at most `max` bytes, the marker included, so the result still passes a `max`
-/// limit check (review-p4: a linked View's item was cut to `max` and then grew past it).
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
-    const MARK: &str = "\n[truncated by clerse]";
     if s.len() > max {
-        let mut cut = max.saturating_sub(MARK.len());
+        let mark = format!("\n{CUT_MARK}");
+        let mut cut = max.saturating_sub(mark.len());
         while !s.is_char_boundary(cut) {
             cut -= 1;
         }
         s.truncate(cut);
-        s.push_str(MARK);
+        s.push_str(&mark);
     }
     s
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn result_line_api_status_is_read_only_when_a_number() {
-        let status = |extra: &str| {
-            let l = format!(r#"{{"type":"result","is_error":true,"result":"x"{extra}}}"#);
-            match parse_line(&l).pop() {
-                Some(CliEvent::Result { api_status, .. }) => api_status,
-                other => panic!("{other:?}"),
-            }
-        };
-        assert_eq!(status(r#","api_error_status":529"#), Some(529));
-        assert_eq!(status(r#","api_error_status":"overloaded""#), None);
-        assert_eq!(status(r#","api_error_status":null"#), None);
-        assert_eq!(status(""), None);
+fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
+    if s.len() > max {
+        let mark = format!("\n{mark}\n");
+        let half = max.saturating_sub(mark.len()) / 2;
+        let from = s.floor_char_boundary(half);
+        let to = s.ceil_char_boundary(s.len() - half);
+        s.replace_range(from..to, &mark);
     }
+    s
+}
 
-    #[test]
-    fn a_result_counts_the_denials_the_cli_made() {
-        let denials = |extra: &str| {
-            let l = format!(r#"{{"type":"result","is_error":false,"result":"x"{extra}}}"#);
-            match parse_line(&l).pop() {
-                Some(CliEvent::Result { denials, .. }) => denials,
-                other => panic!("{other:?}"),
-            }
-        };
-        assert_eq!(denials(""), 0);
-        assert_eq!(denials(r#","permission_denials":[]"#), 0);
-        assert_eq!(
-            denials(r#","permission_denials":[{"tool_name":"Write"},{}]"#),
-            2
-        );
-        assert_eq!(denials(r#","permission_denials":"none""#), 0);
+/// A Stop ended `call` (recorded: `interrupt_tool`, `interrupt_ask`; of an agent's call only
+/// `stop_kind`: `interrupt_agents`).
+fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
+    let meta = v["tool_result_meta"].as_array()?;
+    let meta = meta.iter().find(|m| m["id"] == *call)?;
+    match meta["call_ended"].as_str() {
+        Some("stopped_before_run") => Some(ToolStop::BeforeRun),
+        Some("stopped_during_run") => Some(ToolStop::DuringRun),
+        _ => meta["stop_kind"].is_string().then_some(ToolStop::DuringRun),
     }
+}
 
-    #[test]
-    fn control_response_parses_success_and_error() {
-        let ok = parse_line(
-            r#"{"type":"control_response","response":{"request_id":"r1","subtype":"success","response":{"totalTokens":5}}}"#,
-        );
-        assert_eq!(
-            ok,
-            vec![CliEvent::ControlResponse {
-                request_id: "r1".into(),
-                response: Some(json!({"totalTokens": 5}))
-            }]
-        );
-        let bad = parse_line(
-            r#"{"type":"control_response","response":{"request_id":"r2","subtype":"error","error":"nope"}}"#,
-        );
-        assert_eq!(
-            bad,
-            vec![CliEvent::ControlResponse {
-                request_id: "r2".into(),
-                response: None
-            }]
-        );
+fn own_words(result: String, stopped: Option<ToolStop>) -> String {
+    match stopped {
+        Some(_) if result.starts_with("The user doesn't want to proceed") => String::new(),
+        _ => result,
     }
+}
 
-    #[test]
-    fn junk_and_unknown_lines_are_ignored() {
-        assert_eq!(parse_line("not json"), vec![]);
-        assert_eq!(parse_line(r#"{"type":"brand_new","x":1}"#), vec![]);
-        assert_eq!(parse_line(r#"{"type":"system","subtype":"hook"}"#), vec![]);
-        let other = parse_line(
-            r#"{"type":"control_request","request_id":"r","request":{"subtype":"mcp"}}"#,
-        );
-        assert_eq!(
-            other,
-            vec![CliEvent::OtherControl {
-                request_id: "r".into()
-            }]
-        );
-    }
-
-    /// The shape of an Edit's `tool_use_result` (CLI 2.1.339; the recorded fixtures hold only the
-    /// empty patch of a new file).
-    #[test]
-    fn an_edits_structured_patch_rides_its_tool_result() {
-        let line = |patch: Value| {
-            let v = json!({"type":"user","parent_tool_use_id":null,
-                "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]},
-                "tool_use_result":{"filePath":"a.rs","structuredPatch":patch}});
-            match parse_line(&v.to_string()).pop() {
-                Some(CliEvent::ToolResult { patch, .. }) => patch,
-                other => panic!("{other:?}"),
-            }
-        };
-        let hunk =
-            json!({"oldStart":41,"oldLines":2,"newStart":43,"newLines":2,"lines":[" a","-b","+c"]});
-        assert_eq!(
-            line(json!([hunk])),
-            vec![PatchHunk {
-                old_start: 41,
-                new_start: 43,
-                lines: vec![" a".into(), "-b".into(), "+c".into()],
-            }]
-        );
-        assert!(line(json!([])).is_empty());
-        assert!(
-            line(json!([{"oldStart":1}])).is_empty(),
-            "a shape we do not know"
-        );
-        let huge = json!([{"oldStart":1,"newStart":1,"lines":["+".repeat(MAX_PATCH_BYTES + 1)]}]);
-        assert!(line(huge).is_empty());
-    }
-
-    #[test]
-    fn tool_result_blocks_are_flattened_and_truncated() {
-        let v = json!([{"type":"text","text":"a"},{"type":"image"}]);
-        assert_eq!(tool_result_text(&v), "a\n[image]");
-        let long = tool_result_text(&json!("é".repeat(5000)));
-        assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
-        // review-p4: the cut text, marker included, stays within the limit (a linked View item
-        // over 256 KiB must not fail every send's attachment check).
-        let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
-        for s in ["a".repeat(max + 1), "é".repeat(max)] {
-            let cut = truncate(s, max);
-            assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));
-        }
-    }
-
-    #[test]
-    fn subagent_text_and_stream_events_are_ignored_while_subagent_tool_results_stay_scoped() {
-        let sub = |t: &str, body: &str| {
-            format!(r#"{{"type":"{t}","parent_tool_use_id":"toolu_1",{body}}}"#)
-        };
-        let text_line = sub(
-            "assistant",
-            r#""message":{"content":[{"type":"text","text":"inner"}]}"#,
-        );
-        let delta_line = sub(
-            "stream_event",
-            r#""event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}"#,
-        );
-        assert_eq!(parse_line(&text_line), vec![], "{text_line}");
-        assert_eq!(parse_line(&delta_line), vec![], "{delta_line}");
-
-        // Subagent tool_result produces a scoped SubagentToolResult, never a top-level ToolResult.
-        let res_line = sub(
-            "user",
-            r#""message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}"#,
-        );
-        assert_eq!(
-            parse_line(&res_line),
-            vec![CliEvent::SubagentToolResult(SubagentToolResultLine {
-                parent_tool_use_id: "toolu_1".into(),
-                tool_use_id: "t".into(),
-                content: "x".into(),
-                is_error: false,
-            })]
-        );
-
-        // The same assistant text line with a null parent is the main agent's and is kept.
-        let main = text_line.replace(r#""toolu_1""#, "null");
-        assert_eq!(
-            parse_line(&main),
-            vec![CliEvent::AssistantText("inner".into())]
-        );
-    }
-
-    #[test]
-    fn subagent_lifecycle_and_tool_use_lines_parse_defensively() {
-        let started = r#"{"type":"system","subtype":"task_started","task_id":"a9c","tool_use_id":"toolu_1","description":"Read files","subagent_type":"general-purpose","task_type":"local_agent","unknown":1}"#;
-        assert_eq!(
-            parse_line(started),
-            vec![CliEvent::TaskStarted(TaskStartedLine {
-                task_id: Some("a9c".into()),
-                tool_use_id: Some("toolu_1".into()),
-                description: Some("Read files".into()),
-                subagent_type: Some("general-purpose".into()),
-                task_type: Some("local_agent".into()),
-            })]
-        );
-
-        let progress = r#"{"type":"system","subtype":"task_progress","task_id":"a9c","tool_use_id":"toolu_1","description":"Reading a.txt","subagent_type":"general-purpose","usage":{"tool_uses":3,"total_tokens":100},"last_tool_name":"Read"}"#;
-        assert_eq!(
-            parse_line(progress),
-            vec![CliEvent::TaskProgress(TaskProgressLine {
-                task_id: Some("a9c".into()),
-                tool_use_id: Some("toolu_1".into()),
-                description: Some("Reading a.txt".into()),
-                subagent_type: Some("general-purpose".into()),
-                tool_uses: Some(3),
-                last_tool_name: Some("Read".into()),
-            })]
-        );
-
-        let sub_tool = r#"{"type":"assistant","parent_tool_use_id":"toolu_1","agent_id":"a9c","subagent_type":"general-purpose","task_description":"Read files","message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_sub","name":"Read","input":{"file_path":"/p/a.txt"}}]}}"#;
-        assert_eq!(
-            parse_line(sub_tool),
-            vec![CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
-                parent_tool_use_id: "toolu_1".into(),
-                tool_use_id: "toolu_sub".into(),
-                name: "Read".into(),
-                input: json!({"file_path": "/p/a.txt"}),
-                model: Some("claude-haiku-5-5".into()),
-                agent_id: Some("a9c".into()),
-                subagent_type: Some("general-purpose".into()),
-                task_description: Some("Read files".into()),
-            }))]
-        );
-
-        let updated = r#"{"type":"system","subtype":"task_updated","task_id":"a9c","patch":{"status":"completed","end_time":1796725333966}}"#;
-        assert_eq!(
-            parse_line(updated),
-            vec![CliEvent::TaskUpdated {
-                task_id: "a9c".into(),
-                status: Some("completed".into()),
-                end_time: Some(1_796_725_333_966),
-            }]
-        );
-
-        let notif = r#"{"type":"system","subtype":"task_notification","task_id":"a9c","tool_use_id":"toolu_1","status":"completed","usage":{"tool_uses":6}}"#;
-        assert_eq!(
-            parse_line(notif),
-            vec![CliEvent::TaskNotification(TaskNotificationLine {
-                task_id: Some("a9c".into()),
-                tool_use_id: Some("toolu_1".into()),
-                status: Some("completed".into()),
-                tool_uses: Some(6),
-            })]
-        );
-
-        let res = r#"{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]},"tool_use_result":{"status":"completed","agentId":"a9c","agentType":"general-purpose","resolvedModel":"claude-haiku-5-5","totalToolUseCount":6}}"#;
-        assert_eq!(
-            parse_line(res),
-            vec![
-                CliEvent::ToolResult {
-                    tool_use_id: "toolu_1".into(),
-                    content: "done".into(),
-                    is_error: false,
-                    patch: vec![],
-                },
-                CliEvent::SubagentResult(SubagentResultLine {
-                    tool_use_id: "toolu_1".into(),
-                    agent_id: Some("a9c".into()),
-                    agent_type: Some("general-purpose".into()),
-                    status: Some("completed".into()),
-                    resolved_model: Some("claude-haiku-5-5".into()),
-                    total_tool_use_count: Some(6),
-                }),
-            ]
-        );
-
-        // Missing ids or unknown subtypes are ignored, never fatal.
-        assert_eq!(
-            parse_line(r#"{"type":"system","subtype":"task_started"}"#),
-            vec![]
-        );
-        assert_eq!(
-            parse_line(r#"{"type":"system","subtype":"task_updated"}"#),
-            vec![]
-        );
-        assert_eq!(
-            parse_line(r#"{"type":"system","subtype":"task_future","x":1}"#),
-            vec![]
-        );
-    }
-
-    #[test]
-    fn can_use_tool_carries_requires_user_interaction() {
-        let l = |flag: &str| {
-            format!(
-                r#"{{"type":"control_request","request_id":"r","request":{{"subtype":"can_use_tool","tool_name":"X","input":{{}}{flag}}}}}"#
-            )
-        };
-        let flag = |l: String| match parse_line(&l).pop() {
-            Some(CliEvent::CanUseTool(a)) => a.requires_user_interaction,
-            other => panic!("{other:?}"),
-        };
-        assert!(flag(l(r#","requires_user_interaction":true"#)));
-        assert!(!flag(l("")));
-    }
-
-    #[test]
-    fn rate_limit_event_reads_unified_windows_and_ignores_unknown_or_bad_entries() {
-        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","status":"allowed_warning","resetsAt":1800000000,"isUsingOverage":false,"overageStatus":"rejected","overageDisabledReason":"redacted","future":42,"unifiedWindows":{"five_hour":{"resetsAt":1800000000,"status":"allowed_warning","surpassedThreshold":0.9,"utilization":0.95},"seven_day":{"resetsAt":1800604800,"status":"allowed","utilization":0.5},"broken":{"resetsAt":"nope","utilization":0.2}}}}"#;
-        assert_eq!(
-            parse_line(line),
-            vec![CliEvent::RateLimit(vec![
-                (
-                    "five_hour".into(),
-                    UsageWindow {
-                        utilization: 0.95,
-                        resets_at: 1_800_000_000_000,
-                        status: "allowed_warning".into(),
-                    }
-                ),
-                (
-                    "seven_day".into(),
-                    UsageWindow {
-                        utilization: 0.5,
-                        resets_at: 1_800_604_800_000,
-                        status: "allowed".into(),
-                    }
-                ),
-            ])]
-        );
-        // Fallback when unifiedWindows is absent, and never fatal on empty/missing info.
-        let top = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","resetsAt":1800000000,"status":"allowed","utilization":0.4}}"#;
-        assert_eq!(
-            parse_line(top),
-            vec![CliEvent::RateLimit(vec![(
-                "five_hour".into(),
-                UsageWindow {
-                    utilization: 0.4,
-                    resets_at: 1_800_000_000_000,
-                    status: "allowed".into(),
-                }
-            )])]
-        );
-        assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#), vec![]);
-        assert_eq!(
-            parse_line(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{}}}"#),
-            vec![]
-        );
-    }
-
-    #[test]
-    fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
-        let line = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5","tools":["Read"],"slash_commands":["compact","verify",42,null],"skills":["verify"],"terminal_slash_commands":["doctor"],"unknown_future":true}"#;
-        assert_eq!(
-            parse_line(line),
-            vec![CliEvent::Init {
-                session_id: "s1".into(),
-                model: Some("claude-haiku-5-5".into()),
-                tools: vec!["Read".into()],
-                slash_commands: vec!["compact".into(), "verify".into()],
-                skills: vec!["verify".into()],
-                terminal_slash_commands: vec!["doctor".into()],
-            }]
-        );
-        // Missing or wrong-typed command arrays default to empty, never fatal.
-        let minimal =
-            r#"{"type":"system","subtype":"init","session_id":"s2","slash_commands":"bad"}"#;
-        assert_eq!(
-            parse_line(minimal),
-            vec![CliEvent::Init {
-                session_id: "s2".into(),
-                model: None,
-                tools: vec![],
-                slash_commands: vec![],
-                skills: vec![],
-                terminal_slash_commands: vec![],
-            }]
-        );
-    }
-
-    #[test]
-    fn commands_changed_prefers_menu_description_and_ignores_bad_entries() {
-        let line = r#"{"type":"system","subtype":"commands_changed","commands":[{"name":"compact","description":"Free up context\nsecond line","argumentHint":"<instructions>"},{"name":"/verify","description":"Very long prompt trigger","menuDescription":"Try your change","argumentHint":""},{"name":""},{"not_a_name":1}]}"#;
-        assert_eq!(
-            parse_line(line),
-            vec![CliEvent::CommandsChanged(vec![
-                CommandMeta {
-                    name: "compact".into(),
-                    description: Some("Free up context".into()),
-                    argument_hint: Some("<instructions>".into()),
-                },
-                CommandMeta {
-                    name: "verify".into(),
-                    description: Some("Try your change".into()),
-                    argument_hint: None,
-                },
-            ])]
-        );
-        assert_eq!(
-            parse_line(r#"{"type":"system","subtype":"commands_changed","commands":[]}"#),
-            vec![]
-        );
-        assert_eq!(
-            parse_line(r#"{"type":"system","subtype":"commands_changed"}"#),
-            vec![]
-        );
-    }
-
-    #[test]
-    fn assistant_and_result_extract_actual_reply_model_and_ignore_synthetic() {
-        let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-sonnet-5-5"}}}"#;
-        assert_eq!(
-            parse_line(start),
-            vec![CliEvent::AssistantModel("claude-sonnet-5-5".into())]
-        );
-
-        let asst = r#"{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"OK"}]},"uuid":"u1"}"#;
-        assert_eq!(
-            parse_line(asst),
-            vec![
-                CliEvent::AssistantModel("claude-sonnet-5-5".into()),
-                CliEvent::AssistantText("OK".into()),
-                CliEvent::MessageUuid("u1".into()),
-            ]
-        );
-
-        // Local commands (`/model`) emit `<synthetic>` — must NOT override the real init model.
-        let synth = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Current model"}]}}"#;
-        assert_eq!(
-            parse_line(synth),
-            vec![CliEvent::AssistantText("Current model".into())]
-        );
-
-        let res = r#"{"type":"result","is_error":false,"result":"OK","modelUsage":{"claude-haiku-5-5":{"outputTokens":10,"costUSD":0.001},"claude-sonnet-5-5":{"canonicalModel":"claude-sonnet-5-5","outputTokens":40,"costUSD":0.05}}}"#;
-        match parse_line(res).pop() {
-            Some(CliEvent::Result { model, .. }) => {
-                assert_eq!(model.as_deref(), Some("claude-sonnet-5-5"));
-            }
-            other => panic!("expected Result, got {other:?}"),
-        }
+pub(crate) fn kept_output(output: String, is_command: bool) -> String {
+    match is_command {
+        true => cut_middle(output, MAX_OUTPUT_BYTES, CUT_MARK),
+        false => truncate(output, MAX_OUTPUT_BYTES),
     }
 }
 
 #[cfg(test)]
-mod delta_tests {
-    use super::*;
+mod tests;
 
-    #[test]
-    fn the_typed_delta_path_reads_lines_as_the_json_tree_does() {
-        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
-        let mut lines: Vec<String> = std::fs::read_dir(fixtures)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "ndjson"))
-            .flat_map(|p| {
-                let text = std::fs::read_to_string(p).unwrap();
-                text.lines().map(str::to_owned).collect::<Vec<_>>()
-            })
-            .collect();
-        for (parent, delta) in [
-            ("null", r#"{"type":"text_delta","text":"a \"b\" é"}"#),
-            (r#""toolu_1""#, r#"{"type":"text_delta","text":"sub"}"#),
-            (r#""""#, r#"{"type":"text_delta","text":"sub"}"#),
-            ("null", r#"{"type":"input_json_delta","partial_json":"{"}"#),
-            ("null", r#"{"type":"text_delta"}"#),
-        ] {
-            lines.push(format!(
-                r#"{{"type":"stream_event","parent_tool_use_id":{parent},"event":{{"type":"content_block_delta","index":0,"delta":{delta}}}}}"#
-            ));
-        }
-        let mut typed = 0;
-        for line in &lines {
-            if let Some(events) = parse_block_delta(line) {
-                assert_eq!(events, parse_tree(line), "{line}");
-                typed += 1;
-            }
-        }
-        assert!(typed > 5, "recorded deltas take the typed path: {typed}");
-    }
-}
+#[cfg(test)]
+mod delta_tests;

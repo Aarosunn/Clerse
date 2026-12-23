@@ -1,10 +1,8 @@
-//! Usage: what a turn costs, and the rate limits.
-
 use crate::harness::{
     Client, Env, assistant_text_line, init_line, last_stdin, spawns, two_turns, wire_code,
 };
 use clerse_protocol::{ErrorCode, Event, Node, Role};
-use serde_json::{Value, json};
+use serde_json::json;
 
 async fn resend_id(c: &mut Client, user: i64) -> i64 {
     let started = c.call("turn.resend", json!({"node_id": user})).await;
@@ -12,8 +10,7 @@ async fn resend_id(c: &mut Client, user: i64) -> i64 {
 }
 
 #[tokio::test]
-async fn a_resent_turn_costs_only_its_own_total_even_for_pre_fix_parent_rows() {
-    // Every spawn reports total 0.01; each resend resumes a1, whose total is 0.01: cost 0.
+async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unknown() {
     let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
         "total_cost_usd":0.01})
     .to_string();
@@ -30,29 +27,22 @@ async fn a_resent_turn_costs_only_its_own_total_even_for_pre_fix_parent_rows() {
         "base = a1's session total"
     );
 
-    // A parent row from before the per-turn fix: only `cost_usd` (the cumulative total) is set.
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let n = db
         .execute(
-            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id = ?1",
-            [a1],
+            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
+            [a1, a3],
         )
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, 2);
     let a4 = resend_id(&mut c, u2).await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
         .await;
-    assert_eq!(
-        cost(&c.nodes(pid).await, a4),
-        Some(0.0),
-        "old row: falls back to its cost_usd"
-    );
+    assert_eq!(cost(&c.nodes(pid).await, a4), None, "unknown, not free");
 }
 
 #[tokio::test]
 async fn a_resumed_turn_shows_only_its_own_cost() {
-    // The fake replays the same result (total 0.01) for every spawn, as a resumed session that
-    // inherits its source's total would report it: the second turn cost nothing new.
     let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
         "total_cost_usd":0.01})
     .to_string();
@@ -72,7 +62,6 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
         (Some(0.0), Some(0.01)),
         "resume: minus the source total"
     );
-    // A turn that cannot resume (parent errored, history replayed) starts a fresh session: base 0.
     let bogus = env.dir.path().join("no-such-claude");
     c.call(
         "settings.set",
@@ -98,7 +87,6 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
 
 #[tokio::test]
 async fn a_continued_turn_costs_only_its_own_total() {
-    // The fake replays the same cumulative total every turn: the second turn adds nothing.
     let env = Env::synthetic(&[
         init_line(),
         assistant_text_line("ok"),
@@ -128,8 +116,6 @@ async fn a_continued_turn_costs_only_its_own_total() {
 
 #[tokio::test]
 async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
-    // P2 real smoke: the btw's process is killed right after its result, so a resume of its
-    // transcript does not inherit the btw's total; the copied reply must not be a cost base.
     // `allow` reports 0.00637419, the btw (`aside_A`) 0.0031064.
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
@@ -146,13 +132,13 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     let nodes = c.nodes(pid).await;
     let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap();
     assert_eq!(
-        reply.content.cost_usd, None,
+        reply.content.cost_usd,
+        Some(0.0),
         "the btw's cost is not counted twice"
     );
     let a3 = c.turn(reply.id, "go on").await;
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
     assert_eq!(n.content.cost_usd, Some(0.00637419));
-    // No denials in this btw: its branch's first turn carries no denial note.
     assert!(
         !last_stdin(&env).contains("side-question mode"),
         "{}",
@@ -160,16 +146,37 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     );
 }
 
-/// H7c: replaying a recorded fixture with `rate_limit_event` merges every `unifiedWindows` entry,
-/// stamps `received_at`, broadcasts `usage_updated` to every connection (subscribed or not), and
-/// keeps the report under `settings.get global/usage.claude` across a daemon restart.
 #[tokio::test]
-async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
+async fn a_btw_of_a_live_chat_costs_what_it_spent_and_the_chat_what_it_did() {
+    let env = Env::with_aside("tasks_chat", "tasks_btw", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let asked = json!({"node_id": reply, "prompt": "quick one"});
+    let id = c.call("aside.ask", asked).await["id"].as_i64().unwrap();
+    let aside = c.aside_done(id).await;
+    assert!(env.argv(1).contains("--fork-session"), "{}", env.argv(1));
+    let (chat, btw) = (0.00691687, 0.00360085);
+    let near = |a: Option<f64>, b: f64| (a.expect("a known cost") - b).abs() < 1e-9;
+    let nodes = c.nodes(pid).await;
+    let spent = nodes
+        .iter()
+        .find(|n| n.id == reply)
+        .unwrap()
+        .content
+        .cost_usd;
+    assert!(near(spent, chat), "{spent:?}");
+    assert!(near(aside["content"]["cost_usd"].as_f64(), btw), "{aside}");
+    let report = c.call("usage.cost", json!({})).await;
+    assert!(near(report["total_usd"].as_f64(), chat + btw), "{report}");
+}
+
+#[tokio::test]
+async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client() {
     let mut env = Env::new("model_fable_turn").await;
     let mut c = env.client().await;
     let mut watcher = env.client().await;
-    let get = json!({"scope": "global", "key": clerse_protocol::USAGE_CLAUDE_KEY});
-    assert_eq!(c.call("settings.get", get.clone()).await, Value::Null);
+    assert_eq!(c.call("usage.limits", json!({})).await, json!([]));
 
     let (_, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
@@ -182,38 +189,28 @@ async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
     };
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
     assert!(usage.received_at > 0);
+    assert_eq!(usage.account_id, 1);
+    let ids: Vec<_> = usage.windows.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(
-        usage.windows["five_hour"],
-        clerse_protocol::UsageWindow {
-            utilization: 0.5,
-            resets_at: 1_800_000_000_000,
-            status: "allowed".into(),
-        }
+        ids,
+        ["five_hour", "seven_day", "seven_day_overage_included"]
+    );
+    let five = usage.window("five_hour").unwrap();
+    assert_eq!(
+        (five.label.as_str(), five.used, five.resets_at),
+        ("Current session", 0.5, Some(1_800_000_000_000))
     );
     assert_eq!(
-        usage.windows["seven_day"],
-        clerse_protocol::UsageWindow {
-            utilization: 0.5,
-            resets_at: 1_800_604_800_000,
-            status: "allowed".into(),
-        }
+        c.call("usage.limits", json!({})).await,
+        json!([usage.clone()])
     );
-    assert!(usage.windows.contains_key("seven_day_overage_included"));
-    let stored: clerse_protocol::ClaudeUsage =
-        serde_json::from_value(c.call("settings.get", get.clone()).await).unwrap();
-    assert_eq!(stored, usage);
     drop((c, watcher));
 
     env.restart().await;
     let mut c = env.client().await;
-    let after: clerse_protocol::ClaudeUsage =
-        serde_json::from_value(c.call("settings.get", get).await).unwrap();
-    assert_eq!(after, usage);
+    assert_eq!(c.call("usage.limits", json!({})).await, json!([usage]));
 }
 
-/// H7d: replaying a real fixture persists per-turn `content.usage` on the assistant node, and
-/// `usage.cost` returns the aggregated per-turn spend, tokens, and canvas/chat/model breakdowns
-/// over the socket while refusing out-of-range parameters.
 #[tokio::test]
 async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
     let env = Env::new("allow").await;

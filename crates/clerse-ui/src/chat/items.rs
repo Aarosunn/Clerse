@@ -1,10 +1,7 @@
-//! Item drawing shared by the canvas windows and the menu: tool lines, permission
-//! previews, the full composer, turn times and dots.
-
 use std::rc::Rc;
 
 use clerse_theme::{
-    components::{self as ui, ComposerHit, DotState, FullComposer},
+    components::{self as ui, ComposerHit, DotState, FullComposer, KeepsPress},
     tokens::*,
 };
 use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div, prelude::*};
@@ -12,35 +9,30 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, WinId};
+use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
+use crate::derive::rows_shown;
+use crate::state::side_windows::SideKind;
 
-/// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolClick {
-    /// A summary line: fold or unfold its rows (the index of its first tool use names it).
     Group(usize),
-    /// A single line: open or close that tool's attachment window (index into the reply's tools).
     Open(usize),
-    /// The dash on a finished line: fold every finished tool line of every chat (D5).
     Minimise,
-    /// The `+` beside minimised lines' time: bring them all back.
     Restore,
-    /// The plan card's Dismiss, or the quiet Progress note that stands for it.
     Plan,
-    /// "also edited in X" on an edit row (M55): go to that window.
+    DismissPlan,
     Window(WinId),
-    /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
     PinPlan,
-    /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
     Retry,
+    TellShell(clerse_protocol::ShellId),
+    StopShell(clerse_protocol::ShellId),
+    StopAgents(clerse_protocol::NodeId),
 }
 
-/// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
-/// lines' time (`.tunfold`) and a failed reply's Retry button.
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
+pub const SHELL_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
-/// A finished turn's time (`.tdur`).
 pub const TURN_TIME_TIP: &str = "How long this turn took";
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
@@ -56,131 +48,146 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     }
 }
 
-/// The tool lines of a thread item. `key` tells this item's
-/// lines apart from the others'; `on` is the live click handler (none: lines are plain);
-/// `can_open`: a single line may open its attachment window (canvas only).
 pub fn tool_view(
     it: &Item,
     size: f32,
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
+    lit: bool,
 ) -> AnyElement {
-    let note = |stat: &Option<String>, time: &Option<String>| {
-        [stat.as_deref(), time.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-    // The dash of a finished line. It acts on mouse down and stops there, so the line's own
-    // click (open / unfold) does not also fire.
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
         Some(
             ui::tool_dash(size)
                 .debug_selector({
                     let sel = id.clone();
-                    move || sel.clone()
+                    move || sel
                 })
                 .id(SharedString::from(id))
                 .cursor_pointer()
                 .tooltip(ui::text_tip(MINIMISE_TIP))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
-                    on(ToolClick::Minimise, w, cx)
+                    on(ToolClick::Minimise, w, cx);
                 })
                 .into_any_element(),
         )
     };
-    let line = |row: gpui::Div, id: String, click: Option<ToolClick>| -> AnyElement {
+    let line = |row: gpui::Div,
+                id: String,
+                click: Option<ToolClick>,
+                tip: Option<&'static str>|
+     -> AnyElement {
         let (Some(on), Some(click)) = (on.clone(), click) else {
             return row.into_any_element();
         };
         let sel = id.clone();
-        row.debug_selector(move || sel.clone())
+        row.debug_selector(move || sel)
             .id(SharedString::from(id))
             .cursor_pointer()
             .hover(|s| s.bg(color(WINDOW_RAISED)))
             .on_click(move |_, w, cx| on(click, w, cx))
+            .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
-    // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
-    let also = |r: &crate::canvas::scene::ToolRow| -> Option<AnyElement> {
+    let also = |r: &ToolRow| -> Option<AnyElement> {
         let a = r.also.as_ref()?;
         let line = ui::also_edited_line(size, &format!("also edited in {}", a.name))
             .id(SharedString::from(format!("also-{key}-{}", r.index)))
             .debug_selector({
                 let sel = format!("also-{key}-{}", r.index);
-                move || sel.clone()
+                move || sel
             });
         let Some(on) = on.clone() else {
             return Some(line.into_any_element());
         };
         let win = a.win;
         Some(
-            line.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            line.keeps_press()
                 .on_click(move |_, w, cx| {
                     cx.stop_propagation();
-                    on(ToolClick::Window(win), w, cx)
+                    on(ToolClick::Window(win), w, cx);
                 })
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool, n: usize| {
+    let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             size,
             wrench,
-            [&r.verb, &r.target, &note(&r.stat, &r.time)],
-            dash(format!("tool-min-{key}-{}", r.index), !r.state.busy()),
+            ui::ToolText {
+                lead: &r.verb,
+                rest: &r.target,
+                counts: "",
+                note: &r.note(),
+            },
+            dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
-            n,
             also(r),
         );
         line(
             row,
             format!("tool-{key}-{}", r.index),
             (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+            (r.background == Some(SideKind::Shells)).then_some(SHELL_TIP),
         )
-    };
-    // A spinner's id: unique per line (`n` tells the lines of one item apart), whatever `key` is.
-    let spin = |n: usize| {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (key, n).hash(&mut h);
-        h.finish() as usize
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
-        Item::Tool(r) => one(r, true, spin(r.index)),
+        Item::Tool(r) => one(r, Some(TEXT_HINT)),
+        Item::Changed(c) => {
+            let r = &c.row;
+            ui::tool_row_warned(
+                size,
+                Some(TEXT_HINT),
+                ui::ToolText {
+                    lead: &r.verb,
+                    rest: &r.target,
+                    counts: "",
+                    note: "",
+                },
+                None,
+                tool_mark(r.state),
+                also(r),
+            )
+            .debug_selector(|| "reply-changed".to_string())
+            .into_any_element()
+        }
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)
                     .id(SharedString::from(format!("tools-warn-{key}")))
                     .debug_selector({
                         let sel = format!("tools-warn-{key}");
-                        move || sel.clone()
+                        move || sel
                     })
                     .tooltip(ui::text_tip(tip.clone()))
                     .into_any_element()
             });
+            let (counts, note) = summary_end(g);
             let head = ui::tool_row_warned(
                 size,
-                true,
-                [&g.lead, &g.rest, &note(&g.stat, &None)],
+                Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
+                ui::ToolText {
+                    lead: &g.lead,
+                    rest: &g.rest,
+                    counts,
+                    note: &note,
+                },
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
-                spin(usize::MAX),
                 mark,
-            );
+            )
+            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
             let head = line(
                 head,
                 format!("tools-{key}"),
                 Some(ToolClick::Group(g.rows[0].index)),
+                None,
             );
-            // UX page `.trows { gap: 1px; padding-left: 23px }` at 13 px.
             let rows = g.open.then(|| {
                 div()
                     .w_full()
@@ -188,34 +195,21 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, false, spin(r.index))))
+                    .children(g.rows.iter().map(|r| one(r, None)))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
-        Item::Plan(steps) => {
-            let done = steps
-                .iter()
-                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                .count();
-            let note = ui::plan_note(size, done, steps.len());
-            div().flex().child(note).into_any_element()
+        Item::Plan(_) | Item::PlanNote { .. } => {
+            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
         }
-        Item::PlanNote { done, total } => {
-            let note = ui::plan_note(size, *done, *total);
-            let Some(on) = on else {
-                return div().flex().child(note).into_any_element();
-            };
-            let note = note
-                .id(SharedString::from(format!("plan-note-{key}")))
-                .debug_selector(|| "plan-note".to_string())
-                .cursor_pointer()
-                .hover(|s| s.bg(color(ATTACH_OPEN)))
-                .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
-            div().flex().child(note).into_any_element()
-        }
-        // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
-        Item::Failed(why) => {
+        Item::Quiet(text) => {
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div())
+                .debug_selector(|| "reply-quiet".to_string())
+                .into_any_element()
+        }
+        Item::Failed { why, more } => {
             let retry = on.map(|on| {
                 ui::failed_retry(size)
                     .id(SharedString::from(format!("retry-{key}")))
@@ -224,11 +218,65 @@ pub fn tool_view(
                     .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx))
                     .into_any_element()
             });
-            ui::failed_row(size, why).children(retry).into_any_element()
+            let more =
+                (more.clone()).map(|m| (SharedString::from(format!("failed-{key}")).into(), m));
+            ui::failed_row(size, why, more)
+                .children(retry)
+                .into_any_element()
+        }
+        Item::Woken(text) => {
+            ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
+        }
+        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+            .debug_selector(|| "now-on".to_string())
+            .into_any_element(),
+        Item::Compacted(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+            .debug_selector(|| "compacted".to_string())
+            .into_any_element(),
+        Item::ShellRights { shell, text } => {
+            let shell = *shell;
+            let stop = on.map(|on| {
+                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
+            });
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()
+        }
+        Item::AgentRights { text, stop } => {
+            let stop = on.zip(*stop).map(|(on, (reply, n))| {
+                let says = match n {
+                    0 | 1 => "Stop".to_owned(),
+                    n => format!("Stop {n} agents"),
+                };
+                ui::quiet_button("agents-rights-stop", says, SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::StopAgents(reply), w, cx))
+            });
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()
+        }
+        Item::ShellEnded {
+            shell,
+            text,
+            told,
+            agent,
+        } => {
+            let k = size / TOOL_ROW_TYPE;
+            let shell = *shell;
+            let end = match on.filter(|_| !told) {
+                Some(on) => {
+                    ui::quiet_button(format!("tell-{shell}"), format!("Tell {agent}"), SHELL_TELL)
+                        .mr(u(-8.))
+                        .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                        .into_any_element()
+                }
+                None if *told => ui::shell_told(k, format!("told {agent}")).into_any_element(),
+                None => div().into_any_element(),
+            };
+            ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
-            // UX page `.tmin-bare`: a 24 px line, its wrenches at the start, their time and mark
-            // 2 px off its foot at the right.
             let k = size / TOOL_ROW_TYPE;
             let (wrenches, _) = wrenches(tools, size, key, on.clone(), can_open);
             let (tail, _) = tools_tail(tools, size, key, on);
@@ -246,7 +294,6 @@ pub fn tool_view(
     }
 }
 
-/// What a minimised tool line was (its wrench's tip): "Read 3 files", "$ cargo test".
 fn tool_label(it: &Item) -> String {
     let join = |a: &str, b: &str| {
         if b.is_empty() {
@@ -262,29 +309,34 @@ fn tool_label(it: &Item) -> String {
     }
 }
 
-/// The seconds a tool line's time says ("1.2s"; none for "running 3s", "not run").
 fn seconds(time: Option<&str>) -> Option<f32> {
     time?.strip_suffix('s')?.parse().ok()
 }
 
-/// How long a minimised tool line ran: its own time, or its rows' together (a summary line).
 fn line_seconds(it: &Item) -> Option<f32> {
     match it {
         Item::Tool(r) => seconds(r.time.as_deref()),
-        Item::ToolGroup(g) => {
-            let s: Vec<f32> = g
-                .rows
-                .iter()
-                .filter_map(|r| seconds(r.time.as_deref()))
-                .collect();
-            (!s.is_empty()).then(|| s.iter().sum())
-        }
+        Item::ToolGroup(g) => group_seconds(g),
         _ => None,
     }
 }
 
-/// What the time and mark at the end of minimised tool lines say (UX page `ptSum`): one line's
-/// own time ("3.1s"), several lines' total; the last one's mark, a cross if any of them failed.
+fn group_seconds(g: &ToolGroup) -> Option<f32> {
+    let of = |r: &ToolRow| seconds(r.time.as_deref());
+    (g.rows.iter().filter_map(of)).reduce(|a, b| a + b)
+}
+
+fn summary_end(g: &ToolGroup) -> (&str, String) {
+    if let Some(r) = g.rows.iter().find(|r| r.state.busy()) {
+        return ("", r.note());
+    }
+    let time = group_seconds(g).map(|s| format!("{s:.1}s"));
+    (
+        g.stat.as_deref().unwrap_or_default(),
+        time.unwrap_or_default(),
+    )
+}
+
 pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
     let state = |it: &Item| match it {
         Item::Tool(r) => r.state,
@@ -308,9 +360,6 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
     (time, mark)
 }
 
-/// The wrenches of minimised tool lines (UX page `.twrs`): one per line, in one row that wraps
-/// as a whole; and the line width they take. A click on one does what a click on its line did:
-/// a summary line opens its panel or diffs, a single line its View.
 pub fn wrenches(
     tools: &[Item],
     size: f32,
@@ -336,9 +385,9 @@ pub fn wrenches(
             };
             let sel = format!("wrench-{key}-{n}");
             let label = tool_label(t);
-            let w = ui::tool_wrench(k, false)
+            let w = ui::tool_wrench(k)
                 .id(SharedString::from(sel.clone()))
-                .debug_selector(move || sel.clone());
+                .debug_selector(move || sel);
             match (on.clone(), click) {
                 (Some(on), Some(click)) => w
                     .cursor_pointer()
@@ -351,8 +400,6 @@ pub fn wrenches(
     (row.into_any_element(), ui::tool_wrenches_w(tools.len(), k))
 }
 
-/// The total time and mark of minimised tool lines with the `+` that brings every line back
-/// (UX page `.ptail`), and its width.
 pub fn tools_tail(
     tools: &[Item],
     size: f32,
@@ -364,7 +411,7 @@ pub fn tools_tail(
     let sel = format!("tools-unfold-{key}");
     let unfold = ui::tool_unfold(k)
         .id(SharedString::from(sel.clone()))
-        .debug_selector(move || sel.clone())
+        .debug_selector(move || sel)
         .tooltip(ui::text_tip(UNFOLD_TIP));
     let unfold = match on {
         Some(on) => unfold
@@ -377,8 +424,6 @@ pub fn tools_tail(
     (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
 }
 
-/// A line's runs with their colours: the theme's syntax colour for each kind, `plain` for text
-/// that is no token (the code colour in a View, the card's text in a permission preview).
 pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {
     use crate::viewer::highlight::Tok;
     runs.into_iter()
@@ -395,6 +440,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
                 Tok::Heading => SYN_HEADING,
                 Tok::Prompt => SYN_PROMPT,
                 Tok::Ok => SYN_OK,
+                Tok::Bad => TOOL_BAD,
             };
             ui::CodeRun {
                 italic: tok == Tok::Comment,
@@ -405,47 +451,110 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
         .collect()
 }
 
-/// The diff under an edit request's file path (canvas), in the colours of the file's language
-/// (UX page `askEdit`: `highlight(line, lang)` by the path's extension, as the diff View does).
-pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
-    use crate::canvas::scene::{CodeLang, DiffKind as K};
-    let lang = CodeLang::of_path(&p.command);
-    (!p.preview.is_empty()).then(|| {
-        let rows = p.preview.iter().map(|l| {
-            let kind = match l.kind {
-                K::Added => ui::DiffKind::Added,
-                K::Removed => ui::DiffKind::Removed,
-                K::Context => ui::DiffKind::Context,
-                K::Gap => ui::DiffKind::Gap,
-            };
-            let mut line = ui::diff_line(l.number, l.text.clone(), kind);
-            if kind != ui::DiffKind::Gap {
-                let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                line.runs = syntax_runs(runs, PERM_CARD_TEXT);
-            }
-            line
+pub fn perm_preview(
+    p: &crate::canvas::scene::PermissionCard,
+    key: &str,
+    on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
+) -> Option<AnyElement> {
+    if p.files.is_empty() && p.details.is_empty() && !p.whole {
+        return None;
+    }
+    let details = p.details.iter().map(|d| d.clone().into()).collect();
+    let shown = rows_shown(&p.files, p.open).enumerate();
+    let files = p.files.iter().zip(shown).map(|(f, (i, shown))| {
+        let more = (f.rows.len() > shown).then(|| {
+            let (sel, on_more) = (format!("ask-more-{key}-{i}"), on_more.clone());
+            let id = SharedString::from(sel.clone());
+            ui::diff_more(id, f.rows.len() - shown, move |_, w, cx| on_more(w, cx))
+                .debug_selector(move || sel)
+                .into_any_element()
         });
-        ui::diff_preview(rows.collect(), p.preview_more).into_any_element()
-    })
+        let diff = (shown > 0 || more.is_some()).then(|| {
+            let rows = AskRows {
+                files: p.files.clone(),
+                file: i,
+                shown,
+                lang: crate::canvas::scene::CodeLang::of_path(&f.path),
+            };
+            let id = SharedString::from(format!("ask-rows-{key}-{i}"));
+            ui::diff_preview(id, rows, more)
+        });
+        if p.files.len() == 1 && f.path == p.command {
+            return diff.unwrap_or_else(gpui::div);
+        }
+        let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
+        ui::perm_file(f.path.clone(), f.change, counts, diff)
+    });
+    let whole = p.whole.then(|| p.command.clone().into());
+    Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
-/// The key a click on option `o` of card `p` stands for: permission card decisions (`y`, `a`, `n`,
-/// `d`, `r` for commands) and question card options (`1`..`9`, `n`).
+struct AskRows {
+    files: std::sync::Arc<[crate::canvas::scene::AskFile]>,
+    file: usize,
+    shown: usize,
+    lang: crate::canvas::scene::CodeLang,
+}
+
+impl AskRows {
+    fn row(&self, i: usize) -> &crate::canvas::scene::DiffLine {
+        &self.files[self.file].rows[i]
+    }
+}
+
+impl ui::Lines for AskRows {
+    fn count(&self) -> usize {
+        self.shown
+    }
+    fn text(&self, i: usize) -> &str {
+        &self.row(i).text
+    }
+    fn runs(&self, i: usize) -> Vec<ui::CodeRun> {
+        let row = self.row(i);
+        if row.kind == crate::canvas::scene::DiffKind::Gap {
+            return vec![];
+        }
+        let runs = crate::viewer::highlight::highlight(&row.text, self.lang);
+        syntax_runs(runs, PERM_CARD_TEXT)
+    }
+    fn same(&self, was: &Self) -> bool {
+        (self.file, self.shown) == (was.file, was.shown) && self.files == was.files
+    }
+}
+
+impl ui::DiffLines for AskRows {
+    fn kind(&self, i: usize) -> ui::DiffKind {
+        self.row(i).kind.into()
+    }
+    fn number(&self, i: usize) -> (u32, Option<u32>) {
+        (self.row(i).number, self.row(i).new_number)
+    }
+}
+
+impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
+    fn from(kind: crate::canvas::scene::DiffKind) -> Self {
+        use crate::canvas::scene::DiffKind as K;
+        match kind {
+            K::Added => ui::DiffKind::Added,
+            K::Removed => ui::DiffKind::Removed,
+            K::Context => ui::DiffKind::Context,
+            K::Gap => ui::DiffKind::Gap,
+        }
+    }
+}
+
 pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,
 ) -> Option<&'static str> {
-    let decisions = p.options.iter().any(|o| o.key == "y");
-    if decisions {
+    if !p.is_question() {
         ["y", "a", "n", "d", "r"].into_iter().find(|k| *k == o.key)
     } else {
-        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "n"]
-            .into_iter()
-            .find(|k| *k == o.key)
+        let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "enter", "n"];
+        keys.into_iter().find(|k| *k == o.key)
     }
 }
 
-/// The theme's composer click, minus sending, in `ui_state` terms.
 pub fn hit(h: ComposerHit) -> Option<Hit> {
     Some(match h {
         ComposerHit::Send
@@ -453,17 +562,19 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
-        | ComposerHit::Suggest(_) => return None,
+        | ComposerHit::Suggest(_)
+        | ComposerHit::Press
+        | ComposerHit::Type => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
+        ComposerHit::Picker(at) => Hit::PickRow(at),
+        ComposerHit::PickerHover(at) => Hit::Point(at),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
 }
 
-/// The full composer with this thread's UI-only state (model label, the open
-/// popover) and its clicks going to `on_hit`.
 pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
@@ -480,39 +591,28 @@ pub fn full_composer(
     state.model = v.model.clone().into();
     state.effort = v.effort.clone().unwrap_or_default().into();
     let mut c = ui::Composer::full(slot, state)
-        .chips(v.chips.iter().map(|c| c.clone().into()).collect())
+        .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
+        .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
         let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
         c = c.suggest(list, at);
     }
-    // The panel names the model the box shows (a pick changes it before the next turn).
     let mut context = context.clone();
     context.model = v.model.clone();
     c = c.context(context);
     match &v.menu {
-        Some((m, rows, cursor)) => {
-            c.menu(
-                match m {
-                    Menu::Model => ui::ComposerMenu::Model,
-                    Menu::Attach => ui::ComposerMenu::Attach,
-                    Menu::Context => ui::ComposerMenu::Context,
-                },
-                match m {
-                    // The panel draws itself from the scene's numbers.
-                    Menu::Context => vec![],
-                    _ => rows.iter().map(popover_row).collect(),
-                },
-                *cursor,
-            )
-        }
-        None => c,
+        Some((Menu::Attach, rows, cursor)) => c.menu(
+            ui::ComposerMenu::Attach,
+            rows.iter().map(popover_row).collect(),
+            *cursor,
+        ),
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
+        Some((Menu::Model, ..)) | None => c,
     }
 }
 
-/// The `/` list for a composer box `composer_w` wide, and where it goes from the box's top
-/// left; a picked row reports `ComposerHit::Suggest`.
 fn suggest_list(
     s: &SuggestView,
     closing: bool,
@@ -574,12 +674,9 @@ pub fn dot_state(d: Dot) -> DotState {
         Dot::Waiting => DotState::Waiting,
         Dot::Running => DotState::Running,
         Dot::Idle => DotState::Idle,
-        Dot::Done => DotState::Done,
     }
 }
 
-/// Whether the pointer is on a finished turn's reply, as its time sees it: on it, just off it
-/// (still fading out), or not for a while.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnHover {
     On,
@@ -587,12 +684,8 @@ pub enum TurnHover {
     Off,
 }
 
-/// A finished turn's time fading in as the pointer comes to its reply and out as it leaves
-/// (page `.tdur { transition: opacity .3s }`).
-pub const TURN_FADE_MS: u64 = 300;
+pub const TURN_FADE_MS: u64 = clerse_theme::motion::TURN_TIME.ms;
 
-/// The time's opacity at eased progress `e` of a fade: in when the pointer is on the reply, out
-/// when it just left, never there at rest.
 pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
     match hover {
         TurnHover::On => e,
@@ -601,10 +694,6 @@ pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
     }
 }
 
-/// The room a finished turn's time takes under its reply (UX page `.tdur`: `margin: -18px 0
-/// -8px; padding: 8px 0` around an 11.5 px line in a column with 20 px gaps, so finished turns
-/// stand 25 px further apart), and how far below the reply its text starts (10 px), in a big
-/// window; a small one scales both with its type.
 pub fn turn_time_room(big: bool) -> (f32, f32) {
     let k = if big {
         1.
@@ -614,10 +703,25 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
     (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
 }
 
-/// How long a finished turn took, right-aligned in the room under its reply
-/// ([`turn_time_room`], which the row keeps whether the time shows or not: nothing moves when it
-/// appears). It shows for a few seconds after the turn ends, then only while the pointer is over
-/// the reply, fading in and out; with motion off it is always shown.
+fn plan_line(
+    size: f32,
+    (done, total): (usize, usize),
+    key: &str,
+    on: Option<ToolHandler>,
+) -> AnyElement {
+    let note = ui::plan_note(size, done, total);
+    let Some(on) = on else {
+        return div().flex().child(note).into_any_element();
+    };
+    let note = note
+        .id(SharedString::from(format!("plan-note-{key}")))
+        .debug_selector(|| "plan-note".to_string())
+        .cursor_pointer()
+        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
+    div().flex().child(note).into_any_element()
+}
+
 pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
     use clerse_theme::motion;
     let size = if big { TYPE_TURN_TIME } else { TYPE_TOOL_LINE };
@@ -630,7 +734,10 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
         .pt(u(drop))
         .id(("turn-time", t.node as usize))
         .tooltip(ui::text_tip(TURN_TIME_TIP))
-        .child(ui::mono(size, TEXT_HINT).child(SharedString::from(t.text.clone())));
+        .child(
+            ui::mono(size, TEXT_HINT)
+                .child(SharedString::from(crate::derive::format_duration(t.ms))),
+        );
     if motion::disabled() {
         return label.into_any_element();
     }
@@ -643,19 +750,13 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
             )
             .into(),
         );
-        return motion::animate_eased(
-            label,
-            id,
-            motion::dur(TURN_FADE_MS),
-            motion::ease_css,
-            move |l, e| l.opacity(turn_time_opacity(hover, e)),
-        );
+        return motion::play(label, id, motion::TURN_TIME, move |l, e| {
+            l.opacity(turn_time_opacity(hover, e))
+        });
     }
     let label = label.opacity(0.);
-    // Only a turn that has just ended plays the linger; an older one (a window opened later, a
-    // re-render) stays hidden until hovered.
-    if crate::chat::live::unix_ms() - t.ended_ms < motion::LINGER_MS as i64 {
-        motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
+    if crate::chat::live::unix_ms() - t.ended_ms < motion::TURN_LINGER.ms as i64 {
+        motion::linger(label, ("turn-time", t.node as usize), gpui::Styled::opacity)
     } else {
         label.into_any_element()
     }
@@ -675,7 +776,7 @@ mod turn_time_tests {
 
     #[test]
     fn minimised_lines_show_their_total_time_and_the_last_mark_or_a_cross() {
-        use crate::canvas::scene::{ToolGroup, ToolRow, ToolState as T};
+        use crate::canvas::scene::ToolState as T;
         let row = |time: Option<&str>, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
@@ -685,14 +786,13 @@ mod turn_time_tests {
             index,
             opens: true,
             also: None,
+            background: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
-        // One line: its own time and mark.
         assert_eq!(
             tail_of(&[one(Some("1.2s"), T::Done)]),
             ("1.2s".into(), ui::ToolMark::Done)
         );
-        // A summary line counts its rows; a time that is not seconds ("not run") counts nothing.
         let group = Item::ToolGroup(ToolGroup {
             lead: "Read 2 files".into(),
             rest: String::new(),
@@ -706,7 +806,6 @@ mod turn_time_tests {
             tail_of(&[group.clone(), one(Some("not run"), T::Done)]),
             ("3.1s".into(), ui::ToolMark::Done)
         );
-        // Any failure shows the cross, wherever it is; no times, no time.
         assert_eq!(
             tail_of(&[one(None, T::Failed), group]),
             ("3.1s".into(), ui::ToolMark::Failed)
@@ -715,5 +814,40 @@ mod turn_time_tests {
             tail_of(&[one(None, T::Done)]),
             (String::new(), ui::ToolMark::Done)
         );
+    }
+
+    #[test]
+    fn a_line_says_its_time_while_it_runs_and_its_counts_once_it_is_through() {
+        use crate::canvas::scene::ToolState as T;
+        let row = |verb: &str, stat: &str, time: &str, state| ToolRow {
+            verb: verb.into(),
+            target: "a.rs".into(),
+            stat: Some(stat.into()),
+            time: Some(time.into()),
+            state,
+            index: 0,
+            opens: true,
+            also: None,
+            background: None,
+        };
+        let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
+        assert_eq!(edit("running 3s", T::Running).note(), "running 3s");
+        assert_eq!(edit("waiting", T::Waiting).note(), "waiting");
+        assert_eq!(edit("not run", T::Stopped).note(), "not run");
+        assert_eq!(edit("1.2s", T::Done).note(), "+2 \u{2212}1");
+        let command = row("$", "exit 1", "1.2s", T::Failed);
+        assert_eq!(command.note(), "exit 1  1.2s");
+        let mut group = ToolGroup {
+            lead: "Edited 2 files".into(),
+            rest: String::new(),
+            stat: Some("+4 \u{2212}2".into()),
+            state: T::Done,
+            rows: vec![edit("1.2s", T::Done), edit("0.5s", T::Done)],
+            open: false,
+            warn: None,
+        };
+        assert_eq!(summary_end(&group), ("+4 \u{2212}2", "1.7s".into()));
+        group.rows[1] = edit("running 3s", T::Running);
+        assert_eq!(summary_end(&group), ("", "running 3s".into()));
     }
 }

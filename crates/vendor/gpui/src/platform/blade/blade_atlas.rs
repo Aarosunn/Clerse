@@ -1,6 +1,6 @@
 use crate::{
     AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, PlatformAtlas,
-    Point, Size, platform::AtlasTextureList,
+    Point, Size, TileId, platform::AtlasTextureList,
 };
 use anyhow::Result;
 use blade_graphics as gpu;
@@ -25,13 +25,22 @@ struct BladeAtlasState {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     initializations: Vec<AtlasTextureId>,
     uploads: Vec<PendingUpload>,
+    /// Removed textures that the frame on the GPU may still read (`free_removed`).
+    removed: Vec<BladeAtlasTexture>,
 }
 
 #[cfg(gles)]
 unsafe impl Send for BladeAtlasState {}
 
 impl BladeAtlasState {
+    fn free_removed(&mut self) {
+        for mut texture in self.removed.drain(..) {
+            texture.destroy(&self.gpu);
+        }
+    }
+
     fn destroy(&mut self) {
+        self.free_removed();
         self.storage.destroy(&self.gpu);
         self.upload_belt.destroy(&self.gpu);
     }
@@ -54,6 +63,7 @@ impl BladeAtlas {
             tiles_by_key: Default::default(),
             initializations: Vec::new(),
             uploads: Vec::new(),
+            removed: Vec::new(),
         }))
     }
 
@@ -69,6 +79,12 @@ impl BladeAtlas {
     pub fn after_frame(&self, sync_point: &gpu::SyncPoint) {
         let mut lock = self.0.lock();
         lock.upload_belt.flush(sync_point);
+    }
+
+    /// Destroys the textures removed before the frame just submitted. Call it once the GPU is done
+    /// with the frame before that one, the last that can show them.
+    pub fn free_removed(&self) {
+        self.0.lock().free_removed();
     }
 
     pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
@@ -104,23 +120,33 @@ impl PlatformAtlas for BladeAtlas {
     fn remove(&self, key: &AtlasKey) {
         let mut lock = self.0.lock();
 
-        let Some(id) = lock.tiles_by_key.remove(key).map(|tile| tile.texture_id) else {
+        let Some(tile) = lock.tiles_by_key.remove(key) else {
             return;
         };
+        let id = tile.texture_id;
 
         let Some(texture_slot) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
             return;
         };
 
         if let Some(mut texture) = texture_slot.take() {
-            texture.decrement_ref_count();
-            if texture.is_unreferenced() {
+            texture.room.free(tile.tile_id);
+            if texture.room.is_empty() {
                 lock.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
-                texture.destroy(&lock.gpu);
+                lock.removed.push(texture);
+                // An image can go before the frame that would have uploaded it: the next flush
+                // must not look for its texture (or write into the one that takes its slot).
+                lock.initializations.retain(|waiting| *waiting != id);
+                lock.uploads.retain(|upload| upload.id != id);
             } else {
                 *texture_slot = Some(texture);
+                // The next image to take this place is copied there in the same pass as this one,
+                // in no order, if this one still waits. (One that is on the GPU may be read by the
+                // frame before: the pass begins with a barrier that waits for it.)
+                lock.uploads
+                    .retain(|upload| (upload.id, upload.bounds) != (id, tile.bounds));
             }
         }
     }
@@ -201,11 +227,10 @@ impl BladeAtlasState {
                 index: index.unwrap_or(texture_list.textures.len()) as u32,
                 kind,
             },
-            allocator: etagere::BucketedAtlasAllocator::new(size.into()),
+            room: Room::new(size),
             format,
             raw,
             raw_view,
-            live_atlas_keys: 0,
         };
 
         self.initializations.push(atlas_texture.id);
@@ -309,16 +334,45 @@ impl BladeAtlasStorage {
 
 struct BladeAtlasTexture {
     id: AtlasTextureId,
-    allocator: BucketedAtlasAllocator,
+    room: Room,
     raw: gpu::Texture,
     raw_view: gpu::TextureView,
     format: gpu::TextureFormat,
-    live_atlas_keys: u32,
+}
+
+/// The places in a texture.
+struct Room {
+    allocator: BucketedAtlasAllocator,
+    taken: u32,
+}
+
+impl Room {
+    fn new(size: Size<DevicePixels>) -> Self {
+        Room {
+            allocator: BucketedAtlasAllocator::new(size.into()),
+            taken: 0,
+        }
+    }
+
+    fn take(&mut self, size: Size<DevicePixels>) -> Option<etagere::Allocation> {
+        let place = self.allocator.allocate(size.into())?;
+        self.taken += 1;
+        Some(place)
+    }
+
+    fn free(&mut self, place: TileId) {
+        self.allocator.deallocate(place.into());
+        self.taken -= 1;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.taken == 0
+    }
 }
 
 impl BladeAtlasTexture {
     fn allocate(&mut self, size: Size<DevicePixels>) -> Option<AtlasTile> {
-        let allocation = self.allocator.allocate(size.into())?;
+        let allocation = self.room.take(size)?;
         let tile = AtlasTile {
             texture_id: self.id,
             tile_id: allocation.id.into(),
@@ -328,7 +382,6 @@ impl BladeAtlasTexture {
                 size,
             },
         };
-        self.live_atlas_keys += 1;
         Some(tile)
     }
 
@@ -339,14 +392,6 @@ impl BladeAtlasTexture {
 
     fn bytes_per_pixel(&self) -> u8 {
         self.format.block_info().size
-    }
-
-    fn decrement_ref_count(&mut self) {
-        self.live_atlas_keys -= 1;
-    }
-
-    fn is_unreferenced(&mut self) -> bool {
-        self.live_atlas_keys == 0
     }
 }
 
@@ -380,5 +425,26 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
             origin: rectangle.min.into(),
             size: rectangle.size().into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One emoji keeps its texture; the pictures that come and go beside it need no other.
+    #[test]
+    fn the_place_of_a_removed_picture_is_used_again() {
+        let size = |w, h| Size {
+            width: DevicePixels(w),
+            height: DevicePixels(h),
+        };
+        let mut room = Room::new(size(1024, 1024));
+        room.take(size(20, 20)).unwrap();
+        for _ in 0..50 {
+            let picture = room.take(size(600, 400)).expect("room for a picture");
+            room.free(picture.id.into());
+        }
+        assert!(!room.is_empty());
     }
 }

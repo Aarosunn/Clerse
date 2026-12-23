@@ -1,3 +1,2 @@
-//! COMMUNICATION: the Unix socket server and request dispatch.
-
-pub mod socket;
+pub(crate) mod agent_socket;
+pub(crate) mod socket;

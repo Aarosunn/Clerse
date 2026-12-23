@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Free. See replies form without a screen: dev/genui/look.sh <out-dir> <times> <sample.json>...
-# <times>: "end", or moments as fractions of the time from the first word to the last ("0.2,0.5,end").
-# One private headless sway per sample, up to 3 at once; frames are exact moments (genui --at), so
-# they repeat. Env: LOOK_SIZE (900x1000), LOOK_BIN (.target/release/genui, else debug),
-# LOOK_ARGS (more player arguments, such as --old).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${1:-}" = --one ]; then

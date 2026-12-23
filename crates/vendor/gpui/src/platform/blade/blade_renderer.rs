@@ -11,7 +11,9 @@ use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 #[cfg(target_os = "macos")]
 use media::core_video::CVMetalTextureCache;
+use std::cell::{Cell, OnceCell};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 const MAX_FRAME_TIME_MS: u32 = 10000;
 
@@ -64,6 +66,7 @@ struct ShaderShadowsData {
 struct ShaderPathRasterizationData {
     globals: GlobalParams,
     b_path_vertices: gpu::BufferPiece,
+    b_rasterized_paths: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -118,8 +121,18 @@ struct PathSprite {
 struct PathRasterizationVertex {
     xy_position: Point<ScaledPixels>,
     st_position: Point<f32>,
+    /// Index of its [`RasterizedPath`].
+    path: u32,
+    pad: u32, // align to 8 bytes
+}
+
+/// What the vertices of a path have in common.
+#[derive(Clone, Debug)]
+#[repr(C)]
+struct RasterizedPath {
     color: Background,
     bounds: Bounds<ScaledPixels>,
+    clip: Bounds<ScaledPixels>,
 }
 
 struct BladePipelines {
@@ -134,21 +147,24 @@ struct BladePipelines {
 }
 
 impl BladePipelines {
-    fn new(gpu: &gpu::Context, surface_info: gpu::SurfaceInfo, path_sample_count: u32) -> Self {
+    fn new(
+        gpu: &gpu::Context,
+        shader: &gpu::Shader,
+        surface_info: gpu::SurfaceInfo,
+        path_sample_count: u32,
+    ) -> Self {
         use gpu::ShaderData as _;
 
         log::info!(
             "Initializing Blade pipelines for surface {:?}",
             surface_info
         );
-        let shader = gpu.create_shader(gpu::ShaderDesc {
-            source: include_str!("shaders.wgsl"),
-        });
         shader.check_struct_size::<GlobalParams>();
         shader.check_struct_size::<SurfaceParams>();
         shader.check_struct_size::<Quad>();
         shader.check_struct_size::<Shadow>();
         shader.check_struct_size::<PathRasterizationVertex>();
+        shader.check_struct_size::<RasterizedPath>();
         shader.check_struct_size::<PathSprite>();
         shader.check_struct_size::<Underline>();
         shader.check_struct_size::<MonochromeSprite>();
@@ -166,8 +182,14 @@ impl BladePipelines {
             write_mask: gpu::ColorWrites::default(),
         }];
 
-        Self {
-            quads: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+        // Side by side: one after the other they are a good part of the app's start.
+        std::thread::scope(|threads| {
+            macro_rules! compile {
+                ($desc:expr) => {
+                    threads.spawn(move || gpu.create_render_pipeline($desc))
+                };
+            }
+            let quads = compile!(gpu::RenderPipelineDesc {
                 name: "quads",
                 data_layouts: &[&ShaderQuadsData::layout()],
                 vertex: shader.at("vs_quad"),
@@ -180,8 +202,8 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_quad")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            shadows: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let shadows = compile!(gpu::RenderPipelineDesc {
                 name: "shadows",
                 data_layouts: &[&ShaderShadowsData::layout()],
                 vertex: shader.at("vs_shadow"),
@@ -194,8 +216,8 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_shadow")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            path_rasterization: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let path_rasterization = compile!(gpu::RenderPipelineDesc {
                 name: "path_rasterization",
                 data_layouts: &[&ShaderPathRasterizationData::layout()],
                 vertex: shader.at("vs_path_rasterization"),
@@ -222,8 +244,8 @@ impl BladePipelines {
                     sample_count: path_sample_count,
                     ..Default::default()
                 },
-            }),
-            paths: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let paths = compile!(gpu::RenderPipelineDesc {
                 name: "paths",
                 data_layouts: &[&ShaderPathsData::layout()],
                 vertex: shader.at("vs_path"),
@@ -243,8 +265,8 @@ impl BladePipelines {
                     write_mask: gpu::ColorWrites::default(),
                 }],
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            underlines: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let underlines = compile!(gpu::RenderPipelineDesc {
                 name: "underlines",
                 data_layouts: &[&ShaderUnderlinesData::layout()],
                 vertex: shader.at("vs_underline"),
@@ -257,8 +279,8 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_underline")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            mono_sprites: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let mono_sprites = compile!(gpu::RenderPipelineDesc {
                 name: "mono-sprites",
                 data_layouts: &[&ShaderMonoSpritesData::layout()],
                 vertex: shader.at("vs_mono_sprite"),
@@ -271,8 +293,8 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_mono_sprite")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            poly_sprites: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let poly_sprites = compile!(gpu::RenderPipelineDesc {
                 name: "poly-sprites",
                 data_layouts: &[&ShaderPolySpritesData::layout()],
                 vertex: shader.at("vs_poly_sprite"),
@@ -285,8 +307,8 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_poly_sprite")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-            surfaces: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+            });
+            let surfaces = compile!(gpu::RenderPipelineDesc {
                 name: "surfaces",
                 data_layouts: &[&ShaderSurfacesData::layout()],
                 vertex: shader.at("vs_surface"),
@@ -299,8 +321,19 @@ impl BladePipelines {
                 fragment: Some(shader.at("fs_surface")),
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
-            }),
-        }
+            });
+            let done = |thread: std::thread::ScopedJoinHandle<_>| thread.join().unwrap();
+            Self {
+                quads: done(quads),
+                shadows: done(shadows),
+                path_rasterization: done(path_rasterization),
+                paths: done(paths),
+                underlines: done(underlines),
+                mono_sprites: done(mono_sprites),
+                poly_sprites: done(poly_sprites),
+                surfaces: done(surfaces),
+            }
+        })
     }
 
     fn destroy(&mut self, gpu: &gpu::Context) {
@@ -315,6 +348,50 @@ impl BladePipelines {
     }
 }
 
+/// [`BladePipelines`] being compiled on a thread of their own, waited for at their first use: the
+/// window's first frame is laid out meanwhile.
+struct Compiling {
+    thread: Cell<Option<JoinHandle<BladePipelines>>>,
+    done: OnceCell<BladePipelines>,
+}
+
+impl Compiling {
+    fn start(
+        gpu: &Arc<gpu::Context>,
+        shader: &Arc<gpu::Shader>,
+        surface_info: gpu::SurfaceInfo,
+        path_sample_count: u32,
+    ) -> Self {
+        let (gpu, shader) = (gpu.clone(), shader.clone());
+        let thread = std::thread::Builder::new()
+            .name("shaders".into())
+            .spawn(move || BladePipelines::new(&gpu, &shader, surface_info, path_sample_count))
+            .expect("a thread for the shaders");
+        Self {
+            thread: Cell::new(Some(thread)),
+            done: OnceCell::new(),
+        }
+    }
+
+    fn destroy(&mut self, gpu: &gpu::Context) {
+        let _: &BladePipelines = self; // waits for the thread
+        self.done.get_mut().expect("just waited for").destroy(gpu);
+    }
+}
+
+impl std::ops::Deref for Compiling {
+    type Target = BladePipelines;
+
+    fn deref(&self) -> &BladePipelines {
+        self.done.get_or_init(|| {
+            let thread = self.thread.take().expect("waited for once");
+            thread
+                .join()
+                .unwrap_or_else(|why| std::panic::resume_unwind(why))
+        })
+    }
+}
+
 pub struct BladeSurfaceConfig {
     pub size: gpu::Extent,
     pub transparent: bool,
@@ -326,11 +403,12 @@ pub struct BladeSurfaceConfig {
 // the format and alpha mode.
 pub struct BladeRenderer {
     gpu: Arc<gpu::Context>,
+    shader: Arc<gpu::Shader>,
     surface: gpu::Surface,
     surface_config: gpu::SurfaceConfig,
     command_encoder: gpu::CommandEncoder,
     last_sync_point: Option<gpu::SyncPoint>,
-    pipelines: BladePipelines,
+    pipelines: Compiling,
     instance_belt: BufferBelt,
     atlas: Arc<BladeAtlas>,
     atlas_sampler: gpu::Sampler,
@@ -340,6 +418,7 @@ pub struct BladeRenderer {
     path_intermediate_texture_view: gpu::TextureView,
     path_intermediate_msaa_texture: Option<gpu::Texture>,
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
+    path_textures_new: bool,
     rendering_parameters: RenderingParameters,
 }
 
@@ -367,8 +446,9 @@ impl BladeRenderer {
             buffer_count: 2,
         });
         let rendering_parameters = RenderingParameters::from_env(context);
-        let pipelines = BladePipelines::new(
+        let pipelines = Compiling::start(
             &context.gpu,
+            &context.shader,
             surface.info(),
             rendering_parameters.path_sample_count,
         );
@@ -412,6 +492,7 @@ impl BladeRenderer {
 
         Ok(Self {
             gpu: Arc::clone(&context.gpu),
+            shader: Arc::clone(&context.shader),
             surface,
             surface_config,
             command_encoder,
@@ -426,6 +507,7 @@ impl BladeRenderer {
             path_intermediate_texture_view,
             path_intermediate_msaa_texture,
             path_intermediate_msaa_texture_view,
+            path_textures_new: true,
             rendering_parameters,
         })
     }
@@ -508,6 +590,7 @@ impl BladeRenderer {
                 .unzip();
             self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
             self.path_intermediate_msaa_texture_view = path_intermediate_msaa_texture_view;
+            self.path_textures_new = true;
         }
     }
 
@@ -517,12 +600,13 @@ impl BladeRenderer {
             self.surface_config.transparent = transparent;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
-            self.pipelines.destroy(&self.gpu);
-            self.pipelines = BladePipelines::new(
+            let new = Compiling::start(
                 &self.gpu,
+                &self.shader,
                 self.surface.info(),
                 self.rendering_parameters.path_sample_count,
             );
+            std::mem::replace(&mut self.pipelines, new).destroy(&self.gpu);
         }
     }
 
@@ -561,16 +645,20 @@ impl BladeRenderer {
     }
 
     #[profiling::function]
+    /// Paints `batches` into the intermediate picture, in place of what was in it.
     fn draw_paths_to_intermediate(
         &mut self,
-        paths: &[Path<ScaledPixels>],
+        batches: &[&[Path<ScaledPixels>]],
         width: f32,
         height: f32,
     ) {
-        self.command_encoder
-            .init_texture(self.path_intermediate_texture);
-        if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-            self.command_encoder.init_texture(msaa_texture);
+        // A texture says once that nothing is in it.
+        if std::mem::take(&mut self.path_textures_new) {
+            self.command_encoder
+                .init_texture(self.path_intermediate_texture);
+            if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
+                self.command_encoder.init_texture(msaa_texture);
+            }
         }
 
         let target = if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
@@ -600,21 +688,32 @@ impl BladeRenderer {
             };
             let mut encoder = pass.with(&self.pipelines.path_rasterization);
 
-            let mut vertices = Vec::new();
-            for path in paths {
-                vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
-                    xy_position: v.xy_position,
-                    st_position: v.st_position,
+            let all = || batches.iter().copied().flatten();
+            let paths: Vec<_> = all()
+                .map(|path| RasterizedPath {
                     color: path.color,
                     bounds: path.clipped_bounds(),
+                    clip: path.drawn_area(),
+                })
+                .collect();
+            let count = all().map(|path| path.vertex_count()).sum();
+            let mut vertices = Vec::with_capacity(count);
+            for (ix, path) in all().enumerate() {
+                vertices.extend(path.placed_vertices().map(|v| PathRasterizationVertex {
+                    xy_position: v.xy_position,
+                    st_position: v.st_position,
+                    path: ix as u32,
+                    pad: 0,
                 }));
             }
             let vertex_buf = unsafe { self.instance_belt.alloc_typed(&vertices, &self.gpu) };
+            let path_buf = unsafe { self.instance_belt.alloc_typed(&paths, &self.gpu) };
             encoder.bind(
                 0,
                 &ShaderPathRasterizationData {
                     globals,
                     b_path_vertices: vertex_buf,
+                    b_rasterized_paths: path_buf,
                 },
             );
             encoder.draw(0, vertices.len() as u32, 0, 1);
@@ -662,6 +761,20 @@ impl BladeRenderer {
             pad: 0,
         };
 
+        let (width, height) = (globals.viewport_size[0], globals.viewport_size[1]);
+        let batches: Vec<_> = scene.batches().collect();
+        let mut pictures = crate::scene::path_pictures(batches.iter().filter_map(|b| match b {
+            PrimitiveBatch::Paths(paths) => Some(*paths),
+            _ => None,
+        }))
+        .into_iter();
+        // What each batch still to come copies from the picture that is painted.
+        let mut areas = Vec::new().into_iter();
+        if let Some(first) = pictures.next() {
+            self.draw_paths_to_intermediate(&first.paths, width, height);
+            areas = first.areas.into_iter();
+        }
+
         let mut pass = self.command_encoder.render(
             "main",
             gpu::RenderTargetSet {
@@ -675,7 +788,7 @@ impl BladeRenderer {
         );
 
         profiling::scope!("render pass");
-        for batch in scene.batches() {
+        for batch in batches {
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
@@ -702,49 +815,31 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, shadows.len() as u32);
                 }
-                PrimitiveBatch::Paths(paths) => {
-                    let Some(first_path) = paths.first() else {
-                        continue;
-                    };
-                    drop(pass);
-                    self.draw_paths_to_intermediate(
-                        paths,
-                        self.surface_config.size.width as f32,
-                        self.surface_config.size.height as f32,
-                    );
-                    pass = self.command_encoder.render(
-                        "main",
-                        gpu::RenderTargetSet {
-                            colors: &[gpu::RenderTarget {
-                                view: frame.texture_view(),
-                                init_op: gpu::InitOp::Load,
-                                finish_op: gpu::FinishOp::Store,
-                            }],
-                            depth_stencil: None,
-                        },
-                    );
+                PrimitiveBatch::Paths(_) => {
+                    if areas.as_slice().is_empty()
+                        && let Some(next) = pictures.next()
+                    {
+                        drop(pass);
+                        self.draw_paths_to_intermediate(&next.paths, width, height);
+                        areas = next.areas.into_iter();
+                        pass = self.command_encoder.render(
+                            "main",
+                            gpu::RenderTargetSet {
+                                colors: &[gpu::RenderTarget {
+                                    view: frame.texture_view(),
+                                    init_op: gpu::InitOp::Load,
+                                    finish_op: gpu::FinishOp::Store,
+                                }],
+                                depth_stencil: None,
+                            },
+                        );
+                    }
                     let mut encoder = pass.with(&self.pipelines.paths);
                     // When copying paths from the intermediate texture to the drawable,
                     // each pixel must only be copied once, in case of transparent paths.
-                    //
-                    // If all paths have the same draw order, then their bounds are all
-                    // disjoint, so we can copy each path's bounds individually. If this
-                    // batch combines different draw orders, we perform a single copy
-                    // for a minimal spanning rect.
-                    let sprites = if paths.last().unwrap().order == first_path.order {
-                        paths
-                            .iter()
-                            .map(|path| PathSprite {
-                                bounds: path.clipped_bounds(),
-                            })
-                            .collect()
-                    } else {
-                        let mut bounds = first_path.clipped_bounds();
-                        for path in paths.iter().skip(1) {
-                            bounds = bounds.union(&path.clipped_bounds());
-                        }
-                        vec![PathSprite { bounds }]
-                    };
+                    let sprites: Vec<_> = (areas.next().into_iter().flatten())
+                        .map(|bounds| PathSprite { bounds })
+                        .collect();
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(&sprites, &self.gpu) };
                     encoder.bind(
@@ -914,6 +1009,7 @@ impl BladeRenderer {
         self.atlas.after_frame(&sync_point);
 
         self.wait_for_gpu();
+        self.atlas.free_removed();
         self.last_sync_point = Some(sync_point);
     }
 }

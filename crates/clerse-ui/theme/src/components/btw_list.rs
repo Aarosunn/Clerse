@@ -1,11 +1,3 @@
-//! C16: the btw history list inside the btw left popup (artifact `.cside-hl`, `.hl-w`, `.hl-r`,
-//! `.hl-e`, `.hl-br`, `.hl-d`, `.hl-a`, `.hl-none`; index.html 509-534, `btwDraw` 2593-2608).
-//!
-//! A row is the question (bold), the answer in one line and its age; a click opens it in place
-//! (the one-liner gives way to the whole answer and three actions). A btw that already has a
-//! branch carries a sage "→ branch" tag. Which row is open, and what the actions do, are the
-//! caller's: this only draws and reports the click as a [`BtwAction`].
-
 use super::*;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -13,42 +5,28 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One btw row.
 pub struct BtwRow {
-    /// The btw's id: names the row's debug selectors.
     pub id: i64,
     pub question: SharedString,
-    /// The answer cut to one line (shown while the row is shut).
     pub answer: SharedString,
-    /// The whole answer (shown once it is open).
-    pub full: SharedString,
+    pub full: Vec<Block>,
     pub age: SharedString,
     pub open: bool,
-    /// This btw has a branch: the tag jumps to it.
     pub has_branch: bool,
-    /// Its answer is complete: Pin and Turn into branch make sense.
     pub done: bool,
 }
 
-/// What a click on a row did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BtwAction {
-    /// The row itself: open it, or shut it when it was open.
     Toggle,
-    /// "Pin as note".
     Pin,
-    /// "Turn into branch".
     Branch,
-    /// "Delete".
     Delete,
-    /// The "→ branch" tag: go to the branch made from this btw.
     GoToBranch,
 }
 
-/// Called with the clicked row's index and the action.
 pub type BtwHandler = Rc<dyn Fn(usize, BtwAction, &mut Window, &mut App)>;
 
-/// The list, or `empty` when there are no rows.
 pub fn btw_history_list(
     rows: Vec<BtwRow>,
     empty: &'static str,
@@ -82,12 +60,12 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
         let on = on.clone();
         move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
             cx.stop_propagation();
-            on(i, a, w, cx)
+            on(i, a, w, cx);
         }
     };
     let tag = r.has_branch.then(|| {
         text(HISTORY_TAG_FONT, HISTORY_TAG_TEXT)
-            .id(ElementId::NamedInteger("btw-tag".into(), i as u64))
+            .id(ElementId::NamedInteger("btw-tag".into(), id as u64))
             .debug_selector(move || format!("btw-tag-{id}"))
             .font_weight(WEIGHT_SEMIBOLD)
             .mt(u(7.))
@@ -110,7 +88,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
         .rounded(u(8.))
         .cursor_pointer()
         .hover(|s| s.bg(color(HISTORY_ROW_HOVER)))
-        .id(ElementId::NamedInteger("btw-row".into(), i as u64))
+        .id(ElementId::NamedInteger("btw-row".into(), id as u64))
         .debug_selector(move || format!("btw-row-{id}"))
         .on_click(send(BtwAction::Toggle))
         .child(
@@ -128,7 +106,6 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
                         .text_ellipsis()
                         .child(r.question),
                 )
-                // Open, the whole answer below replaces the one-liner.
                 .when(!r.open, |d| {
                     d.child(
                         text(TYPE_LABEL, HISTORY_ANSWER)
@@ -150,7 +127,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
                 if danger { HISTORY_DELETE } else { TEXT },
                 WEIGHT_SEMIBOLD,
             )
-            .id(ElementId::NamedInteger(key.into(), i as u64))
+            .id(ElementId::NamedInteger(key.into(), id as u64))
             .debug_selector(move || key.to_string())
             .px(u(10.))
             .py(u(4.))
@@ -166,11 +143,12 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
             .pt(u(2.))
             .pb(u(10.))
             .child(
-                text(VIEWS_ROW_TEXT, BTW_ANSWER)
-                    .whitespace_normal()
-                    .line_height(gpui::relative(1.5))
-                    .mb(u(8.))
-                    .child(r.full),
+                div().mb(u(8.)).child(
+                    markdown(&r.full, VIEWS_ROW_TEXT)
+                        .color(BTW_ANSWER)
+                        .line(1.5)
+                        .id(ElementId::NamedInteger("btw-full".into(), id as u64)),
+                ),
             )
             .child(
                 div()

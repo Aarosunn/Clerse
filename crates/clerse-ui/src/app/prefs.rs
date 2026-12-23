@@ -1,17 +1,13 @@
-//! UI-only preferences, kept in `<data dir>/ui-prefs.json`. Written by the UI alone (no protocol
-//! message, the daemon never reads it). A missing or broken file means defaults and is never fatal;
-//! a failed save is logged and the preference still holds for this run.
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPrefs {
-    /// The menu sidebar shows icons only (`[`, the top-bar chevron).
     pub sidebar_collapsed: bool,
 }
 
-/// Where the file lives.
 pub fn path() -> PathBuf {
     clerse_protocol::data_dir().join("ui-prefs.json")
 }
@@ -29,7 +25,11 @@ impl UiPrefs {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(path, serde_json::to_string_pretty(self)?)
+            let new = path.with_extension("json.new");
+            let mut file = std::fs::File::create(&new)?;
+            file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+            file.sync_data()?;
+            std::fs::rename(&new, path)
         };
         if let Err(e) = write() {
             eprintln!("clerse: could not save {}: {e}", path.display());
@@ -51,23 +51,39 @@ mod tests {
     fn prefs_round_trip_and_a_missing_or_broken_file_is_defaults() {
         let dir = temp("rt");
         let file = dir.join("nested").join("ui-prefs.json");
-        // Missing: defaults.
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
-        // Save creates the directory; load reads it back.
         let p = UiPrefs {
             sidebar_collapsed: true,
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);
-        // Broken: defaults, no panic. Unknown keys and missing keys are fine too.
         std::fs::write(&file, "{not json").unwrap();
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
         std::fs::write(&file, r#"{"later_pref": 1}"#).unwrap();
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
-        // A file from before H1 (the details card and Suggested cards had prefs): still read.
         let old = r#"{"sidebar_collapsed": true, "details_collapsed": true, "suggested_collapsed": false}"#;
         std::fs::write(&file, old).unwrap();
         assert_eq!(UiPrefs::load(&file), p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_whole() {
+        use std::io::Read;
+        let dir = temp("whole");
+        let file = dir.join("ui-prefs.json");
+        UiPrefs::default().save(&file);
+        let before = std::fs::read_to_string(&file).unwrap();
+        let mut open = std::fs::File::open(&file).unwrap();
+        UiPrefs {
+            sidebar_collapsed: true,
+        }
+        .save(&file);
+        let mut seen = String::new();
+        open.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, before, "a reader of the old file sees it whole");
+        assert!(UiPrefs::load(&file).sidebar_collapsed);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

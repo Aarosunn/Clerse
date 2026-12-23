@@ -1,7 +1,6 @@
-//! The frame around every menu screen: top bar and status line (the sidebar: `sidebar`).
 use super::Tx;
 use crate::canvas::fit;
-use crate::hub::live::{Click, KeyBtn};
+use crate::hub::live::Click;
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
@@ -13,29 +12,17 @@ use gpui::{
 
 pub use super::sidebar::sidebar;
 
-/// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
-/// borrow the nearest one.
 pub fn icon_of(g: Glyph) -> Icon {
     match g {
         Glyph::Clock => Icon::Clock,
         Glyph::Alert => Icon::CircleAlert,
-        Glyph::Info => Icon::Info,
         Glyph::Archive => Icon::Archive,
-        Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
-        Glyph::File => Icon::File,
-        Glyph::FileText => Icon::FileLines,
+        Glyph::Folder => Icon::FolderClosed,
         Glyph::Diff => Icon::Diff,
         Glyph::Terminal => Icon::TerminalWide,
         Glyph::Search => Icon::Search,
-        Glyph::Check => Icon::Check,
         Glyph::Message => Icon::ChatBubble,
-        Glyph::Note => Icon::Note,
-        Glyph::Workflow => Icon::Flow,
-        Glyph::Gear => Icon::Settings,
         Glyph::Server => Icon::Server,
-        Glyph::List => Icon::List,
-        Glyph::PanelTop => Icon::AppWindow,
-        Glyph::Plus => Icon::Plus,
         Glyph::Gauge => Icon::Gauge,
         Glyph::Coins => Icon::Coins,
         Glyph::FileDiff => Icon::FileDiff,
@@ -44,49 +31,38 @@ pub fn icon_of(g: Glyph) -> Icon {
     }
 }
 
-/// The brand block's hover group: its mark and wordmark brighten together.
 const BRAND: &str = "menu-brand";
 
-/// `m`: the sidebar's width and icon state. The brand block is exactly the sidebar's width in both states
-/// (the toggle hangs out past it), so the search bar centres over the main card.
 pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -> Div {
     let icons = m.icons;
-    let brand = div()
-        .relative()
-        .w_full()
-        .group(BRAND)
-        .pl(u(if icons { 22. } else { 26. }))
-        // Icons: the mark stands where the canvas rail's does (`.cm-brand` top -8).
-        .top(u(if icons { -8. } else { 0. }))
-        .flex()
-        .items_center()
-        .child(
-            // The mark and the wordmark go back to the canvas (menu.js `.cm-brand`); the toggle
-            // beside them is its own control.
-            div()
-                .id("menu-logo")
-                .debug_selector(|| "menu-logo".into())
-                .cursor_pointer()
-                .on_click(tx.on(Click::Canvas))
-                .flex()
-                .items_center()
-                .gap(u(10.))
-                .child(
-                    // The box is the old glyph's footprint, so the wordmark stays put.
-                    div().w(u(20.5)).flex_none().flex().justify_center().child(
+    let brand =
+        div()
+            .relative()
+            .w_full()
+            .group(BRAND)
+            .pl(u(if icons { 22. } else { 26. }))
+            .top(u(if icons { -8. } else { 0. }))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id("menu-logo")
+                    .debug_selector(|| "menu-logo".into())
+                    .cursor_pointer()
+                    .on_click(tx.on(Click::Canvas))
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .child(div().w(u(20.5)).flex_none().flex().justify_center().child(
                         brand_mark(24., TEXT_SECONDARY, tx.turn).hover_in(BRAND, TEXT_PROSE),
-                    ),
-                )
-                .children((!icons).then(|| {
-                    text_w(TYPE_BRAND, TEXT_SECONDARY, WEIGHT_SEMIBOLD)
-                        .group_hover(BRAND, |s| s.text_color(color(TEXT_PROSE)))
-                        .child("clerse")
-                })),
-        )
-        // In a narrow window too: `[` and the chevron open the sidebar there (`wide_anyway`).
-        .child(sidebar_toggle(icons, tx));
-    // The brand block follows the sidebar's slide (same curve and time), so the chevron and the
-    // search bar move with it instead of snapping.
+                    ))
+                    .children((!icons).then(|| {
+                        text_w(TYPE_BRAND, TEXT_SECONDARY, WEIGHT_SEMIBOLD)
+                            .group_hover(BRAND, |s| s.text_color(color(TEXT_PROSE)))
+                            .child("clerse")
+                    })),
+            )
+            .child(sidebar_toggle(icons, tx));
     let to = m.sidebar_w;
     let slot = div()
         .flex_none()
@@ -95,9 +71,10 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
         .items_center()
         .child(brand);
     let slot = match brand_from {
-        Some(from) if from != to => super::tween_eased(
+        Some(from) if from != to => clerse_theme::motion::play(
             slot,
             ("menu-brand-slide", tx.slide.unwrap_or(0) as usize),
+            clerse_theme::motion::SIDEBAR,
             move |d, k| d.w(u(from + (to - from) * k)),
         ),
         _ => slot.w(u(to)).into_any_element(),
@@ -110,21 +87,17 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
         .items_center()
         .child(slot)
         .child(
-            // Centred in the space between the brand block and the controls, 560 at most. The
-            // text field keeps its I-beam; a click focuses the filter like `/`.
             div()
                 .debug_selector(|| "menu-search-area".into())
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .justify_center()
-                // The collapsed sidebar's chevron hangs out past the brand block (30 px wide at
-                // +8): keep the bar clear of it, on both sides so the bar stays centred.
                 .px(u(if icons { 42. } else { 8. }))
                 .child(
                     match &t.filter {
                         Some(f) => top_filter(&f.text, f.typing),
-                        None => top_search(&t.search_placeholder, t.search_key.as_deref()),
+                        None => top_search(&t.search_placeholder),
                     }
                     .id("menu-search")
                     .debug_selector(|| "menu-search".into())
@@ -132,21 +105,11 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                 ),
         )
         .child({
-            // The controls keep their real width (the search bar never slides under them).
             div()
                 .flex_none()
                 .h(u(36.))
                 .flex()
                 .items_center()
-                // Live data has no session count: 0 hides the chip, and its gap.
-                .children((t.live > 0).then(|| {
-                    div().flex_none().mr(u(15.)).child(
-                        chip(format!("{} live", t.live))
-                            .dot(DotState::Running)
-                            .tall(),
-                    )
-                }))
-                // menu.css `.cm-ctl`: the 43 px settings button, then 24 to the edge (67 in all).
                 .child(
                     div()
                         .id("menu-settings")
@@ -167,8 +130,6 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
         })
 }
 
-/// Panel button, 30 x 30: a chevron toward where the sidebar goes. Lives in the brand block in
-/// both states.
 fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
     div()
         .id("menu-sidebar-toggle")
@@ -198,43 +159,14 @@ fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
         )
 }
 
-/// The line under the list. Its hints never give way (the left text truncates instead); `?` opens
-/// the keys on a click.
 pub fn status(s: &StatusLine, tx: &Tx) -> Div {
     let hints = s.hints.iter().map(|h| {
-        let hint = menu_key_hint(&h.keys, &h.label);
-        match KeyBtn::of(&h.keys) {
-            Some(k) => hint
-                .id(SharedString::from(format!("menu-status-{}", h.label)))
-                .debug_selector(|| "menu-status-keys".into())
-                .cursor_pointer()
-                .on_click(tx.on(Click::Key(k)))
-                .into_any_element(),
-            None => hint.into_any_element(),
-        }
+        menu_key_hint(h.key.cap(), &h.label)
+            .id(SharedString::from(format!("menu-status-{}", h.label)))
+            .debug_selector(|| "menu-status-keys".into())
+            .cursor_pointer()
+            .on_click(tx.on(Click::Key(h.key)))
+            .into_any_element()
     });
     menu_status_line(&s.location, &s.position, &s.extra, hints)
-}
-
-/// A menu button with its keycap. Known keycaps (`↵`, `y`, `a`, `n`, `N`, `c`, `e`, `?`) run
-/// their key on click (a decision is held with undo like the key); any other only shows hover
-/// feedback.
-pub fn btn(b: &Btn, tx: &Tx) -> Button {
-    let kind = match b.style {
-        BtnStyle::Raised => ButtonKind::Primary,
-        BtnStyle::Ghost => ButtonKind::Ghost,
-        BtnStyle::Danger => ButtonKind::Danger,
-    };
-    key_button(button(b.label.clone(), kind).key(b.key.clone()), b, tx)
-}
-
-/// `button` clickable when its keycap is a key a click may press.
-pub fn key_button(button: Button, b: &Btn, tx: &Tx) -> Button {
-    match KeyBtn::of(&b.key) {
-        Some(k) => button.on_click(
-            SharedString::from(format!("btn-{}", b.label)),
-            tx.on(Click::Key(k)),
-        ),
-        None => button.hover_only(),
-    }
 }

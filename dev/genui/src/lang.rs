@@ -1,10 +1,3 @@
-//! The UI language: a fenced ```` ```ui ```` block of `name = Expression` lines inside ordinary
-//! markdown (the shape of OpenUI Lang: positional args, forward references, `root` first).
-//!
-//! The whole reply is parsed again on every delta (a few KB, microseconds), so there is no parser
-//! state to get out of step. Input is always possibly cut: whatever is open at the end is closed,
-//! and each value says whether it was `done`, so builders can hold back what would flicker.
-
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +28,6 @@ impl Value {
             _ => None,
         }
     }
-    /// Text of any scalar, as a cell or label shows it.
     pub fn text(&self) -> String {
         match self {
             Value::Str { s, .. } | Value::Ref(s) => s.clone(),
@@ -66,7 +58,6 @@ impl Value {
     pub fn num(&self) -> Option<f64> {
         match self {
             Value::Num(n) => Some(*n),
-            // "42 ms", "1,200", "$3.50"
             Value::Str { s, done: true } => {
                 let t: String = s
                     .trim()
@@ -85,7 +76,6 @@ impl Value {
     }
 }
 
-/// A number the way a person writes it: no float dust, thousands separated.
 pub fn num(n: f64) -> String {
     if !n.is_finite() {
         return "–".into();
@@ -123,7 +113,6 @@ pub struct Stmt {
     pub name: String,
     pub value: Value,
     pub done: bool,
-    /// Its source, shown as plain text when nothing can draw it.
     pub src: String,
 }
 
@@ -131,7 +120,6 @@ pub struct Stmt {
 pub struct Doc {
     pub stmts: Vec<Stmt>,
     index: HashMap<String, usize>,
-    /// The fence is closed, or the reply ended.
     pub done: bool,
 }
 
@@ -147,7 +135,6 @@ pub enum Block {
     Ui(Doc),
 }
 
-/// Split a (partial) reply into markdown and ui blocks. `ended`: no more text will come.
 pub fn split(text: &str, ended: bool) -> Vec<Block> {
     let mut out = Vec::new();
     let mut md = String::new();
@@ -166,7 +153,7 @@ pub fn split(text: &str, ended: bool) -> Vec<Block> {
             }
         } else if !other_fence && (t == "```ui" || t == "``` ui" || t == "```genui") {
             if last {
-                continue; // could still become "```uiua"
+                continue;
             }
             if !md.trim().is_empty() {
                 out.push(Block::Markdown(std::mem::take(&mut md)));
@@ -174,7 +161,6 @@ pub fn split(text: &str, ended: bool) -> Vec<Block> {
             md.clear();
             ui = Some(String::new());
         } else if last && !other_fence && t.starts_with('`') && "```ui".starts_with(t) {
-            // A fence being typed: hold it back rather than flash it as text.
         } else {
             if t.starts_with("```") {
                 other_fence = !other_fence;
@@ -190,7 +176,6 @@ pub fn split(text: &str, ended: bool) -> Vec<Block> {
     out
 }
 
-/// Parse a ui block. `ended`: the block is complete.
 pub fn parse(src: &str, ended: bool) -> Doc {
     let mut doc = Doc {
         done: ended,
@@ -204,9 +189,7 @@ pub fn parse(src: &str, ended: bool) -> Doc {
         let complete = s.closed || ended;
         let (name, expr) = match assignment(raw) {
             Some(x) => x,
-            // A name still being typed. Nothing to draw yet.
             None if !complete => continue,
-            // A bare expression draws under its own number.
             None => (format!("_{}", doc.stmts.len()), raw),
         };
         let mut p = Parser {
@@ -216,7 +199,6 @@ pub fn parse(src: &str, ended: bool) -> Doc {
         };
         let value = p.value(0).unwrap_or(Value::Null);
         p.ws();
-        // Left-over text after a complete expression: not something we understand.
         let value = if complete && p.i < p.c.len() {
             Value::Null
         } else {
@@ -244,8 +226,6 @@ struct Raw<'a> {
     closed: bool,
 }
 
-/// Cut at newlines that are outside strings and brackets. A bracket left open by mistake would
-/// swallow everything after it, so a line that starts a new `name = X` always starts a statement.
 fn statements(src: &str) -> Vec<Raw<'_>> {
     let mut out = Vec::new();
     let (mut start, mut depth, mut quote, mut esc) = (0, 0i32, false, false);
@@ -323,7 +303,6 @@ impl Parser {
     fn peek(&self) -> Option<char> {
         self.c.get(self.i).copied()
     }
-    /// `None`: nothing (or nothing trustworthy yet) here.
     fn value(&mut self, depth: usize) -> Option<Value> {
         self.ws();
         if depth > MAX_DEPTH {
@@ -380,7 +359,6 @@ impl Parser {
         {
             self.i += 1;
         }
-        // Cut right after a digit: more digits may come, and a bar must not jump 4 -> 42.
         if self.i == self.c.len() && !self.complete {
             return None;
         }
@@ -431,7 +409,6 @@ impl Parser {
                 }
                 Some(',') => self.i += 1,
                 Some(_) => {
-                    // `label: value` / `label=value`: the name is dropped, the position counts.
                     let at = self.i;
                     let before = items.len();
                     if let Some(v) = self.value(depth + 1) {
@@ -443,7 +420,7 @@ impl Parser {
                         items.push(v);
                     }
                     if self.i == at && items.len() == before {
-                        self.i += 1; // a character we don't know: step over it
+                        self.i += 1;
                     }
                 }
             }

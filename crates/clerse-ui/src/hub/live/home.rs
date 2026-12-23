@@ -1,18 +1,13 @@
-//! Home: the shell and the canvas rows.
-
 use super::*;
+use clerse_protocol::FIRST_ACCOUNT;
 
-/// The Hub screen: the list of one location. `cur`: no sheet is up, so the list has the
-/// cursor.
 pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
     let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
-    // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut), and the one
-    // `?` hint.
     let status = StatusLine {
         location: location_label(cx.live, cx.view),
         position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
         extra: extras(cx),
-        hints: vec![hint("?", "keys")],
+        hints: vec![hint(KeyBtn::Keys, "keys")],
     };
     Screen {
         shell: shell(cx, status),
@@ -23,27 +18,24 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
 pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
     Shell {
         top: TopBar {
-            // "Search {location}" (menu.js `searchHint`) while no filter is open.
             search_placeholder: format!("Search {}", location_label(cx.live, cx.view)),
             filter: cx.s.filter.as_ref().map(|f| Filter {
                 text: f.clone(),
                 typing: cx.s.editing == Editing::Filter,
             }),
-            search_key: None,
-            live: 0,
         },
         sidebar: sidebar(cx),
         status,
     }
 }
 
-/// The status pill's word and clock (menu.js `pill`): `running 1:03` counts up from the turn's
-/// start, `waiting 41 s` down to the request's deadline (never below 0).
 pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     match busy {
         Busy::Waiting { deadline_ms } => (
             Dot::Waiting,
-            format!("waiting {} s", parts::secs_until(deadline_ms, now_ms)),
+            deadline_ms.map_or("waiting".into(), |at| {
+                format!("waiting {} s", parts::secs_until(at, now_ms))
+            }),
         ),
         Busy::Running { since_ms } => (
             Dot::Running,
@@ -55,11 +47,35 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     }
 }
 
-/// The row of canvas `w`. `marked`: picked (a mark or the live range); `cut`: waiting for `p`.
+pub fn agents_of(nodes: &[Node], accounts: &[Account]) -> Vec<Driver> {
+    let mut newest: Vec<(Driver, (i64, NodeId))> = vec![];
+    for n in nodes.iter().filter(|n| n.role == Role::Assistant) {
+        let Some(a) = accounts.iter().find(|a| a.id == n.account_id) else {
+            continue;
+        };
+        let at = (n.created_at, n.id);
+        match newest.iter_mut().find(|(d, _)| *d == a.driver) {
+            Some((_, t)) => *t = at.max(*t),
+            None => newest.push((a.driver, at)),
+        }
+    }
+    newest.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+    newest.into_iter().map(|(d, _)| d).collect()
+}
+
+fn first_agent(live: &Live) -> Driver {
+    (live.accounts.iter())
+        .find(|a| a.id == FIRST_ACCOUNT)
+        .map_or(Driver::Claude, |a| a.driver)
+}
+
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
+    let agents = cx.live.agents.get(&w.p.id).map_or(&[][..], Vec::as_slice);
     WsRow {
+        id: w.p.id,
         name: w.p.name.clone(),
-        // Named by the daemon's list; "—" until it has come (or for an id it does not have).
+        agent: (agents.first().copied()).unwrap_or_else(|| first_agent(cx.live)),
+        others: agents.iter().skip(1).copied().collect(),
         collection: cx
             .live
             .collections
@@ -97,8 +113,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         HomeView::Collection(id) => cx.live.collections.iter().find(|c| c.id == id),
         _ => None,
     };
-    // Day groups only on Recent itself with no filter open, even an empty one (menu.js
-    // `grouped`). The rows come newest first, so each group is one run of them.
     let grouped = cx.view == HomeView::Recent && cx.s.filter.is_none();
     let mut groups: Vec<WsGroup> = vec![];
     let mut last = None;
@@ -129,7 +143,6 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
     Home {
         title: location_label(cx.live, cx.view),
         folder: collection.is_some(),
-        // menu.js `homeScreen`: the rows shown, after the filter.
         table_head: head(
             match cx.view {
                 HomeView::Recent => "All canvases",
@@ -141,25 +154,35 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         table: WsTable {
             columns: COLUMNS.iter().map(|n| Column { name: s(n) }).collect(),
             collection: collection.is_none(),
-            // The sidebar has the keyboard: the list's cursor goes quiet.
             quiet: focus_item(cx.live, cx.s).is_some(),
             draggable: drag::draggable(cx),
             picked: picked.len(),
             groups,
         },
         empty: (n == 0).then(|| empty(cx, collection)),
+        notice: no_daemon(cx).filter(|_| n > 0),
     }
 }
 
-/// Why the list is empty (menu.js `homeScreen`, first match): a collection with no canvas in
-/// it; no canvas at all (with the button that starts one); a filter that matches none; an empty
-/// Recent or Archive.
+fn no_daemon(cx: &Ctx) -> Option<Empty> {
+    cx.live.unreachable.as_ref().map(|no| Empty {
+        message: s(no.title()),
+        sub: Some(no.why()),
+        new_canvas: None,
+        restart: no.offers(),
+    })
+}
+
 fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
     let says = |message: String, sub: Option<&str>| Empty {
         message,
         sub: sub.map(s),
         new_canvas: None,
+        restart: None,
     };
+    if let Some(why) = no_daemon(cx) {
+        return why;
+    }
     let filtering = cx.s.filter.as_deref().is_some_and(|f| !f.is_empty());
     if let Some(c) = collection
         && !cx.live.projects.iter().any(|p| cx.view.passes(p))

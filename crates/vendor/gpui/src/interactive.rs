@@ -527,8 +527,8 @@ impl Deref for MouseExitEvent {
 }
 
 /// A collection of paths from the platform, such as from a file drop.
-#[derive(Debug, Clone, Default)]
-pub struct ExternalPaths(pub(crate) SmallVec<[PathBuf; 2]>);
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalPaths(pub SmallVec<[PathBuf; 2]>);
 
 impl ExternalPaths {
     /// Convert this collection of paths into a slice.
@@ -602,6 +602,29 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// The same event with its position as `place` gives it.
+    pub(crate) fn placed(&self, place: impl Fn(Point<Pixels>) -> Point<Pixels>) -> Self {
+        let mut event = self.clone();
+        match &mut event {
+            PlatformInput::MouseDown(event) => event.position = place(event.position),
+            PlatformInput::MouseUp(event) => event.position = place(event.position),
+            PlatformInput::MouseMove(event) => event.position = place(event.position),
+            PlatformInput::MouseExited(event) => event.position = place(event.position),
+            PlatformInput::ScrollWheel(event) => event.position = place(event.position),
+            PlatformInput::Pinch(event) => event.position = place(event.position),
+            PlatformInput::FileDrop(event) => match event {
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position } => *position = place(*position),
+                FileDropEvent::Exited => {}
+            },
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_) => {}
+        }
+        event
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

@@ -1,0 +1,6 @@
+[[profile.default.overrides]]
+filter = 'test(=derive_scene_tests::two_hundred_nodes_twenty_forks_derive_fast) | test(=two_hundred_nodes_twenty_forks_derive_fast)'
+threads-required = "num-test-threads"
+
+[profile.gate]
+slow-timeout = { period = "60s", terminate-after = 2 }

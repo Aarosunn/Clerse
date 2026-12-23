@@ -3,6 +3,7 @@
 Drives `clerse-daemon` over its Unix socket (docs/spec/PROTOCOL.md). The harness starts the daemon on a
 private socket and data dir with CLERSE_CLAUDE_BIN = the run's capped wrapper (lib/realrun.py), refuses to
 go on if a `global/claude_bin` setting would run claude without that wrapper, and never lets a script set it.
+Account 1 gets the login the script was started with (realrun.own_login).
 Import with the lib dir on sys.path.
 """
 
@@ -18,20 +19,19 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from realrun import own_login
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TURN_TIMEOUT_SECS = 120.0
 
 
 def find_binaries(need_app: bool = False) -> tuple[Path, Path | None]:
-    """clerse-daemon (and clerse, when need_app) in $CARGO_TARGET_DIR/debug, else <repo>/.target/debug."""
-    dirs = []
-    if os.environ.get("CARGO_TARGET_DIR"):
-        dirs.append(Path(os.environ["CARGO_TARGET_DIR"]) / "debug")
-    dirs.append(REPO_ROOT / ".target/debug")
-    for d in dirs:
-        if (d / "clerse-daemon").exists() and (not need_app or (d / "clerse").exists()):
-            return d / "clerse-daemon", (d / "clerse") if need_app else None
-    raise FileNotFoundError(f"clerse-daemon{' and clerse' if need_app else ''} not found in {dirs} (cargo build)")
+    built = Path(os.environ.get("CARGO_TARGET_DIR") or REPO_ROOT / ".target") / "debug"
+    daemon, app = built / "clerse-daemon", built / "clerse"
+    missing = [str(p) for p in [daemon, *([app] if need_app else [])] if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"{' and '.join(missing)} not built (cargo build)")
+    return daemon, app if need_app else None
 
 
 class RpcError(Exception):
@@ -60,6 +60,16 @@ def check_usage_limit_text(text: str | None) -> bool:
         "weekly limit",
     )
     return any(n in low for n in needles)
+
+
+def raise_on_usage_limit(node: dict[str, Any]) -> None:
+    content = node.get("content", {})
+    if node.get("status") == "error" and (
+        content.get("end") == "rate_limited"
+        or content.get("api_status") == 429
+        or check_usage_limit_text(content.get("error"))
+    ):
+        raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
 
 
 class DaemonClient:
@@ -162,7 +172,6 @@ class DaemonClient:
         on_control_request: Callable[[dict[str, Any]], None] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Wait until `assistant_node_id` leaves `streaming`. Returns (final_node, events_seen)."""
         seen: list[dict[str, Any]] = []
         deadline = time.monotonic() + timeout
         while True:
@@ -180,7 +189,6 @@ class DaemonClient:
                 if on_control_request is not None:
                     on_control_request(ev)
                 else:
-                    # Default backstop: deny so nothing hangs or writes unexpectedly.
                     self.call(
                         "permission.respond",
                         {"request_id": ev["request_id"], "decision": "deny", "message": "default deny"},
@@ -188,13 +196,7 @@ class DaemonClient:
             elif etype == "node_updated":
                 node = ev.get("node", {})
                 if node.get("id") == assistant_node_id and node.get("status") != "streaming":
-                    content = node.get("content", {})
-                    if node.get("status") == "error" and (
-                        content.get("end") == "rate_limited"
-                        or content.get("api_status") == 429
-                        or check_usage_limit_text(content.get("error"))
-                    ):
-                        raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                    raise_on_usage_limit(node)
                     return node, seen
 
     def wait_aside(
@@ -226,8 +228,6 @@ class DaemonClient:
 
 
 class DaemonHarness:
-    """A daemon on a private socket and data dir under base_dir, running `claude_bin` (the run's capped
-    wrapper). `shared` is a scratch dict for scenarios that build on each other."""
 
     def __init__(self, daemon_bin: Path, base_dir: Path, claude_bin: Path, model: str = "haiku",
                  extra_dirs: tuple[Path, ...] = ()):
@@ -273,6 +273,8 @@ class DaemonHarness:
             self.sock_path.unlink()
         env = os.environ.copy()
         env["CLERSE_CLAUDE_BIN"] = str(self.claude_bin)
+        env["CLERSE_CODEX_BIN"] = "none"
+        env["CLERSE_AGY_BIN"] = "none"
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
         env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
@@ -292,11 +294,12 @@ class DaemonHarness:
             if self.sock_path.exists():
                 try:
                     self.client = DaemonClient(self.sock_path)
-                    # A global/claude_bin setting would run claude without the wrapper's cap.
                     bin_set = self.client.call("settings.get", {"scope": "global", "key": "claude_bin"})
                     if bin_set is not None:
                         raise RuntimeError(
                             f"global/claude_bin is {bin_set!r}: it would run claude without the run's cap")
+                    if login := own_login():
+                        self.client.call("account.update", login)
                     self.client.call("settings.set", {"scope": "global", "key": "model", "value": self.model})
                     return self.client
                 except OSError:

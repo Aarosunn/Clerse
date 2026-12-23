@@ -1,15 +1,24 @@
-//! FEATURES: what users do on top of the DAG (chat edits, btw side questions, plans, context, Views)
-//! and around it (the collections workspaces are grouped in).
-
-pub mod btw;
-pub mod chat;
-pub mod clear;
-pub mod collections;
-pub mod commands;
-pub mod context;
-pub mod files;
-pub mod mode;
-pub mod plan;
-pub mod subagents;
-pub mod usage;
-pub mod views;
+pub(crate) mod accounts;
+pub(crate) mod agent_tools;
+pub(crate) mod agents;
+pub(crate) mod attachments;
+pub(crate) mod btw;
+pub(crate) mod changed;
+pub(crate) mod chat;
+pub(crate) mod clear;
+pub(crate) mod collections;
+pub(crate) mod commands;
+pub(crate) mod context;
+pub(crate) mod describe;
+pub(crate) mod files;
+pub(crate) mod folder;
+pub(crate) mod mode;
+pub(crate) mod models;
+pub(crate) mod plan;
+pub(crate) mod projects;
+pub(crate) mod reports;
+pub(crate) mod shells;
+pub(crate) mod spawned;
+pub(crate) mod transcripts;
+pub(crate) mod usage;
+pub(crate) mod views;

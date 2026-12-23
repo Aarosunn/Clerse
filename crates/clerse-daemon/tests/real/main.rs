@@ -1,17 +1,10 @@
-//! Real tier: opt-in tests that drive the official `claude` through the daemon (CLAUDE.md "Hard
-//! rules"). One test target, so the helpers and their unit tests compile once; new real tests and
-//! captures are added here as functions or modules.
-//! Run: `CLERSE_REAL=1 cargo test -p clerse-daemon --test real -- --ignored --nocapture`
-//! (`CLERSE_REAL_MODEL=sonnet` to leave Haiku). The free tier runs the unit tests, the fake-claude
-//! twins below and the fixture scan (`committed_fixtures_hold_no_personal_data`), and lists the
-//! real tests as ignored; each real test also returns early unless `CLERSE_REAL=1`.
+//! Tests that drive the official `claude` through the daemon and spend quota (CLAUDE.md "Hard rules"):
+//! `CLERSE_REAL=1 cargo test -p clerse-daemon --test real -- --ignored --nocapture`.
 //!
-//! Pattern (copy `real_one_turn_replies_ok`): `RealRun::start(test, max_processes)` first;
-//! `run_daemon(&run)`; drive it with waits that return instead of panicking; stop the daemon;
-//! `run.record()`; then assert. See `run.rs` for the budget rules. Captures (`captures.rs`) follow
-//! the same pattern and save each process's stdout as a fixture (`record.rs`), sanitized
-//! (`fixture.rs`).
+//! A real test goes `RealRun::start`, `run_daemon`, waits that return instead of a panic, the daemon's
+//! stop, `run.record()`, and only then its asserts: one that fails is on the ledger too.
 
+mod accounts;
 mod captures;
 mod client;
 mod fixture;
@@ -28,10 +21,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-/// Bounds a hung turn. A one-line Haiku reply takes seconds, most of it `claude` starting up.
 const TURN_WAIT: Duration = Duration::from_secs(180);
 
-/// One turn through the daemon driver: the real CLI starts, streams a reply, and reports a cost.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_one_turn_replies_ok() {
@@ -46,8 +37,8 @@ async fn real_one_turn_replies_ok() {
         .send(root, "Reply with exactly the word OK and nothing else.")
         .await;
     let reply = c.ended(reply, TURN_WAIT).await;
-    daemon.shutdown().await; // kills `claude`: nothing more is spent after this
-    run.record(); // before asserting, so a failed run is still on the ledger
+    daemon.shutdown().await;
+    run.record();
 
     let reply = reply.unwrap_or_else(|| panic!("the turn did not end within {TURN_WAIT:?}"));
     assert_eq!(reply.status, NodeStatus::Done, "{reply:?}");
@@ -58,11 +49,8 @@ async fn real_one_turn_replies_ok() {
     );
 }
 
-/// What one turn through a run's capped wrapper left, with `clerse-fake-claude` as the official
-/// binary (replaying `multiturn.ndjson`) and a scratch ledger.
 struct FakeTurn {
     reply: Option<Node>,
-    /// The `argv` line `clerse-fake-claude` logged: what the daemon spawned, through the wrapper.
     argv: String,
     ledger: String,
 }
@@ -107,8 +95,6 @@ async fn fake_turn() -> FakeTurn {
     }
 }
 
-/// Free tier: the same flow as `real_one_turn_replies_ok` with the fake, so the run's wrapper,
-/// the daemon behind it and the capture-based cost are checked on every commit without quota.
 #[tokio::test]
 async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
     let FakeTurn {
@@ -123,24 +109,18 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
         "{argv}"
     );
     assert!(argv.contains(" --model haiku"), "{argv}");
-    // multiturn.ndjson's first result: total_cost_usd 0.0052610700000000005.
+    // The first result of `multiturn.ndjson`.
     assert!(ledger.ends_with(",fake_turn,haiku,0.005261\n"), "{ledger}");
     assert_eq!(ledger.lines().count(), 2, "{ledger}");
 }
 
-/// Free tier: what `record::Direct` runs (`chat_args`) is exactly the daemon's own chat argv,
-/// so a direct capture differs from a daemon one only in the permission mode it names.
 #[tokio::test]
 async fn the_recorders_argv_is_the_daemons() {
     let FakeTurn { argv, .. } = fake_turn().await;
-    let mirror = record::chat_args("manual", "haiku").join(" ");
+    let mirror = record::chat_args("auto", "haiku").join(" ");
     assert_eq!(argv, format!("argv --max-budget-usd 1.000000 {mirror}"));
 }
 
-/// Free tier: no committed fixture holds this machine's home dir or user name, another
-/// `/home/<name>`, an MCP name, the user's own plugin/skill names, an email or a token-looking
-/// string (`fixture.rs` has the rules), and each one is already sanitized (a fixed point of
-/// `sanitize`), so nothing was committed around the sanitizer.
 #[test]
 fn committed_fixtures_hold_no_personal_data() {
     let me = Personal::of_this_machine();
@@ -180,10 +160,6 @@ fn committed_fixtures_hold_no_personal_data() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Free tier: each committed built-in list (`fixture::BUILTIN_LISTS`) is exactly the names and
-/// aliases its CLI version's fixtures mark `builtin: true` (`commands_changed`), and every
-/// version with such marks has its own list. So a capture on a new CLI version fails here until
-/// its list is committed (then re-sanitize it from its raw capture), and no list holds a guess.
 #[test]
 fn the_builtin_lists_are_the_recorded_marks() {
     let mut marks: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -221,7 +197,11 @@ fn the_builtin_lists_are_the_recorded_marks() {
     let lists: BTreeMap<String, BTreeSet<String>> = builtin_lists()
         .into_iter()
         .map(|l| {
-            let names = l.commands.iter().map(|n| n.to_string()).collect();
+            let names = l
+                .commands
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect();
             (l.version.to_owned(), names)
         })
         .collect();
@@ -236,11 +216,6 @@ fn the_builtin_lists_are_the_recorded_marks() {
     }
 }
 
-/// A tool, not a check, and free: re-sanitizes with the committed sanitizer, after a rule was
-/// added. First every raw capture kept in `record::raw_dir()` becomes its fixture again (from the
-/// raw text, with its project path); then every committed fixture is sanitized in place (a no-op
-/// for one that is already clean). Run:
-/// `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures -- --ignored`
 #[test]
 #[ignore = "tool: rewrites dev/fixtures/claude/ in place, needs CLERSE_SANITIZE=1"]
 fn sanitize_committed_fixtures() {

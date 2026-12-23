@@ -1,24 +1,58 @@
-//! Driving `claude -p`: building the command (`command`), parsing its stream-json stdout
-//! (`parser`), running one turn (`turn`).
-//!
-//! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
-//! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
+//! Driving `claude -p`. What it prints: `dev/fixtures/claude/README.md`.
 
+use crate::data::store::ModelList;
+use clerse_protocol::{Capabilities, Model, PermissionMode};
+
+mod coming;
 mod command;
+mod lines;
 mod parser;
+mod process;
+mod session;
+mod talk;
 #[cfg(test)]
 mod tests;
-mod turn;
+mod translate;
 
-pub(crate) use command::{
-    KillGroup, aside_command, describe_command, scrub_inherited_env, warn_unlisted,
-};
-pub(crate) use parser::{
-    CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
-    TaskNotificationLine, TaskProgressLine, TaskStartedLine, is_resume_miss, parse_line, truncate,
-};
-pub(crate) use turn::{
-    AbortOnDrop, MAX_TEXT_BYTES, STDERR_TAIL_BYTES, TASK_LIST_ENV, bad_request, check_image_data,
-    check_model, check_prompt, classify, internal, not_found, not_hidden, per_turn_cost,
-    replay_text, resend_turn, root_of, setting_str, start_branch_turn, start_turn, task_list_id,
-};
+pub(crate) use command::{CONFIG_DIR_ENV, build_of, claude_bin, installed};
+#[cfg(test)]
+pub(crate) use lines::answer_line;
+pub(crate) use parser::{kept_output, truncate};
+pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
+
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+pub(crate) fn capabilities() -> Capabilities {
+    Capabilities {
+        modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
+        plan: true,
+        images: true,
+        asides: true,
+        agents: true,
+        shells: true,
+    }
+}
+
+pub(crate) fn aliases() -> ModelList {
+    let model = |id: &str, name: &str| Model {
+        id: id.into(),
+        name: name.into(),
+        efforts: EFFORTS.map(Into::into).into(),
+    };
+    ModelList {
+        offered: vec![
+            model("fable", "Fable"),
+            model("opus", "Opus"),
+            model("sonnet", "Sonnet"),
+            model("haiku", "Haiku"),
+        ],
+        older: vec![],
+    }
+}
+
+pub(crate) fn in_order(mut list: ModelList) -> ModelList {
+    let known = aliases().offered;
+    let place = |m: &Model| known.iter().position(|k| k.id == m.id);
+    (list.offered).sort_by_key(|m| place(m).unwrap_or(known.len()));
+    list
+}

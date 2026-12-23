@@ -1,14 +1,7 @@
-//! Pure scene logic the workbench needs: message order, selection, which windows are drawn and
-//! what each window entity is told. No gpui; unit-tested.
-
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{
-    Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId, WinKind,
-};
+use crate::canvas::scene::{Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId};
 
-/// Thread messages in tree order: in fixtures, window order then item order. Folded, hidden and
-/// non-thread windows have none.
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene
         .windows
@@ -25,10 +18,6 @@ fn branch_of(w: &Win) -> String {
     w.branch.clone().unwrap_or_else(|| w.title.clone())
 }
 
-/// Make `id` the selected window (fixture mode; live scenes come from `derive`): it takes the
-/// full composer and the old one gets a compact reply box. Each window keeps its own composer
-/// values in `saved` (mode, model, context), so nothing leaks from one thread to the next. Only
-/// thread windows can be selected. Keeps `Scene::validate` true.
 pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Composer>) {
     let is_thread = |w: &Win| !w.folded && matches!(w.body, Body::Thread { .. });
     if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id && is_thread(w)) {
@@ -56,11 +45,15 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
     *composer = saved.remove(&id).unwrap_or_else(|| Composer::Full {
         branch: branch.clone(),
         placeholder: "Reply, or press / for commands".into(),
-        mode: "normal".into(),
+        mode: "normal",
         context_tokens: String::new(),
+        agents: 0,
         context_fill: 0.,
+        context_base: None,
+        model_id: None,
         context: Default::default(),
         model: String::new(),
+        effort: String::new(),
     });
     if scene.crumb.len() >= 3 {
         scene.crumb[1].text = title;
@@ -78,85 +71,39 @@ pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
-/// Where each drawn window sits: its rect, or the union of its stack (keyed by the front window,
-/// the stack's last member). Back members of a stack and hidden windows are absent. One pass.
-/// While a chat is in full screen (`Scene::expanded`) it is drawn last (over everything) at its
-/// full-screen rect, and Views are absent (artifact `.exp-on .tview`: hidden, they keep their
-/// spots), so neither they nor their lines are drawn or hit.
 pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
     let rects = plain_rects(scene, hidden);
     let Some(e) = scene.expanded else {
         return rects;
     };
-    let threads: HashSet<WinId> = (scene.windows.iter())
-        .filter(|w| w.kind == WinKind::Thread)
-        .map(|w| w.id)
-        .collect();
     let drawn = rects.iter().any(|(id, _)| *id == e.win);
-    let mut out: Vec<(WinId, Rect)> = (rects.into_iter())
-        .filter(|(id, _)| *id != e.win && threads.contains(id))
-        .collect();
-    if drawn {
-        out.push((e.win, e.rect));
-    }
-    out
+    drawn.then_some((e.win, e.rect)).into_iter().collect()
 }
 
 fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
-    let mut stacks: HashMap<u32, (usize, Rect)> = HashMap::new();
-    for (i, w) in scene.windows.iter().enumerate() {
-        if let Some(s) = w.stack {
-            let e = stacks.entry(s).or_insert((i, w.rect));
-            *e = (i, union(e.1, w.rect));
-        }
-    }
     scene
         .windows
         .iter()
-        .enumerate()
-        .filter(|(_, w)| !hidden.contains(&w.id))
-        .filter_map(|(i, w)| match w.stack {
-            Some(s) => {
-                let (last, r) = stacks[&s];
-                (last == i).then_some((w.id, r))
-            }
-            None => Some((w.id, w.rect)),
-        })
+        .filter(|w| !hidden.contains(&w.id))
+        .map(|w| (w.id, w.rect))
         .collect()
 }
 
-/// What one window entity is told about the scene (borrowed: the entity clones only when the
-/// window changed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinView<'a> {
     pub win: &'a Win,
-    /// Items a line leaves from without a margin icon: branch sources and tool lines that
-    /// produced an attachment (they get a probe).
     pub anchored: Vec<usize>,
-    /// Other members of this window's stack, back to front (only their tabs show).
-    pub stack_back: Vec<&'a Win>,
-    /// Attachment targets currently hidden (their margin icons draw closed).
     pub closed: Vec<WinId>,
-    /// The window is in full screen, drawn at this rect (`Scene::expanded`).
     pub expanded: Option<Rect>,
-    /// A chat or branch tiled in its section: drawn with the tile's stretched tab.
     pub tile: bool,
-    /// The canvas is in the focus stage (`Scene::focus`): a dimmed window all but vanishes.
     pub staged: bool,
 }
 
-/// Every window's view, in scene order.
 pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinView<'a>> {
     let mut anchored: HashMap<WinId, Vec<usize>> = HashMap::new();
     for l in &scene.links {
         if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
             anchored.entry(l.from_win).or_default().push(l.from_item);
-        }
-    }
-    let mut members: HashMap<u32, Vec<&Win>> = HashMap::new();
-    for w in &scene.windows {
-        if let Some(s) = w.stack {
-            members.entry(s).or_default().push(w);
         }
     }
     scene
@@ -174,14 +121,9 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
                     .collect(),
                 _ => vec![],
             };
-            let stack_back = match w.stack.and_then(|s| members.get(&s)) {
-                Some(m) if m.last().map(|f| f.id) == Some(w.id) => m[..m.len() - 1].to_vec(),
-                _ => vec![],
-            };
             WinView {
                 win: w,
                 anchored: anchored.remove(&w.id).unwrap_or_default(),
-                stack_back,
                 closed,
                 expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
                 tile: scene.tiled(w),
@@ -191,8 +133,6 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
         .collect()
 }
 
-/// How a permission option is drawn. Keys are the product's: y allow, a always,
-/// n / d deny or defer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionRole {
     Primary,
@@ -249,7 +189,6 @@ mod tests {
         assert_eq!(full, vec![3]);
         let w3 = s.windows.iter().find(|w| w.id == 3).unwrap();
         assert_eq!(s.crumb[2].text, branch_of(w3));
-        // The old window's reply box is named after its own branch.
         let w1 = s.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread {
             composer: Composer::Compact { placeholder },
@@ -259,7 +198,6 @@ mod tests {
             panic!("window 1 should be compact");
         };
         assert_eq!(placeholder, &format!("Reply on {}", branch_of(w1)));
-        // The new thread does not inherit window 1's model / context; going back restores them.
         let full = |s: &Scene, id| match &s.windows.iter().find(|w| w.id == id).unwrap().body {
             Body::Thread {
                 composer: c @ Composer::Full { .. },
@@ -274,31 +212,14 @@ mod tests {
         let before = full(&fixtures::load("canvas-1").unwrap(), 1);
         select_window(&mut s, 1, &mut saved);
         assert_eq!(full(&s, 1), before);
-        // Diff and folded windows cannot take the composer.
         let diff = s
             .windows
             .iter()
-            .find(|w| matches!(w.body, Body::Diff { .. }))
+            .find(|w| matches!(w.body, Body::Unified { .. }))
             .unwrap()
             .id;
         select_window(&mut s, diff, &mut saved);
         assert_eq!(s.selected, Some(1));
-    }
-
-    #[test]
-    fn drawn_rects_merge_stacks_into_their_front_window() {
-        let s = fixtures::load("canvas-2").unwrap();
-        let r = drawn_rects(&s, &HashSet::new());
-        let stack: Vec<&Win> = s.windows.iter().filter(|w| w.stack == Some(1)).collect();
-        let front = stack.last().unwrap();
-        assert!(
-            stack[..stack.len() - 1]
-                .iter()
-                .all(|b| !r.iter().any(|(id, _)| *id == b.id))
-        );
-        let (_, fr) = r.iter().find(|(id, _)| *id == front.id).unwrap();
-        assert_eq!(fr.y, stack[0].rect.y);
-        assert_eq!(fr.y + fr.h, front.rect.y + front.rect.h);
     }
 
     #[test]
@@ -325,7 +246,10 @@ mod tests {
         let o = |key: &str, primary| PermOption {
             key: key.into(),
             label: String::new(),
+            short: None,
+            tip: None,
             primary,
+            picked: None,
         };
         assert_eq!(option_role(&o("y", true)), OptionRole::Primary);
         assert_eq!(option_role(&o("a", false)), OptionRole::Secondary);

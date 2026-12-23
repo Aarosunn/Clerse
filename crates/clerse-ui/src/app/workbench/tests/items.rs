@@ -5,11 +5,10 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
     const TEXT: &str = "Make the timeout **configurable**.\n\n- up to 120 s";
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
-    m.nodes[0].content.text = TEXT.into();
+    m.nodes[0].content.text = format!("\u{1b}[1m{TEXT}\u{1b}[0m");
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
-    // The user's message is node 1; the reply (node 2) has no copy button.
     let (win, item) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         *l.node_of_item.iter().find(|(_, n)| **n == 1).unwrap().0
@@ -18,7 +17,6 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
         cx.debug_bounds("copy-1-1").is_none(),
         "only your own messages"
     );
-    // The buttons show while the pointer is on the message (C18).
     cx.update(|w, _| w.refresh());
     let msg = cx
         .debug_bounds(Box::leak(format!("msg-{win}-{item}").into_boxed_str()))
@@ -26,7 +24,7 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
     cx.simulate_mouse_move(msg.center(), None, Modifiers::default());
     cx.run_until_parked();
     click_on(cx, Box::leak(format!("copy-{win}-{item}").into_boxed_str()));
-    assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it was sent");
+    assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it is shown");
 }
 
 #[gpui::test]
@@ -42,7 +40,8 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
             reason: Some(clerse_protocol::EndReason::Overloaded),
         },
     );
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
+    land_rows(&wb, cx);
     assert!(super::tips::hover_shows(
         cx,
         "retry",
@@ -53,50 +52,24 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
 }
 
-/// A margin icon is one tool's: a click opens that View and no other of the reply's.
 #[gpui::test]
 fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let ev = |e| Incoming::msg(ServerMsg::event(e));
     for (id, path) in [("t0", "a.rs"), ("t1", "b.rs")] {
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolUse {
-                node_id: 2,
-                id: id.into(),
-                name: "Read".into(),
-                input: json!({"file_path": path}),
-                started_at: None,
-                text_offset: None,
-            }),
-        );
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolResult {
-                patch: vec![],
-                node_id: 2,
-                tool_use_id: id.into(),
-                content: "ok".into(),
-                is_error: false,
-                finished_at: None,
-            }),
-        );
+        tool_ran(&wb, cx, id, "Read", json!({"file_path": path}));
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
-    // The reply has no text, so its second icon hangs over the tool line below it.
     sent(&wb, cx);
     click_on(
         cx,
@@ -109,7 +82,66 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     );
 }
 
-/// A finished reply with text and a tool line under it, the pointer on the text: its window and item.
+#[gpui::test]
+fn a_pinned_file_is_read_off_the_window_thread(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    std::fs::write(&file, "fn a() {}").unwrap();
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": file}));
+    draw(cx);
+    sent(&wb, cx);
+    let now = wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
+        t.cursor = at.map(|(k, _)| *k).min_by_key(|k| k.1);
+        t.pin_file(cx);
+        std::mem::take(&mut t.live_mut().unwrap().outbox)
+    });
+    assert!(
+        now.is_empty(),
+        "the press did not wait for the file: {now:?}"
+    );
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.text.as_deref() == Some("fn a() {}")),
+        "{calls:?}"
+    );
+}
+
+#[gpui::test]
+fn a_file_pinned_just_before_another_workspace_opens_stays_in_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    std::fs::write(&file, "fn a() {}").unwrap();
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": file}));
+    draw(cx);
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
+        t.cursor = at.map(|(k, _)| *k).min_by_key(|k| k.1);
+        t.pin_file(cx);
+        let m = &mut t.live_mut().unwrap().model;
+        m.projects.push(crate::state::tests::project(2, "b"));
+        m.open_project(2);
+    });
+    cx.run_until_parked();
+    let made: Vec<_> = (sent(&wb, cx).into_iter())
+        .filter_map(|c| match c {
+            Call::ViewCreate {
+                project_id,
+                node_id,
+                ..
+            } => Some((project_id, node_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, [(1, Some(2))]);
+}
+
 fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, usize) {
     let ev = |e| Incoming::msg(ServerMsg::event(e));
     incoming(
@@ -118,29 +150,17 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
         ev(Event::AssistantDelta {
             node_id: 2,
             text: "Checking.".into(),
+            offset: None,
         }),
     );
-    incoming(
-        wb,
-        cx,
-        ev(Event::ToolUse {
-            node_id: 2,
-            id: "t0".into(),
-            name: "Bash".into(),
-            input: json!({"command": "ls"}),
-            started_at: None,
-            text_offset: None,
-        }),
-    );
-    // Done: a streaming reply has no action row.
+    tool_runs(wb, cx, "t0", "Bash", json!({"command": "ls"}));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
         n.status = clerse_protocol::NodeStatus::Done;
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
@@ -149,8 +169,7 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
     let text = drawn(cx, format!("reply-{win}-{reply}")).expect("drawn");
     cx.simulate_mouse_move(text.center(), None, Modifiers::none());
     cx.run_until_parked();
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     (win, reply)
 }
 
@@ -158,7 +177,6 @@ fn drawn(cx: &mut VisualTestContext, selector: String) -> Option<gpui::Bounds<Pi
     cx.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
-/// The reply's action row hangs under its text; a tool line below leaves it that room.
 #[gpui::test]
 fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -171,8 +189,6 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
     );
 }
 
-/// One motion can carry the pointer from the text onto the buttons: gpui tells the buttons it came
-/// before it tells the text it left, and a button pressed after a rest there still works.
 #[gpui::test]
 fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -186,7 +202,6 @@ fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppCont
             2 * clerse_theme::tokens::MSG_ACTIONS_HIDE_MS,
         ));
     cx.run_until_parked();
-    // No motion before the press: the pointer rests (`click_on` would move it).
     cx.simulate_click(hide.center(), Modifiers::none());
     let calls = sent(&wb, cx);
     assert!(
@@ -195,12 +210,9 @@ fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppCont
     );
 }
 
-/// Reads and searches fold into one line that a click opens; a single line's click opens
-/// that tool's attachment window, as `o` does.
 #[gpui::test]
 fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let ev = |e| Incoming::msg(ServerMsg::event(e));
     for (id, name, input) in [
         ("t0", "Read", json!({"file_path": "a.rs"})),
         ("t1", "Grep", json!({"pattern": "x"})),
@@ -210,34 +222,9 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
             json!({"file_path": "b.rs", "old_string": "a", "new_string": "b"}),
         ),
     ] {
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolUse {
-                node_id: 2,
-                id: id.into(),
-                name: name.into(),
-                input,
-                started_at: None,
-                text_offset: None,
-            }),
-        );
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolResult {
-                patch: vec![],
-                node_id: 2,
-                tool_use_id: id.into(),
-                content: "ok".into(),
-                is_error: false,
-                finished_at: None,
-            }),
-        );
+        tool_ran(&wb, cx, id, name, input);
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    // Items of node 2: the reply, then the summary line, then the edit.
+    draw(cx);
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l
@@ -249,8 +236,6 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     });
     let group: &'static str = Box::leak(format!("tools-{win}-{}", reply + 1).into_boxed_str());
     let edit: &'static str = Box::leak(format!("tool-{win}-{}-2", reply + 2).into_boxed_str());
-    // M32: a click on the finished group's line opens the tool panel on the chat's left edge,
-    // not rows in place; a row of it opens that tool's file window.
     sent(&wb, cx);
     click_on(cx, group);
     wb.read_with(cx, |t, _| {
@@ -268,10 +253,9 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t0")),
         "{calls:?}"
     );
-    // The same line again closes it, and so does Esc.
     click_on(cx, group);
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.tools_open())
+        assert!(!t.live_ref().unwrap().model.tools_open());
     });
     click_on(cx, group);
     wb.read_with(cx, |t, _| assert!(t.tools.panel.is_some()));
@@ -280,6 +264,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         assert!(t.tools.panel.is_none());
         assert!(!t.live_ref().unwrap().model.tools_open());
     });
+    camera_saved(&wb, cx);
     click_on(cx, edit);
     let calls = sent(&wb, cx);
     assert!(
@@ -287,9 +272,6 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         "{calls:?}"
     );
 
-    // The dash on a finished line minimises every finished tool line of every chat to a wrench
-    // after the sentence before it; this reply has no words, so they share a line of their own,
-    // their time and mark at its right; the `+` there brings them all back (UX page `setMin`).
     let min: &'static str = Box::leak(format!("tool-min-{win}-{}-2", reply + 2).into_boxed_str());
     let chip: &'static str = Box::leak(format!("wrench-{win}-{}-0", reply + 1).into_boxed_str());
     assert!(cx.debug_bounds(chip).is_none());
@@ -300,9 +282,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     ));
     click_on(cx, min);
     wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    // The lines fold shut over 220 ms (page `setMin`) before the wrenches stand in for them.
+    draw(cx);
     if !clerse_theme::motion::disabled() {
         assert!(
             cx.debug_bounds(chip).is_none(),
@@ -310,16 +290,12 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         );
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(
-                clerse_theme::motion::FOLD_MS + 20,
+                clerse_theme::motion::TOOL_FOLD.ms + 20,
             ));
         cx.run_until_parked();
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
-    // (debug bounds of lines that left are not cleared: the wrench being drawn is the proof.)
     assert!(cx.debug_bounds(chip).is_some());
-    // The dash stopped at mouse down: the line's own click (open its View) did not also
-    // fire, and no tool line is left in the scene.
     assert!(sent(&wb, cx).is_empty());
     wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
@@ -346,24 +322,11 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     ));
     click_on(cx, chip);
     wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
-/// Reply 2 makes a plan with its Task tools: "a" done, "b" to do.
 fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    incoming(
-        wb,
-        cx,
-        Incoming::msg(ServerMsg::event(Event::ToolUse {
-            node_id: 2,
-            id: "p".into(),
-            name: "TaskCreate".into(),
-            input: json!({"subject": "b"}),
-            started_at: None,
-            text_offset: None,
-        })),
-    );
+    tool_runs(wb, cx, "p", "TaskCreate", json!({"subject": "b"}));
     let task = |id: &str, status| clerse_protocol::PlanTask {
         id: id.into(),
         subject: id.into(),
@@ -384,7 +347,6 @@ fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     );
 }
 
-/// Reply 2 grows far taller than its window, which is read from the top.
 fn long_reply_read_from_top(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
@@ -396,11 +358,9 @@ fn long_reply_read_from_top(wb: &Entity<Workbench>, cx: &mut VisualTestContext) 
             w.scroll.set_offset(point(px(0.), px(0.)));
         });
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
-/// Index of the first item of window 1 that `pick` matches.
 fn item_of(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -415,8 +375,6 @@ fn item_of(
     })
 }
 
-/// The plan card, item `i` of window 1, as it shows (top, bottom; the list's child bounds are
-/// unscrolled, so the offset is added) and the window body's view.
 fn shown(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -429,18 +387,13 @@ fn shown(
     })
 }
 
-/// Far-off items are culled to spacers (A6) by where they show, scroll included: read at the
-/// end of a long reply, the plan card under it is drawn, not left a blank spacer (found by
-/// `dev/scripts/test/e2e.sh`: the plan turn's window showed an empty gap where its card was).
 #[gpui::test]
 fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    // The floating plan pill is always pinned at the top-right of the chat body (M41).
     long_reply_read_from_top(&wb, cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert!(item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_some());
+    draw(cx);
+    assert!(item_of(&wb, cx, |i| i.plan_card().is_some()).is_some());
     let view = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
     let pill = cx.debug_bounds("plan-pill");
     assert!(
@@ -448,38 +401,41 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
         "floating plan pill is pinned in view: {pill:?} vs {view:?}"
     );
     click_on(cx, "plan-pill");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let card = cx.debug_bounds("plan-dismiss");
     assert!(
         card.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
         "expanded plan card is drawn in view: {card:?} vs {view:?}"
     );
+    let of = |cx: &mut VisualTestContext, s| cx.debug_bounds(s).unwrap();
+    let (float, pin) = (of(cx, "plan-float"), of(cx, "plan-pin"));
+    let (left, right) = (
+        pin.left() - float.left(),
+        float.right() - card.unwrap().right(),
+    );
+    assert!((left - right).abs() < px(1.), "{left:?} {right:?}");
 }
 
-/// `scroll_to_item` onto a plan note that reopened the plan brings the floating pill back.
 #[gpui::test]
-fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppContext) {
+fn scrolling_to_a_reply_that_grew_while_culled_shows_its_end(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     long_reply_read_from_top(&wb, cx);
-    // (Looked up after the reply has words: the note now follows them.)
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).expect("the note");
     wb.update(cx, |t, cx| {
-        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
+        t.scroll_to(1, note, cx);
     });
     cx.run_until_parked();
-    let card = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).expect("the card");
-    let (top, bottom, view) = shown(&wb, cx, card);
+    let card = item_of(&wb, cx, |i| i.plan_card().is_some()).expect("the card");
+    let (_, bottom, view) = shown(&wb, cx, card);
     assert!(
-        top >= view.top() && bottom <= view.bottom(),
-        "{top:?}..{bottom:?} in {view:?}"
+        bottom > view.top() && bottom <= view.bottom(),
+        "{bottom:?} in {view:?}"
     );
     assert!(cx.debug_bounds("plan-pill").is_some());
 }
@@ -491,48 +447,45 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {
         wb.read_with(cx, |t, _| {
             t.scene.windows.iter().any(|w| match &w.body {
-                Body::Thread { items, .. } => items.iter().any(|i| match i {
-                    Item::Plan(_) => plan,
-                    // The note follows the reply's last words.
-                    i => !plan && i.plan_note() == Some((1, 2)),
-                }),
+                Body::Thread { items, .. } => items
+                    .iter()
+                    .any(|i| i.plan_note() == Some((1, 2)) && i.plan_card().is_some() == plan),
                 _ => false,
             })
         })
     };
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(has(&wb, cx, true));
     click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(has(&wb, cx, false), "the card became the note");
-    // A long reply above, read from the top: the card would come back below the fold.
     long_reply_read_from_top(&wb, cx);
-    // The note's own click (it is below the fold here, so not through the pointer).
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).unwrap();
     wb.update(cx, |t, cx| {
-        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
     });
     cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
-    let item = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).unwrap();
-    cx.update(|w, _| w.refresh());
+    let open = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).plan_open)
+    };
+    assert!(open(&wb, cx), "unfolded");
+    draw(cx);
+    click_on(cx, "plan-pill");
+    assert!(!open(&wb, cx));
+    wb.update(cx, |t, cx| {
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
+    });
     cx.run_until_parked();
-    let (top, bottom, view) = shown(&wb, cx, item);
-    assert!(
-        top >= view.origin.y && bottom <= view.bottom(),
-        "{top:?}..{bottom:?} in {view:?}"
-    );
+    assert!(open(&wb, cx) && has(&wb, cx, true));
 }
 
 #[gpui::test]
 fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     click_on(cx, "plan-pill");
     click_on(cx, "plan-pin");
@@ -548,7 +501,6 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         panic!("expected ViewCreate for Progress card: {calls:?}")
     };
     assert_eq!(item.kind, clerse_protocol::ViewKind::Progress);
-    // Once the daemon confirms the View, the plan card steps aside to its quiet note.
     let v = clerse_protocol::View {
         id: 9,
         project_id: 1,
@@ -557,6 +509,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         state: clerse_protocol::ViewState::Open,
         item: item.clone(),
         place: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     };
@@ -568,17 +521,15 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         t.live_mut().unwrap().dirty = true;
         cx.notify();
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
-        item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_none(),
+        item_of(&wb, cx, |i| i.plan_card().is_some()).is_none(),
         "plan card hidden while pinned"
     );
     assert!(
         item_of(&wb, cx, |i| i.plan_note() == Some((1, 2))).is_some(),
         "quiet Progress note stands in"
     );
-    // Minimise the Progress View, then click the quiet note: it reopens the pinned View.
     let mut min_v = v;
     min_v.state = clerse_protocol::ViewState::Minimised;
     wb.update(cx, |t, cx| {
@@ -589,8 +540,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         t.live_mut().unwrap().dirty = true;
         cx.notify();
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     click_on(cx, "plan-note");
     let calls = sent(&wb, cx);
@@ -607,8 +557,6 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
     );
 }
 
-/// A reply in pieces around a tool call: "edit" on any piece opens one editor with the whole text,
-/// and the saved edit is one piece.
 #[gpui::test]
 fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -620,6 +568,7 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
         n.content.tools = vec![clerse_protocol::ToolCall {
             id: "t0".into(),
             name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
             input: json!({"command": "ls"}),
             result: Some("ok".into()),
             text_offset: Some(6),
@@ -627,8 +576,7 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
         }];
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let of_reply = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             let l = t.live_ref().unwrap();
@@ -651,13 +599,12 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
     });
     assert_eq!(text, "First.\n\nDone.");
     wb.update_in(cx, |t, w, cx| {
-        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx);
     });
     cx.run_until_parked();
     assert_eq!(of_reply(cx), pieces, "cancelled: in pieces again");
 }
 
-/// A status longer than the room beside the branch tab ends in "…"; one that fits is whole.
 #[gpui::test]
 fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
     use clerse_theme::components::{composer_status, status_words};
@@ -681,10 +628,35 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
     }
 }
 
-/// Owner 2026-12-20 (5.png): a click on a message left a bar beside it, which the page never
-/// draws. Only j / k mark the message they pick (ux.html `.msel`): in a chat, a 3 px bar 11 px
-/// left of a bubble of yours, and nothing on a reply. (gpui keeps a selector's last bounds once
-/// drawn, so the mark's absence is read from the window, its presence from the frame.)
+#[gpui::test]
+fn a_diffs_head_keeps_its_gaps_and_ends_at_the_right(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    for w in [230., 290., 700.] {
+        cx.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(1600.), px(40.)),
+            |_, _| {
+                let head = clerse_theme::components::diff_head;
+                let head = head("crates/clerse-ui/src/views/input.rs", w, false, 4, 5, 2);
+                let row = gpui::div().w(clerse_theme::tokens::u(w)).child(head);
+                gpui::div()
+                    .flex()
+                    .child(row.debug_selector(|| "row".into()))
+            },
+        );
+        let row = cx.debug_bounds("row").unwrap();
+        let k = row.size.width / px(w);
+        let path = cx.debug_bounds("diff-path").unwrap();
+        let counts = cx.debug_bounds("diff-counts").unwrap();
+        let hunks = cx.debug_bounds("diff-hunks").unwrap();
+        let gap = clerse_theme::tokens::DIFF_HEAD_GAP * k;
+        assert!((counts.left() - path.right()).abs() >= px(gap - 1.), "{w}");
+        assert!(hunks.left() - counts.right() >= px(gap - 1.), "{w}");
+        let end = row.right() - hunks.right();
+        assert!((end - px(10. * k)).abs() < px(1.), "{w}: {end:?}");
+    }
+}
+
 #[gpui::test]
 fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -702,8 +674,7 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
     let (win, mine) = at(&wb, cx, 1);
     let (_, reply) = at(&wb, cx, 2);
     let marked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         wb.read_with(cx, |t, cx| {
             let w = t.windows[&win].read(cx);
             [mine, reply].map(|i| w.mark(i))
@@ -730,8 +701,6 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
         assert_eq!(marked(&wb, cx), [None, None], "a click marks nothing");
     }
     assert!(cx.debug_bounds("message-mark").is_none());
-    // k from the reply picks your message: the bar stands beside its bubble (right-aligned),
-    // not at the column's left edge.
     cx.simulate_keystrokes("k");
     assert_eq!(wb.read_with(cx, |t, _| t.cursor), Some((win, mine)));
     assert_eq!(
@@ -742,8 +711,6 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
     let row = cx
         .debug_bounds(sel(format!("msg-{win}-{mine}")))
         .expect("the message is drawn");
-    // The page's 3 px bar, at the scale the window is drawn at (fit on open may zoom it); its
-    // edges snap to device pixels (half px in tests).
     let k = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).drawn_scale());
     assert!(
         (f32::from(bar.size.width) - 3. * k).abs() <= 0.5,
@@ -753,8 +720,175 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
         bar.left() > row.left() + px(40.),
         "beside the bubble: {bar:?} in {row:?}"
     );
-    // j onto the reply: a chat's reply carries no mark.
     cx.simulate_keystrokes("j");
     assert_eq!(wb.read_with(cx, |t, _| t.cursor), Some((win, reply)));
     assert_eq!(marked(&wb, cx), [None, None]);
+}
+
+fn failed_on_codex(
+    cx: &mut TestAppContext,
+    more: impl FnOnce(&mut Model),
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Fix it".into();
+    for n in &mut m.nodes {
+        n.account_id = 4;
+    }
+    m.nodes[1].status = clerse_protocol::NodeStatus::Error;
+    m.nodes[1].content.error = Some("You've hit your usage limit".into());
+    more(&mut m);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    camera_saved(&wb, cx);
+    land_rows(&wb, cx);
+    (wb, cx)
+}
+
+fn resent_on(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protocol::TurnOptions {
+    match &sent(wb, cx)[..] {
+        [
+            Call::TurnResend {
+                node_id: 1,
+                options,
+                ..
+            },
+        ] => options.clone(),
+        calls => panic!("{calls:?}"),
+    }
+}
+
+#[gpui::test]
+fn retry_and_edit_run_on_what_the_text_box_shows(cx: &mut TestAppContext) {
+    let (wb, cx) = failed_on_codex(cx, |_| {});
+    click_on(cx, "composer-model");
+    draw(cx);
+    click_on(cx, "picker-account-0");
+    draw(cx);
+    click_on(cx, "picker-model-2");
+    draw(cx);
+    sent(&wb, cx);
+    let shown = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(shown.account_id, Some(1));
+    assert!(shown.model.is_some());
+
+    let cue = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let own = crate::app::picker::Own::first("");
+            t.controls.composer(1, own).cue
+        })
+    };
+    assert!(cue(cx).is_some(), "the next message reads the chat again");
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx), shown);
+    assert_eq!(cue(cx), None, "said until something is sent");
+    save_edit(&wb, cx);
+    assert_eq!(resent_on(&wb, cx), shown);
+}
+
+fn save_edit(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let (w, i) = wb.read_with(cx, |t, _| {
+        let of = &t.live_ref().unwrap().node_of_item;
+        *of.iter().find(|(_, n)| **n == 1).unwrap().0
+    });
+    wb.update_in(cx, |t, window, cx| {
+        t.start_msg_edit(w, i, window, cx);
+        let editor = t.msg_edit.as_ref().unwrap().editor.clone();
+        editor.update(cx, |e, cx| e.set_text("Fix it now", cx));
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Save, window, cx);
+    });
+}
+
+#[gpui::test]
+fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContext) {
+    use clerse_protocol::{Driver, FolderChoice, RpcError};
+    let ways = [
+        (1, "picker-account-2", Driver::Antigravity),
+        (4, "picker-account-0", Driver::Claude),
+    ];
+    for ((ran_on, pick, driver), edit) in ways.into_iter().flat_map(|w| [(w, false), (w, true)]) {
+        let says = format!("{ran_on} to {driver:?}, edit: {edit}");
+        let (wb, cx) = failed_on_codex(cx, |m| {
+            for n in &mut m.nodes {
+                n.account_id = ran_on;
+            }
+        });
+        for sel in ["composer-model", pick, "picker-model-0"] {
+            click_on(cx, sel);
+            draw(cx);
+        }
+        sent(&wb, cx);
+        match edit {
+            true => save_edit(&wb, cx),
+            false => click_on(cx, "retry"),
+        }
+        let calls = sent(&wb, cx);
+        let [again @ Call::TurnResend { .. }] = &calls[..] else {
+            panic!("{says}: {calls:?}");
+        };
+        let mut answered = |call: &Call, with| {
+            wb.update_in(cx, |t, w, cx| {
+                let mut next = vec![];
+                t.with_live(w, cx, |l| {
+                    next = l.model.on_response(call, with);
+                    l.dirty = true;
+                });
+                next
+            })
+        };
+        let get = Call::FolderGet {
+            project_id: 1,
+            driver,
+        };
+        let why = RpcError::folder_question(driver, "ask");
+        assert_eq!(
+            answered(again, Err(why)),
+            std::slice::from_ref(&get),
+            "{says}"
+        );
+        let mut record = json!({"project_id": 1, "driver": driver, "seen": "ab",
+            "files": ["AGENTS.md"], "found": [], "problems": []});
+        assert_eq!(answered(&get, Ok(record.clone())), [], "{says}");
+        draw(cx);
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                crate::state::MODAL_GRACE_MS + 50,
+            ));
+        click_on(cx, "folder-yes-1");
+        let yes = Call::FolderAnswer {
+            project_id: 1,
+            driver,
+            answer: FolderChoice::Yes,
+            seen: Some("ab".into()),
+        };
+        assert_eq!(sent(&wb, cx), std::slice::from_ref(&yes), "{says}");
+        record["answer"] = json!("yes");
+        let next = wb.update_in(cx, |t, w, cx| {
+            let mut next = vec![];
+            t.with_live(w, cx, |l| next = l.model.on_response(&yes, Ok(record)));
+            next
+        });
+        assert_eq!(next, calls, "{says}");
+        draw(cx);
+        assert_eq!(cx.debug_bounds("folder-yes-1"), None, "{says}");
+    }
+}
+
+#[gpui::test]
+fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
+    let (wb, cx) = failed_on_codex(cx, |_| {});
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx).account_id, Some(4));
+
+    let on_claude = |m: &mut Model| {
+        let more = [
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+        ];
+        m.nodes.extend(more);
+    };
+    let (wb, cx) = failed_on_codex(cx, on_claude);
+    click_on(cx, "retry");
+    assert_eq!(resent_on(&wb, cx).account_id, Some(1));
 }

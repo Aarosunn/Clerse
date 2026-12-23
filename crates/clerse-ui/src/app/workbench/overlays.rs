@@ -1,9 +1,8 @@
-//! Drawn on top of the canvas: the frame, the menu, help, add project and the splash.
-
 use super::*;
 
+const NOTICE_W: f32 = 620.;
+
 impl Workbench {
-    /// The canvas inside the clay frame, with its chrome.
     pub(crate) fn canvas_frame(
         &mut self,
         window: &mut Window,
@@ -14,44 +13,45 @@ impl Workbench {
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
         self.expand_opened(c, cx);
-        self.agents_opened(c);
+        self.sides_opened(cx);
         if self.on_canvas() {
             self.follow(c);
             self.fit_section(c, cx);
             self.restore_camera(c);
+            if self.live_ref().is_some_and(|l| l.dirty) {
+                window.request_animation_frame();
+            }
         }
         self.step_glide(window, cx);
         if self.glide.is_some() {
             self.key_pan.cancel();
-        } else if let Some((pan, running)) = self
-            .key_pan
-            .step((self.camera.pan.x, self.camera.pan.y), motion::disabled())
+        } else if !gpui::motion_held()
+            && let Some((pan, running)) = self
+                .key_pan
+                .step((self.camera.pan.x, self.camera.pan.y), motion::disabled())
         {
             self.camera.pan = point(pan.0, pan.1);
             if running {
                 window.request_animation_frame();
             }
         }
+        self.pin_expanded(c, cx);
         self.save_camera_later(cx);
-        // The dot stream advances once per frame and asks for the next frame only while a dot is
-        // lit or its nozzle is still catching up: at rest it costs nothing.
         let seconds = self.now_ms() / 1e3;
         if self.stream.step(seconds) {
             window.request_animation_frame();
         }
         let lit = self.stream.lit(seconds);
-        // Sections whose tiles move by themselves are drawn where their glide is now.
         let shown = self.motion.show(
             &self.scene,
             drawn_rects(&self.scene, &self.hidden),
             self.now_ms(),
             glide_ms,
         );
+        self.sections_move = shown.moving;
         if shown.moving {
             window.request_animation_frame();
         }
-        let rects = shown.rects;
-        // Sections, Views windows and lines fade into and out of the focus stage.
         let (now, stage) = (
             self.now_ms(),
             if self.scene.focus {
@@ -60,7 +60,7 @@ impl Workbench {
                 1.
             },
         );
-        let fade = motion::dur(motion::STAGE_FADE_MS);
+        let fade = motion::STAGE_FADE.dur();
         self.stage_fade.head_for(stage, now, fade, motion::ease_css);
         if self.stage_fade.running(now) {
             window.request_animation_frame();
@@ -73,27 +73,42 @@ impl Workbench {
             })
         };
         let views = self.views_parts(cx);
+        let (hand, mark) = self.carry_frame(&shown, window, cx);
+        self.tab_places.borrow_mut().clear();
         let cam = self.drawn_camera();
+        let scene = self.world_scene();
+        let moving = self.glide.is_some()
+            || self.key_pan.active()
+            || shown.moving
+            || self.stage_fade.running(now)
+            || self.windows.values().any(|w| w.read(cx).in_hold());
+        let typing = (self.composer_win).filter(|_| self.input.read(cx).focus.is_focused(window));
+        super::super::ui_map::scene(&self.scene, &self.view(), cam, moving, typing);
         let world = canvas(
             World {
-                scene: &self.scene,
+                scene: &scene,
                 windows: &self.windows,
                 anchors: &self.anchors,
                 last: &self.last,
                 routes: &self.routes,
-                rects: &rects,
+                rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                tiles: &shown.views,
+                flying: &shown.flying,
                 screen: c,
                 stream: lit,
                 stage: self.stage_fade.value(self.now_ms()),
                 on_section,
                 views,
+                hand,
+                mark,
+                renamed_in: self.renamed_in(),
+                glyphs: self.picture_zoom(),
+                held_titles: self.held_titles(cx),
             },
             cam,
         );
-        // Ctrl + wheel and a touchpad pinch zoom anywhere on the canvas, windows included: caught
-        // in the capture phase, before a window body scrolls or stops the event.
         let zoom_capture = {
             let this = cx.entity().downgrade();
             gpui::canvas(
@@ -113,7 +128,7 @@ impl Workbench {
                             cx.stop_propagation();
                         }
                     });
-                    let pinch = this.clone();
+                    let pinch = this;
                     window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
@@ -128,20 +143,9 @@ impl Workbench {
             .absolute()
             .size_0()
         };
-        let this = cx.entity().downgrade();
-        let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
-            this.update(cx, |t, cx| match a {
-                BarAction::ZoomIn => t.zoom_step(1., window, cx),
-                BarAction::ZoomOut => t.zoom_step(-1., window, cx),
-                BarAction::ZoomReset => t.zoom_step(0., window, cx),
-                BarAction::Focus => t.toggle(Toggle::Focus, cx),
-            })
-            .ok();
-        };
-        let focus = self.scene.focus;
         let pop = fit::popouts(c, self.scene.map_ask());
-        let offline = self.live_ref().is_some_and(|l| !l.model.connected);
-        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
+        let offline = self.live_ref().is_some_and(|l| l.model.is_away());
+        let frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
                     cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
@@ -151,93 +155,159 @@ impl Workbench {
             )
             .on_canvas(world)
             .on_canvas(zoom_capture)
-            .on_canvas(self.side_layer(c, &rects, window, cx))
-            .overlay({
-                let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
-                    .disconnected(offline)
-                    .logo_turn(self.logo_turn);
-                let rail = if self.add_open {
-                    let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
-                    rail.add_drawer(
-                        ADD_ROWS.to_vec(),
-                        move |i, w, cx| {
-                            a.update(cx, |t, cx| t.add_pick(i, w, cx)).ok();
-                        },
-                        move |_, cx| {
-                            b.update(cx, |t, cx| t.close_add(cx)).ok();
-                        },
-                    )
-                } else if self.add_leaving {
-                    rail.add_drawer_leaving(ADD_ROWS.to_vec())
-                } else {
-                    rail
-                };
-                if self.live_ref().is_some() {
-                    let this = cx.entity().downgrade();
-                    rail.on_action(move |a, w, cx| {
-                        this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
-                    })
-                } else {
-                    rail
-                }
-            })
-            .overlay(chrome::crumb(
-                &self.scene,
-                c,
-                pop.crumb_len,
-                {
-                    // Live only: the menu's home is where the workspace list lives.
-                    self.live_ref().is_some().then(|| {
-                        let this = cx.entity().downgrade();
-                        let f: chrome::Handler = Rc::new(move |w, cx| {
-                            this.update(cx, |t, cx| t.crumb_home(w, cx)).ok();
-                        });
-                        f
-                    })
-                },
-                (self.switcher_handler(cx), self.switcher.is_some()),
-            ))
+            .on_canvas(self.side_layer(c, &shown.rects, window, cx));
+        let live = self.live_ref().is_some();
+        let drawer = match (self.add_open, self.add_leaving) {
+            (true, _) => chrome::Drawer::Open,
+            (_, true) => chrome::Drawer::Leaving,
+            _ => chrome::Drawer::Closed,
+        };
+        let rail = chrome::RailShows {
+            inbox: self.scene.inbox,
+            offline,
+            logo_turn: self.logo_turn,
+            drawer,
+            live,
+        };
+        let frame = frame.overlay(self.parts.rail.show(rail, chrome::rail, cx));
+        let crumb = chrome::CrumbShows {
+            title: self.crumb_title(window, cx),
+            texts: [0, 1, 2].map(|i| chrome::crumb_text(&self.scene, i)),
+            canvas: c,
+            len: pop.crumb_len,
+            switcher_open: self.switcher.is_some(),
+            live,
+        };
+        let renamed = (self.renaming.as_ref()).filter(|f| f.at == FieldAt::Crumb);
+        let crumb = match renamed.map(|f| f.field("crumb-rename", cx)) {
+            Some(field) => chrome::crumb(&crumb, Some(field), &cx.entity().downgrade()),
+            None => (self.parts.crumb).show(crumb, |c, on, _, _| chrome::crumb(c, None, on), cx),
+        };
+        (self.parts.percent).set(chrome::zoom_label(&self.scene, self.camera));
+        let bar = chrome::BarShows {
+            percent: self.parts.percent.clone(),
+            focus: self.scene.focus,
+            canvas: c,
+            len: pop.bar_len,
+        };
+        let mut frame = (frame.overlay(crumb))
             .overlay(self.switcher_overlay(c, cx))
-            .overlay(chrome::bottom_bar(
-                chrome::zoom_label(&self.scene, self.camera),
-                focus,
-                c,
-                pop,
-                on_bar,
-            ));
+            .overlay(self.parts.bar.show(bar, chrome::bottom_bar, cx));
         if pop.minimap != fit::MapFit::None {
-            let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
-            // The dash folds the open map; the tab opens it only if it was folded (with no room
-            // it stays a tab: artifact `toggleMap`).
-            let flips = matches!(pop.minimap, fit::MapFit::Open { .. }) || !self.scene.minimap;
-            let on = chrome::MinimapInput {
-                toggle: Rc::new(move |_, cx| {
-                    if flips {
-                        a.update(cx, |t, cx| t.toggle(Toggle::Minimap, cx)).ok();
-                    }
-                }),
-                press: Rc::new(move |at, proj, w, cx| {
-                    b.update(cx, |t, cx| {
-                        t.map_drag = Some(proj);
-                        t.minimap_to(at, proj, w, cx);
-                    })
-                    .ok();
-                }),
-                frozen: self.map_drag,
+            let open = match pop.minimap {
+                fit::MapFit::Open { w } => Some(w),
+                _ => None,
             };
-            for e in chrome::minimap(&self.scene, &rects, cam, c, pop, Some(on)) {
-                frame = frame.overlay(e);
+            let head = chrome::MapHeadShows {
+                corner: (c.x + c.w, c.y + c.h),
+                open,
+                flips: open.is_some() || !self.scene.minimap,
+            };
+            frame = frame.overlay(self.parts.map_head.show(head, chrome::map_head, cx));
+            if let Some(w) = open {
+                let (rects, on) = (&shown.rects, cx.entity().downgrade());
+                let held = self.map_drag;
+                frame = frame.overlay(chrome::minimap(&self.scene, rects, cam, c, w, held, on));
             }
         }
         if self.scene.sample_data {
-            frame = frame.overlay(chrome::sample_tag());
+            let sample = self
+                .parts
+                .sample
+                .show((), |_, _, _, _| chrome::sample_tag(), cx);
+            frame = frame.overlay(sample);
+        }
+        if let Some(notice) = self.no_daemon_notice(c, cx) {
+            frame = frame.overlay(notice);
         }
         frame.into_any_element()
     }
 
-    /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
-    /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
-    /// countdown); `set_scene` only notifies when it changed.
+    pub(crate) fn no_daemon_notice(&self, c: Rect, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = &self.live_ref()?.model;
+        let no = model.unreachable()?;
+        let button = no.offers().map(|offer| {
+            let press = cx.listener(move |t, _: &gpui::ClickEvent, w, cx| {
+                t.with_live(w, cx, |l| {
+                    l.model
+                        .perform(crate::hub::live::Action::RestartDaemon(offer));
+                });
+            });
+            let button = ui::button(offer.label())
+                .icon(Icon::RotateCw)
+                .icon_size(14.)
+                .on_click(("canvas-restart", offer as usize), press);
+            let named = div().debug_selector(|| "canvas-restart".into());
+            named.child(button).into_any_element()
+        });
+        let (title, why) = (no.title(), no.why());
+        let empty = model.project.is_none();
+        let words = match empty {
+            true => ui::hub_empty(title, Some(&why), button),
+            false => ui::hub_notice(title, Some(&why), button)
+                .bg(color(clerse_theme::tokens::WINDOW))
+                .occlude(),
+        };
+        let place = div().absolute().flex();
+        let (place, words) = match empty {
+            true => (
+                (place.top_0().left_0().size_full())
+                    .items_center()
+                    .justify_center(),
+                words.max_w(u(NOTICE_W)),
+            ),
+            false => {
+                let r = fit::notice_room(c, NOTICE_W);
+                let place = place.left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h));
+                (place.items_end(), words)
+            }
+        };
+        let named = words.debug_selector(|| "canvas-no-daemon".into());
+        Some(place.child(named).into_any_element())
+    }
+
+    pub(crate) fn menu_layer(
+        &mut self,
+        shown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let now = self.now_ms();
+        let fresh = shown.then(|| self.menu(window, cx));
+        let view = self.menu_view.clone();
+        if shown && view.as_ref().is_some_and(|v| v.read(cx).bare()) {
+            self.menu_fade = motion::Tween::at_rest(1.);
+        } else if shown {
+            self.menu_fade.go(1., now, motion::HUB_IN);
+        } else {
+            self.menu_fade.go(0., now, motion::HUB_OUT);
+        }
+        let moving = self.menu_fade.running(now);
+        if moving {
+            window.request_animation_frame();
+        }
+        if !shown && !moving {
+            if let Some(v) = view {
+                v.update(cx, |m, _| m.leave());
+            }
+            return None;
+        }
+        let layer = match fresh {
+            Some(menu) => menu,
+            None => div().size_full().child(view?).into_any_element(),
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .opacity(self.menu_fade.value(now))
+                .child(layer)
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.live_ref() else {
             return div().into_any_element();
@@ -249,12 +319,12 @@ impl Workbench {
                 v.clone()
             }
             None => {
-                let v = cx.new(|_| crate::hub::view::MenuView::live(scene));
+                let v = cx.new(|_| crate::hub::view::MenuView::new(scene));
                 cx.subscribe_in(
                     &v,
                     window,
                     |t, _, c: &crate::hub::live::Click, window, cx| {
-                        t.menu_click(c.clone(), window, cx)
+                        t.menu_click(c.clone(), window, cx);
                     },
                 )
                 .detach();
@@ -262,18 +332,9 @@ impl Workbench {
                 v
             }
         };
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            // Clicks and the wheel stop here, not on the canvas windows underneath.
-            .occlude()
-            .child(view)
-            .into_any_element()
+        div().size_full().occlude().child(view).into_any_element()
     }
 
-    /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
     pub(crate) fn add_project_overlay(&self, h: f32) -> AnyElement {
         centred(
             h,
@@ -288,19 +349,57 @@ impl Workbench {
         )
     }
 
-    /// `?`: the canvas's keys on the Hub's keys sheet (menu.js `canvasKeys`). A press on the dim
-    /// closes it, as `?` and Esc do.
+    pub(crate) fn shell_ask_overlay(&self, h: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.live_ref()?.model.shell_ask.as_ref()?.shells.len();
+        let (runs, them) = match n {
+            1 => ("1 command still runs".to_string(), "it"),
+            n => (format!("{n} commands still run"), "them"),
+        };
+        let question = format!(
+            "{runs} in the background of this branch. Deleting the branch does not stop {them}; \
+             Settings, Daemon lists every running command."
+        );
+        let answer = |id, label: String, a: ShellAnswer| {
+            let click = cx.listener(move |t, _: &gpui::ClickEvent, _, cx| t.answer_shells(a, cx));
+            (ui::question_answer(id, label).on_click(click)).into_any_element()
+        };
+        let stop = format!("Stop {them} and delete the branch");
+        let leave = format!("Delete the branch, leave {them} running");
+        let answers = vec![
+            answer("shells-stop", stop, ShellAnswer::Stop),
+            answer("shells-leave", leave, ShellAnswer::Leave),
+            answer(
+                "shells-cancel",
+                "Keep the branch".into(),
+                ShellAnswer::Cancel,
+            ),
+        ];
+        let sheet = centred(h, ui::question_sheet(question, answers), 140.);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .child(sheet)
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn answer_shells(&mut self, a: ShellAnswer, cx: &mut Context<Self>) {
+        self.with_shells(cx, |m| m.answer_shells(a));
+    }
+
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let sheet = crate::hub::view::keys_sheet_element(
             &canvas_keys(),
             ui::KeysGrid::CANVAS,
             move |_, cx| {
-                me.update(cx, |t, cx| t.close_help(cx)).ok();
+                me.update(cx, super::Workbench::close_help).ok();
             },
         );
-        // Its host ends over the bottom bar (`.cm-keyshost{bottom:34px}`): the sheet and its
-        // dim stand on that line.
         div()
             .absolute()
             .top_0()
@@ -311,7 +410,6 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// Hide the keys sheet.
     pub(crate) fn close_help(&mut self, cx: &mut Context<Self>) {
         self.keys_fixture = false;
         if let Some(l) = self.live_mut() {
@@ -320,26 +418,23 @@ impl Workbench {
         }
     }
 
-    /// The launch screen: the brick mark centred on the canvas colour over the whole window,
-    /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
-    /// static). It leaves, onto Home, once the launch has played and the first project list is in.
-    /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let loaded = self.live_ref().is_some_and(|l| l.model.loaded);
+        let loaded = self.live_ref().is_some_and(|l| l.model.ready());
         let now = cx.background_executor().now();
-        let phase = self.splash.as_mut()?.phase(now, loaded);
+        let splash = self.splash.as_mut()?;
+        if motion::disabled() {
+            splash.still();
+        }
+        let phase = splash.phase(now, loaded);
         if phase == SplashPhase::Gone {
             self.splash = None;
             self.splash_keys = None;
             return None;
         }
-        // The mark moves in every phase: the launch, then it hovers with the eye turning while
-        // the daemon is not up, and keeps moving as it fades. With motion off it rests and no
-        // frame is requested (the launch and the fade take no time then).
         let moving = !motion::disabled();
         if moving {
             window.request_animation_frame();
@@ -348,17 +443,17 @@ impl Workbench {
             let at = s.frozen().or(moving.then(|| s.seconds(now)));
             at.map(mark::launch_pose)
         });
-        // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
         let m = mark(u(190.)).pose(pose);
+        let skippable = self.splash.as_ref().is_some_and(|s| s.skippable(now));
         let el = div()
             .id("splash")
+            .debug_selector(|| if skippable { "splash" } else { "splash-busy" }.into())
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .bg(color(CANVAS))
+            .bg(color(SPLASH_BG))
             .occlude()
-            // A press skips it (a key too: `Workbench::show_splash`).
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|t, _, _, cx| {
@@ -377,22 +472,13 @@ impl Workbench {
                     .child(ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")),
             );
         Some(match phase {
-            SplashPhase::Leaving => motion::animate_eased(
-                el,
-                "splash-out",
-                motion::dur(motion::SPLASH_OUT_MS),
-                |t| t,
-                |d, t| d.opacity(motion::splash_out(t)),
-            ),
+            SplashPhase::Leaving => motion::play(el, "splash-out", motion::SPLASH_OUT, |d, e| {
+                d.opacity(1. - e)
+            }),
             _ => el.into_any_element(),
         })
     }
 
-    /// A press or key while the splash shows: it leaves now (unless it is in its first moment or
-    /// already leaving, [`Splash::skip`]). Every press and key while it shows is its own, so none
-    /// reaches the canvas or Hub under it.
-    ///
-    /// [`Splash::skip`]: crate::chat::live::Splash::skip
     pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.splash.as_mut() else {
             return;
@@ -404,8 +490,6 @@ impl Workbench {
     }
 }
 
-/// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
-/// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
 pub(crate) fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
     let (top, max_h) = fit::sheet_top(h, top);
     ui::scrim()
@@ -417,7 +501,6 @@ pub(crate) fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The canvas's keys, in the artifact's order (index.html `CANVAS_KEYS`; a test compares them).
 pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
     use crate::hub::model::{KeyGroup, KeysSheet};
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
@@ -431,11 +514,11 @@ pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
         title: "Keys: canvas".to_string(),
         groups: vec![
             group(
-                "Claude asks",
+                "An agent asks",
                 &[
                     ("y a n d", "Answer a permission card"),
                     ("r", "Reply to a permission card"),
-                    ("1-9", "Answer Claude's question"),
+                    ("1-9", "Answer its question"),
                     ("ctrl c", "Stop the running turn"),
                     ("ctrl m", "Model and effort"),
                 ],

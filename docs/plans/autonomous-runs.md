@@ -1,8 +1,11 @@
 # Autonomous runs: rules and lessons
 
-Reusable rules from the four finished hands-off runs (port run 1 and 2, 2026-12-08/10; UX run, 2026-12-15;
-overnight run 3, 2026-12-19). Their plans are in git history (tag `pre-cleanup-2026-12-20`: `docs/plans/port-run.md`,
-`port-run-2.md`, `overnight-run.md`, `ux-run.md`, `port-gap-map.md`); their records too (`docs/status/PROGRESS.md`).
+Reusable rules from the five finished hands-off runs (port run 1 and 2, 2026-12-08/10; UX run, 2026-12-15;
+overnight run 3, 2026-12-19; v0.2.0 run, 2026-12-21/23). Plans and records are in git history: the first four at tag
+`pre-cleanup-2026-12-20` (`docs/plans/*-run*.md`, `docs/status/PROGRESS.md`), the last at tag `v0.2.0`
+(`docs/plans/v020-run.md`, `docs/status/overnight-run-state.md`, `docs/status/speed-log.md`).
+
+A run's own plan wins where it differs from this file.
 
 A run is autonomous only when the owner approved its plan in `docs/plans/` (`CLAUDE.md` "Approved autonomous runs").
 Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE.md` always apply.
@@ -16,6 +19,20 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
 - Checks (below), lanes if any, deliverables for the owner (one-page report, pictures first).
 - A work list of rows, not prose: one behaviour per row with its source, status and proof.
 
+### Template
+```
+# <name> run: <what it is for>
+Status: approved by the owner, <date>. State: <file>. Ends <date and time>, or when <finish line>.
+## Goal            one paragraph; sources in order; what is dropped first when time runs out, and what never
+## Owner decisions limits on money, quota, push, dependencies, quiet hours
+## Phases          # | phase | when | done when
+## Work            row | what | source | needs | files (one builder per row, files keep builders apart)
+## Numbers         metric | today, measured | goal | known floor
+## Who does what   which account builds, reviews, tests; how many at once
+## Machine         compiles at once, disk and memory limits
+## Before the first builder   ledger row, tag, state file, watchdog
+```
+
 ## Runners and helpers (`.runs/`, git-ignored, machine-local)
 | Helper | Use |
 |---|---|
@@ -27,6 +44,9 @@ Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE
 | `bin/cap-run` | run tests, the app or the daemon under a memory and time cap |
 | `bin/real-claude` | `CLERSE_CLAUDE_BIN` for real tests: claude2 through `dev/scripts/real/claude-capped.sh` |
 | `run3/gate <n> "<msg>"` | merge gate for lane n: merge main, build, test the crates in the diff, merge to main (needs `.runs/wt-<n>`, see Lanes) |
+| `run3/gate-many`, `run3/after-merge` | finished parts go through one gate together; then the app is clicked through |
+| `run3/rows-main`, `run3/speed`, `run3/trim`, `run3/waitc2` | full behaviour pass; the hour in numbers; delete unused caches; wake me when a claude2 job ends |
+| `bin/real-codex`, `bin/real-claude-long`, `bin/real-spent` | real Codex with a turn limit; one long real Claude session; dollars so far |
 | `run3/launch <name> <cmd...>` | start a job in its own systemd user unit (survives a headless turn) |
 | `dev/scripts/runs/watchdog.sh` | watchdog timer (below) |
 
@@ -39,8 +59,8 @@ Check at the start of a run which accounts still work (the owner said not all of
   effort; high only on a batch's third attempt.
 - agy (Gemini AI Pro, student plan, `run-agy`): Gemini models only, never its Claude models. The models offered change
   per sign-in: run `agy models` and `agy usage` before planning.
-- codex (ChatGPT Plus, `run-codex`): small quota; chores and reading only. A run never depends on it.
-- At most 2 builders at once on this machine. Never stop a running builder to save quota: when a limit stops one, wait
+- codex (ChatGPT Plus, `run-codex`): reviews and tests, never code. A run never depends on it.
+- How many builders at once: the run plan says (2 when it does not). Never stop a running builder to save quota: when a limit stops one, wait
   for the reset and resume (`run-retry`). If an account is out, its next batch goes to another; do not idle a lane.
 
 ## Checks
@@ -50,7 +70,7 @@ Check at the start of a run which accounts still work (the owner said not all of
 - `dev/scripts/test/e2e.sh`: at a part's end and in every batch that changes a flow it drives; that batch updates it.
 - Never weaken, skip or delete a test, lint or assertion. A test of behaviour the design changed is rewritten.
 - Failing batch: up to 3 root-cause attempts (third at high effort or Opus), then `git revert` it (never reset),
-  log it in the state file and `docs/status/UNSETTLED.md`, mark dependents blocked, move on.
+  log it in the state file and `docs/status/v030-list.md`, mark dependents blocked, move on.
 
 ## Working rules (copy into every builder brief)
 From a session where 15 minutes of edits took 3 hours because of test overhead.
@@ -89,7 +109,9 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 - Heartbeat: `touch .runs/run3/heartbeat` at every step. Long jobs write their pid to
   `.runs/logs/<name>.pid` so the watchdog knows work is alive.
 - Watchdog (`dev/scripts/runs/watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
-  resumes the session headless when the heartbeat is over 15 minutes old and no job is alive. Start:
+  resumes the session headless when the heartbeat is over 15 minutes old and no job is alive and writing. It lists jobs
+  silent for 45 minutes in `.runs/run3/stuck`, holds new compiles (`pause-builds`) under 25 GB of disk or 6 GB of
+  memory, and stops resuming after the state file's `until: YYYY-MM-DD HH:MM`. Start:
   `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/dev/scripts/runs/watchdog.sh"`. Stop the timer at
   the end (`systemctl --user stop run-watchdog.timer`).
 - Sleep inhibitor for the night: `systemd-run --user --unit=port-inhibit systemd-inhibit --what=idle:sleep sleep 14h`.
@@ -117,3 +139,39 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
 - One protocol record has one writer lane; merges are merge commits per batch (no squash), so lanes can take `main`
   without rebasing.
 - The orchestrator reads stats and tails only, never full diffs, to save its own 5-hour window.
+
+### From the v0.2.0 run (43 hours, 3,675 tests at the end)
+**What to do from the first hour**
+- Real use and outside reviews. Testers who work in the app like a person found what no test did. One 15-minute Codex review found
+  as much as an hour of ours: of its first 16 candidates 12 were confirmed in the first round, none refuted. Both began only on the second evening.
+- Write the comment and lint rules into the first brief. 26,000 comment lines had to be cut afterwards.
+- Set goals after the first measurement and with the known floor. The 10x goals were set before; 11 of 31 were met.
+- Ask what is good enough before the end. "95 % of ordinary use; only lost work, unapproved actions or a stuck app count" ended the
+  search for ever rarer faults.
+
+**What limits the speed changes; look each hour which one it is**
+- Usage: do not let two accounts run empty together. Have briefs ready before a reset. A finished job must wake the orchestrator.
+- Processor: check its power limit first. At 15 W a compile took 71 s, at 45 W 34 s, and nobody looked for nine hours.
+- Compiles: 4 at once; short ones first. Seven builders filled them; nine only waited (71 minutes in one hour).
+- Checks: gather parts that are ready into one check. Alone, each cost 3 to 5 minutes. After five in one lump a failure is hard to place.
+- Disk: keep 35 GB free. Delete the build folder of a finished lane at once. Caches deleted every few minutes make every build slow.
+
+**Builders**
+- Write the whole part, then compile. Test the crates it touched; the check runs everything.
+- Merge main once, as the last step. One part at a time changes the documents.
+- Search for tests that state a rule before changing the rule.
+- A report names exact places: that made most fixes take under 30 minutes.
+
+**Tests and scripts**
+- A test that reads the wall clock fails under load. Fix its cause at the first failure; it holds up every other lane.
+- A hanging test ends after two minutes in the gate (nextest profile `gate`).
+- Click through the app after every merge and run the full behaviour pass every few hours, in parallel jobs.
+- Replace a shared script with `install -m 755` and try it once. A missing executable flag stopped every build.
+
+**Measuring**
+- Both versions back to back, on a quiet machine with the same power limit; one rehearsal before the real one.
+- Two daemons that run from the same file share its pages: give each a copy of its own.
+
+**At the end**
+- Look for processes that still run from the run's folders (`/proc/*/cwd`). Three test sessions were found waiting five hours later.
+- Save unmerged branches and unsaved files, then delete lanes, build folders and scratch. The last run left 100 GB.

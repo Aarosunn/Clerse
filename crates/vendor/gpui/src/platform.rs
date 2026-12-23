@@ -38,7 +38,7 @@ pub(crate) mod scap_screen_capture;
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Font, FontId, FontMetrics, FontRun,
-    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, LineLayout, Pixels, PlatformInput,
+    ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, Layer, LineLayout, Pixels, Placement, PlatformInput,
     Point, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
     ShapedRun, SharedString, Size, SvgRenderer, SvgSize, SystemWindowTab, Task, TaskLabel, Window,
     WindowControlArea, hash, point, px, size,
@@ -589,6 +589,14 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
+    /// Whether a line at another font size is the same line scaled (no hinting, no tracking by
+    /// size), so that it need not be shaped again when only the size changes.
+    fn scales_with_font_size(&self) -> bool {
+        false
+    }
+    /// Forgets the texts it has shaped and the pictures it has made of glyphs. Both are asked for
+    /// again only when they are in no frame and no atlas.
+    fn forget_shaped(&self) {}
 }
 
 pub(crate) struct NoopTextSystem;
@@ -661,6 +669,10 @@ impl PlatformTextSystem for NoopTextSystem {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
         Ok((raster_bounds.size, Vec::new()))
+    }
+
+    fn scales_with_font_size(&self) -> bool {
+        true
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {
@@ -853,6 +865,10 @@ impl From<TileId> for etagere::AllocId {
 pub(crate) struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
+    /// The layer the handler was painted in, which wants it back for the next frame.
+    pub(crate) layer: Option<Rc<Layer>>,
+    /// How far that layer stands from the positions the handler knows.
+    place: Placement,
 }
 
 #[cfg_attr(
@@ -864,7 +880,16 @@ pub(crate) struct PlatformInputHandler {
 )]
 impl PlatformInputHandler {
     pub fn new(cx: AsyncWindowContext, handler: Box<dyn InputHandler>) -> Self {
-        Self { cx, handler }
+        Self {
+            cx,
+            handler,
+            layer: None,
+            place: Placement::default(),
+        }
+    }
+
+    pub(crate) fn set_place(&mut self, place: Placement) {
+        self.place = place;
     }
 
     fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
@@ -939,10 +964,12 @@ impl PlatformInputHandler {
     }
 
     fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
-        self.cx
+        let bounds = self
+            .cx
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
-            .flatten()
+            .flatten()?;
+        Some(self.place.bounds(bounds))
     }
 
     #[allow(dead_code)]
@@ -956,7 +983,7 @@ impl PlatformInputHandler {
 
     pub fn selected_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
         let selection = self.handler.selected_text_range(true, window, cx)?;
-        self.handler.bounds_for_range(
+        let bounds = self.handler.bounds_for_range(
             if selection.reversed {
                 selection.range.start..selection.range.start
             } else {
@@ -964,11 +991,13 @@ impl PlatformInputHandler {
             },
             window,
             cx,
-        )
+        )?;
+        Some(self.place.bounds(bounds))
     }
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = self.place.undo(point);
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()
@@ -1512,6 +1541,8 @@ pub enum ClipboardEntry {
     String(ClipboardString),
     /// An image entry
     Image(Image),
+    /// Files, copied in a file manager
+    ExternalPaths(crate::ExternalPaths),
 }
 
 impl ClipboardItem {
@@ -1601,6 +1632,12 @@ impl From<String> for ClipboardEntry {
 impl From<Image> for ClipboardEntry {
     fn from(value: Image) -> Self {
         Self::Image(value)
+    }
+}
+
+impl From<Vec<ClipboardEntry>> for ClipboardItem {
+    fn from(entries: Vec<ClipboardEntry>) -> Self {
+        Self { entries }
     }
 }
 
@@ -1737,6 +1774,14 @@ impl Image {
     /// Use the GPUI `remove_asset` API to drop this image, if possible.
     pub fn remove_asset(self: Arc<Self>, cx: &mut App) {
         ImageSource::Image(self).remove_asset(cx);
+    }
+
+    /// Forgets the decoded image: its memory, and its place on the GPU in every window. Nothing may
+    /// show it any more, or it is decoded again.
+    pub fn free(self: Arc<Self>, cx: &mut App) {
+        if let Some(Ok(image)) = ImageSource::Image(self).take_asset(cx) {
+            cx.drop_image(image, None);
+        }
     }
 
     /// Convert the clipboard image to an `ImageData` object.

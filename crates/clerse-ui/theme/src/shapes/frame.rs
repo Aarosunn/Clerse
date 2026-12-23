@@ -1,11 +1,5 @@
-//! The canvas frame with its notches, the rail drawer and the side popouts.
-
 use super::*;
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, size};
-
-// ---------------------------------------------------------------------------------------------
-// Canvas frame with popouts.
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -23,12 +17,8 @@ pub enum Corner {
     BottomLeft,
 }
 
-/// A frame piece cut into the canvas outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Notch {
-    /// Popout from an edge: `start` is measured from the canvas rect's left (top/bottom edges) or
-    /// top (left/right edges), `length` along the edge, `depth` into the canvas. `corner` rounds its
-    /// two convex outer corners, `fillet` the two concave joins with the frame edge.
     Edge {
         edge: Edge,
         start: Pixels,
@@ -37,7 +27,6 @@ pub enum Notch {
         corner: Pixels,
         fillet: Pixels,
     },
-    /// Piece filling a canvas corner (the minimap): `width` x `height`, one convex corner, two fillets.
     Corner {
         corner: Corner,
         width: Pixels,
@@ -47,7 +36,6 @@ pub enum Notch {
     },
 }
 
-/// The canvas outline: `rect` with corner radius `radius`, minus the notches. Closed, clockwise.
 pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -> Option<Outline> {
     let b = bf(rect);
     let (l, t, r, btm) = (
@@ -59,7 +47,6 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
     let rad = f(radius);
     let mut pts: Vec<P> = Vec::new();
     let mut rs: Vec<f32> = Vec::new();
-    // Clockwise: TL corner, top edge, TR, right edge, BR, bottom edge, BL, left edge.
     let order = [
         (Corner::TopLeft, Edge::Top),
         (Corner::TopRight, Edge::Right),
@@ -67,8 +54,6 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
         (Corner::BottomLeft, Edge::Left),
     ];
     for (c, e) in order {
-        // Corner (or corner notch). Local frame: corner point, then unit vectors along the incoming
-        // edge (a) and the outgoing edge (b), both pointing away from the corner.
         let (cp, a, bv) = match c {
             Corner::TopLeft => (point(l, t), point(0., 1.), point(1., 0.)),
             Corner::TopRight => (point(r, t), point(-1., 0.), point(0., 1.)),
@@ -87,7 +72,6 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
         });
         match cn {
             Some((w, h, nr, fl)) => {
-                // `a` vertical: the incoming edge is a side, so its run is the piece's height.
                 let (along_a, along_b) = if a.x == 0. {
                     (f(h), f(w))
                 } else {
@@ -103,7 +87,6 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
                 rs.push(rad);
             }
         }
-        // Edge notches, in travel order.
         let mut ns: Vec<_> = notches
             .iter()
             .filter_map(|n| match *n {
@@ -144,37 +127,37 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
     round_corners(&pts, &rs, true)
 }
 
-/// Paint the clay frame: everything in `window_bounds` outside `canvas`. Paint it after the canvas
-/// surface and dots, so the popouts cover them.
+thread_local! {
+    static FRAME: RefCell<Kept<(Bounds<Pixels>, Outline)>> = const { RefCell::new(Kept::new()) };
+}
+
 pub fn paint_frame(
     window: &mut Window,
     window_bounds: Bounds<Pixels>,
     canvas: &Outline,
     color: Hsla,
 ) {
-    let mut b = PathBuilder::fill();
-    let o = window_bounds.origin;
-    let s = window_bounds.size;
-    // Outer rect counter-clockwise, canvas clockwise: the canvas is a hole under either fill rule.
-    b.move_to(o);
-    b.line_to(point(o.x, o.y + s.height));
-    b.line_to(point(o.x + s.width, o.y + s.height));
-    b.line_to(point(o.x + s.width, o.y));
-    b.close();
-    canvas.add_to(&mut b);
-    if let Ok(path) = b.build() {
+    let path = FRAME.with_borrow_mut(|kept| {
+        let cut = || {
+            let mut b = PathBuilder::fill();
+            let o = window_bounds.origin;
+            let s = window_bounds.size;
+            b.move_to(o);
+            b.line_to(point(o.x, o.y + s.height));
+            b.line_to(point(o.x + s.width, o.y + s.height));
+            b.line_to(point(o.x + s.width, o.y));
+            b.close();
+            canvas.add_to(&mut b);
+            Some(((window_bounds, canvas.clone()), b.build().ok()?))
+        };
+        let path = kept.path(|(w, c)| *w == window_bounds && c == canvas, cut);
+        path.cloned()
+    });
+    if let Some(path) = path {
         window.paint_path(path, color);
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Rail drawer.
-// ---------------------------------------------------------------------------------------------
-
-/// The rail's Add drawer: `panel` is its rectangle, whose left edge sits on the rail's right edge.
-/// Right corners are convex (`radius`); at the left the clay flares `fillet` px above and below
-/// the panel along the rail edge with concave arcs, so the drawer reads as growing out of the
-/// rail. Closed, clockwise; the flares make it `2 * fillet` taller than `panel`.
 pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
     let b = bf(panel);
     let (x0, y0, x1, y1) = (
@@ -216,7 +199,6 @@ pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Out
     }
 }
 
-/// Fill [`rail_drawer`].
 pub fn paint_rail_drawer(
     window: &mut Window,
     panel: Bounds<Pixels>,
@@ -234,11 +216,6 @@ pub(super) fn bf(b: Bounds<Pixels>) -> Bounds<f32> {
     )
 }
 
-// ---------------------------------------------------------------------------------------------
-// Side popouts (the btw panel) and the hover half-ring.
-// ---------------------------------------------------------------------------------------------
-
-/// `o` mirrored about the vertical line x = `axis` (its arcs turn the other way).
 pub fn mirror_x(o: &Outline, axis: f32) -> Outline {
     let m = |p: P| point(2. * axis - p.x, p.y);
     Outline {
@@ -259,8 +236,6 @@ pub fn mirror_x(o: &Outline, axis: f32) -> Outline {
     }
 }
 
-/// The hairline of a popout built closed with its last segment along the edge it grows from:
-/// the same path without that segment, open (the edge itself is the window's border).
 pub fn rim(o: &Outline) -> Outline {
     let mut segs = o.segs.clone();
     segs.pop();
@@ -271,29 +246,12 @@ pub fn rim(o: &Outline) -> Outline {
     }
 }
 
-/// Which way a side popout grows out of a window edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
+pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
+    let edge = panel.origin.x + panel.size.width;
+    let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
+    mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
 }
 
-/// A panel growing out of a vertical window edge: `panel` is its rectangle, touching the edge on
-/// the `side` it grows away from (Left: its right edge is the window's left edge). Outer corners
-/// convex (`radius`), concave `fillet` joins above and below along the edge, like the rail
-/// drawer. Closed; the last segment runs along the edge.
-pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels, side: Side) -> Outline {
-    match side {
-        Side::Right => rail_drawer(panel, radius, fillet),
-        Side::Left => {
-            let edge = panel.origin.x + panel.size.width;
-            let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
-            mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
-        }
-    }
-}
-
-/// Fill `o` with `fill`, then stroke its [`rim`] with `line` (`width`, 1 px floor).
 pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, width: Pixels) {
     let edge = rim(&o);
     paint_outline(window, Some(o), None, fill);

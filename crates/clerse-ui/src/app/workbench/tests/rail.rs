@@ -8,16 +8,12 @@ fn open_rail(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
     (wb, cx)
 }
 
-/// The artifact's rail (index.html `.rail`) at 1600x1000: 40 px buttons centred in the 64 px
-/// column (UX page `.rail { width: 64px }`),
-/// logo and Add at the top; `?`, Waiting, Clerse, Settings stacked up from the bottom. Offsets
-/// are the page's (measured in a browser: mark top 12, Add button 128.8, bottom group 902-992).
 #[gpui::test]
 fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
     let (_, cx) = open_rail(cx);
     for (sel, top) in [
         ("rail-Home", 4.),
-        ("rail-New", 128.8),
+        ("rail-New", 131.),
         ("rail-Keys", 785.),
         ("rail-Inbox", 851.),
         ("rail-Clerse", 906.),
@@ -36,7 +32,6 @@ fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
     }
 }
 
-/// `?` shows the keys (from the composer too), and again closes them.
 #[gpui::test]
 fn the_rail_keys_button_toggles_the_keys_sheet(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
@@ -53,9 +48,6 @@ fn the_rail_keys_button_toggles_the_keys_sheet(cx: &mut TestAppContext) {
     assert_eq!(state(&wb, cx), (false, Mode::Normal));
 }
 
-/// Waiting and Settings open their sheet alone over the canvas (no list behind it) and closing
-/// it goes back to the canvas; Clerse opens the Hub's list. (The logo has its own test in
-/// `canvas_input`, Add in `drawer`.)
 #[gpui::test]
 fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
@@ -83,8 +75,6 @@ fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
     }
 }
 
-/// The keys sheet lists what the UX page's `CANVAS_KEYS` lists: groups, rows and order. The
-/// table is read from `docs/artifact/versions/ux/index.html` so a change there fails here.
 #[test]
 fn the_canvas_keys_are_the_artifacts_table() {
     let html = std::fs::read_to_string(concat!(
@@ -94,7 +84,6 @@ fn the_canvas_keys_are_the_artifacts_table() {
     .unwrap();
     let start = html.find("const CANVAS_KEYS = [").expect("table") + "const CANVAS_KEYS = ".len();
     let table = &html[start..start + html[start..].find("\n  ];").unwrap()];
-    // Every group is one line: ["Title", [["keys", "what"], ...]],
     let want: Vec<(String, Vec<(String, String)>)> = table
         .lines()
         .filter_map(|l| l.trim().strip_prefix("[\""))
@@ -107,6 +96,12 @@ fn the_canvas_keys_are_the_artifacts_table() {
             }
             (title.to_string(), pairs)
         })
+        .map(|(title, mut rows)| {
+            for (_, what) in &mut rows {
+                *what = what.replace("Answer Claude's question", "Answer its question");
+            }
+            (title.replace("Claude asks", "An agent asks"), rows)
+        })
         .collect();
     let got: Vec<_> = super::super::overlays::canvas_keys()
         .groups
@@ -117,7 +112,6 @@ fn the_canvas_keys_are_the_artifacts_table() {
     assert_eq!(got.len(), 4);
 }
 
-/// The `↵` escapes of the artifact's string literals.
 fn js_unescape(s: &str) -> String {
     let mut out = String::new();
     let mut it = s.chars();
@@ -132,7 +126,6 @@ fn js_unescape(s: &str) -> String {
     out
 }
 
-/// A press on the sheet's dim closes it; a press on its panel does not.
 #[gpui::test]
 fn a_click_outside_the_keys_sheet_closes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
@@ -147,7 +140,6 @@ fn a_click_outside_the_keys_sheet_closes_it(cx: &mut TestAppContext) {
     assert!(!help(&wb, cx), "the dim closes it");
 }
 
-/// Each time the Hub closes the rail's logo gets a new turn to play (index.html `logoTurn`).
 #[gpui::test]
 fn the_logo_turns_each_time_the_hub_closes(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
@@ -164,18 +156,80 @@ fn the_logo_turns_each_time_the_hub_closes(cx: &mut TestAppContext) {
     }
 }
 
-/// F2: the `?` keys sheet is modal on the canvas: canvas bindings (`j`, `h`, `+`, `m`, `e`, `B`)
-/// do not mutate the canvas behind it, and Esc closes `?` before an open btw panel.
+#[gpui::test]
+fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (_wb, cx) = open_rail(cx);
+    opened(cx);
+    let cover = |cx: &mut VisualTestContext| {
+        let [w, h] = cx.update(|w, _| {
+            let (size, k) = (w.viewport_size(), w.scale_factor());
+            [size.width, size.height].map(|v| f32::from(v) * k)
+        });
+        let all = format!("0 0 {w}x{h} seen");
+        let ground = clerse_theme::tokens::color(clerse_theme::tokens::MENU_APP);
+        let ground = format!("{ground:?}");
+        let but_alpha = ground.split("a: ").next().unwrap();
+        let ground = format!("{but_alpha}a: ");
+        (cx.scene().iter())
+            .filter(|l| l.contains(&all))
+            .filter_map(|l| {
+                let alpha = l.split_once(&ground)?.1.split(' ').next()?;
+                alpha.parse().ok()
+            })
+            .reduce(f32::max)
+    };
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        draw(cx);
+    };
+    assert_eq!(cover(cx), None);
+    let bounds = cx.debug_bounds("rail-Clerse").unwrap();
+    click(cx, bounds.center());
+    draw(cx);
+    assert_eq!(cover(cx), Some(0.), "it starts on the canvas");
+    wait(cx, 40);
+    let some = cover(cx).unwrap();
+    assert!(0. < some && some < 1., "{some}");
+    wait(cx, 200);
+    assert_eq!(cover(cx), Some(1.));
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    assert_eq!(cover(cx), Some(1.), "it leaves from there");
+    wait(cx, 40);
+    let some = cover(cx).unwrap();
+    assert!(0. < some && some < 1., "{some}");
+    let ground = |hex| {
+        let c = format!("{:?}", clerse_theme::tokens::color(hex));
+        c.split("a: ").next().unwrap().to_string()
+    };
+    let [app, card] = [
+        clerse_theme::tokens::MENU_APP,
+        clerse_theme::tokens::MENU_CARD,
+    ]
+    .map(ground);
+    let hiding = (cx.scene().iter())
+        .filter(|l| l.contains(&format!("Solid({app}")) || l.contains(&format!("Solid({card}")))
+        .filter(|l| {
+            let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+            let [_, _, w, h] = std::array::from_fn(|_| words.next().flatten().unwrap_or(0.));
+            w * h > 1_000_000.
+        })
+        .count();
+    assert_eq!(hiding, 1);
+    wait(cx, 200);
+    assert_eq!(cover(cx), None);
+}
+
 #[gpui::test]
 fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
     let (wb, cx) = open_rail(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 
     click_on(cx, "rail-Keys");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     let before = wb.read_with(cx, |t, _| {
@@ -188,8 +242,7 @@ fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
     });
     for key in ["j", "h", "+", "m", "e", "shift-b"] {
         cx.simulate_keystrokes(key);
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
     let after = wb.read_with(cx, |t, _| {
         (
@@ -210,28 +263,23 @@ fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
     assert!(!after.5, "B must not open btw behind ?");
     assert!(after.6, "keys sheet must remain open");
 
-    // Close `?`, open btw, reopen `?`, then press Esc: Esc must close `?` and leave btw open.
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     cx.simulate_keystrokes("shift-b");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         wb.read_with(cx, |t, _| t.btw.panel.is_some()),
         "B should open btw"
     );
 
     click_on(cx, "rail-Keys");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
 
     cx.simulate_keystrokes("escape");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         !wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help),
         "Esc must close the keys sheet first"

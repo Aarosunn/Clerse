@@ -1,80 +1,75 @@
-//! Views window fixtures: a chat drawn by `derive` as the app draws it, with its
-//! Views window holding three cards, folded, or with one card loose on the canvas.
-
-use clerse_protocol::{
-    Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind, ViewPlace,
-    ViewState,
-};
-
+use super::derived::*;
 use crate::canvas::scene::Scene;
+use crate::derive::UiState;
+use clerse_protocol::{CanvasLayout, Event, View, ViewPlace, ViewsStack, ViewsWindow};
 
-/// How the Views window is shown.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Look {
-    /// Three cards tiled inside it.
+pub(super) enum Look {
     Three,
-    /// Folded to its tab.
-    Folded,
-    /// Two cards inside, the third loose beside the section.
+    Two,
     Loose,
+    Stack,
+    Lit,
 }
 
-pub fn views_window(look: Look) -> Scene {
-    const NOW: i64 = 1_764_200_000_000;
-    let node = |id, parent_id, role, text: &str| Node {
-        id,
-        project_id: 1,
-        parent_id,
-        role,
-        status: NodeStatus::Done,
-        content: NodeContent {
-            text: text.into(),
-            ..Default::default()
-        },
-        claude_session_id: None,
-        x: 0.,
-        y: 0.,
-        created_at: NOW - 4 * 60_000,
-    };
-    let nodes = vec![
-        node(
-            1,
-            None,
-            Role::User,
-            "Make the permission timeout a setting.",
-        ),
-        node(
+impl Look {
+    fn stacked(self) -> bool {
+        matches!(self, Look::Stack | Look::Lit)
+    }
+}
+
+pub(super) fn views_window(look: Look) -> Scene {
+    let mut nodes = vec![
+        you(1, None, "Make the permission timeout a setting."),
+        agent(
             2,
             Some(1),
-            Role::Assistant,
             "A timeout field in PermissionSettings, clamped to a sane range.",
         ),
     ];
-    let mut m = crate::state::Model::new("/w");
-    m.on_connected();
-    let project = Project {
-        id: 1,
-        path: "/w".into(),
-        name: "clerse".into(),
-        created_at: 0,
-        ..Default::default()
-    };
-    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
-    m.on_response(
-        &Call::NodeList { project_id: 1 },
-        Ok(serde_json::json!(nodes)),
-    );
+    if look.stacked() {
+        nodes.extend([
+            you(3, Some(2), "Go on, and cover it with a test."),
+            agent(4, Some(3), "Two tests, both green."),
+            you(5, Some(2), "Read it from the environment"),
+            agent(6, Some(5), "CLERSE_TIMEOUT wins over the file."),
+        ]);
+    }
+    let mut m = model_of(&nodes);
     let size = (440., 520.);
     let mut section = crate::canvas::section::Home::new(size, true).layout(1, (60., 100.));
-    section.views_folded = look == Look::Folded;
-    let saved = clerse_protocol::CanvasLayout {
+    if look == Look::Two {
+        section.windows = [(1, vec![1, 2]), (2, vec![3])]
+            .map(|(id, cards)| ViewsWindow {
+                id,
+                cards,
+                ..Default::default()
+            })
+            .to_vec();
+    }
+    if look.stacked() {
+        section.windows = [
+            (1, vec![1, 2], false),
+            (2, vec![3], false),
+            (3, vec![4], true),
+        ]
+        .map(|(id, cards, minimised)| ViewsWindow {
+            id,
+            cards,
+            minimised,
+            ..Default::default()
+        })
+        .to_vec();
+        section.stacks = vec![ViewsStack {
+            tabs: vec![1, 2],
+            shown: 1,
+        }];
+    }
+    let saved = CanvasLayout {
         sections: vec![section],
         ..Default::default()
     };
-    m.on_response(
-        &Call::CanvasGet { project_id: 1 },
-        Ok(serde_json::json!(saved)),
-    );
+    laid_out(&mut m, saved);
     m.select(Some(2));
     let cards = [
         (1, "Retry idea", "Deny on restart rather than replay."),
@@ -84,41 +79,30 @@ pub fn views_window(look: Look) -> Scene {
             "Open questions",
             "Who owns the timer?\nWhat if the socket drops?",
         ),
+        (4, "Names", "CLERSE_TIMEOUT"),
     ];
-    for (id, title, text) in cards {
+    let shown = if look.stacked() { 4 } else { 3 };
+    for (id, title, text) in cards.into_iter().take(shown) {
         let place = (look == Look::Loose && id == 3).then_some(ViewPlace {
             x: 1120.,
             y: 140.,
             w: 380.,
             h: 300.,
         });
-        m.apply(Event::ViewUpdated {
-            view: View {
-                id,
-                project_id: 1,
-                node_id: Some(2),
-                linked_id: place.is_none().then_some(1),
-                state: ViewState::Open,
-                item: ViewItem {
-                    kind: ViewKind::Note,
-                    title: title.into(),
-                    node_id: None,
-                    tool_use_id: None,
-                    path: None,
-                    text: Some(text.into()),
-                    media_type: None,
-                    data: None,
-                },
-                place,
-                created_at: 0,
-                updated_at: 0,
-            },
-        });
+        let at = if look.stacked() && id % 2 == 0 { 6 } else { 2 };
+        let view = View {
+            linked_id: place.is_none().then_some(1),
+            place,
+            ..note(id, at, title, text)
+        };
+        m.apply(Event::ViewUpdated { view });
     }
-    let ui = crate::derive::UiState {
-        new_chat_size: Some(size),
-        zoom_percent: 100,
-        ..Default::default()
+    let ui = UiState {
+        lit: (look == Look::Lit).then_some(crate::derive::Lit {
+            on: crate::derive::LitOn::Views(1, 1),
+            over: Some(1),
+        }),
+        ..ui_of(size)
     };
-    crate::derive::derive(&m, &ui, NOW).scene
+    drawn(&m, &ui)
 }

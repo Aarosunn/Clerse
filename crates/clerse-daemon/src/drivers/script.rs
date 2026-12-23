@@ -1,0 +1,170 @@
+use super::event::{AskId, BackgroundLine};
+use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
+use crate::control::permissions::Verdict;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+
+pub(crate) struct ScriptSession {
+    says: UnboundedReceiver<DriverEvent>,
+    pid: Option<u32>,
+    stdin: UnboundedSender<String>,
+    questions: UnboundedSender<Question>,
+    asks: usize,
+    pub users: Option<Users>,
+    pub deaf_while_it_asks: bool,
+    pub agents_open: bool,
+    pub untold: Vec<String>,
+    pub report_due: Arc<AtomicBool>,
+    pub dies: Option<oneshot::Receiver<()>>,
+    last: VecDeque<DriverEvent>,
+    left: (Vec<BackgroundLine>, bool),
+    _alive: Arc<()>,
+}
+
+pub(crate) struct Script {
+    pub says: UnboundedSender<DriverEvent>,
+    pub stdin: UnboundedReceiver<String>,
+    pub questions: UnboundedReceiver<Question>,
+    alive: std::sync::Weak<()>,
+}
+
+pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
+    let (say, says) = unbounded_channel();
+    let (tx, stdin) = unbounded_channel();
+    let (ask, questions) = unbounded_channel();
+    let alive = Arc::new(());
+    let test = Script {
+        says: say,
+        stdin,
+        questions,
+        alive: Arc::downgrade(&alive),
+    };
+    let session = ScriptSession {
+        says,
+        pid: Some(pid),
+        stdin: tx,
+        questions: ask,
+        asks: 0,
+        users: None,
+        deaf_while_it_asks: true,
+        agents_open: false,
+        untold: vec![],
+        report_due: Default::default(),
+        dies: None,
+        last: VecDeque::new(),
+        left: (Vec::new(), true),
+        _alive: alive,
+    };
+    (session, test)
+}
+
+impl ScriptSession {
+    pub(crate) fn leaving(mut self, line: BackgroundLine, over: bool) -> Self {
+        self.left = (vec![line], over);
+        self
+    }
+}
+
+impl Script {
+    pub(crate) fn open(&self) -> bool {
+        self.alive.strong_count() > 0
+    }
+}
+
+impl Session for ScriptSession {
+    async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        if let Some(said) = self.last.pop_front() {
+            return Ok(said);
+        }
+        let Some(said) = self.says.recv().await else {
+            if let Some(dies) = self.dies.take() {
+                let _ = dies.await;
+            }
+            return Err(Gone {
+                reason: clerse_protocol::EndReason::Crashed,
+                message: "the script is over".into(),
+            });
+        };
+        self.asks += usize::from(matches!(said, DriverEvent::Ask(_)));
+        Ok(said)
+    }
+
+    fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
+        self.stdin.send(prompt.text.clone()).map_err(|_| NotSent)
+    }
+
+    fn answer(&mut self, verdict: Verdict) {
+        self.asks -= 1;
+        let _ = self.stdin.send(format!("{:?}", verdict.into_say()));
+    }
+
+    fn refuse(&mut self, _ask: AskId, why: &str) {
+        self.asks -= 1;
+        let _ = self.stdin.send(format!("refused: {why}"));
+    }
+
+    fn interrupt(&mut self) -> Stop {
+        if self.asks > 0 && self.deaf_while_it_asks {
+            return Stop::MustKill;
+        }
+        let _ = self.stdin.send("interrupt".into());
+        Stop::Asked(Duration::from_millis(50))
+    }
+
+    fn agents_open(&self) -> bool {
+        self.agents_open
+    }
+
+    fn report_due(&self) -> bool {
+        self.report_due.load(Ordering::SeqCst)
+    }
+
+    fn untold(&self) -> Vec<String> {
+        self.untold.clone()
+    }
+
+    fn has_exited(&mut self) -> bool {
+        self.says.is_closed()
+    }
+
+    fn stop_task(&mut self, task: &str) {
+        let _ = self.stdin.send(format!("stop {task}"));
+    }
+
+    fn ask(&mut self, question: Question) {
+        let _ = self.questions.send(question);
+    }
+
+    async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        std::mem::take(&mut self.left.0)
+    }
+
+    fn leaves(&self) -> bool {
+        !self.left.1
+    }
+
+    fn kill(&mut self) {
+        self.says.close();
+        while let Ok(said) = self.says.try_recv() {
+            if matches!(said, DriverEvent::YesNotSaid { .. }) {
+                self.last.push_back(said);
+            }
+        }
+    }
+
+    fn fits(was: &Setup, wanted: &Setup) -> bool {
+        was == wanted
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    fn users(&self) -> Option<Users> {
+        self.users.clone()
+    }
+}

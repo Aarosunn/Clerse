@@ -1,11 +1,11 @@
 [workspace]
 members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
-# Vendored dependency, not a member (its own lints and tests stay out of the workspace checks).
-exclude = ["crates/vendor/gpui"]
+# Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
+exclude = ["crates/vendor/gpui", "crates/vendor/taffy"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
@@ -19,6 +19,33 @@ serde_json = "1"
 directories = "6"
 pulldown-cmark = { version = "0.13", default-features = false }
 jiff = "0.2"
+futures = "0.3"
+tempfile = "3"
+tokio = "1"
+
+[workspace.lints.rust]
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unreachable_pub = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+cloned_instead_of_copied = "warn"
+dbg_macro = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+uninlined_format_args = "warn"
+unnecessary_wraps = "warn"
+unused_async = "warn"
 
 # Dependencies (gpui and friends) without debug info: faster links, smaller .target/.
 # Our own crates keep full debug info, so stepping through Clerse code is unchanged.
@@ -50,3 +77,5 @@ ignore.opt-level = "s"
 # says what changed; drop this patch once a released gpui delivers pinch on Wayland.
 [patch.crates-io]
 gpui = { path = "crates/vendor/gpui" }
+# gpui's layout engine, without measurements nothing used (crates/vendor/taffy/CLERSE.md).
+taffy = { path = "crates/vendor/taffy" }

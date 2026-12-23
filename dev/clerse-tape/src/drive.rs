@@ -1,10 +1,4 @@
-//! Scripted client for recording tapes (run it through `clerse-tape record`).
-//! Scenarios: `allow`, `deny`, `ask` (one turn, every permission answered that way) and
-//! `fork` (a finished turn, then a second turn from a new draft under its assistant reply).
-//! The Hub's flows each get one: `archive` (a chat, then its canvas, archived and brought back),
-//! `collections` (add, move, delete and restore a collection with a canvas in it), `allow-rule`
-//! (a permission answered `allow_always`, then the rule listed, removed and restored) and `cost`
-//! (a turn, then the spend read).
+//! Scripted client for recording tapes: run it through `clerse-tape record`.
 
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +13,6 @@ struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
-    /// Events that arrived while waiting for a response.
     backlog: VecDeque<Value>,
 }
 
@@ -63,7 +56,6 @@ impl Client {
     }
 }
 
-/// How the scenario answers a `control_request`.
 fn decision(scenario: &str, req: &Value) -> Value {
     let id = &req["request_id"];
     if scenario == "deny" {
@@ -73,7 +65,7 @@ fn decision(scenario: &str, req: &Value) -> Value {
         return json!({"request_id": id, "decision": "allow_always"});
     }
     if req["tool_name"] == "AskUserQuestion" {
-        // PROTOCOL.md: updated_input = input + answers {question text: chosen option label}.
+        // PROTOCOL.md, "Questions".
         let mut input = req["input"].clone();
         let answers: serde_json::Map<String, Value> = input["questions"]
             .as_array()
@@ -88,7 +80,6 @@ fn decision(scenario: &str, req: &Value) -> Value {
     json!({"request_id": id, "decision": "allow"})
 }
 
-/// Send `prompt` from `node`, answer permissions, return the assistant node id once it is final.
 fn run_turn(c: &mut Client, scenario: &str, node: &Value, prompt: &str) -> io::Result<Value> {
     let started = c.call("turn.send", json!({"node_id": node, "prompt": prompt}))?;
     let assistant = started["assistant_node"]["id"].clone();
@@ -109,7 +100,25 @@ fn run_turn(c: &mut Client, scenario: &str, node: &Value, prompt: &str) -> io::R
     }
 }
 
+const SCENARIOS: [&str; 8] = [
+    "allow",
+    "ask",
+    "deny",
+    "fork",
+    "archive",
+    "collections",
+    "allow-rule",
+    "cost",
+];
+
 pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<()> {
+    if !SCENARIOS.contains(&scenario) {
+        let known = SCENARIOS.join(", ");
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("no scenario {scenario:?}: one of {known}"),
+        ));
+    }
     let stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     let mut c = Client {
@@ -138,14 +147,13 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         "cost" => {
             c.call("usage.cost", json!({"days": 30, "tz_offset_min": 0}))?;
         }
-        _ => {}
+        "allow" | "ask" | "deny" => {}
+        _ => unreachable!("checked against SCENARIOS"),
     }
     c.call("node.list", json!({"project_id": pid}))?;
     Ok(())
 }
 
-/// The Hub's collection list, then the chat (`root`), then the whole canvas, archived and put
-/// back, as the Hub does it.
 fn archive(c: &mut Client, pid: &Value, root: &Value) -> io::Result<()> {
     c.call("collection.list", json!({}))?;
     for state in ["archived", "active"] {
@@ -165,8 +173,6 @@ fn archive(c: &mut Client, pid: &Value, root: &Value) -> io::Result<()> {
     Ok(())
 }
 
-/// Two collections, the canvas filed in the first, the second moved up, the first deleted and
-/// undone with the canvases the delete answered.
 fn collections(c: &mut Client, pid: &Value) -> io::Result<()> {
     c.call("collection.list", json!({}))?;
     let work = c.call("collection.add", json!({"name": "Work"}))?["id"].clone();
@@ -184,7 +190,6 @@ fn collections(c: &mut Client, pid: &Value) -> io::Result<()> {
     Ok(())
 }
 
-/// The rule the `allow_always` answer made, listed, removed and restored.
 fn allow_rules(c: &mut Client) -> io::Result<()> {
     let rules = c.call("allow_rule.list", json!({}))?;
     let rule = rules[0]["id"].clone();
@@ -193,4 +198,16 @@ fn allow_rules(c: &mut Client) -> io::Result<()> {
     c.call("allow_rule.restore", json!({"rule_id": rule}))?;
     c.call("allow_rule.list", json!({}))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_scenario_is_refused_before_anything_is_sent() {
+        let err = drive(Path::new("/nonexistent.sock"), "stream", Path::new("/tmp")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{err}");
+        assert!(err.to_string().contains("allow-rule"), "{err}");
+    }
 }

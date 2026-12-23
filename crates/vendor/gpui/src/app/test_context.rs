@@ -805,9 +805,46 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Simulates a desktop scale of `scale_factor`; a test window begins with 2.
+    pub fn simulate_scale(&self, scale_factor: f32) {
+        self.test_window(self.window).simulate_scale(scale_factor)
+    }
+
+    /// What the platform does once per screen refresh: a sixtieth of a second later it runs what
+    /// waits for the next frame, and draws if that changed something.
+    pub fn next_frame(&mut self) {
+        self.background_executor
+            .advance_clock(Duration::from_micros(16_667));
+        self.frame_now();
+    }
+
+    /// [`Self::next_frame`] with no time gone by, so no timer ends and no animation moves on: for
+    /// tests that count what one frame costs.
+    pub fn frame_now(&mut self) {
+        let before = self.update(|window, _| window.draw_counters().draws);
+        self.update(|window, cx| window.run_next_frame_callbacks(cx));
+        self.background_executor.run_until_parked();
+        self.update(|window, cx| {
+            if window.draw_counters().draws == before {
+                window.draw_live(cx);
+            }
+        });
+    }
+
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
-        self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
+        self.update(|window, _| window.rendered_frame.debug_bounds(selector))
+    }
+
+    /// Everything on screen that shows a pointing hand: its debug selector, or "", and its bounds.
+    pub fn pressables(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        self.update(|window, _| window.rendered_frame.pressables())
+    }
+
+    /// Every primitive on screen in drawing order, one per line. Two windows that look the same
+    /// give the same list.
+    pub fn scene(&mut self) -> Vec<String> {
+        self.update(|window, _| window.rendered_frame.scene.describe())
     }
 
     /// Draw an element to the window. Useful for simulating events or actions

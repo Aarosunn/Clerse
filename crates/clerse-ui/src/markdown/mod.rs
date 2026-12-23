@@ -1,36 +1,140 @@
-//! Markdown text to blocks, for Claude's replies. Pure: no gpui, no I/O, never panics.
-//!
-//! The data types live in `clerse-theme` (the components that draw them); this module only builds
-//! them from text with `pulldown-cmark`. Raw HTML is kept as plain text, never interpreted.
+use crate::terminal_text::shown;
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::borrow::Cow;
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 
-pub use clerse_theme::components::{Block, Inline, ListItem};
-
-/// Parse `text`. `streaming`: the reply is still arriving, so first close what is open at the end
-/// (see [`close_open`]) to keep raw markers from flashing at the tail.
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
-    let closed;
-    let text = if streaming {
-        closed = close_open(text);
-        &closed
-    } else {
-        text
-    };
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    if streaming {
+        return read(text).0;
+    }
     let mut b = Builder::default();
-    for ev in Parser::new_ext(text, opts) {
+    for ev in Parser::new_ext(text, options()) {
         b.event(ev);
     }
-    b.finish()
+    let mut blocks = b.finish();
+    fit(&mut blocks);
+    blocks
 }
 
-/// One table row: its cells, each a run of inlines.
+pub fn written(text: &str) -> Vec<Block> {
+    let text = text.trim_end().trim_start_matches(['\r', '\n']);
+    // Geist has no glyph for `\r` and none for a tab.
+    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    paragraph(match text.is_empty() {
+        true => vec![],
+        false => vec![Inline::plain(text)],
+    })
+}
+
+fn options() -> Options {
+    Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub at: usize,
+    pub blocks: usize,
+}
+
+pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
+    let (known, from) = before.map_or_else(Default::default, |(b, cut)| (b.clone(), cut));
+    let (mut done, cut, defines) = read(&text[from.at..]);
+    // CommonMark: a link definition holds for the whole text, also for what is above it. No cut
+    // then.
+    if defines && from.at > 0 {
+        return parse_on(text, None);
+    }
+    let rest = done.split_off(cut.blocks);
+    let cut = Cut {
+        at: from.at + cut.at,
+        blocks: from.blocks + cut.blocks,
+    };
+    (known.grown(from.blocks, done, rest), cut)
+}
+
+fn read(text: &str) -> (Vec<Block>, Cut, bool) {
+    let (closed, fresh) = close(text);
+    let parser = Parser::new_ext(&closed, options());
+    let defines = parser.reference_definitions().iter().next().is_some();
+    let mut b = Builder::default();
+    let mut depth = 0;
+    let mut cut = Cut::default();
+    // CommonMark: the next line can still make this one part of the block above it.
+    let whole = text.rfind('\n').unwrap_or(0);
+    for (ev, range) in parser.into_offset_iter() {
+        if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
+            let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            if at < whole && !defines && fresh.binary_search(&at).is_ok() {
+                cut = Cut {
+                    at,
+                    blocks: b.cols.first().map_or(0, Vec::len),
+                };
+            }
+        }
+        match ev {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+        b.event(ev);
+    }
+    (b.finish(), cut, defines)
+}
+
+fn fit(blocks: &mut Vec<Block>) {
+    fn runs(inlines: &mut Vec<Inline>) {
+        inlines.shrink_to_fit();
+        inlines.iter_mut().for_each(|i| i.text.shrink_to_fit());
+    }
+    blocks.shrink_to_fit();
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::List { items, .. } => {
+                items.shrink_to_fit();
+                items.iter_mut().for_each(|i| fit(&mut i.blocks));
+            }
+            Block::Quote(inner) => fit(inner),
+            Block::CodeBlock { text, .. } => text.shrink_to_fit(),
+            Block::Table { header, rows } => {
+                rows.shrink_to_fit();
+                for row in rows.iter_mut().chain([header]) {
+                    row.shrink_to_fit();
+                    row.iter_mut().for_each(runs);
+                }
+            }
+            Block::Rule => {}
+        }
+    }
+}
+
+fn without_codes(blocks: &mut [Block]) {
+    fn clean(text: &mut String) {
+        if let Cow::Owned(shown) = shown(text) {
+            *text = shown;
+        }
+    }
+    let runs = |v: &mut Vec<Inline>| v.iter_mut().for_each(|i| clean(&mut i.text));
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::List { items, .. } => {
+                items.iter_mut().for_each(|i| without_codes(&mut i.blocks));
+            }
+            Block::Quote(inner) => without_codes(inner),
+            Block::CodeBlock { text, .. } => clean(text),
+            Block::Table { header, rows } => {
+                (rows.iter_mut().flatten().chain(header)).for_each(runs);
+            }
+            Block::Rule => {}
+        }
+    }
+}
+
 type Row = Vec<Vec<Inline>>;
 
-/// Inline-only text of `blocks`, in order: paragraphs, headings, list items and quotes flattened
-/// to runs joined by single spaces; code blocks, rules and tables contribute nothing.
-fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
+fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline>) {
     fn push(out: &mut Vec<Inline>, runs: &[Inline]) {
         if runs.is_empty() {
             return;
@@ -50,40 +154,6 @@ fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
     }
 }
 
-/// A short inline-only excerpt of a reply (menu previews, inbox "Claude said"): the text flattened
-/// by [`flatten`], newlines become spaces, cut to `max` characters with an ellipsis. The text is
-/// parsed as if still arriving, since it may itself be cut.
-pub fn excerpt(text: &str, max: usize) -> Vec<Inline> {
-    let mut runs = vec![];
-    flatten(&parse(text, true), &mut runs);
-    for r in &mut runs {
-        // Newlines and runs of spaces become one space (leading and trailing ones stay).
-        let mut out = String::new();
-        for c in r.text.chars() {
-            let c = if c.is_whitespace() { ' ' } else { c };
-            if c != ' ' || !out.ends_with(' ') {
-                out.push(c);
-            }
-        }
-        r.text = out;
-    }
-    let mut left = max;
-    let mut out: Vec<Inline> = vec![];
-    for mut r in runs {
-        let n = r.text.chars().count();
-        if n > left {
-            let cut: String = r.text.chars().take(left.saturating_sub(1)).collect();
-            r.text = format!("{}…", cut.trim_end());
-            out.push(r);
-            return out;
-        }
-        left -= n;
-        out.push(r);
-    }
-    out
-}
-
-/// One plain paragraph from runs (fixtures and error lines): no runs, no blocks.
 pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
     if runs.is_empty() {
         vec![]
@@ -92,33 +162,44 @@ pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
     }
 }
 
-/// Characters of visible text in `blocks` (the canvas's low-zoom bars size by it).
-pub fn text_len(blocks: &[Block]) -> usize {
+pub fn text_len<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
     let mut runs = vec![];
     flatten(blocks, &mut runs);
     runs.iter().map(|r| r.text.len()).sum()
 }
 
+struct OpenList {
+    ordered: bool,
+    start: u64,
+    items: Vec<ListItem>,
+}
+
+struct OpenCode {
+    lang: Option<String>,
+    text: String,
+}
+
+#[derive(Default)]
+struct OpenTable {
+    in_head: bool,
+    header: Row,
+    rows: Vec<Row>,
+    row: Row,
+}
+
 #[derive(Default)]
 struct Builder {
-    /// Open block containers, innermost last: the root, quotes, list items.
     cols: Vec<Vec<Block>>,
-    /// Open lists: (ordered, start, finished items). Parallel to the items being built in `cols`.
-    lists: Vec<(bool, u64, Vec<ListItem>)>,
-    /// Task state of each open item.
+    lists: Vec<OpenList>,
     tasks: Vec<Option<bool>>,
-    /// Inline text of the block being read (tight list items have no paragraph, so this is flushed
-    /// whenever a block starts or ends).
     inl: Vec<Inline>,
+    in_heading: bool,
     bold: u32,
     italic: u32,
     strike: u32,
     link: Vec<String>,
-    /// Open code block: (language, text so far).
-    code: Option<(Option<String>, String)>,
-    /// Open table: (header, rows, row being read); `in_head` says where cells go.
-    table: Option<(Row, Vec<Row>, Row)>,
-    in_head: bool,
+    code: Option<OpenCode>,
+    table: Option<OpenTable>,
 }
 
 impl Builder {
@@ -149,7 +230,6 @@ impl Builder {
         }
     }
 
-    /// End the paragraph in progress, if it has any text.
     fn flush(&mut self) {
         if !self.inl.is_empty() {
             let inl = std::mem::take(&mut self.inl);
@@ -158,12 +238,11 @@ impl Builder {
     }
 
     fn event(&mut self, ev: Event) {
-        // Inside a code block, only text matters.
-        if let Some((_, buf)) = &mut self.code {
+        if let Some(code) = &mut self.code {
             match ev {
-                Event::Text(t) => buf.push_str(&t),
+                Event::Text(t) => code.text.push_str(&t),
                 Event::End(TagEnd::CodeBlock) => {
-                    if let Some((lang, text)) = self.code.take() {
+                    if let Some(OpenCode { lang, text }) = self.code.take() {
                         self.push_block(Block::CodeBlock { lang, text });
                     }
                 }
@@ -176,8 +255,8 @@ impl Builder {
             Event::End(tag) => self.end(tag),
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => self.push_text(&t, false),
             Event::Code(t) => self.push_text(&t, true),
-            Event::SoftBreak => self.push_text(" ", false),
-            Event::HardBreak => self.push_text("\n", false),
+            Event::SoftBreak if self.in_heading => self.push_text(" ", false),
+            Event::SoftBreak | Event::HardBreak => self.push_text("\n", false),
             Event::Rule => {
                 self.flush();
                 self.push_block(Block::Rule);
@@ -193,9 +272,15 @@ impl Builder {
 
     fn start(&mut self, tag: Tag) {
         match tag {
+            Tag::Heading { .. } => self.in_heading = true,
             Tag::Strong => self.bold += 1,
             Tag::Emphasis => self.italic += 1,
             Tag::Strikethrough => self.strike += 1,
+            Tag::Link {
+                link_type: LinkType::Email,
+                dest_url,
+                ..
+            } => self.link.push(format!("mailto:{dest_url}")),
             Tag::Link { dest_url, .. } => self.link.push(dest_url.to_string()),
             Tag::BlockQuote(_) => {
                 self.flush();
@@ -203,8 +288,11 @@ impl Builder {
             }
             Tag::List(start) => {
                 self.flush();
-                self.lists
-                    .push((start.is_some(), start.unwrap_or(1), vec![]));
+                self.lists.push(OpenList {
+                    ordered: start.is_some(),
+                    start: start.unwrap_or(1),
+                    items: vec![],
+                });
             }
             Tag::Item => {
                 self.flush();
@@ -221,16 +309,23 @@ impl Builder {
                         .map(str::to_string),
                     CodeBlockKind::Indented => None,
                 };
-                self.code = Some((lang, String::new()));
+                self.code = Some(OpenCode {
+                    lang,
+                    text: String::new(),
+                });
             }
             Tag::Table(_) => {
                 self.flush();
-                self.table = Some((vec![], vec![], vec![]));
+                self.table = Some(OpenTable::default());
             }
-            Tag::TableHead => self.in_head = true,
-            // Paragraph, Heading, HtmlBlock, TableRow, TableCell, images: nothing to open; their
-            // text lands in `inl` and the matching end flushes it.
+            Tag::TableHead => self.in_head(true),
             _ => {}
+        }
+    }
+
+    fn in_head(&mut self, on: bool) {
+        if let Some(t) = &mut self.table {
+            t.in_head = on;
         }
     }
 
@@ -244,6 +339,7 @@ impl Builder {
             }
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             TagEnd::Heading(level) => {
+                self.in_heading = false;
                 let inlines = std::mem::take(&mut self.inl);
                 self.push_block(Block::Heading {
                     level: level as u8,
@@ -261,11 +357,16 @@ impl Builder {
                 let blocks = self.cols.pop().unwrap_or_default();
                 let task = self.tasks.pop().flatten();
                 if let Some(l) = self.lists.last_mut() {
-                    l.2.push(ListItem { task, blocks });
+                    l.items.push(ListItem { task, blocks });
                 }
             }
             TagEnd::List(_) => {
-                if let Some((ordered, start, items)) = self.lists.pop() {
+                if let Some(OpenList {
+                    ordered,
+                    start,
+                    items,
+                }) = self.lists.pop()
+                {
                     self.push_block(Block::List {
                         ordered,
                         start,
@@ -275,22 +376,19 @@ impl Builder {
             }
             TagEnd::TableCell => {
                 let cell = std::mem::take(&mut self.inl);
-                if let Some((head, _, row)) = &mut self.table {
-                    if self.in_head {
-                        head.push(cell);
-                    } else {
-                        row.push(cell);
-                    }
+                if let Some(t) = &mut self.table {
+                    let row = if t.in_head { &mut t.header } else { &mut t.row };
+                    row.push(cell);
                 }
             }
-            TagEnd::TableHead => self.in_head = false,
+            TagEnd::TableHead => self.in_head(false),
             TagEnd::TableRow => {
-                if let Some((_, rows, row)) = &mut self.table {
-                    rows.push(std::mem::take(row));
+                if let Some(t) = &mut self.table {
+                    t.rows.push(std::mem::take(&mut t.row));
                 }
             }
             TagEnd::Table => {
-                if let Some((header, rows, _)) = self.table.take() {
+                if let Some(OpenTable { header, rows, .. }) = self.table.take() {
                     self.push_block(Block::Table { header, rows });
                 }
             }
@@ -298,29 +396,28 @@ impl Builder {
         }
     }
 
-    fn finish(mut self) -> Vec<Block> {
+    fn finish(self) -> Vec<Block> {
+        let mut blocks = self.close();
+        without_codes(&mut blocks);
+        blocks
+    }
+
+    fn close(mut self) -> Vec<Block> {
         self.flush();
-        // Anything still open (cannot happen with a well-formed event stream) is closed outward.
-        while self.cols.len() > 1 {
-            let inner = self.cols.pop().unwrap_or_default();
-            self.push_block(Block::Quote(inner));
-        }
+        debug_assert!(self.cols.len() <= 1, "each block that starts also ends");
         self.cols.pop().unwrap_or_default()
     }
 }
 
-/// Streaming heuristic: close what is open at the end of `text` so the tail renders as formatting,
-/// not raw markers. Two cases, both only look at the end:
-/// 1. an unclosed code fence gets a closing fence (and a half-typed closing fence is dropped);
-/// 2. in the last paragraph (after the last blank line outside a fence), an unclosed backtick span
-///    and unclosed `**` `*` `_` `~~` get their closers, and a marker with nothing after it yet
-///    (`"a **"`) is dropped. A marker only opens when it is followed by non-space (`"a * b"` stays
-///    plain), only closes when it follows non-space, and `_` does not open inside a word.
-///
-/// Not handled: a half-typed link (`[text](ht`) still shows its raw tail until the `)` arrives.
-pub fn close_open(text: &str) -> String {
+#[cfg(test)]
+fn close_open(text: &str) -> String {
+    close(text).0
+}
+
+fn close(text: &str) -> (String, Vec<usize>) {
+    let mut fresh = vec![0];
     let mut fence: Option<(char, usize)> = None;
-    let mut tail = 0; // byte offset where the last paragraph starts
+    let mut tail = 0;
     let mut pos = 0;
     for line in text.split_inclusive('\n') {
         let t = line.trim();
@@ -329,11 +426,13 @@ pub fn close_open(text: &str) -> String {
                 if fence_len(t, c) >= n && t.chars().all(|x| x == c) {
                     fence = None;
                     tail = pos + line.len();
+                    fresh.push(tail);
                 }
             }
             None => {
                 if t.is_empty() {
                     tail = pos + line.len();
+                    fresh.push(tail);
                 } else if let Some(f) = open_fence(line) {
                     fence = Some(f);
                 }
@@ -343,7 +442,6 @@ pub fn close_open(text: &str) -> String {
     }
     if let Some((c, n)) = fence {
         let mut s = text.to_string();
-        // A closing fence still being typed ("``") would show as code text.
         let last = s.rsplit('\n').next().unwrap_or("").trim();
         if !last.is_empty() && last.len() < n && last.chars().all(|x| x == c) {
             s.truncate(s.rfind('\n').map_or(0, |i| i + 1));
@@ -352,18 +450,127 @@ pub fn close_open(text: &str) -> String {
             s.push('\n');
         }
         s.extend(std::iter::repeat_n(c, n));
-        return s;
+        return (s, fresh);
     }
     let (head, para) = text.split_at(tail.min(text.len()));
-    format!("{head}{}", close_inline(para))
+    let para = without_open_link(para);
+    (format!("{head}{}", close_inline(&para)), fresh)
 }
 
-/// Length of the run of `c` at the start of `s`.
+fn without_open_link(p: &str) -> Cow<'_, str> {
+    let b = p.as_bytes();
+    let mut open = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let run = fence_len(&p[i..], '`');
+                let after = i + run;
+                let Some(end) = code_end(&p[after..], run) else {
+                    break;
+                };
+                i = after + end;
+                continue;
+            }
+            b'[' => open.push(i),
+            b']' => {
+                let from = open.pop().filter(|_| b.get(i + 1) == Some(&b'('));
+                if let Some(from) = from
+                    && let Address::Open = address(&p[i + 2..])
+                {
+                    let before = &p[..from];
+                    let before = before.strip_suffix('!').unwrap_or(before);
+                    return format!("{before}{}", &p[from + 1..i]).into();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    p.into()
+}
+
+fn code_end(p: &str, run: usize) -> Option<usize> {
+    let mut i = 0;
+    while let Some(at) = p[i..].find('`') {
+        let n = fence_len(&p[i + at..], '`');
+        i += at + n;
+        if n == run {
+            return Some(i);
+        }
+    }
+    None
+}
+
+enum Address {
+    Open,
+    Whole(usize),
+    No,
+}
+
+/// `text` begins behind the `(` of a link. CommonMark: an address without blanks, or in `<>`, and a
+/// title in quotes or brackets may follow it.
+fn address(text: &str) -> Address {
+    let ends = |s: &str, end: char| {
+        let mut escaped = false;
+        s.find(|c| {
+            let is = c == end && !escaped;
+            escaped = c == '\\' && !escaped;
+            is
+        })
+    };
+    let whole = |rest: &str| match rest.chars().next() {
+        None => Address::Open,
+        Some(')') => Address::Whole(text.len() - rest.len() + 1),
+        Some(_) => Address::No,
+    };
+    let to = text.trim_start();
+    let after = if let Some(inner) = to.strip_prefix('<') {
+        match ends(inner, '>') {
+            Some(at) => &inner[at + 1..],
+            None if inner.contains('\n') => return Address::No,
+            None => return Address::Open,
+        }
+    } else {
+        let (mut depth, mut escaped) = (0, false);
+        let end = to.find(|c: char| {
+            let plain = !std::mem::take(&mut escaped);
+            match c {
+                '\\' => escaped = plain,
+                '(' if plain => depth += 1,
+                ')' if plain && depth == 0 => return true,
+                ')' if plain => depth -= 1,
+                _ => return c.is_whitespace(),
+            }
+            false
+        });
+        match end {
+            Some(at) => &to[at..],
+            None => return Address::Open,
+        }
+    };
+    let title = after.trim_start();
+    let close = match title.chars().next() {
+        Some(quote @ ('"' | '\'')) => quote,
+        Some('(') => ')',
+        _ => return whole(title),
+    };
+    if title.len() == after.len() {
+        return Address::No;
+    }
+    let inner = &title[1..];
+    match ends(inner, close) {
+        Some(at) => whole(inner[at + 1..].trim_start()),
+        None => Address::Open,
+    }
+}
+
 fn fence_len(s: &str, c: char) -> usize {
     s.chars().take_while(|x| *x == c).count()
 }
 
-/// `` ``` `` or `~~~` (3 or more) opening a fenced block on this line, indented at most 3 spaces.
+/// CommonMark: `` ``` `` or `~~~`, 3 or more, indented at most 3 spaces.
 fn open_fence(line: &str) -> Option<(char, usize)> {
     let t = line.trim_start_matches(' ');
     if line.len() - t.len() > 3 {
@@ -371,20 +578,26 @@ fn open_fence(line: &str) -> Option<(char, usize)> {
     }
     let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = fence_len(t, c);
-    // A backtick fence's info string cannot contain backticks (else it is inline code).
+    // CommonMark: the info string of a backtick fence has no backticks, else it is inline code.
     (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
-/// Close the inline markers left open in `p` (see [`close_open`]).
 fn close_inline(p: &str) -> String {
     let cs: Vec<char> = p.chars().collect();
     let n = cs.len();
-    let mut stack: Vec<(char, usize)> = vec![]; // open emphasis markers: (char, width)
-    let mut code: Option<usize> = None; // open backtick span: width
-    let mut cut = n; // chars kept (trailing dangling marker dropped)
+    let mut stack: Vec<(char, usize)> = vec![];
+    let mut code: Option<usize> = None;
+    let mut cut = n;
     let mut i = 0;
     while i < n {
         let c = cs[i];
+        if code.is_none() && cs[i..].starts_with(&[']', '(']) {
+            let rest: String = cs[i + 2..].iter().collect();
+            if let Address::Whole(len) = address(&rest) {
+                i += 2 + rest[..len].chars().count();
+                continue;
+            }
+        }
         if !matches!(c, '`' | '*' | '_' | '~') {
             i += 1;
             continue;
@@ -414,7 +627,6 @@ fn close_inline(p: &str) -> String {
                 && !(c == '_' && next.is_some_and(char::is_alphanumeric));
             let can_open = next.is_some_and(|x| !x.is_whitespace())
                 && !(c == '_' && prev.is_some_and(char::is_alphanumeric));
-            // Widths: `*` and `_` are 1 or 2 (a longer run is a pile of both); `~~` is 2.
             let widths: Vec<usize> = if c == '~' {
                 vec![2; run / 2]
             } else {
@@ -437,7 +649,6 @@ fn close_inline(p: &str) -> String {
                 if can_open {
                     stack.extend(widths.iter().map(|w| (c, *w)));
                 } else if at_end && (!can_close || stack.last().is_some_and(|s| s.0 == c)) {
-                    // A marker that opens nothing, or a half-typed closer ("**bold*"): drop it.
                     cut = i;
                 }
             }

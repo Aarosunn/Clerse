@@ -1,19 +1,30 @@
-//! Per-chat CLI slash commands and skills (`chat.commands`, `chat_commands_updated`).
-//!
-//! Captured from Claude's `system:init` (`slash_commands`, `skills`, `terminal_slash_commands`)
-//! and enriched by `system:commands_changed` (`menuDescription`, `description`, `argumentHint`).
-//! Stored in the existing `settings` table under `chat:<root>/slash_commands` so the list
-//! survives both UI reconnects and daemon restarts with no schema migration.
+//! CLI slash commands and skills per chat and account: they live in a login's settings folder, so two
+//! accounts in one chat have different ones.
 
 use crate::App;
-use crate::drivers::claude::{CommandMeta, internal, root_of};
-use clerse_protocol::{Event, NodeId, ProjectId, RpcError, SlashCommand};
+use crate::drivers::event::{CommandMeta, CommandsLine};
+use crate::errors::{internal, not_found};
+use crate::execution::start::root_of;
+use crate::features::accounts;
+use clerse_protocol::{
+    AccountId, CLAUDE_TERMINAL_ONLY, Driver, Event, NodeId, ProjectId, RpcError, SlashCommand,
+};
 use std::collections::{HashMap, HashSet};
 
-const SETTING_KEY: &str = "slash_commands";
+#[derive(Clone, Copy)]
+pub(crate) struct Whose {
+    pub chat_root: NodeId,
+    pub account: AccountId,
+}
 
-fn scope(chat_root: NodeId) -> String {
-    format!("chat:{chat_root}")
+impl Whose {
+    fn scope(self) -> String {
+        format!("chat:{}", self.chat_root)
+    }
+
+    fn key(self) -> String {
+        format!("slash_commands:{}", self.account)
+    }
 }
 
 fn clean_name(raw: &str) -> Option<&str> {
@@ -22,10 +33,6 @@ fn clean_name(raw: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Build a chat's normalised command list from `system:init` arrays. Preserves order, deduplicates,
-/// includes any `skills` not already in `slash_commands`, marks `is_skill` and `terminal_only`,
-/// and retains descriptions/argument hints already known from `prev` so a respawned process's
-/// `init` does not erase metadata before `commands_changed` arrives.
 pub(crate) fn from_init(
     slash_commands: &[String],
     skills: &[String],
@@ -58,11 +65,19 @@ pub(crate) fn from_init(
             terminal_only: term_set.contains(name),
         });
     }
-    out
+    with_terminal_only(out)
 }
 
-/// Enrich `prev` with metadata from `system:commands_changed`. Updates matching commands in place
-/// and appends any commands reported by `commands_changed` that were not in `prev`.
+fn with_terminal_only(mut commands: Vec<SlashCommand>) -> Vec<SlashCommand> {
+    commands.retain(|c| c.terminal_only || !CLAUDE_TERMINAL_ONLY.contains(&c.name.as_str()));
+    for name in CLAUDE_TERMINAL_ONLY {
+        if !commands.iter().any(|c| c.name == name) {
+            commands.push(SlashCommand::terminal_only(name));
+        }
+    }
+    commands
+}
+
 pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<SlashCommand> {
     let mut out: Vec<SlashCommand> = prev.to_vec();
     let mut index: HashMap<String, usize> = out
@@ -95,17 +110,22 @@ pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<
     out
 }
 
-fn load_for_root(app: &App, chat_root: NodeId) -> Result<Vec<SlashCommand>, rusqlite::Error> {
-    let stored = app.store.get_setting(&scope(chat_root), SETTING_KEY)?;
-    Ok(stored
+fn load(app: &App, whose: Whose) -> Result<Vec<SlashCommand>, rusqlite::Error> {
+    let stored = app.store.get_setting(&whose.scope(), &whose.key())?;
+    let stored = stored
         .and_then(|v| serde_json::from_value::<Vec<SlashCommand>>(v).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let account = app.store.account(whose.account)?;
+    Ok(match account.is_some_and(|a| a.driver == Driver::Claude) {
+        true => with_terminal_only(stored),
+        false => stored,
+    })
 }
 
 fn save_if_changed(
     app: &App,
     project_id: ProjectId,
-    chat_root: NodeId,
+    whose: Whose,
     prev: &[SlashCommand],
     next: Vec<SlashCommand>,
 ) {
@@ -113,71 +133,68 @@ fn save_if_changed(
         return;
     }
     let val = serde_json::to_value(&next).expect("SlashCommand[] serializes");
-    if let Err(e) = app.store.set_setting(&scope(chat_root), SETTING_KEY, &val) {
-        eprintln!("clerse-daemon: could not store slash commands for chat {chat_root}: {e}");
+    if let Err(e) = (app.store).set_setting(&whose.scope(), &whose.key(), &val) {
+        eprintln!(
+            "clerse-daemon: could not store slash commands for chat {}: {e}",
+            whose.chat_root
+        );
         return;
     }
     app.emit(
         project_id,
         Event::ChatCommandsUpdated {
-            node_id: chat_root,
+            node_id: whose.chat_root,
+            account_id: whose.account,
             commands: next,
         },
     );
 }
 
-/// Record the command lists from a turn's `system:init`. Empty arrays (e.g. older reduced fixtures)
-/// are ignored so they neither wipe stored commands nor emit noisy empty updates.
-pub(crate) fn record_init(
-    app: &App,
-    project_id: ProjectId,
-    chat_root: NodeId,
-    slash_commands: &[String],
-    skills: &[String],
-    terminal_slash_commands: &[String],
-) {
-    if slash_commands.is_empty() && skills.is_empty() {
+pub(crate) fn record(app: &App, project_id: ProjectId, whose: Whose, line: &CommandsLine) {
+    let empty = match line {
+        CommandsLine::Names {
+            commands, skills, ..
+        } => commands.is_empty() && skills.is_empty(),
+        CommandsLine::About(meta) => meta.is_empty(),
+    };
+    if empty {
         return;
     }
     let _guard = app.commands_changes();
-    let prev = match load_for_root(app, chat_root) {
+    let prev = match load(app, whose) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("clerse-daemon: could not read slash commands for chat {chat_root}: {e}");
+            eprintln!(
+                "clerse-daemon: could not read slash commands for chat {}: {e}",
+                whose.chat_root
+            );
             return;
         }
     };
-    let next = from_init(slash_commands, skills, terminal_slash_commands, &prev);
-    save_if_changed(app, project_id, chat_root, &prev, next);
+    let next = match line {
+        CommandsLine::Names {
+            commands,
+            skills,
+            terminal,
+        } => from_init(commands, skills, terminal, &prev),
+        CommandsLine::About(meta) => apply_changed(&prev, meta),
+    };
+    save_if_changed(app, project_id, whose, &prev, next);
 }
 
-/// Enrich a chat's stored commands from `system:commands_changed`.
-pub(crate) fn record_changed(
+pub(crate) fn list(
     app: &App,
-    project_id: ProjectId,
-    chat_root: NodeId,
-    meta: &[CommandMeta],
-) {
-    if meta.is_empty() {
-        return;
-    }
-    let _guard = app.commands_changes();
-    let prev = match load_for_root(app, chat_root) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("clerse-daemon: could not read slash commands for chat {chat_root}: {e}");
-            return;
-        }
+    node_id: NodeId,
+    account: Option<AccountId>,
+) -> Result<Vec<SlashCommand>, RpcError> {
+    let own = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    let chat_root = root_of(app, node_id)?;
+    let account = match account {
+        Some(id) => accounts::cli(app, id)?.account,
+        None => own.account_id,
     };
-    let next = apply_changed(&prev, meta);
-    save_if_changed(app, project_id, chat_root, &prev, next);
-}
-
-/// `chat.commands`: return the latest CLI commands for `node_id`'s chat (`[]` before any process
-/// has run for that chat).
-pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<SlashCommand>, RpcError> {
-    let root = root_of(app, node_id)?;
-    load_for_root(app, root).map_err(internal)
+    load(app, Whose { chat_root, account }).map_err(internal)
 }
 
 #[cfg(test)]
@@ -203,9 +220,14 @@ mod tests {
             &[s("doctor")],
             &prev,
         );
+        let rest: Vec<_> = (CLAUDE_TERMINAL_ONLY.into_iter())
+            .filter(|&n| n != "doctor")
+            .map(SlashCommand::terminal_only)
+            .collect();
+        assert_eq!(out[4..], rest, "the ones the CLI leaves out, marked");
         assert_eq!(
-            out,
-            vec![
+            out[..4],
+            [
                 SlashCommand {
                     name: "compact".into(),
                     description: Some("Free up context".into()),
@@ -239,8 +261,18 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_needs_the_terminal_is_marked_though_the_cli_did_not() {
+        let out = from_init(&[s("config"), s("verify")], &[], &[], &[]);
+        let names: Vec<_> = out.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names[0], "verify");
+        assert_eq!(names[1..], CLAUDE_TERMINAL_ONLY);
+        assert!(out[1..].iter().all(|c| c.terminal_only));
+    }
+
+    #[test]
     fn apply_changed_enriches_existing_adds_new_and_is_idempotent() {
         let init = from_init(&[s("compact"), s("verify")], &[s("verify")], &[], &[]);
+        let init: Vec<_> = init.into_iter().filter(|c| !c.terminal_only).collect();
         let meta = vec![
             CommandMeta {
                 name: "verify".into(),
@@ -259,7 +291,6 @@ mod tests {
         assert_eq!(enriched[1].description.as_deref(), Some("Try your change"));
         assert_eq!(enriched[2].name, "new-plugin:run");
         assert_eq!(enriched[2].argument_hint.as_deref(), Some("<arg>"));
-        // Applying the exact same metadata again produces an identical list (no duplicate event).
         assert_eq!(apply_changed(&enriched, &meta), enriched);
     }
 }

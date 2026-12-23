@@ -1,10 +1,3 @@
-//! The context panel's numbers (UX page `ctxRows` / `ctxDraw`): the daemon's snapshot of what fills
-//! the model's window, turned into the theme's [`ContextData`]. Pure.
-//!
-//! The daemon sends the CLI's own categories and ids; this picks each one's colour and icon, sorts
-//! the used ones biggest first, puts the Views linked to the chat among them, and sets the
-//! deferred, free and reserved rows apart below.
-
 use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
 use clerse_theme::{
     Icon,
@@ -14,14 +7,10 @@ use clerse_theme::{
 
 use super::{format_tokens, format_window};
 
-/// The name of the row for the Views linked to the chat (UX "View (linked)").
-pub const LINKED_ROW: &str = "View (linked)";
+pub(super) const LINKED_ROW: &str = "View (linked)";
 
-/// From this share of the window the CLI is about to compact (page `warn`).
 const WARN_AT: f64 = 0.75;
 
-/// The colour and icon of a category, by the CLI's id (else its name): the page's own seven, and a
-/// quiet grey for one a newer CLI adds.
 fn look(c: &ContextCategory) -> (u32, Icon) {
     let key =
         c.id.clone()
@@ -47,12 +36,38 @@ fn look(c: &ContextCategory) -> (u32, Icon) {
     }
 }
 
-/// The panel for one chat.
-///
-/// `snapshot` is the daemon's breakdown at the end of the last finished turn; without it the
-/// header-only numbers (`tokens`, from the last `result`) stand alone, and without those too the
-/// chat has had no turn. `window` is the model's window when no snapshot says it, `linked` the
-/// tokens of the Views linked to the chat (they ride its next turn), `model` its display name.
+#[derive(Clone, Copy)]
+pub(super) enum Since {
+    All(u64),
+    Chat(u64),
+}
+
+pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage> {
+    let mut u = u.clone();
+    let row = |u: &ContextUsage, is: fn(&ContextCategory) -> bool| {
+        u.categories.as_ref()?.iter().position(is)
+    };
+    let chat = row(&u, |c| c.id.as_deref() == Some("messages"));
+    let of_chat = chat.map(|i| u.categories.as_ref().map_or(0, |c| c[i].tokens));
+    let was = u.total_tokens;
+    u.total_tokens = match since {
+        Since::All(now) => now,
+        Since::Chat(now) => was.saturating_sub(of_chat?.checked_sub(now)?),
+    };
+    let moved = |tokens: u64, from: u64, to: u64| tokens.saturating_add(to).saturating_sub(from);
+    let free = row(&u, |c| c.kind == ContextKind::Free);
+    let now = u.total_tokens;
+    if let Some(rows) = &mut u.categories {
+        if let Some(i) = chat {
+            rows[i].tokens = moved(rows[i].tokens, was, now);
+        }
+        if let Some(i) = free {
+            rows[i].tokens = moved(rows[i].tokens, now, was);
+        }
+    }
+    Some(u)
+}
+
 pub fn context_data(
     snapshot: Option<&ContextUsage>,
     tokens: Option<u64>,
@@ -62,7 +77,8 @@ pub fn context_data(
 ) -> ContextData {
     let window = snapshot.map_or(window, |u| u.max_tokens).max(1);
     let window_text = format_window(window);
-    let Some(u) = snapshot else {
+    let Some((u, categories)) = snapshot.and_then(|u| Some((u, u.categories.as_ref()?))) else {
+        let tokens = snapshot.map(|u| u.total_tokens).or(tokens);
         let used = tokens.unwrap_or(0) + linked;
         let pct = (used as f64 / window as f64).clamp(0., 1.);
         let mut bar = vec![];
@@ -99,6 +115,8 @@ pub fn context_data(
             bar,
             rows,
             dim: vec![],
+            age: String::new(),
+            old: false,
             note: Some(
                 match tokens {
                     Some(_) => "The breakdown is not available.",
@@ -110,8 +128,7 @@ pub fn context_data(
     };
     let used_total = u.total_tokens + linked;
     let pct = used_total as f64 / window as f64;
-    let mut used: Vec<(&ContextCategory, u64)> = u
-        .categories
+    let mut used: Vec<(&ContextCategory, u64)> = categories
         .iter()
         .filter(|c| c.kind == ContextKind::Used || c.kind == ContextKind::Other)
         .map(|c| (c, c.tokens))
@@ -137,7 +154,6 @@ pub fn context_data(
         .collect();
     let mut sizes: Vec<u64> = used.iter().map(|(_, t)| *t).collect();
     if linked > 0 {
-        // Among the others by size, as the page sorts it.
         let at = sizes
             .iter()
             .position(|t| *t < linked)
@@ -150,7 +166,7 @@ pub fn context_data(
         r.share = *t as f32 / biggest as f32;
     }
     let of_kind = |k: ContextKind| {
-        u.categories
+        categories
             .iter()
             .filter(move |c| c.kind == k)
             .map(|c| (c.name.clone(), c.tokens))
@@ -216,6 +232,8 @@ pub fn context_data(
         bar,
         rows,
         dim,
+        age: String::new(),
+        old: false,
         note: None,
     }
 }
@@ -254,12 +272,23 @@ mod tests {
             total_tokens: total,
             max_tokens: max,
             auto_compact_threshold: None,
-            categories,
+            categories: Some(categories),
         }
     }
 
     fn names(d: &ContextData) -> Vec<&str> {
         d.rows.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_snapshot_without_categories_is_its_totals_and_says_so() {
+        let mut s = snap(20_000, 100_000, vec![]);
+        s.categories = None;
+        let d = context_data(Some(&s), Some(5), 0, 200_000, "m");
+        assert_eq!((d.used.as_str(), d.window.as_str()), ("20k", "100k"));
+        assert_eq!(d.verdict, "20% used");
+        assert!(d.rows.is_empty() && d.dim.is_empty());
+        assert_eq!(d.note.as_deref(), Some("The breakdown is not available."));
     }
 
     #[test]
@@ -300,7 +329,6 @@ mod tests {
             dim,
             ["Tools (deferred)", "Free", "Reserved for auto-compact"]
         );
-        // The bar: a segment per used row, then free, then the hatched reserve.
         let kinds: Vec<_> = d.bar.iter().map(|b| b.kind).collect();
         assert_eq!(
             kinds,

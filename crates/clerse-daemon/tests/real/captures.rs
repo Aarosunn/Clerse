@@ -1,26 +1,19 @@
-//! Real captures of the CLI behaviour the daemon relies on (`dev/fixtures/claude/README.md`
-//! has what each one showed). Each test is one real run on the ledger: Haiku unless it is about
-//! a model, the fewest processes that show the behaviour, every permission request denied. Re-run
-//! one to re-record its fixture:
+//! Records the CLI behaviour the daemon relies on (`dev/fixtures/claude/README.md`: what each one showed):
 //! `CLERSE_REAL=1 cargo test -p clerse-daemon --test real <name> -- --ignored --nocapture`.
-//! Each prints the facts it was recorded for (`fact: …`) and asserts only what makes the fixture
-//! usable; the free tests that replay the fixtures (`drivers/claude/tests.rs`) pin the shapes.
+//! A capture prints the facts it was made for and asserts only what makes its fixture usable.
 
 use crate::client::run_daemon;
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
-/// A turn that runs a subagent takes longer than a one-line reply.
 const LONG_TURN: Duration = Duration::from_secs(300);
 const TURN: Duration = Duration::from_secs(180);
-/// How long a probe that may print nothing (`/clear`, `/model`) is given.
 const PROBE: Duration = Duration::from_secs(60);
 
-/// The `system:init` lines of a capture.
 fn inits(text: &str) -> Vec<Value> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -32,9 +25,6 @@ fn fact(what: &str, value: impl std::fmt::Debug) {
     eprintln!("fact: {what}: {value:?}");
 }
 
-/// (a) A turn whose Task tool runs a subagent: the stream's `parent_tool_use_id` lines, the
-/// subagent's model, its tool calls, and whether it can use the Task tools. Nothing is approved:
-/// recorded on 2.1.339, the spawn and its Glob/Read inside the project were never asked.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_subagent() {
@@ -84,9 +74,97 @@ async fn real_capture_subagent() {
     assert!(!sub.is_empty(), "no line has a parent_tool_use_id");
 }
 
-/// (b) `--permission-mode auto` through the daemon's own argv (the daemon cannot pass `auto`
-/// yet, C23): the init's `permissionMode`, and whether a Write and a Bash into the scratch
-/// project still reach the permission bridge (denied if they do).
+fn of_agents(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| {
+            let parent = v["parent_tool_use_id"].as_str()?;
+            Some(format!("{} {parent}", v["type"].as_str()?))
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_background_agent() {
+    let Some(run) = RealRun::start("real_capture_background_agent", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let mut chat = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
+    chat.send(
+        "Start one general-purpose agent on haiku with run_in_background true; it runs `sleep 20`, \
+         then answers DONE. Reply STARTED at once, without waiting.",
+    )
+    .await;
+    let first = chat.turn(TURN).await;
+    let by_itself = chat.turn(PROBE).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "agent_background");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    fact("first result", first.result.map(|r| r["result"].clone()));
+    fact("asked", (&first.asked, &by_itself.asked));
+    fact(
+        "a turn of its own",
+        by_itself.result.map(|r| r["origin"].clone()),
+    );
+    fact("agents' lines", of_agents(&text));
+    assert!(first.ended, "the turn did not end");
+    assert!(!of_agents(&text).is_empty(), "no line of an agent");
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_not_logged_in() {
+    let Some(run) = RealRun::start("real_capture_not_logged_in", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let folder = proj.join("no-login");
+    std::fs::create_dir(&folder).unwrap();
+    let mut chat = Direct::spawn_in(&run, &proj, &chat_args("auto", run.model()), &folder);
+    chat.send("Reply with OK.").await;
+    let turn = chat.turn(PROBE).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "not_logged_in");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    let result = turn.result.unwrap_or_else(|| panic!("no result: {text}"));
+    fact("result", &result["result"]);
+    fact("api_error_status", &result["api_error_status"]);
+    fact("total_cost_usd", &result["total_cost_usd"]);
+    assert_eq!(result["is_error"], true, "it had a login: {result}");
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_agent_of_an_agent() {
+    let Some(run) = RealRun::start("real_capture_agent_of_an_agent", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let mut chat = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
+    chat.send(
+        "Start one general-purpose agent on haiku; tell it to start its own general-purpose agent \
+         on haiku that answers what 12*13 is, and to repeat that answer.",
+    )
+    .await;
+    let turn = chat.turn(LONG_TURN).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "agent_nested");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    fact("result", turn.result.map(|r| r["result"].clone()));
+    fact("asked", &turn.asked);
+    fact("agents' lines", of_agents(&text));
+    assert!(turn.ended, "the turn did not end");
+    assert!(!of_agents(&text).is_empty(), "no line of an agent");
+}
+
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_permission_mode_auto() {
@@ -119,8 +197,6 @@ async fn real_capture_permission_mode_auto() {
     assert_eq!(init.len(), 1);
 }
 
-/// (b) `--permission-mode plan` through the daemon (Plan is a mode it already passes): the
-/// init's `permissionMode` on this CLI.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_permission_mode_plan() {
@@ -128,17 +204,11 @@ async fn real_capture_permission_mode_plan() {
         return;
     };
     let proj = record::project(&run);
-    let (daemon, mut c) = run_daemon(&run).await;
-    let (_, root) = c.new_chat(&proj).await;
-    let reply = c
-        .send_with(
-            root,
-            "Reply with exactly the word OK and nothing else.",
-            json!({"permission_mode": "plan"}),
-        )
+    let mut p = Direct::spawn(&run, &proj, &chat_args("plan", run.model()));
+    p.send("Reply with exactly the word OK and nothing else.")
         .await;
-    let reply = c.ended(reply, TURN).await;
-    daemon.shutdown().await;
+    let turn = p.turn(TURN).await;
+    p.close().await;
     let saved = record::save(&run, 1, "mode_plan");
     run.record();
 
@@ -148,13 +218,11 @@ async fn real_capture_permission_mode_plan() {
         "init permissionMode",
         init.first().map(|i| &i["permissionMode"]),
     );
-    let reply = reply.unwrap_or_else(|| panic!("the turn did not end within {TURN:?}"));
-    fact("reply", (&reply.status, &reply.content.text));
-    assert_eq!(reply.status, NodeStatus::Done, "{reply:?}");
+    fact("result", turn.result.as_ref().map(|r| &r["result"]));
+    assert!(turn.ended, "no result within {TURN:?}");
+    assert_eq!(init.len(), 1);
 }
 
-/// `~/.claude/projects/<key>/` entries for `proj` (the CLI's transcripts of that project), to
-/// see what a `/clear` adds or removes. Names only; nothing is read.
 fn transcripts(proj: &Path) -> Vec<String> {
     let key: String = proj
         .to_string_lossy()
@@ -180,11 +248,6 @@ fn session_of(turn: &DirectTurn) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// (c) For `/clear` (C21): a fresh session's init after a first turn, compared with a resumed
-/// one, and what the literal `/clear` does when sent as a message in `-p` stream-json mode. Run
-/// in the scratch project with its own sessions only, so whatever `/clear` touches is this
-/// capture's own (the transcript dir is listed before and after). Three processes: the first
-/// turn + `/clear` + a question; a `--resume --fork-session` of the first session; a fresh one.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_fresh_session_and_clear() {
@@ -272,11 +335,8 @@ async fn real_capture_fresh_session_and_clear() {
     );
 }
 
-/// (d) `--model <alias>`: the `model` the init reports. The probe is the local `/model`, which
-/// may answer without a model call; if it prints no `result`, a one-word turn follows so the
-/// process ends settled (and the alias is checked against the API). Not `/cost`: recorded on
-/// 2.1.339 it answers locally ($0) with the account's usage, reset times in the user's time zone
-/// and top MCP servers (personal; that capture was not committed).
+/// `/model` may answer without a model; if it gives no `result`, a turn follows. Not `/cost`: on 2.1.339 it
+/// answers with the account's usage and MCP servers, which are personal.
 async fn capture_model_alias(alias: &str) {
     let test = format!("real_capture_model_alias_{alias}");
     let Some(run) = RealRun::start_with(&test, 1, alias) else {
@@ -337,8 +397,6 @@ async fn real_capture_model_alias_fable() {
     capture_model_alias("fable").await;
 }
 
-/// (d) `/model` answers `--model fable` locally, so the API never saw the alias: one one-word
-/// turn on it, to record whether the API accepts it (a reply) or not (an error result).
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_model_fable_turn() {
@@ -377,9 +435,6 @@ async fn real_capture_model_fable_turn() {
     assert!(turn.ended, "no result");
 }
 
-/// (e) TaskCreate / TaskUpdate under the daemon's own permission flags: a chat turn (`manual` +
-/// the stdio bridge) and then a btw on it (`--permission-prompts none`, the chat's task list).
-/// Nothing is approved: a control request for a Task tool would show up denied in the capture.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_task_tools() {

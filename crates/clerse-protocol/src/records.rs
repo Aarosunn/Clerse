@@ -1,39 +1,93 @@
-//! Records and small shared types: what the daemon stores and both sides pass around.
-
+use crate::accounts::{Driver, first_account};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+
+mod canvas;
+mod permissions;
+mod tools;
+mod usage;
+pub use canvas::*;
+use permissions::some_mode;
+pub use permissions::*;
+pub use tools::*;
+pub use usage::*;
 
 pub type ProjectId = i64;
+
 pub type CollectionId = i64;
+
 pub type NodeId = i64;
+
 pub type AttachmentId = i64;
+
 pub type AsideId = i64;
+
 pub type ViewId = i64;
 
-/// Who wrote a title or description. The owner's text is never replaced by the agent's.
+pub type AccountId = i64;
+
+pub type AgentId = i64;
+
+pub type ShellId = i64;
+
+/// Raised with every change that a client or daemon of the other side would get wrong, not for an
+/// addition. 1 was v0.1.0, which had no `daemon.version`.
+pub const PROTOCOL: u32 = 3;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DaemonVersion {
+    pub version: String,
+    /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
+    pub protocol: u32,
+    /// When it started. Another one than before = another daemon.
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(flatten)]
+    pub work: Work,
+    /// Where the daemon keeps a development build's database that it could not use (ADR 0027). Only in
+    /// the first answer after that start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_aside: Option<String>,
+    /// Its program file is another one by now: Clerse was installed again (ADR 0027).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+}
+
+/// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Work {
+    pub turns: u32,
+    pub asides: u32,
+    pub descriptions: u32,
+    pub shells: u32,
+    /// Of a turn, and those that work on in the background after theirs.
+    pub agents: u32,
+}
+
+impl Work {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
+}
+
+/// The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Author {
     Owner,
     Agent,
-    /// A value this build does not know (a newer daemon): read as "not the owner".
     #[serde(other)]
     Unknown,
 }
 
-/// Where a workspace or chat lives in the lists: Recent (active) or Archive. Archive is soft:
-/// nothing is ever deleted.
+/// Recent or Archive. Archive is soft: nothing is deleted.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemState {
     #[default]
     Active,
-    /// `"trashed"` (Trash, before migration 0017) still reads as archived: a tape, an old client
-    /// or a daemon not yet migrated must not bring a trashed item back as active.
-    #[serde(alias = "trashed")]
     Archived,
-    /// A value this build does not know (a newer daemon): listed like `Active`.
     #[serde(other)]
     Unknown,
 }
@@ -47,27 +101,22 @@ impl ItemState {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: ProjectId,
-    /// Absolute path of the working directory `claude` runs in.
+    /// Absolute: where the CLI runs.
     pub path: String,
     pub name: String,
-    /// Unix milliseconds, UTC.
     pub created_at: i64,
-    /// The collection it is in: [`INBOX`] unless it was given another (`project.update`).
-    /// Archived workspaces keep theirs. Omitted on the wire while it is the Inbox.
+    /// Omitted on the wire while it is the Inbox.
     #[serde(default = "inbox", skip_serializing_if = "is_inbox")]
     pub collection_id: CollectionId,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
-    /// Unix milliseconds, UTC: when adding its folder again or a message sent in it last brought
-    /// it back from Archive (an undo of an archive does not count). The Hub's Recent counts it
-    /// as activity, so a restored canvas goes to the top. Omitted on the wire while `None`.
+    /// When adding its folder again or a message sent in it last brought it back from Archive; an undo of
+    /// an archive does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_at: Option<i64>,
 }
 
 impl Default for Project {
-    /// An empty record in the Inbox (a derived default would put it in collection 0, which
-    /// never exists).
     fn default() -> Project {
         Project {
             id: 0,
@@ -81,10 +130,13 @@ impl Default for Project {
     }
 }
 
-/// The Inbox: always the first collection, never deleted or moved. A workspace that was given no
-/// other collection is in it, and deleting a collection moves that collection's workspaces here.
-/// Migration 0018 seeds it with this id.
+/// Always the first collection, never deleted or moved. The migration seeds it with this id.
 pub const INBOX: CollectionId = 1;
+
+/// How long a request waits for its answer while `permission_timeout_secs` is not set.
+pub const PERMISSION_TIMEOUT_DEFAULT_SECS: u32 = 60;
+/// The longest `permission_timeout_secs`; the shortest is 1.
+pub const PERMISSION_TIMEOUT_MAX_SECS: u32 = 86_400;
 
 fn inbox() -> CollectionId {
     INBOX
@@ -94,14 +146,11 @@ fn is_inbox(id: &CollectionId) -> bool {
     *id == INBOX
 }
 
-/// A named group of workspaces, in the Hub sidebar's order (`collection.*`). Every workspace is in
-/// exactly one ([`Project::collection_id`]); a collection may be empty. How many workspaces it
-/// holds is not stored: clients count their `project.list`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Collection {
     pub id: CollectionId,
     pub name: String,
-    /// Its place in the list: 0 is the Inbox, then 1, 2, ... with no gaps.
+    /// 0 is the Inbox, then 1, 2, ... with no gaps.
     pub position: u32,
 }
 
@@ -110,6 +159,8 @@ pub struct Collection {
 pub enum Role {
     User,
     Assistant,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,14 +168,14 @@ pub enum Role {
 pub enum NodeStatus {
     /// Empty user node from `branch.create`, waiting for a prompt.
     Draft,
-    /// Assistant node whose turn is running.
     Streaming,
     Done,
-    /// Turn failed, or the daemon died mid-turn. See `content.error`.
     Error,
+    #[serde(other)]
+    Unknown,
 }
 
-/// One message in the conversation DAG. A turn is a user node plus its assistant child.
+/// A turn is a user node plus its assistant child.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Node {
     pub id: NodeId,
@@ -133,81 +184,170 @@ pub struct Node {
     pub role: Role,
     pub status: NodeStatus,
     pub content: NodeContent,
-    /// Session id `claude` reported for this assistant turn; children resume from it.
+    /// The account that ran the turn (a user node: that was asked).
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
+    /// The CLI's, for this turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
-    /// Reserved for manual positioning; v0 clients auto-layout and ignore these.
-    pub x: f64,
-    pub y: f64,
-    /// Unix milliseconds, UTC.
     pub created_at: i64,
+}
+
+/// What a message is the start of. Ask them of its first attempt (`content.resend_of`): that one
+/// keeps what belongs to the message's place.
+impl Node {
+    /// It heads a branch: a window made from a message or a reply of another one. `/clear` of that
+    /// window makes it a chat of its own (`content.detached_from`).
+    pub fn is_branch(&self) -> bool {
+        self.content.branch_head && self.content.detached_from.is_none()
+    }
+
+    /// It heads a chat. Not every root does: a branch made at a chat's first message has nothing
+    /// above it either.
+    pub fn is_chat(&self) -> bool {
+        self.parent_id.is_none() && !self.is_branch()
+    }
+
+    pub fn toward_chat(&self) -> Option<NodeId> {
+        (self.parent_id)
+            .or(self.content.resend_of)
+            .or(self.content.branch_of.filter(|_| self.is_branch()))
+    }
+}
+
+/// The chat in whose section the window of chat `root` stands: the one it was cut from by `/clear`
+/// (`content.detached_from`), again if that one was cut loose too, else `root` itself. Stops where
+/// `node` finds nothing (deleted) and at a chat it has already been to.
+pub fn section_chat<'a>(node: impl Fn(NodeId) -> Option<&'a Node>, root: NodeId) -> NodeId {
+    let mut seen = vec![root];
+    let mut at = root;
+    while let Some(cut_from) = node(at).and_then(|n| n.content.detached_from) {
+        let mut path = vec![];
+        let mut next = Some(cut_from);
+        while let Some(id) = next.filter(|id| !path.contains(id)) {
+            let Some(n) = node(id) else { return at };
+            path.push(id);
+            next = n.toward_chat();
+        }
+        let Some(&chat) = path.last().filter(|c| !seen.contains(c)) else {
+            return at;
+        };
+        seen.push(chat);
+        at = chat;
+    }
+    at
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Replayed {
+    /// So many of the older messages did not fit: the session was not told them.
+    #[serde(default)]
+    pub left_out: u32,
+    /// Linked Views that should have gone along again and did not: they go with the next message. What
+    /// an earlier one brought of them is still told with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views_left_out: Vec<LeftOutView>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct LeftOutView {
+    pub view_id: ViewId,
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct NodeContent {
-    /// Prompt (user node) or all assistant text of the turn (assistant node). Where a tool call
-    /// fell in it is [`ToolCall::text_offset`].
+    /// The prompt, or all text of the reply. Where a tool call fell in it: [`ToolCall::text_offset`].
     #[serde(default)]
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
-    /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
-    /// session inherits its source's total) minus the total last seen for the source session.
-    /// Rows written before the per-turn fix hold the cumulative total here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking: Vec<Thinking>,
+    /// Assistant node, in order: from each on the model knows only a summary of what was before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compactions: Vec<Compaction>,
+    /// Assistant node: what filled the context window after its last call to the model so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    /// Assistant node that runs: the call whose input the model still writes. It is in no row of
+    /// the store, and not in `tools` until the input is whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coming: Option<Box<ToolCall>>,
+    /// Of THIS turn, not of the session (ADR 0009). `None`: not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
-    /// Assistant node: the CLI's cumulative `total_cost_usd` for the session at the end of this
-    /// turn, as reported. The next turn that resumes from this node subtracts it.
+    /// Assistant node: the CLI's total for the session at the end of this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_cost_usd: Option<f64>,
-    /// Assistant node: this turn's token counts from the CLI's `result.usage`; absent on older
-    /// rows and turns that reported no token counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TurnUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Assistant node: unix ms (daemon clock) when the turn left `streaming`, whatever the reason.
-    /// Turn duration = `finished_at - created_at`. `None` while running, after a daemon restart
-    /// (end time unknown), and for nodes that never ran.
+    /// Assistant node: when it left `streaming`, whatever the reason. `None` after a daemon restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
-    /// Assistant node: why the turn ended. `status` stays `done` / `error`; clients branch on this,
-    /// never on `error` text. `None` while running and on rows older than the field (migration 0003
-    /// backfills finished turns).
+    /// Assistant node. Clients branch on this, never on the text of `error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<EndReason>,
-    /// HTTP status the CLI reported for a failed API call, for example 529.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_status: Option<u16>,
-    /// User node only: the sent user node this one asks again (retry, or edit-and-resend).
-    /// Set by `turn.resend`; absent on ordinary messages and deliberate forks.
+    /// User node: a retry or an edit of a message, and here is the first attempt at it, never another
+    /// retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resend_of: Option<NodeId>,
-    /// User node only: the effort level the turn asked for (`TurnOptions.effort`); absent when the
-    /// client sent none. `model` on a user node likewise holds the model asked for, on an
-    /// assistant node the model the CLI reported.
+    /// User node: [`Request::id`](crate::Request) of the call that sent it. A client that picks ids no
+    /// other one has finds its own message by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
-    /// User node only: the permission mode the turn ran in; absent when the turn ran in the
-    /// default `ask` mode without an explicit per-turn override.
+    pub send_id: Option<u64>,
+    /// User node: another attempt at the message stands in its place (ADR 0024). Exactly one attempt at a
+    /// message is not replaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+    /// User node: nobody wrote this message, it tells the CLI how that background shell ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_id: Option<ShellId>,
+    /// User node that nobody wrote: the CLI started a turn by itself, and `text` says what woke it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub woken: bool,
+    /// On every node of an agent's own chat, its branches too. `node.list` leaves such a chat out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
+    /// It was made as the head of a branch. Ask [`Node::is_branch`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_head: bool,
+    /// Branch head: the message (its first attempt) it was made at. Absent on a branch made at the end of
+    /// a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_of: Option<NodeId>,
+    /// User node: the effort asked for. `model` is the one asked for there, on an assistant node the one
+    /// that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "some_mode"
+    )]
     pub permission_mode: Option<PermissionMode>,
-    /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
-    /// the daemon ran the turn again once without `--resume`, replaying the history as text.
+    /// Assistant node: the parent's session was gone, so the turn ran again in a new one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
-    /// User node only: what was attached to the message (refs, never the bytes; fetch with
-    /// `attachment.get`).
+    /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed: Option<Replayed>,
+    /// User node. Refs, never the bytes (`attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
-    // Chat and branch metadata (`chat.update`). Root nodes and branch heads carry `title` /
-    // `description`; only a chat's root node carries `collection`, `state`, and `off_canvas`.
-    /// The chat's title; `None` = the client derives one from the first message.
+    /// Of a chat root or branch head. `None`: the client derives one from the first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_by: Option<Author>,
+    /// The user named it in its own tab, which shows the title from then on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tab_named: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,34 +356,38 @@ pub struct NodeContent {
     pub collection: Option<String>,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
-    /// The chat was closed: it is not drawn on the canvas but stays in the lists (`chat.canvas`).
+    /// Of a chat's root, as `collection` and `state`. Closed: not drawn on the canvas, still in the lists.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_canvas: bool,
-    /// Which `/clear` epoch of its window this node was created in (ADR 0015, migration 0021).
-    /// Starts at 0 and increments on each `chat.clear`; omitted on the wire while 0.
+    /// The `/clear` epoch of its window this node was created in (ADR 0015).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub session_epoch: u32,
-    /// Present only on a window head node (chat root or branch head) that has been cleared at
-    /// least once: the window's current `session_epoch`. When greater than the last message's
-    /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
+    /// Of the head of a window that was cleared: its current epoch. Greater than the last message's: a
+    /// "cleared" divider sits at the bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_session_epoch: Option<u32>,
-    /// Assistant node only: whether the reply is hidden (collapsed to a line in the UI).
-    /// Display-only: Claude's history / transcript is unchanged.
+    /// Assistant node, display only (ADR 0019).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
-    /// Assistant node only: owner's display-only replacement text for this reply.
-    /// Original `text` stays unchanged and is what Claude has.
+    /// Assistant node, display only: `text` is what the CLI has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_text: Option<String>,
-    /// Branch head node only: whether the branch is docked onto its parent message's version
-    /// switcher rather than shown as its own tile. Persisted in `content_json`.
+    /// Branch head: shown in its parent message's version switcher, not as its own tile (ADR 0020).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docked: bool,
-    /// Root node only: set when this chat was detached from a cleared parent chat by `chat.clear`,
-    /// so clients label it "forked from a cleared chat".
+    /// Root: `chat.clear` cut this chat loose, and here is the head of the window that was cleared. Its
+    /// window stays where it was ([`section_chat`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_from: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<ChangedFiles>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangedFiles {
+    pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub detached_from_clear: bool,
+    pub shared: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -257,14 +401,16 @@ pub enum AttachmentKind {
     File,
     Diff,
     Note,
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AttachmentInput {
+    #[serde(deserialize_with = "known_kind")]
     pub kind: AttachmentKind,
-    /// Display name: "shot.png", "src/store.rs", "Note: retry idea".
     pub name: String,
     /// Required for `image`: `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,7 +418,23 @@ pub struct AttachmentInput {
     pub data: String,
 }
 
-/// What the DAG records on the user node: small, never the bytes.
+pub const MAX_ATTACHMENTS: usize = 20;
+pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
+pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
+pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
+    match AttachmentKind::deserialize(d)? {
+        AttachmentKind::Unknown => Err(serde::de::Error::custom(
+            "an attachment's kind is image, file, diff or note",
+        )),
+        kind => Ok(kind),
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AttachmentRef {
     pub id: AttachmentId,
@@ -280,11 +442,13 @@ pub struct AttachmentRef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
-    /// Decoded bytes (images) or UTF-8 bytes (text).
+    /// Of the decoded image, or of the UTF-8 text.
     pub size: u64,
+    /// The View it is a copy of: one linked to the chat, which the daemon added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
-/// `attachment.get` result: the ref's fields plus `data`, encoded as in [`AttachmentInput`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Attachment {
     #[serde(flatten)]
@@ -292,19 +456,18 @@ pub struct Attachment {
     pub data: String,
 }
 
-/// A side question ("btw") and its answer. Not a DAG node: it never appears in `node.list`, never
-/// takes a turn slot, and Claude's main session never sees it (ADR 0007).
+/// A side question ("btw") and its answer (ADR 0007): no DAG node, never in `node.list`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Aside {
     pub id: AsideId,
     pub project_id: ProjectId,
-    /// The chat node it was asked from (the context is that node's chain).
     #[serde(default)]
     pub node_id: Option<NodeId>,
     pub question: String,
-    /// `streaming`, `done` or `error` (never `draft`).
+    /// The account it was asked on: the one of the chat's last turn.
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
     pub status: NodeStatus,
-    /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
     pub content: NodeContent,
     pub created_at: i64,
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
@@ -312,683 +475,160 @@ pub struct Aside {
     pub branch_node_id: Option<NodeId>,
 }
 
-/// A View: one thing to look at, a card (ADR 0011). Stored by the daemon so the
-/// Views list and the cards survive restarts.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct View {
-    pub id: ViewId,
-    pub project_id: ProjectId,
-    /// The node (turn) it was made at; its chat is that node's root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<NodeId>,
-    /// The chat or branch (its window's node) whose context gets this View before each message
-    /// (the link). `None` = unlinked: sends nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub linked_id: Option<NodeId>,
-    pub state: ViewState,
-    pub item: ViewItem,
-    /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<ViewPlace>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// A loose View's rect, in canvas units (`w` and `h` above 0).
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct ViewPlace {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-/// What a View holds. Content is referenced where the DAG has it (`node_id` + `tool_use_id` for
-/// a diff, output or Claude's file) and stored otherwise (`text` for a note, a list or a user's
-/// file, `data` for an image). An image or file item with no content is an empty card, filled
-/// later. The daemon never opens `path`; it is a label.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ViewItem {
-    pub kind: ViewKind,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<NodeId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_use_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    /// `image/png|jpeg|gif|webp`, with `data` (standard padded base64), as in [`AttachmentInput`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ViewKind {
-    Diff,
-    File,
-    Output,
-    Note,
-    Image,
-    /// The chat's one progress card (the plan card's content comes from `plan.get`).
-    Progress,
-    /// A checklist the user keeps: `text` holds `- [ ] step` / `- [x] step` lines.
-    List,
-    /// A value this build does not know (a newer daemon). Never accepted on create/update.
-    #[serde(other)]
-    Unknown,
-}
-
-/// One project's canvas (each workspace has its own canvas): where the camera was
-/// and where each window sits. Written whole by the client (`canvas.set`), read back with
-/// `canvas.get`; the daemon only checks and stores it. Entries for windows that no longer exist
-/// are kept as sent: the client skips them.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-#[serde(default)]
-pub struct CanvasLayout {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub camera: Option<Camera>,
-    /// Legacy free-standing window placements (older clients wrote `chat`, `branch`, and `view`
-    /// entries here). Loose Views now store their rect on [`View::place`], and tiled chats live
-    /// in [`CanvasLayout::sections`].
-    pub windows: Vec<WindowPlacement>,
-    /// One per chat whose section was arranged or moved; a chat without one gets the default.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub sections: Vec<SectionLayout>,
-}
-
-/// A chat's section: the box on the canvas that tiles the chat, its open branches and its Views.
-/// The chat is one whole column; every other tile sits in [`SectionLayout::tree`]. Canvas units.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct SectionLayout {
-    /// The chat's root node.
-    pub root: NodeId,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    /// Width of the chat's column.
-    pub chat_w: f64,
-    /// The tiles beside the chat: open branches and the Views window. `None`: the chat is alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tree: Option<TileTree<SectionTile>>,
-    /// Where tiles that left (folded, closed) go when they come back.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub away: Vec<AwayTile<SectionTile>>,
-    /// The chat stands at the right end of the section, its tiles left of it.
-    #[serde(default)]
-    pub flipped: bool,
-    /// The whole section is folded to its tab.
-    #[serde(default)]
-    pub folded: bool,
-    /// The Views window is open with no View in it.
-    #[serde(default)]
-    pub views_open: bool,
-    /// The Views window is folded to its tab.
-    #[serde(default)]
-    pub views_folded: bool,
-    /// The Views window's name; empty = "Views".
-    #[serde(default)]
-    pub views_name: String,
-    /// The Views inside the Views window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub views_tree: Option<TileTree<ViewId>>,
-    /// [`SectionLayout::away`] for the Views inside the Views window.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub views_away: Vec<AwayTile<ViewId>>,
-}
-
-/// A tile beside the chat in its section.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum SectionTile {
-    /// A branch window, by the node it starts at.
-    Branch(NodeId),
-    /// The one Views window.
-    Views,
-}
-
-/// Tiles split like a tiling window manager splits them: a leaf is one tile, a split shares its
-/// room between two subtrees.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum TileTree<T> {
-    Leaf(T),
-    Split(Box<TileSplit<T>>),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct TileSplit<T> {
-    pub dir: SplitDir,
-    /// The first child's share of the room both have, between 0 and 1.
-    pub share: f64,
-    pub a: TileTree<T>,
-    pub b: TileTree<T>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SplitDir {
-    /// Side by side, `a` on the left.
-    Row,
-    /// Stacked, `a` on top.
-    Column,
-}
-
-/// The place a tile left: beside which tiles, on which side of them, with what share and width.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct AwayTile<T> {
-    pub tile: T,
-    pub beside: Vec<T>,
-    pub side: TileSide,
-    /// The tile's own share of the split it left.
-    pub share: f64,
-    pub w: f64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TileSide {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl<T> TileTree<T> {
-    /// Its tiles, left to right and top to bottom.
-    pub fn leaves(&self) -> Vec<&T> {
-        match self {
-            TileTree::Leaf(t) => vec![t],
-            TileTree::Split(s) => {
-                let mut out = s.a.leaves();
-                out.extend(s.b.leaves());
-                out
-            }
-        }
-    }
-
-    /// Every split's share.
-    pub fn shares(&self) -> Vec<f64> {
-        match self {
-            TileTree::Leaf(_) => vec![],
-            TileTree::Split(s) => {
-                let mut out = s.a.shares();
-                out.extend(s.b.shares());
-                out.push(s.share);
-                out
-            }
-        }
-    }
-}
-
-/// The canvas camera: the canvas point at the window's top-left, and the zoom (> 0).
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct Camera {
-    pub x: f64,
-    pub y: f64,
-    pub zoom: f64,
-}
-
-/// A window's place on the canvas, in canvas units. `id` is the chat's root node (`chat`), the
-/// node a branch window starts at (`branch`) or the `View` id (`view`).
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct WindowPlacement {
-    pub kind: WindowKind,
-    pub id: i64,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowKind {
-    Chat,
-    Branch,
-    View,
-    /// A value this build does not know (a newer client). Never accepted by `canvas.set`.
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ViewState {
-    #[default]
-    Open,
-    Minimised,
-    Hidden,
-    Closed,
-    /// A value this build does not know (a newer daemon). Never accepted on create/update.
-    #[serde(other)]
-    Unknown,
-}
-
-/// The CLI's `--effort` levels, in its own words.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    /// The value `claude --effort` takes.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
-        }
-    }
-}
-
-/// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
-/// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
-/// `--dangerously-skip-permissions` are never representable.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionMode {
-    /// Every tool the user's own allow rules do not cover asks through the bridge (CLI `manual`).
-    /// The default for every new chat, branch, fork, retry, edit, and btw-branch.
-    #[default]
-    Ask,
-    /// The CLI's own classifier approves safe actions without asking the bridge; unsafe actions
-    /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
-    /// for that window (`chat.set_mode`).
-    Auto,
-    /// The CLI plans (CLI `plan`). Recorded (`dev/fixtures/claude/plan.ndjson`): it runs no project
-    /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
-    /// request (no card, no `permission` on that tool row), and the plan comes back as reply
-    /// text, not as an `ExitPlanMode` request.
-    Plan,
-    /// The CLI skips permission prompts (CLI `bypassPermissions`). Any `control_request` the CLI
-    /// still sends goes through the permission bridge normally. Only reaches the CLI from an
-    /// explicit user pick for that window (`chat.set_mode`).
-    Bypass,
-}
-
-impl PermissionMode {
-    /// The value `claude --permission-mode` takes.
-    pub fn cli_flag(self) -> &'static str {
-        match self {
-            PermissionMode::Ask => "manual",
-            PermissionMode::Auto => "auto",
-            PermissionMode::Plan => "plan",
-            PermissionMode::Bypass => "bypassPermissions",
-        }
-    }
-
-    pub fn is_ask(&self) -> bool {
-        *self == PermissionMode::Ask
-    }
-}
-
-/// What the user chose for one turn. Every field is optional: a client that sends none gets the
-/// old behaviour. Sits flat beside `node_id` and `prompt` in `turn.send`'s params.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct TurnOptions {
-    /// Model alias or full name for this turn. Overrides the `global/model` setting.
+    /// Who runs the turn. Absent = the account the chat last used, else [`FIRST_ACCOUNT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
+    /// Alias or full name. Overrides the `global/model` setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
+    /// One of the model's [`Model::efforts`]; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
-    /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
-    /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
-    /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
+    pub effort: Option<String>,
 }
 
-/// Why a turn ended. `content.error` keeps human-readable text for display only.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EndReason {
-    /// `result` with `is_error: false`. The only reason with status `done`.
     Completed,
-    /// `turn.cancel`.
     Cancelled,
-    /// Error result, `api_error_status` 529.
+    /// API status 529.
     Overloaded,
-    /// Error result, `api_error_status` 429.
+    /// API status 429.
     RateLimited,
-    /// Error result, `api_error_status` 401 or 403.
+    /// API status 401, or the CLI has no login.
     Auth,
-    /// Error result, any other `api_error_status`.
+    /// Any other API status.
     ApiError,
-    /// Error result with no API status (for example max turns).
+    /// No API status (for example max turns).
     CliError,
-    /// The `claude` binary did not start.
     SpawnFailed,
-    /// The process exited without a `result`.
+    /// The process exited without a result.
     Crashed,
-    /// Found `streaming` at daemon startup.
+    /// Found `streaming` when the daemon started.
     DaemonRestarted,
     /// The turn task panicked.
     Internal,
-    /// Never written. What a client reads for a value added after it was built; without this,
-    /// a new reason would make an older client fail to parse the whole Node.
+    NotSaved,
+    /// Never written: without it a new reason makes an older client lose the whole node.
     #[serde(other)]
     Unknown,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct ToolCall {
-    pub id: String,
-    pub name: String,
-    pub input: Value,
-    /// Tool output, truncated by the daemon. `None` while running.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
+/// One stretch of thinking in a reply, and where it falls: after the first `text_offset` bytes of
+/// `NodeContent.text` and the first `tools_before` tool calls.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Thinking {
+    /// As the CLI gives it: for some models a summary, never the full reasoning.
+    pub text: String,
     #[serde(default)]
-    pub is_error: bool,
-    /// Unix ms (daemon clock): when the `tool_use` arrived.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<i64>,
-    /// Unix ms (daemon clock): when the `tool_result` arrived. `None` while running or if the
-    /// turn ended first.
+    pub text_offset: u32,
+    #[serde(default)]
+    pub tools_before: u32,
+    pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
-    /// What the permission bridge did for this call. `None` if it never asked (the user's own
-    /// Claude allow rules covered it), and for rows older than the field.
+}
+
+/// The CLI summarised the chat so far. Its place: as in [`Thinking`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Compaction {
+    #[serde(default)]
+    pub text_offset: u32,
+    #[serde(default)]
+    pub tools_before: u32,
+    #[serde(default)]
+    pub started_at: i64,
+    /// Absent while it runs; on a reply that is over: it was cut off, and nothing was summarised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission: Option<ToolPermission>,
-    /// An edit's hunks with their places in the file, from the CLI's `structuredPatch`. Empty for
-    /// other tools, a new file, a failed edit, and a patch too large to keep.
+    pub finished_at: Option<i64>,
+    /// It did not work: the model still has the whole chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// What filled the context window before, in tokens, if the CLI says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_tokens: Option<u64>,
+    /// What the chat takes of it from here on (the summary and what was kept beside it, without the
+    /// system prompt and the tools), if the CLI says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_tokens: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderChoice {
+    Yes,
+    No,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderAnswered {
+    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Driver::is_claude")]
+    pub driver: Driver,
+    #[serde(alias = "claude")]
+    pub answer: FolderChoice,
+}
+
+/// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FolderSettings {
+    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Driver::is_claude")]
+    pub driver: Driver,
+    /// The answer that counts for the files as they are now. `None`: there is something to ask.
+    #[serde(default, alias = "claude", skip_serializing_if = "Option::is_none")]
+    pub answer: Option<FolderChoice>,
+    /// Why it is asked again, a line each (`".mcp.json is new"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub patch: Vec<PatchHunk>,
-    /// Where the call falls in the reply: the length of `NodeContent.text` in UTF-8 bytes when the
-    /// `tool_use` arrived. The text before it was written before the call, the rest after. Calls
-    /// are stored in the order they arrived, so it never goes down along `NodeContent.tools`.
-    /// `None` on rows older than the field: the order is unknown and clients draw the text first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_offset: Option<u32>,
+    pub changed: Vec<String>,
+    /// Stands for all of this as it is now: `folder.answer` gives it back, and a yes counts for no other.
+    #[serde(default)]
+    pub seen: String,
+    /// Relative to the folder, whole paths of those elsewhere. Empty: nothing to ask.
+    pub files: Vec<String>,
+    /// The files that those name: a change of one asks again too. What they hold is not in `found`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<String>,
+    /// All they hold, whole. The text is the repo's, unchecked: a client shows it as plain text.
+    pub found: Vec<FolderItem>,
+    /// A line for each file or entry that could not be read or is too much to show, and for the folder
+    /// if not all of it was looked at.
+    pub problems: Vec<String>,
 }
 
-/// One hunk of an edit.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct PatchHunk {
-    /// The hunk's first line in the old file, and in the new one (1-based).
-    pub old_start: u32,
-    pub new_start: u32,
-    /// Unified-diff lines: ` ` (both sides), `-` or `+`, then the text.
-    pub lines: Vec<String>,
-}
-
-/// What happened to a tool's approval request.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionOutcome {
-    /// The CLI asked, nobody has answered.
-    Pending,
-    /// `allow`, `allow_always`, or auto-allowed from "allow always" memory.
-    Allowed,
-    /// `deny`, or `defer` (v0 treats it as deny).
-    Denied,
-    /// The deadline denied it.
-    TimedOut,
-    /// The turn ended or was stopped first.
-    Cancelled,
-    /// What a client reads for a value added after it was built.
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ToolPermission {
-    pub outcome: PermissionOutcome,
-    /// Unix ms (daemon clock): when the CLI asked.
-    pub requested_at: i64,
-    /// Unix ms: when it was answered. `None` while pending.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolved_at: Option<i64>,
-}
-
-/// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
-/// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct PermissionRequest {
-    pub request_id: String,
-    pub project_id: ProjectId,
-    pub node_id: NodeId,
-    pub tool_name: String,
-    pub input: Value,
-    /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_use_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_reason: Option<String>,
-    /// Unix ms (daemon clock): when the CLI asked, so `deadline_ms - requested_at` is the
-    /// request's whole span (a client's countdown bar). `None` in rows stored before the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_at: Option<i64>,
-    /// Unix milliseconds; the daemon denies automatically after this.
-    pub deadline_ms: i64,
-    /// The permission mode of the turn that raised this request (ADR 0013). Omitted when `ask`;
-    /// defaults to `ask` for rows stored before this field existed.
-    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
-    pub mode: PermissionMode,
-}
-
-/// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Inbox {
-    /// Still waiting, soonest deadline first (the same list `events.subscribe` returns).
-    pub pending: Vec<PermissionRequest>,
-    /// Answered or timed out since `since`, newest first.
-    pub decided: Vec<DecidedPermission>,
-}
-
-/// A request that waited for the user and was answered or timed out (never an auto-allow or a
-/// request dropped because its turn ended). Who: `timed_out` = the deadline; otherwise the user.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct DecidedPermission {
-    /// What was asked (tool, input, chat node, workspace).
-    pub request: PermissionRequest,
-    /// `allowed`, `denied` or `timed_out`.
-    pub outcome: PermissionOutcome,
-    /// Display text ("allowed", "allowed always", "denied", "timed out").
-    pub reason: String,
-    /// Unix ms.
-    pub resolved_at: i64,
+pub struct FolderItem {
+    pub kind: FolderItemKind,
+    pub file: String,
+    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule, whole
+    /// file: empty.
+    pub name: String,
+    /// What it holds: a command or address first, then the other settings, a line each. The values of
+    /// variables are there, those of headers are not. Never for a log, an error text or a store.
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Decision {
+pub enum FolderItemKind {
+    Hook,
+    Server,
     Allow,
-    Deny,
-    /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
-    /// until it is removed (ADR 0012).
-    AllowAlways,
-    /// Phase 2. v0 treats it as deny with a message.
-    Defer,
+    Env,
+    /// Of a skill, command, agent, workflow or plugin file: what runs or allows something by itself.
+    Skill,
+    /// A file as it stands, which the daemon cannot read as JSON.
+    Whole,
+    #[serde(other)]
+    Other,
 }
 
-pub type AllowRuleId = i64;
-
-/// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
-/// every later request for `tool` in `project_id` is allowed without asking (never a question,
-/// a plan approval, or a request in a plan turn). Kept across restarts until removed.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct AllowRule {
-    pub id: AllowRuleId,
-    pub project_id: ProjectId,
-    /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
-    pub tool: String,
-    /// Unix ms: when the answer was given.
-    pub created_at: i64,
-}
-
-/// The `global` setting key holding the latest [`ClaudeUsage`] report (`settings.get`).
-pub const USAGE_CLAUDE_KEY: &str = "usage.claude";
-
-/// One rate-limit window from Claude's `rate_limit_event` (`unifiedWindows`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct UsageWindow {
-    /// 0.0–1.0 fraction reported by the CLI.
-    pub utilization: f64,
-    /// Unix ms, UTC: when this window resets (converted from the CLI's unix-seconds `resetsAt`).
-    pub resets_at: i64,
-    /// `"allowed"`, `"allowed_warning"`, `"rejected"`, or any other value the CLI sends.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub status: String,
-}
-
-/// Latest Claude Code plan usage (`settings.get global/usage.claude`, `Event::UsageUpdated`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct ClaudeUsage {
-    /// Latest entry per window key (`"five_hour"`, `"seven_day"`, ...).
-    #[serde(default)]
-    pub windows: BTreeMap<String, UsageWindow>,
-    /// Unix ms, UTC (daemon clock): when the last `rate_limit_event` arrived.
-    pub received_at: i64,
-}
-
-/// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TurnUsage {
-    #[serde(default)]
-    pub input_tokens: u64,
-    #[serde(default)]
-    pub cache_creation_input_tokens: u64,
-    #[serde(default)]
-    pub cache_read_input_tokens: u64,
-    #[serde(default)]
-    pub output_tokens: u64,
-}
-
-impl TurnUsage {
-    /// Extract token counts from a CLI `result.usage` JSON object. Returns `None` when the value
-    /// is not an object or reports zero tokens across all fields (e.g. failed turns).
-    pub fn from_cli_usage(v: &Value) -> Option<Self> {
-        let obj = v.as_object()?;
-        let get = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
-        let u = Self {
-            input_tokens: get("input_tokens"),
-            cache_creation_input_tokens: get("cache_creation_input_tokens"),
-            cache_read_input_tokens: get("cache_read_input_tokens"),
-            output_tokens: get("output_tokens"),
-        };
-        (u.total() > 0).then_some(u)
-    }
-
-    pub fn total(self) -> u64 {
-        self.input_tokens
-            .saturating_add(self.cache_creation_input_tokens)
-            .saturating_add(self.cache_read_input_tokens)
-            .saturating_add(self.output_tokens)
-    }
-}
-
-/// One local calendar day in a [`CostReport`] (`usage.cost`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct CostDay {
-    /// Local calendar date, `YYYY-MM-DD`.
-    pub day: String,
-    /// Sum of per-turn `cost_usd` for assistant turns created on this local day.
-    pub usd: f64,
-}
-
-/// Token totals across turns with recorded [`TurnUsage`] in a [`CostReport`].
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct CostTokens {
-    /// Non-cache-read input tokens (`input_tokens + cache_creation_input_tokens`).
-    pub input_uncached: u64,
-    /// Prompt-cache read tokens (`cache_read_input_tokens`).
-    pub input_cached: u64,
-    pub output: u64,
-    /// Conservative estimate of USD saved by prompt caching (from per-turn cost and Claude's 10%
-    /// cache-read / 5x output pricing ratios); absent when zero or not computable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_saved_usd: Option<f64>,
-}
-
-impl CostTokens {
-    pub fn total(&self) -> u64 {
-        self.input_uncached
-            .saturating_add(self.input_cached)
-            .saturating_add(self.output)
-    }
-}
-
-/// Per-canvas spend in a [`CostReport`] (archived canvases included).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct CostCanvas {
-    pub project_id: ProjectId,
-    pub name: String,
-    pub chats: u32,
-    pub branches: u32,
-    pub usd: f64,
-    /// Sum of recorded tokens in this canvas; `None` when no turn in it recorded usage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<u64>,
-}
-
-/// Per-chat ("Section") spend in a [`CostReport`].
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct CostChat {
-    pub root_node: NodeId,
-    pub name: String,
-    pub project_id: ProjectId,
-    pub project_name: String,
-    pub branches: u32,
-    pub usd: f64,
-    /// Sum of recorded tokens in this chat; `None` when no turn in it recorded usage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<u64>,
-}
-
-/// Per-model spend in a [`CostReport`].
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct CostModel {
-    pub model: String,
-    pub usd: f64,
-    /// Sum of recorded tokens for this model; `None` when no turn for it recorded usage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<u64>,
-}
-
-/// Aggregated API-equivalent spend returned by `usage.cost` over the requested local-day window.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct CostReport {
-    pub total_usd: f64,
-    /// One entry per local day in the window, oldest first (`days.len() == requested days`).
-    #[serde(default)]
-    pub days: Vec<CostDay>,
-    /// Token totals across turns with recorded usage; `None` when no turn in the window has usage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<CostTokens>,
-    /// Canvases with spend > 0, sorted by `usd` descending.
-    #[serde(default)]
-    pub by_canvas: Vec<CostCanvas>,
-    /// Chats with spend > 0, sorted by `usd` descending.
-    #[serde(default)]
-    pub by_chat: Vec<CostChat>,
-    /// Models with spend > 0, sorted by `usd` descending.
-    #[serde(default)]
-    pub by_model: Vec<CostModel>,
-}
-
-/// One step of a branch's plan, built by the daemon from Claude's `TaskCreate` / `TaskUpdate`
-/// tool calls (ADR 0010). Never read from the CLI's own files.
+/// Built by the daemon from the CLI's tool calls (ADR 0010), never read from its files.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PlanTask {
-    /// The CLI's task id ("1", "2", ...), from `Task #N created successfully`. Unique per chat.
+    /// The CLI's own ("1", "2", ...). Unique per chat.
     pub id: String,
     pub subject: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1005,148 +645,226 @@ pub enum TaskStatus {
     Pending,
     InProgress,
     Completed,
-    /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
 }
 
-/// What fills a thread's context window at the end of a turn, as the CLI reported it
-/// (`get_context_usage`, asked of the turn's own process; see ADR 0006). The daemon normalises the
-/// CLI's answer into this so a client never depends on CLI field names.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ContextUsage {
-    /// The assistant node whose turn end this describes.
-    pub node_id: NodeId,
-    /// Unix ms (daemon clock).
-    pub captured_at: i64,
-    pub model: String,
-    pub total_tokens: u64,
-    pub max_tokens: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_compact_threshold: Option<u64>,
-    /// In the CLI's order; a client sorts.
-    pub categories: Vec<ContextCategory>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ContextCategory {
-    /// The CLI's row id, passed through ("memory_files", "skills", ...). Classify on `kind` and `id`,
-    /// never on `name`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    /// The CLI's English label, for display only.
-    pub name: String,
-    pub tokens: u64,
-    pub kind: ContextKind,
-    /// The rows under this category (files, skills, tools), when the CLI listed them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub items: Vec<ContextItem>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextKind {
-    Used,
-    Free,
-    /// Reserved for auto-compact.
-    Buffer,
-    Deferred,
-    /// A kind a newer CLI added.
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ContextItem {
-    pub name: String,
-    pub tokens: u64,
-}
-
-/// One slash command or skill reported by Claude's CLI (`system:init` / `system:commands_changed`)
-/// for a chat (`chat.commands`, `chat_commands_updated`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SlashCommand {
-    /// Command name without the leading `/` (e.g. `"compact"`, `"simplify"`).
     pub name: String,
-    /// Short one-line description from `commands_changed` (`menuDescription`, or first line of
-    /// `description`), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Argument hint from `commands_changed` (`argumentHint`), when non-empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub argument_hint: Option<String>,
-    /// True when the CLI listed this name in `init.skills`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_skill: bool,
-    /// True when the CLI listed this name in `init.terminal_slash_commands` (terminal-only).
+    /// The CLI listed it in `init.terminal_slash_commands`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_only: bool,
 }
 
-/// Lifecycle state of a subagent spawned by an `Agent` tool call.
+/// `init.terminal_slash_commands` leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`).
+pub const CLAUDE_TERMINAL_ONLY: [&str; 14] = [
+    "login",
+    "logout",
+    "memory",
+    "config",
+    "doctor",
+    "mcp",
+    "permissions",
+    "plan",
+    "resume",
+    "hooks",
+    "ide",
+    "terminal-setup",
+    "vim",
+    "exit",
+];
+
+impl SlashCommand {
+    pub fn terminal_only(name: &str) -> Self {
+        SlashCommand {
+            name: name.into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum SubagentStatus {
+pub enum AgentStatus {
     Running,
     Done,
     Failed,
-    /// A value this build does not know (a newer daemon).
+    /// Ended from outside: by the user, with a stopped turn, or with the daemon.
+    Stopped,
     #[serde(other)]
     Unknown,
 }
 
-/// One subagent spawned during a chat turn (`subagent.list`, `subagent_updated`).
-/// Claude reports the subagent's model (`message.model` / `tool_use_result.resolvedModel`),
-/// never its effort level (verified on CLI 2.1.339, `dev/fixtures/claude/subagent.ndjson`).
+/// A child chat: an agent that a tool call of a reply started (ADR 0026).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Subagent {
-    /// The parent turn's `Agent` `tool_use_id` (unique per spawn).
-    pub tool_use_id: String,
-    /// The CLI's `task_id` / `agent_id` when reported (`task_started` / `tool_use_result.agentId`).
+pub struct Agent {
+    pub id: AgentId,
+    pub project_id: ProjectId,
+    /// First message of the chat it was started in.
+    pub chat_id: NodeId,
+    /// The reply that started it, by its tool call `tool_call_id` (kind `agent`). Of an agent that
+    /// another agent started: the reply in that one's own chat; `chat_id` is the outer chat.
+    pub parent_node_id: NodeId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<String>,
-    /// The assistant node whose turn spawned this subagent, when known.
+    pub parent_agent_id: Option<AgentId>,
+    pub tool_call_id: String,
+    /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon
+    /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<NodeId>,
-    /// Short task label from the spawn input (`description`) or `task_started`.
+    pub child_node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_node_id: Option<NodeId>,
     pub description: String,
-    /// Agent type (e.g. `"general-purpose"`, `"Explore"`, `"Plan"`), when reported.
+    /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subagent_type: Option<String>,
-    /// Resolved model reported by the CLI (falling back to the requested `input.model` until the
-    /// first subagent message arrives). Effort is never reported by the CLI and is omitted here.
+    pub agent_type: Option<String>,
+    /// The model that answers; the one asked for until its first line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    pub status: SubagentStatus,
-    /// Total tool calls made by this subagent.
+    /// The account it runs on, when the daemon runs it (`spawn_agent`, ADR 0031); absent, it runs
+    /// inside the CLI of the reply that started it, on that one's account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
+    /// The one asked for. No CLI reports that of its own agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub status: AgentStatus,
+    /// Why it cannot go on by itself, while it runs; absent when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
+    /// It waits for the user's answer about the folder's settings; its CLI is not started yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_folder: bool,
     #[serde(default)]
     pub tool_call_count: u32,
-    /// Up to the last 3 tool calls, newest first, each a short one-line label (e.g. `"Read a.txt"`).
+    /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_tools: Vec<String>,
-    /// The subagent's own `TaskCreate` / `TaskUpdate` steps, if any (never mixed into `plan.get`).
+    /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
-    /// Unix ms (daemon clock) when the subagent was spawned.
+    /// One short line. Of one that failed: why, when that is known. Else the first line of the last
+    /// it said. Absent while it runs, and when it said nothing or its daemon ended before it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     pub started_at: i64,
-    /// Unix ms (daemon clock) when the subagent finished or failed. `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
 }
 
-/// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
-/// (creation order). A node whose parent is missing is treated as a root.
-/// Daemon uses it to order `node.list`; clients use it to keep order after events.
+impl Agent {
+    pub fn started(
+        project_id: ProjectId,
+        parent_node_id: NodeId,
+        tool_call_id: impl Into<String>,
+        started_at: i64,
+    ) -> Self {
+        Self {
+            id: 0,
+            project_id,
+            chat_id: 0,
+            parent_node_id,
+            parent_agent_id: None,
+            tool_call_id: tool_call_id.into(),
+            child_node_id: None,
+            reply_node_id: None,
+            description: String::new(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at,
+            ended_at: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellStatus {
+    Running,
+    /// It ended by itself, exit 0.
+    Done,
+    /// It ended by itself with another exit code, or one nobody told us.
+    Failed,
+    /// Ended from outside: by the user, or with the process it ran in.
+    Stopped,
+    /// Over, and its CLI did not say how. Also a value this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A command a reply left running in the background (ADR 0026). Its output is not in the record.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    pub id: ShellId,
+    pub project_id: ProjectId,
+    pub chat_id: NodeId,
+    /// The reply that started it, by its tool call `tool_call_id` (kind `command`): it belongs to
+    /// that reply's window.
+    pub parent_node_id: NodeId,
+    pub tool_call_id: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub status: ShellStatus,
+    /// Absent while it runs, when it was stopped, and when the CLI did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// It ended while the turn that started it still ran.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waited: bool,
+    /// The CLI has its result, or gets it when the running turn ends. Else one that ended by itself waits
+    /// for the user's word.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ShellOutput {
+    /// Where `text` starts, in bytes. Later than asked: what is between was left out. Earlier: there
+    /// is less output now than before, begin again with this.
+    pub from: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+/// `(index into nodes, depth)`. Siblings and roots by id; a node whose parent is missing is a root.
 pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
+    let ids: Vec<_> = nodes.iter().map(|n| (n.id, n.parent_id)).collect();
+    preorder_of(&ids)
+}
+
+pub fn preorder_of(nodes: &[(NodeId, Option<NodeId>)]) -> Vec<(usize, usize)> {
     use std::collections::{HashMap, HashSet};
-    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.0).collect();
     let mut children: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let parent = n.parent_id.filter(|p| ids.contains(p));
+        let parent = n.1.filter(|p| ids.contains(p));
         children.entry(parent).or_default().push(i);
     }
     for list in children.values_mut() {
-        list.sort_by_key(|&i| nodes[i].id);
+        list.sort_by_key(|&i| nodes[i].0);
     }
     let mut out = Vec::with_capacity(nodes.len());
     let mut stack: Vec<(usize, usize)> = children
@@ -1158,7 +876,7 @@ pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
         .collect();
     while let Some((i, depth)) = stack.pop() {
         out.push((i, depth));
-        if let Some(kids) = children.get(&Some(nodes[i].id)) {
+        if let Some(kids) = children.get(&Some(nodes[i].0)) {
             stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)));
         }
     }
@@ -1177,17 +895,14 @@ mod tests {
             role: Role::User,
             status: NodeStatus::Done,
             content: NodeContent::default(),
+            account_id: 1,
             claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
             created_at: 0,
         }
     }
 
     #[test]
     fn preorder_walks_branches_depth_first() {
-        // 1 ─ 2 ─ 4
-        //       └ 3      5 (root)   9 (orphan → root)
         let nodes = vec![
             node(4, Some(2)),
             node(1, None),
@@ -1201,5 +916,61 @@ mod tests {
             .map(|(i, d)| (nodes[i].id, d))
             .collect();
         assert_eq!(order, vec![(1, 0), (2, 1), (3, 2), (4, 2), (5, 0), (9, 0)]);
+    }
+
+    #[test]
+    fn a_root_made_as_a_branch_is_no_chat_until_a_clear_detaches_it() {
+        let branch = |id, parent, of| {
+            let mut n = node(id, parent);
+            n.content.branch_head = true;
+            n.content.branch_of = of;
+            n
+        };
+        let mut retry = node(4, None);
+        retry.content.resend_of = Some(3);
+        let mut detached = branch(6, None, Some(3));
+        detached.content.detached_from = Some(1);
+        for (n, is_branch, is_chat, up) in [
+            (node(1, None), false, true, None),
+            (node(2, Some(1)), false, false, Some(1)),
+            (branch(3, None, Some(1)), true, false, Some(1)),
+            (retry, false, true, Some(3)),
+            (branch(5, Some(2), None), true, false, Some(2)),
+            (detached, false, true, None),
+        ] {
+            let got = (n.is_branch(), n.is_chat(), n.toward_chat());
+            assert_eq!(got, (is_branch, is_chat, up), "node {}", n.id);
+        }
+    }
+
+    #[test]
+    fn a_detached_chat_stands_in_the_section_it_was_cut_from() {
+        let cut = |id, from| {
+            let mut n = node(id, None);
+            n.content.branch_head = true;
+            n.content.detached_from = Some(from);
+            n
+        };
+        let nodes = [
+            node(1, None),
+            node(2, Some(1)),
+            cut(3, 1),
+            cut(4, 2),
+            cut(5, 3),
+            cut(6, 7),
+            cut(7, 6),
+            cut(8, 99),
+        ];
+        let section = |root| section_chat(|id| nodes.iter().find(|n| n.id == id), root);
+        for (root, want, what) in [
+            (1, 1, "never cut"),
+            (3, 1, "one step"),
+            (4, 1, "from a branch"),
+            (5, 1, "two steps"),
+            (6, 7, "a loop ends"),
+            (8, 8, "from a missing node"),
+        ] {
+            assert_eq!(section(root), want, "{what}");
+        }
     }
 }

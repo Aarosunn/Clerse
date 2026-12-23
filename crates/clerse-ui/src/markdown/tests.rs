@@ -1,4 +1,5 @@
 use super::*;
+use proptest::prelude::*;
 
 fn p(inl: Vec<Inline>) -> Block {
     Block::Paragraph(inl)
@@ -6,7 +7,6 @@ fn p(inl: Vec<Inline>) -> Block {
 fn t(s: &str) -> Inline {
     Inline::plain(s)
 }
-/// All visible text of a block list, in order.
 fn text_of(bs: &[Block]) -> String {
     fn inl(v: &[Inline], out: &mut String) {
         for i in v {
@@ -34,24 +34,57 @@ fn text_of(bs: &[Block]) -> String {
 }
 
 #[test]
-fn excerpt_is_inline_only_and_cut() {
-    let e = excerpt(
-        "# Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```\nskip\n```",
-        100,
-    );
-    let text: String = e.iter().map(|i| i.text.as_str()).collect();
-    assert_eq!(text, "Title Some bold and code. one two");
-    assert!(e.iter().any(|i| i.bold && i.text == "bold"));
-    assert!(e.iter().any(|i| i.code && i.text == "code"));
-    let cut = excerpt("a **very long bold run of words here**", 12);
-    let text: String = cut.iter().map(|i| i.text.as_str()).collect();
-    assert!(text.ends_with('…') && text.chars().count() <= 12, "{text}");
-    assert!(excerpt("", 10).is_empty());
+fn text_len_counts_visible_text() {
+    assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
 }
 
 #[test]
-fn text_len_counts_visible_text() {
-    assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
+fn codes_for_a_terminal_are_not_drawn() {
+    let text = "It says \u{1b}[1mok\u{1b}[0m\n\n- \u{1b}[31mred\u{1b}[0m\n\n\
+                | a |\n|---|\n| \u{7}b |\n\n```\n\u{1b}[32mline\u{1b}[0m 1\n\u{1b}]0;t\u{7}two\n```\n";
+    let drawn = parse(text, false);
+    assert_eq!(drawn[0], p(vec![t("It says ok")]));
+    let Some(Block::CodeBlock { text: code, .. }) = drawn.last() else {
+        panic!("{drawn:?}");
+    };
+    assert_eq!(code, "line 1\ntwo\n");
+    for (at, _) in text.char_indices() {
+        let drawn = format!("{:?}", parse(&text[..at], true));
+        let part = ["\\u{", "[3", "[1m", "[0m", "]0;"]
+            .iter()
+            .find(|c| drawn.contains(**c));
+        assert_eq!(part, None, "{drawn}");
+    }
+}
+
+#[test]
+fn a_line_break_is_drawn_in_text_items_and_quotes_but_not_in_a_heading() {
+    for streaming in [false, true] {
+        assert_eq!(
+            parse("1\n2\n**3**", streaming),
+            vec![p(vec![
+                t("1\n2\n"),
+                Inline {
+                    bold: true,
+                    ..t("3")
+                }
+            ])]
+        );
+        assert_eq!(
+            parse("> a\n> b", streaming),
+            vec![Block::Quote(vec![p(vec![t("a\nb")])])]
+        );
+        let list = parse("- a\n  b", streaming);
+        let [Block::List { items, .. }] = &list[..] else {
+            panic!("{list:?}")
+        };
+        assert_eq!(items[0].blocks, vec![p(vec![t("a\nb")])]);
+        let inlines = vec![t("a b")];
+        assert_eq!(
+            parse("a\nb\n===\n", streaming),
+            vec![Block::Heading { level: 1, inlines }]
+        );
+    }
 }
 
 #[test]
@@ -61,7 +94,7 @@ fn paragraph_and_breaks() {
             "one
 two", false
         ),
-        vec![p(vec![t("one two")])]
+        vec![p(vec![t("one\ntwo")])]
     );
     assert_eq!(
         parse(
@@ -71,6 +104,7 @@ two",
         ),
         vec![p(vec![t("one\ntwo")])]
     );
+    assert_eq!(parse("a \nb", false), vec![p(vec![t("a\nb")])]);
     assert_eq!(parse("a\n\nb", false).len(), 2);
     assert!(parse("", false).is_empty());
 }
@@ -193,7 +227,6 @@ fn code_blocks() {
             text: "indented".into()
         }]
     );
-    // Markers inside a fence stay literal.
     assert_eq!(text_of(&parse("```\n**x** # y\n```", false)), "**x** # y\n");
 }
 
@@ -243,7 +276,6 @@ fn unicode_survives() {
         parse("**héllo** 世界 🦀 `ß`", false),
         vec![p(vec![t("héllo").bold(), t(" 世界 🦀 "), t("ß").code()])]
     );
-    // Streaming cut right after a multi-byte char must not split it.
     assert_eq!(parse("**世", true), vec![p(vec![t("世").bold()])]);
 }
 
@@ -276,7 +308,6 @@ fn streaming_closes_emphasis_and_code() {
         parse("**a *b", true),
         vec![p(vec![t("a ").bold(), t("b").bold().italic()])]
     );
-    // A code span hides markers inside it.
     assert_eq!(parse("`a * b", true), vec![p(vec![t("a * b").code()])]);
 }
 
@@ -313,17 +344,38 @@ fn streaming_closes_fences() {
     );
     assert_eq!(close_open("```rust\nfn\n``"), "```rust\nfn\n```");
     assert_eq!(close_open("~~~\nx\n"), "~~~\nx\n~~~");
-    // Markers after a closed fence still get their closers; inside a fence they do not.
     assert_eq!(
         close_open("```\n\n**a\n```\nb **c"),
         "```\n\n**a\n```\nb **c**"
     );
     assert_eq!(close_open("```\n**a"), "```\n**a\n```");
-    // Only the last paragraph is touched.
     assert_eq!(close_open("**a\n\nb"), "**a\n\nb");
 }
 
-/// Deterministic pseudo-random generator, enough for a fuzz loop without a dependency.
+#[test]
+fn a_link_on_its_way_shows_its_text_and_not_its_address() {
+    for link in [
+        "[the **docs**](http://x.y/a_(b)_c \"a *title\")",
+        "[the **docs**](<http://x.y/a b> 'it')",
+        "![the **docs**](pic\\).png)",
+    ] {
+        let whole = format!("see {link} and");
+        let from = whole.find("](").unwrap() + 2;
+        let to = 4 + link.len();
+        for at in from..to {
+            let got = parse(&whole[..at], true);
+            assert_eq!(got, parse("see the **docs**", false), "{}", &whole[..at]);
+        }
+        assert_eq!(parse(&whole[..to], true), parse(&whole[..to], false));
+    }
+    assert_eq!(parse("**[a](x", true), parse("**a**", false));
+    assert_eq!(parse("**[é](/_é) b", true), parse("**[é](/_é) b**", false));
+    for no_link in ["f[0](a b", "f[0](\"a\" b", "`f[0](a", "\\[a](b", "a](b"] {
+        let shown = text_of(&parse(no_link, true));
+        assert!(shown.contains("]("), "{no_link}: {shown}");
+    }
+}
+
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {
@@ -348,8 +400,6 @@ fn fuzz_never_panics_and_keeps_letters() {
             .collect();
         for streaming in [false, true] {
             let bs = parse(&s, streaming);
-            // Without a fence info string or setext/indent subtleties eating text, every
-            // letter of the input is somewhere in the output, in order.
             if s.contains("```") || s.contains("~~~") {
                 continue;
             }
@@ -358,4 +408,134 @@ fn fuzz_never_panics_and_keeps_letters() {
             assert_eq!(got, want, "streaming={streaming} input={s:?}");
         }
     }
+}
+
+const PIECES: &[&str] = &[
+    "\n",
+    "\n",
+    "\n\n",
+    "\n\n",
+    " ",
+    "    ",
+    "  ",
+    "\t",
+    "\r\n",
+    "word",
+    "two words",
+    "a *b",
+    "**",
+    "*",
+    "_",
+    "~~",
+    "`",
+    "``",
+    "b* c",
+    "caf\u{e9} \u{1f980}\u{200d}\u{1f525}",
+    "# Head",
+    "#",
+    "---",
+    "--",
+    "===",
+    "=",
+    "***",
+    "- ",
+    "- item",
+    "* other",
+    "+ ",
+    "1. ",
+    "2. two",
+    "10) ten",
+    "- [ ] ",
+    "- [x] done",
+    "  more of it",
+    "    deeper",
+    "> ",
+    "> quote",
+    ">",
+    "```",
+    "```rust\n",
+    "~~~",
+    "`````",
+    "    ```",
+    "- ```\n",
+    "| a | b |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "a | b\n",
+    "--- | ---\n",
+    "<div>",
+    "</div>",
+    "<!-- ",
+    "-->",
+    "<pre>",
+    "</pre>",
+    "<b>",
+    "<?",
+    "?>",
+    "[a]",
+    "[a]: /url",
+    "[a]:",
+    " /url 'title",
+    "'",
+    "[a][b]",
+    "[b]: <x>",
+    "](",
+    "[c](d)",
+    "[",
+    "]",
+    ":",
+    "> [a]: /in",
+    "- [b]: /in",
+    "\\",
+    "&amp;",
+    "&",
+    "http://x.y",
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 3000, failure_persistence: None, ..Default::default() })]
+
+    #[test]
+    fn a_text_read_on_is_the_text_read_whole(
+        pieces in prop::collection::vec(prop::sample::select(PIECES), 1..60),
+        steps in prop::collection::vec(1usize..12, 1..40),
+    ) {
+        let whole = pieces.concat();
+        let mut ends = whole.char_indices().map(|(i, _)| i).skip(1).chain([whole.len()]);
+        let mut known: Option<(Blocks, Cut)> = None;
+        for step in steps.iter().cycle() {
+            let Some(end) = ends.nth(step - 1).or(known.is_none().then_some(whole.len())) else {
+                break;
+            };
+            let text = &whole[..end];
+            let next = parse_on(text, known.as_ref().map(|(b, c)| (b, *c)));
+            prop_assert_eq!(&next.0, &parse(text, true), "{:?} on from {:?}", text, known);
+            known = Some(next);
+        }
+    }
+}
+
+#[test]
+fn a_cut_leaves_open_what_may_still_change() {
+    let cut = |t: &str| parse_on(t, None).1;
+    let at = |at, blocks| Cut { at, blocks };
+    assert_eq!(cut("one\n\ntwo"), at(0, 0), "a line that is not whole");
+    assert_eq!(cut("one\n\ntwo\n"), at(5, 1));
+    assert_eq!(cut("- a\n\n- b\n"), at(0, 0), "one list");
+    assert_eq!(cut("```\na\n\nb\n"), at(0, 0), "an open fence");
+    assert_eq!(cut("<!-- a\n\nb\n"), at(0, 0), "an open comment");
+    assert_eq!(
+        cut("[a]\n\n[a]: /url\n\nb\n"),
+        at(0, 0),
+        "a definition holds for all"
+    );
+}
+
+#[test]
+fn a_message_of_yours_stands_as_written() {
+    let text = "Fix **this**:\n- a\n    b\n\n# log\n`x` <br>";
+    assert_eq!(written(text), vec![p(vec![t(text)])]);
+    let ends = "\r\n  a\r\n\tb\n\n";
+    assert_eq!(written(ends), vec![p(vec![t("  a\n    b")])]);
+    assert_eq!(written(" \n"), vec![]);
 }

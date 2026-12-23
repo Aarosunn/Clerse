@@ -1,7 +1,6 @@
 Icons in this directory are from Lucide (https://lucide.dev, github.com/lucide-icons/lucide),
 taken from the lucide-static 0.468.0 npm package (icons/<name>.svg); class attribute and license comment stripped.
-note, file-lines, terminal-wide and flow are redrawn from Lucide paths (sticky-note, file,
-square-terminal, workflow) to match the mockups; rotate-cw is Lucide's.
+terminal-wide is redrawn from Lucide's square-terminal to match the mockups; rotate-cw is Lucide's.
 clerse-outline is not Lucide: it is Clerse's own mark (assets/brand/mark.svg) as an outline.
 
 ISC License
@@ -26,8 +25,10 @@ close to the 2 px strokes of the design mockups. Geometry is otherwise unchanged
 ---
 agent-claude.svg: Claude mark from simple-icons (https://simpleicons.org), CC0 1.0 (public domain dedication).
 agent-codex.svg: OpenAI/Codex mark from lobehub icons (github.com/lobehub/lobe-icons), MIT License.
-  Both are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
+agent-antigravity.svg: the outline of lobehub's Antigravity mark, MIT License. ../brand/agent-codex.svg and
+  ../brand/agent-antigravity.svg are lobehub's marks in colour, MIT License.
+  All three here are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
 chat-bubble.svg: drawn for Clerse (squarish bubble, curled tail); Clerse's own, not Lucide.
-history.svg, views-panel.svg, split.svg, eye.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, split, eye, eye-off; ISC).
+history.svg, views-panel.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, eye-off; ISC).
 ctx-messages, ctx-tools, ctx-skills, ctx-prompt, ctx-memory, ctx-mcp, ctx-agents and ctx-view are the
 UX page's own line icons for the context panel (docs/artifact/ux.html `CI`), not Lucide.

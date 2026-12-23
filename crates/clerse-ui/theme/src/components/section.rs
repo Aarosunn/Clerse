@@ -1,29 +1,20 @@
-//! A chat's section on the canvas (UX page `.psection`): its outline with the folder tab, the
-//! title and state dot in it, the edges that resize it and the gutters between its tiles. The
-//! tiles themselves are windows drawn over it.
-
 use std::rc::Rc;
 
 use gpui::{
-    App, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    AnyElement, App, CursorStyle, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, canvas, div, px,
 };
 
+use super::name_field::{NAME_FIELD_PAD, text_width};
 use super::*;
-use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::shapes;
 
-/// What a section's chat is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionState {
-    /// Nothing sent yet.
     Idle,
-    /// A turn runs in the chat or one of its branches.
     Working,
-    /// Something in it waits for the user: the outline turns brick.
     Waiting,
-    /// It has content and nothing runs.
     Done,
 }
 
@@ -38,35 +29,39 @@ impl SectionState {
     }
 }
 
-/// The part of a section a press landed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionHit {
-    /// The title in the folder tab: moves the section.
     Title,
-    /// The right or bottom edge or their corner: resizes it.
     Edge(HitZone),
-    /// Gutter `i` of [`SectionFrame::gutters`]: shares the room between two tiles.
     Gutter(usize),
-    /// The dash at the right of the tab row: folds the section to its tab, or unfolds it.
-    Fold,
 }
 
 type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App)>;
 
-/// A gutter: design px from the section's corner, and true between two columns.
 pub type GutterSpec = ((f32, f32, f32, f32), bool);
 
-/// A section filling its parent, which is `w` x `h` design px. The folder tab stands above it.
 #[derive(IntoElement)]
 pub struct SectionFrame {
+    shows: Shows,
+    id: Option<ElementId>,
+    field: Option<(NameField, f32)>,
+}
+
+struct Shows {
     title: SharedString,
     state: SectionState,
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
-    folded: bool,
     dim: bool,
+    plain: bool,
     on_down: Option<SectionHandler>,
-    field: Option<(gpui::AnyElement, f32)>,
+}
+
+impl PartialEq for Shows {
+    fn eq(&self, other: &Self) -> bool {
+        let all = |s: &Self| (s.state, s.size, s.dim, s.plain, s.on_down.is_some());
+        all(self) == all(other) && self.title == other.title && self.gutters == other.gutters
+    }
 }
 
 pub fn section_frame(
@@ -75,63 +70,61 @@ pub fn section_frame(
     size: (f32, f32),
 ) -> SectionFrame {
     SectionFrame {
-        title: title.into(),
-        state,
-        size,
-        gutters: vec![],
-        folded: false,
-        dim: false,
-        on_down: None,
+        shows: Shows {
+            title: title.into(),
+            state,
+            size,
+            gutters: vec![],
+            dim: false,
+            plain: false,
+            on_down: None,
+        },
+        id: None,
         field: None,
     }
 }
 
 impl SectionFrame {
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
     pub fn gutters(mut self, g: Vec<GutterSpec>) -> Self {
-        self.gutters = g;
+        self.shows.gutters = g;
         self
     }
 
-    /// Folded to its tab (UX page `.psection.sfolded`): no edges or gutters, and its fold button
-    /// says it unfolds.
-    pub fn folded(mut self, on: bool) -> Self {
-        self.folded = on;
-        self
-    }
-
-    /// Another chat is the selected one (UX page `.psection.dim`): the title recedes to the
-    /// clay's ink at medium weight and the box takes a little more fill.
     pub fn dim(mut self, on: bool) -> Self {
-        self.dim = on;
+        self.shows.dim = on;
         self
     }
 
-    /// Draw `field` (an inline text field) in place of the title, `width` design px wide. A press
-    /// in it stops there, so it never moves the section.
-    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
-        self.field = Some((field.into_any_element(), width));
+    pub fn plain(mut self, on: bool) -> Self {
+        self.shows.plain = on;
         self
     }
 
-    /// A left press on the title, an edge or a gutter (a second click of a double click too:
-    /// `click_count`). The press stops there.
+    pub fn title_field(mut self, field: NameField, room: f32) -> Self {
+        self.field = Some((field, room));
+        self
+    }
+
     pub fn on_down(
         mut self,
         f: impl Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_down = Some(Rc::new(f));
+        self.shows.on_down = Some(Rc::new(f));
         self
     }
 }
 
-/// From the section's left edge to its title's dot.
 const TITLE_X: f32 = 20.;
 const DOT: f32 = 8.;
 const DOT_GAP: f32 = 7.;
-/// The folder tab's tail, after the title.
 const TAIL: f32 = 56.;
+pub const SECTION_NAME_KEEP: f32 = 160.;
 
-/// `title` as it fits a section `w` wide, and its width (design px).
 fn fit_title(
     title: &SharedString,
     w: f32,
@@ -144,63 +137,25 @@ fn fit_title(
         weight: if dim { WEIGHT_MEDIUM } else { WEIGHT_SEMIBOLD },
         ..gpui::font(ui_font())
     };
-    let run = |s: &SharedString| gpui::TextRun {
-        len: s.len(),
+    let measure = |s: &SharedString| text_width(s, TYPE_SECTION, font.weight, window);
+    let room = w - SECTION_RADIUS - TITLE_X - DOT - DOT_GAP - TAIL;
+    let full = measure(title);
+    if full <= room {
+        return (title.clone(), full);
+    }
+    let run = gpui::TextRun {
+        len: title.len(),
         font: font.clone(),
         color: color(SECTION_TITLE),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let measure = |s: &SharedString| {
-        let line =
-            (window.text_system()).shape_line(s.clone(), px(TYPE_SECTION * k), &[run(s)], None);
-        f32::from(line.width) / k
-    };
-    let room = w - SECTION_RADIUS - TITLE_X - DOT - DOT_GAP - TAIL;
-    let full = measure(title);
-    if full <= room {
-        return (title.clone(), full);
-    }
     let cut = (cx.text_system())
         .line_wrapper(font.clone(), px(TYPE_SECTION * k))
-        .truncate_line(title.clone(), px(room * k), "…", &mut vec![run(title)]);
+        .truncate_line(title.clone(), px(room * k), "…", &mut vec![run]);
     let w = measure(&cut);
     (cut, w)
-}
-
-/// The fold button (UX page `.smin`): a dash, 16 px in from the right edge in the tab row.
-fn fold_button(folded: bool, on: &SectionHandler) -> impl IntoElement {
-    const GROUP: &str = "clerse-section-fold";
-    let on = on.clone();
-    let label = if folded {
-        "Unfold the section"
-    } else {
-        "Fold the section to its tab"
-    };
-    div()
-        .id("section-fold")
-        .debug_selector(|| "section-fold".into())
-        .absolute()
-        .right(u(SECTION_FOLD_RIGHT))
-        .top(u(-SECTION_FOLD_TOP))
-        .size(u(SECTION_FOLD_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(SECTION_FOLD_RADIUS))
-        .group(GROUP)
-        .cursor_pointer()
-        .hover(|s| s.bg(color(SECTION_FOLD_HOVER_BG)))
-        .tooltip(text_tip(label))
-        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-            cx.stop_propagation();
-            on(SectionHit::Fold, e, w, cx)
-        })
-        .child(
-            icon(Icon::Minus, u(SECTION_FOLD_ICON), color(SECTION_FOLD))
-                .group_hover(GROUP, |s| s.text_color(color(SECTION_FOLD_HOVER))),
-        )
 }
 
 fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoElement {
@@ -227,7 +182,7 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
         })
         .on_mouse_down(MouseButton::Left, move |e, w, cx| {
             cx.stop_propagation();
-            on(SectionHit::Gutter(i), e, w, cx)
+            on(SectionHit::Gutter(i), e, w, cx);
         })
         .child(if beside {
             bar.w(u(3.)).h(u(44.))
@@ -238,23 +193,53 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
 
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (mut shows, field) = (self.shows, self.field);
+        let Some(id) = self.id else {
+            return shows.draw(field, window, cx);
+        };
+        if let Some(on) = shows.on_down.take() {
+            let through = |cell: Rc<std::cell::RefCell<SectionHandler>>| -> SectionHandler {
+                Rc::new(move |hit, e, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, e, w, cx);
+                })
+            };
+            let on = window.with_global_id(id.clone(), |_, window| {
+                newest_handler("section-down".into(), on, through, window)
+            });
+            shows.on_down = Some(on);
+        }
+        let within = px(shows.size.0);
+        let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
+        let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
+        match edited {
+            Some(edited) => section.instead(edited).into_any_element(),
+            None => section.into_any_element(),
+        }
+    }
+}
+
+impl Shows {
+    fn draw(
+        &self,
+        field: Option<(NameField, f32)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let (w, h) = self.size;
         let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
-        let (title, title_w) = match self.field {
-            Some((field, width)) => (
-                div()
-                    .id("section-title-field")
-                    .w(u(width))
-                    .flex_none()
-                    .px(u(6.))
-                    .mx(u(-6.))
-                    .rounded(u(6.))
-                    .bg(color_a(TITLE_FIELD_FILL_A))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(field)
-                    .into_any_element(),
-                width,
-            ),
+        let (title, title_w) = match field {
+            Some((field, room)) => {
+                let weight = if self.dim {
+                    WEIGHT_MEDIUM
+                } else {
+                    WEIGHT_SEMIBOLD
+                };
+                let field = (field.font(TYPE_SECTION, weight)).room(room);
+                let width = field.width(window);
+                let field = div().ml(u(-NAME_FIELD_PAD)).child(field);
+                (field.into_any_element(), width)
+            }
             None => (title.into_any_element(), title_w),
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
@@ -278,18 +263,44 @@ impl RenderOnce for SectionFrame {
             },
         )
         .absolute()
-        .size_full();
-        let dot = div()
+        .size_full()
+        .into_any_element();
+        let shape = if self.plain {
+            let (fill, line) = match self.dim {
+                true => (SECTION_ALONE_DIM_A, FRAME),
+                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
+            };
+            let paint = move |b, (), window: &mut Window, _: &mut App| {
+                let k = f32::from(window.rem_size()) / 16.;
+                window.paint_quad(gpui::quad(
+                    b,
+                    px(SECTION_RADIUS * k),
+                    color_a(fill),
+                    shapes::hairline(px(SECTION_LINE_WIDTH * k)),
+                    color(line),
+                    Default::default(),
+                ));
+            };
+            canvas(|_, _, _| {}, paint)
+                .absolute()
+                .size_full()
+                .into_any_element()
+        } else {
+            shape
+        };
+        let fill = color(self.state.dot());
+        let dot = if self.state == SectionState::Working {
+            motion::pulse_live(motion::BREATH, move |b, t, window, _| {
+                let fill = fill.opacity(1. - 0.65 * motion::breath(t));
+                motion::paint_dot(window, b, b.size.width, fill);
+            })
             .flex_none()
             .size(u(DOT))
-            .rounded_full()
-            .bg(color(self.state.dot()));
-        let dot = if self.state == SectionState::Working {
-            motion::pulse(dot, "section-live", motion::BREATH_MS, |d, t| {
-                d.opacity(1. - 0.65 * motion::breath(t))
-            })
+            .into_any_element()
         } else {
-            dot.into_any_element()
+            (div().flex_none().size(u(DOT)).rounded_full())
+                .bg(fill)
+                .into_any_element()
         };
         let mut head = if self.dim {
             text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)
@@ -306,38 +317,31 @@ impl RenderOnce for SectionFrame {
         .debug_selector(|| "section-title".into())
         .child(dot)
         .child(title);
-        let mut out = div().relative().size_full().child(shape);
-        if let Some(on) = self.on_down {
+        let mut out = div().relative().w(u(w)).h(u(h)).child(shape);
+        if let Some(on) = &self.on_down {
             let press = on.clone();
             head = head.cursor(HitZone::Head.cursor()).on_mouse_down(
                 MouseButton::Left,
                 move |e, w, cx| {
                     cx.stop_propagation();
-                    press(SectionHit::Title, e, w, cx)
+                    press(SectionHit::Title, e, w, cx);
                 },
             );
-            out = out.child(fold_button(self.folded, &on));
-            if !self.folded {
-                let edge = on.clone();
-                let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
-                    edge(SectionHit::Edge(z), e, w, cx)
-                });
-                out = out
-                    .children(
-                        (edges.into_iter())
-                            .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
-                    )
-                    .children(
-                        (self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)),
-                    );
-            }
+            let edge = on.clone();
+            let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
+                edge(SectionHit::Edge(z), e, w, cx);
+            });
+            out = out
+                .children(
+                    (edges.into_iter())
+                        .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
+                )
+                .children((self.gutters.iter().enumerate()).map(|(i, g)| gutter(i, *g, on)));
         }
-        out.child(head)
+        out.child(head).into_any_element()
     }
 }
 
-/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box filling
-/// its parent, which is the exact place and size it would take.
 pub fn landing_box() -> gpui::Div {
     div()
         .absolute()

@@ -1,21 +1,15 @@
-//! Data structures. A value written `7*` is highlighted.
-//! `Array(title?, [values], ["0: lo", …])`, `LinkedList`, `Stack` (last is the top), `Queue` (first
-//! is the front), `Tree(title?, [root, [left …], [right …]])`, `Heap(title?, [values])`,
-//! `HashTable(title?, ["0: a, b", "1:", …])`.
-
 use clerse_theme::tokens::*;
 
 use super::diagram::{HOT, disc};
-use super::{Args, marked, strings};
+use super::{Args, WIRE, marked, strings};
 use crate::lang::Value;
 use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
 const CELL: Font = Font::medium(14.);
 const NOTE: Font = Font::ui(12.);
 const H: f32 = 42.;
-const WIRE: u32 = LINE_ATTACHMENT;
 
-pub fn build(m: &dyn Measure, name: &str, a: &Args, w: f32) -> Option<Node> {
+pub(super) fn build(m: &dyn Measure, name: &str, a: &Args, w: f32) -> Option<Node> {
     let values = a.list(0);
     let items = strings(values);
     if name != "Tree" && items.is_empty() {
@@ -69,13 +63,11 @@ fn array(m: &dyn Measure, items: &[String], pointers: &[String], w: f32) -> Node
     let cw = cell_w(m, items, 46.);
     let step = cw + 4.;
     let per = ((w / step) as usize).max(8);
-    // Pointers of one cell share a line: "lo, mid".
     let mut at: Vec<(usize, String)> = Vec::new();
     for p in pointers {
         let Some((i, name)) = p.split_once([':', '=']) else {
             continue;
         };
-        // `2: mid` or `mid: 2`
         let (i, name) = match (i.trim().parse(), name.trim().parse()) {
             (Ok(i), _) => (i, name.trim()),
             (_, Ok(n)) => (n, i.trim()),
@@ -153,7 +145,6 @@ fn linked(m: &dyn Measure, items: &[String], w: f32) -> Node {
                 .size(6., 6.),
         );
         g.push(c);
-        // The end stays beside the last node, whatever the line holds.
         let last = i + 1 == items.len();
         let (nx, ny) = if last { (x + step, y) } else { at(i + 1) };
         let from = (x + cw - 10., y + H / 2.);
@@ -209,7 +200,6 @@ fn stack(m: &dyn Measure, items: &[String]) -> Node {
         TEXT_FAINT,
         2.,
     ));
-    // As much room on the right, so the cells stand in the middle.
     g.size(cw + 112., h + 3.)
 }
 
@@ -292,7 +282,6 @@ fn table(m: &dyn Measure, items: &[String]) -> Node {
 }
 
 fn heap(m: &dyn Measure, items: &[String], w: f32) -> Node {
-    // The tree, and the array it lives in.
     fn nest(items: &[String], i: usize) -> Value {
         let mut v = vec![Value::Str {
             s: items[i].clone(),
@@ -325,9 +314,7 @@ struct Spot {
     parent: Option<usize>,
 }
 
-/// `[label, child, child, …]`; `null` leaves a side empty, a bare value is a leaf.
 fn tree(m: &dyn Measure, v: &Value) -> Option<Node> {
-    /// Places `v`'s subtree from `x` on; returns (its spot, the next free x).
     fn put(
         m: &dyn Measure,
         v: &Value,
@@ -339,11 +326,9 @@ fn tree(m: &dyn Measure, v: &Value) -> Option<Node> {
         const STEP: f32 = 50.;
         let (label, kids) = match v {
             Value::List { items, .. } => (items.first()?, &items[1..]),
-            // Node("8", left, right)
             Value::Call { args, .. } => (args.first()?, &args[1..]),
             v => (v, &[][..]),
         };
-        // [root, [child, child]]: some write the children as one list.
         let kids = match kids {
             [Value::List { items, .. }]
                 if items
@@ -366,7 +351,6 @@ fn tree(m: &dyn Measure, v: &Value) -> Option<Node> {
             parent: None,
         });
         let (mut next, mut xs) = (x, Vec::new());
-        // With two sides, an empty one keeps its room, so a lone child still leans its way.
         let lean = kids.len() == 2 && kids.iter().any(|k| matches!(k, Value::Null));
         for (i, k) in kids.iter().enumerate() {
             match put(m, k, &format!("{key}.{i}"), depth + 1, next, out) {

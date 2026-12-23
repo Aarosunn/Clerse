@@ -1,6 +1,22 @@
+use super::note::{NOTE_NAME_MAX, note_text_call};
 use super::*;
+use crate::state::IdMap;
 use clerse_protocol::{Event, NodeContent, NodeStatus, Role, ToolCall};
 use serde_json::json;
+
+fn fill_card(model: &mut Model, view: ViewId, path: &std::path::Path) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    fill_card_with(model, view, file_item(path)?)
+}
+
+fn drop_on_card(
+    model: &mut Model,
+    view: ViewId,
+    paths: &[std::path::PathBuf],
+) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    dropped_on_card(model, view, paths, file_item(&paths[0]))
+}
 
 fn model() -> Model {
     let mut m = Model::new("/w");
@@ -16,14 +32,14 @@ fn model() -> Model {
             tools,
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at: 0,
     };
     let call = |id: &str, name: &str, input| ToolCall {
         id: id.into(),
         name: name.into(),
+        kind: crate::fixtures::kind_of(name),
         input,
         result: Some("out".into()),
         ..Default::default()
@@ -55,17 +71,16 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         state,
         item,
         place: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     }
 }
 
 #[test]
-fn ids_round_trip_and_never_meet_node_or_pinned_ids() {
+fn ids_round_trip_and_never_meet_node_ids() {
     assert_eq!(view_of_win(view_win(7)), Some(7));
     assert_eq!(view_of_win(7), None, "a node id");
-    assert_eq!(view_of_win(crate::derive::pinned_win(0)), None);
-    // Run 6's Viewer ids (bit 62) in an old saved layout match nothing.
     assert_eq!(view_of_win((1 << 62) | (2 << 16)), None);
 }
 
@@ -84,13 +99,11 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
         view: view(5, ViewState::Open, item.clone()),
     });
     assert!(open_tool(&m, 2, 0).is_empty(), "its card is already open");
-    // Another tool of the chat is a card of its own, never a tab of this one.
     let calls = open_tool(&m, 2, 1);
     let [Call::ViewCreate { item: other, .. }] = &calls[..] else {
         panic!("{calls:?}")
     };
     assert_eq!(other.kind, ViewKind::Output);
-    // A card the user minimised or closed comes back by its tool row.
     for gone in [ViewState::Minimised, ViewState::Closed] {
         m.apply(Event::ViewUpdated {
             view: view(5, gone, item.clone()),
@@ -99,13 +112,40 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
     }
 }
 
+#[test]
+fn a_file_edited_twice_has_one_view_with_both_edits() {
+    let mut m = model();
+    let edit = |id: &str, old: &str, new: &str| ToolCall {
+        id: id.into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": old, "new_string": new}),
+        result: Some("ok".into()),
+        ..Default::default()
+    };
+    m.nodes[1].content.tools = vec![edit("a", "1", "2"), edit("b", "3", "4\n5")];
+    let item = item_for_tool(&m.nodes[1], 1).unwrap();
+    let Body::Unified { rows, .. } = item_window(&m, &item).2 else {
+        panic!("a diff")
+    };
+    let text: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(text, ["1", "2", "3", "4", "5"]);
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, item),
+    });
+    assert_eq!(
+        (find_tool(&m, 2, 0), find_tool(&m, 2, 1)),
+        (Some(5), Some(5))
+    );
+    assert!(open_tool(&m, 2, 0).is_empty(), "it is open");
+}
+
 fn view_of(id: ViewId, item: ViewItem) -> View {
     view(id, ViewState::Open, item)
 }
 
-/// Node 1 and 2 are the chat's window 1; node 3 is a branch window 3.
-fn windows() -> std::collections::HashMap<NodeId, WinId> {
-    [(1, 1), (2, 1), (3, 3)].into()
+fn windows() -> IdMap<NodeId, WinId> {
+    [(1, 1), (2, 1), (3, 3)].into_iter().collect()
 }
 
 #[test]
@@ -122,47 +162,50 @@ fn the_views_list_shows_the_views_made_in_the_window_in_any_state() {
         v.node_id = Some(1);
         m.apply(Event::ViewUpdated { view: v });
     }
-    let rows = collection(&m, &windows(), 1);
+    let rows = collection(&m, &windows(), &[], 1);
     let got: Vec<_> = rows
         .iter()
-        .map(|r| (r.view, r.name.as_str(), state_word(r.state)))
+        .map(|r| (r.view, r.name.as_str(), r.says()))
         .collect();
     assert_eq!(
         got,
         [
-            (5, "a.rs", "open"),
-            (6, "ls", "minimised"),
-            (7, "a.rs", "hidden")
+            (5, "a.rs", "open".into()),
+            (6, "ls", "minimised".into()),
+            (7, "a.rs", "hidden".into())
         ]
     );
-    assert!(collection(&m, &windows(), 99).is_empty(), "another window");
+    assert!(
+        collection(&m, &windows(), &[], 99).is_empty(),
+        "another window"
+    );
 }
 
 #[test]
 fn the_views_list_follows_where_a_view_was_made_not_its_link() {
     let mut m = model();
+    let mut branch = m.nodes[0].clone();
+    (branch.id, branch.parent_id) = (3, Some(2));
+    m.apply(Event::NodeCreated { node: branch });
     let a = item_for_tool(&m.nodes[1], 0).unwrap();
     let mut put = |id, state, node, linked| {
         let mut v = view(id, state, a.clone());
         (v.node_id, v.linked_id) = (node, linked);
         m.apply(Event::ViewUpdated { view: v });
     };
-    // Made at the chat, linked; made at the chat by a tool click (unlinked from the start).
     put(1, ViewState::Open, Some(2), Some(2));
     put(2, ViewState::Open, Some(2), None);
-    // Closed: unlinked by closing, still the window of the node it was made at.
     put(3, ViewState::Closed, Some(2), None);
-    // Made in the branch; made from the Add menu (no node: no window's).
     put(4, ViewState::Open, Some(3), Some(3));
     put(5, ViewState::Closed, Some(3), None);
     put(6, ViewState::Open, None, None);
     let ids = |owner| -> Vec<_> {
-        collection(&m, &windows(), owner)
+        collection(&m, &windows(), &[], owner)
             .iter()
             .map(|r| r.view)
             .collect()
     };
-    assert_eq!(ids(1), [1, 2, 3]);
+    assert_eq!(ids(1), [1, 2, 3, 4, 5]);
     assert_eq!(ids(3), [4, 5]);
 }
 
@@ -182,7 +225,7 @@ fn progress_is_one_card_per_chat_with_own_items_in_its_text() {
         (vec![state_call(7, ViewState::Open)], Some(7)),
         "the chat's one progress card comes back"
     );
-    let add = add_item(&m, 7, "write docs");
+    let add = add_item(&mut m, 7, "write docs");
     let Call::ViewUpdate { item: Some(i), .. } = &add[0] else {
         panic!()
     };
@@ -190,7 +233,7 @@ fn progress_is_one_card_per_chat_with_own_items_in_its_text() {
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, i.clone()),
     });
-    let tick = toggle_item(&m, 7, 0);
+    let tick = toggle_item(&mut m, 7, 0);
     let Call::ViewUpdate { item: Some(i), .. } = &tick[0] else {
         panic!()
     };
@@ -221,8 +264,6 @@ fn a_picked_image_or_text_file_makes_an_image_or_file_item() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V19 / V20: an empty card is filled by a picked or dropped file, one undo step that empties it
-/// again; an image card takes only images; a card holding something else takes nothing.
 #[test]
 fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
     let dir = std::env::temp_dir().join(format!("clerse-fill-{}", std::process::id()));
@@ -244,7 +285,6 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
             view: view_of(id, blank(kind)),
         });
     }
-    // An empty file card takes an image or a text file.
     for path in [&png, &txt] {
         let calls = fill_card(&mut m, 6, path).unwrap();
         let [
@@ -260,7 +300,16 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
         assert_eq!(i.kind == ViewKind::Image, path == &png);
         assert_eq!(m.undo(), vec![item_call(6, blank(ViewKind::File))]);
     }
-    // An empty image card refuses text; a note refuses everything.
+    m.status.clear();
+    drop_on_card(&mut m, 6, std::slice::from_ref(&png)).unwrap();
+    assert_eq!(m.status, "");
+    let calls = drop_on_card(&mut m, 6, &[png.clone(), txt.clone()]).unwrap();
+    let said = "a card holds one file: only a.png was taken";
+    assert_eq!((calls.len(), m.status.as_str()), (1, said));
+    m.on_response(&calls[0], Ok(serde_json::json!(null)));
+    assert_eq!(m.status, said, "the answer leaves it there");
+    m.undo();
+    m.undo();
     assert_eq!(
         fill_card(&mut m, 5, &txt).unwrap_err(),
         "pick an image file"
@@ -274,7 +323,6 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V17: a file card shows the file's lines under line numbers, in the colours of its language.
 #[test]
 fn a_file_card_is_numbered_code_in_its_languages_colours() {
     let mut item = item_of_kind(ViewKind::File, Some("fn a() {}\n\nlet b = 1;"), None);
@@ -284,7 +332,7 @@ fn a_file_card_is_numbered_code_in_its_languages_colours() {
     assert_eq!(
         body,
         Body::Code {
-            lines: vec!["fn a() {}".into(), String::new(), "let b = 1;".into()],
+            lines: ["fn a() {}", "", "let b = 1;"].map(String::from).into(),
             lang: CodeLang::Rust,
             first: 1,
             footer: None
@@ -320,7 +368,6 @@ fn closing_and_minimising_are_undoable() {
         vec![state_call(5, ViewState::Closed)]
     );
     assert_eq!(m.undo(), vec![state_call(5, ViewState::Open)]);
-    // A linked View unlinks as it closes (its card stops going out as context); undo links it.
     let mut v = view(5, ViewState::Open, a);
     v.linked_id = Some(2);
     m.apply(Event::ViewUpdated { view: v });
@@ -367,7 +414,6 @@ fn an_image_card_draws_its_picture_from_the_bytes_it_holds() {
             bytes: bytes.to_vec().into()
         }
     );
-    // Bytes that are not base64 say so instead of drawing nothing.
     let (_, _, body) = item_window(&model(), &item_of_kind(ViewKind::Image, None, Some("%%%")));
     assert!(matches!(body, Body::Terminal { .. }), "{body:?}");
 }
@@ -378,18 +424,23 @@ fn image_bar_label_formats_dimensions_and_canvas_image_fixture_has_no_diff_badge
     let dims = image_dimensions(png).expect("PNG dimensions");
     assert!(dims.0 > 0 && dims.1 > 0);
     assert_eq!(
-        image_bar_label("ref-t3code.png", png),
+        image_bar_label("ref-t3code.png", Some(dims)),
         format!("ref-t3code.png · {}×{}", dims.0, dims.1)
     );
-    assert_eq!(image_bar_label("broken.png", b"not-an-image"), "broken.png");
+    assert_eq!(image_dimensions(b"not-an-image"), None);
+    assert_eq!(image_bar_label("broken.png", None), "broken.png");
 
-    // GIF header (320x240)
-    let mut gif = *b"GIF89a\x40\x01\xF0\x00";
-    assert_eq!(image_dimensions(&gif), Some((320, 240)));
-    gif[0] = b'X';
-    assert_eq!(image_dimensions(&gif), None);
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    for format in [Gif, Jpeg, Png, WebP] {
+        let mut file = std::io::Cursor::new(vec![]);
+        let picture = image::DynamicImage::new_rgb8(320, 240);
+        picture.write_to(&mut file, format).unwrap();
+        let mut bytes = file.into_inner();
+        assert_eq!(image_dimensions(&bytes), Some((320, 240)), "{format:?}");
+        bytes[0] = b'X';
+        assert_eq!(image_dimensions(&bytes), None, "{format:?}");
+    }
 
-    // canvas-image fixture must not inherit WinKind::Diff's status badge.
     let scene = crate::fixtures::load("canvas-image").expect("canvas-image fixture");
     let img_win = scene
         .windows
@@ -468,15 +519,12 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
     );
     assert_eq!(&*a3, &b2);
 
-    // The same content in a new `String` (a rebuilt model) is found by hash, not decoded again.
     let moved = m.views[0].item.data.clone();
     m.views[0].item.data = moved;
     let a4 = img_bytes(&crate::derive::derive(&m, &ui, 3000).scene);
     assert_eq!(ui.image_cache.decodes(), 2, "moved content must not decode");
     assert!(std::sync::Arc::ptr_eq(&a3, &a4));
 
-    // R-C3: a View update can free the image's string and hand its address to the next one:
-    // same place, same length, other content. (Here: changed in place, then any update.)
     let b3 = [0x89u8, b'P', b'N', b'G', 4, 5, 6];
     let d3 = base64::engine::general_purpose::STANDARD.encode(b3);
     let data = m.views[0].item.data.as_mut().unwrap();
@@ -495,11 +543,75 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
     assert_eq!(&*a5, &b3, "the new content shows, not the cached bytes");
     m.apply(Event::ViewDeleted { view_id: 8 });
 
-    // A View that is gone leaves nothing behind.
     assert_eq!(ui.image_cache.cached(), 1);
     m.views.clear();
     crate::derive::derive(&m, &ui, 4000);
     assert_eq!(ui.image_cache.cached(), 0, "an unshown image is evicted");
+}
+
+#[test]
+fn a_card_keeps_its_lines_until_its_content_changes() {
+    use std::sync::Arc;
+    let mut m = model();
+    m.projects.push(clerse_protocol::Project {
+        id: 1,
+        name: "p".into(),
+        path: "/w".into(),
+        state: clerse_protocol::ItemState::Active,
+        collection_id: 0,
+        created_at: 0,
+        restored_at: None,
+    });
+    let long = "a line of a file\n".repeat(5_000);
+    m.nodes[1].content.tools[1].result = Some(long.clone());
+    m.nodes[1].content.tools.push(ToolCall {
+        id: "e".into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": "1", "new_string": "2"}),
+        result: Some("ok".into()),
+        ..Default::default()
+    });
+    let output = item_for_tool(&m.nodes[1], 1).unwrap();
+    let edit = item_for_tool(&m.nodes[1], 3).unwrap();
+    let file = item_of_kind(ViewKind::File, Some(&long), None);
+    for (id, item) in [(5, output), (6, edit), (7, file)] {
+        m.apply(Event::ViewUpdated {
+            view: view_of(id, item),
+        });
+    }
+    let mut ui = crate::derive::UiState::default();
+    let lines = |m: &Model, ui: &crate::derive::UiState, id: ViewId| -> (usize, String) {
+        let scene = crate::derive::derive(m, ui, 0).scene;
+        let w = scene.windows.iter().find(|w| w.id == view_win(id));
+        match &w.expect("the card").body {
+            Body::Terminal { lines, .. } | Body::Code { lines, .. } => {
+                (Arc::as_ptr(lines).addr(), lines.last().unwrap().clone())
+            }
+            Body::Unified { rows, .. } => {
+                (Arc::as_ptr(rows).addr(), rows.last().unwrap().text.clone())
+            }
+            b => panic!("{b:?}"),
+        }
+    };
+    let ids = [5, 6, 7];
+    let before = ids.map(|id| lines(&m, &ui, id));
+    ui.view_sel = Some(5);
+    assert_eq!(ids.map(|id| lines(&m, &ui, id)), before, "the same lines");
+
+    m.nodes[1].content.tools[1].result = Some("other".into());
+    m.nodes[1].content.tools[3].input["new_string"] = json!("3");
+    m.views.iter_mut().find(|v| v.id == 7).unwrap().item.text = Some("mine".into());
+    let after = ids.map(|id| lines(&m, &ui, id).1);
+    assert_eq!(after, ["other", "3", "mine"]);
+
+    m.nodes[1].content.tools.clear();
+    assert!(lines(&m, &ui, 5).1.starts_with("gone"));
+
+    assert_eq!(ui.card_bodies.count(), 3);
+    m.views.clear();
+    crate::derive::derive(&m, &ui, 0);
+    assert_eq!(ui.card_bodies.count(), 0, "a card that is gone is dropped");
 }
 
 #[test]
@@ -519,14 +631,16 @@ fn a_note_is_named_by_its_first_line() {
     assert_eq!(note_name("retry idea\nmore"), "retry idea");
     assert_eq!(note_name("\n\n  later line\nx"), "later line");
     assert_eq!(note_name(&"é".repeat(40)), "é".repeat(NOTE_NAME_MAX));
-    // The daemon refuses control characters in a title.
     assert_eq!(note_name("a\tb\r"), "ab");
 }
 
 #[test]
 fn editing_a_note_rewrites_its_text_and_name() {
     let mut m = model();
-    let note = item_of_kind(ViewKind::Note, Some(""), None);
+    let note = ViewItem {
+        title: "note".into(),
+        ..item_of_kind(ViewKind::Note, Some(""), None)
+    };
     let file = item_of_kind(ViewKind::File, Some("f"), None);
     m.apply(Event::ViewUpdated {
         view: view_of(5, note),
@@ -544,9 +658,32 @@ fn editing_a_note_rewrites_its_text_and_name() {
     };
     assert_eq!(item.text.as_deref(), Some("retry idea\nmore"));
     assert_eq!(item.title, "retry idea");
-    // A card that is gone, or not a note, is left alone.
     assert_eq!(note_text_call(&m, 6, "x"), None);
     assert_eq!(note_text_call(&m, 9, "x"), None);
+}
+
+#[test]
+fn a_name_the_user_gave_a_note_stays_when_one_writes_in_it() {
+    let long = "a first line that is longer than any name made from it may be";
+    let after = |title: &str, was: &str, text: &str| {
+        let item = ViewItem {
+            title: title.into(),
+            ..item_of_kind(ViewKind::Note, Some(was), None)
+        };
+        note_name_after(&item, text)
+    };
+    assert_eq!(after("Release", "", "buy milk"), "Release");
+    assert_eq!(after("Release", "buy milk", "buy bread"), "Release");
+    assert_eq!(after("Release", "buy milk", ""), "Release");
+    for made in [
+        note_name(long),
+        note_title(long),
+        crate::btw::pinned_name(long),
+    ] {
+        assert_eq!(after(&made, long, "buy bread"), "buy bread", "{made}");
+    }
+    assert_eq!(after("note", "", "buy bread"), "buy bread");
+    assert_eq!(after("buy milk", "buy milk", ""), "note");
 }
 
 #[test]
@@ -557,7 +694,6 @@ fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
     s.edit(5, "ab".into(), 1300);
     assert!(s.due(1700).is_empty(), "400 ms after the last edit");
     assert_eq!(s.due(1800), vec![5]);
-    // Taking it (the editor lost focus) saves the latest text now, once.
     assert_eq!(s.take(5).as_deref(), Some("ab"));
     assert_eq!(s.take(5), None);
     assert!(s.due(9999).is_empty());
@@ -583,6 +719,7 @@ fn note_saves_next_wait_and_applied_edits() {
             state: ViewState::Open,
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
+            calls: vec![],
             created_at: 0,
             updated_at: 0,
         });
@@ -621,8 +758,6 @@ fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
     assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
 }
 
-/// The composer `+` menu's New note: the same empty note, made at the selected message and
-/// linked to the head of the window it was made in (R-B4).
 #[test]
 fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     let m = model();
@@ -645,11 +780,8 @@ fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     assert!(linked_note_view(&m, None, Some(1)).is_err());
 }
 
-#[test]
-fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
-    use clerse_protocol::{PlanTask, TaskStatus};
-    let mut m = model();
-    let tab = ViewItem {
+fn progress_item() -> ViewItem {
+    ViewItem {
         kind: ViewKind::Progress,
         title: "progress".into(),
         node_id: None,
@@ -658,10 +790,16 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         text: Some(String::new()),
         media_type: None,
         data: None,
-    };
+    }
+}
+
+#[test]
+fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
+    use clerse_protocol::{PlanTask, TaskStatus};
+    let mut m = model();
+    let tab = progress_item();
     let v = view(7, ViewState::Open, tab.clone());
     m.apply(Event::ViewUpdated { view: v.clone() });
-    // Empty: plain "progress" and empty lists.
     assert_eq!(progress_title(&m, &v), "progress");
     assert_eq!(
         progress_body(&m, &v),
@@ -679,7 +817,6 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
     });
-    // Add Claude's plan (1 done, 1 doing, 1 todo) + 2 own items (1 done, 1 todo).
     m.apply(Event::PlanUpdated {
         node_id: 2,
         tasks: vec![
@@ -722,7 +859,6 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         vec![("Check shots".into(), true), ("Update map".into(), false)]
     );
     assert_eq!(progress_title(&m, &v2), "progress 2/5");
-    // The derived card carries the live n/total title.
     let d = crate::derive::derive(&m, &crate::derive::UiState::default(), 0);
     let win = d
         .scene
@@ -736,22 +872,16 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
 #[test]
 fn add_item_trims_drops_control_chars_and_ignores_blank() {
     let mut m = model();
-    let tab = ViewItem {
-        kind: ViewKind::Progress,
-        title: "progress".into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: Some(String::new()),
-        media_type: None,
-        data: None,
-    };
+    let tab = progress_item();
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab),
     });
-    assert!(add_item(&m, 7, "").is_empty(), "empty ignored");
-    assert!(add_item(&m, 7, "   \t\n\r  ").is_empty(), "blank ignored");
-    let calls = add_item(&m, 7, "  ship\x07\nit\t  ");
+    assert!(add_item(&mut m, 7, "").is_empty(), "empty ignored");
+    assert!(
+        add_item(&mut m, 7, "   \t\n\r  ").is_empty(),
+        "blank ignored"
+    );
+    let calls = add_item(&mut m, 7, "  ship\x07\nit\t  ");
     let [
         Call::ViewUpdate {
             item: Some(item), ..
@@ -776,7 +906,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
     });
-    // Give assistant node 2 a TaskCreate tool call + a plan.
     m.nodes[1].content.tools.push(ToolCall {
         id: "tk1".into(),
         name: "TaskCreate".into(),
@@ -806,9 +935,7 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     let has_card = |m: &Model| {
         let d = crate::derive::derive(m, &crate::derive::UiState::default(), 0);
         d.scene.windows.iter().any(|w| match &w.body {
-            Body::Thread { items, .. } => items
-                .iter()
-                .any(|i| matches!(i, crate::canvas::scene::Item::Plan(_))),
+            Body::Thread { items, .. } => items.iter().any(|i| i.plan_card().is_some()),
             _ => false,
         })
     };
@@ -821,17 +948,7 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     };
     assert!(!plan_pinned(&m, 2));
     assert!(has_card(&m));
-    let tab = ViewItem {
-        kind: ViewKind::Progress,
-        title: "progress".into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: Some(String::new()),
-        media_type: None,
-        data: None,
-    };
-    // Pinning (Open or Minimised) hides the card and leaves the quiet note.
+    let tab = progress_item();
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab.clone()),
     });
@@ -843,7 +960,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     });
     assert!(plan_pinned(&m, 2));
     assert!(!has_card(&m));
-    // Closing the View brings the plan card back.
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Closed, tab),
     });
@@ -851,8 +967,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     assert!(has_card(&m));
 }
 
-/// R-C3: the same file picked again after it changed on disk: the new item has the old one's
-/// kind, path and title. Undo still puts the old bytes back, and redo the new ones.
 #[test]
 fn undoing_a_replace_with_the_same_file_puts_the_old_picture_back() {
     let dir = std::env::temp_dir().join(format!("clerse-same-image-{}", std::process::id()));
@@ -908,7 +1022,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
         view: view_of(7, old.clone()),
     });
 
-    // The card under the click changed: a note is not an image, and a missing card is gone.
     assert!(fill_card(&mut m, 6, &file).is_err());
     assert!(fill_card(&mut m, 5, &file).is_err());
     assert!(m.undo().is_empty(), "a refused replace is no step");
@@ -923,7 +1036,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
         panic!("an item update")
     };
     assert_eq!(new.data.as_deref(), Some(new_data.as_str()));
-    // The daemon's event brings the new item in; undo and redo swap it.
     m.apply(Event::ViewUpdated {
         view: view_of(7, new.clone()),
     });
@@ -935,8 +1047,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V9, V10: a card leaves its Views window loose and unlinked, moves keeping its link, and tiles
-/// again linked to its chat; each move is one undo step whose undo puts the place and link back.
 #[test]
 fn a_cards_place_and_link_move_together_in_one_undo_step() {
     let mut m = model();
@@ -985,7 +1095,6 @@ fn a_cards_place_and_link_move_together_in_one_undo_step() {
         "{:?}",
         e.undo
     );
-    // Loose now (the daemon's answer); a move keeps its link as it is.
     let mut v = m.views.iter().find(|v| v.id == 4).unwrap().clone();
     (v.place, v.linked_id) = (Some(*p), None);
     m.apply(Event::ViewUpdated { view: v });
@@ -1029,8 +1138,6 @@ fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
     assert_eq!(place::loose_size(900.), (460., 460.));
 }
 
-/// V30: a linked View's estimate is its text over 4 plus 12; empty notes and other chats' Views
-/// count nothing.
 #[test]
 fn linked_views_count_about_a_token_per_four_characters() {
     let mut m = model();
@@ -1047,5 +1154,162 @@ fn linked_views_count_about_a_token_per_four_characters() {
     add(6, "  ", Some(1));
     add(7, "abcd", Some(9));
     add(8, "abcd", None);
-    assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
+    assert_eq!(meter(&m, 1, 2), 2 + 12);
+}
+
+fn meter(m: &Model, head: NodeId, tip: NodeId) -> u64 {
+    linked_tokens(m, |id| m.nodes.iter().find(|n| n.id == id), head, tip)
+}
+
+#[test]
+fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
+    let mut m = model();
+    let mut v = view(
+        5,
+        ViewState::Open,
+        item_of_kind(ViewKind::Note, Some("abcdefgh"), None),
+    );
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 14, "not sent yet");
+
+    m.nodes[0].content.attachments = vec![AttachmentRef {
+        id: 1,
+        kind: clerse_protocol::AttachmentKind::Note,
+        name: "t".into(),
+        media_type: None,
+        size: 8,
+        view_id: Some(5),
+    }];
+    assert_eq!(meter(&m, 1, 2), 0, "sent");
+    m.nodes[1].status = NodeStatus::Error;
+    assert_eq!(meter(&m, 1, 2), 14, "its turn failed");
+    m.nodes[1].status = NodeStatus::Done;
+
+    let mut branch = m.nodes[0].clone();
+    (branch.id, branch.parent_id) = (3, Some(2));
+    branch.content.attachments.clear();
+    branch.status = NodeStatus::Draft;
+    m.apply(Event::NodeCreated { node: branch });
+    assert_eq!(meter(&m, 3, 3), 0, "a branch from after it has it too");
+    m.nodes[1].content.session_epoch = 1;
+    m.nodes[0].content.session_epoch = 1;
+    assert_eq!(meter(&m, 3, 3), 0, "also of a cleared chat");
+    m.nodes[0].content.window_session_epoch = Some(2);
+    assert_eq!(
+        meter(&m, 1, 2),
+        14,
+        "cleared since: the new session has none"
+    );
+    m.nodes[0].content.window_session_epoch = Some(1);
+
+    v.item.text = Some("abcdefghi".into());
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 15, "edited");
+    v.item.node_id = Some(2);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 0, "a reply of this session made it");
+    v.item.node_id = None;
+    v.linked_id = Some(3);
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 0, "linked to the branch");
+    assert_eq!(meter(&m, 3, 3), 15);
+
+    let picture = [0u8; 100];
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(picture);
+    let mut v = view(
+        6,
+        ViewState::Open,
+        item_of_kind(ViewKind::Image, None, Some(&data)),
+    );
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 400);
+    m.nodes[0].content.attachments[0].view_id = Some(6);
+    m.nodes[0].content.attachments[0].size = 100;
+    assert_eq!(meter(&m, 1, 2), 0, "a picture that was sent");
+}
+
+#[test]
+fn a_card_keeps_its_content_when_its_branch_is_deleted() {
+    let mut m = model();
+    let edit = |id: &str, old: &str, new: &str| ToolCall {
+        id: id.into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": old, "new_string": new}),
+        result: Some(format!("the result of {id}")),
+        ..Default::default()
+    };
+    m.nodes[1].content.tools = vec![edit("a", "1", "2"), edit("second", "3", "4")];
+    let mut v = view_of(5, item_for_tool(&m.nodes[1], 1).unwrap());
+    let cache = ImageCache::default();
+    let (before, tokens) = (view_window(&m, &v, &cache), view_tokens(&m, &v));
+    v.calls = m.nodes[1].content.tools.clone();
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert!(tool_of(&m, &v.item).is_none());
+    assert_eq!(view_window(&m, &v, &cache), before);
+    assert_eq!(view_tokens(&m, &v), tokens);
+}
+
+#[test]
+fn a_card_that_crosses_is_linked_to_the_chat_it_stands_in() {
+    let mut m = model();
+    let mut v = view(
+        4,
+        ViewState::Open,
+        item_of_kind(ViewKind::Note, Some(""), None),
+    );
+    let place = place::place_of(Rect {
+        x: 5.,
+        y: 6.,
+        w: 420.,
+        h: 300.,
+    });
+    for (link, loose) in [(Some(1), None), (None, None), (None, Some(place))] {
+        (v.linked_id, v.place) = (link, loose);
+        m.apply(Event::ViewUpdated { view: v.clone() });
+        let (undo, redo) = place::cross(&m, 4, 10).unwrap();
+        let said = |c: &[Call]| match c {
+            [
+                Call::ViewUpdate {
+                    linked_id,
+                    unlink,
+                    place,
+                    tile,
+                    ..
+                },
+            ] => (*linked_id, *unlink, *place, *tile),
+            c => panic!("{c:?}"),
+        };
+        assert_eq!(said(&redo), (Some(10), false, None, true));
+        assert_eq!(said(&undo), (link, link.is_none(), loose, loose.is_none()));
+    }
+}
+
+#[gpui::test]
+fn a_cards_tab_ends_before_its_buttons_and_keeps_a_short_name(cx: &mut gpui::TestAppContext) {
+    use gpui::{IntoElement, ParentElement, Styled, div, px};
+    struct Card(f32);
+    impl gpui::Render for Card {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let card = clerse_theme::components::window_frame(false, "input.rs")
+                .viewer()
+                .id("card")
+                .on_head_down(|_, _, _| {})
+                .on_tab_down(|_, _, _| {});
+            div().w(px(self.0)).h(px(200.)).child(card)
+        }
+    }
+    for (card, tab) in [(400., 315.), (167., 109.)] {
+        let (_, cx) = cx.add_window_view(|_, _| Card(card));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("win-tab-card").expect("the tab");
+        assert_eq!(f32::from(at.size.width), tab, "in a card {card} wide");
+    }
 }

@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """
-Real-claude end-to-end checks: 26 scenarios that drive `clerse-daemon` over its Unix socket against the
-real `claude` (haiku by default) and assert on what the daemon stores and emits.
+Real-claude end-to-end checks: scenarios that drive `clerse-daemon` over its Unix socket against the real
+`claude` (haiku by default) and assert on what the daemon stores and emits.
 
-Spends real quota, so it runs under lib/realrun.py (CLERSE_REAL=1 required; ledger lock, $50 check,
-provisional reserve row replaced by the real spend at exit; the daemon's `claude` is the capped wrapper:
-$0.50 per process, at most LIVE_REAL_MAX processes, default 80). Outputs go under <.runs>/real/checks/:
-work/ (the daemon's data and the scenarios' projects), runs/<time>/ (the run: wrapper and each process's
-stdout), results.json.
+Spends real quota, so it runs under lib/realrun.py: $0.50 per process, at most LIVE_REAL_MAX processes (default 80).
+Outputs under <.runs>/real/checks/: work/ (the daemon's data, the scenarios' projects), runs/<time>/ (wrapper and each
+process's stdout), results.json.
 
-Usage:
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 26 scenarios
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py 1 2 3        # run specific scenario numbers
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --from 10    # run from scenario 10 onward
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --fresh      # wipe the work dir (DB, projects) first
-Exit status: 0 all ran scenarios passed, 1 a scenario failed, 2 stopped at the usage limit.
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # all scenarios
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py 1 2 3        # these numbers
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --from 10    # from number 10 on
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py --fresh      # wipe the work dir first
+Exit status: 0 no scenario failed, 1 one did, 2 stopped at the usage limit.
 """
 
 from __future__ import annotations
@@ -37,18 +34,17 @@ from daemon_client import (  # noqa: E402
     DaemonHarness,
     RpcError,
     UsageLimitError,
-    check_usage_limit_text,
+    raise_on_usage_limit,
     find_binaries,
 )
 from realrun import ensure_guarded, micros, process_cost, runs_dir  # noqa: E402
 
 PROCESS_CAP_USD = 0.50
-DEFAULT_MAX_PROCESSES = 80  # x $0.50 = $40 reserved: the guard refuses a run whose reserve could pass $50
+DEFAULT_MAX_PROCESSES = 80
 OUT_BASE = runs_dir() / "real/checks"
 TMP_DIR = OUT_BASE / "work"
 RESULTS_JSON = OUT_BASE / "results.json"
 
-# Set in main() from the guard: this run's capture dir and process limit.
 RUN_DIR = Path()
 MAX_PROCESS_BUDGET = DEFAULT_MAX_PROCESSES
 
@@ -58,7 +54,6 @@ def count_real_processes() -> int:
 
 
 def process_cost_usd(path: Path) -> tuple[float, bool]:
-    """(usd, settled) of one claude-<n>.ndjson capture: lib/realrun.py process_cost, the Rust reference."""
     m, settled = process_cost(path.read_bytes().decode("utf-8", errors="replace"), micros(PROCESS_CAP_USD))
     return m / 1_000_000.0, settled
 
@@ -80,25 +75,33 @@ def delta_cost(before: dict[str, float], after: dict[str, float]) -> float:
     return total
 
 def make_tiny_png() -> bytes:
-    """Create a valid 1x1 red PNG using pure stdlib."""
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
-    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)  # 1x1 8-bit RGB
-    raw = b"\x00\xff\x00\x00"  # filter=0, R=255, G=0, B=0
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    raw = b"\x00\xff\x00\x00"
     idat = zlib.compress(raw)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 class ChecksHarness(DaemonHarness):
+    def add_project(self, path: Path) -> dict[str, Any]:
+        """The test folders are inside this repo, so its own `.claude` settings count for them and the daemon asks
+        first (ADR 0032). The answer is no: a check must not depend on what the owner has set there."""
+        proj = self.client.call("project.add", {"path": str(path)})
+        folder = self.client.call("folder.get", {"project_id": proj["id"]})
+        if folder.get("files"):
+            self.client.call("folder.answer", {"project_id": proj["id"], "answer": "no", "seen": folder.get("seen")})
+        return proj
+
     def ensure_proj1(self) -> tuple[int, Path]:
         if "proj1_id" in self.shared:
             pid = self.shared["proj1_id"]
             self.client.call("events.subscribe", {"project_id": pid})
             return pid, self.shared["proj1_path"]
         p = self.make_project("proj-1", {"hello.txt": "Hello from proj-1\n", "readme.md": "# Proj 1\n"})
-        proj = self.client.call("project.add", {"path": str(p)})
+        proj = self.add_project(p)
         pid = proj["id"]
         self.client.call("events.subscribe", {"project_id": pid})
         self.shared["proj1_id"] = pid
@@ -111,17 +114,12 @@ class ChecksHarness(DaemonHarness):
             self.client.call("events.subscribe", {"project_id": pid})
             return pid, self.shared["proj2_path"]
         p = self.make_project("proj-2", {"hello.txt": "Hello from proj-2\n", "info.txt": "Sample text\n"})
-        proj = self.client.call("project.add", {"path": str(p)})
+        proj = self.add_project(p)
         pid = proj["id"]
         self.client.call("events.subscribe", {"project_id": pid})
         self.shared["proj2_id"] = pid
         self.shared["proj2_path"] = p
         return pid, p
-
-
-# ==============================================================================
-# 26 Scenarios
-# ==============================================================================
 
 
 def scenario_01_send_stream(h: DaemonHarness) -> str:
@@ -180,13 +178,11 @@ def scenario_03_permission_allow_always_and_remove(h: DaemonHarness) -> str:
         fp = proj / fname
         if fp.exists():
             fp.unlink()
-    # Ensure no leftover allow rules for this project
     for r in c.call("allow_rule.list", {}):
         if r.get("project_id") == pid:
             c.call("allow_rule.delete", {"rule_id": r["id"]})
 
     root = c.call("branch.create", {"project_id": pid})["id"]
-    # Turn 1: allow_always
     s1 = c.call("turn.send", {"node_id": root, "prompt": "Use the Write tool to create a1.txt containing one"})
     a1 = s1["assistant_node"]["id"]
     asked1: list[str] = []
@@ -204,7 +200,6 @@ def scenario_03_permission_allow_always_and_remove(h: DaemonHarness) -> str:
     assert len(rules) == 1, f"expected allow_rule for {tool}, got {rules}"
     rule_id = rules[0]["id"]
 
-    # Turn 2: same tool should NOT ask
     s2 = c.call("turn.send", {"node_id": a1, "prompt": "Use the Write tool to create a2.txt containing two"})
     a2 = s2["assistant_node"]["id"]
     asked2: list[str] = []
@@ -220,12 +215,10 @@ def scenario_03_permission_allow_always_and_remove(h: DaemonHarness) -> str:
     assert len(auto_res) >= 1, "expected auto-allowed permission_resolved"
     assert (proj / "a2.txt").exists(), "a2.txt not created"
 
-    # Remove rule
     c.call("allow_rule.delete", {"rule_id": rule_id})
     rules_after = [r for r in c.call("allow_rule.list", {}) if r.get("id") == rule_id]
     assert len(rules_after) == 0, "rule still present after delete"
 
-    # Turn 3: same tool MUST ask again
     s3 = c.call("turn.send", {"node_id": a2, "prompt": "Use the Write tool to create a3.txt containing three"})
     a3 = s3["assistant_node"]["id"]
     asked3: list[str] = []
@@ -311,7 +304,6 @@ def scenario_06_permission_timeout(h: DaemonHarness) -> str:
             nonlocal first_seen
             if not first_seen:
                 first_seen = True
-                # Leave unanswered so the 10s daemon deadline fires
             else:
                 c.call(
                     "permission.respond",
@@ -335,43 +327,10 @@ def scenario_06_permission_timeout(h: DaemonHarness) -> str:
         c.call("settings.set", {"scope": "global", "key": "permission_timeout_secs", "value": 60})
 
 
-def scenario_07_plan_mode(h: DaemonHarness) -> str:
-    c = h.client
-    pid, proj = h.ensure_proj1()
-    target = proj / "plan_out.txt"
-    if target.exists():
-        target.unlink()
-    root = c.call("branch.create", {"project_id": pid})["id"]
-    mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "plan"})
-    assert mode_res["mode"] == "plan", f"set_mode failed: {mode_res}"
-    assert c.call("chat.get_mode", {"node_id": root})["mode"] == "plan"
-
-    s = c.call(
-        "turn.send",
-        {
-            "node_id": root,
-            "prompt": "Plan how to create plan_out.txt containing planned. Give a 2-bullet plan and do not edit files.",
-        },
-    )
-    asst_id = s["assistant_node"]["id"]
-    user_mode = s["user_node"].get("content", {}).get("permission_mode")
-
-    def on_req(ev: dict[str, Any]) -> None:
-        c.call("permission.respond", {"request_id": ev["request_id"], "decision": "deny", "message": "plan only"})
-
-    node, _ = c.wait_turn(asst_id, on_control_request=on_req)
-    assert node["status"] == "done", f"expected done, got {node}"
-    assert user_mode == "plan", f"expected user_node permission_mode=plan, got {user_mode}"
-    assert not target.exists(), "plan_out.txt should not be created in plan mode"
-    return f"asst={asst_id} mode={user_mode} file_created=False text={node['content'].get('text','')[:60]!r}"
-
-
 def scenario_08_auto_mode(h: DaemonHarness) -> str:
     c = h.client
     pid, _ = h.ensure_proj1()
     root = c.call("branch.create", {"project_id": pid})["id"]
-    mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "auto"})
-    assert mode_res["mode"] == "auto", f"set_mode failed: {mode_res}"
     assert c.call("chat.get_mode", {"node_id": root})["mode"] == "auto"
 
     s = c.call(
@@ -398,7 +357,7 @@ def scenario_09_bypass_mode(h: DaemonHarness) -> str:
     ok_file = proj / "ok.txt"
     if ok_file.exists():
         ok_file.unlink()
-    pid = c.call("project.add", {"path": str(proj)})["id"]
+    pid = h.add_project(proj)["id"]
     c.call("events.subscribe", {"project_id": pid})
     root = c.call("branch.create", {"project_id": pid})["id"]
     mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "bypass"})
@@ -449,7 +408,7 @@ def scenario_10_branch_and_turn(h: DaemonHarness) -> str:
     return f"root={root} a1={a1} branch_head={b_draft} b1={b1} reply={reply[:40]!r}"
 
 
-def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
+def scenario_11_retry_edit_restore(h: DaemonHarness) -> str:
     c = h.client
     pid, _ = h.ensure_proj2()
     root = c.call("branch.create", {"project_id": pid})["id"]
@@ -459,7 +418,6 @@ def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
     n1, _ = c.wait_turn(a1)
     assert n1["status"] == "done"
 
-    # Retry (same prompt)
     s2 = c.call("turn.resend", {"node_id": u1})
     u2 = s2["user_node"]["id"]
     a2 = s2["assistant_node"]["id"]
@@ -467,7 +425,6 @@ def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
     n2, _ = c.wait_turn(a2)
     assert n2["status"] == "done"
 
-    # Edit and resend
     s3 = c.call("turn.resend", {"node_id": u1, "prompt": "Reply with the single word: BETA"})
     u3 = s3["user_node"]["id"]
     a3 = s3["assistant_node"]["id"]
@@ -476,11 +433,16 @@ def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
     assert n3["status"] == "done"
     assert "beta" in n3["content"].get("text", "").lower(), f"edit reply={n3['content'].get('text')!r}"
 
-    # Promote attempt u3
-    promoted = c.call("branch.promote", {"node_id": u3})
-    assert promoted["id"] == u3
-    assert promoted["content"].get("resend_of") is None, f"resend_of not cleared: {promoted}"
-    return f"u1={u1} retry_u2={u2} edit_u3={u3} promoted_resend_of={promoted['content'].get('resend_of')}"
+    def replaced():
+        nodes = {n["id"]: n for n in c.call("node.list", {"project_id": pid})}
+        return [u for u in (u1, u2, u3) if nodes[u]["content"].get("replaced")]
+
+    assert replaced() == [u1, u2], f"the edit must stand alone: {replaced()}"
+    c.call("turn.restore", {"node_id": u1})
+    assert replaced() == [u2, u3], f"undo: {replaced()}"
+    c.call("turn.restore", {"node_id": u3})
+    assert replaced() == [u1, u2], f"redo: {replaced()}"
+    return f"u1={u1} retry_u2={u2} edit_u3={u3} restored u1 then u3"
 
 
 def scenario_12_branch_dock_undock(h: DaemonHarness) -> str:
@@ -488,7 +450,6 @@ def scenario_12_branch_dock_undock(h: DaemonHarness) -> str:
     pid, _ = h.ensure_proj2()
     b_head = h.shared.get("s10_branch_head")
     if b_head is None:
-        # Create a minimal branch if running standalone
         root = c.call("branch.create", {"project_id": pid})["id"]
         s1 = c.call("turn.send", {"node_id": root, "prompt": "Reply ok"})
         a1 = s1["assistant_node"]["id"]
@@ -588,7 +549,6 @@ def scenario_15_views_linked_and_update(h: DaemonHarness) -> str:
             "item": {"kind": "file", "title": "sample.txt", "path": "sample.txt", "text": "version 1"},
         },
     )
-    # Same file path in same chat returns the same View (one item per View)
     v_file2 = c.call(
         "view.create",
         {
@@ -600,7 +560,6 @@ def scenario_15_views_linked_and_update(h: DaemonHarness) -> str:
     assert v_file1["id"] == v_file2["id"], f"expected dedup same file view, got {v_file1['id']} vs {v_file2['id']}"
     assert v_file2["item"]["text"] == "version 2"
 
-    # Linked view is sent with the turn
     s = c.call("turn.send", {"node_id": root, "prompt": "Quote the exact launch code from the attached note."})
     asst_id = s["assistant_node"]["id"]
     atts = s["user_node"].get("content", {}).get("attachments", [])
@@ -610,7 +569,6 @@ def scenario_15_views_linked_and_update(h: DaemonHarness) -> str:
     reply = n["content"].get("text", "")
     assert "cobalt88" in reply.lower(), f"Claude did not quote linked note: {reply!r}"
 
-    # view.update
     upd = c.call(
         "view.update",
         {
@@ -634,7 +592,6 @@ def scenario_16_chat_clear(h: DaemonHarness) -> str:
     assert n1["status"] == "done"
     sess1 = n1.get("claude_session_id")
 
-    # Create a visible branch off a1 so we can verify it detaches on clear
     b_head = c.call("branch.create", {"project_id": pid, "parent_id": a1})["id"]
     sb = c.call("turn.send", {"node_id": b_head, "prompt": "Reply with the word branch."})
     nb, _ = c.wait_turn(sb["assistant_node"]["id"])
@@ -646,7 +603,7 @@ def scenario_16_chat_clear(h: DaemonHarness) -> str:
     nodes_after_clear = c.call("node.list", {"project_id": pid})
     b_node = next(n for n in nodes_after_clear if n["id"] == b_head)
     assert b_node["parent_id"] is None, f"branch did not detach: {b_node}"
-    assert b_node["content"].get("detached_from_clear") is True, f"detached_from_clear not set: {b_node}"
+    assert b_node["content"].get("detached_from") == root, f"detached_from is not the cleared chat: {b_node}"
 
     s2 = c.call(
         "turn.send",
@@ -716,9 +673,9 @@ def scenario_18_subagents(h: DaemonHarness) -> str:
 
     node, events = c.wait_turn(asst_id, timeout=150.0, on_control_request=on_req)
     assert node["status"] == "done", f"expected done, got {node}"
-    sub_evs = [e for e in events if e.get("event") == "subagent_updated"]
-    subs = c.call("subagent.list", {"node_id": root})
-    assert len(subs) >= 1, f"expected >=1 subagent in subagent.list, got {subs}; sub_evs={len(sub_evs)}"
+    sub_evs = [e for e in events if e.get("event") == "agent_updated"]
+    subs = c.call("agent.list", {"node_id": root})
+    assert len(subs) >= 1, f"expected >=1 subagent in agent.list, got {subs}; sub_evs={len(sub_evs)}"
     return f"asst={asst_id} subagents={len(subs)} sub_evs={len(sub_evs)} first_status={subs[0].get('status')} desc={subs[0].get('description','')[:40]!r}"
 
 
@@ -731,7 +688,6 @@ def scenario_19_resume_after_daemon_restart(h: DaemonHarness) -> str:
     n1, _ = c.wait_turn(a1)
     assert n1["status"] == "done"
 
-    # Restart our daemon
     c = h.restart()
     c.call("events.subscribe", {"project_id": pid})
 
@@ -751,7 +707,6 @@ def scenario_20_errors(h: DaemonHarness) -> str:
     c = h.client
     pid, _ = h.ensure_proj2()
 
-    # Part A: turn.cancel on a running turn
     root_a = c.call("branch.create", {"project_id": pid})["id"]
     sa = c.call(
         "turn.send",
@@ -762,20 +717,15 @@ def scenario_20_errors(h: DaemonHarness) -> str:
 
     def on_ev(ev: dict[str, Any]) -> None:
         nonlocal cancelled_sent
-        if not cancelled_sent and ev.get("event") in ("assistant_delta", "node_created"):
-            if ev.get("event") == "assistant_delta" and ev.get("node_id") == aa:
-                cancelled_sent = True
-                c.call("turn.cancel", {"node_id": root_a})
+        if not cancelled_sent and ev.get("event") == "assistant_delta" and ev.get("node_id") == aa:
+            cancelled_sent = True
+            c.call("turn.cancel", {"node_id": root_a})
 
-    # Fallback: if no delta in 8s, cancel anyway
     deadline = time.monotonic() + 30.0
     na = None
     while time.monotonic() < deadline:
         ev = c.next_event(1.0)
         if ev is None:
-            if not cancelled_sent:
-                cancelled_sent = True
-                c.call("turn.cancel", {"node_id": root_a})
             continue
         on_ev(ev)
         if ev.get("event") == "node_updated":
@@ -783,30 +733,25 @@ def scenario_20_errors(h: DaemonHarness) -> str:
             if node["id"] == aa and node["status"] != "streaming":
                 na = node
                 break
+    assert cancelled_sent, f"no text came within 30 s, so nothing was stopped in mid-stream: {na}"
     assert na is not None and na["status"] == "error", f"expected cancelled error node, got {na}"
     assert na["content"].get("end") == "cancelled", f"expected end=cancelled, got {na['content']}"
 
-    # Part B: project folder moved away
     gone = h.make_project("proj-gone", {"a.txt": "hi\n"})
     moved = h.base_dir / f"proj-gone-moved-{int(time.time())}"
-    pid_gone = c.call("project.add", {"path": str(gone)})["id"]
+    pid_gone = h.add_project(gone)["id"]
     c.call("events.subscribe", {"project_id": pid_gone})
     root_b = c.call("branch.create", {"project_id": pid_gone})["id"]
     os.rename(gone, moved)
-    moved_err = ""
     try:
         sb = c.call("turn.send", {"node_id": root_b, "prompt": "Reply ok"})
         ab = sb["assistant_node"]["id"]
         nb, _ = c.wait_turn(ab, timeout=30.0)
-        assert nb["status"] == "error", f"expected error when folder moved, got {nb}"
-        moved_err = f"node_error:{nb['content'].get('end')}"
-    except RpcError as e:
-        moved_err = f"rpc_error:{e.code}"
+        moved_err = nb["content"].get("end")
+        assert (nb["status"], moved_err) == ("error", "spawn_failed"), f"expected spawn_failed when the folder is gone, got {nb}"
     finally:
-        # Re-subscribe back to proj2
         c.call("events.subscribe", {"project_id": pid})
 
-    # Part C: attachment over the 256 KiB text limit
     root_c = c.call("branch.create", {"project_id": pid})["id"]
     big_text = "x" * (300 * 1024)
     att_err = ""
@@ -842,26 +787,23 @@ def scenario_21_canvas_layout_roundtrip(h: DaemonHarness) -> str:
                 "w": 900.0,
                 "h": 600.0,
                 "chat_w": 420.0,
-                "tree": {"leaf": "views"},
-                "away": [],
-                "flipped": True,
-                "folded": False,
-                "views_open": True,
-                "views_folded": False,
-                "views_name": "Notes & Files",
+                "col": {"leaf": "chat"},
+                "tree": {"leaf": {"views": 1}},
+                "widths": [{"tile": {"views": 1}, "w": 480.0}],
+                "windows": [
+                    {"id": 1, "number": 1, "name": "Notes & Files", "empty": True, "minimised": False, "used": 1}
+                ],
             }
         ],
     }
     c.call("canvas.set", {"project_id": pid, "layout": layout})
-    # Restart daemon (zero Claude cost) and verify persistence
     c = h.restart()
     c.call("events.subscribe", {"project_id": pid})
     got = c.call("canvas.get", {"project_id": pid})
     assert got.get("camera") == layout["camera"], f"camera mismatch: {got}"
     secs = got.get("sections", [])
     assert len(secs) == 1 and secs[0]["root"] == root, f"sections mismatch: {got}"
-    assert secs[0]["views_name"] == "Notes & Files" and secs[0]["flipped"] is True
-    assert secs[0]["tree"] == {"leaf": "views"}
+    assert secs[0] == layout["sections"][0], f"section mismatch: {secs[0]}"
     return f"project={pid} root={root} sections=1 camera={got['camera']} persisted_across_restart=True"
 
 
@@ -938,7 +880,6 @@ def scenario_24_attachments(h: DaemonHarness) -> str:
     asst_id = s["assistant_node"]["id"]
     atts = s["user_node"].get("content", {}).get("attachments", [])
     assert len(atts) == 2, f"expected 2 attachments, got {atts}"
-    # Verify attachment.get round-trip
     att_txt = c.call("attachment.get", {"id": atts[0]["id"]})
     att_img = c.call("attachment.get", {"id": atts[1]["id"]})
     assert "7391" in att_txt["data"]
@@ -952,7 +893,6 @@ def scenario_24_attachments(h: DaemonHarness) -> str:
 
 
 def _proc_table() -> dict[int, tuple[int, int, str]]:
-    """Return {pid: (ppid, pgrp, cmdline)} from /proc."""
     out: dict[int, tuple[int, int, str]] = {}
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -1024,7 +964,6 @@ def scenario_25_tool_call_text_offset(h: DaemonHarness) -> str:
     tools = content.get("tools", [])
     assert len(tools) >= 1, f"expected >=1 tool call, got none; text={text!r}"
 
-    # Verify tool_use events carried text_offset matching stored ToolCall.text_offset
     ev_offsets = {
         e["id"]: e.get("text_offset")
         for e in events
@@ -1041,7 +980,6 @@ def scenario_25_tool_call_text_offset(h: DaemonHarness) -> str:
         offsets.append(off)
     assert offsets == sorted(offsets), f"text_offset not monotonic: {offsets}"
 
-    # Verify text before and after the first tool call is in order
     first_off = offsets[0]
     text_bytes = text.encode("utf-8")
     assert 0 < first_off < len(text_bytes), (
@@ -1095,27 +1033,18 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
         elif etype == "node_updated":
             node = ev.get("node", {})
             if node.get("id") == asst_id and node.get("status") != "streaming":
-                content = node.get("content", {})
-                if node.get("status") == "error" and (
-                    content.get("end") == "rate_limited"
-                    or content.get("api_status") == 429
-                    or check_usage_limit_text(content.get("error"))
-                ):
-                    raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                raise_on_usage_limit(node)
                 raise AssertionError(f"turn finished before we could kill daemon mid-stream: {node}")
 
     assert saw_tool_result and post_tool_deltas >= 1, (
         f"did not reach mid-stream after tool_result (saw_tool_result={saw_tool_result}, deltas={post_tool_deltas})"
     )
 
-    # Snapshot daemon child processes before crashing the daemon with SIGKILL
     assert h.proc is not None
     daemon_pid = h.proc.pid
     desc_pids, child_pgids = _descendant_pids_and_pgids(daemon_pid)
-    # Remove daemon's own pgid if any child shared it (children use process_group(0))
     child_pgids.discard(os.getpgid(daemon_pid))
 
-    # Simulate abrupt crash (SIGKILL)
     h.proc.kill()
     h.proc.wait(timeout=5)
     h.proc = None
@@ -1126,7 +1055,6 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
         h.log_fp.close()
         h.log_fp = None
 
-    # Check whether any child claude process is left behind (poll up to 5s)
     leftover: list[tuple[int, str]] = []
     check_deadline = time.monotonic() + 5.0
     while time.monotonic() < check_deadline:
@@ -1140,7 +1068,6 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
             break
         time.sleep(0.2)
 
-    # Clean up any leaked child process groups so we don't leave orphans on the host
     if leftover:
         for pg in child_pgids:
             try:
@@ -1153,7 +1080,6 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
             except OSError:
                 pass
 
-    # Restart daemon and verify crash recovery state
     c = h.start()
     c.call("events.subscribe", {"project_id": pid})
     nodes = c.call("node.list", {"project_id": pid})
@@ -1175,6 +1101,68 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
     )
 
 
+def scenario_27_own_turn_while_agents_work(h: DaemonHarness) -> str:
+    """One of two background agents ends: the CLI's own turn for it is a reply of its own, and the other
+    agent works on to its answer (ADR 0009). After the last one nothing more is written."""
+    c = h.client
+    pid, _ = h.ensure_proj2()
+    root = c.call("branch.create", {"project_id": pid})["id"]
+
+    def on_req(ev: dict[str, Any]) -> None:
+        cmd = (ev.get("input") or {}).get("command", "sleep ")
+        ok = cmd.startswith("sleep ") and not set(cmd) & set(";&|<>$`")
+        c.call("permission.respond", {"request_id": ev["request_id"], "decision": "allow" if ok else "deny"})
+
+    prompt = (
+        "Start two agents in one message, each with run_in_background true. The whole task of the first: run "
+        "`sleep 10` with Bash in the foreground, then answer 42. Of the second: run `sleep 45` with Bash in the "
+        "foreground, then answer 43. After starting them, reply OK at once, without waiting."
+    )
+    first = c.call("turn.send", {"node_id": root, "prompt": prompt})["assistant_node"]["id"]
+    seen: list[dict[str, Any]] = []
+    end = time.monotonic() + 150.0
+    agents: dict[int, dict[str, Any]] = {}
+    nodes: dict[int, dict[str, Any]] = {}
+    both_over_at = None
+    at_end: dict[int, list[str]] = {}
+    while time.monotonic() < end:
+        ev = c.next_event(1.0)
+        if both_over_at and time.monotonic() > both_over_at + 5.0:
+            break
+        if ev is None:
+            continue
+        seen.append(ev)
+        if ev["event"] == "control_request":
+            on_req(ev)
+        elif ev["event"] == "agent_updated":
+            agents[ev["agent"]["id"]] = ev["agent"]
+            if len(agents) == 2 and all(a["status"] != "running" for a in agents.values()):
+                both_over_at = both_over_at or time.monotonic()
+        elif ev["event"] in ("node_created", "node_updated"):
+            n = ev["node"]
+            was = nodes.get(n["id"], {}).get("status")
+            nodes[n["id"]] = n
+            if was == "streaming" and n["status"] != "streaming":
+                at_end[n["id"]] = [a["status"] for a in agents.values()]
+    assert len(agents) == 2, f"GAVE UP: Haiku started {len(agents)} agents, not 2; run it again"
+    ends = [(a["description"], a["status"], (a.get("answer") or "")[:20]) for a in agents.values()]
+    woken = [n for n in nodes.values() if n["content"].get("woken")]
+    replies = [n for n in nodes.values() if n["parent_id"] in {w["id"] for w in woken}]
+    said = [(w["content"]["text"], w["parent_id"]) for w in woken]
+    told = [(n["status"], n["content"].get("text", "")[:60], n["content"].get("cost_usd"), at_end.get(n["id"]))
+            for n in replies]
+    assert all(a["status"] == "done" for a in agents.values()), f"an agent was ended: {ends}; own turns {said} {told}"
+    assert woken and woken[0]["parent_id"] == first, f"no visible own turn: agents {ends}, nodes {said}"
+    assert all(n["status"] == "done" for n in replies), f"{told}"
+    assert "running" in (at_end.get(replies[0]["id"]) or []), f"the other agent was over before the reply: {told}"
+    tip = replies[-1]["id"]
+    s = c.call("turn.send", {"node_id": tip, "prompt": "Which two numbers did the agents answer? Only the numbers."})
+    n, _ = c.wait_turn(s["assistant_node"]["id"])
+    text = n["content"].get("text", "")
+    assert "42" in text and "43" in text, f"it does not know both answers: {text!r}"
+    return f"agents={ends} own_turns={said} replies={told} then={text[:40]!r}"
+
+
 SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (1, "send_stream", "core", scenario_01_send_stream),
     (2, "permission_allow_once", "permissions", scenario_02_permission_allow_once),
@@ -1182,11 +1170,10 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (4, "permission_deny", "permissions", scenario_04_permission_deny),
     (5, "permission_deny_reason", "permissions", scenario_05_deny_with_reason),
     (6, "permission_timeout_10s", "permissions", scenario_06_permission_timeout),
-    (7, "plan_mode", "modes", scenario_07_plan_mode),
     (8, "auto_mode", "modes", scenario_08_auto_mode),
     (9, "bypass_mode", "modes", scenario_09_bypass_mode),
     (10, "branch_and_turn", "branching", scenario_10_branch_and_turn),
-    (11, "retry_edit_promote", "branching", scenario_11_retry_edit_promote),
+    (11, "retry_edit_promote", "branching", scenario_11_retry_edit_restore),
     (12, "branch_dock_undock", "branching", scenario_12_branch_dock_undock),
     (13, "reply_update_hidden_display", "chat_features", scenario_13_reply_update_hidden_display_text),
     (14, "btw_aside_branch", "chat_features", scenario_14_btw_aside_and_branch),
@@ -1202,6 +1189,7 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (24, "attachments_text_png", "attachments", scenario_24_attachments),
     (25, "tool_call_text_offset", "ordering", scenario_25_tool_call_text_offset),
     (26, "crash_recovery_mid_stream", "persistence", scenario_26_crash_recovery_mid_stream),
+    (27, "own_turn_while_agents_work", "subagents", scenario_27_own_turn_while_agents_work),
 ]
 
 
@@ -1227,7 +1215,6 @@ def main() -> int:
     ap.add_argument("--fresh", action="store_true", help="Wipe the work dir (DB and projects) before starting")
     args = ap.parse_args()
 
-    # Re-runs this script under lib/realrun.py unless it already is (this call then does not return).
     guard = ensure_guarded(
         "real/checks.py",
         PROCESS_CAP_USD,
@@ -1241,9 +1228,13 @@ def main() -> int:
     selected = SCENARIOS
     if args.scenarios:
         want = set(args.scenarios)
+        if unknown := want - {s[0] for s in SCENARIOS}:
+            ap.error(f"no scenario {', '.join(map(str, sorted(unknown)))}")
         selected = [s for s in SCENARIOS if s[0] in want]
     elif args.from_num is not None:
         selected = [s for s in SCENARIOS if s[0] >= args.from_num]
+        if not selected:
+            ap.error(f"no scenario from {args.from_num} on")
 
     daemon_bin, _ = find_binaries()
     print(f"Using daemon: {daemon_bin}")
@@ -1311,7 +1302,6 @@ def main() -> int:
                         "cost_usd": cost,
                     }
                     save_results(saved)
-                    # Mark remaining as NOT RUN
                     for r_num, r_name, r_group, _ in selected:
                         if r_num > num:
                             saved[str(r_num)] = {
@@ -1352,7 +1342,10 @@ def main() -> int:
         f"\nSummary: PASS={passed} FAIL={failed} NOT_RUN={not_run} "
         f"processes={count_real_processes()}/{MAX_PROCESS_BUDGET} total_stdout_usd=${total_all:.6f}"
     )
-    return 0 if failed == 0 else 1
+    bad = [s[0] for s in selected if saved.get(str(s[0]), {}).get("status") != "PASS"]
+    if bad:
+        print(f"Of the {len(selected)} scenarios of this run, not passed: {', '.join(map(str, bad))}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

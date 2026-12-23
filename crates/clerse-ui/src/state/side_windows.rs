@@ -1,0 +1,403 @@
+use clerse_protocol::{NodeId, SectionTile};
+use std::collections::HashMap;
+
+pub type SideId = i64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SideKind {
+    Agents,
+    Shells,
+}
+
+impl SideKind {
+    fn word(self) -> &'static str {
+        match self {
+            SideKind::Agents => "agents",
+            SideKind::Shells => "shells",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SideKey {
+    pub kind: SideKind,
+    pub owner: NodeId,
+}
+
+impl SideKey {
+    pub fn tile(self) -> SectionTile {
+        match self.kind {
+            SideKind::Agents => SectionTile::Agents(self.owner),
+            SideKind::Shells => SectionTile::Shells(self.owner),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SideTabs {
+    pub tabs: Vec<SideId>,
+    pub shown: SideId,
+}
+
+impl SideTabs {
+    pub fn only(&self, listed: impl Fn(SideId) -> bool) -> Option<Self> {
+        let tabs: Vec<SideId> = self.tabs.iter().copied().filter(|&t| listed(t)).collect();
+        let before = self.tabs.iter().take_while(|&&t| t != self.shown);
+        let at = before.filter(|&&t| listed(t)).count();
+        let next = *tabs.get(at).or(tabs.last())?;
+        let shown = if listed(self.shown) { self.shown } else { next };
+        Some(Self { tabs, shown })
+    }
+
+    fn without(mut self, tab: SideId) -> Option<Self> {
+        let at = self.tabs.iter().position(|&t| t == tab)?;
+        self.tabs.remove(at);
+        let next = *self.tabs.get(at).or(self.tabs.last())?;
+        if self.shown == tab {
+            self.shown = next;
+        }
+        Some(self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    Window,
+    Tab,
+    Already,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Change {
+    CloseTab(SideId),
+    MinimiseTab(SideId),
+    Close,
+    Fold,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Step {
+    pub key: SideKey,
+    change: Change,
+    before: SideTabs,
+}
+
+impl Step {
+    pub fn tab(&self) -> Option<SideId> {
+        match self.change {
+            Change::CloseTab(t) | Change::MinimiseTab(t) => Some(t),
+            Change::Close | Change::Fold => None,
+        }
+    }
+
+    pub fn minimises(&self) -> bool {
+        matches!(self.change, Change::MinimiseTab(_) | Change::Fold)
+    }
+
+    pub fn folds(&self) -> bool {
+        self.change == Change::Fold
+    }
+
+    pub fn label(&self, tab_name: &str) -> String {
+        let kind = self.key.kind.word();
+        match self.change {
+            Change::CloseTab(_) => format!("close {tab_name}'s tab"),
+            Change::MinimiseTab(_) => format!("minimise {tab_name}'s tab"),
+            Change::Close => format!("close the {kind} window"),
+            Change::Fold => format!("minimise the {kind} window"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SideWindows {
+    open: HashMap<SideKey, SideTabs>,
+    folded: HashMap<SideKey, SideTabs>,
+}
+
+impl SideWindows {
+    pub fn retain_owners(&mut self, live: impl Fn(NodeId) -> bool) {
+        self.open.retain(|k, _| live(k.owner));
+        self.folded.retain(|k, _| live(k.owner));
+    }
+
+    pub fn prune(&mut self, key: SideKey, listed: impl Fn(SideId) -> bool) {
+        for of in [&mut self.open, &mut self.folded] {
+            if let Some(w) = of.remove(&key).and_then(|w| w.only(&listed)) {
+                of.insert(key, w);
+            }
+        }
+    }
+
+    pub fn get(&self, key: SideKey) -> Option<&SideTabs> {
+        self.open.get(&key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (SideKey, &SideTabs)> {
+        self.open.iter().map(|(k, w)| (*k, w))
+    }
+
+    pub fn has(&self, key: SideKey, tab: SideId) -> bool {
+        self.get(key).is_some_and(|w| w.tabs.contains(&tab))
+    }
+
+    pub fn open(&mut self, key: SideKey, tab: SideId) -> Opened {
+        let was = self.open.get(&key).map(|w| w.shown);
+        let old = self.folded.remove(&key);
+        let w = self.open.entry(key).or_insert_with(|| {
+            old.unwrap_or(SideTabs {
+                tabs: vec![],
+                shown: tab,
+            })
+        });
+        if !w.tabs.contains(&tab) {
+            w.tabs.push(tab);
+        }
+        w.shown = tab;
+        match was {
+            None => Opened::Window,
+            Some(t) if t == tab => Opened::Already,
+            Some(_) => Opened::Tab,
+        }
+    }
+
+    pub fn open_all(&mut self, key: SideKey, all: &[SideId]) {
+        let Some(&first) = all.first() else { return };
+        let shown = self.get(key).map_or(first, |w| w.shown);
+        for &t in all.iter().chain([&shown]) {
+            self.open(key, t);
+        }
+    }
+
+    pub fn close_tab(&mut self, key: SideKey, tab: SideId) -> Option<Step> {
+        self.act(key, Change::CloseTab(tab))
+    }
+
+    pub fn minimise(&mut self, key: SideKey) -> Option<Step> {
+        let shown = self.get(key)?.shown;
+        self.act(key, Change::MinimiseTab(shown))
+    }
+
+    pub fn close(&mut self, key: SideKey) -> Option<Step> {
+        self.act(key, Change::Close)
+    }
+
+    pub fn undo(&mut self, s: &Step, alive: impl Fn(SideId) -> bool) -> bool {
+        let mut tabs = s.before.tabs.clone();
+        tabs.retain(|&t| alive(t));
+        let Some(&first) = tabs.first() else {
+            return false;
+        };
+        let shown = match s.before.shown {
+            t if tabs.contains(&t) => t,
+            _ => first,
+        };
+        if let Some(now) = self.open.get(&s.key).or(self.folded.get(&s.key)) {
+            let since = now.tabs.iter().filter(|t| !s.before.tabs.contains(t));
+            tabs.extend(since);
+        }
+        self.folded.remove(&s.key);
+        self.open.insert(s.key, SideTabs { tabs, shown });
+        true
+    }
+
+    pub fn redo(&mut self, s: &Step) -> Option<Step> {
+        self.act(s.key, s.change)
+    }
+
+    fn act(&mut self, key: SideKey, change: Change) -> Option<Step> {
+        let before = self.get(key)?.clone();
+        let change = match change {
+            Change::CloseTab(t) if before.tabs == [t] => Change::Close,
+            Change::MinimiseTab(t) if before.tabs == [t] => Change::Fold,
+            c => c,
+        };
+        let left = match change {
+            Change::CloseTab(t) | Change::MinimiseTab(t) if !before.tabs.contains(&t) => {
+                return None;
+            }
+            Change::CloseTab(t) | Change::MinimiseTab(t) => before.clone().without(t),
+            Change::Close | Change::Fold => None,
+        };
+        match left {
+            Some(w) => {
+                self.open.insert(key, w);
+            }
+            None => {
+                self.open.remove(&key);
+            }
+        }
+        if change == Change::Fold {
+            self.folded.insert(key, before.clone());
+        }
+        Some(Step {
+            key,
+            change,
+            before,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: SideKey = SideKey {
+        kind: SideKind::Agents,
+        owner: 1,
+    };
+
+    fn with(tabs: &[SideId], shown: SideId) -> SideWindows {
+        let mut s = SideWindows::default();
+        for &t in tabs.iter().chain([&shown]) {
+            s.open(KEY, t);
+        }
+        s
+    }
+
+    fn now(s: &SideWindows) -> Option<(&[SideId], SideId)> {
+        s.get(KEY).map(|w| (&w.tabs[..], w.shown))
+    }
+
+    #[test]
+    fn opening_twice_adds_one_tab() {
+        let mut s = SideWindows::default();
+        assert_eq!(s.open(KEY, 5), Opened::Window);
+        assert_eq!(s.open(KEY, 6), Opened::Tab);
+        assert_eq!(s.open(KEY, 6), Opened::Already);
+        assert_eq!(s.open(KEY, 5), Opened::Tab, "it has a tab: it shows");
+        assert_eq!(now(&s), Some((&[5, 6][..], 5)));
+    }
+
+    #[test]
+    fn a_chat_and_its_branch_and_the_two_kinds_have_their_own_windows() {
+        let mut s = with(&[5], 5);
+        let branch = SideKey { owner: 2, ..KEY };
+        let shells = SideKey {
+            kind: SideKind::Shells,
+            ..KEY
+        };
+        assert_eq!(s.open(branch, 7), Opened::Window);
+        assert_eq!(s.open(shells, 5), Opened::Window);
+        s.close(KEY);
+        assert!(now(&s).is_none() && s.has(branch, 7) && s.has(shells, 5));
+    }
+
+    #[test]
+    fn open_all_keeps_the_shown_tab_else_shows_the_first() {
+        let mut s = with(&[7], 7);
+        s.open_all(KEY, &[5, 6, 7]);
+        assert_eq!(now(&s), Some((&[7, 5, 6][..], 7)));
+        let mut s = SideWindows::default();
+        s.open_all(KEY, &[5, 6]);
+        assert_eq!(now(&s), Some((&[5, 6][..], 5)));
+        s.close(KEY);
+        s.open_all(KEY, &[]);
+        assert_eq!(now(&s), None);
+    }
+
+    #[test]
+    fn closing_the_shown_tab_shows_its_neighbour() {
+        let mut s = with(&[5, 6, 7], 6);
+        s.close_tab(KEY, 6);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)), "the same index");
+        s.close_tab(KEY, 7);
+        assert_eq!(now(&s), Some((&[5][..], 5)), "else the last");
+        let step = s.close_tab(KEY, 5).unwrap();
+        assert_eq!(now(&s), None, "the last tab takes the window");
+        assert_eq!(step.label("Tester"), "close the agents window");
+        let mut s = with(&[5, 6, 7], 7);
+        s.close_tab(KEY, 5);
+        assert_eq!(now(&s), Some((&[6, 7][..], 7)), "a hidden one: no switch");
+        assert!(s.close_tab(KEY, 5).is_none(), "it has no tab");
+    }
+
+    #[test]
+    fn dash_on_the_last_tab_folds() {
+        let mut s = with(&[5, 6], 6);
+        let step = s.minimise(KEY).unwrap();
+        assert_eq!((step.tab(), step.folds()), (Some(6), false));
+        assert_eq!(step.label("Tester"), "minimise Tester's tab");
+        assert_eq!(now(&s), Some((&[5][..], 5)));
+        let step = s.minimise(KEY).unwrap();
+        assert_eq!((step.tab(), step.folds()), (None, true));
+        assert_eq!(step.label(""), "minimise the agents window");
+        assert_eq!(now(&s), None);
+        assert_eq!(s.open(KEY, 7), Opened::Window);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)));
+        s.close(KEY);
+        s.open(KEY, 7);
+        assert_eq!(now(&s), Some((&[7][..], 7)));
+    }
+
+    #[test]
+    fn undo_keeps_tabs_opened_since() {
+        let mut s = with(&[5, 6], 6);
+        let step = s.close(KEY).unwrap();
+        s.open(KEY, 7);
+        assert!(s.undo(&step, |_| true));
+        assert_eq!(now(&s), Some((&[5, 6, 7][..], 6)));
+        let step = s.close_tab(KEY, 5).unwrap();
+        s.open(KEY, 8);
+        assert!(s.undo(&step, |_| true));
+        assert_eq!(now(&s), Some((&[5, 6, 7, 8][..], 6)));
+    }
+
+    #[test]
+    fn redo_takes_the_same_tab_or_window_again() {
+        let mut s = with(&[5, 6, 7], 6);
+        let tab = s.minimise(KEY).unwrap();
+        s.undo(&tab, |_| true);
+        s.open(KEY, 5);
+        assert!(s.redo(&tab).is_some(), "6 goes, though 5 shows now");
+        assert_eq!(now(&s), Some((&[5, 7][..], 5)));
+        assert!(s.redo(&tab).is_none(), "it is gone");
+        let mut s = with(&[5], 5);
+        let fold = s.minimise(KEY).unwrap();
+        s.undo(&fold, |_| true);
+        assert_eq!(now(&s), Some((&[5][..], 5)));
+        assert!(s.redo(&fold).is_some());
+        assert_eq!(now(&s), None);
+        s.open(KEY, 6);
+        assert_eq!(now(&s), Some((&[5, 6][..], 6)), "redone, it is folded");
+    }
+
+    #[test]
+    fn undo_leaves_out_what_no_longer_exists() {
+        let mut s = with(&[5, 6], 6);
+        let step = s.close(KEY).unwrap();
+        assert!(!s.undo(&step, |_| false));
+        assert_eq!(now(&s), None);
+        assert!(s.undo(&step, |t| t == 5));
+        assert_eq!(now(&s), Some((&[5][..], 5)), "the shown one is gone");
+    }
+    #[test]
+    fn a_redone_step_gives_back_what_it_took_this_time() {
+        let mut s = with(&[5], 5);
+        let fold = s.minimise(KEY).unwrap();
+        s.undo(&fold, |_| true);
+        s.open(KEY, 7);
+        let again = s.redo(&fold).unwrap();
+        s.undo(&again, |_| true);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)));
+        let mut s = with(&[5, 6], 6);
+        let tab = s.close_tab(KEY, 6).unwrap();
+        s.undo(&tab, |t| t == 6);
+        s.prune(KEY, |t| t == 6);
+        assert_eq!(s.redo(&tab).unwrap().tab(), None);
+    }
+
+    #[test]
+    fn tabs_of_what_is_gone_are_forgotten() {
+        let mut s = with(&[5, 6, 7], 6);
+        s.prune(KEY, |t| t != 6);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)));
+        s.close_tab(KEY, 5);
+        s.minimise(KEY);
+        s.prune(KEY, |t| t != 7);
+        s.open(KEY, 8);
+        assert_eq!(now(&s), Some((&[8][..], 8)), "a minimised one's too");
+        s.prune(KEY, |_| false);
+        assert_eq!(now(&s), None);
+    }
+}

@@ -1,29 +1,15 @@
-//! Read helpers over the live data: threads, workspaces, the cursor target, `Ctx`.
-
 use super::*;
 
-/// One thread of a workspace: the Hub reads its title (Waiting's place), its chat-ness (the
-/// Chats count) and its last activity.
 pub(super) struct Th<'a> {
     pub(super) nodes: Vec<&'a Node>,
     pub(super) title: String,
     pub(super) last: i64,
+    pub(super) is_chat: bool,
 }
 
-impl Th<'_> {
-    /// A chat is a thread that starts at a root; a branch (starts at a fork) is not one.
-    pub(super) fn is_chat(&self) -> bool {
-        self.nodes.first().is_some_and(|n| n.parent_id.is_none())
-    }
-}
-
-/// What a canvas is busy with, for its status pill. A canvas that both runs and waits shows
-/// waiting: it is the one that needs the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Busy {
-    /// A request waits for an answer; the nearest deadline among its requests (unix ms).
-    Waiting { deadline_ms: i64 },
-    /// A turn is streaming; when the earliest running one started (its reply node's creation).
+    Waiting { deadline_ms: Option<i64> },
     Running { since_ms: i64 },
 }
 
@@ -35,37 +21,32 @@ pub(super) struct Ws<'a> {
 }
 
 impl Ws<'_> {
-    /// Its chats (branches not counted): every "Chats" number in the Hub.
     pub(super) fn chat_count(&self) -> usize {
-        self.threads.iter().filter(|t| t.is_chat()).count()
+        self.threads.iter().filter(|t| t.is_chat).count()
     }
 }
 
 pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let nodes = live.nodes.get(&p.id).map_or(&[][..], Vec::as_slice);
-    let none = BTreeSet::new();
-    let forks = live.fork_heads.get(&p.id).unwrap_or(&none);
     let mut out: Vec<Th> = vec![];
-    for t in threads(nodes, forks) {
+    for t in threads(nodes) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-        // A chat's stored title beats the first message. It is on the window's head (the first
-        // attempt of its first message, ADR 0016), as the canvas reads it, not on the shown
-        // attempt's root (a resend of a root message is a root of its own).
         let root = nodes
             .iter()
             .find(|n| n.id == t.head)
-            .filter(|n| n.parent_id.is_none());
+            .filter(|n| n.is_chat());
         let title = root
             .and_then(|n| n.content.title.clone())
             .or_else(|| {
                 chain
                     .iter()
-                    .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+                    .find(|n| crate::derive::written(n) && !n.content.text.trim().is_empty())
                     .map(|n| title_of(&n.content.text))
             })
             .unwrap_or_else(|| "New chat".into());
         out.push(Th {
             title,
+            is_chat: root.is_some(),
             last: chain
                 .iter()
                 .map(|n| n.created_at)
@@ -74,13 +55,12 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             nodes: chain,
         });
     }
-    let waiting = live
-        .pending
-        .iter()
+    let mut asked = (live.pending.iter())
         .filter(|r| r.project_id == p.id)
         .map(|r| r.deadline_ms)
-        .min();
-    // The daemon's word since connecting, else the snapshot's oldest streaming reply.
+        .chain((live.folder_waits.iter().any(|a| a.project_id == p.id)).then_some(None))
+        .peekable();
+    let waiting = (asked.peek().is_some()).then(|| asked.flatten().min());
     let running = live.activity.get(&p.id).copied().unwrap_or_else(|| {
         nodes
             .iter()
@@ -95,8 +75,6 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     };
     Ws {
         p,
-        // A canvas brought back from Archive by adding its folder or a send counts that as
-        // activity: Recent shows it on top (H8afix).
         last: (out.iter().map(|t| t.last))
             .chain(p.restored_at)
             .max()
@@ -106,28 +84,60 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     }
 }
 
-/// Every workspace, most recently active first.
 pub(super) fn workspaces(live: &Live) -> Vec<Ws<'_>> {
     let mut v: Vec<Ws> = live.projects.iter().map(|p| ws_of(live, p)).collect();
     v.sort_by(|a, b| b.last.cmp(&a.last).then(a.p.id.cmp(&b.p.id)));
     v
 }
 
-pub(super) fn hit(label: &str, filter: &str) -> bool {
-    filter.is_empty() || label.to_lowercase().contains(&filter.to_lowercase())
+fn hit(w: &Ws, words: &str) -> bool {
+    named(w, words) || chat_hit(w, words).is_some()
 }
 
-/// The derived view of `Live` under a `MenuState`: filtered lists and resolved cursors.
+fn named(w: &Ws, words: &str) -> bool {
+    w.p.name.to_lowercase().contains(words)
+}
+
+fn chat_hit(w: &Ws, words: &str) -> Option<NodeId> {
+    let hits = (w.threads.iter()).filter(|t| t.is_chat && t.title.to_lowercase().contains(words));
+    hits.max_by_key(|t| t.last)?.nodes.last().map(|n| n.id)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Wait<'a> {
+    Request(&'a PermissionRequest),
+    Folder(&'a Agent),
+}
+
+impl Wait<'_> {
+    pub(super) fn id(self) -> String {
+        match self {
+            Wait::Request(r) => r.request_id.clone(),
+            Wait::Folder(a) => format!("folder:{}", a.project_id),
+        }
+    }
+
+    pub(super) fn at(self) -> (ProjectId, NodeId) {
+        match self {
+            Wait::Request(r) => (r.project_id, r.node_id),
+            Wait::Folder(a) => (a.project_id, a.parent_node_id),
+        }
+    }
+
+    fn times(self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Wait::Request(r) => (r.requested_at, r.deadline_ms),
+            Wait::Folder(a) => (Some(a.started_at), None),
+        }
+    }
+}
+
 pub(super) struct Ctx<'a> {
     pub(super) live: &'a Live,
     pub(super) s: &'a MenuState,
-    /// All workspaces (for the sidebar and counts).
     pub(super) all: Vec<Ws<'a>>,
-    /// Indices into `all` that the table / column shows.
     pub(super) shown: Vec<usize>,
-    /// Cursor workspace, an index into `all`.
     pub(super) sel: Option<usize>,
-    /// Where Home is ([`location`]: a collection that is gone reads Recent).
     pub(super) view: HomeView,
 }
 
@@ -135,11 +145,9 @@ impl<'a> Ctx<'a> {
     pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
         let all = workspaces(live);
         let view = location(live, s);
-        let ws_filter = s.filter.as_deref().unwrap_or("");
-        // The location's canvases whose name holds the filter, any case, newest
-        // first.
+        let words = s.filter.as_deref().unwrap_or("").to_lowercase();
         let shown: Vec<usize> = (0..all.len())
-            .filter(|&i| view.passes(all[i].p) && hit(&all[i].p.name, ws_filter))
+            .filter(|&i| view.passes(all[i].p) && hit(&all[i], &words))
             .collect();
         let sel = shown
             .iter()
@@ -152,7 +160,6 @@ impl<'a> Ctx<'a> {
                     .find(|&i| Some(all[i].p.id) == s.ws_next)
             })
             .or_else(|| shown.first().copied())
-            // A filter that hides the workspace on another screen still keeps it selected.
             .or_else(|| (0..all.len()).find(|&i| Some(all[i].p.id) == s.ws));
         Ctx {
             live,
@@ -168,43 +175,44 @@ impl<'a> Ctx<'a> {
         self.sel.map(|i| &self.all[i])
     }
 
-    /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order).
-    pub(super) fn pending(&self) -> Vec<&'a PermissionRequest> {
-        let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s).collect();
-        v.sort_by(|a, b| {
-            a.deadline_ms
-                .cmp(&b.deadline_ms)
-                .then(a.request_id.cmp(&b.request_id))
+    pub(super) fn found_chat(&self, w: &Ws) -> Option<NodeId> {
+        let words = self.s.filter.as_deref()?.to_lowercase();
+        (!named(w, &words)).then(|| chat_hit(w, &words))?
+    }
+
+    pub(super) fn pending(&self) -> Vec<Wait<'a>> {
+        let folders = folders_asked(&self.live.folder_waits).map(Wait::Folder);
+        let requests = waiting(self.live, self.s).map(Wait::Request);
+        let mut v: Vec<Wait> = requests.chain(folders).collect();
+        v.sort_by_cached_key(|w| {
+            let (asked, deadline) = w.times();
+            (deadline.is_none().then_some(asked), deadline, w.id())
         });
         v
     }
 
-    /// The pinned request, only if it is still pending. Decisions act on this, never on the
-    /// display fallback of [`Ctx::request`].
     pub(super) fn exact(&self) -> Option<&'a PermissionRequest> {
         let id = self.s.request.as_ref()?;
         waiting(self.live, self.s).find(|r| &r.request_id == id)
     }
 
-    /// The request Waiting shows selected: the pinned one, else (it left the list: answered,
-    /// timed out) the one now at its row, else the last (menu.js `leave`: the index stays, so
-    /// the next request slides into place and opens).
-    pub(super) fn request(&self) -> Option<&'a PermissionRequest> {
+    pub(super) fn request(&self) -> Option<Wait<'a>> {
         let p = self.pending();
         p.iter()
             .copied()
-            .find(|r| Some(&r.request_id) == self.s.request.as_ref())
+            .find(|w| Some(w.id()) == self.s.request)
             .or_else(|| p.get(self.s.row.min(p.len().checked_sub(1)?)).copied())
     }
 
-    /// The workspace and thread a request belongs to (either may be unknown: a project not in
-    /// `project.list` yet, or its nodes not loaded).
-    pub(super) fn owner(&self, r: &PermissionRequest) -> (Option<&Ws<'a>>, Option<&Th<'a>>) {
-        let w = self.all.iter().find(|w| w.p.id == r.project_id);
+    pub(super) fn owner(
+        &self,
+        (project, node): (ProjectId, NodeId),
+    ) -> (Option<&Ws<'a>>, Option<&Th<'a>>) {
+        let w = self.all.iter().find(|w| w.p.id == project);
         let t = w.and_then(|w| {
             w.threads
                 .iter()
-                .find(|t| t.nodes.iter().any(|n| n.id == r.node_id))
+                .find(|t| t.nodes.iter().any(|n| n.id == node))
         });
         (w, t)
     }

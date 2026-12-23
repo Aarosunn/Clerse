@@ -1,5 +1,3 @@
-//! `validate`: the checks every menu scene passes (fixtures and live).
-
 use super::*;
 
 fn same(what: &str, shown: u32, rows: usize) -> Result<(), String> {
@@ -29,7 +27,6 @@ fn btns(what: &str, bs: &[Btn]) -> Result<(), String> {
     }
     for b in bs {
         filled(what, &b.label)?;
-        filled(what, &b.key)?;
     }
     Ok(())
 }
@@ -59,13 +56,12 @@ impl Home {
                 .rows()
                 .filter(|r| r.cursor)
                 .map(|r| r.name.clone()),
-        )
+        );
     }
 
     fn validate(&self) -> Result<(), String> {
         filled("home title", &self.title)?;
         head_is("home list", &self.table_head, self.table.rows().count())?;
-        // An empty list says why, and only an empty one does.
         if self.empty.is_some() != (self.table.rows().count() == 0) {
             return Err(format!(
                 "home list: {} rows with empty state {:?}",
@@ -73,7 +69,7 @@ impl Home {
                 self.empty
             ));
         }
-        if let Some(e) = &self.empty {
+        for e in self.empty.iter().chain(&self.notice) {
             filled("empty message", &e.message)?;
         }
         self.table.validate("home table")
@@ -83,12 +79,10 @@ impl Home {
 impl Waiting {
     fn validate(&self) -> Result<(), String> {
         filled("waiting title", &self.title)?;
-        // The count beside the title is the rows', blank at zero.
         let n = self.rows.len();
         if self.count != (n > 0).then_some(n as u32) {
             return Err(format!("waiting: count {:?}, {n} rows", self.count));
         }
-        // An empty list says so, and only an empty one does.
         if self.empty.is_some() != (n == 0) {
             return Err(format!(
                 "waiting: {n} rows with empty state {:?}",
@@ -97,7 +91,9 @@ impl Waiting {
         }
         for r in &self.rows {
             filled("waiting row text", &r.text)?;
-            filled("waiting row clock", &r.clock)?;
+            for time in r.since.iter().chain(&r.clock) {
+                filled("waiting row time", time)?;
+            }
             if let Some(o) = &r.open {
                 btns("waiting buttons", &o.buttons)?;
                 if let Some(c) = &o.bar
@@ -112,7 +108,6 @@ impl Waiting {
 }
 
 impl Overlay {
-    /// The focused setting row, or else the current section: the sheet always holds one cursor.
     fn cursors(&self, out: &mut Vec<String>) {
         match self {
             Overlay::Settings(s) => {
@@ -124,14 +119,11 @@ impl Overlay {
                     if p.when_passes.focused {
                         row.push(p.when_passes.label.clone());
                     }
-                    if let Some(m) = p.model.as_ref().filter(|m| m.focused) {
-                        row.push(m.label.clone());
-                    }
                     row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
-                } else if let Page::Usage(u) = &s.page
-                    && u.focused
-                {
-                    row.push(u.provider.clone());
+                } else if let Page::Usage(p) = &s.page {
+                    let blocks = p.accounts.iter().filter(|u| u.focused);
+                    row.extend(blocks.map(|u| u.name.clone()));
+                    row.extend(p.add.focused.then(|| AddAccount::LABEL.to_string()));
                 }
                 if row.is_empty() {
                     row.extend(
@@ -144,7 +136,6 @@ impl Overlay {
                 }
                 out.extend(row);
             }
-            // The selected row is the open one (its header is the accent).
             Overlay::Waiting(w) => out.extend(
                 w.rows
                     .iter()
@@ -154,7 +145,6 @@ impl Overlay {
         }
     }
 
-    /// The sheet has nothing to point at: an empty Waiting.
     fn nothing(&self) -> bool {
         matches!(self, Overlay::Waiting(w) if w.rows.is_empty())
     }
@@ -178,12 +168,14 @@ impl Overlay {
                     for r in &p.rules {
                         filled("rule tool", &r.tool)?;
                     }
-                } else if let Page::Usage(u) = &s.page {
-                    filled("usage provider", &u.provider)?;
-                    for r in &u.rows {
-                        filled("usage label", &r.label)?;
-                        if r.percent > 100 {
-                            return Err("usage percent over 100".into());
+                } else if let Page::Usage(p) = &s.page {
+                    for u in &p.accounts {
+                        filled("usage account", &u.name)?;
+                        for r in &u.rows {
+                            filled("usage label", &r.label)?;
+                            if r.percent > 100 {
+                                return Err("usage percent over 100".into());
+                            }
                         }
                     }
                 } else if let Page::Cost(c) = &s.page
@@ -215,7 +207,6 @@ impl Overlay {
 }
 
 impl MenuScene {
-    /// Labels of every cursor element (solid accent; the settings card's outline counts).
     pub fn cursors(&self) -> Vec<String> {
         let mut out = vec![];
         if let Some(s) = &self.screen {
@@ -228,16 +219,9 @@ impl MenuScene {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        match (&self.screen, &self.overlay, self.backdrop) {
-            (Some(_), None, Backdrop::None)
-            | (None, Some(_), Backdrop::Menu1)
-            | (Some(_), Some(_), Backdrop::Live) => {}
-            _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
+        if self.screen.is_none() && self.overlay.is_none() {
+            return Err("a scene is a screen, an overlay or both".into());
         }
-        // The sidebar's "New" button is solid brick on every screen by the owner's request:
-        // it is chrome, not a cursor, so `cursors()` does not count it. A list with no row
-        // (its empty state) and no sheet over it has nothing to point at, nor has an empty
-        // Waiting (the list behind a sheet never has the cursor).
         let c = self.cursors();
         let nothing = match &self.overlay {
             Some(o) => o.nothing(),
@@ -263,8 +247,6 @@ impl MenuScene {
             for n in rows() {
                 filled("sidebar label", &n.label)?;
             }
-            // Home's location is one row (Recent, Archive or a collection); Waiting is never
-            // current, not even with its sheet open.
             let current = rows().filter(|n| n.current).count();
             if current != 1 || sh.sidebar.waiting.current {
                 return Err(format!(

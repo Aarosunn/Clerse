@@ -1140,7 +1140,7 @@ float4 over(float4 below, float4 above) {
 GradientColor prepare_fill_color(uint tag, uint color_space, Hsla solid,
                                      Hsla color0, Hsla color1) {
   GradientColor out;
-  if (tag == 0 || tag == 2) {
+  if (tag == 0 || tag == 2 || tag == 3) {
     out.solid = hsla_to_rgba(solid);
   } else if (tag == 1) {
     out.color0 = hsla_to_rgba(color0);
@@ -1231,6 +1231,16 @@ float4 fill_color(Background background,
         float distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
         color = solid_color;
         color.a *= saturate(0.5 - distance);
+        break;
+    }
+    case 3: {
+        // The soft edge goes all the way round: a quad per dot would cut it off at its box.
+        float dot_step = background.gradient_angle_or_pattern_height;
+        float radius = background.colors[0].percentage / 2.0;
+        float2 from_corner = position - float2(bounds.origin.x, bounds.origin.y);
+        float2 from_dot = from_corner - dot_step * round(from_corner / dot_step);
+        color = solid_color;
+        color.a *= saturate(0.5 - (length(from_dot) - radius));
         break;
     }
   }

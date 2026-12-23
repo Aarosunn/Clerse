@@ -10,22 +10,13 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
-   known how a message reaches a running agent; and the port to the app, a later batch.
-19. **Background shells** (owner, through the side chat, 2026-12-21): the mockup is in the Preview screen, for the owner to judge; not in
-    `ux` before the owner approves it. Open: when a shell finishes, does Claude react by itself (A) or does the owner choose (B)?
-20. **Views windows stack with tabs** (owner, 2026-12-21), like the agents of a chat, to switch between them in one place. With
-    a subagent of the main chat in `.runs/wt-tabs` (UX11).
-21. **Branches are explicit** (discussed with the owner, 2026-12-21). With a subagent of the main chat in `.runs/wt-branch` (UX12).
-    - Retry and edit replace; `u` brings the old back; no version is kept.
-    - Only the Branch button or Ctrl + drag of your message makes a branch: empty, with that message in its box.
-    - `<1/2>` flips between the chat and its branches in place, or drags one out to see it beside the chat. You continue what you see.
-    - No "use this one". Later: branches share the project's files, so two that edit code can collide.
+   known how a message reaches a running agent. The rest is in the app (row P5 of the v0.2.0 run).
+22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
-- The section keeps its width when something opens; a dragged edge moves only the window beside it
-- Several Views windows with cards from any chat: again after item 20
+- No branch icon beside `<1/2>`; a new branch keeps its chat's model, account, effort and permission mode
 
 Later, not in this session (owner, 2026-12-21):
 - Feature map: the new layout and pictures
-- Feature map: 12 demos of existing features
+- Feature map: 12 demos of existing features, and 9 more (Hub, Composer, Notes, Pin as a note)
 - Feature map: six planned demos (Neovim, dev servers, Codex/Gemini, agents helping each other, search all chats, story mode)

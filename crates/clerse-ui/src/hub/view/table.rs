@@ -1,31 +1,25 @@
-//! Home's canvas list (menu.js `tableHead` / `wsRow`): column names, day group
-//! headers, rows, and the empty state under the names.
 use super::{RowDrag, Tx};
 use crate::canvas::fit::{ColFit, hub_columns};
 use crate::chat::items::dot_state;
+use crate::derive::agent_look;
 use crate::hub::live::Click;
 use crate::hub::model::{Cell, Empty, WsRow, WsTable};
 use clerse_theme::Icon;
-use clerse_theme::components::{self as ui, ButtonKind, RowLook};
+use clerse_theme::components::{self as ui, RowLook};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     StatefulInteractiveElement, Styled, canvas, div, point, px,
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// The room left beyond the cursor row when the list scrolls to it (menu.js `render`).
 const REVEAL_MARGIN: f32 = 12.;
 
-/// The canvas list's scroll, and the cursor row (its place and name) it last brought into view:
-/// the list moves when the cursor does, and otherwise stays where the wheel left it.
 #[derive(Clone, Default)]
 pub struct Follow {
     pub scroll: ScrollHandle,
-    seen: Rc<RefCell<Option<(usize, String)>>>,
+    seen: Rc<RefCell<Option<String>>>,
 }
 
-/// How far to move the list's offset (negative: further down) so a row spanning `row` sits inside
-/// `view`, with [`REVEAL_MARGIN`] to spare; 0 when it already does. Both are (top, bottom).
 fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
     if row.1 > view.1 {
         view.1 - row.1 - REVEAL_MARGIN
@@ -37,17 +31,27 @@ fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
 }
 
 impl Follow {
-    /// Laid over the cursor row `(index, name)`: once it is where the list cannot show it, the
-    /// list scrolls there.
-    fn mark(&self, index: usize, name: &str) -> impl IntoElement {
-        let (me, key) = (self.clone(), (index, name.to_string()));
+    pub(super) fn mark(&self, what: String) -> impl IntoElement + use<> {
+        self.reveals(what, false)
+    }
+
+    pub(super) fn hold(&self, shows: String) -> impl IntoElement + use<> {
+        self.reveals(shows, true)
+    }
+
+    fn reveals(&self, shows: String, sized: bool) -> impl IntoElement + use<> {
+        let me = self.clone();
         canvas(
             move |row: Bounds<Pixels>, window, _| {
+                let view = me.scroll.bounds();
+                let key = match sized {
+                    true => format!("{shows} {:?}", view.size),
+                    false => shows,
+                };
                 if me.seen.borrow().as_ref() == Some(&key) {
                     return;
                 }
                 *me.seen.borrow_mut() = Some(key);
-                let view = me.scroll.bounds();
                 let edges = |b: Bounds<Pixels>| (f32::from(b.top()), f32::from(b.bottom()));
                 let by = reveal(edges(row), edges(view));
                 if by != 0. {
@@ -63,7 +67,6 @@ impl Follow {
     }
 }
 
-/// The row's look: the cursor (quiet while the sidebar has the keys), marked, cut.
 fn look(r: &WsRow, quiet: bool) -> RowLook {
     RowLook {
         cursor: r.cursor,
@@ -77,14 +80,11 @@ fn cell(c: &Cell) -> ui::Cell {
     match c {
         Cell::Text(t) => ui::cell_text(t.clone()),
         Cell::Mono(t) => ui::cell_mono(t.clone()),
-        Cell::Status(d, t) => ui::cell_status(dot_state(*d), t.clone()),
-        Cell::TwoLine(a, b) => ui::cell_two_line(a.clone(), b.clone()),
+        Cell::Status(d, t) => ui::Cell::Status(dot_state(*d), t.clone().into()),
         Cell::Empty => ui::Cell::Empty,
     }
 }
 
-/// What the ghost of a drag from row `r` says: the canvas's name, or how many canvases go when
-/// `r` is one of several picked.
 fn ghost_label(r: &WsRow, picked: usize) -> String {
     if r.marked && picked > 1 {
         format!("{picked} canvases")
@@ -93,9 +93,26 @@ fn ghost_label(r: &WsRow, picked: usize) -> String {
     }
 }
 
-/// The list for a table `w` wide: columns shrink, then hide, so cells never overlap
-/// (`fit::hub_columns`). With `tx`, a row click moves the cursor there or, on the cursor row,
-/// opens it; the empty state's button starts a new canvas.
+pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
+    let (label, icon, id, click) = match (&e.new_canvas, e.restart) {
+        (Some(label), _) => (label.clone(), Icon::Plus, ("hub-new-canvas", 0), Click::New),
+        (None, Some(press)) => (
+            press.label().into(),
+            Icon::RotateCw,
+            ("hub-restart", press as usize),
+            Click::RestartDaemon(press),
+        ),
+        (None, None) => return None,
+    };
+    let b = ui::button(label).icon(icon).icon_size(14.);
+    let b = match tx {
+        Some(tx) => b.on_click(id, tx.on(click)),
+        None => b,
+    };
+    let named = div().debug_selector(move || id.0.into()).child(b);
+    Some(named.into_any_element())
+}
+
 pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> AnyElement {
     let fits = hub_columns(w, t.collection);
     let shown = |i: usize| fits.get(i).is_some_and(|f| *f != ColFit::Hidden);
@@ -110,9 +127,7 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 Some(ColFit::Fixed(w)) => Some(*w),
                 _ => None,
             };
-            if i == 0 {
-                col = col.strong();
-            }
+            col.strong = i == 0;
             col
         })
         .collect();
@@ -121,21 +136,8 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
         .flex_col()
         .child(ui::hub_head(&cols).debug_selector(|| "ws-head".into()));
     if let Some(e) = empty {
-        let button = e.new_canvas.as_ref().map(|label| {
-            let b = ui::button(label.clone(), ButtonKind::Primary)
-                .icon(Icon::Plus)
-                .icon_size(14.);
-            let b = match tx {
-                Some(tx) => b.on_click("hub-new-canvas", tx.on(Click::New)),
-                None => b,
-            };
-            div()
-                .debug_selector(|| "hub-new-canvas".into())
-                .child(b)
-                .into_any_element()
-        });
         out = out.child(
-            ui::hub_empty(&e.message, e.sub.as_deref(), button)
+            ui::hub_empty(&e.message, e.sub.as_deref(), button_of(e, tx))
                 .debug_selector(|| "ws-empty".into()),
         );
     }
@@ -153,11 +155,13 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 .filter(|(i, _)| shown(*i))
                 .map(|(_, c)| c)
                 .collect();
-            let row = ui::hub_row(look(r, t.quiet), Icon::AgentClaude, &cols, cells);
+            let others = (r.cursor && !r.others.is_empty())
+                .then(|| ui::agents_pill(r.others.iter().map(|&d| agent_look(d)).collect()));
+            let lead = agent_look(r.agent).icon();
+            let row = ui::hub_row(look(r, t.quiet), lead, others, &cols, cells);
             out = match tx {
                 Some(tx) => {
                     let hit = ui::hit(("ws-row", index)).on_click(tx.on(Click::Row(index)));
-                    // A press that moves starts a drag instead of the click (gpui's threshold).
                     let hit = if t.draggable {
                         let from = tx.clone();
                         let label = ghost_label(r, t.picked).into();
@@ -173,7 +177,7 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                             .flex_none()
                             .relative()
                             .debug_selector(move || format!("ws-row-{index}"))
-                            .children(r.cursor.then(|| tx.follow.mark(index, &r.name)))
+                            .children(r.cursor.then(|| tx.follow.mark(format!("canvas {}", r.id))))
                             .child(hit.child(row)),
                     )
                 }
@@ -191,7 +195,10 @@ mod tests {
 
     fn row(cursor: bool, marked: bool) -> WsRow {
         WsRow {
+            id: 0,
             name: "a".into(),
+            agent: Default::default(),
+            others: vec![],
             collection: "Inbox".into(),
             threads: 1,
             last_active: "now".into(),
@@ -216,8 +223,6 @@ mod tests {
         assert_eq!(ghost_label(&row(true, true), 3), "3 canvases");
     }
 
-    /// menu.css `.sbfoc .cm-tr.cur`: while the sidebar has the keyboard the list's cursor row
-    /// turns the grey pill (cursor text kept), not the accent; other rows keep their look.
     #[test]
     fn the_cursor_row_goes_quiet_while_the_sidebar_has_the_keys() {
         assert!(!look(&row(true, false), false).quiet);

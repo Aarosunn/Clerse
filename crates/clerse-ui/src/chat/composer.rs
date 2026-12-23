@@ -1,31 +1,49 @@
-//! The composer's buttons and popovers, attach rows and paste.
-
 use std::time::Duration;
 
-use clerse_protocol::{Call, NodeId, PermissionMode};
+use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
+use super::live::Live;
+use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
-use crate::app::ui_state::{AttachRow, LEFT, Menu, UiAction, popover_key};
-use crate::app::workbench::{Source, Workbench};
+use crate::app::picker::Own;
+use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
+use crate::app::workbench::{BoxAt, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
+use crate::chat::window::PillClick;
+use crate::derive::{EMPTY_WIN, Lack, lacks};
 use crate::state::{Mode, View};
 
-/// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
 
-/// Maximum prompts kept in a chat's Up/Down [`SentHistory`] (matches `NoteBuffer::HISTORY`).
-pub const MAX_SENT_HISTORY: usize = 200;
+pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
+pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
 
-/// Per-chat sent message history walked with Up / Down (M68). Pure: restores the unsent draft
-/// when walking back down past the newest sent message.
+fn mode_in(l: &Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
+    match l.daemon_window.get(&win) {
+        Some(dw) => {
+            let cli = Modes::of(&l.model.accounts, account).driver;
+            Some(l.model.mode_on(dw.head, cli))
+        }
+        None => (win == EMPTY_WIN).then(|| l.model.first_mode()),
+    }
+}
+
+pub(super) const MAX_SENT_HISTORY: usize = 200;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SlashRowsKey {
+    win: Option<WinId>,
+    rev: u64,
+    account: AccountId,
+    driver: Driver,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SentHistory {
     sent: Vec<String>,
-    /// Index into `sent` while walking history; `None` when on the live draft.
     cursor: Option<usize>,
-    /// Draft saved when Up first entered history.
     draft: String,
 }
 
@@ -60,7 +78,6 @@ impl SentHistory {
         self.draft.clear();
     }
 
-    /// Move to an older sent message, saving `current` as the draft on first press.
     pub fn up(&mut self, current: &str) -> Option<&str> {
         if self.sent.is_empty() {
             return None;
@@ -77,7 +94,6 @@ impl SentHistory {
         Some(&self.sent[next])
     }
 
-    /// Move toward newer sent messages, restoring the saved draft at the end.
     pub fn down(&mut self) -> Option<&str> {
         let i = self.cursor?;
         if i + 1 < self.sent.len() {
@@ -90,11 +106,9 @@ impl SentHistory {
     }
 }
 
-/// How long typing in an `@word` pauses before its files are asked for.
 const FILES_PAUSE_MS: u64 = 80;
 
 impl Workbench {
-    /// A full-composer click on the canvas: send is Enter; the rest is UI-only.
     pub(crate) fn composer_hit(
         &mut self,
         h: ComposerHit,
@@ -102,7 +116,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if h == ComposerHit::Stop {
-            // The stop square is ctrl-c: the same key, the same `turn.cancel`.
             self.model_key("ctrl-c", false, window, cx);
             return;
         }
@@ -115,71 +128,64 @@ impl Workbench {
         }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
-                self.queue_back(win, h == ComposerHit::QueueEdit, cx);
+                match h == ComposerHit::QueueEdit {
+                    true => self.queue_edit(win, window, cx),
+                    false => self.queue_clear(win, window, cx),
+                }
             }
             return;
         }
         let Some(h) = super::items::hit(h) else {
-            // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
             let text = self.input.read(cx).text().to_string();
             let (_, rows) = self.ensure_slash_rows();
             match self.slash.key("enter", &text, &rows) {
                 Some(o) => self.slash_outcome(o, window, cx),
-                None => self.input.update(cx, |i, cx| i.submit_now(cx)),
+                None => self
+                    .input
+                    .update(cx, super::note_editor::NoteEditor::submit_now),
             }
             return;
         };
-        if let Some((win, model)) = self.composer_now() {
-            let a = self.controls.hit(h, win, &model);
+        if let Some((win, own)) = self.composer_now() {
+            let a = self.controls.hit(h, win, own);
             self.ui_action(a, window, cx);
         }
     }
 
-    /// ctrl-m / ctrl-u: open (or close) a popover on the composer that is showing.
     pub(crate) fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, model)) = self.composer_now() else {
+        let Some((win, own)) = self.composer_now() else {
             return;
         };
-        let a = match m {
-            Menu::Model => self.controls.toggle_model(win, &model),
-            Menu::Attach | Menu::Context => UiAction::Toggle(m, win, 0),
+        let h = match m {
+            Menu::Model => Hit::Model,
+            Menu::Attach => Hit::Attach,
+            Menu::Context => Hit::Context,
         };
-        if m == Menu::Context {
-            self.fetch_context(win);
-        }
+        let a = self.controls.hit(h, win, own);
         self.ui_action(a, window, cx);
-    }
-
-    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not under a modal
-    /// overlay (the key sheet, a request card): the mode would change where the user can't see
-    /// it. On an empty project's "New chat" placeholder (no daemon window yet) the list box says
-    /// to send a message first.
-    pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_open_popover() {
-            return;
-        }
-        match self.composer_now() {
-            Some((crate::derive::EMPTY_WIN, _)) => self.say_send_first(cx),
-            Some((win, _)) => self.step_mode(win, super::mode::toggle_plan, window, cx),
-            None => {}
+        if self.controls.open == Some((Menu::Attach, win)) {
+            self.ui_action(UiAction::Move(1), window, cx);
         }
     }
 
-    /// `/clear`, `/plan` or ctrl-l on the empty project's "New chat": there is no window to clear
-    /// or set a mode on until its first message makes one.
     fn say_send_first(&mut self, cx: &mut Context<Self>) {
         self.slash.say(slash::SEND_FIRST.into());
         self.sync(cx);
     }
 
-    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev)`.
-    fn slash_rows_key(&self) -> (Option<u64>, u64) {
-        let rev = self.live_ref().map_or(0, |l| l.model.commands_rev());
-        (self.composer_win, rev)
+    fn slash_rows_key(&self) -> SlashRowsKey {
+        let account = self.composer_win.map_or(FIRST_ACCOUNT, |w| self.runs_on(w));
+        let (rev, driver) = self.live_ref().map_or((0, Driver::Claude), |l| {
+            (l.model.commands_rev(), l.model.cli_of(account).0)
+        });
+        SlashRowsKey {
+            win: self.composer_win,
+            rev,
+            account,
+            driver,
+        }
     }
 
-    /// The `/` list's rows for the chat whose composer is showing (cached per
-    /// `(composer_win, commands_rev)` so keystrokes and frames don't rebuild all rows).
     fn ensure_slash_rows(&mut self) -> (u64, std::sync::Arc<[slash::Row]>) {
         let key = self.slash_rows_key();
         if let Some(cached) = &self.slash_rows_cache
@@ -187,11 +193,19 @@ impl Workbench {
         {
             return (cached.rev, cached.rows.clone());
         }
-        let commands = match (self.composer_win, self.live_ref()) {
-            (Some(win), Some(l)) => l.model.slash_commands(win as NodeId),
-            _ => &[],
+        let (commands, who) = match (self.composer_win, self.live_ref()) {
+            (Some(win), Some(l)) => (
+                l.model.slash_commands(win as NodeId, key.account),
+                l.model.cli_of(key.account).1,
+            ),
+            _ => (&[][..], "Claude"),
         };
-        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands).into();
+        let commands = match (commands.is_empty(), key.driver) {
+            (true, Driver::Claude) => &slash::BEFORE_ANY_PROCESS[..],
+            _ => commands,
+        };
+        let rows: std::sync::Arc<[slash::Row]> =
+            slash::slash_rows(commands, key.driver, who).into();
         let rev = self
             .slash_rows_cache
             .as_ref()
@@ -204,9 +218,6 @@ impl Workbench {
         (rev, rows)
     }
 
-    /// The composer's input changed (text, caret) or gained or lost the keys: re-filter the `/`
-    /// list, or close it when the input has no keys. The first time it opens on a chat, that
-    /// chat's commands are asked for.
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.slash.version();
         let (focused, text, caret) = {
@@ -222,21 +233,24 @@ impl Workbench {
             self.slash.blur();
         } else {
             let (rev, rows) = self.ensure_slash_rows();
-            self.slash.update_cached(&text, caret, &rows, rev);
+            self.slash.update(&text, caret, &rows, rev);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
-            && let (Some(win), Some(l)) = (self.composer_win, self.live_mut())
-            && let Some(ask) = l.model.commands_request(win as NodeId)
+            && let Some(win) = self.composer_win
         {
-            l.send_all(vec![ask]);
+            let account = self.runs_on(win);
+            if let Some(l) = self.live_mut()
+                && let Some(ask) = l.model.commands_request(win as NodeId, account)
+            {
+                l.send_all(vec![ask]);
+            }
         }
         if self.slash.version() != before {
             self.sync(cx);
         }
     }
 
-    /// `--fixture canvas-slash`: the composer has the keys and `/` typed, so its list is open.
     pub fn show_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
@@ -245,8 +259,6 @@ impl Workbench {
         });
     }
 
-    /// `--fixture canvas-draft`: the composer has the keys and a three-line draft, so its box is
-    /// three rows tall.
     pub fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.input.update(cx, |i, cx| {
@@ -255,14 +267,18 @@ impl Workbench {
         });
     }
 
-    /// `--fixture canvas-plus`: the composer's `+` menu open.
     pub fn show_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.open_menu(Menu::Attach, window, cx);
     }
 
-    /// `--fixture canvas-mention`: the composer has the keys and `@` typed, and the daemon's
-    /// answer (`files`) is in, so its list is open.
+    pub fn show_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.open_menu(Menu::Model, window, cx);
+        let second = clerse_theme::components::PickAt::Account(1);
+        self.ui_action(UiAction::PickRow(second), window, cx);
+    }
+
     pub fn show_mention(
         &mut self,
         files: Vec<String>,
@@ -274,8 +290,6 @@ impl Workbench {
             i.fill("@".into());
             cx.notify();
         });
-        // After the input's own change has been looked at (it needs the keys, which the focus
-        // gives at the next turn of the loop).
         cx.defer_in(window, move |t, w, cx| {
             t.slash_update(w, cx);
             t.slash.offer_files("", files);
@@ -283,15 +297,13 @@ impl Workbench {
         });
     }
 
-    /// The chat's commands may have changed: an open `/` list re-filters with them. The daemon's
-    /// files for an `@word` may have come: the list takes them if they are still for what is typed.
     pub(crate) fn slash_refresh(&mut self) {
         if self.slash.kind() == Some(slash::Kind::Slash) {
             let key = self.slash_rows_key();
             let stale = self.slash_rows_cache.as_ref().is_none_or(|c| c.key != key);
             if stale {
                 let (rev, rows) = self.ensure_slash_rows();
-                self.slash.refresh_cached(&rows, rev);
+                self.slash.refresh(&rows, rev);
             }
         }
         if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
@@ -299,8 +311,6 @@ impl Workbench {
         }
     }
 
-    /// A new `@word` is under the caret: once typing has paused, ask the daemon for its files
-    /// (`project.files`). One wait at a time: each change replaces (drops, so cancels) the last.
     fn ask_files_soon(&mut self, cx: &mut Context<Self>) {
         let Some(q) = self.slash.wants_files().map(str::to_string) else {
             self.files_timer = None;
@@ -323,7 +333,6 @@ impl Workbench {
         }
     }
 
-    /// A key the `/` list may own (`SlashMenu::key`): taken, it goes no further.
     pub(crate) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = {
             let input = self.input.read(cx);
@@ -339,7 +348,6 @@ impl Workbench {
         }
     }
 
-    /// A click on row `i` of the `/` list.
     fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().to_string();
         let (_, rows) = self.ensure_slash_rows();
@@ -354,12 +362,10 @@ impl Workbench {
                 i.fill_at(text, caret);
                 cx.notify();
             }),
-            // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
-            // text stays, as for a terminal-only command (clearing it would drop the message).
-            Outcome::Native(Native::Clear | Native::Plan)
-                if matches!(self.composer_now(), Some((crate::derive::EMPTY_WIN, _))) =>
+            Outcome::Native(Native::Clear)
+                if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
-                self.say_send_first(cx)
+                self.say_send_first(cx);
             }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
@@ -372,8 +378,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// A `chat.clear` the daemon refused (`busy`): the list box says why where it explains a
-    /// terminal-only command. Nothing was cleared.
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
         if self.live_mut().is_some_and(|l| l.model.take_clear_busy()) {
             self.slash.say(slash::CLEAR_BUSY.into());
@@ -381,34 +385,42 @@ impl Workbench {
         }
     }
 
-    /// A Clerse shortcut typed or picked in the `/` list (the artifact's `SLASH_NATIVE`).
+    pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {
+        let cleared = self.live_mut().map(|l| l.model.take_cleared());
+        for head in cleared.unwrap_or_default() {
+            let win = head as WinId;
+            let popup = self.left_popup_owner() == Some(win);
+            let Some(l) = self.live_mut() else { return };
+            l.dirty = true;
+            if popup {
+                l.model.close_left_popup();
+            }
+            self.forget_sides(head);
+            cx.notify();
+        }
+    }
+
     fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
         match n {
-            // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
-            // refusal (a turn is running) when its answer does (`say_clear_refused`).
-            // It clears the daemon window of the chain on screen, named by its tip: the daemon
-            // resolves the window (a shown retry or an old branch inside it is its own).
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        if let Some(dw) = l.daemon_window.get(&win) {
-                            l.send_all(vec![Call::ChatClear { node_id: dw.tip }]);
+                        let win = l.win_of_line(win) as clerse_protocol::NodeId;
+                        if let Some(own) = l.model.own_line(win) {
+                            l.send_all(vec![Call::ChatClear { node_id: own.tip }]);
                         }
                     });
                 }
             }
-            Native::Plan => self.toggle_plan(window, cx),
             Native::Model => self.open_menu(Menu::Model, window, cx),
             Native::Effort => {
-                if let Some((win, _)) = self.composer_now() {
-                    // The picker with its effort column selected, on the chat's level.
-                    let at = LEFT + self.controls.effort_row(win);
-                    self.ui_action(UiAction::Toggle(Menu::Model, win, at), window, cx);
+                if let Some((win, own)) = self.composer_now() {
+                    let levels = true;
+                    self.ui_action(UiAction::TogglePicker { win, own, levels }, window, cx);
                 }
             }
             Native::Context => self.open_menu(Menu::Context, window, cx),
             Native::Usage => {
-                // Settings over the canvas, as the rail opens it, on its Usage page.
                 self.rail(clerse_theme::components::RailAction::Settings, window, cx);
                 if let Some(l) = self.live_mut()
                     && l.model.view == View::Menu
@@ -420,50 +432,105 @@ impl Workbench {
         }
     }
 
-    /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
-    /// window, ADR 0013) for the mode `step` makes of the stored one of window `win`'s daemon
-    /// window.
-    /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
-    /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
+    fn runs_on(&self, line: WinId) -> AccountId {
+        self.controls.options(line).account_id.unwrap_or_else(|| {
+            let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+            self.own(win, "", None).account
+        })
+    }
+
+    pub(crate) fn modes(&self, win: WinId) -> Option<Modes> {
+        let l = self.live_ref()?;
+        Some(Modes::of(&l.model.accounts, self.runs_on(l.line_in(win))))
+    }
+
+    pub(crate) fn pill_modes(&self, win: WinId, mode: PermissionMode) -> Option<Modes> {
+        let (l, mut of) = (self.live_ref()?, self.modes(win)?);
+        if let Some(dw) = l.daemon_window.get(&win) {
+            of.not_its_bypass = l.model.mode_on(dw.head, of.driver) != mode;
+            of.runs = l.model.runs_in(dw.tip).map(|(mode, account)| {
+                let its = Modes::of(&l.model.accounts, account);
+                Runs {
+                    mode,
+                    driver: its.driver,
+                    asks: its.asks,
+                }
+            });
+        }
+        Some(of)
+    }
+
+    fn has_bypass(&self, win: WinId) -> bool {
+        self.modes(win).is_none_or(|m| m.bypass)
+    }
+
+    fn no_images(&self, line: Option<WinId>) -> Option<String> {
+        let accounts = &self.live_ref()?.model.accounts;
+        lacks(accounts, self.runs_on(line?), Lack::Images)
+    }
+
     pub(crate) fn step_mode(
         &mut self,
         win: WinId,
-        step: fn(PermissionMode) -> PermissionMode,
+        by: &PillClick,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let bypass = self.has_bypass(win);
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let account = self.runs_on(line);
+        self.controls.set_bypass_off(line, false);
         self.with_live(window, cx, |l| {
-            if let Some(&dw) = l.daemon_window.get(&win) {
-                let mode = step(l.model.permission_mode(dw.head));
-                l.send_all(vec![Call::ChatSetMode {
-                    node_id: dw.tip,
-                    mode,
-                }]);
+            let Some(mode) = mode_in(l, win, account).and_then(|m| super::mode::next(m, bypass))
+            else {
+                return;
+            };
+            let account = (mode == PermissionMode::Bypass).then_some(account);
+            match l.daemon_window.get(&win) {
+                Some(dw) => {
+                    let set = l.model.pick_mode(by, dw.tip, mode, account);
+                    l.send_all(set);
+                }
+                None => {
+                    l.model.set_first_mode(by, mode, account);
+                    l.dirty = true;
+                }
             }
         });
     }
 
-    /// Opening the context panel: if the daemon's snapshot for this thread's last finished reply
-    /// is not here yet (older than this session), ask for it.
-    pub(crate) fn fetch_context(&mut self, win: WinId) {
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let last = (l.model.nodes.iter())
-            .filter(|n| n.status == clerse_protocol::NodeStatus::Done)
-            .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
-            .map(|n| n.id)
-            .max();
-        if let Some(node_id) = last
-            && !l.model.context.contains_key(&node_id)
+    /// Line `line` moved from account `before` to another. Bypass was picked for one CLI, so a chat
+    /// in it goes to Auto before its next turn, unless the new account has the same CLI and Bypass
+    /// too (ADR 0023).
+    fn leave_bypass(
+        &mut self,
+        line: WinId,
+        before: AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_ref() else { return };
+        let win = l.win_of_line(line);
+        let same_cli = l.model.cli_of(self.runs_on(line)).0 == l.model.cli_of(before).0;
+        if mode_in(l, win, before) == Some(PermissionMode::Bypass)
+            && !(same_cli && self.has_bypass(win))
         {
-            l.send_all(vec![clerse_protocol::Call::ContextUsage { node_id }]);
+            self.with_live(window, cx, |l| match l.daemon_window.get(&win) {
+                Some(dw) => {
+                    let set = l.model.leave_bypass(dw.tip);
+                    l.send_all(set);
+                }
+                None => {
+                    l.model.leave_first_bypass();
+                    l.dirty = true;
+                }
+            });
+            self.controls.set_bypass_off(line, true);
         }
     }
 
-    /// Whether thread window `win` has no messages yet (empty chat).
     fn window_is_empty(&self, win: WinId) -> bool {
+        let win = self.live_ref().map_or(win, |l| l.win_of_line(win));
         match self.scene.windows.iter().find(|w| w.id == win) {
             Some(w) => match &w.body {
                 Body::Thread { items, .. } => items.is_empty(),
@@ -473,57 +540,85 @@ impl Workbench {
         }
     }
 
-    /// The full composer on screen: its window and the scene's model label.
-    pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
+    pub(crate) fn composer_now(&self) -> Option<(WinId, Own)> {
         let win = self.composer_win?;
-        let composer = match &self.scene.windows.iter().find(|w| w.id == win)?.body {
-            Body::Thread { composer, .. } => composer.clone(),
-            _ => return None,
-        };
-        match composer {
-            Composer::Full { model, .. } => Some((win, model)),
-            Composer::Compact { .. } => None,
+        let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
+        match &self.scene.windows.iter().find(|w| w.id == at)?.body {
+            Body::Thread {
+                composer: Composer::Full {
+                    model, model_id, ..
+                },
+                ..
+            } => Some((win, self.own(at, model, model_id.as_deref()))),
+            _ => None,
         }
     }
 
-    /// Popovers open on the canvas in normal or insert mode only: never over the menu,
-    /// a modal field, the key sheet, or while a request card has the keys.
+    pub(crate) fn own(&self, win: WinId, label: &str, model: Option<&str>) -> Own {
+        let account = self.live_ref().and_then(|l| {
+            let tip = l.model.index_of(l.daemon_window.get(&win)?.tip)?;
+            Some(l.model.nodes[tip].account_id)
+        });
+        Own {
+            account: account.unwrap_or(clerse_protocol::FIRST_ACCOUNT),
+            label: label.to_string(),
+            model: model.map(Into::into),
+        }
+    }
+
     pub(crate) fn can_open_popover(&self) -> bool {
         match self.live_ref() {
             Some(l) => {
                 l.model.view != View::Menu
-                    && matches!(l.model.mode, Mode::Normal | Mode::Insert)
+                    && l.model.mode != Mode::AddProject
                     && !l.model.help
+                    && l.model.shell_ask.is_none()
             }
             None => true,
         }
     }
 
-    /// Change the UI-only state; the open popover takes the keys, and on close they go back to
-    /// the input if it had them. Sends nothing.
+    pub(crate) fn pick_for_next(&mut self, win: WinId, newest: Option<NodeId>) {
+        self.controls.picked(win, newest);
+        if !self.window_is_empty(win) {
+            self.controls.set_cache_reset(win, true);
+        }
+    }
+
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
-        // An attach row closes the menu, then does its thing.
-        let pick = self.controls.attach_pick(a);
+        let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
+        let was_picker = self.controls.picker().is_some();
         if !was_open {
-            if matches!(a, UiAction::Toggle(..)) && !self.can_open_popover() {
+            if matches!(a, UiAction::Toggle(..) | UiAction::TogglePicker { .. })
+                && !self.can_open_popover()
+            {
                 return;
             }
             self.refocus_input = self.input.read(cx).focus.is_focused(window);
         }
-        let prev_model = match self.controls.open {
-            Some((Menu::Model, w)) => Some((w, self.controls.options(w))),
-            _ => None,
-        };
+        let before =
+            (self.controls.picking()).map(|(w, own)| (w, own.clone(), self.controls.now(w, own)));
         self.controls.apply(a);
-        if let Some((w, old_opts)) = prev_model
-            && self.controls.options(w) != old_opts
-            && !self.window_is_empty(w)
-        {
-            self.controls.set_cache_reset(w, true);
+        if let Some((w, own, before)) = before {
+            let now = self.controls.now(w, &own);
+            if now != before {
+                let newest = (self.live_ref()).and_then(|l| l.model.newest_before(w as NodeId));
+                self.pick_for_next(w, newest);
+                self.keep_now(cx);
+            }
+            if now.account != before.account {
+                self.leave_bypass(w, before.account, window, cx);
+            }
         }
         let open = self.controls.open.is_some();
+        if self.controls.picker().is_some() && !was_picker {
+            self.with_live(window, cx, |l| {
+                let asks = l.model.ask_models();
+                l.send_all(asks);
+            });
+        }
         if open && !was_open {
             window.focus(&self.focus);
         } else if !open && was_open && self.refocus_input {
@@ -535,7 +630,6 @@ impl Workbench {
         }
     }
 
-    /// An attach menu row (composer `+`, ctrl-u).
     pub(crate) fn attach_row(
         &mut self,
         row: AttachRow,
@@ -544,26 +638,25 @@ impl Workbench {
     ) {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
-            AttachRow::Image => self.pick_attachments(true, window, cx),
-            // artifact `plus-note`: a new empty note View linked to this chat.
+            AttachRow::Image => match self.no_images(self.composer_win) {
+                Some(why) => self.attach_note(why, window, cx),
+                None => self.pick_attachments(true, window, cx),
+            },
             AttachRow::Note => {
-                // Linked to the window it was made in (its head node), as a View's chain links.
                 let head = self.live_ref().and_then(|l| {
                     let sel = l.model.selected?;
                     l.win_of_node.get(&sel).map(|&w| w as NodeId)
                 });
                 self.add_view(window, cx, move |m, node| {
                     crate::viewer::linked_note_view(m, node, head)
-                })
+                });
             }
-            // The btw panel out of the chat's left edge.
             AttachRow::SideQuestion => self.open_btw(window, cx),
         }
     }
 
-    /// Upload a file / Add an image: the system file picker (it has no type filter, so
-    /// `images_only` refuses other files after the pick), then a chip for each file.
     fn pick_attachments(&mut self, images_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.files_asked();
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -572,10 +665,13 @@ impl Workbench {
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
-            this.update_in(cx, |t, w, cx| match picked {
-                Ok(Ok(Some(paths))) => t.attach_paths(&paths, images_only, w, cx),
-                Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
-                _ => {} // cancelled
+            this.update_in(cx, |t, w, cx| {
+                let to = t.files_come(to);
+                match picked {
+                    Ok(Ok(Some(paths))) => t.attach_for(to, &paths, images_only, w, cx),
+                    Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
+                    _ => {}
+                }
             })
             .ok();
         })
@@ -586,8 +682,6 @@ impl Workbench {
         self.with_live(window, cx, |l| l.model.set_error(msg));
     }
 
-    /// Files picked or dropped: each becomes a chip (or an error on the status line). With
-    /// `images_only`, anything that is not an image is refused.
     pub fn attach_paths(
         &mut self,
         paths: &[std::path::PathBuf],
@@ -595,16 +689,75 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.with_live(window, cx, |l| {
-            for p in paths {
-                l.model.attach_path(p, images_only);
-            }
-        });
+        self.attach_for(self.box_now(), paths, images_only, window, cx);
     }
 
-    /// ctrl-v: an image on the clipboard becomes a chip. (Text paste is not built.)
+    pub(crate) fn attach_for(
+        &mut self,
+        to: BoxAt,
+        paths: &[std::path::PathBuf],
+        images_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let away = to.line.filter(|_| to != self.box_now());
+        let new_chat = to.project.filter(|_| away == Some(EMPTY_WIN));
+        let no_images = match new_chat.filter(|_| to.project != self.workspace) {
+            Some(project) => {
+                let picks = self.left.get(&project).map(|l| l.picks.options(EMPTY_WIN));
+                let account = picks.and_then(|o| o.account_id).unwrap_or(FIRST_ACCOUNT);
+                (self.live_ref()).and_then(|l| lacks(&l.model.accounts, account, Lack::Images))
+            }
+            None => self.no_images(to.line),
+        };
+        let mut draft = away.map(|w| match new_chat {
+            Some(project) => std::mem::take(&mut self.left.entry(project).or_default().new_chat),
+            None => self.drafts.remove(&w).unwrap_or_default(),
+        });
+        self.with_live(window, cx, |l| {
+            let mut swap = |l: &mut Live| {
+                if let Some(d) = &mut draft {
+                    std::mem::swap(&mut d.files, &mut l.model.attachments);
+                }
+            };
+            swap(l);
+            let mut refused = vec![];
+            for p in paths {
+                let done = match &no_images {
+                    Some(why) if crate::chat::attach::is_image(p) => Err(why.clone()),
+                    _ => l.model.attach_path(p, images_only),
+                };
+                refused.extend(done.err());
+            }
+            swap(l);
+            match &refused[..] {
+                [] => {}
+                [why] => l.model.set_error(why.clone()),
+                [why, more @ ..] => {
+                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()));
+                }
+            }
+        });
+        if let Some((line, draft)) = away.zip(draft).filter(|(_, d)| !d.is_empty()) {
+            match new_chat {
+                Some(project) => (self.left.entry(project).or_default().new_chat).push_front(draft),
+                None => self.return_to_box(line, draft, cx),
+            }
+            self.kept.changed = true;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let img = cx.read_from_clipboard().and_then(|c| {
+        let held = cx.read_from_clipboard();
+        let files = held.as_ref().and_then(super::note_editor::copied_files);
+        if let Some(files) = files {
+            return self.attach_paths(files, false, window, cx);
+        }
+        if let Some(why) = self.no_images(self.composer_win) {
+            return self.attach_note(why, window, cx);
+        }
+        let img = held.and_then(|c| {
             c.entries().iter().find_map(|e| match e {
                 gpui::ClipboardEntry::Image(i) => Some(i.clone()),
                 _ => None,
@@ -629,8 +782,6 @@ impl Workbench {
         }
     }
 
-    /// A key while a popover is open: only its keys act (j / k, arrows, Enter, Esc, and its own
-    /// chord to close it); every other key is swallowed.
     pub(crate) fn popover_key(
         &mut self,
         e: &KeyDownEvent,

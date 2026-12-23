@@ -15,3 +15,70 @@ date,test,model,total_cost_usd
 2026-12-21T18:31:29,genui replies (opus),opus,0.088976
 2026-12-21T20:18:09,genui replies (haiku),haiku,0.009146
 2026-12-21T20:18:21,genui replies (sonnet),sonnet,0.145302
+2026-12-21,v0.2.0 run starts: the $50 cap counts from this row,none,0
+2026-12-21,v0.2.0 CAP: interrupt; set mode and model; mid-turn line; shells; thinking (6 processes),haiku,0.151781
+2026-12-22,v0.2.0 PROBE setting-sources user with appended CLAUDE.md (3 processes; account limit; nothing ran),haiku,0.000000
+2026-12-22,v0.2.0 PROBE fork while the parent runs (5 processes; account limit; nothing ran),haiku,0.000000
+2026-12-22,v0.2.0 PROBE failing background shells (1 processes; account limit; nothing ran),haiku,0.000000
+2026-12-22,v0.2.0 PROBE interrupt a self-started turn (1 processes; account limit; nothing ran),haiku,0.000000
+2026-12-22,v0.2.0 PROBE setting-sources user with appended CLAUDE.md (3 processes),haiku,0.015183
+2026-12-22,v0.2.0 PROBE fork while the parent runs (5 processes),haiku,0.016951
+2026-12-22,v0.2.0 PROBE failing background shells (1 processes),haiku,0.007460
+2026-12-22,v0.2.0 PROBE interrupt a self-started turn (1 processes),haiku,0.006584
+2026-12-22,v0.2.0 PROBE background shell ends during a turn (1 processes),haiku,0.011173
+2026-12-22,v0.2.0 PROBE add-dir instead of append; closing stdin with a shell running (3 processes),haiku,0.011316
+2026-12-22T07:03:56,real_capture_agent_of_an_agent,haiku,0.009774
+2026-12-22T07:04:23,real_capture_background_agent,haiku,0.004946
+2026-12-22,v0.2.0 PROBE P6 probe 1 (1 processes),haiku,0.007207
+2026-12-22,v0.2.0 PROBE P6 probe 2 (1 processes),haiku,0.007806
+2026-12-22,v0.2.0 PROBE P6 probe 3 (1 processes),haiku,0.007346
+2026-12-22,v0.2.0 PROBE P6 probe 4 (1 processes),haiku,0.005454
+2026-12-22T11:18:30,D6_spawn_agent,haiku,0.015372
+2026-12-22,v0.2.0 PROBE P6 probe 6 (1 processes),haiku,0.003836
+2026-12-22,v0.2.0 PROBE P6 probe 5 (1 processes),haiku,0.002342
+2026-12-22,v0.2.0 PROBE P6 probe 6 (1 processes),haiku,0.003835
+2026-12-22,v0.2.0 PROBE P6 probe 5 (1 processes),haiku,0.003834
+2026-12-22,v0.2.0 PROBE P6 probe 7 (1 processes),haiku,0.002343
+2026-12-22,v0.2.0 PROBE P6 probe 9 (1 processes),haiku,0.003836
+2026-12-22,v0.2.0 PROBE P6 probe 8 (1 processes),haiku,0.003835
+2026-12-22T11:35:36,D6_spawn_agent,haiku,0.012148
+2026-12-22T11:40:07,v0.2.0 P11c folder answer,haiku,0.015810
+2026-12-22,v0.2.0 PROBE P6 probe 10 (1 processes),haiku,0.014264
+2026-12-22T12:30:25,real/checks.py,haiku,0.000000
+2026-12-22,v0.2.0 PROBE RFIX F7 (1 processes),haiku,0.014514
+2026-12-22T16:14:04,v0.2.0 P11d folder question 2 (3 processes),haiku,0.007300
+2026-12-22T16:15:17,v0.2.0 FIXA folder question 3 (2 processes),haiku,0.009600
+2026-12-22T16:15:29,v0.2.0 FRESH context by resume,haiku,0.004875
+2026-12-22T16:15:35,v0.2.0 FIXB command moved to the background,haiku,0.002283
+2026-12-22T16:17:30,v0.2.0 P11d folder question 2 again (3 processes),haiku,0.005800
+2026-12-22T16:21:05,real/checks.py,haiku,0.011856
+2026-12-22T16:35:59,real_two_logins_answer_each_on_its_own,haiku,0.007358
+2026-12-22T16:36:00,real_capture_not_logged_in,haiku,0.000000
+2026-12-22T16:46:30,v0.2.0 FRESH context by resume 2 (no hooks),haiku,0.002443
+2026-12-22T16:54:30,v0.2.0 D5 a chat moves between accounts (3 processes),haiku,0.011800
+2026-12-22T17:16:00,v0.2.0 MODELS initialize and get_usage in one process (no prompt),none,0.000000
+2026-12-22T23:30:00,v0.2.0 RC long chat 42 prompts,haiku,1.493000
+2026-12-22T23:30:00,v0.2.0 RC board queue orders shopapp sheet,haiku,3.137000
+2026-12-22T23:30:00,v0.2.0 RC port (two agents on Haiku),sonnet,1.253000
+2026-12-22T23:30:00,v0.2.0 RC many pictures permissions notes agents,haiku,1.061000
+2026-12-22T23:30:00,v0.2.0 RC day merge rebase bug hunt long replies,haiku,0.044000
+2026-12-22T23:30:00,v0.2.0 RC question and permission cards,haiku,0.018000
+2026-12-22T23:30:00,v0.2.0 RC f7 four runs,haiku,0.035000
+2026-12-22T23:30:00,v0.2.0 RC p2 p4 p5,haiku,0.291000
+2026-12-22T23:30:00,v0.2.0 RC recordings a b c d1 d2 plain CLI,haiku,0.048000
+2026-12-22T23:30:00,v0.2.0 CX moved chats 9 turns and a side question,haiku,0.107500
+2026-12-23T04:35:00,v0.2.0 RC ask rule recordings plain CLI,haiku,0.020000
+2026-12-23T04:35:00,v0.2.0 RC questions wait,haiku,0.033100
+2026-12-23T04:35:00,v0.2.0 RC agents 23 Dec,haiku,0.109500
+2026-12-23T04:35:00,v0.2.0 RC ask rules in the app,haiku,0.012600
+2026-12-23T04:35:00,v0.2.0 RC ask rule local settings,haiku,0.004200
+2026-12-23T05:07:00,v0.2.0 RC R46 retest stopped by the limit,haiku,0.000000
+2026-12-23T08:28:00,v0.2.0 RC R46 retest three runs,haiku,0.022237
+2026-12-23T08:28:00,v0.2.0 RC R46 three processes without a last result at their cap,haiku,1.500000
+2026-12-23T08:28:00,v0.2.0 RC R45 retest auto and bypass,haiku,0.015862
+2026-12-23T08:28:00,v0.2.0 RC stop with two agents and the note once,haiku,0.019737
+2026-12-23T08:43:00,v0.2.0 RC R46 stopped agents before the change of mode,haiku,0.500683
+2026-12-23T08:43:00,v0.2.0 RC R46 named notice two runs,haiku,1.002799
+2026-12-23T08:45:00,v0.2.0 RC R46 named notice two more runs,haiku,1.002270
+2026-12-23T13:56:49,v0.2.0 real checks of the changed files; line breaks; deny words (59 processes),haiku,0.90
+2026-12-23T13:56:49,v0.2.0 third round: four testers in the real app (155 processes),haiku,0.99

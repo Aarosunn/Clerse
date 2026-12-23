@@ -732,7 +732,7 @@
   [["agy", "Antigravity"], ["codex", "Codex"], ["claude", "Claude"]].forEach(([k, n]) => PREVIEWS.unshift({ id: "chat-" + k, name: "Chat: " + n, sub: "UX chat window, " + n + " colours",
     note: "The UX chat window in " + n + "'s colours, taken from its mark in the Animation tab. The tab, send button and a faint tint follow the mark. Static mockup; you can type in the box.", mount: h => mountChatWin(h, k) }));
 
-  /* The chat window look the Subagents and Background shells previews share: helpers, icons and CSS (.sg-*). */
+  /* The chat window look of the Subagents preview: helpers, icons and CSS (.sg-*). */
   const SG = (() => {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const svg = (d, w = 2.2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -741,7 +741,7 @@
       min: svg('<path d="M5 12h14"/>'), max: svg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>') };
     const mask = d => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${d}</svg>`)}")`;
     const tabMask = mask('viewBox="0 0 300 26" preserveAspectRatio="none"><path d="M0 26V8Q0 0 8 0H268C279 0 282 6 286 13S293 26 300 26Z"/>'), bodyMask = mask(`viewBox="38 38 436 436"><path d="${MARK_BODY}"/>`);
-    return { esc, svg, IC, CSS: `
+    return { esc, IC, CSS: `
       .sg-wrap { width: 100%; max-width: 1240px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
       .sg-st { display: flex; background: #1D1C1B; border: 1px solid #33312F; border-radius: 9px; padding: 2px; }
       .sg-st button { all: unset; cursor: pointer; padding: 4px 11px; border-radius: 7px; font: 12.5px Geist, system-ui, sans-serif; color: #A9A7A2; }
@@ -968,139 +968,6 @@
     return { key: k => { if (k === "Escape") drop(); else if (k === "a" || k === "b") setMode(k); else if (k === "r") return "reset"; }, stop: () => { drop(); ro.disconnect(); } };
   };
   PREVIEWS.unshift({ id: "drop", name: "Dragging a window", sub: "where it lands: A or B", note: "Drag Branch, Views or Test runner by its tab. Switch between A and B above. The chat stays top left.", mount: mountDrop });
-
-  /* Background shells (proposal 2026-12-21, not approved): the Bash commands Claude Code keeps running while the chat goes on. A chip in the chat's header or a Bash row
-     opens the Shells window beside the chat: a list, and one shell's live output. A / B: what happens when a shell finishes. Fake data; one clock (T, seconds since the
-     preview opened) drives the run times, the output and Claude's reply, so stopping the preview is stopping one interval. */
-  const mountShells = host => {
-    const { esc, svg, IC, CSS } = SG, HERE = "Cart total", DONE_AT = 12, KEEP = 600;
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const mod = (n, k) => ((n % k) + k) % k, two = n => String(n).padStart(2, "0");
-    const clock = s => { const d = 38520 + Math.floor(s); return `${Math.floor(d / 3600)}:${two(Math.floor(d / 60) % 60)}:${two(d % 60)}`; };   /* the fake day starts at 10:42 */
-    const span = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
-    /* outputs: line n comes at second at(n); the lines before 0 are already there when the preview opens */
-    const EDITS = ["cart/Total.tsx", "cart/Row.tsx", "lib/price.ts", "cart/Total.tsx", "styles/cart.css"], edit = n => EDITS[mod(n, 5)];
-    const vite = { at: n => 1.3 * (n + 1), text: n => `${clock(1.3 * (n + 1))} [vite] ${n % 4 ? "hmr update" : "page reload"} /src/${edit(n)}` };
-    const RERUN = [n => ` RERUN  src/${edit(n)}`, () => "", () => " ✓ src/lib/price.test.ts (12 tests) 9ms", () => " ✓ src/cart/Total.test.tsx (8 tests) 41ms", () => "", () => "      Tests  20 passed (20)", () => "       PASS  Waiting for file changes..."];
-    const vitest = { at: n => 3 + 6 * Math.floor(n / 7) + mod(n, 7) * .12, text: n => RERUN[mod(n, 7)](Math.floor(n / 7)) };
-    const book = { at: n => 4 * (n + 1), text: n => `${clock(4 * (n + 1))} [vite] hmr update /src/checkout/${["Address", "Summary", "Payment"][mod(n, 3)]}.stories.tsx` };
-    const past = (f, n) => Array.from({ length: n }, (_, i) => f.text(i - n));
-    const TESTS = ["home › shows the featured items", "home › search finds an item", "item › picks a size", "item › sold out cannot be added", "item › opens the size guide", "cart › adds an item", "cart › removes an item", "cart › changes the amount", "cart › keeps items after a reload",
-      "cart › total in euros", "cart › total in dollars", "cart › applies a voucher", "cart › refuses an old voucher", "checkout › needs an address", "checkout › saves the address", "checkout › pays by card", "checkout › shows a refused card", "checkout › sends the receipt"];
-    const OLD = 9, NEW = TESTS.length - OLD, test = i => `  ✓  ${String(i + 1).padStart(2)} [chromium] › ${TESTS[i]} (${(4.1 + i * 37 % 29 / 10).toFixed(1)}s)`;
-    const e2e = { at: n => n < NEW ? 1.2 * (n + 1) : n < NEW + 2 ? DONE_AT - .1 : Infinity, text: n => n < NEW ? test(OLD + n) : n === NEW ? "" : "  18 passed (2.0m)" };
-    /* newest first. start / end: seconds on the clock T; code: its exit code once T is past end */
-    const make = () => [
-      { id: "e2e", cmd: "npx playwright test", start: -108, end: DONE_AT, code: 0, feed: e2e, log: ["Running 18 tests using 1 worker", "", ...TESTS.slice(0, OLD).map((_, i) => test(i))] },
-      { id: "build", cmd: "npm run build", start: -300, end: -291, code: 1, log: ["> shop@0.4.0 build", "> tsc && vite build", "", "src/cart/Row.tsx:4:10 - error TS2305: Module '\"../lib/price\"' has no exported member 'formatPrice'.", "", "4 import { formatPrice } from \"../lib/price\";", "           ~~~~~~~~~~~", "", "Found 1 error in src/cart/Row.tsx:4"] },
-      { id: "watch", cmd: "npx vitest --watch", start: -751, feed: vitest, log: [" DEV  v3.2.4 ~/shop", "", ...past(vitest, 35)] },
-      { id: "dev", cmd: "npm run dev", start: -760, feed: vite, log: ["> shop@0.4.0 dev", "> vite", "", "  VITE v7.1.2  ready in 412 ms", "", "  ➜  Local:   http://localhost:5173/", "", ...past(vite, 36)] },
-      { id: "book", chat: "Checkout page", cmd: "npm run storybook", start: -1893, feed: book, log: ["> shop@0.4.0 storybook", "> storybook dev -p 6006", "", "  Storybook ready at http://localhost:6006/", "", ...past(book, 24)] },
-      { id: "img", chat: "Smaller images", cmd: "node scripts/resize.mjs", start: -2460, end: -2412, code: 0, log: ["Reading public/photos", "42 photos, 118 MB", "", "resized 42 of 42", "118 MB -> 9.6 MB"] }];
-    const REPLY = "The browser tests pass, 18 of 18. The cart total is right in euros and in dollars, so this change is ready to commit.".split(" ");
-    const WORD = { run: () => "running", done: () => "finished, exit 0", fail: s => `failed, exit ${s.code}`, stop: () => "stopped" }, MARK = { run: "", done: "✓", fail: "!", stop: "–" };
-    let S, T, t0, turn, mode = "a", open = false, all = false, view = null, follow = true, unseen = 0;   /* turn: when Claude's reply starts, per variant */
-    const get = id => S.find(s => s.id === id), state = s => s.stopped ? "stop" : s.end === undefined || T < s.end ? "run" : s.code ? "fail" : "done";
-    const took = s => span((state(s) === "run" ? T : s.end) - s.start);
-
-    const WRENCH = svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>');
-    const bash = id => `<button type="button" class="sh-bash" data-open="${id}"><i class="ic">${WRENCH}</i><b>Bash</b><span class="cmd"></span><span class="tm"></span><i class="sg-mk"></i></button>`;
-    const row = s => `<div class="sh-r" data-row="${s.id}"><button type="button" class="sh-o" data-open="${s.id}"><i class="sg-mk"></i><b>${esc(s.cmd)}</b><span class="tm"></span><small></small></button><button type="button" class="sh-q sh-stop" data-stop="${s.id}" aria-label="Stop ${esc(s.cmd)}">Stop</button></div>`;
-    host.innerHTML = `<style>${CSS}
-      .sh-top { display: flex; align-items: center; gap: 10px; } .sh .sg-scene { padding: 0 24px; } .sh-win { width: 580px; } .sh-win[hidden] { visibility: hidden; animation: none; }   /* keeps its place, so the chat does not jump when it opens */
-      .sh .sg-tab { color: var(--tx); } .sh .sg-tab > i { background: #3A3533; transition: background-color .2s; } .sh .sg-win.sel .sg-tab { color: var(--cream); } .sh .sg-win.sel .sg-tab > i { background: var(--brick); }   /* one window has the colour, as on the canvas */
-      .sh-top button:focus-visible, .sh button:focus-visible, .sh-log:focus-visible { outline: 2px solid #A9A29A; outline-offset: -1px; }
-      .sh-q { all: unset; box-sizing: border-box; flex: none; height: 24px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 6px; font: 500 12.5px Geist, system-ui, sans-serif; color: #A5A29D; white-space: nowrap; cursor: pointer; } .sh-q[hidden] { display: none; }
-      .sh-q:hover, .sh-q[aria-pressed="true"] { background: #2E2927; color: #F0EAE1; } .sh-q svg { width: 13px; height: 13px; }
-      .sh .sg-chip svg { width: 12px; height: 12px; } .sh .sg-chip.run svg { color: var(--cream); }
-      .sh .sg-mk.fail { background: var(--brick); color: var(--cream); } .sh .sg-mk.stop { color: #8D8A85; }
-      /* the chat: a Bash row (the page's tool row), the quiet "finished" row, Claude's reply to it */
-      .sh .sg-chat .sg-msgs { gap: 18px; -webkit-mask-image: linear-gradient(transparent, #000 18px); mask-image: linear-gradient(transparent, #000 18px); } .sh .sg-msgs [hidden] { display: none; } .sh-bashes { display: flex; flex-direction: column; gap: 1px; }
-      .sh-bash { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; height: 27px; margin: 0 -8px; padding: 0 8px; border-radius: 6px; color: #ACA69F; font: 12.5px "Geist Mono", ui-monospace, monospace; white-space: nowrap; cursor: pointer; }
-      .sh-bash:hover { background: #282726; color: var(--tx); } .sh-bash b { font-weight: 600; color: var(--re); } .sh-bash .ic { flex: none; width: 13px; height: 13px; color: var(--mut); } .sh-bash .ic svg { display: block; }
-      .sh-bash .cmd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .sh-bash .tm { color: var(--mut); font-size: 11.5px; }
-      .sh-evt { display: flex; align-items: center; gap: 8px; min-height: 24px; color: #8D8A85; font: 12.5px Geist, system-ui, sans-serif; } .sh-evt .sh-q { margin: 0 -8px 0 auto; color: #E0A08C; } .sh-evt .sh-q:hover { color: #F0EAE1; } .sh-evt em { margin-left: auto; font-style: normal; }
-      .sh-by { margin-top: -10px; color: #7B7570; font: 11.5px "Geist Mono", ui-monospace, monospace; }
-      .sh .sg-mark.busy path { transform-box: fill-box; transform-origin: center; animation: sgEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
-      /* the Shells window: a line of facts, then the list or one shell's output */
-      .sh-list, .sh-one { flex: 1; min-height: 0; display: flex; flex-direction: column; } .sh-list[hidden], .sh-one[hidden], .sh-r[hidden] { display: none; }
-      .sh-facts { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; box-sizing: border-box; padding: 0 12px 0 20px; border-bottom: 1px solid #3B302B; font: 12.5px/1.45 Geist, system-ui, sans-serif; color: #A5A29D; white-space: nowrap; } .sh-facts .sp { flex: 1; }
-      .sh-one .sh-facts { padding-left: 10px; gap: 10px; } .sh-cmd { min-width: 0; }
-      .sh-rows { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3B3634 transparent; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; }
-      .sh-r { position: relative; flex: none; display: flex; align-items: center; padding: 8px 0 8px 8px; border-radius: 8px; } .sh-r:hover { background: #2B2A29; }
-      .sh-r .sh-stop { position: relative; width: 48px; justify-content: center; align-self: flex-start; margin: -3px 4px 0; } .sh-r .sh-stop:hover { background: #3A3633; } .sh-r .sh-stop.off { visibility: hidden; }
-      .sh-o { all: unset; flex: 1; min-width: 0; display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; align-items: center; gap: 3px 9px; cursor: pointer; } .sh-o::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }   /* the whole row opens it; Stop lies above */
-      .sh .sh-o:focus-visible { outline: 0; } .sh-o:focus-visible::after { outline: 2px solid #A9A29A; outline-offset: -1px; }
-      .sh-o b, .sh-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px "Geist Mono", ui-monospace, monospace; color: var(--tx); } .sh-o .tm { font: 12px "Geist Mono", ui-monospace, monospace; color: #A5A29D; }
-      .sh-o small { grid-column: 2 / -1; font: 12.5px Geist, system-ui, sans-serif; color: #8D8A85; } .sh-r.fail small, .sh-st.fail { color: #E8A48F; }
-      .sh-out { position: relative; flex: 1; min-height: 0; background: #131110; border-radius: 0 0 10px 10px; }
-      .sh-log { box-sizing: border-box; height: 100%; overflow: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: #3B3634 transparent; padding: 12px 20px; border-radius: 0 0 10px 10px; font: 12.5px/1.6 "Geist Mono", ui-monospace, monospace; color: #C9C3BA; }
-      .sh-log div { min-height: 1.6em; white-space: pre-wrap; overflow-wrap: anywhere; } .sh-log i { font-style: normal; color: #7B7570; } .sh-log .ok { color: #8FB98A; } .sh-log .bad { color: #E8A48F; }
-      .sh-end { position: absolute; right: 18px; bottom: 12px; background: #2E2927; color: #F0EAE1; box-shadow: 0 4px 12px rgba(0, 0, 0, .4); } .sh-end:hover { background: #3A3633; }
-    </style><div class="sg-wrap">
-      <div class="sh-top"><div class="sg-st" role="group" aria-label="When a shell finishes"><button type="button" data-mode="a">A: Claude reacts by itself</button><button type="button" data-mode="b">B: you choose</button></div><button type="button" class="sh-q" data-act="again">Run it again</button></div>
-      <div class="sg sh"><div class="sg-scene">
-        <section class="sg-win sg-chat sel" aria-label="Chat"><div class="sg-head"><div class="sg-tab"><i></i><b>Chat</b></div><div class="sg-ctl"><button type="button" class="sg-pm sg-chip" data-act="chip" title="Background shells">${svg('<path d="M5 7l5 5-5 5M13 17h6"/>', 2.6)}<span></span></button><span class="sg-pm dot">auto</span>${IC.min}${IC.max}</div></div>
-          <div class="sg-body"><div class="sg-sum">The cart shows the right total in every currency.</div><div class="sg-msgs">
-            <div class="sg-me">Start the site and the test watcher, then check the build.</div><div class="sh-bashes">${bash("dev")}${bash("watch")}${bash("build")}</div>
-            <p class="sg-re">The site is up. The build failed on an old import in Row.tsx; I fixed it and started the browser tests.</p><div class="sh-bashes">${bash("e2e")}</div>
-            <div class="sh-evt" hidden><span>npx playwright test finished, exit 0</span><button type="button" class="sh-q" data-act="tell">Tell Claude</button><em>told Claude</em></div><p class="sg-re sh-re" hidden></p><div class="sh-by" hidden></div>
-            <div class="sg-mark"><i></i><svg viewBox="38 38 436 436" aria-hidden="true"><path d="${MARK_PANE}"/></svg></div></div>
-            <div class="sg-comp"><div class="sg-lab">main</div><div class="sg-ph">Reply, or press / for commands</div><div class="sg-row"><kbd>N</kbd><span>+</span><span class="sp"></span><small>38k</small><span>Opus 5.5 <em>High</em></span><span class="sg-snd">${IC.send}</span></div></div></div></section>
-        <section class="sg-win sg-tile sh-win" aria-label="Background shells" hidden><div class="sg-head"><div class="sg-tab"><i></i><b>Shells</b></div><div class="sg-ctl"><button type="button" class="sg-x" data-act="close" aria-label="Close the shells window">×</button></div></div>
-          <div class="sg-body"><div class="sh-list"><div class="sh-facts"><span class="n"></span><span class="sp"></span><button type="button" class="sh-q" data-scope="chat">This chat</button><button type="button" class="sh-q" data-scope="all">Whole project</button></div><div class="sh-rows">${make().map(row).join("")}</div></div>
-            <div class="sh-one" hidden><div class="sh-facts"><button type="button" class="sh-q" data-act="back" aria-label="Back to the list">${svg('<path d="M15 5l-7 7 7 7"/>')}All</button><i class="sg-mk"></i><span class="sh-cmd"></span><span class="sp"></span><span class="sh-st"></span><button type="button" class="sh-q" data-act="stop">Stop</button></div>
-              <div class="sh-out"><div class="sh-log" tabindex="0" role="region" aria-label="Output"></div><button type="button" class="sh-q sh-end" data-act="end" hidden></button></div></div></div></section>
-      </div></div></div>`;
-
-    const $ = q => host.querySelector(q), $$ = q => [...host.querySelectorAll(q)], text = (e, v) => { if (e.textContent !== v) e.textContent = v; };
-    const mark = (e, k) => { const c = "sg-mk " + k; if (e.className !== c) { e.className = c; e.textContent = MARK[k]; } };
-    const win = $(".sh-win"), chat = $(".sg-chat"), log = $(".sh-log"), msgs = $(".sg-msgs"), end = $(".sh-end"), chip = $(".sg-chip");
-    const fit = () => { const g = $(".sg"); $(".sg-scene").style.zoom = Math.min(1, g.clientWidth / (48 + 480 + 14 + 580), g.clientHeight / 580).toFixed(3); };
-    const toEnd = () => { log.scrollTop = log.scrollHeight; follow = true; unseen = 0; };
-    const line = v => { const d = document.createElement("div"); d.innerHTML = esc(v).replace(/^\d+:\d\d:\d\d/, "<i>$&</i>").replace("✓", '<span class="ok">✓</span>').replace(/error|~{3,}/, '<span class="bad">$&</span>'); return d; };
-    /* brings the page up to the clock. It only changes text and classes, so a tick never takes a button away from under the pointer or the focus */
-    const sync = () => {
-      const has = S.filter(s => all || !s.chat), on = L => L.filter(s => state(s) === "run").length, run = on(S.filter(s => !s.chat)), one = view && get(view);
-      text(chip.querySelector("span"), run ? `${run} running` : "4 shells"); chip.classList.toggle("run", !!run); chip.setAttribute("aria-pressed", String(open));
-      $$(".sh-bash").forEach(b => { const s = get(b.dataset.open), k = state(s); text(b.querySelector(".cmd"), s.cmd); text(b.querySelector(".tm"), k === "run" ? "running in background" : k === "stop" ? "stopped" : `exit ${s.code} · ${took(s)}`); mark(b.querySelector(".sg-mk"), k); });
-      $$(".sh-r").forEach(r => { const s = get(r.dataset.row), k = state(s); r.hidden = !has.includes(s); r.className = "sh-r " + k; mark(r.querySelector(".sg-mk"), k); text(r.querySelector(".tm"), took(s)); text(r.querySelector("small"), WORD[k](s) + (all ? " · " + (s.chat || HERE) : "")); r.querySelector(".sh-stop").classList.toggle("off", k !== "run"); });
-      text($(".sh-list .n"), on(has) ? `${on(has)} running` : "Nothing running");
-      win.hidden = !open; $(".sh-list").hidden = !!one; $(".sh-one").hidden = !one;
-      if (one) { const k = state(one); mark($(".sh-one .sg-mk"), k); text($(".sh-cmd"), one.cmd); text($(".sh-st"), `${WORD[k](one)} · ${took(one)}${one.chat ? " · " + one.chat : ""}`); $(".sh-st").className = "sh-st " + k; $('[data-act="stop"]').hidden = k !== "run"; }
-      end.hidden = follow; text(end, unseen ? `↓ ${unseen} new ${unseen === 1 ? "line" : "lines"}` : "↓ Latest");
-      /* the finished shell in the chat. One the user stopped is no news for Claude */
-      const low = msgs.scrollTop + msgs.clientHeight > msgs.scrollHeight - 12, fin = state(get("e2e")) === "done", at = fin ? turn[mode] : null, said = at === null || T < at ? 0 : calm ? REPLY.length : Math.min(REPLY.length, Math.floor((T - at) * 9)), full = said === REPLY.length;
-      $(".sh-evt").hidden = !fin; $('[data-act="tell"]').hidden = mode === "a" || at !== null; $(".sh-evt em").hidden = mode === "a" || at === null;
-      $(".sh-re").hidden = !said; text($(".sh-re"), REPLY.slice(0, said).join(" ")); $(".sh-by").hidden = !full; text($(".sh-by"), (mode === "a" ? "started by itself" : "you told Claude") + " · 4s · 2.1k tokens");
-      $(".sg-mark").classList.toggle("busy", at !== null && !full);
-      if (low) msgs.scrollTop = msgs.scrollHeight;
-      $$("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode))); $$("[data-scope]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.scope === "all") === all)));
-    };
-    const tick = () => { T = (performance.now() - t0) / 1000;
-      S.forEach(s => { if (!s.feed || s.stopped) return; let add = 0;
-        for (; s.feed.at(s.n) <= T; s.n++, add++) { const v = s.feed.text(s.n); s.log.push(v); if (s.id === view) log.append(line(v)); }
-        if (s.log.length > 2 * KEEP) s.log.splice(0, s.log.length - KEEP);
-        if (add && s.id === view) { if (follow) { while (log.childElementCount > KEEP) log.firstChild.remove(); toEnd(); } else unseen += add; } });
-      if (turn.a === null && state(get("e2e")) === "done") turn.a = DONE_AT + 1;
-      sync(); };
-    const pour = () => { if (view) { log.replaceChildren(...get(view).log.slice(-KEEP).map(line)); toEnd(); } };
-    const select = w => { chat.classList.toggle("sel", w === chat); win.classList.toggle("sel", w === win); };
-    const show = id => { open = true; view = id; follow = true; select(win); sync(); pour(); };
-    const start = () => { S = make().map(s => ({ ...s, n: 0 })); turn = { a: null, b: null }; t0 = performance.now(); T = 0; pour(); sync(); };
-    const close = () => { open = false; view = null; select(chat); sync(); chip.focus(); };
-    const back = () => { const id = view; show(null); $(`[data-row="${id}"] .sh-o`).focus(); };
-    const halt = id => { const s = get(id); if (state(s) !== "run") return; s.stopped = true; s.end = T; sync(); (view ? $('[data-act="back"]') : $(`[data-row="${id}"] .sh-o`)).focus(); };
-    host.addEventListener("click", e => { const w = e.target.closest(".sg-win"), b = e.target.closest("button"), d = b ? b.dataset : {}; if (w && open) select(w);
-      if (d.open) { show(d.open); $('[data-act="back"]').focus(); } else if (d.stop) halt(d.stop); else if (d.mode) { mode = d.mode; sync(); } else if (d.scope) { all = d.scope === "all"; sync(); }
-      else if (d.act === "chip") { if (open) close(); else show(null); } else if (d.act === "close") close(); else if (d.act === "back") back(); else if (d.act === "stop") halt(view);
-      else if (d.act === "end") { toEnd(); sync(); log.focus(); } else if (d.act === "tell") { turn.b = T + .6; sync(); } else if (d.act === "again") start(); });
-    log.addEventListener("scroll", () => { const was = follow; follow = log.scrollTop + log.clientHeight > log.scrollHeight - 8; if (follow) unseen = 0; if (was !== follow) sync(); });
-    log.addEventListener("keydown", e => { if (e.key !== "Escape") e.stopPropagation(); });   /* the page takes all keys; here they scroll */
-    const ro = new ResizeObserver(() => { fit(); if (follow && view) toEnd(); }); ro.observe($(".sg")); start(); fit(); const timer = setInterval(tick, 200);
-    return { key: k => { if (k === "Escape" && view) back(); else if (k === "Escape" && open) close(); else if (k === "a" || k === "b") { mode = k; sync(); } }, stop: () => { clearInterval(timer); ro.disconnect(); } };
-  };
-  PREVIEWS.unshift({ id: "shells", name: "Background shells", sub: "header chip, list, live output", note: "Proposal, not approved. Click “3 running” in the chat's header or a Bash row, then a shell to see its output. The browser tests finish after 12 seconds; A and B show what happens then.", mount: mountShells });
 
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;

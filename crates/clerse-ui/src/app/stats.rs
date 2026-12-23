@@ -1,24 +1,16 @@
-//! Opt-in frame statistics for measuring streaming cost (the P3.3 streaming-cost check).
-//!
-//! `CLERSE_FRAME_STATS=<path>`: the live workbench records, per frame, the time spent in its
-//! render path and in `derive`, and how many daemon events arrived since the previous frame.
-//! After the turn's `result` plus 2 s of quiet (or when the window goes away) it writes one JSON
-//! object to `<path>`. Until then it rewrites that file every second with the frames so far, so a
-//! session with no turn (pan, zoom, scroll, typing) is measured too: `gap_ms` is the time between
-//! frames that follow each other closely (< 250 ms, i.e. while something moves) and
-//! `cpu_ms_per_frame` the process CPU (all threads: layout, paint, GPU submit) per frame from the
-//! first frame to the last. Unset: nothing is recorded.
+//! `CLERSE_FRAME_STATS=<path>`: frame times and counts as one JSON object, for
+//! `dev/scripts/tools/perf.sh`. `gap_ms` has only frames less than 250 ms apart; `counts` leaves
+//! the first frame out.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use gpui::DrawCounters;
 use serde_json::json;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
-/// Record process start at the top of `main()` so `FrameStats` can measure `startup_ms`
-/// (process start to first rendered frame).
 pub fn mark_process_start() {
     let _ = PROCESS_START.set(Instant::now());
 }
@@ -27,9 +19,40 @@ fn process_start() -> Instant {
     *PROCESS_START.get_or_init(Instant::now)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    draw: DrawCounters,
+    allocs: u64,
+}
+
+impl Counts {
+    pub fn read(window: &gpui::Window) -> Self {
+        Counts {
+            draw: window.draw_counters(),
+            allocs: super::allocs::count().unwrap_or(0),
+        }
+    }
+
+    pub fn named(&self) -> [(&'static str, u64); 10] {
+        let d = &self.draw;
+        [
+            ("draws", d.draws),
+            ("views", d.views),
+            ("reused_views", d.reused_views),
+            ("layouts", d.layouts),
+            ("shapes", d.shapes),
+            ("glyphs", d.glyphs),
+            ("primitives", d.primitives),
+            ("batches", d.batches),
+            ("path_batches", d.path_batches),
+            ("allocs", self.allocs),
+        ]
+    }
+}
+
 struct Frame {
     at: Instant,
-    /// Process CPU ns when the frame started.
+    counts: Counts,
     cpu: u64,
     render_ms: f64,
     derive_ms: Option<f64>,
@@ -42,13 +65,10 @@ pub struct FrameStats {
     events: u32,
     events_since_frame: u32,
     deltas: u32,
-    /// (when, process CPU ns) at the first and the latest delta.
     first_delta: Option<(Instant, u64)>,
     last_delta: Option<(Instant, u64)>,
     result_at: Option<Instant>,
-    /// Main-thread time spent applying daemon messages (model + view follow-up), all frames.
     handle_ms: f64,
-    /// Elapsed ms from process start (`mark_process_start`) to the end of the first rendered frame.
     startup_ms: Option<f64>,
     written: bool,
 }
@@ -71,7 +91,6 @@ impl FrameStats {
         })
     }
 
-    /// A daemon event was applied to the model.
     pub fn event(&mut self, delta: bool, result: bool) {
         self.events += 1;
         self.events_since_frame += 1;
@@ -86,12 +105,11 @@ impl FrameStats {
         }
     }
 
-    /// One daemon message was handled, starting at `start`.
     pub fn handled(&mut self, start: Instant) {
         self.handle_ms += start.elapsed().as_secs_f64() * 1e3;
     }
 
-    pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>) {
+    pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>, counts: Counts) {
         let first = self.startup_ms.is_none();
         let render_ms = start.elapsed().as_secs_f64() * 1e3;
         if first {
@@ -99,6 +117,7 @@ impl FrameStats {
         }
         self.frames.push(Frame {
             at: start,
+            counts,
             cpu: cpu_ns(),
             render_ms,
             derive_ms,
@@ -109,7 +128,6 @@ impl FrameStats {
         }
     }
 
-    /// Write once the turn has ended and 2 s have passed with no event (called every second).
     pub fn maybe_write(&mut self) {
         let quiet = self
             .result_at
@@ -140,6 +158,22 @@ impl FrameStats {
         }
     }
 
+    fn counts(&self) -> serde_json::Value {
+        let frames = self.frames.get(1..).unwrap_or_default();
+        let (Some(a), Some(b)) = (frames.first(), frames.last()) else {
+            return serde_json::Value::Null;
+        };
+        let names = a.counts.named().into_iter().zip(b.counts.named());
+        let rows = names.enumerate().map(|(i, ((name, from), (_, to)))| {
+            let per_frame = (frames.windows(2))
+                .map(|w| (w[1].counts.named()[i].1 - w[0].counts.named()[i].1) as f64)
+                .collect();
+            let row = json!({ "total": to - from, "per_frame": spread(per_frame) });
+            (name.to_string(), row)
+        });
+        serde_json::Value::Object(rows.collect())
+    }
+
     fn summary(&self) -> serde_json::Value {
         let render: Vec<f64> = self.frames.iter().map(|f| f.render_ms).collect();
         let derive: Vec<f64> = self.frames.iter().filter_map(|f| f.derive_ms).collect();
@@ -149,15 +183,12 @@ impl FrameStats {
             .map(|w| (w[1].at - w[0].at).as_secs_f64() * 1e3)
             .filter(|g| *g < 250.)
             .collect();
-        // ms of CPU per frame over the whole session (all threads)
         let cpu_per_frame = match (self.frames.first(), self.frames.last()) {
             (Some(a), Some(b)) if self.frames.len() > 1 => {
-                // saturating: a thread that exited takes its CPU out of the sum
                 b.cpu.saturating_sub(a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
             }
             _ => 0.,
         };
-        // CPU per frame while the deltas streamed: all threads, divided by frames in that span.
         let stream = match (self.first_delta, self.last_delta) {
             (Some((t0, c0)), Some((t1, c1))) => {
                 let n = self
@@ -165,7 +196,7 @@ impl FrameStats {
                     .iter()
                     .filter(|f| f.at >= t0 && f.at <= t1)
                     .count();
-                let cpu_ms = (c1 - c0) as f64 / 1e6;
+                let cpu_ms = c1.saturating_sub(c0) as f64 / 1e6;
                 json!({
                     "span_ms": (t1 - t0).as_secs_f64() * 1e3,
                     "frames": n,
@@ -192,6 +223,7 @@ impl FrameStats {
             "derive_ms": spread(derive),
             "gap_ms": spread(gaps),
             "cpu_ms_per_frame": cpu_per_frame,
+            "counts": self.counts(),
             "stream": stream,
         })
     }
@@ -214,18 +246,16 @@ fn spread(mut v: Vec<f64>) -> serde_json::Value {
     json!({ "median": at(0.5), "p95": at(0.95), "max": v[v.len() - 1] })
 }
 
-/// CPU time of this process in ns: the sum over its live threads of `/proc/self/task/*/schedstat`
-/// (first field, ns on CPU). Linux only; 0 elsewhere.
-// ponytail: threads that already exited are not counted; fine for a span inside one session.
 fn cpu_ns() -> u64 {
-    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
-        return 0;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
     };
-    tasks
-        .flatten()
-        .filter_map(|t| std::fs::read_to_string(t.path().join("schedstat")).ok())
-        .filter_map(|s| s.split_whitespace().next()?.parse::<u64>().ok())
-        .sum()
+    // SAFETY: the call writes one `timespec`, into `t`, which lives across it.
+    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) } != 0 {
+        return 0;
+    }
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
 
 #[cfg(test)]
@@ -247,6 +277,28 @@ mod tests {
     }
 
     #[test]
+    fn the_cpu_clock_keeps_the_time_of_threads_that_ended() {
+        let tasks = || std::fs::read_dir("/proc/self/task").unwrap().count();
+        let alone = tasks();
+        let a = cpu_ns();
+        let busy = std::thread::spawn(|| {
+            let start = cpu_ns();
+            let mut x = 0u64;
+            for i in 0..20_000_000u64 {
+                x = std::hint::black_box(x.wrapping_add(i * i));
+            }
+            cpu_ns() - start
+        });
+        let used = busy.join().unwrap();
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while tasks() > alone && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(used > 1_000_000, "the thread ran: {used} ns");
+        assert!(cpu_ns() - a >= used, "{} ns kept of {used}", cpu_ns() - a);
+    }
+
+    #[test]
     fn gaps_skip_idle_pauses() {
         let t0 = Instant::now();
         let mut st = FrameStats {
@@ -262,7 +314,6 @@ mod tests {
             startup_ms: None,
             written: true,
         };
-        // 16 ms, 16 ms, then a 1 s idle pause (not a frame gap), then 32 ms
         for (ms, cpu) in [
             (0, 0),
             (16, 10_000_000),
@@ -272,6 +323,10 @@ mod tests {
         ] {
             st.frames.push(Frame {
                 at: t0 + Duration::from_millis(ms),
+                counts: Counts {
+                    allocs: ms * 2,
+                    ..Counts::default()
+                },
                 cpu,
                 render_ms: 1.,
                 derive_ms: None,
@@ -282,6 +337,9 @@ mod tests {
         assert_eq!(s["gap_ms"]["max"], 32.);
         assert_eq!(s["gap_ms"]["median"], 16.);
         assert_eq!(s["cpu_ms_per_frame"], 10.);
+        assert_eq!(s["counts"]["allocs"]["total"], 2096);
+        assert_eq!(s["counts"]["allocs"]["per_frame"]["median"], 64.);
+        assert_eq!(s["counts"]["layouts"]["total"], 0);
     }
 
     #[test]
@@ -304,7 +362,7 @@ mod tests {
             startup_ms: None,
             written: false,
         };
-        st.frame(Instant::now(), None);
+        st.frame(Instant::now(), None, Counts::default());
         let raw = std::fs::read_to_string(&path).expect("snapshot written on first frame");
         let v: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(v["frames"], 1);

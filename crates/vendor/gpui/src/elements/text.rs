@@ -331,8 +331,15 @@ struct Cut {
 }
 
 impl Cut {
-    /// The line as it fits `width`: whole, or cut and ended by the suffix.
-    fn fit(&self, width: Pixels, window: &mut Window, cx: &App) -> Option<WrappedLine> {
+    /// The line as it fits `width`: whole, or cut and ended by the suffix. `measured` is the one the
+    /// text was measured with, which may be the whole one already.
+    fn fit(
+        &self,
+        measured: Option<&WrappedLine>,
+        width: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<WrappedLine> {
         let shape = |text, runs: &[TextRun], window: &mut Window| {
             window
                 .text_system()
@@ -340,7 +347,10 @@ impl Cut {
                 .log_err()
                 .and_then(|lines| lines.into_iter().next())
         };
-        let whole = shape(self.text.clone(), &self.runs, window)?;
+        let whole = match measured.filter(|line| line.text == self.text) {
+            Some(line) => line.clone(),
+            None => shape(self.text.clone(), &self.runs, window)?,
+        };
         // Half a pixel of slack: the box is the shaped width rounded to device pixels.
         if whole.size(px(0.)).width <= width + px(0.5) {
             return Some(whole);
@@ -490,7 +500,7 @@ impl TextLayout {
             .unwrap();
         element_state.bounds = Some(bounds);
         if let Some(cut) = &element_state.cut
-            && let Some(line) = cut.fit(bounds.size.width, window, cx)
+            && let Some(line) = cut.fit(element_state.lines.first(), bounds.size.width, window, cx)
         {
             element_state.len = line.len();
             element_state.lines = smallvec![line];
@@ -700,6 +710,7 @@ pub struct InteractiveTextState {
     mouse_down_index: Rc<Cell<Option<usize>>>,
     hovered_index: Rc<Cell<Option<usize>>>,
     active_tooltip: Rc<RefCell<Option<ActiveTooltip>>>,
+    tooltip_source: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// InteractiveTest is a wrapper around StyledText that adds mouse interactions.
@@ -795,8 +806,12 @@ impl Element for InteractiveText {
 
                 if let Some(interactive_state) = interactive_state.as_mut() {
                     if self.tooltip_builder.is_some() {
-                        self.tooltip_id =
-                            set_tooltip_on_window(&interactive_state.active_tooltip, window);
+                        self.tooltip_id = set_tooltip_on_window(
+                            &interactive_state.active_tooltip,
+                            &interactive_state.tooltip_source,
+                            bounds,
+                            window,
+                        );
                     } else {
                         // If there is no longer a tooltip builder, remove the active tooltip.
                         interactive_state.active_tooltip.take();
@@ -861,20 +876,20 @@ impl Element for InteractiveText {
                                     }
 
                                     mouse_down.take();
-                                    window.refresh();
+                                    cx.notify(current_view);
                                 }
                             },
                         );
                     } else {
                         let hitbox = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                             if phase == DispatchPhase::Bubble
                                 && hitbox.is_hovered(window)
                                 && let Ok(mouse_down_index) =
                                     text_layout.index_for_position(event.position)
                             {
                                 mouse_down.set(Some(mouse_down_index));
-                                window.refresh();
+                                cx.notify(current_view);
                             }
                         });
                     }
@@ -916,14 +931,15 @@ impl Element for InteractiveText {
 
                     // Use bounds instead of testing hitbox since this is called during prepaint.
                     let check_is_hovered_during_prepaint = Rc::new({
-                        let source_bounds = hitbox.bounds;
+                        let source = interactive_state.tooltip_source.clone();
+                        source.set(hitbox.bounds);
                         let text_layout = text_layout.clone();
                         let pending_mouse_down = interactive_state.mouse_down_index.clone();
                         move |window: &Window| {
                             text_layout
                                 .index_for_position(window.mouse_position())
                                 .is_ok()
-                                && source_bounds.contains(&window.mouse_position())
+                                && source.get().contains(&window.mouse_position())
                                 && pending_mouse_down.get().is_none()
                         }
                     });

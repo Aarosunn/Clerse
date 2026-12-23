@@ -1,3 +1,462 @@
-//! DRIVERS: how the daemon talks to a coding agent (today only the `claude` CLI).
+//! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that. What a driver has to hold that
+//! the compiler does not check, and how to add a CLI: docs/spec/DRIVERS.md §8.
 
-pub mod claude;
+use crate::App;
+use crate::control::permissions::Verdict;
+use crate::data::store::ModelList;
+use crate::features::accounts::Cli;
+use crate::features::spawned::Calls;
+use crate::features::{agent_tools, folder};
+use clerse_protocol::{
+    AttachmentInput, Capabilities, Driver, EndReason, PermissionMode, UsageWindow,
+};
+use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+pub(crate) mod acp;
+pub(crate) mod claude;
+pub(crate) mod codex;
+pub(crate) mod event;
+#[cfg(test)]
+mod harm;
+mod json;
+pub(crate) mod process;
+mod rpc;
+#[cfg(test)]
+pub(crate) mod script;
+
+pub(crate) fn capabilities(driver: Driver) -> Capabilities {
+    match driver {
+        Driver::Claude => claude::capabilities(),
+        Driver::Codex => codex::capabilities(),
+        Driver::Antigravity => acp::capabilities(),
+        Driver::Unknown => Capabilities::default(),
+    }
+}
+
+pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
+    match driver {
+        Driver::Antigravity => acp::no_command(prompt),
+        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+    }
+}
+
+/// Does [`Origin::Fork`] open a copy? If not, only a turn that follows the session's last one may
+/// name it (ADR 0035).
+pub(crate) fn copies_sessions(driver: Driver) -> bool {
+    driver != Driver::Antigravity
+}
+
+pub(crate) trait Session {
+    async fn next(&mut self) -> Result<DriverEvent, Gone>;
+    fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
+    fn answer(&mut self, verdict: Verdict);
+    fn refuse(&mut self, ask: AskId, why: &str);
+    fn interrupt(&mut self) -> Stop;
+    fn agents_open(&self) -> bool {
+        false
+    }
+    fn report_due(&self) -> bool {
+        false
+    }
+    fn has_exited(&mut self) -> bool {
+        false
+    }
+    fn untold(&self) -> Vec<String> {
+        vec![]
+    }
+    fn stop_task(&mut self, task: &str);
+    fn ask(&mut self, _question: Question) {}
+    async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        Vec::new()
+    }
+    fn leaves(&self) -> bool {
+        false
+    }
+    fn kill(&mut self);
+    fn may_run(&self) -> Option<&'static str> {
+        None
+    }
+    async fn close(self)
+    where
+        Self: Sized,
+    {
+    }
+    fn fits(was: &Setup, wanted: &Setup) -> bool;
+    fn pid(&self) -> Option<u32>;
+    fn users(&self) -> Option<Users> {
+        None
+    }
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Users(Arc<()>);
+
+impl Users {
+    pub(crate) fn sessions(&self, own: usize) -> usize {
+        Arc::strong_count(&self.0).saturating_sub(1 + own)
+    }
+}
+
+pub(crate) enum Question {
+    Usage(oneshot::Sender<Vec<UsageWindow>>),
+    Context(oneshot::Sender<ContextNow>),
+    Models(oneshot::Sender<ModelList>),
+}
+
+pub(crate) enum Stop {
+    Asked(Duration),
+    MustKill,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Setup {
+    pub cli: Cli,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub purpose: Purpose,
+    pub chat_key: String,
+    pub agent_tools: bool,
+    pub own_settings: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Purpose {
+    Chat {
+        mode: PermissionMode,
+    },
+    /// ADR 0007: nothing it asks for is ever allowed.
+    Aside,
+    /// ADR 0014: as [`Self::Aside`], without tools, and nothing is kept.
+    Describe,
+    /// ADR 0033: it gets no message, so it runs nothing, and nothing is kept.
+    Question,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Origin {
+    New,
+    /// A copy, up to `at` if that is known: two branches would write into one transcript (ADR
+    /// 0001). The session itself where [`copies_sessions`] says no.
+    Fork {
+        session_id: String,
+        at: Option<String>,
+    },
+}
+
+impl Origin {
+    pub(crate) fn from(session_id: Option<String>, at: Option<String>) -> Self {
+        match session_id {
+            Some(session_id) => Origin::Fork { session_id, at },
+            None => Origin::New,
+        }
+    }
+}
+
+pub(crate) struct Prompt {
+    pub text: String,
+    pub attachments: Vec<AttachmentInput>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Gone {
+    pub reason: EndReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum NotOpen {
+    Failed(Gone),
+    SessionGone(String),
+}
+
+impl NotOpen {
+    pub(crate) fn into_gone(self) -> Gone {
+        match self {
+            NotOpen::Failed(gone) => gone,
+            NotOpen::SessionGone(message) => Gone {
+                reason: EndReason::CliError,
+                message,
+            },
+        }
+    }
+}
+
+impl From<Gone> for NotOpen {
+    fn from(gone: Gone) -> Self {
+        NotOpen::Failed(gone)
+    }
+}
+
+pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
+    match was.cli.driver {
+        Driver::Claude => claude::ClaudeSession::fits(was, wanted),
+        Driver::Codex => codex::CodexSession::fits(was, wanted),
+        Driver::Antigravity => acp::AcpSession::fits(was, wanted),
+        Driver::Unknown => false,
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct NotSent;
+
+pub(crate) enum AnySession {
+    Claude(Box<claude::ClaudeSession>),
+    Codex(Box<codex::CodexSession>),
+    Acp(Box<acp::AcpSession>),
+    #[cfg(test)]
+    Script(script::ScriptSession),
+}
+
+pub(crate) async fn ask_once<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    question: impl FnOnce(oneshot::Sender<T>) -> Question,
+) -> Option<T> {
+    let (tell, answer) = oneshot::channel();
+    let answer = async { answer.await.ok() };
+    ask_all(app, setup, origin, [question(tell)], answer).await?
+}
+
+pub(crate) async fn ask_all<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    questions: impl IntoIterator<Item = Question>,
+    answers: impl Future<Output = T>,
+) -> Option<T> {
+    let mut session = (AnySession::open(app, setup, origin).await)
+        .map_err(NotOpen::into_gone)
+        .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
+        .ok()?;
+    for question in questions {
+        session.ask(question);
+    }
+    let read = async move {
+        session.ended().await;
+        drop(session);
+        std::future::pending::<Infallible>().await
+    };
+    tokio::select! {
+        biased;
+        said = answers => Some(said),
+        never = read => match never {},
+    }
+}
+
+fn folder_is_there(folder: &Path, driver: Driver) -> Result<(), Gone> {
+    let shown = folder.display();
+    let speaks_json = matches!(driver, Driver::Codex | Driver::Antigravity);
+    let message = match folder.metadata() {
+        Ok(there) if there.is_dir() && speaks_json && folder.to_str().is_none() => format!(
+            "The name of the folder {shown} is not UTF-8, and {driver:?} is told its folder in JSON, \
+             which has no place for that. Rename the folder, then send again."
+        ),
+        Ok(there) if there.is_dir() => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            format!("The folder {shown} cannot be opened: {e}")
+        }
+        Ok(_) | Err(_) => format!(
+            "The folder {shown} is not there: it was moved, renamed or deleted. Put it back, then \
+             send again."
+        ),
+    };
+    Err(Gone {
+        reason: EndReason::SpawnFailed,
+        message,
+    })
+}
+
+macro_rules! each {
+    ($any:expr, $s:ident => $call:expr) => {
+        match $any {
+            AnySession::Claude($s) => $call,
+            AnySession::Codex($s) => $call,
+            AnySession::Acp($s) => $call,
+            #[cfg(test)]
+            AnySession::Script($s) => $call,
+        }
+    };
+}
+
+impl AnySession {
+    pub(crate) async fn open(
+        app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+    ) -> Result<AnySession, NotOpen> {
+        folder_is_there(&setup.cwd, setup.cli.driver)?;
+        match setup.cli.driver {
+            Driver::Claude => {
+                let tools = agent_tools::give(app, setup);
+                let mut now = setup.clone();
+                let held = folder::settings_held(app, &now.cwd);
+                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
+                    if matches!(now.purpose, Purpose::Chat { .. }) {
+                        return Err(NotOpen::Failed(Gone {
+                            reason: EndReason::CliError,
+                            message: claude::CHANGED_AT_START.into(),
+                        }));
+                    }
+                    eprintln!(
+                        "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
+                        now.cwd.display()
+                    );
+                    now.own_settings = false;
+                }
+                let held = now.own_settings.then(|| Box::new(held) as claude::Held);
+                claude::ClaudeSession::open(&now, origin, tools, held)
+                    .map(|s| AnySession::Claude(Box::new(s)))
+                    .map_err(NotOpen::Failed)
+            }
+            Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Codex(Box::new(s))),
+            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
+                Err(NotOpen::Failed(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "What Antigravity reads from this folder changed while it was starting, so \
+                              nothing was sent. Send again: you are asked about it first."
+                            .into(),
+                }))
+            }
+            Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Acp(Box::new(s))),
+            Driver::Unknown => Err(NotOpen::Failed(Gone {
+                reason: EndReason::SpawnFailed,
+                message: "this account's CLI cannot run a turn yet".into(),
+            })),
+        }
+    }
+
+    pub(crate) fn files_since(&self) -> Option<i64> {
+        match self {
+            AnySession::Claude(s) => Some(s.opened_at()),
+            AnySession::Codex(_) | AnySession::Acp(_) => None,
+            #[cfg(test)]
+            AnySession::Script(_) => Some(0),
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        each!(self, s => s.next().await)
+    }
+
+    pub(crate) fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
+        each!(self, s => s.send(prompt, setup))
+    }
+
+    pub(crate) fn answer(&mut self, verdict: Verdict) {
+        each!(self, s => s.answer(verdict));
+    }
+
+    pub(crate) fn refuse(&mut self, ask: AskId, why: &str) {
+        each!(self, s => s.refuse(ask, why));
+    }
+
+    pub(crate) fn interrupt(&mut self) -> Stop {
+        each!(self, s => s.interrupt())
+    }
+
+    pub(crate) fn agents_open(&self) -> bool {
+        each!(self, s => s.agents_open())
+    }
+
+    pub(crate) fn report_due(&self) -> bool {
+        each!(self, s => s.report_due())
+    }
+
+    pub(crate) fn has_exited(&mut self) -> bool {
+        each!(self, s => s.has_exited())
+    }
+
+    pub(crate) fn untold(&self) -> Vec<String> {
+        each!(self, s => s.untold())
+    }
+
+    pub(crate) fn stop_task(&mut self, task: &str) {
+        each!(self, s => s.stop_task(task));
+    }
+
+    pub(crate) fn ask(&mut self, question: Question) {
+        each!(self, s => s.ask(question));
+    }
+
+    pub(crate) async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        each!(self, s => s.end_left().await)
+    }
+
+    pub(crate) fn leaves(&self) -> bool {
+        each!(self, s => s.leaves())
+    }
+
+    pub(crate) fn kill(&mut self) {
+        each!(self, s => s.kill());
+    }
+
+    pub(crate) fn may_run(&self) -> Option<&'static str> {
+        each!(self, s => s.may_run())
+    }
+
+    pub(crate) async fn close(self) {
+        match self {
+            AnySession::Claude(s) => s.close().await,
+            AnySession::Codex(s) => s.close().await,
+            AnySession::Acp(s) => s.close().await,
+            #[cfg(test)]
+            AnySession::Script(s) => s.close().await,
+        }
+    }
+
+    pub(crate) async fn ended(&mut self) -> Gone {
+        loop {
+            if let Err(gone) = self.next().await {
+                return gone;
+            }
+        }
+    }
+
+    pub(crate) fn pid(&self) -> Option<u32> {
+        each!(self, s => s.pid())
+    }
+
+    pub(crate) fn users(&self) -> Option<Users> {
+        each!(self, s => s.users())
+    }
+
+    pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        each!(self, s => s.agent_calls())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn a_folder_whose_name_is_not_utf8_is_refused_where_it_would_be_sent_as_json() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir(&folder).unwrap();
+        for driver in [Driver::Codex, Driver::Antigravity] {
+            let gone = folder_is_there(&folder, driver).unwrap_err();
+            assert_eq!(gone.reason, EndReason::SpawnFailed);
+            assert!(gone.message.contains("not UTF-8"), "{}", gone.message);
+        }
+        assert_eq!(folder_is_there(&folder, Driver::Claude), Ok(()));
+        let named = root.path().join("café");
+        std::fs::create_dir(&named).unwrap();
+        assert_eq!(folder_is_there(&named, Driver::Codex), Ok(()));
+    }
+}

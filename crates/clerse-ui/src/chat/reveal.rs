@@ -1,55 +1,24 @@
-//! A streamed reply shown the page's way (ux.html demo `demoStep`, `.cwin .prose .w`): words come
-//! in at a steady pace, not in the lumps the CLI sends them in, and each fades in as it lands.
-//!
-//! The reply's text arrives in deltas of any size at any time; what is shown runs behind it at
-//! [`BASE_CPS`], faster when it falls behind so the backlog is gone within about [`CATCH_UP`]
-//! seconds, and never ahead of it. The newest [`FADE`] seconds of text fade from transparent to
-//! full (a ramp over the last `rate * FADE` characters: each character is full [`FADE`] seconds
-//! after it landed).
-//!
-//! Pure: blocks and seconds in, blocks and lengths out. Lengths count the bytes of the visible
-//! text (`text_bytes`), cut on character boundaries.
+//! A streamed reply shown at a steady pace, not in the lumps the CLI sends: at [`BASE_CPS`], faster
+//! when it falls behind. A word lands whole and fades in as one; the last one received waits at
+//! most [`WORD_WAIT`] for its end.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
-use clerse_theme::components::{Block, Inline, ListItem};
+use clerse_theme::components::{
+    Block, Blocks, FADE_PIECES, Fade, Inline, ListItem, block_bytes, inlines_bytes, text_bytes,
+};
+use clerse_theme::motion::WORD_IN;
 
-/// Steady pace, characters per second: the page streams one or two words every 40-110 ms
-/// (about 18 words, ~110 characters, a second).
 pub const BASE_CPS: f32 = 110.;
-/// A backlog is shown within about this many seconds: the pace rises with it.
 pub const CATCH_UP: f32 = 0.4;
-/// How long a character takes to fade in (`.cwin .prose .w { animation: word .34s }`).
-pub const FADE: f32 = 0.34;
-/// A frame longer than this (the app was busy or hidden) counts as this long, so a stall is not
-/// followed by a jump.
+pub const FADE: f32 = WORD_IN.ms as f32 / 1000.;
+pub const WORD_WAIT: f32 = 0.25;
+const LAND_GAP: f32 = FADE / (FADE_PIECES - 1) as f32;
+const LONG_WORD: f32 = 24.;
 const MAX_STEP: f32 = 0.1;
+const FIRST_STEP: f32 = 1. / 60.;
 
-/// The bytes of text `blocks` show: inline runs, code block text, table cells.
-pub fn text_bytes(blocks: &[Block]) -> usize {
-    blocks.iter().map(block_bytes).sum()
-}
-
-fn inlines_bytes(v: &[Inline]) -> usize {
-    v.iter().map(|i| i.text.len()).sum()
-}
-
-fn block_bytes(b: &Block) -> usize {
-    match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
-        Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
-        Block::CodeBlock { text, .. } => text.len(),
-        Block::Quote(inner) => text_bytes(inner),
-        Block::Rule => 0,
-        Block::Table { header, rows } => {
-            let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
-            cells(header) + rows.iter().map(cells).sum::<usize>()
-        }
-    }
-}
-
-/// The largest char boundary of `s` at or below `n`.
 fn floor(s: &str, n: usize) -> usize {
     let mut n = n.min(s.len());
     while !s.is_char_boundary(n) {
@@ -58,12 +27,16 @@ fn floor(s: &str, n: usize) -> usize {
     n
 }
 
-/// `blocks` with only their first `n` bytes of text (see [`text_bytes`]): what is shown of a
-/// reply while it is revealed. A block is left out until a byte of it is due; a table and a rule
-/// come whole once reached.
-pub fn take_text(blocks: &[Block], n: usize) -> Vec<Block> {
+pub fn take_text(blocks: &Blocks, n: usize) -> Blocks {
     let mut left = n;
-    take_blocks(blocks, &mut left)
+    let whole = blocks.iter().take_while(|b| {
+        let bytes = block_bytes(b);
+        let whole = bytes < left;
+        left -= if whole { bytes } else { 0 };
+        whole
+    });
+    let whole = whole.count();
+    blocks.cut_after(whole, |after| take_blocks(after, &mut left))
 }
 
 fn take_blocks(blocks: &[Block], left: &mut usize) -> Vec<Block> {
@@ -141,111 +114,239 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
         }
         Block::Quote(inner) => Block::Quote(take_blocks(inner, left)),
         Block::Rule => Block::Rule,
-        Block::Table { .. } => {
-            *left = left.saturating_sub(block_bytes(b));
-            b.clone()
+        Block::Table { header, rows } => {
+            let mut cells =
+                |r: &Vec<Vec<Inline>>| r.iter().map(|c| take_inlines(c, left)).collect();
+            let header = cells(header);
+            let mut taken = vec![];
+            for r in rows {
+                let r: Vec<_> = cells(r);
+                if r.iter().all(Vec::is_empty) {
+                    break;
+                }
+                taken.push(r);
+            }
+            Block::Table {
+                header,
+                rows: taken,
+            }
         }
     }
 }
 
-/// One reply being revealed: how much of it shows, the pace it runs at, and when its newest
-/// text landed (for the fade).
+fn breaks(a: char, b: char) -> bool {
+    !b.is_whitespace() && (a.is_whitespace() || is_wide(a) || is_wide(b))
+}
+
+fn is_wide(c: char) -> bool {
+    matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Word {
+    pub start: usize,
+    pub end: usize,
+    pub whole: bool,
+}
+
+pub fn word_at<'a>(blocks: impl IntoIterator<Item = &'a Block>, at: usize) -> Word {
+    let mut f = Finder {
+        at,
+        pos: 0,
+        start: 0,
+        end: None,
+        prev: None,
+    };
+    f.blocks(blocks);
+    Word {
+        start: f.start,
+        end: f.end.unwrap_or(f.pos),
+        whole: f.end.is_some() || f.prev.is_none_or(|c| c.is_whitespace() || is_wide(c)),
+    }
+}
+
+struct Finder {
+    at: usize,
+    pos: usize,
+    start: usize,
+    end: Option<usize>,
+    prev: Option<char>,
+}
+
+impl Finder {
+    fn mark(&mut self, p: usize) {
+        if p <= self.at {
+            self.start = p;
+        } else if self.end.is_none() {
+            self.end = Some(p);
+        }
+    }
+
+    fn part(&mut self) {
+        self.mark(self.pos);
+        self.prev = None;
+    }
+
+    fn text(&mut self, s: &str) {
+        if self.end.is_some() {
+            return;
+        }
+        for (i, c) in s.char_indices() {
+            if self.prev.is_some_and(|p| breaks(p, c)) {
+                self.mark(self.pos + i);
+                if self.end.is_some() {
+                    return;
+                }
+            }
+            self.prev = Some(c);
+        }
+        self.pos += s.len();
+    }
+
+    fn inlines(&mut self, v: &[Inline]) {
+        for i in v {
+            self.text(&i.text);
+        }
+    }
+
+    fn blocks<'a>(&mut self, blocks: impl IntoIterator<Item = &'a Block>) {
+        for b in blocks {
+            let bytes = block_bytes(b);
+            if bytes == 0 {
+                continue;
+            }
+            self.part();
+            if self.end.is_some() {
+                return;
+            }
+            if self.pos + bytes <= self.at {
+                self.pos += bytes;
+                continue;
+            }
+            match b {
+                Block::Paragraph(v) | Block::Heading { inlines: v, .. } => self.inlines(v),
+                Block::List { items, .. } => {
+                    for i in items {
+                        self.blocks(&i.blocks);
+                    }
+                }
+                Block::CodeBlock { text, .. } => self.text(text),
+                Block::Quote(inner) => self.blocks(inner),
+                Block::Rule => {}
+                Block::Table { header, rows } => {
+                    for cell in header.iter().chain(rows.iter().flatten()) {
+                        if inlines_bytes(cell) > 0 {
+                            self.part();
+                            self.inlines(cell);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reveal {
-    /// Bytes shown (fractional between frames).
-    shown: f32,
-    /// Seconds of the last step.
-    at: Option<f64>,
-    /// (seconds, bytes shown then) for the last [`FADE`] seconds, oldest first, plus the one
-    /// before them: where the text stood `FADE` seconds ago is where the fade starts.
-    trail: std::collections::VecDeque<(f64, f32)>,
-    /// Seconds when the newest shown byte landed.
-    landed: f64,
+    paced: f32,
+    shown: usize,
+    at: f64,
+    full: usize,
+    landed: VecDeque<(f64, usize)>,
+    waits: Option<(usize, f64)>,
+    resting: bool,
 }
 
 impl Reveal {
-    /// A reply first seen while it streams, with `already` bytes in it, at `now` seconds: those
-    /// show at once and in full (the window opened on a reply under way), what comes after is
-    /// paced.
     pub fn new(already: usize, now: f64) -> Self {
         Reveal {
-            shown: already as f32,
-            at: Some(now),
-            trail: [(now - f64::from(FADE), already as f32)].into(),
-            landed: f64::NEG_INFINITY,
+            paced: already as f32,
+            shown: already,
+            at: now,
+            full: already,
+            landed: VecDeque::new(),
+            waits: None,
+            resting: false,
         }
     }
 
-    /// Move on to `now` seconds with `total` bytes received.
-    pub fn step(&mut self, total: usize, now: f64) {
-        let total = total as f32;
-        let dt = self
-            .at
-            .map_or(0., |at| (now - at) as f32)
-            .clamp(0., MAX_STEP);
-        self.at = Some(now);
+    pub fn step<'a, B>(&mut self, blocks: B, streaming: bool, now: f64)
+    where
+        B: Copy + IntoIterator<Item = &'a Block>,
+    {
+        let total = text_bytes(blocks);
+        let mut dt = ((now - self.at) as f32).clamp(0., MAX_STEP);
+        if self.resting && total > self.shown {
+            dt = dt.min(FIRST_STEP);
+        }
+        self.at = now;
         if self.shown > total {
-            // The text shrank (an edit, a retry in place): show what there is, nothing fades.
-            self.shown = total;
-            self.trail.clear();
+            (self.shown, self.full) = (total, total);
+            self.landed.clear();
         }
-        let rate = BASE_CPS.max((total - self.shown) / CATCH_UP);
-        let was = self.shown;
-        self.shown = (self.shown + rate * dt).min(total);
-        if self.shown > was {
-            self.landed = now;
+        let all = total as f32;
+        self.paced = self.paced.min(all);
+        let rate = BASE_CPS.max((all - self.paced) / CATCH_UP);
+        self.paced = (self.paced + rate * dt).min(all);
+        while let Some(&(at, to)) = self.landed.front()
+            && now - at >= f64::from(FADE)
+        {
+            self.full = to;
+            self.landed.pop_front();
         }
-        self.trail.push_back((now, self.shown));
-        let since = now - f64::from(FADE);
-        while self.trail.len() > 1 && self.trail[1].0 <= since {
-            self.trail.pop_front();
-        }
-    }
-
-    /// Bytes to show now.
-    pub fn shown(&self) -> usize {
-        self.shown as usize
-    }
-
-    /// What shows at `now` (the time of the last step): the first `shown` bytes, the ones after
-    /// `fade_from` fading in.
-    pub fn view(&self) -> Shown {
-        let now = self.at.unwrap_or(0.);
-        let since = now - f64::from(FADE);
-        // Where the text stood FADE seconds ago (between two samples, by time).
-        let from = match (self.trail.front(), self.trail.get(1)) {
-            (Some(&(t0, s0)), Some(&(t1, s1))) if t0 < since && since < t1 => {
-                s0 + (s1 - s0) * ((since - t0) / (t1 - t0)) as f32
+        let last = self.landed.back().map_or(f64::NEG_INFINITY, |l| l.0);
+        if self.paced > self.shown as f32 && now - last >= f64::from(LAND_GAP) {
+            let to = self.due(blocks, streaming);
+            if to > self.shown {
+                self.shown = to;
+                self.landed.push_back((now, to));
+                self.paced = self.paced.max(to as f32 - LONG_WORD);
             }
-            (Some(&(_, s0)), _) => s0,
-            (None, _) => self.shown,
+        }
+        self.resting = self.settled(total);
+    }
+
+    fn due<'a>(&mut self, blocks: impl IntoIterator<Item = &'a Block>, streaming: bool) -> usize {
+        let word = word_at(blocks, self.paced.ceil() as usize - 1);
+        if word.whole || !streaming || self.shown > word.start {
+            self.waits = None;
+            return word.end;
+        }
+        let since = match self.waits {
+            Some((start, since)) if start == word.start => since,
+            _ => self.at,
         };
-        let newest = (((now - self.landed) / f64::from(FADE)) as f32).clamp(0., 1.);
-        let shown = self.shown();
-        Shown {
-            shown,
-            fade_from: (from as usize).min(shown),
-            newest,
+        self.waits = Some((word.start, since));
+        if self.at - since >= f64::from(WORD_WAIT) {
+            word.end
+        } else {
+            word.start
         }
     }
 
-    /// Everything received shows and has faded in.
+    pub fn view(&self) -> Shown {
+        let mut from = self.full;
+        let words = self.landed.iter().map(|&(at, to)| {
+            let bytes = to - std::mem::replace(&mut from, to);
+            (bytes, WORD_IN.at((self.at - at) as f32 * 1000.))
+        });
+        Shown {
+            shown: self.shown,
+            fade: Fade::new(words),
+        }
+    }
+
     fn settled(&self, total: usize) -> bool {
-        let v = self.view();
-        v.shown >= total && (v.fade_from >= v.shown || v.newest >= 1.)
+        self.shown >= total && self.landed.is_empty()
     }
 }
 
-/// What a window shows of one reply this frame: its first `shown` bytes; those from `fade_from`
-/// on fade in, from full opacity at `fade_from` down to `newest` (0..1) at the last byte.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
     pub shown: usize,
-    pub fade_from: usize,
-    pub newest: f32,
+    pub fade: Fade,
 }
 
-/// The replies of a window being revealed, by key.
 #[derive(Debug)]
 pub struct Reveals<K> {
     replies: HashMap<K, Reveal>,
@@ -260,22 +361,24 @@ impl<K> Default for Reveals<K> {
 }
 
 impl<K: Copy + Eq + Hash> Reveals<K> {
-    /// Step every reply to `now` (seconds). `replies`: each reply in the window as (key, bytes
-    /// received, still streaming). A reply first seen streaming starts with what it already has;
-    /// one first seen finished is never paced. A reveal ends once a finished reply shows
-    /// everything and has faded in. Returns what to show of each paced reply (any in it wants
-    /// another frame).
-    pub fn step(&mut self, replies: &[(K, usize, bool)], now: f64) -> HashMap<K, Shown> {
+    pub fn paces(&self, key: K) -> bool {
+        self.replies.keys().any(|k| *k == key)
+    }
+
+    pub fn step<'a, B>(&mut self, replies: &[(K, B, bool)], now: f64) -> HashMap<K, Shown>
+    where
+        B: Copy + IntoIterator<Item = &'a Block>,
+    {
         let mut out = HashMap::new();
         let mut keep = HashMap::new();
-        for &(key, total, streaming) in replies {
+        for &(key, blocks, streaming) in replies {
             let mut r = match self.replies.remove(&key) {
                 Some(r) => r,
-                None if streaming => Reveal::new(total, now),
+                None if streaming => Reveal::new(text_bytes(blocks), now),
                 None => continue,
             };
-            r.step(total, now);
-            if !streaming && r.settled(total) {
+            r.step(blocks, streaming, now);
+            if !streaming && r.resting {
                 continue;
             }
             out.insert(key, r.view());
@@ -283,6 +386,10 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
         }
         self.replies = keep;
         out
+    }
+
+    pub fn moving(&self) -> bool {
+        self.replies.values().any(|r| !r.resting)
     }
 }
 
@@ -292,6 +399,10 @@ mod tests {
 
     fn para(t: &str) -> Block {
         Block::Paragraph(vec![Inline::plain(t)])
+    }
+
+    fn shared(blocks: &[Block]) -> Blocks {
+        blocks.to_vec().into()
     }
 
     #[test]
@@ -308,11 +419,10 @@ mod tests {
             },
         ];
         assert_eq!(text_bytes(&blocks), 7 + 4 + 10);
-        // "h" + "é" is 3 bytes; 2 would split the é.
-        assert_eq!(take_text(&blocks, 2), vec![para("h")]);
-        assert_eq!(take_text(&blocks, 3), vec![para("hé")]);
+        assert_eq!(take_text(&shared(&blocks), 2), vec![para("h")]);
+        assert_eq!(take_text(&shared(&blocks), 3), vec![para("hé")]);
         assert_eq!(
-            take_text(&blocks, 9),
+            take_text(&shared(&blocks), 9),
             vec![
                 para("héllo "),
                 Block::Heading {
@@ -322,7 +432,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            take_text(&blocks, 14),
+            take_text(&shared(&blocks), 14),
             vec![
                 blocks[0].clone(),
                 blocks[1].clone(),
@@ -332,8 +442,16 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(take_text(&blocks, 100), blocks);
-        assert_eq!(take_text(&blocks, 0), vec![]);
+        assert_eq!(take_text(&shared(&blocks), 100), blocks);
+        assert_eq!(take_text(&shared(&blocks), 0), vec![]);
+    }
+
+    #[test]
+    fn take_text_copies_only_the_block_that_is_cut() {
+        let blocks = shared(&[para("one "), para("two "), para("three")]);
+        let taken = take_text(&blocks, 10);
+        assert_eq!(taken, [para("one "), para("two "), para("th")]);
+        assert!((0..2).all(|i| std::ptr::eq(&taken[i], &blocks[i])));
     }
 
     #[test]
@@ -355,7 +473,8 @@ mod tests {
                 },
             ],
         };
-        let Block::List { items, .. } = &take_text(std::slice::from_ref(&list), 4)[0] else {
+        let Block::List { items, .. } = &take_text(&shared(std::slice::from_ref(&list)), 4)[0]
+        else {
             panic!("a list")
         };
         assert_eq!(items.len(), 2);
@@ -369,22 +488,192 @@ mod tests {
         assert_eq!(items[1].task, Some(false));
     }
 
-    /// The page's pace: words arrive steadily; a lump the CLI sends at once is spread out.
+    #[test]
+    fn a_table_comes_cell_by_cell() {
+        let row = |a: &str, b: &str| vec![vec![Inline::plain(a)], vec![Inline::plain(b)]];
+        let table = Block::Table {
+            header: row("Key", "Does"),
+            rows: vec![row("j", "down"), row("k", "up")],
+        };
+        let Block::Table { header, rows } = &take_text(&shared(std::slice::from_ref(&table)), 8)[0]
+        else {
+            panic!("a table")
+        };
+        assert_eq!(header, &row("Key", "Does"));
+        assert_eq!(rows, &[vec![vec![Inline::plain("j")], vec![]]]);
+        assert_eq!(
+            take_text(&shared(std::slice::from_ref(&table)), 100),
+            vec![table]
+        );
+    }
+
+    #[test]
+    fn a_word_ends_at_a_space_a_block_and_between_chinese_characters() {
+        let word = |blocks: &[Block], at| {
+            let w = word_at(blocks, at);
+            (w.start, w.end, w.whole)
+        };
+        let two = [para("Each mes"), para("sage")];
+        assert_eq!(word(&two, 0), (0, 5, true), "with its space");
+        assert_eq!(word(&two, 5), (5, 8, true), "the block ends");
+        assert_eq!(word(&two, 9), (8, 12, false), "the text ends, not the word");
+        let styled = [Block::Paragraph(vec![
+            Inline::plain("un").bold(),
+            Inline::plain("done, then"),
+        ])];
+        assert_eq!(word(&styled, 1), (0, 8, true));
+        assert_eq!(word(&styled, 6), (0, 8, true));
+        let mixed = [para("see \u{6587}\u{4ef6}a.rs now")];
+        assert_eq!(word(&mixed, 4), (4, 7, true));
+        assert_eq!(word(&mixed, 7), (7, 10, true));
+        assert_eq!(word(&mixed, 10), (10, 15, true));
+        let list = [Block::List {
+            ordered: false,
+            start: 1,
+            items: ["one", "two"]
+                .map(|t| ListItem {
+                    task: None,
+                    blocks: vec![para(t)],
+                })
+                .into(),
+        }];
+        assert_eq!(word(&list, 2), (0, 3, true), "the item ends");
+    }
+
+    fn flat(blocks: &[Block]) -> String {
+        let one = |v: &[Inline]| v.iter().map(|i| i.text.as_str()).collect::<String>();
+        let Block::Paragraph(v) = &blocks[0] else {
+            panic!("one paragraph")
+        };
+        one(v)
+    }
+
+    fn played(text: &str, pieces: &[(f64, usize)]) -> Vec<(f64, Shown, bool)> {
+        let mut r = Reveal::new(0, 0.);
+        let mut out = vec![];
+        for f in 1..1200 {
+            let t = f64::from(f) / 60.;
+            let got = pieces.iter().rfind(|p| p.0 <= t).map_or(0, |p| p.1);
+            let blocks = [para(&text[..got])];
+            assert_eq!(flat(&blocks).len(), text_bytes(&blocks));
+            r.step(&blocks, got < text.len(), t);
+            out.push((t, r.view(), got == text.len()));
+            if got == text.len() && r.resting {
+                return out;
+            }
+        }
+        panic!("it never rests");
+    }
+
+    fn opacities(s: &Shown) -> Vec<f32> {
+        let mut out = vec![1.; s.shown];
+        let mut end = s.shown;
+        for (bytes, alpha) in s.fade.pieces().collect::<Vec<_>>().into_iter().rev() {
+            out[end - bytes..end].fill(alpha);
+            end -= bytes;
+        }
+        out
+    }
+
+    #[test]
+    fn words_land_whole_and_fade_in_as_one() {
+        let text =
+            "Each message row has a parent_id; a branch is a second child of the same reply. "
+                .repeat(6);
+        let pieces: Vec<_> = (0..=text.len().div_ceil(7))
+            .map(|i| (i as f64 * 0.03, (i * 7).min(text.len())))
+            .collect();
+        let mut before: Vec<f32> = vec![];
+        for (t, s, _) in played(&text, &pieces) {
+            let now = opacities(&s);
+            assert!(now.len() >= before.len(), "nothing goes away");
+            for (i, a) in now.iter().enumerate() {
+                match before.get(i) {
+                    Some(b) => assert!(a >= b, "byte {i} at {t}: {b} to {a}"),
+                    None => assert_eq!(*a, 0., "byte {i} lands unseen at {t}"),
+                }
+            }
+            assert!(
+                s.shown == 0 || text[..s.shown].ends_with(' '),
+                "cut in a word at {t}: {:?}",
+                &text[..s.shown]
+            );
+            let mut at = 0;
+            for word in text[..s.shown].split_inclusive(' ') {
+                let of = &now[at..at + word.len()];
+                assert!(of.iter().all(|a| a == &of[0]), "{word:?} at {t}: {of:?}");
+                at += word.len();
+            }
+            before = now;
+        }
+        assert!(before.iter().all(|a| *a == 1.) && before.len() == text.len());
+    }
+
+    #[test]
+    fn a_word_that_grows_goes_on_without_a_jump() {
+        let text = "Each message";
+        let shows = played(text, &[(0., 8), (2., text.len())]);
+        let first = shows.iter().find(|s| s.1.shown > 5).unwrap();
+        assert_eq!(first.1.shown, 8, "\"mes\"");
+        let held = first.0 - shows.iter().find(|s| s.1.shown == 5).unwrap().0;
+        assert!(held < f64::from(WORD_WAIT) + 0.1, "{held}");
+        assert!(held > f64::from(WORD_WAIT) - 0.1, "{held}");
+        let rest = shows.iter().find(|s| s.1.shown == text.len()).unwrap();
+        assert!(rest.0 - 2. < 0.05, "no second wait: {}", rest.0);
+        assert_eq!(opacities(&rest.1)[7..9], [1., 0.]);
+        let shows = played(text, &[(0., 8), (0.1, text.len())]);
+        assert!(
+            shows
+                .iter()
+                .all(|s| [0, 5, text.len()].contains(&s.1.shown))
+        );
+    }
+
+    #[test]
+    fn a_long_word_does_not_hold_the_text_back() {
+        let path =
+            "/home/user/projects/clerse/crates/clerse-ui/src/chat/window/reveal.rs ".repeat(2);
+        let path = path.trim_end().replace(' ', "/");
+        let text = format!("See {path} for more of it.");
+        let shows = played(&text, &[(0., text.len())]);
+        let at = |n: usize| shows.iter().find(|s| s.1.shown >= n).unwrap().0;
+        assert_eq!(
+            shows
+                .iter()
+                .filter(|s| s.1.shown > 4)
+                .map(|s| s.1.shown)
+                .min(),
+            Some(4 + path.len() + 1),
+            "it lands whole"
+        );
+        assert!(at(text.len()) - at(5) < 0.5, "the words after it follow");
+        let endless = "x".repeat(400);
+        let pieces: Vec<_> = (0..=40)
+            .map(|i| (f64::from(i) * 0.1, i as usize * 10))
+            .collect();
+        for (t, s, _) in played(&endless, &pieces) {
+            let got = pieces.iter().rfind(|p| p.0 <= t - 0.35).map_or(0, |p| p.1);
+            assert!(s.shown >= got, "{} of {got} at {t}", s.shown);
+        }
+        let shows = played(&"\u{6587}\u{4ef6}\u{5939}".repeat(40), &[(0., 360)]);
+        for s in shows.windows(2) {
+            assert!(s[1].1.shown - s[0].1.shown <= 36, "{:?}", s[1]);
+        }
+    }
+
     #[test]
     fn a_lump_of_text_is_shown_at_a_steady_pace_not_at_once() {
+        let blocks = [para(&"words ".repeat(50))];
         let mut r = Reveal::new(0, 0.);
         let mut shown = vec![];
-        // 300 bytes land in one delta; 60 frames a second.
         for f in 1..=120 {
-            r.step(300, f as f64 / 60.);
-            shown.push(r.shown());
+            r.step(&blocks, true, f64::from(f) / 60.);
+            shown.push(r.view().shown);
         }
         assert!(shown[0] > 0 && shown[0] < 30, "first frame: {}", shown[0]);
-        // Every frame adds a little (at most a 13th of the backlog a frame), nothing jumps.
-        for w in shown.windows(2) {
-            assert!(w[1] - w[0] <= 13, "{shown:?}");
+        for w in shown.windows(3) {
+            assert!(w[2] - w[0] <= 2 * 13 + 6, "{shown:?}");
         }
-        // The backlog is gone in well under the page's own pace (50 words, ~2.7 s there).
         let at = shown
             .iter()
             .position(|&s| s == 300)
@@ -394,79 +683,63 @@ mod tests {
 
     #[test]
     fn a_reply_never_shows_more_than_arrived_and_follows_a_shrink() {
+        let text = |n: usize| [para(&"a ".repeat(n / 2))];
         let mut r = Reveal::new(10, 0.);
         assert_eq!(
-            r.shown(),
+            r.view().shown,
             10,
             "what a reply had when first seen shows at once"
         );
-        assert_eq!(r.view().fade_from, 10, "and in full");
-        r.step(12, 1.);
-        assert_eq!(r.shown(), 12);
-        r.step(5, 1.);
-        assert_eq!(r.shown(), 5);
-        // A long stall does not jump: one step counts as MAX_STEP at most.
-        r.step(10_000, 6.);
-        assert!(r.shown() < 5 + 10_000 / 4, "{}", r.shown());
+        assert_eq!(r.view().fade, Fade::default(), "and in full");
+        r.step(&text(12), true, 1.);
+        assert_eq!(r.view().shown, 12);
+        r.step(&text(6), true, 1.);
+        assert_eq!(r.view().shown, 6);
+        assert_eq!(r.view().fade, Fade::default());
+        r.step(&text(10_000), true, 6.);
+        assert!(r.view().shown < 6 + 10_000 / 4, "{:?}", r.view());
     }
 
-    /// Each character is full FADE seconds after it landed: the fade starts where the text stood
-    /// FADE seconds ago, and the newest byte is transparent as it lands, full FADE seconds later.
     #[test]
-    fn the_fade_covers_what_landed_in_the_last_fade_seconds() {
-        let mut r = Reveal::new(0, 0.);
+    fn a_reply_that_says_nothing_new_rests_and_goes_on_from_where_it_was() {
+        let text = |n: usize| [para(&"abc ".repeat(n / 4))];
+        let mut rs: Reveals<u8> = Reveals::default();
+        rs.step(&[(1, &vec![], true)], 0.);
+        assert!(!rs.moving(), "nothing to show yet");
         let mut t = 0.;
         while t < 1. {
             t += 1. / 60.;
-            r.step(10_000, t);
-        }
-        let v = r.view();
-        let s_then = {
-            let mut q = Reveal::new(0, 0.);
-            let mut u = 0.;
-            while u < t - f64::from(FADE) - 1e-9 {
-                u += 1. / 60.;
-                q.step(10_000, u);
+            rs.step(&[(1, &text(40), true)], t);
+            if t < f64::from(FADE) {
+                assert!(rs.moving(), "the last words still fade at {t}");
             }
-            q.shown()
-        };
-        // Within one frame's step (about 50 bytes at this backlog).
-        assert!(
-            (v.fade_from as i64 - s_then as i64).abs() < 80,
-            "{v:?} vs {s_then}"
-        );
-        assert!(v.newest < 0.1, "the newest byte just landed: {v:?}");
-        // Caught up and waiting: the tail fades to full over FADE seconds.
-        let mut r = Reveal::new(0, 0.);
-        let mut t = 0.;
-        while r.shown() < 20 {
-            t += 1. / 60.;
-            r.step(20, t);
         }
-        assert!(r.view().newest < 0.1, "{:?}", r.view());
-        r.step(20, t + f64::from(FADE) / 2.);
-        let half = r.view().newest;
-        assert!((half - 0.5).abs() < 0.05, "{half}");
-        r.step(20, t + f64::from(FADE));
-        assert_eq!(r.view().newest, 1.);
+        assert!(!rs.moving(), "all of it shows");
+        let s = rs.step(&[(1, &text(60), true)], t + 10.)[&1];
+        assert_eq!(s.shown, 44, "{s:?}");
+        assert_eq!(s.fade.pieces().collect::<Vec<_>>(), [(4, 0.)], "{s:?}");
+        assert!(rs.moving());
     }
+
     #[test]
     fn reveals_pace_only_replies_seen_streaming_and_end_once_shown_and_faded() {
+        let (done, blocks) = (
+            vec![para(&"x ".repeat(250))],
+            vec![para(&"abc ".repeat(50))],
+        );
         let mut rs: Reveals<u8> = Reveals::default();
-        // Reply 1 is already finished when first seen: never paced. Reply 2 streams.
-        let out = rs.step(&[(1, 500, false), (2, 0, true)], 0.);
+        let out = rs.step(&[(1, &done, false), (2, &vec![], true)], 0.);
         assert!(!out.contains_key(&1));
         assert_eq!(out[&2].shown, 0);
-        let out = rs.step(&[(1, 500, false), (2, 200, true)], 0.1);
+        let out = rs.step(&[(1, &done, false), (2, &blocks, true)], 0.1);
         let s = out[&2];
         assert!(s.shown > 0 && s.shown < 200, "{s:?}");
-        assert!(s.fade_from < s.shown, "{s:?}");
-        // It finishes; the reveal runs on until everything is shown and faded, then ends.
+        assert!(s.fade.pieces().count() > 0, "{s:?}");
         let mut t = 0.1;
         let mut last = s.shown;
         loop {
             t += 1. / 60.;
-            let out = rs.step(&[(1, 500, false), (2, 200, false)], t);
+            let out = rs.step(&[(1, &done, false), (2, &blocks, false)], t);
             if out.is_empty() {
                 break;
             }

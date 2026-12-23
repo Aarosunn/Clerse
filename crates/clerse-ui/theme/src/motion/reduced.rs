@@ -1,0 +1,113 @@
+//! Reduced motion: `CLERSE_NO_MOTION=1` or the desktop's own setting.
+
+use gpui::App;
+use std::cell::Cell;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+thread_local! {
+    static DESKTOP: Cell<bool> = const { Cell::new(false) };
+    static FORCED_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+#[doc(hidden)]
+pub fn force_on() {
+    FORCED_ON.set(true);
+}
+
+#[doc(hidden)]
+pub fn desktop_asks(less: bool) {
+    DESKTOP.set(less);
+}
+
+pub fn disabled() -> bool {
+    static ENV: OnceLock<bool> = OnceLock::new();
+    let env = *ENV.get_or_init(|| std::env::var("CLERSE_NO_MOTION").is_ok_and(|v| v == "1"));
+    env && !FORCED_ON.get() || DESKTOP.get()
+}
+
+pub fn dur(ms: u64) -> Duration {
+    if disabled() {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(ms)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn follow_desktop(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let _ = portal::follow(cx).await;
+    })
+    .detach();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub fn follow_desktop(_: &mut App) {}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod portal {
+    use super::desktop_asks;
+    use ashpd::desktop::settings::Settings;
+    use ashpd::zvariant::Value;
+    use futures::StreamExt;
+    use gpui::AsyncApp;
+
+    /// The portal's own, GNOME's, and the GTK switch that browsers read for
+    /// `prefers-reduced-motion`.
+    const KEYS: [(&str, &str); 3] = [
+        ("org.freedesktop.appearance", "reduced-motion"),
+        ("org.gnome.desktop.a11y.interface", "reduced-motion"),
+        ("org.gnome.desktop.interface", "enable-animations"),
+    ];
+
+    pub(super) fn asks(v: &Value) -> bool {
+        match v {
+            Value::U32(n) => *n == 1,
+            Value::Str(s) => s.as_str() == "reduce",
+            Value::Bool(animations) => !animations,
+            Value::Value(inner) => asks(inner),
+            _ => false,
+        }
+    }
+
+    pub(super) async fn follow(cx: &mut AsyncApp) -> ashpd::Result<()> {
+        let settings = Settings::new().await?;
+        let mut changes = settings.receive_setting_changed().await?;
+        let mut asked = [false; KEYS.len()];
+        let now = settings.read_all(&KEYS.map(|(space, _)| space)).await?;
+        for (asked, (space, key)) in asked.iter_mut().zip(KEYS) {
+            *asked = (now.get(space).and_then(|s| s.get(key))).is_some_and(|v| asks(v));
+        }
+        if asked.contains(&true) {
+            desktop_asks(true);
+            if cx.refresh().is_err() {
+                return Ok(());
+            }
+        }
+        while let Some(s) = changes.next().await {
+            let hit = KEYS.iter().position(|k| *k == (s.namespace(), s.key()));
+            if let Some(i) = hit {
+                asked[i] = asks(s.value());
+                desktop_asks(asked.contains(&true));
+                if cx.refresh().is_err() {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn each_desktops_setting_is_understood() {
+            assert!(asks(&Value::from(1_u32)) && !asks(&Value::from(0_u32)));
+            assert!(asks(&Value::from("reduce")) && !asks(&Value::from("no-preference")));
+            assert!(asks(&Value::from(false)) && !asks(&Value::from(true)));
+            assert!(!asks(&Value::from(1.5_f64)));
+        }
+    }
+}

@@ -1,5 +1,3 @@
-//! `Table(title?, [columns], [[row], …])`
-
 use clerse_theme::tokens::*;
 
 use super::{Args, text::paragraph};
@@ -10,8 +8,6 @@ const HEAD: Font = Font::medium(12.5);
 const CELL: Font = Font::ui(13.5);
 const PADX: f32 = 12.;
 
-/// A cell that is nothing but a known state reads as a mark and its word. High and low are bad and
-/// good only in a column about something bad: `head` says so.
 fn tone(head: &str, s: &str) -> Option<u32> {
     let head = head.to_lowercase();
     let bad = [
@@ -44,8 +40,7 @@ fn cell_text(v: &Value) -> String {
     }
 }
 
-pub fn build(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
-    // Columns are still being named: their widths mean nothing yet.
+pub(super) fn build(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
     if a.list(0).is_empty() || !a.get(0)?.done() {
         return None;
     }
@@ -53,8 +48,7 @@ pub fn build(m: &dyn Measure, a: &Args, w: f32) -> Option<Node> {
     Some(grid(m, &cols, a.list(1), a.done, w))
 }
 
-/// Also what a markdown table is drawn with.
-pub fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool, w: f32) -> Node {
+pub(super) fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool, w: f32) -> Node {
     let n = cols.len();
     let rows: Vec<Vec<&Value>> = rows
         .iter()
@@ -126,7 +120,6 @@ pub fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool, w: f32
             let x = t.x + xs[c];
             line.push(t.at(x, 0.));
         }
-        // While the row grows, what wrapped into it shows as there is room.
         line.clip = true;
         g.push(line.at(0., y + 8.).size(w, h));
         y += h + 16.;
@@ -154,8 +147,6 @@ pub fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool, w: f32
     g.size(w, y)
 }
 
-/// The columns that need little get it (in coarse steps, so one more letter does not move
-/// everything beside it); the wide ones share the rest.
 fn widths(m: &dyn Measure, cols: &[String], cells: &[Vec<String>], w: f32) -> Vec<f32> {
     let n = cols.len();
     let fair = w / n as f32;
@@ -181,7 +172,6 @@ fn widths(m: &dyn Measure, cols: &[String], cells: &[Vec<String>], w: f32) -> Ve
             .filter(|c| natural[*c] <= share.max(fair * 0.8))
             .collect();
         if fits.len() == wide.len() {
-            // Room for all: what is left over goes to every column alike.
             let spare =
                 (left - wide.iter().map(|c| natural[*c]).sum::<f32>()).max(0.) / wide.len() as f32;
             wide.iter().for_each(|c| out[*c] = natural[*c] + spare);
@@ -200,7 +190,6 @@ fn widths(m: &dyn Measure, cols: &[String], cells: &[Vec<String>], w: f32) -> Ve
     for c in &wide {
         out[*c] = (left * natural[*c].min(520.) / sum).max(48.);
     }
-    // More columns than the room takes: all of them give.
     let over = out.iter().sum::<f32>() / w;
     if over > 1. {
         out.iter_mut().for_each(|x| *x /= over);

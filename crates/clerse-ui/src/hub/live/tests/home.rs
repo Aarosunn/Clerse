@@ -1,7 +1,5 @@
 use super::*;
 
-// ---- home -----------------------------------------------------------------------------------
-
 #[test]
 fn no_projects_is_an_empty_home_without_a_cursor() {
     let l = live(vec![]);
@@ -11,14 +9,9 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     let h = s.main;
     assert_eq!(h.table.rows().count(), 0);
     assert_eq!(h.table_head.count, Some(0));
-    // H2b: the daemon card counts canvases (menu.js `counts`).
     assert_eq!(s.shell.sidebar.daemon_detail, "0 canvases, 0 chats");
-    assert_eq!(s.shell.top.live, 0);
 }
 
-/// Rewritten (H1 review): also pins that a live workspace's collection reaches the Collection
-/// column (the test that did, `m_types_a_collection_and_the_table_shows_it`, went with `m`).
-/// H2a: the column shows the name of the collection the workspace's `collection_id` names.
 #[test]
 fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
     let mut l = live(vec![(project(1, "fresh", NOW - 4 * MIN), vec![])]);
@@ -28,7 +21,6 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
         (r.threads, r.last_active.as_str(), &r.status),
         (0, "4 min ago", &None)
     );
-    // In the Inbox, by name.
     assert_eq!(r.collection, "Inbox");
     assert!(r.cursor);
     l.collections.push(Collection {
@@ -39,16 +31,11 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
     l.projects[0].collection_id = 7;
     let h = home_of(&l, &MenuState::default());
     assert_eq!(h.table.rows().next().unwrap().collection, "Work");
-    // Before the list has come (or for an id it does not have), the name is not known yet.
     l.collections.clear();
     let h = home_of(&l, &MenuState::default());
     assert_eq!(h.table.rows().next().unwrap().collection, "—");
 }
 
-/// Rewritten (H3): the status is the preview's pill, `running m:ss` counting up from the
-/// streaming turn's start (the oldest, when several chats stream) and `waiting N s` counting down to the nearest request deadline,
-/// both moving with the clock the view's 1 s tick passes (`now_ms`). A canvas that runs and
-/// waits shows waiting (the brief's call).
 #[test]
 fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
     let mut l = live(vec![
@@ -57,23 +44,19 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
         (project(3, "mid", 0), turn(5, None, "c", NOW - 20 * MIN)),
         (project(4, "both", 0), turn(7, None, "d", NOW - 30 * MIN)),
     ]);
-    // mid's reply streams since it was made, 20 min ago, and so does another chat's, begun
-    // 30 min ago: the pill counts from the older start.
     let mid = l.nodes.get_mut(&3).unwrap();
     mid[1].status = NodeStatus::Streaming;
     let mut other = mid[1].clone();
     (other.id, other.parent_id, other.created_at) = (100, None, NOW - 30 * MIN);
     mid.push(other);
-    // old waits on two requests: the nearer deadline (41 s) counts.
     let mut later = req("r2", 1, 2, "Bash", json!({"command": "pwd"}));
-    later.deadline_ms = NOW + 90_000;
+    later.deadline_ms = Some(NOW + 90_000);
     l.pending.push(later);
     l.pending
         .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
-    // both runs and waits.
     l.nodes.get_mut(&4).unwrap()[1].status = NodeStatus::Streaming;
     let mut soon = req("r3", 4, 8, "Bash", json!({"command": "make"}));
-    soon.deadline_ms = NOW + 5_500;
+    soon.deadline_ms = Some(NOW + 5_500);
     l.pending.push(soon);
     let pills = |l: &Live| -> Vec<(String, Option<(Dot, String)>)> {
         home_of(l, &MenuState::default())
@@ -94,7 +77,6 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
             p("old", Some((Dot::Waiting, "waiting 41 s"))),
         ]
     );
-    // One tick later: up a second, down a second.
     l.now_ms += 1000;
     assert_eq!(
         pills(&l)[1..],
@@ -104,13 +86,14 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
             p("old", Some((Dot::Waiting, "waiting 40 s"))),
         ]
     );
-    // Past its deadline a pill stays at 0 until the request goes.
+    let mut waits = l.clone();
+    waits.pending.retain(|r| r.request_id == "r3");
+    waits.pending[0].deadline_ms = None;
+    assert_eq!(pills(&waits)[2], p("both", Some((Dot::Waiting, "waiting"))));
     l.now_ms = NOW + 10_000;
     assert_eq!(pills(&l)[2], p("both", Some((Dot::Waiting, "waiting 0 s"))));
 }
 
-/// A canvas runs as its last `project_activity` says, whatever its node snapshot (loaded when
-/// the Hub opened) still shows; a canvas with none since connecting reads the snapshot.
 #[test]
 fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
     let mut l = live(vec![
@@ -131,9 +114,6 @@ fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
     assert_eq!(pills, [None, running("1:05"), running("20:00")]);
 }
 
-/// Recent groups its rows Today / This week / Earlier (which day is which:
-/// `when::group`'s tests), each header counting its rows. Headers are not rows. A collection,
-/// Archive and an open filter, even an empty one, list without them.
 #[test]
 fn recent_groups_rows_by_day_and_other_lists_do_not() {
     const DAY: i64 = 24 * 60 * MIN;
@@ -158,7 +138,9 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
     let g = |h: Option<(&str, u32)>, rows: &[&str]| {
         (
             h.map(|(l, n)| (l.to_string(), n)),
-            rows.iter().map(|r| r.to_string()).collect::<Vec<_>>(),
+            rows.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>(),
         )
     };
     let mut st = MenuState::default();
@@ -168,7 +150,6 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
         g(Some(("Earlier", 1)), &["earlier"]),
     ];
     assert_eq!(groups(&l, &st), recent);
-    // An open filter, even with nothing typed yet, lists without groups.
     keys(&mut st, &l, &["/"]);
     assert_eq!(
         groups(&l, &st),
@@ -176,7 +157,6 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
     );
     keys(&mut st, &l, &["escape"]);
     assert_eq!(groups(&l, &st), recent);
-    // Inside a collection, and in Archive: one list.
     l.collections.push(Collection {
         id: 7,
         name: "Work".into(),
@@ -191,8 +171,6 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
     assert_eq!(groups(&l, &st), [g(None, &["this-week"])]);
 }
 
-/// The list's head names what it lists and counts the rows shown (menu.js `homeScreen`); a
-/// collection's title leads with its folder and its list drops the Collection column.
 #[test]
 fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     let mut l = three();
@@ -232,9 +210,52 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     }
 }
 
-/// An empty list (menu.js `homeScreen`) says why, the first that applies: a
-/// collection with no canvas; no canvas at all (with the button that starts one); a filter
-/// that matches none; an empty Archive or Recent.
+#[test]
+fn an_empty_list_without_a_daemon_gives_the_reason() {
+    let mut l = live(vec![]);
+    l.unreachable = Some(NoDaemon::Down("newer data".into()));
+    for home_view in HomeView::NAV {
+        let st = MenuState {
+            home_view,
+            ..MenuState::default()
+        };
+        let e = home_of(&l, &st).empty.unwrap();
+        assert_eq!(e.message, "Your canvases can't be opened");
+        assert_eq!(e.sub.as_deref(), Some("newer data"));
+        assert_eq!((e.new_canvas, e.restart), (None, Some(Press::TryAgain)));
+    }
+    l.unreachable = Some(NoDaemon::Old {
+        work: clerse_protocol::Work {
+            turns: 2,
+            ..Default::default()
+        },
+        restarting: false,
+    });
+    let e = home_of(&l, &MenuState::default()).empty.unwrap();
+    assert_eq!(e.restart, Some(Press::RestartNow));
+    assert_eq!(
+        click(
+            &mut MenuState::default(),
+            &l,
+            Click::RestartDaemon(Press::RestartNow)
+        ),
+        Some(Action::RestartDaemon(Press::RestartNow))
+    );
+}
+
+#[test]
+fn a_list_with_rows_gives_the_reason_above_them() {
+    let mut l = live(vec![(project(1, "a", NOW), vec![])]);
+    assert_eq!(home_of(&l, &MenuState::default()).notice, None);
+    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!((h.empty, h.table.rows().count()), (None, 1));
+    let notice = h.notice.unwrap();
+    assert_eq!(notice.restart, None);
+    let why = NoDaemon::Newer { replaced: true }.why();
+    assert_eq!(notice.sub, Some(why));
+}
+
 #[test]
 fn an_empty_list_says_why() {
     let empty_of = |l: &Live, st: &MenuState| {
@@ -268,7 +289,6 @@ fn an_empty_list_says_why() {
         empty_of(&l, &MenuState::default()),
         says("No recent canvases", None, None)
     );
-    // A collection whose only canvas is archived has none.
     l.collections.push(Collection {
         id: 7,
         name: "Work".into(),
@@ -292,33 +312,33 @@ fn an_empty_list_says_why() {
 }
 
 #[test]
-fn thread_counts_are_heads_and_fork_heads_count() {
-    // u1 → a2 → u3 → a4, and a draft u5 forked from the leaf a4 with `f`.
+fn a_branch_is_a_thread_but_no_chat() {
     let mut ns = turn(1, None, "root", NOW);
     ns.extend(turn(3, Some(2), "next", NOW));
     let mut draft = user(5, Some(4), "", NOW);
     draft.status = NodeStatus::Draft;
     ns.push(draft);
     let mut l = live(vec![(project(1, "p", 0), ns)]);
-    // Rewritten: the table's Chats column used to count every thread; a branch is not a chat,
-    // so the column stays 1 while the threads (branches included) are counted here directly.
     let counts = |l: &Live| {
         let row = home_of(l, &MenuState::default()).table.groups[0].rows[0].threads;
         (workspaces(l)[0].threads.len(), row)
     };
-    // Without the fork-head record the draft reads as a continuation.
     assert_eq!(counts(&l), (1, 1));
-    l.fork_heads.insert(1, BTreeSet::from([5]));
+    let draft = l.nodes.get_mut(&1).unwrap().last_mut().unwrap();
+    draft.content.branch_head = true;
     assert_eq!(counts(&l), (2, 1));
-    // A second child of a reply is its own thread either way.
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
     l.nodes.get_mut(&1).unwrap().push(side);
     assert_eq!(counts(&l), (3, 1));
+    let mut beside = user(7, None, "beside", NOW);
+    beside.project_id = 1;
+    beside.content.branch_head = true;
+    beside.content.branch_of = Some(1);
+    l.nodes.get_mut(&1).unwrap().push(beside);
+    assert_eq!(counts(&l), (4, 1));
 }
 
-/// A long Unicode chat title is cut by char where the Hub shows it (Waiting's place line), and
-/// `/` filters the workspaces case-insensitively in Cyrillic.
 #[test]
 fn unicode_titles_truncate_by_char_and_filter() {
     let long = "Привет, мир 🌍 — это очень длинный заголовок для проверки";
@@ -326,7 +346,6 @@ fn unicode_titles_truncate_by_char_and_filter() {
         (project(1, "Проект", 0), turn(1, None, long, NOW)),
         (project(2, "other", 0), turn(3, None, "x", NOW - MIN)),
     ]);
-    // The chat's title, where the Hub shows it (Waiting's place line), is cut by char.
     let mut l = l;
     l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "ls"}))];
     let mut st = MenuState::default();
@@ -340,7 +359,6 @@ fn unicode_titles_truncate_by_char_and_filter() {
         title.ends_with('…') && title.chars().count() <= 40,
         "{title}"
     );
-    // Filter the workspaces Home with uppercase Cyrillic.
     st = MenuState::default();
     keys(&mut st, &l, &["/", "П", "Р", "О"]);
     assert_eq!(names(&home_of(&l, &st)), ["Проект"]);
@@ -361,8 +379,6 @@ fn many_threads_count_in_the_chats_column() {
     assert_eq!((r.threads, r.last_active.as_str()), (40, "just now"));
 }
 
-/// C28 (ADR 0016): a chat whose first message was edited keeps its stored title in the Hub. The
-/// title is on the window's first attempt (its head), not on the newest attempt's root.
 #[test]
 fn a_chat_whose_first_message_was_retried_keeps_its_title() {
     let mut first = user(1, None, "first words", NOW - 5 * MIN);
@@ -380,4 +396,59 @@ fn a_chat_whose_first_message_was_retried_keeps_its_title() {
     let titles: Vec<&str> = ws.threads.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["Named"]);
     assert_eq!(ws.chat_count(), 1);
+}
+
+#[test]
+fn a_rows_main_agent_is_its_newest_replys_and_the_others_follow_once() {
+    let mut accounts = vec![
+        crate::fixtures::account(1, "Claude Code"),
+        crate::fixtures::account(2, "Work"),
+        crate::fixtures::account(3, "Another CLI"),
+    ];
+    accounts[2].driver = Driver::Unknown;
+    let nodes = |by: &[AccountId]| -> Vec<Node> {
+        let mut ns: Vec<Node> = (by.iter().enumerate())
+            .map(|(i, &account_id)| Node {
+                account_id,
+                ..reply(i as i64 + 2, 1, "r", NOW + i as i64)
+            })
+            .collect();
+        ns.push(user(100, None, "q", NOW + 1000));
+        ns
+    };
+    let cases: [(&[AccountId], &[Driver]); 5] = [
+        (&[], &[]),
+        (&[1, 2], &[Driver::Claude]),
+        (&[1, 3], &[Driver::Unknown, Driver::Claude]),
+        (&[3, 1, 3, 2], &[Driver::Claude, Driver::Unknown]),
+        (&[1, 9], &[Driver::Claude]),
+    ];
+    for (by, want) in cases {
+        assert_eq!(agents_of(&nodes(by), &accounts), want, "{by:?}");
+    }
+
+    let mut l = three();
+    l.accounts = accounts;
+    l.agents = [
+        (1, vec![Driver::Unknown, Driver::Claude]),
+        (2, vec![Driver::Claude]),
+    ]
+    .into();
+    let marks = |l: &Live| -> Vec<(String, Driver, Vec<Driver>)> {
+        home_of(l, &MenuState::default())
+            .table
+            .rows()
+            .map(|r| (r.name.clone(), r.agent, r.others.clone()))
+            .collect()
+    };
+    assert_eq!(
+        marks(&l),
+        [
+            ("gamma".into(), Driver::Claude, vec![]),
+            ("beta".into(), Driver::Claude, vec![]),
+            ("alpha".into(), Driver::Unknown, vec![Driver::Claude]),
+        ]
+    );
+    l.accounts[0].driver = Driver::Unknown;
+    assert_eq!(marks(&l)[0].1, Driver::Unknown);
 }

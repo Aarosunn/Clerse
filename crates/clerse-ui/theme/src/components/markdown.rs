@@ -1,20 +1,13 @@
-//! Markdown blocks drawn in the message style. The data types are plain (no gpui): the parser in
-//! `clerse-ui` produces them, the gallery builds samples by hand, and [`markdown`] draws them.
-//!
-//! Limits (gpui 0.2.2): a `TextRun` cannot change the font size, so headings are their own blocks;
-//! Geist has no italic face bundled and gpui does not synthesize a slant, so italic text is drawn
-//! upright in `TEXT_SECONDARY`; links are underlined but not clickable.
-
+use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
 
-/// A run of text with one style. `link` is the destination, if the run is inside a link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inline {
     pub text: String,
@@ -52,14 +45,12 @@ impl Inline {
         self.link = Some(url.into());
         self
     }
-    /// Same style, so two neighbours can be one run.
     pub fn same_style(&self, o: &Inline) -> bool {
         (self.bold, self.italic, self.strike, self.code, &self.link)
             == (o.bold, o.italic, o.strike, o.code, &o.link)
     }
 }
 
-/// One list item: `task` is `Some(checked)` for `- [ ]` / `- [x]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ListItem {
     pub task: Option<bool>,
@@ -90,73 +81,134 @@ pub enum Block {
     },
 }
 
-/// Heading sizes relative to the body size (h4 and deeper are bold body text).
+pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
+    blocks.into_iter().map(block_bytes).sum()
+}
+
+pub fn block_text(b: &Block) -> String {
+    let words = |v: &[Inline]| v.iter().map(|i| i.text.as_str()).collect::<String>();
+    let first = |v: &[Block]| {
+        (v.iter().map(block_text))
+            .find(|t| !t.trim().is_empty())
+            .unwrap_or_default()
+    };
+    match b {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
+        Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
+        Block::CodeBlock { text, .. } => text.clone(),
+        Block::Quote(inner) => first(inner),
+        Block::Rule => String::new(),
+        Block::Table { header, .. } => {
+            let cells: Vec<String> = header.iter().map(|c| words(c)).collect();
+            cells.join(" ")
+        }
+    }
+}
+
+pub fn inlines_bytes(v: &[Inline]) -> usize {
+    v.iter().map(|i| i.text.len()).sum()
+}
+
+pub fn block_bytes(b: &Block) -> usize {
+    match b {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
+        Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
+        Block::CodeBlock { text, .. } => text.len(),
+        Block::Quote(inner) => text_bytes(inner),
+        Block::Rule => 0,
+        Block::Table { header, rows } => {
+            let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
+            cells(header) + rows.iter().map(cells).sum::<usize>()
+        }
+    }
+}
+
 pub const MD_H1: f32 = 1.45;
 pub const MD_H2: f32 = 1.22;
 pub const MD_H3: f32 = 1.08;
-/// Gap between blocks, in body sizes (a bit under half a line).
 pub const MD_BLOCK_GAP: f32 = 0.6;
-/// Extra space above a heading that is not the first block.
 pub const MD_HEADING_TOP: f32 = 0.5;
-/// Gap between list items.
 pub const MD_ITEM_GAP: f32 = 0.2;
-/// Code text size relative to the body size.
 pub const MD_CODE: f32 = 0.9;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Ctx {
     size: f32,
     color: u32,
     line: f32,
+    growing: bool,
 }
 
-/// Which of a long text's top-level blocks are built: `shown`; the blocks before it are one blank
-/// box `above` px tall and those after it one `below` px tall (screen px, gaps included), so the
-/// text keeps its height while only what is near the view is laid out and painted.
+impl Ctx {
+    fn at_end(self, last: bool) -> Self {
+        Ctx {
+            growing: self.growing && last,
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSpan {
     pub shown: Range<usize>,
-    pub above: f32,
-    pub below: f32,
+    pub above: f64,
+    pub below: f64,
+    pub beside: Range<usize>,
 }
 
-/// Told the height (screen px) of top-level block `i` each time it is laid out.
 pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 
-/// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.fade()` fades
-/// in the newest text of a reply still being revealed (its last block); `.id()` must differ
-/// between two messages that are siblings (code blocks keep their scroll position under it).
-/// `.span()` / `.on_block_height()`: build only some top-level blocks, and learn the heights of
-/// those built (a long reply in a scroll list).
 #[derive(IntoElement)]
 pub struct Markdown {
-    blocks: std::sync::Arc<[Block]>,
+    blocks: Blocks,
     cx: Ctx,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
     trail: Option<Trail>,
+    kept: Option<Kept>,
+}
+
+#[derive(Clone, Copy)]
+struct Kept {
+    within: f32,
+    growing: bool,
+}
+
+struct BlockShows {
+    blocks: Blocks,
+    i: usize,
+    cx: Ctx,
+    path: SharedString,
+}
+
+impl PartialEq for BlockShows {
+    fn eq(&self, other: &Self) -> bool {
+        (self.i, self.cx, &self.path) == (other.i, other.cx, &other.path)
+            && same_block(&self.blocks[self.i], &other.blocks[self.i])
+    }
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
-    markdown_arc(std::sync::Arc::from(blocks), size)
+    markdown_shared(blocks.to_vec().into(), size)
 }
 
-/// Like [`markdown`], taking shared blocks without cloning them on every frame.
-pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
+pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
     Markdown {
         blocks,
         cx: Ctx {
             size,
             color: TEXT_PROSE,
             line: PROSE_LINE,
+            growing: false,
         },
         fade: None,
         id: "md".into(),
         span: None,
         seen: None,
         trail: None,
+        kept: None,
     }
 }
 
@@ -169,7 +221,6 @@ impl Markdown {
         self.cx.line = l;
         self
     }
-    /// Fade in the newest text (see [`Fade`]); `None`: all of it at full opacity.
     pub fn fade(mut self, f: Option<Fade>) -> Self {
         self.fade = f;
         self
@@ -178,19 +229,18 @@ impl Markdown {
         self.id = id.into();
         self
     }
-    /// Build only `span`'s blocks (`None`: all of them).
     pub fn span(mut self, span: Option<BlockSpan>) -> Self {
         self.span = span;
         self
     }
-    /// Report each built top-level block's laid-out height.
     pub fn on_block_height(mut self, f: BlockSeen) -> Self {
         self.seen = Some(f);
         self
     }
-    /// An element after the last word (see [`Trail`]): at the end of the last block when that is
-    /// a paragraph, else on a line of its own under it. Not drawn while the last block is not
-    /// built (`.span()`).
+    pub fn kept(mut self, within: f32, growing: bool) -> Self {
+        self.kept = Some(Kept { within, growing });
+        self
+    }
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
@@ -198,77 +248,107 @@ impl Markdown {
 }
 
 impl RenderOnce for Markdown {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let path = self.id.to_string();
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let path = SharedString::from(self.id.to_string());
+        let (blocks, rem) = (self.blocks.clone(), window.rem_size());
+        let changing = self.fade.is_some() || self.trail.is_some();
+        let base = path.clone();
+        let place = |i: usize, shown: bool, draw: &mut dyn FnMut() -> AnyElement| {
+            if self.kept.is_none() && self.seen.is_none() {
+                return draw();
+            }
+            let shows = BlockShows {
+                blocks: blocks.clone(),
+                i,
+                cx: self.cx,
+                path: base.clone(),
+            };
+            let within = self.kept.map_or(0., |kept| kept.within);
+            let within = u(within).to_pixels(rem);
+            let mut el = gpui::kept(("block", i), within, shows, kept_block);
+            let last = i + 1 == blocks.len();
+            let keeps = (self.kept).is_some_and(|kept| !last || !(kept.growing || changing));
+            if !keeps || !shown {
+                el = el.instead(draw());
+            }
+            if let Some(seen) = self.seen.clone() {
+                el = el.on_height(move |h| seen(i, h));
+            }
+            el.into_any_element()
+        };
+        let cx = Ctx {
+            growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
+            ..self.cx
+        };
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
-                &self.blocks,
-                self.cx,
+                (self.blocks.len(), self.blocks.iter()),
+                cx,
                 self.fade,
                 &path,
                 MD_BLOCK_GAP,
                 self.trail,
+                &place,
             )
         } else {
             spanned(
                 &self.blocks,
-                self.cx,
+                cx,
                 self.fade,
                 &path,
                 self.span,
-                self.seen,
                 self.trail,
+                &place,
             )
         };
-        // Like `Prose`, the text stops short of the column's right edge.
         div().id(self.id.clone()).w_full().pr(u(3.)).child(column)
     }
 }
 
-/// The top-level column with only `span`'s blocks built (each in a box that reports its height
-/// to `seen`), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
+type Place<'a> = &'a dyn Fn(usize, bool, &mut dyn FnMut() -> AnyElement) -> AnyElement;
+
+fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
+    let path = format!("{}.{}", shows.path, shows.i);
+    let b = &shows.blocks[shows.i];
+    block(b, shows.cx, None, shows.i == 0, &path, None)
+}
+
 fn spanned(
-    bs: &[Block],
+    bs: &Blocks,
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
     span: Option<BlockSpan>,
-    seen: Option<BlockSeen>,
     mut trail: Option<Trail>,
+    place: Place,
 ) -> Div {
     let span = span.unwrap_or(BlockSpan {
         shown: 0..bs.len(),
         above: 0.,
         below: 0.,
+        beside: 0..0,
     });
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
-    let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
-    let built = bs[shown.clone()].iter().zip(shown.clone()).map(|(b, i)| {
-        let el = block(
-            b,
-            cx,
+    let blank = |h: f64| (div().flex_none().h(gpui::px(h as f32))).into_any_element();
+    let mut build = |i: usize| {
+        block(
+            &bs[i],
+            cx.at_end(i == last),
             fade.filter(|_| i == last),
             i == 0,
             &format!("{path}.{i}"),
             if i == last { trail.take() } else { None },
-        );
-        let probe = seen.clone().map(|f| {
-            canvas(move |b, _, _| f(i, b.size.height), |_, _, _, _| {})
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-        });
-        div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .child(el)
-            .children(probe)
-            .into_any_element()
-    });
+        )
+    };
+    let built: Vec<_> = (shown.clone())
+        .map(|i| place(i, true, &mut || build(i)))
+        .collect();
+    let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
+        .map(|i| place(i, false, &mut || build(i)))
+        .collect();
     div()
+        .relative()
         .w_full()
         .min_w_0()
         .flex()
@@ -277,39 +357,51 @@ fn spanned(
         .children((shown.start > 0).then(|| blank(span.above)))
         .children(built)
         .children((shown.end < bs.len()).then(|| blank(span.below)))
+        .children((!beside.is_empty()).then(|| {
+            let column = (div().absolute().top_0().left_0().w_full())
+                .flex()
+                .flex_col()
+                .gap(u(cx.size * MD_BLOCK_GAP))
+                .children(beside);
+            (div().absolute().top_0().left_0().w_full().h_0())
+                .overflow_hidden()
+                .invisible()
+                .child(column)
+        }))
 }
 
-/// A column of blocks. `fade` goes to the last block.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
-    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None)
+    let bs = (bs.len(), bs.iter());
+    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
 
-/// [`blocks`] with `gap` between them; `trail` goes after the last one.
-fn blocks_gap(
-    bs: &[Block],
+fn blocks_gap<'a>(
+    (count, bs): (usize, impl Iterator<Item = &'a Block>),
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
     gap: f32,
     mut trail: Option<Trail>,
+    place: Place,
 ) -> Div {
-    let last = bs.len().saturating_sub(1);
+    let last = count.saturating_sub(1);
     div()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(u(cx.size * gap))
-        .children(bs.iter().enumerate().map(|(i, b)| {
-            let first = i == 0;
-            block(
-                b,
-                cx,
-                fade.filter(|_| i == last),
-                first,
-                &format!("{path}.{i}"),
-                if i == last { trail.take() } else { None },
-            )
+        .children(bs.enumerate().map(|(i, b)| {
+            place(i, true, &mut || {
+                block(
+                    b,
+                    cx.at_end(i == last),
+                    fade.filter(|_| i == last),
+                    i == 0,
+                    &format!("{path}.{i}"),
+                    if i == last { trail.take() } else { None },
+                )
+            })
         }))
 }
 
@@ -321,7 +413,6 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .inlines(inlines)
 }
 
-/// Block `b`, with `trail` after its last word (a paragraph) or on a line under it (any other).
 fn block(
     b: &Block,
     cx: Ctx,
@@ -367,7 +458,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             };
             let top = if first { 0. } else { cx.size * MD_HEADING_TOP };
             div()
-                .mt(u(top))
+                .pt(u(top))
                 .child(
                     prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
                         .weight(WEIGHT_SEMIBOLD)
@@ -397,11 +488,14 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .into_any_element(),
         Block::Rule => div()
             .w_full()
-            .my(u(cx.size * 0.3))
-            .h(gpui::px(1.))
-            .bg(color(WINDOW_HAIRLINE))
+            .py(u(cx.size * 0.3))
+            .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table { header, rows } => table(header, rows, cx),
+        Block::Table { header, rows } => {
+            let id = SharedString::from(format!("table{path}"));
+            let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
+            md_table(id, header, rows, cx.size, cx.growing, prose).into_any_element()
+        }
     }
 }
 
@@ -414,9 +508,7 @@ fn list(
     path: &str,
 ) -> Div {
     let lh = cx.size * cx.line;
-    let last = items.len().saturating_sub(1);
     let end = start.saturating_add(items.len() as u64);
-    // Numbers are right-aligned in a box as wide as the widest one.
     let digits = end.to_string().len() as f32;
     let marker_w = if ordered {
         cx.size * (0.62 * digits + 0.5)
@@ -429,45 +521,49 @@ fn list(
         .flex_col()
         .gap(u(cx.size * MD_ITEM_GAP))
         .children(items.iter().enumerate().map(|(i, it)| {
-            let mark = div()
-                .flex_none()
-                .w(u(marker_w))
-                .h(u(lh))
-                .flex()
-                .items_center()
-                .justify_end();
+            let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
+            let fade = fade.and_then(|f| f.before(after()));
+            let mark = || {
+                div()
+                    .flex_none()
+                    .w(u(marker_w))
+                    .h(u(lh))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+            };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark.child(task_box(done, cx.size)),
-                (None, true) => mark
+                (Some(done), _) => mark().child(task_box(done, cx.size)),
+                (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
                     .child(SharedString::from(format!(
                         "{}.",
                         start.saturating_add(i as u64)
                     ))),
-                (None, false) => mark.justify_center().child(
+                (None, false) => {
+                    let dot = cx.size * 0.3;
                     div()
-                        .size(u(cx.size * 0.3))
+                        .flex_none()
+                        .size(u(dot))
+                        .mx(u((marker_w - dot) / 2.))
+                        .mt(u((lh - dot) / 2.))
                         .rounded_full()
-                        .bg(color(TEXT_HINT)),
-                ),
+                        .bg(color(TEXT_HINT))
+                }
             };
+            let cx = cx.at_end(i + 1 == items.len());
+            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"));
             div()
                 .w_full()
                 .flex()
                 .gap(u(cx.size * 0.45))
                 .child(mark)
-                .child(div().flex_1().min_w_0().child(blocks(
-                    &it.blocks,
-                    cx,
-                    fade.filter(|_| i == last),
-                    &format!("{path}.{i}"),
-                )))
+                .child(words.flex_1())
         }))
 }
 
-/// Task-list box, a little smaller than a line: filled with a check when done, else an outline.
-fn task_box(done: bool, size: f32) -> Div {
+pub(super) fn task_box(done: bool, size: f32) -> Div {
     let b = div()
         .size(u(size * 0.95))
         .flex_none()
@@ -483,7 +579,6 @@ fn task_box(done: bool, size: f32) -> Div {
     }
 }
 
-/// Fenced code: raised, rounded, language label on top, long lines scroll inside the block.
 fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement {
     let pad = cx.size * 0.85;
     let label = lang.filter(|l| !l.is_empty()).map(|l| {
@@ -513,52 +608,6 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
                 .w_full()
                 .overflow_x_scroll()
                 .child(body),
-        )
-        .into_any_element()
-}
-
-fn table(header: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>], cx: Ctx) -> AnyElement {
-    let n = header
-        .len()
-        .max(rows.iter().map(Vec::len).max().unwrap_or(0));
-    let size = cx.size * 0.93;
-    let row = |cells: &[Vec<Inline>], head: bool, last: bool| {
-        let r = div().w_full().flex().children((0..n).map(|c| {
-            let inl = cells.get(c).map(Vec::as_slice).unwrap_or(&[]);
-            let p = prose_of(inl, cx, size).truncate();
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .px(u(size * 0.75))
-                .py(u(size * 0.45))
-                .child(if head {
-                    p.weight(WEIGHT_SEMIBOLD).color(TEXT)
-                } else {
-                    p
-                })
-        }));
-        let r = if last {
-            r
-        } else {
-            r.border_b_1().border_color(color(WINDOW_HAIRLINE))
-        };
-        if head { r.bg(color(WINDOW_RAISED)) } else { r }
-    };
-    let count = rows.len();
-    div()
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .rounded(u(8.))
-        .border_1()
-        .border_color(color(WINDOW_HAIRLINE))
-        .child(row(header, true, count == 0))
-        .children(
-            rows.iter()
-                .enumerate()
-                .map(|(i, r)| row(r, false, i + 1 == count)),
         )
         .into_any_element()
 }

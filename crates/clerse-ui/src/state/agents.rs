@@ -1,37 +1,98 @@
-//! A chat's subagents in the model (read only): the strip's list per chat root and what the
-//! owner did with it (`chat::agents::Book`), asked for by window and kept fresh by events.
-
 use super::*;
-use crate::chat::agents::{AgentHit, Agents};
+use clerse_protocol::{Agent, AgentId};
 
-impl Model {
-    /// The read of the subagents of the chat window `win` belongs to, once per chat and
-    /// connection (when the window is first shown); `subagent_updated` keeps the list fresh.
-    pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {
-        let root = self.root_of(win)?;
-        self.agents.request(root, self.connected)
-    }
+#[derive(Default)]
+pub(super) struct AgentChats(HashMap<AgentId, AgentChat>);
 
-    /// What the chat rooted at `root` shows above its window: `None` without a subagent.
-    pub fn agents_strip(&self, root: NodeId, now_ms: i64) -> Option<Agents> {
-        self.agents.strip(root, now_ms)
-    }
+#[derive(Default)]
+struct AgentChat {
+    nodes: Vec<Node>,
+    asked: bool,
+}
 
-    /// A click on the strip of the chat window `win` belongs to. Nothing is sent.
-    pub fn agents_hit(&mut self, win: NodeId, hit: AgentHit) {
-        if let Some(root) = self.root_of(win) {
-            self.agents.hit(root, hit);
+impl AgentChats {
+    pub(super) fn read(&mut self, id: AgentId, nodes: Vec<Node>) {
+        if let Some(chat) = self.0.get_mut(&id) {
+            chat.nodes = nodes;
         }
     }
 
-    /// Esc: the tabs of the chat window `win` belongs to close. The chat's root when they were
-    /// open.
-    pub fn agents_close(&mut self, win: NodeId) -> Option<NodeId> {
-        self.root_of(win).filter(|&root| self.agents.close(root))
+    pub(super) fn upsert(&mut self, node: Node) {
+        let chat = node.content.agent_id.and_then(|id| self.0.get_mut(&id));
+        let Some(chat) = chat else { return };
+        match chat.nodes.iter_mut().find(|n| n.id == node.id) {
+            Some(n) => *n = node,
+            None => chat.nodes.push(node),
+        }
     }
 
-    /// Every strip's tabs close (a chat went full screen, or came back).
-    pub fn agents_quiet(&mut self) {
-        self.agents.quiet();
+    pub(super) fn keeps(&self, id: AgentId) -> bool {
+        self.0.contains_key(&id)
+    }
+
+    pub(super) fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.0.values().flat_map(|c| &c.nodes)
+    }
+
+    pub(super) fn nodes_mut(&mut self) -> impl Iterator<Item = &mut Node> {
+        self.0.values_mut().flat_map(|c| &mut c.nodes)
+    }
+
+    pub(super) fn forget_asked(&mut self) {
+        for chat in self.0.values_mut() {
+            chat.asked = false;
+        }
+    }
+}
+
+impl Model {
+    pub fn agent_chat_open(&mut self, id: AgentId) -> Option<Call> {
+        let listens = self.listens();
+        let chat = self.agent_chats.0.entry(id).or_default();
+        let ask = listens && !std::mem::replace(&mut chat.asked, listens);
+        ask.then_some(Call::AgentNodes { agent_id: id })
+    }
+
+    pub fn agent_chats_keep(&mut self, shown: &[AgentId]) {
+        let closed = (self.agent_chats.0.iter()).filter(|(id, _)| !shown.contains(id));
+        self.heard
+            .forget(closed.flat_map(|(_, c)| &c.nodes).map(|n| n.id));
+        self.agent_chats.0.retain(|id, _| shown.contains(id));
+    }
+
+    pub fn agent_chat(&self, id: AgentId) -> &[Node] {
+        self.agent_chats.0.get(&id).map_or(&[], |c| &c.nodes)
+    }
+
+    pub fn agents_of(&self, root: NodeId) -> &[Agent] {
+        self.agents.of(root)
+    }
+
+    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.agents.find(id)
+    }
+
+    pub fn agent_calls(&self) -> HashMap<(NodeId, &str), &Agent> {
+        (self.agents.all())
+            .map(|a| ((a.parent_node_id, a.tool_call_id.as_str()), a))
+            .collect()
+    }
+
+    pub fn in_chat(&self, node: NodeId) -> NodeId {
+        let by = self.message(node).and_then(|n| n.content.agent_id);
+        let mut agent = by.and_then(|id| self.agent(id));
+        while let Some(up) = agent.and_then(|a| self.agent(a.parent_agent_id?)) {
+            agent = Some(up);
+        }
+        agent.map_or(node, |a| a.parent_node_id)
+    }
+
+    pub fn agent_of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
+        self.agents.of_call(node, call)
+    }
+
+    pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {
+        let root = self.root_of(win)?;
+        self.agents.request(root, self.listens())
     }
 }

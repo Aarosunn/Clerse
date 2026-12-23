@@ -10,6 +10,9 @@ license.workspace = true
 # input callback). Without integration tests, only `cargo build` makes the app binary.
 autotests = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "clerse"
 path = "src/main.rs"
@@ -18,6 +21,8 @@ path = "src/main.rs"
 # Dev only: `--replay <tape>` serves a recorded daemon session (clerse-tape) instead of a live daemon.
 # Off by default so the shipped app carries no replay code. `just replay <tape>` turns it on.
 replay = ["dep:clerse-tape"]
+# Measuring only: count heap allocations (`app::allocs`) for `CLERSE_FRAME_STATS`.
+perf-counters = []
 
 [dependencies]
 clerse-protocol.workspace = true
@@ -27,17 +32,35 @@ serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
 gpui.workspace = true
-futures = "0.3"
+futures.workspace = true
 pulldown-cmark.workspace = true
 base64 = "0.22"
+url = "2.5"
+# The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
+# pictures). The version and formats gpui already builds. MIT/Apache.
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # The Hub reads "Last active" and its Today / This week groups on the local calendar: the
 # system time zone (with its DST rules) from the OS's own tz database.
 jiff.workspace = true
+# Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
+rustc-hash = "2.1"
+# What a reader counts as one character (`chat/text_pos.rs`). gpui already builds it. MIT/Apache.
+unicode-segmentation = "1.13"
+# SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
+async-signal = "0.2.14"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.
+libc = "0.2"
 
 [dev-dependencies]
+# Random arrangements of a section (`canvas/section/tests.rs`): a failing one is shrunk to its few
+# steps. MIT/Apache.
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 gpui = { workspace = true, features = ["test-support"] }
-# C33's restart test runs a real daemon as its server (`tests/section_restart.rs`); the UI side
-# talks to it only over the socket.
+clerse-theme = { workspace = true, features = ["test-support"] }
+# A real daemon as the server of `tests/section_restart.rs` and `tests/folder_settings.rs`; the UI
+# side talks to it only over the socket.
 clerse-daemon = { path = "../clerse-daemon" }
-tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
