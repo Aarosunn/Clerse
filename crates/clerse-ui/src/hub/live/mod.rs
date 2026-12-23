@@ -53,8 +53,6 @@ use waiting::*;
 pub use waiting::{open_waiting, request_left, timed_out};
 
 pub const AGENT: &str = "Claude Code";
-pub const TIMEOUT_DEFAULT: u64 = 60;
-pub const TIMEOUT_MAX: u64 = 86_400;
 pub const TIMEOUT_STEP: u64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq)]
