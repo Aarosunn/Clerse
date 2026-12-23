@@ -75,11 +75,6 @@ pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {
     }
 }
 
-/// The mode of the window `node_id` belongs to.
-fn of_window(store: &Store, node_id: NodeId) -> Result<PermissionMode, RpcError> {
-    get_for_head(store, window_head(store, node_id)?)
-}
-
 /// The mode a turn on `account` has in the window of `node_id`, and a branch made there for it.
 pub(crate) fn for_account(
     store: &Store,
@@ -154,7 +149,7 @@ pub(crate) fn window_head(store: &Store, node_id: NodeId) -> Result<NodeId, RpcE
 
 /// Read the stored permission mode for window `head`. Missing or unrecognized values always fall
 /// back to the default, `Auto`: never to `Bypass`. An agent's own chat is in `Bypass` only while
-/// the chat that started it is too.
+/// the chat that started it is too, for the agent's CLI.
 pub(crate) fn get_for_head(store: &Store, head: NodeId) -> Result<PermissionMode, RpcError> {
     let stored = store
         .get_setting(&scope(head), SETTING_KEY)
@@ -166,11 +161,12 @@ pub(crate) fn get_for_head(store: &Store, head: NodeId) -> Result<PermissionMode
         return Ok(mode);
     }
     let node = store.get_node(head).map_err(internal)?;
-    let Some(agent) = node.and_then(|n| n.content.agent_id) else {
+    let Some((agent, account)) = node.and_then(|n| Some((n.content.agent_id?, n.account_id)))
+    else {
         return Ok(mode);
     };
     match store.agent_parent(agent).map_err(internal)? {
-        Some(parent) => of_window(store, parent),
+        Some(parent) => for_account(store, parent, account),
         None => Ok(PermissionMode::default()),
     }
 }
@@ -457,6 +453,16 @@ mod tests {
                 .unwrap()
                 .id
         };
+        let codex = {
+            let row = crate::data::store::AccountRow {
+                id: 0,
+                driver: Driver::Codex,
+                name: "Codex".into(),
+                bin: None,
+                config_dir: Some("/codex".into()),
+            };
+            s.add_account(&row).unwrap()
+        };
         let child = agent_chat(chat);
         let grandchild = agent_chat(child);
         let read = || [child, grandchild].map(|id| get_mode(&app, id).unwrap().mode);
@@ -467,6 +473,8 @@ mod tests {
         assert_eq!(read(), [Auto, Auto], "capped by its own parent, an agent");
         mark_window_head(s, child, Bypass).unwrap();
         assert_eq!(read(), [Bypass, Bypass]);
+        set_mode(&app, chat, Bypass, Some(codex)).unwrap();
+        assert_eq!(read(), [Auto, Auto], "picked for another CLI than theirs");
         set_mode(&app, chat, Auto, None).unwrap();
         assert_eq!(read(), [Auto, Auto], "the user took it back");
     }
