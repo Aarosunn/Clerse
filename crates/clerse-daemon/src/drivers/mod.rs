@@ -173,6 +173,32 @@ pub(crate) struct Gone {
     pub message: String,
 }
 
+/// Why no session opened. `SessionGone`: the CLI no longer has the conversation to go on with
+/// (as [`End::SessionGone`]), so it may be told again as text.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum NotOpen {
+    Failed(Gone),
+    SessionGone(String),
+}
+
+impl NotOpen {
+    pub(crate) fn into_gone(self) -> Gone {
+        match self {
+            NotOpen::Failed(gone) => gone,
+            NotOpen::SessionGone(message) => Gone {
+                reason: EndReason::CliError,
+                message,
+            },
+        }
+    }
+}
+
+impl From<Gone> for NotOpen {
+    fn from(gone: Gone) -> Self {
+        NotOpen::Failed(gone)
+    }
+}
+
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
@@ -212,6 +238,7 @@ pub(crate) async fn ask_all<T>(
     answers: impl Future<Output = T>,
 ) -> Option<T> {
     let mut session = (AnySession::open(app, setup, origin).await)
+        .map_err(NotOpen::into_gone)
         .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
         .ok()?;
     for question in questions {
@@ -269,7 +296,7 @@ impl AnySession {
         app: &Arc<App>,
         setup: &Setup,
         origin: &Origin,
-    ) -> Result<AnySession, Gone> {
+    ) -> Result<AnySession, NotOpen> {
         folder_is_there(&setup.cwd, setup.cli.driver)?;
         match setup.cli.driver {
             Driver::Claude => {
@@ -278,10 +305,10 @@ impl AnySession {
                 let held = folder::settings_held(app, &now.cwd);
                 if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
                     if matches!(now.purpose, Purpose::Chat { .. }) {
-                        return Err(Gone {
+                        return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
                             message: claude::CHANGED_AT_START.into(),
-                        });
+                        }));
                     }
                     eprintln!(
                         "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
@@ -292,24 +319,25 @@ impl AnySession {
                 let held = now.own_settings.then(|| Box::new(held) as claude::Held);
                 claude::ClaudeSession::open(&now, origin, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
+                    .map_err(NotOpen::Failed)
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
             Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
-                Err(Gone {
+                Err(NotOpen::Failed(Gone {
                     reason: EndReason::CliError,
                     message:
                         "What Antigravity reads from this folder changed while it was starting, so \
                               nothing was sent. Send again: you are asked about it first."
                             .into(),
-                })
+                }))
             }
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
-            Driver::Unknown => Err(Gone {
+            Driver::Unknown => Err(NotOpen::Failed(Gone {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
-            }),
+            })),
         }
     }
 
