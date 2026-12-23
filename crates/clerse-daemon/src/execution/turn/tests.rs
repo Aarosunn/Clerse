@@ -476,6 +476,27 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
 }
 
 #[tokio::test]
+async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
+    let (dir, app, mut turn) = new_turn();
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let unread = format!(
+        "UPDATE nodes SET parent_id = 'x' WHERE id = {}",
+        turn.node.id
+    );
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    db.execute_batch(&unread).unwrap();
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(turn.node.id);
+    assert_eq!(slot.window(), None);
+    turn.cancel = slot.cancel.clone();
+    turn.slot = Some(slot);
+    let (session, _script) = script::session(1);
+    assert!(turn.stops_at_deadline(&AnySession::Script(session)));
+    assert!(stop_pending(&turn.cancel));
+}
+
+#[tokio::test]
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
         let (_dir, app, mut turn) = new_turn();
@@ -500,6 +521,23 @@ async fn the_session_of_a_branch_deleted_before_it_was_idle_ends() {
     let (session, script) = script::session(1);
     script.says.send(completed(false)).unwrap();
     app.store.soft_delete_node(turn.node.id).unwrap();
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    assert!(app.live.list().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_ends_when_it_cannot_be_read_whether_its_branch_was_deleted() {
+    let (dir, app, mut turn) = new_turn();
+    let (session, script) = script::session(1);
+    script.says.send(completed(false)).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    db.execute_batch("ALTER TABLE nodes RENAME COLUMN deleted_at TO unread")
+        .unwrap();
+    assert!(app.store.is_hidden(turn.node.id).is_err());
+    let window = app.store.window_head(turn.node.id).unwrap().unwrap();
+    assert!(app.store.window_epoch(window).is_ok());
     let idle = Some(parked(&turn, session));
     turn.run_once(idle, &Origin::New, &prompt()).await;
     assert_eq!(turn.node.status, NodeStatus::Done);

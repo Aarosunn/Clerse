@@ -469,8 +469,9 @@ impl Turn {
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
-            // The branch was deleted after its turn was over and before its session was idle.
-            if self.app.store.is_hidden(self.node.id).unwrap_or(false) {
+            // The branch was deleted after its turn was over and before its session was idle, or that
+            // cannot be read: without its session the next turn resumes from the store.
+            if self.app.store.is_hidden(self.node.id).unwrap_or(true) {
                 self.app.live.end_resting(|tip| tip == self.node.id);
             }
         } else {
@@ -502,8 +503,7 @@ impl Turn {
             || self.agents.any_runs()
             || session.agents_open()
             || self.app.runs_agents(self.node.id);
-        let window = self.slot.as_ref().and_then(TurnSlot::window);
-        !agents && window.is_some() && self.app.cancel_turns(window)
+        !agents && self.slot.is_some() && self.app.cancel_turn_of(self.node.id)
     }
 
     /// A `node.restore` can part the reply from the window the turn began in.

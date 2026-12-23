@@ -41,6 +41,57 @@ async fn the_later_of_two_undo_steps_holds_though_the_first_had_to_wait() {
     assert!(!app.store.is_hidden(branch).unwrap());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_delete_stops_the_turn_whose_window_could_not_be_read_at_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clerse.db");
+    let store = crate::data::store::Store::open(&path).unwrap();
+    let project = store.add_project("/tmp/unread", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let node = |parent, role, status, content| {
+        let n = (app.store).insert_node(project, parent, role, status, content);
+        n.unwrap().id
+    };
+    let (done, plain) = (NodeStatus::Done, NodeContent::default);
+    let chat = node(None, Role::User, done, plain());
+    let reply = node(Some(chat), Role::Assistant, done, plain());
+    let head = NodeContent {
+        branch_head: true,
+        ..Default::default()
+    };
+    let branch = node(Some(reply), Role::User, done, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    let running = node(
+        Some(branch),
+        Role::Assistant,
+        NodeStatus::Streaming,
+        plain(),
+    );
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let parent = |to: &str| {
+        let set = format!("UPDATE nodes SET parent_id = {to} WHERE id = {running}");
+        db.execute_batch(&set).unwrap();
+    };
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    parent("'x'");
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(running);
+    assert!(delete_branch(&app, branch).await.is_err());
+    assert!(!app.store.is_hidden(branch).unwrap(), "it says so");
+
+    parent(&branch.to_string());
+    let turn = async {
+        let stopped = slot.cancel.notified();
+        let stopped = tokio::time::timeout(STOP_WAIT / 2, stopped).await;
+        assert!(stopped.is_ok() && !app.store.is_hidden(branch).unwrap());
+        drop(slot);
+    };
+    let (deleted, ()) = tokio::join!(delete_branch(&app, branch), turn);
+    deleted.unwrap();
+    assert!(app.store.is_hidden(branch).unwrap());
+}
+
 fn renamed(app: &Arc<App>, node_id: NodeId, title: &str) -> Result<Node, RpcError> {
     let patch = ChatPatch {
         title: Some(title.into()),
