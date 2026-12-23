@@ -183,6 +183,7 @@ impl Chat {
 fn store(app: &App, node: &Node) {
     reply::save(app, node);
     app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    crate::features::views::agent_over(app, node);
 }
 
 fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
@@ -209,7 +210,7 @@ fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
 
 impl Entry {
     fn write(&mut self, app: &App, mut agent: Agent) -> DbResult<Agent> {
-        let said = self.chat.as_ref().map(|chat| &chat.reply.content);
+        let said = (self.chat.as_ref()).and_then(|chat| last_said(&chat.reply.content));
         agent.answer = in_short(agent.status, said, self.error.as_deref());
         if agent.id == 0 {
             self.filed_under = agent.parent_node_id;
@@ -378,7 +379,7 @@ fn short_line(s: &str) -> String {
 /// said. One line; `None` while it runs.
 pub(crate) fn in_short(
     status: AgentStatus,
-    said: Option<&NodeContent>,
+    said: Option<&str>,
     error: Option<&str>,
 ) -> Option<String> {
     let line = |e: &str| {
@@ -387,22 +388,22 @@ pub(crate) fn in_short(
     };
     match status {
         AgentStatus::Running => None,
-        AgentStatus::Failed => error.and_then(line).or_else(|| last_words(said?)),
-        _ => last_words(said?),
+        AgentStatus::Failed => error.and_then(line).or_else(|| line(said?)),
+        _ => line(said?),
     }
-}
-
-fn last_words(reply: &NodeContent) -> Option<String> {
-    let line = last_said(reply)?.lines().next()?;
-    Some(short_line(line))
 }
 
 /// The last an agent said: its words after its last tool call, or those before that call when none
 /// came after it.
 pub(crate) fn last_said(reply: &NodeContent) -> Option<&str> {
+    last_said_since(reply, 0)
+}
+
+/// Of the words from `from` on.
+pub(crate) fn last_said_since(reply: &NodeContent, from: usize) -> Option<&str> {
     let mut rest = reply.text.as_str();
     let cuts = (reply.tools.iter().rev()).filter_map(|t| t.text_offset);
-    for at in cuts.map(|at| at as usize).chain([0]) {
+    for at in cuts.map(|at| from.max(at as usize)).chain([from]) {
         let Some((before, said)) = rest.split_at_checked(at) else {
             continue;
         };

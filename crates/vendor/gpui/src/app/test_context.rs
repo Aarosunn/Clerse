@@ -836,6 +836,11 @@ impl VisualTestContext {
         self.update(|window, _| window.rendered_frame.debug_bounds(selector))
     }
 
+    /// Everything on screen that shows a pointing hand: its debug selector, or "", and its bounds.
+    pub fn pressables(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        self.update(|window, _| window.rendered_frame.pressables())
+    }
+
     /// Every primitive on screen in drawing order, one per line. Two windows that look the same
     /// give the same list.
     pub fn scene(&mut self) -> Vec<String> {

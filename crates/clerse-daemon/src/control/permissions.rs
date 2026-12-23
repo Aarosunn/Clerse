@@ -156,6 +156,11 @@ impl Asks {
         self.rx.recv().await.expect("we hold a sender")
     }
 
+    pub(crate) fn any_open(&self) -> bool {
+        let inner = self.app.perms.lock();
+        (inner.pending.values()).any(|p| p.turn.same_channel(&self.tx))
+    }
+
     /// What was decided for the turn's calls and not taken yet. Its open requests are dropped, and
     /// `why` says it to the clients; those of agents that work on stay, decided or not.
     pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {

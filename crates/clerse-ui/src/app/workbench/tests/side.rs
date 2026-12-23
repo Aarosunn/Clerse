@@ -263,7 +263,7 @@ fn open_leaves_full_screen(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
 }
 
-fn asks() -> Incoming {
+pub(super) fn asks() -> Incoming {
     let ask = json!({
         "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
         "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},

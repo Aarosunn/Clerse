@@ -20,7 +20,7 @@ impl Workbench {
         l.send_all(calls);
         let (held, win) = (
             viewer::find_tool(&l.model, node, t),
-            l.win_of_node.get(&node).copied(),
+            l.win_of_node.get(&l.model.in_chat(node)).copied(),
         );
         if let Some(v) = held {
             window::reveal(l, v);
@@ -41,7 +41,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(n) = l.model.index_of(node).map(|i| l.model.nodes[i].clone()) else {
+        let Some(n) = l.model.message(node).cloned() else {
             return;
         };
         let tools: Vec<usize> = (0..n.content.tools.len())
@@ -55,7 +55,7 @@ impl Workbench {
             .iter()
             .map(|&t| viewer::find_tool(&l.model, node, t))
             .collect();
-        let win = l.win_of_node.get(&node).copied();
+        let win = l.win_of_node.get(&l.model.in_chat(node)).copied();
         let away =
             |v: ViewId| win.is_some_and(|w| viewer::abroad(&l.model, &l.sections, v, w).is_some());
         let far = held.iter().flatten().copied().find(|v| away(*v));

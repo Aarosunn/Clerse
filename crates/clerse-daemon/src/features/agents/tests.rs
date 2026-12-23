@@ -5,7 +5,7 @@ use clerse_protocol::{NodeStatus, Role, TaskStatus};
 #[test]
 fn an_agents_answer_is_the_first_line_of_its_last_words() {
     let said = |text: &str, calls: &[u32]| {
-        last_words(&NodeContent {
+        let reply = NodeContent {
             text: text.into(),
             tools: (calls.iter())
                 .map(|&at| ToolCall {
@@ -14,7 +14,8 @@ fn an_agents_answer_is_the_first_line_of_its_last_words() {
                 })
                 .collect(),
             ..Default::default()
-        })
+        };
+        in_short(AgentStatus::Done, last_said(&reply), None)
     };
     let is = |s: &str| Some(s.to_owned());
     assert_eq!(said("Let me see.\n\nThree.\nMore", &[4, 11]), is("Three."));
