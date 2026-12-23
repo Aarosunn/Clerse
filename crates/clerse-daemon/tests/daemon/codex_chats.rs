@@ -1229,6 +1229,42 @@ async fn a_dead_process_ends_every_chat_of_it() {
     let mut chat = chat(&all).await;
     let first = chat.start().await;
     let asked = chat.c.control_request().await;
+/// The turn may go on, so its reply does not say "stopped"; the other chat works on.
+#[tokio::test]
+async fn a_turn_that_codex_does_not_stop_is_not_called_stopped() {
+    let (mut chat, first, second, asked) = two_running("FAKE_CODEX_REFUSE=turn/interrupt").await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    let content = chat.node(first).await.content;
+    assert_eq!(content.end, Some(EndReason::CliError));
+    let why = content.error.unwrap();
+    assert!(why.starts_with("Codex did not confirm the Stop"), "{why}");
+    assert!(chat.sent("turn/interrupt").len() > 1);
+    chat.deny(asked).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.node(second).await.content.text, "Refused.");
+    assert_eq!(chat.processes(), 1);
+}
+
+#[tokio::test]
+async fn a_codex_that_does_not_stop_ends_with_its_only_chat() {
+    let recording = recorded("interrupt-steer", 0..=22);
+    let mut chat = chat_with(&recording, "FAKE_CODEX_REFUSE=turn/interrupt").await;
+    let first = chat.start().await;
+    chat.works(first).await;
+    chat.c
+        .call("turn.cancel", json!({ "node_id": first }))
+        .await;
+    chat.c.finished(first).await;
+    let end = chat.node(first).await.content.end;
+    assert_eq!(end, Some(EndReason::Cancelled));
+    let second = chat.start_another().await;
+    chat.works(second).await;
+    assert_eq!(chat.processes(), 2);
+}
+
     let second = chat.start_another().await;
     chat.works(second).await;
     chat.deny(asked.request_id).await;

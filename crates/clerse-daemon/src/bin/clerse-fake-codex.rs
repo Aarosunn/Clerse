@@ -3,7 +3,7 @@
 //! Env: `FAKE_CODEX_FIXTURE` (a recording from `dev/fixtures/codex/`), `FAKE_CODEX_LOG` (append
 //! argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line),
 //! `FAKE_CODEX_DELAY_MS` (pause between lines), `FAKE_CODEX_SILENT` (comma-separated methods that
-//! get no answer), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7),
+//! get no answer), `FAKE_CODEX_REFUSE` (those that are always refused), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7),
 //! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //!
 //! A recording is cut into steps: one line the client sent, and all that Codex wrote until the
@@ -66,6 +66,7 @@ fn main() {
         .and_then(|ms| ms.parse().ok())
         .map(Duration::from_millis);
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
+    let refuse = std::env::var("FAKE_CODEX_REFUSE").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
 
     let terminals = RefCell::new(BTreeMap::new());
@@ -104,6 +105,11 @@ fn main() {
             fail(7, "told to exit");
         }
         if silent.split(',').any(|m| m == method) {
+            continue;
+        }
+        if refuse.split(',').any(|m| m == method) {
+            let error = json!({ "code": -32001, "message": "fake: told to refuse" });
+            write(&json!({ "id": id, "error": error }));
             continue;
         }
         let Some(at) = find(&steps, &message) else {

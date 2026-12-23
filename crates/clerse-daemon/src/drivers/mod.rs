@@ -124,6 +124,10 @@ pub(crate) trait Session {
     }
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
+    /// After `Gone`: the turn it had may still run, in a process that other sessions share; in words.
+    fn may_run(&self) -> Option<&'static str> {
+        None
+    }
     /// Ends the conversation when there is time: the CLI may end what it runs itself first.
     async fn close(self)
     where
@@ -425,6 +429,10 @@ impl AnySession {
 
     pub(crate) fn kill(&mut self) {
         each!(self, s => s.kill());
+    }
+
+    pub(crate) fn may_run(&self) -> Option<&'static str> {
+        each!(self, s => s.may_run())
     }
 
     /// See [`Session::close`].
