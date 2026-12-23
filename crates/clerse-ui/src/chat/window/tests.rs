@@ -990,3 +990,33 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+/// What a saved edit does is said inside the form, however narrow the window is.
+#[gpui::test]
+fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    use gpui::{IntoElement, ParentElement as _, Styled as _};
+    struct Form(f32);
+    impl gpui::Render for Form {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let field = gpui::div().into_any_element();
+            let end = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
+            let form = ui::message_edit_form_mode(field, 15., ui::EditMode::Ask, end);
+            gpui::div().w(px(self.0)).flex().child(form)
+        }
+    }
+    let (form, cx) = cx.add_window_view(|_, _| Form(0.));
+    for w in [240., 330., 700.] {
+        form.update(cx, |f, cx| {
+            f.0 = w;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let [form, note, cancel] =
+            ["edit-form", "edit-note", "edit-cancel"].map(|s| cx.debug_bounds(s).expect(s));
+        let place = format!("{w}: {note:?} in {form:?}, {cancel:?}");
+        assert!(note.left() >= form.left() + px(12.), "{place}");
+        assert!(note.right() <= cancel.left(), "{place}");
+        assert!(note.bottom() <= form.bottom(), "{place}");
+    }
+}
