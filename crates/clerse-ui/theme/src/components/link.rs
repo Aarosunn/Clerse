@@ -14,8 +14,10 @@ const CARD_W: f32 = 400.;
 const ADDRESS_MAX_H: f32 = 160.;
 const CARD_GAP: f32 = 12.;
 
+type PressedLink = Rc<dyn Fn(SharedString, &mut App)>;
+
 #[derive(Clone)]
-pub struct OnLinkPress(pub Rc<dyn Fn(SharedString, &mut App)>);
+pub struct OnLinkPress(pub PressedLink);
 
 impl Global for OnLinkPress {}
 
