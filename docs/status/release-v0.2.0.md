@@ -9,6 +9,7 @@
 - Unsent and queued text is kept when you close Clerse. Copied files can be pasted as attachments.
 - `clerse` started in a folder opens that folder. The Hub's Waiting list also shows folder questions.
 - **Links in answers** can be clicked: Clerse shows the whole address first, then Open or Copy.
+- In a git folder a reply also names the files its commands changed.
 - Usage limits of all accounts, several Views windows per chat, and a test command's line says how many passed.
 
 ## Changed
@@ -16,6 +17,7 @@
 - Ten replies run at once by default. Idle CLI processes stay ready for up to an hour, within 4 GB.
 - "Always allow" says how far it reaches; an `ask` rule in your Claude settings still asks.
 - When the daemon stopped or could not start, Clerse says why and offers "Try again".
+- When you say no with a reason, Claude is told that you refused, and why.
 - Less work per frame and per message.
 
 ## Known limits
@@ -31,7 +33,7 @@
 - Antigravity decides more by itself (use it only in folders you trust). No agents, side questions, pictures,
   `/compact`, Bypass or "Always allow". With the real program, cards and Stop have not been tried.
 - You cannot select text with the mouse. Not everything works from the keyboard.
-- Dropping a file from a drive that hangs freezes the window.
+- Attaching a file to a message from a drive that hangs freezes the window.
 - Accounts cannot be removed in the app.
 - Built and tried on x86_64 Linux only. macOS is untested; Windows does not work.
 
