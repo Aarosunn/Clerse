@@ -9,13 +9,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clerse_protocol::{Call, NodeStatus, ProjectId, Role, TurnOptions};
+use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
 
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::Keeper;
+use crate::chat::attach;
 use crate::chat::queue::{Held, Message};
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
@@ -182,26 +183,34 @@ impl Workbench {
         }
         // And those of the other lines. What was typed for a window that is on its way is in the box
         // the user came from: after a restart nobody waits for that window.
-        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), typed)];
+        let open = self.workspace;
+        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
         boxes.extend(
             self.drafts
                 .iter()
-                .map(|(&win, message)| (win, message.clone())),
+                .map(|(&win, message)| (win, open, message.clone())),
         );
-        for (win, message) in &mut boxes {
+        for (win, project, message) in &mut boxes {
             if let Some(c) = m.coming.at(*win) {
-                *win = self.home_of(c);
+                (*win, *project) = (self.home_of(c), c.project);
                 if message.text == c.starts_with {
                     message.text.clear();
                 }
             }
         }
         for c in m.coming.all() {
-            boxes.push((self.home_of(c), Message::whole(c.sent.clone())));
+            let sent = Message::whole(c.sent.clone());
+            boxes.push((self.home_of(c), c.project, sent));
         }
-        for (win, message) in boxes.into_iter().filter(|(_, message)| !message.is_empty()) {
+        for (win, project, message) in boxes.into_iter().filter(|(.., m)| !m.is_empty()) {
             match win == EMPTY_WIN {
-                true => new_chat(self.workspace, message, self.picked(win), &mut all),
+                true => {
+                    let left = project.filter(|_| project != open);
+                    let left = left.and_then(|p| self.left.get(&p));
+                    let options = left.map(|left| left.picks.options(win));
+                    let options = options.unwrap_or_else(|| self.picked(win));
+                    new_chat(project, message, options, &mut all)
+                }
                 false => at(win as NodeId, draft(win, message), &mut all),
             }
         }
@@ -295,14 +304,15 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
-        for (of, value, known) in m.names_unsaved() {
-            let what = What::Again {
-                of: of.clone(),
-                value: value.clone(),
-                known: known.to_vec(),
+        let wire = || l.conn.iter().flat_map(|conn| conn.unanswered());
+        for (of, value, known) in m.names_unsaved(wire()) {
+            let chat = match of {
+                Of::Chat(id, _) => Some(id),
+                _ => None,
             };
-            match of {
-                Of::Chat(id, _) => at(*id, what, &mut all),
+            let what = What::Again { of, value, known };
+            match chat {
+                Some(id) => at(id, what, &mut all),
                 _ => all.push(Unsent {
                     project: None,
                     node: None,
@@ -318,8 +328,7 @@ impl Workbench {
             at(win as NodeId, ASKED(text.clone()), &mut all);
         }
         // What went out without an answer, and what still waits to go out.
-        let wire = l.conn.iter().flat_map(|conn| conn.unanswered());
-        for (node, what) in m.sent_unanswered(wire) {
+        for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
         }
         for call in m.never_sent() {
@@ -599,11 +608,23 @@ impl Workbench {
         }
         let message = held.whole();
         // It was sent, and the app ended before it wrote that down.
+        let same_files = |n: &Node| {
+            let mut sent = n.content.attachments.iter();
+            let held = message.files.iter().all(|f| {
+                let (name, size) = attach::key(f);
+                (sent.next())
+                    .is_some_and(|a| (a.kind, &*a.name, a.size) == (f.kind, name, size as u64))
+            });
+            // Behind them are the daemon's own: linked Views and notes to the CLI.
+            held && sent.all(|a| a.view_id.is_some() || a.kind == AttachmentKind::Note)
+        };
         let sent = m.nodes.iter().any(|n| {
             n.parent_id == Some(reply.id)
                 && n.role == Role::User
                 && n.status != NodeStatus::Draft
                 && n.content.text.trim() == message.text.trim()
+                && same_files(n)
+                && m.own_line(n.id).is_some_and(|l| l.head as WinId == line)
         });
         if !sent {
             m.status = QUEUE_IS_BACK.into();

@@ -17,6 +17,8 @@ pub struct Coming {
     call: Call,
     /// The message selected when it was asked for: its chat gets the words of a refused one.
     pub from: Option<NodeId>,
+    /// The workspace it is made in: another one may be open by now.
+    pub project: Option<ProjectId>,
     /// What its box starts with (a branch from a message: that message).
     pub starts_with: String,
     /// Enter was pressed on these: they go out when it is there.
@@ -110,6 +112,7 @@ impl Model {
             line,
             call: call.clone(),
             from: self.live_selected(),
+            project: self.project,
             starts_with: text,
             sent: vec![],
         });

@@ -796,3 +796,146 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(typed.as_deref(), Some("half a st"));
     assert_eq!(left(&wb, cx).len(), 1);
 }
+
+/// Workspace 2 is opened, which has chat 9, or workspace 1 again, which has no message.
+fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+    let mut there = said(9, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    let nodes = if project_id == 2 { vec![there] } else { vec![] };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let m = &mut l.model;
+            if m.projects.len() == 1 {
+                let mut other = m.projects[0].clone();
+                (other.id, other.path) = (2, "/other".into());
+                m.projects.push(other);
+            }
+            m.open_project(project_id);
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model
+                .on_response(&Call::NodeList { project_id }, Ok(json!(nodes)));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    draw(cx);
+}
+
+/// A new chat was asked for in a workspace without one, and another workspace was opened before it
+/// was there. What was typed for it stays in the first, over the end of the app and after a refusal.
+#[gpui::test]
+fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    click_on(cx, "rail-New");
+    click_on(cx, "add-row-0");
+    let calls = sent(&wb, cx);
+    let [made @ Call::BranchCreate { project_id: 1, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    cx.simulate_input("for the first");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and more");
+    opens(&wb, cx, 2);
+    select(&wb, cx, 9);
+    let kept = left(&wb, cx);
+    let of = |u: &Unsent| (u.project.map(|p| p.id), u.node.map(|n| n.id));
+    assert_eq!(
+        kept.iter().map(of).collect::<Vec<_>>(),
+        [(Some(1), None); 2]
+    );
+
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
+            let next = l.model.on_response(made, Err(no));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "");
+    let kept = left(&wb, cx);
+    assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [(Some(1), None)]);
+    opens(&wb, cx, 1);
+    assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
+}
+
+/// Another branch at the same reply says the same, or the same line got the words with another file:
+/// that is not the queued message.
+#[gpui::test]
+fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
+    let sent_as = |branch: bool, file: Option<&str>| {
+        let mut n = said(4, Some(2), Role::User, "queued");
+        if branch {
+            n = heads_branch(n);
+        }
+        let refs = file.map(|name| {
+            json!([
+                {"id": 1, "kind": "file", "name": name, "size": 6},
+                {"id": 2, "kind": "note", "name": "Plan changes from a side question", "size": 9},
+            ])
+        });
+        n.content.attachments = serde_json::from_value(refs.unwrap_or(json!([]))).unwrap();
+        n
+    };
+    for (node, back) in [
+        (sent_as(true, Some("notes.txt")), true),
+        (sent_as(false, Some("other.txt")), true),
+        (sent_as(false, None), true),
+        (sent_as(false, Some("notes.txt")), false),
+    ] {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(node);
+        let (wb, cx) = app(cx, nodes);
+        let mut queue = waits("queued", false);
+        if let What::Held { messages, .. } = &mut queue {
+            messages[0].files.push(file());
+        }
+        finds(&wb, cx, vec![at(1, queue)]);
+        let kept = left(&wb, cx);
+        assert_eq!(kept.len(), usize::from(back), "{kept:?}");
+        if back {
+            assert!(
+                matches!(&kept[0].what, What::Draft { message, .. }
+                    if message.text == "queued" && message.files == [file()]),
+                "{kept:?}"
+            );
+        }
+    }
+}
+
+/// The daemon died with the name on its way to it, and the app ended before it heard of that.
+#[gpui::test]
+fn a_name_on_its_way_is_sent_by_the_next_app(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let ((conn, _said), _daemon) = crate::app::client::pair();
+    wb.update(cx, |t, _| t.live_mut().unwrap().conn = Some(conn));
+    for name in ["first", "second"] {
+        renames(&wb, cx, 3, name);
+        cx.simulate_keystrokes("enter");
+    }
+    let all = left(&wb, cx);
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    assert_eq!(titles(&sent(&wb, cx)), ["second"]);
+
+    // It got the first one and died with the second.
+    let named = |name: &str| {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes[2].content.title = Some(name.into());
+        nodes[2].content.title_by = Some(clerse_protocol::Author::Owner);
+        nodes
+    };
+    let (wb, cx) = app(cx, named("first"));
+    finds(&wb, cx, all.clone());
+    assert_eq!(titles(&sent(&wb, cx)), ["second"]);
+
+    let (wb, cx) = app(cx, named("theirs"));
+    finds(&wb, cx, all);
+    assert_eq!(titles(&sent(&wb, cx)), Vec::<String>::new());
+}
