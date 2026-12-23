@@ -356,7 +356,8 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
 }
 
 /// What the record of agent `a` alone tells, without its conversation.
-fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
+fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
+    let model = ctx.model;
     let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a), false))];
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
@@ -370,7 +371,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
                 0 if mark == SideMark::Asks => ToolState::Waiting,
                 _ => ToolState::Done,
             },
-            index: 0,
+            index: a.recent_tools.len() - 1 - i,
             opens: false,
             also: None,
             background: None,
@@ -388,7 +389,10 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     if mark == SideMark::Stopped {
         items.push(Item::Stopped(None));
     }
-    items
+    match ctx.ui.tools_min {
+        true => items::minimise(items),
+        false => items,
+    }
 }
 
 /// `via`: whose agent it is, on the text box nobody types in.
@@ -404,7 +408,7 @@ fn agent_body(
     let going = side::unfinished(e.mark);
     let mut items = conversation(ctx, d, id, a);
     if items.is_empty() {
-        items = record(model, a, e.mark);
+        items = record(ctx, a, e.mark);
     }
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());
