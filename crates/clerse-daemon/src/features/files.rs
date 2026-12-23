@@ -378,11 +378,7 @@ mod tests {
 
     #[test]
     fn subsequence_matching_prefers_tighter_span_and_handles_unicode() {
-        let input = paths(&[
-            "src/a_xxxxx_b_c.rs",
-            "src/a_xxx_a_b_c.rs",
-            "src/a_b_c.rs",
-        ]);
+        let input = paths(&["src/a_xxxxx_b_c.rs", "src/a_xxx_a_b_c.rs", "src/a_b_c.rs"]);
         let out = filter_and_sort(input, "abc", 10);
         assert_eq!(
             out.files,

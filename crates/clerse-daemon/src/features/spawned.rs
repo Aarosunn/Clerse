@@ -1,10 +1,5 @@
-//! Agents a chat starts with `spawn_agent`, on any account (ADR 0031). Each has a turn of its own, run
-//! by the same runner as a chat's, beside the turn of the reply that started it; its record
-//! ([`Agent`], ADR 0026) follows its reply.
-//!
-//! An agent only starts from a call that the running reply was seen to make ([`Calls`]): what arrives
-//! on the agents' socket proves nothing, since the agent's shell can read the key. It starts with what
-//! that call says, the one the user sees, and ends with that reply ([`App::stop_agents`]).
+//! Agents a chat starts with `spawn_agent`, on any account (ADR 0031). One only starts from a call that
+//! the running reply was seen to make ([`Calls`]): what arrives on the agents' socket proves nothing.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -26,17 +21,11 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// How long a call waits for the reply's own line about it: the two come on different ways.
 const LINE_WAIT: Duration = Duration::from_secs(2);
-/// The longest answer the chat gets, in bytes.
 const MAX_ANSWER: usize = 20_000;
-/// Why an agent waits that has not started ([`Agent::asks_folder`]): for its row, and for the chat.
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own Claude settings.";
-/// So many times the same command with the same error: the agent is stuck.
 const SAME_FAILURES: usize = 3;
-
-// ---------- the calls of a chat ----------
 
 /// What the running reply of one CLI session called of the agent tools. Its turn writes here what it
 /// sees; the calls that come over the socket are held against it.
@@ -48,13 +37,10 @@ pub(crate) struct Calls {
 
 struct Now {
     reply: NodeId,
-    /// What its turn runs with.
     setup: Setup,
     /// Its calls of `spawn_agent` that have started nothing yet: id and input.
     made: VecDeque<(String, Value)>,
-    /// What the user was asked about its calls, by call.
     cards: HashMap<String, Card>,
-    /// Its agents that ended and whose end it was told.
     told: HashSet<AgentId>,
 }
 
@@ -94,7 +80,6 @@ impl Calls {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The turn of `reply` runs in the session.
     pub(crate) fn begin(&self, reply: NodeId, setup: &Setup) {
         *self.now() = Some(Now {
             reply,
@@ -105,8 +90,7 @@ impl Calls {
         });
     }
 
-    /// The reply made the call `id` of `spawn_agent`. One that was denied before its line came starts
-    /// nothing.
+    /// One that was denied before its line came starts nothing.
     pub(crate) fn made(&self, id: &str, input: &Value) {
         if let Some(now) = &mut *self.now()
             && (now.cards.get(id)).is_none_or(|card| card.allowed != Some(false))
@@ -116,7 +100,6 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    /// What starts with the call `id`, as the reply made it.
     pub(crate) fn said(&self, id: &str) -> Option<Value> {
         let now = self.now();
         let (_, input) = (now.as_ref()?.made.iter()).find(|(made, _)| made == id)?;
@@ -126,7 +109,6 @@ impl Calls {
         Some(parts.collect())
     }
 
-    /// The user is asked whether the call `id` may run, and sees `shown` and what `starts` with it.
     /// Can come before the call itself.
     pub(crate) fn asked(&self, id: &str, shown: Value, starts: Option<Starts>) {
         if let Some(now) = &mut *self.now() {
@@ -147,7 +129,6 @@ impl Calls {
         }
     }
 
-    /// The answer to what the user was asked about the call `id`.
     pub(crate) fn answered(&self, id: &str, allowed: bool) {
         if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
             card.allowed = Some(allowed);
@@ -158,15 +139,13 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    /// The call `id` is over, or was denied: whatever comes later is not that one. Else a later call
-    /// with the same task would start what this one named.
+    /// Else a later call with the same task would start what this one named.
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
             now.made.retain(|(made, _)| made != id);
         }
     }
 
-    /// No reply runs in the session any more.
     pub(crate) fn over(&self) {
         *self.now() = None;
     }
@@ -177,7 +156,7 @@ impl Calls {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
-                changed.as_mut().enable(); // before the look: a line in between is not missed
+                changed.as_mut().enable();
                 if let Some(made) = self.find(input) {
                     return made;
                 }
@@ -198,14 +177,13 @@ impl Calls {
             let card = now.cards.get(id);
             made["task"].as_str() == Some(task) && card.is_none_or(|c| c.allowed == Some(true))
         };
-        // Its row has keys of ours beside those of the call.
         let same = |made: &Value| {
             (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
         let at = (now.made.iter().position(|m| free(m) && same(&m.1)))
             .or_else(|| now.made.iter().position(free))?;
         let (call, input) = now.made.remove(at)?;
-        // A hook of the CLI can change a call before the user is asked, and the reply's line stays.
+        // A hook of the CLI can change a call before the user is asked (ADR 0031).
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
         let card = now.cards.get(&call);
         if card.is_some_and(other) {
@@ -237,9 +215,6 @@ impl Calls {
     }
 }
 
-// ---------- the two tools ----------
-
-/// The text `key` of `input`; empty or null reads as left out.
 fn text<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     match &input[key] {
         Value::Null => Ok(None),
@@ -257,7 +232,6 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
-/// `spawn_agent`. Err: one sentence for the model.
 pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
     let made = calls.take(input).await?;
     let asked = asked(app, &made)?;
@@ -265,8 +239,6 @@ pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Resul
     Ok(json!({"agent": agent.id, "status": agent.status}))
 }
 
-/// What the reply asked for, with what it left out: its own account and model, or another account's
-/// default model.
 fn asked(app: &App, made: &Made) -> Result<AgentTask, String> {
     let input = &made.input;
     let name = text(input, "name")?.ok_or("the agent needs a name")?;
@@ -296,7 +268,6 @@ fn asked(app: &App, made: &Made) -> Result<AgentTask, String> {
     })
 }
 
-/// What would start now with the call `input` of the chat `by`.
 pub(crate) fn starts(app: &App, by: &Setup, input: &Value) -> Result<Starts, String> {
     let account = number(input, "account")?.unwrap_or(by.cli.account);
     let model = match text(input, "model")? {
@@ -307,8 +278,7 @@ pub(crate) fn starts(app: &App, by: &Setup, input: &Value) -> Result<Starts, Str
     Ok(Starts { cli, model })
 }
 
-/// The model of an agent on `account` whose call names none: that of the chat `by`, or the default of
-/// another account. `None`: the CLI picks.
+/// `None`: the CLI picks.
 fn model_left_out(app: &App, by: &Setup, account: AccountId) -> Result<Option<String>, String> {
     if account == by.cli.account {
         return Ok(by.model.clone());
@@ -316,9 +286,7 @@ fn model_left_out(app: &App, by: &Setup, account: AccountId) -> Result<Option<St
     accounts::default_model(app, account).map_err(|e| e.message)
 }
 
-/// What the call `input` of the chat `by` does not say in the user's words, a line each: on whose
-/// quota and in which mode the agent runs, with which model if it names none, and what the folder's
-/// own settings add ([`folder::start_says`]).
+/// What the call `input` does not say in the user's words, a line each.
 pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
     let id = input["account"].as_i64().unwrap_or(by.cli.account);
     let accounts = accounts::list(app).unwrap_or_default();
@@ -341,11 +309,9 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
     says
 }
 
-/// `agent_result`: waits until one of the agents asked about has ended, or the time is over.
 pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
     let wanted = match &input["agents"] {
         Value::Null => None,
-        // A model's way to leave it out: nobody waits for the end of no agent.
         Value::Array(ids) if ids.is_empty() => None,
         Value::Array(ids) => Some(
             (ids.iter())
@@ -363,7 +329,6 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
     let until = Instant::now() + Duration::from_secs(secs);
     let reply = calls.reply().ok_or("no reply of this chat runs")?;
     loop {
-        // Listening before the look: one that ends in between is not missed.
         let mut ended = std::pin::pin!(app.turn_ended.notified());
         ended.as_mut().enable();
         let agents = asked_about(app, calls, reply, wanted.as_deref())?;
@@ -380,9 +345,8 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
     }
 }
 
-/// The agents `wanted`, which must be ones that this window's chat as it stands now started: not
-/// before a `/clear`, nor in a reply that a retry replaced. `None`: those of this reply whose end it
-/// was not told.
+/// Only agents of this window's present line (ADR 0031). `None`: those of this reply whose end it was
+/// not told.
 fn asked_about(
     app: &App,
     calls: &Calls,
@@ -418,8 +382,7 @@ fn asked_about(
         .collect()
 }
 
-/// How `a` stands, for the chat that started it. Its answer is text of a model that may have read
-/// anything: it goes back as a tool's result and in no other way.
+/// Its answer is text of a model that may have read anything: it goes back as a tool's result only.
 fn stands(app: &App, a: &Agent) -> rusqlite::Result<Value> {
     let nodes = app.store.agent_nodes(a.id)?;
     let reply = nodes.iter().rfind(|n| n.role == Role::Assistant);
@@ -458,15 +421,9 @@ fn cut(answer: &str) -> String {
     format!("{kept}\n\n[Cut here: the answer has {all} bytes, at most {MAX_ANSWER} are passed on.]")
 }
 
-// ---------- the record ----------
-
-/// The record of the agent whose turn this is.
 pub(crate) struct Spawned {
-    /// As it was last told.
     agent: Agent,
-    /// Its own plan.
     steps: Vec<PlanTask>,
-    /// It runs on another CLI than the chat that started it.
     pub other_cli: bool,
 }
 
@@ -483,28 +440,23 @@ impl Spawned {
         self.agent.id
     }
 
-    /// Its CLI is not started before the user has answered about the folder.
     pub(crate) fn asks_folder(&self) -> bool {
         self.agent.asks_folder
     }
 
-    /// The user has answered.
     pub(crate) fn folder_answered(&mut self, app: &App) {
         (self.agent.asks_folder, self.agent.stuck) = (false, None);
         tell(app, &self.agent);
     }
 
-    /// The user has answered, and it was not about the files as they are.
     pub(crate) fn asks_folder_again(&self, app: &App) {
         tell(app, &self.agent);
     }
 
-    /// The reply that started it.
     pub(crate) fn started_by(&self) -> NodeId {
         self.agent.parent_node_id
     }
 
-    /// Its CLI's task tool `tool` has ended.
     pub(crate) fn on_task_tool(&mut self, tool: &ToolCall) {
         plan::apply(&mut self.steps, tool);
     }
@@ -513,7 +465,6 @@ impl Spawned {
         self.steps = steps;
     }
 
-    /// Brings the record in line with its reply. Once that is over, nothing changes it any more.
     pub(crate) fn follow(&mut self, app: &App, reply: &Node, folder: &Path) {
         if self.agent.status != AgentStatus::Running {
             return;
@@ -526,7 +477,6 @@ impl Spawned {
     }
 }
 
-/// Stores `agent` and says so.
 fn tell(app: &App, agent: &Agent) {
     match app.store.save_agent(agent, None) {
         Ok(agent) => app.emit(agent.project_id, Event::AgentUpdated { agent }),
@@ -534,7 +484,7 @@ fn tell(app: &App, agent: &Agent) {
     }
 }
 
-/// The turn that wrote `reply` died. If an agent's, its record says how the reply ended.
+/// The turn that wrote `reply` died.
 pub(crate) fn settle(app: &App, reply: &Node) {
     let Some(id) = reply.content.agent_id else {
         return;
@@ -553,7 +503,6 @@ pub(crate) fn settle(app: &App, reply: &Node) {
     }
 }
 
-/// `agent` as its reply says it stands.
 fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Agent {
     let c = &reply.content;
     let status = match (reply.status, c.end) {
@@ -585,8 +534,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Age
     }
 }
 
-/// Its last commands are the same one, failed each time with the same error; one that runs now is the
-/// same again. Any other call shows that it found something else to do.
+/// One that runs now counts as the same; any other call shows that it found something else to do.
 fn stuck(tools: &[ToolCall]) -> Option<String> {
     let last = tools.iter().rfind(|t| t.finished_at.is_some())?;
     let command = last.input["command"].as_str()?;
@@ -626,7 +574,6 @@ mod tests {
         }
     }
 
-    /// A call only counts if the running reply made it, once, and with what the reply said.
     #[tokio::test(start_paused = true)]
     async fn a_call_is_taken_once_and_only_from_the_running_reply() {
         let calls = Arc::new(Calls::default());
@@ -647,7 +594,6 @@ mod tests {
         assert_eq!(calls.take(&count).await.unwrap().call, "b");
         assert!(calls.take(&count).await.is_err(), "each starts one agent");
 
-        // The call comes before the CLI's line about it.
         let (waiting, task) = (calls.clone(), count.clone());
         let taken = tokio::spawn(async move { waiting.take(&task).await });
         tokio::task::yield_now().await;
@@ -659,14 +605,13 @@ mod tests {
         assert!(calls.take(&count).await.is_err(), "the reply is over");
     }
 
-    /// One task for two models: each starts as it was allowed, and one that was not starts nothing.
     #[tokio::test(start_paused = true)]
     async fn a_call_starts_only_what_the_user_said_yes_to() {
         let calls = Calls::default();
         let on = |account: i64| json!({"task": "count", "account": account});
         let any = json!({"task": "count"});
         calls.begin(7, &setup());
-        calls.asked("a", on(1), None); // before the call itself
+        calls.asked("a", on(1), None);
         for (id, account) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
             calls.made(id, &on(account));
         }
@@ -684,7 +629,7 @@ mod tests {
         assert!(calls.take(&any).await.is_err(), "a was denied");
 
         calls.made("e", &on(1));
-        calls.ended("e"); // the CLI did not call us
+        calls.ended("e");
         assert!(calls.take(&any).await.is_err());
 
         calls.asked("f", on(1), None);
@@ -699,7 +644,6 @@ mod tests {
         assert_eq!(calls.take(&any).await.unwrap().call, "h", "a later one");
     }
 
-    /// A hook of the CLI changed the call after the reply's line: the user said yes to something else.
     #[tokio::test(start_paused = true)]
     async fn a_call_that_differs_from_its_card_starts_nothing() {
         let calls = Calls::default();
@@ -720,7 +664,6 @@ mod tests {
             let again = calls.take(&line).await.err().unwrap();
             assert!(again.contains("no running reply"), "it is gone: {again}");
         }
-        // Its row has keys of ours beside those of the call.
         let mut row = line.clone();
         row["prompt"] = "count".into();
         calls.made("d", &row);
@@ -730,8 +673,6 @@ mod tests {
         assert_eq!(calls.take(&line).await.unwrap().call, "d");
     }
 
-    /// Between the card and the start another login or model became what the call comes to: the user
-    /// said yes to something else.
     #[tokio::test]
     async fn a_start_that_came_to_mean_something_else_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -780,7 +721,6 @@ mod tests {
         }
     }
 
-    /// The card says what the call leaves out.
     #[test]
     fn a_start_names_its_account_and_the_model_it_gets() {
         let dir = tempfile::tempdir().unwrap();
@@ -804,7 +744,6 @@ mod tests {
         assert!(left_out.contains("that of this chat, fable"), "{left_out}");
         let nobody = says(&by, json!({"account": 9}));
         assert!(nobody.contains("no account 9 is known"), "{nobody}");
-        // Another account's default.
         by.cli.account = 5;
         app.store
             .set_setting("global", "model", &json!("haiku"))
@@ -816,7 +755,6 @@ mod tests {
         );
     }
 
-    /// And what the folder's own settings would add, file by file, if the agent runs on Claude.
     #[test]
     fn a_start_names_the_settings_files_that_nobody_allowed() {
         let dir = tempfile::tempdir().unwrap();

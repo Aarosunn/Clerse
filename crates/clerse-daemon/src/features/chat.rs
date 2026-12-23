@@ -1,8 +1,4 @@
-//! Chat metadata (title, description, collection), what a reply shows, and branches: made, docked,
-//! deleted, restored.
-//!
-//! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
-//! (no migration); its `collection` is still free text.
+//! A chat is the tree under a root node: its metadata lives in the root node's `content_json`.
 
 use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
@@ -37,14 +33,12 @@ pub(super) fn not_found(what: &str, id: i64) -> RpcError {
     crate::errors::not_found(format!("no {what} {id}"))
 }
 
-/// `chat.update`.
 pub fn update_chat(
     app: &Arc<App>,
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
     let _order = app.clear_changes();
-    // The first attempt at a retried message keeps the chat's or branch's name.
     let node_id = app.store.first_attempt(node_id).map_err(internal)?;
     let node = app
         .store
@@ -75,8 +69,6 @@ pub fn update_chat(
             "the agent may only write title and description",
         ));
     }
-    // Read, patch and write under one store lock: the agent's title (a turn task) and an owner's
-    // edit (a connection task) must not overwrite each other's field.
     let mut changed = false;
     let node = app
         .store
@@ -118,8 +110,7 @@ pub fn update_chat(
     Ok(node)
 }
 
-/// `reply.update` (P7, P8): set or clear `hidden` and `display_text` on a finished assistant
-/// reply. Original `content.text` and Claude's history are untouched.
+/// Display only (ADR 0019).
 pub fn update_reply(
     app: &Arc<App>,
     node_id: NodeId,
@@ -166,9 +157,7 @@ pub fn update_reply(
     Ok(node)
 }
 
-/// `branch.dock` (P9): dock or undock the branch window `node_id` belongs to onto its parent
-/// message's version switcher. Persisted in the branch head's `content.docked`; emits
-/// `node_updated` when changed.
+/// ADR 0020.
 pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
     let _order = app.clear_changes();
     crate::execution::start::not_hidden(app, node_id)?;
@@ -194,8 +183,6 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
-/// `node.delete`: the branch that starts at message `node_id`, every attempt at it, once the turns
-/// that run in it are stopped.
 pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
@@ -211,7 +198,6 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let by = tokio::time::Instant::now() + STOP_WAIT;
     loop {
         let running = {
-            // No turn starts in the branch between the look and the delete.
             let _order = app.clear_changes();
             let attempts = app.store.attempts(node_id).map_err(internal)?;
             let under = nodes_under(app, &attempts)?;
@@ -227,7 +213,6 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             }
             if running.is_empty() {
                 app.store.soft_delete_node(node_id).map_err(internal)?;
-                // The cards get their content before the nodes that had it go.
                 views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
                     app.emit(node.project_id, Event::NodeDeleted { node_id });
@@ -240,7 +225,6 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     }
 }
 
-/// The messages `attempts` and everything after them.
 fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
     let mut under = vec![];
     for &a in attempts {
@@ -249,8 +233,7 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
     Ok(under)
 }
 
-/// `node.restore`: undoes [`delete_branch`]. What came back, in preorder: a deeper branch deleted
-/// on its own stays deleted.
+/// A deeper branch deleted on its own stays deleted.
 pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
@@ -278,9 +261,8 @@ pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, Rpc
     Ok(back)
 }
 
-/// `branch.create`: an empty branch window (a draft user node) under the reply `parent_id`, beside
-/// the message `message_id` (with the context that has: none for a chat's first message, so that
-/// branch is a root), or, with neither, a new chat. `options` are kept on the draft.
+/// Under the reply `parent_id`, or beside the message `message_id` with the context that one has (none
+/// for a chat's first, so that branch is a root), or, with neither, a new chat.
 pub fn create_branch(
     app: &App,
     project_id: ProjectId,
@@ -312,7 +294,6 @@ pub fn create_branch(
                 parent,
                 Some(m.account_id),
                 Some(m.content.resend_of.unwrap_or(m.id)),
-                // Its own, not its parent's: the first message after a `/clear` has no context.
                 m.content.session_epoch,
             )
         }
@@ -324,8 +305,7 @@ pub fn create_branch(
         (None, None) => (None, None, None, 0),
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
-    // A branch keeps the mode of the chat window it is made from, if its CLI is the one that was
-    // picked for (ADR 0023).
+    // ADR 0023: a branch keeps the mode of the window it is made from.
     let mode = (parent_id.or(message_id))
         .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
         .transpose()?;
@@ -362,7 +342,7 @@ fn set_text(
     max: usize,
 ) -> Result<(), RpcError> {
     if by == Author::Agent && *who == Some(Author::Owner) {
-        return Ok(()); // not an error: the agent path must never fail a turn
+        return Ok(());
     }
     let v = v.trim();
     let v = if v.chars().count() > max {
