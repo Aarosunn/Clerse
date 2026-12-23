@@ -1,7 +1,7 @@
 use crate::data::store::ModelList;
 use crate::drivers::event::{
-    CommandMeta, Compacting, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
-    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
+    CommandMeta, Compacting, SESSION_LIMIT, Said, SubagentResultLine, SubagentToolResultLine,
+    SubagentToolUseLine, TaskNotificationLine, TaskProgressLine, TaskStartedLine, WEEK_LIMIT,
 };
 use crate::drivers::json;
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
@@ -899,8 +899,8 @@ fn shorten_chars(s: &str, max_chars: usize) -> String {
 
 fn limit_label(name: &str) -> String {
     match name {
-        "five_hour" => "Current session".into(),
-        "seven_day" => "This week".into(),
+        "five_hour" => SESSION_LIMIT.into(),
+        "seven_day" => WEEK_LIMIT.into(),
         "seven_day_overage_included" => "This week, extra usage included".into(),
         other => other.replace('_', " "),
     }
