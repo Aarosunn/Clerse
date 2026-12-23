@@ -287,6 +287,16 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
         assert_eq!(i.kind == ViewKind::Image, path == &png);
         assert_eq!(m.undo(), vec![item_call(6, blank(ViewKind::File))]);
     }
+    m.status.clear();
+    drop_on_card(&mut m, 6, std::slice::from_ref(&png)).unwrap();
+    assert_eq!(m.status, "");
+    let calls = drop_on_card(&mut m, 6, &[png.clone(), txt.clone()]).unwrap();
+    let said = "a card holds one file: only a.png was taken";
+    assert_eq!((calls.len(), m.status.as_str()), (1, said));
+    m.on_response(&calls[0], Ok(serde_json::json!(null)));
+    assert_eq!(m.status, said, "the answer leaves it there");
+    m.undo();
+    m.undo();
     assert_eq!(
         fill_card(&mut m, 5, &txt).unwrap_err(),
         "pick an image file"
