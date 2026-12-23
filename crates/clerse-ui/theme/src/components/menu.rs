@@ -85,7 +85,8 @@ pub fn settings_card() -> Div {
         .flex_col()
 }
 
-/// Setting row (68 px): title and description at the left, the control at the right. Rows go in a
+/// Setting row (68 px): title and description at the left, the control at the right. A description too
+/// long for one line wraps beside the control, which keeps its size. Rows go in a
 /// [`settings_card`]; `last` drops the divider. `focused` (the keys are on it) is a faint fill,
 /// rounded, with the divider hidden (menu.css `.pm .srow.focus`).
 pub fn setting_row(
@@ -103,15 +104,21 @@ pub fn setting_row(
         .flex()
         .items_center()
         .justify_between()
+        .gap(u(18.))
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(u(4.))
                 .child(text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM).child(sh(title)))
-                .child(text(TYPE_SETTING_DESC, TEXT_HINT).child(sh(description))),
+                .child(
+                    text(TYPE_SETTING_DESC, TEXT_HINT)
+                        .whitespace_normal()
+                        .child(sh(description)),
+                ),
         )
-        .child(control);
+        .child(div().flex_none().child(control));
     page_row(r, focused, last)
 }
 

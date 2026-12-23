@@ -1177,6 +1177,12 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
             Click::RemoveRule(2),
         ]
     );
+    // In a small window the text makes room for the buttons.
+    cx.simulate_resize(size(px(900.), px(700.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("settings-row-questions").expect("the row");
+    let last = cx.debug_bounds("settings-questions-1").expect("its button");
+    assert!(last.right() < row.right(), "{last:?} in {row:?}");
 }
 
 /// The open choice: a press on an option picks it and nothing under the menu hears it; a press

@@ -314,6 +314,16 @@ fn one_click_says_whether_questions_wait() {
     assert_eq!(there, None);
 }
 
+/// Questions of agents that a chat started never wait (ADR 0037), and nobody would guess that.
+#[test]
+fn the_questions_row_says_which_ones_time_out_all_the_same() {
+    let waits = QUESTIONS.iter().find(|(_, _, waits)| *waits).unwrap();
+    assert_eq!(
+        waits.1,
+        "A question stays open however long it takes. Those of agents a chat started still time out."
+    );
+}
+
 /// menu.js 714-722: a click on the choice opens it (the keys go to the page, on its row), an
 /// option picks it, `x` removes a rule, a click on a row puts the keys there; a press outside
 /// closes an open choice before it closes the sheet.

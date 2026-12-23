@@ -46,7 +46,7 @@ const ON_TIMEOUT: &str = "permission_on_timeout";
 pub const QUESTIONS: [(&str, &str, bool); 2] = [
     (
         "Wait until I answer",
-        "A question stays open however long it takes.",
+        "A question stays open however long it takes. Those of agents a chat started still time out.",
         true,
     ),
     (
