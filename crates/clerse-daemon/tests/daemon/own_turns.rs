@@ -369,7 +369,10 @@ async fn a_stop_where_only_agents_work_ends_them() {
 async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     let mut report = asking();
     report.insert(1, says("The report."));
-    let env = env_with(&report, &short("Yours."), "FAKE_CLAUDE_OWN_DELAY_MS=500").await;
+    let signs = tempfile::tempdir().unwrap();
+    let begins = signs.path().join("begins");
+    let sign = format!("FAKE_CLAUDE_OWN_SIGN='{}'", begins.display());
+    let env = env_with(&report, &short("Yours."), &sign).await;
     let (mut c, pid, first) = begin(&env).await;
     end(&env, "a1");
     c.wait_event(
@@ -377,6 +380,7 @@ async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     )
     .await;
     let two = c.start(first, "the second one").await.unwrap();
+    std::fs::write(&begins, "").unwrap(); // the report begins behind the message, never before it
     let two = two["assistant_node"]["id"].as_i64().unwrap();
     let card = c.control_request().await;
     assert_eq!(card.node_id, two);
@@ -492,6 +496,27 @@ async fn a_report_that_was_not_told_goes_with_the_next_message() {
         assert_eq!(heard.len(), 1, "{log}");
         assert!(heard[0].contains("go on"));
     }
+}
+
+/// The CLI dies in the turn that tells what an agent found: the next message has it.
+#[tokio::test]
+async fn a_report_whose_turn_crashed_goes_with_the_next_message() {
+    let env = env(&[init_line(), says("It has")], &short("Yours.")).await;
+    let (mut c, pid, _) = begin(&env).await;
+    end(&env, "a1");
+    let message = woken(&mut c).await;
+    let reply = reply_to(&mut c, &message).await;
+    c.finished(reply.id).await;
+    let next = c.turn(reply.id, "go on").await;
+    let nodes = c.nodes(pid).await;
+    let of = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(of(reply.id).content.end, Some(EndReason::Crashed));
+    let attached = &of(of(next).parent_id.unwrap()).content.attachments;
+    let names: Vec<&str> = attached.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Agent \u{201c}Job a1\u{201d} finished"]);
+    let log = env.log();
+    let mut sent = (log.lines()).filter(|l| l.contains(r#""type":"user""#) && l.contains("go on"));
+    assert!(sent.next_back().unwrap().contains("Found by a1."));
 }
 
 /// The report of the last agent gets no reply with rights the chat gave up.

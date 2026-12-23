@@ -4,9 +4,12 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, save_node_on, shells};
+use super::{
+    DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, reports, save_node_on, shells,
+};
 use clerse_protocol::{
-    AccountId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
+    AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
+    Role,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -43,6 +46,15 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
     let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
     let (project, parent) = (message.project_id, Some(message.id));
     insert_node_on(db, None, project, parent, role, runs, content)
+}
+
+/// What is stored with a new message, all or nothing.
+#[derive(Default)]
+pub struct Along<'a> {
+    /// The message starts a branch.
+    pub starts: Option<NewBranch>,
+    /// The agents whose reports it tells.
+    pub reports: &'a [AgentId],
 }
 
 /// A branch that a turn starts.
@@ -85,7 +97,7 @@ impl Store {
         parent_id: Option<NodeId>,
         message: NodeContent,
         reply: NodeContent,
-        starts: Option<NewBranch>,
+        along: Along,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -99,7 +111,7 @@ impl Store {
             done,
             message,
         )?;
-        if let Some(branch) = starts {
+        if let Some(branch) = along.starts {
             mark_head_on(&tx, message.id, branch.mode)?;
             if let Some(aside) = branch.aside {
                 asides::asked_again_on(&tx, aside, message.id)?;
@@ -108,6 +120,7 @@ impl Store {
         if let Some(shell) = message.content.shell_id {
             shells::told_on(&tx, shell)?;
         }
+        reports::told_on(&tx, along.reports, message.id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         Ok((message, reply))
@@ -120,6 +133,7 @@ impl Store {
         id: NodeId,
         f: impl FnOnce(&mut Node),
         reply: NodeContent,
+        reports: &[AgentId],
     ) -> DbResult<Option<(Node, Node)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -129,6 +143,7 @@ impl Store {
         };
         f(&mut message);
         save_node_on(&tx, &message)?;
+        reports::told_on(&tx, reports, id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         self.live().remove(&id);

@@ -337,7 +337,7 @@ impl Turn {
                 session.kill();
                 self.ended(&mut session).await;
                 let mut over = self.live(session);
-                reports::owe(&self.app, &over);
+                reports::owe(&self.app, &over.session, &over.agents);
                 drop(over.session);
                 over.agents.settle(&self.app, AgentStatus::Stopped);
                 if *origin == Origin::New && self.retry.is_some() {
@@ -480,6 +480,10 @@ impl Turn {
             "turn ended"
         };
         self.settle_permissions(why);
+        // Before `fail` settles the agents. After a Stop nobody wants what they had to report.
+        if !stopped && matches!(left, Left::Gone | Left::Unsaved(_)) {
+            reports::owe(&self.app, &session, &self.agents);
+        }
 
         if left == Left::Stopped {
             session.kill();
@@ -540,7 +544,7 @@ impl Turn {
             } else {
                 let mut live = self.live(session);
                 if !stopped {
-                    reports::owe(&self.app, &live);
+                    reports::owe(&self.app, &live.session, &live.agents);
                 }
                 if self.spawned.is_some() {
                     // A CLI can say that a turn is over before it has ended the turn's commands.

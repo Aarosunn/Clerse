@@ -72,6 +72,11 @@ use std::{
 /// How long the layers have to stand still before the one under the pointer is rendered in place.
 const REST: Duration = Duration::from_millis(100);
 
+/// How old the last frame may be for a press to be drawn at its time. While anything moves there are
+/// far more frames than this. In a window that stood still for longer nothing slips away from the
+/// pointer, and what starts to move in that draw would start in the past: over before it shows.
+const RECENT: Duration = Duration::from_millis(250);
+
 /// How far the scale a layer is drawn at may be from the one it was rendered at. A line of 1 px is
 /// that at every scale, so a table of 30 rows laid out again at 87% ends 4 px further down than it
 /// was drawn: with more between two renders, the end of a zoom would show as a jump.
@@ -864,7 +869,8 @@ impl Window {
             self.mark_view_dirty(view);
             // At the time of the frame that shows: were a glide to go on, something else than what
             // was pressed could come under the pointer.
-            let shown = self.drawn_at.unwrap_or_else(crate::motion_now);
+            let now = crate::motion_now();
+            let shown = self.drawn_at.filter(|at| now - *at < RECENT).unwrap_or(now);
             crate::hold_motion(shown, || self.draw(cx).clear());
         }
     }
