@@ -646,14 +646,6 @@ fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
     }
 }
 
-pub(super) fn tween_eased(
-    el: gpui::Div,
-    id: (&'static str, usize),
-    f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
-) -> AnyElement {
-    motion::play(el, id, motion::SIDEBAR, f)
-}
-
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
     let close = tx.clone();
     keys_sheet_element(k, KeysGrid::HUB, move |w, cx| {

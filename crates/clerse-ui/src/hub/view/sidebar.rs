@@ -122,7 +122,7 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 .px(u(12.))
                 .flex()
                 .flex_col()
-                .when_icons(icons, |d| d.items_center())
+                .when(icons, |d| d.items_center())
                 .child(new_button(s, icons, tx))
                 .child(if icons {
                     icon_rows(s, tx).into_any_element()
@@ -133,13 +133,6 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
         )
         .child(daemon(s, icons, tx))
 }
-
-trait WhenIcons: Sized {
-    fn when_icons(self, icons: bool, f: impl FnOnce(Self) -> Self) -> Self {
-        if icons { f(self) } else { self }
-    }
-}
-impl WhenIcons for Div {}
 
 fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     let b = text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
