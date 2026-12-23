@@ -143,10 +143,16 @@ struct ActiveTurn {
     cancel: Arc<Notify>,
     /// An agent's turn: the reply that started it.
     parent: Option<NodeId>,
-    /// The reply it writes, if that one can start agents.
-    starts: Option<NodeId>,
+    /// Its reply can start agents.
+    starts_agents: bool,
     /// It was stopped, or its reply is over: it starts no agent any more.
     closed: bool,
+}
+
+impl ActiveTurn {
+    fn starts_for(&self, reply: NodeId) -> bool {
+        self.starts_agents && self.reply == Some(reply)
+    }
 }
 
 pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -172,10 +178,10 @@ impl TurnSlot {
         self.app.turns().iter().find(|t| self.is(t))?.window_head
     }
 
-    pub(crate) fn starts_agents(&self, reply: NodeId) {
+    pub(crate) fn starts_agents(&self) {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
-            t.starts = Some(reply);
+            t.starts_agents = true;
         }
     }
 
@@ -339,7 +345,7 @@ impl App {
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
         let mut turns = self.turns();
         self.not_stopping()?;
-        if !turns.iter().any(|t| t.starts == Some(parent) && !t.closed) {
+        if !turns.iter().any(|t| t.starts_for(parent) && !t.closed) {
             return Err(busy("the reply that asked for it is over".into()));
         }
         if turns.iter().filter(|t| t.parent.is_some()).count() >= max {
@@ -362,7 +368,7 @@ impl App {
             reply: None,
             cancel: cancel.clone(),
             parent,
-            starts: None,
+            starts_agents: false,
             closed: false,
         });
         TurnSlot {
@@ -373,7 +379,7 @@ impl App {
 
     pub(crate) fn stop_agents(&self, parent: NodeId) {
         for t in self.turns().iter_mut() {
-            t.closed |= t.starts == Some(parent);
+            t.closed |= t.starts_for(parent);
             if t.parent == Some(parent) {
                 t.cancel.notify_one();
             }
@@ -457,7 +463,7 @@ impl App {
             if which(t) {
                 t.cancel.notify_one();
                 t.closed = true;
-                stopped.extend(t.starts);
+                stopped.extend(t.reply.filter(|_| t.starts_agents));
                 notified = true;
             }
         }

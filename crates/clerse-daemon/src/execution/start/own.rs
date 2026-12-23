@@ -173,7 +173,7 @@ fn own_turn(
         mode::announce(app, &message, mode);
     }
     if whose.setup.agent_tools {
-        slot.starts_agents(reply.id);
+        slot.starts_agents();
     }
     Ok(Turn {
         cost_base,

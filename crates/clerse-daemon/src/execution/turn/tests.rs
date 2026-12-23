@@ -430,7 +430,8 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
         let (_dir, app, mut turn) = new_turn();
         deny_and_stop(&app);
         let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
-        slot.starts_agents(turn.node.id);
+        slot.writes(turn.node.id);
+        slot.starts_agents();
         let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
         turn.cancel = slot.cancel.clone();
         turn.slot = Some(slot);
