@@ -8,7 +8,12 @@ fn controls() -> Controls {
 }
 
 fn own(label: &str) -> Own {
-    Own::first(label)
+    let first = accounts().into_iter().next().unwrap();
+    let id = first.models.into_iter().find(|m| m.name == label);
+    Own {
+        model: id.map(|m| m.id),
+        ..Own::first(label)
+    }
 }
 
 fn open(c: &mut Controls, win: WinId, label: &str) {
@@ -90,11 +95,12 @@ fn a_click_on_an_account_shows_its_models_and_chooses_nothing() {
 }
 
 #[test]
-fn an_untouched_chat_of_a_later_account_finds_its_row_by_its_label() {
+fn an_untouched_chat_of_a_later_account_finds_its_row_by_its_model() {
     let mut c = controls();
     let own = Own {
         account: 2,
         label: "Opus 5.5 \u{b7} Claude 2".into(),
+        model: Some("opus".into()),
     };
     c.apply(c.hit(Hit::Model, 1, own.clone()));
     assert_eq!(at(&c), (1, Mod(1)));
@@ -109,6 +115,31 @@ fn an_untouched_chat_of_a_later_account_finds_its_row_by_its_label() {
     renamed[1].name = "Work".into();
     c.set_accounts(&renamed);
     assert_eq!(c.model_label(3, own), "Opus 5.5 \u{b7} Work");
+}
+
+#[test]
+fn two_models_of_one_name_open_on_the_chats_own() {
+    let mut list = accounts();
+    list[0].models[3].name = "Opus 5.5".into();
+    let mut c = Controls::default();
+    c.set_accounts(&list);
+    let haiku = Own {
+        model: Some("haiku".into()),
+        ..Own::first("Opus 5.5")
+    };
+    c.apply(c.hit(Hit::Model, 1, haiku));
+    assert_eq!(at(&c), (0, Mod(3)));
+}
+
+#[test]
+fn a_model_the_cli_names_in_full_opens_on_its_row() {
+    let mut c = controls();
+    let full = Own {
+        model: Some("claude-sonnet-5-5".into()),
+        ..Own::first("Sonnet 5.5")
+    };
+    c.apply(c.hit(Hit::Model, 1, full));
+    assert_eq!(at(&c), (0, Mod(2)));
 }
 
 #[test]
@@ -180,6 +211,14 @@ fn a_chat_on_an_older_model_keeps_it_and_no_row_offers_it() {
     }];
     let mut c = Controls::default();
     c.set_accounts(&list);
+    let own = |label: &str| Own {
+        model: Some("claude-opus-4-6".into()),
+        ..Own::first(label)
+    };
+    let open = |c: &mut Controls, win, label: &str| {
+        c.apply(c.hit(Hit::Model, win, own(label)));
+        assert_eq!(c.open, Some((Menu::Model, win)));
+    };
     for choice in [None, Some(picked(1, "claude-opus-4-6", None))] {
         if let Some(choice) = choice {
             c.seed(1, choice);
@@ -223,9 +262,10 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     list[3].models.clear();
     let mut c = Controls::default();
     c.set_accounts(&list);
-    let on_codex = |label: &str| Own {
+    let on_codex = |label: &str, model: Option<&str>| Own {
         account: list[3].id,
         label: label.into(),
+        model: model.map(Into::into),
     };
     let row = |c: &mut Controls, own: Own| {
         c.apply(c.hit(Hit::Model, 1, own));
@@ -235,18 +275,24 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
         key(c, "escape");
         names
     };
-    assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.2-sol"]);
-    let unknown = on_codex(&list[3].name);
+    assert_eq!(
+        row(&mut c, on_codex("gpt-6.2-sol", Some("gpt-6.2-sol"))),
+        ["gpt-6.2-sol"]
+    );
+    let unknown = on_codex(&list[3].name, None);
     assert_eq!(row(&mut c, unknown), ["Default"], "a new chat");
     c.seed(1, picked(4, "gpt-6.3-astra", None));
-    assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.3-astra"]);
-    c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol")));
+    assert_eq!(
+        row(&mut c, on_codex("gpt-6.2-sol", Some("gpt-6.2-sol"))),
+        ["gpt-6.3-astra"]
+    );
+    c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol", Some("gpt-6.2-sol"))));
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(1), picked(4, "gpt-6.3-astra", None));
     let full = accounts();
     let last = full[3].models.len() - 1;
     c.seed(2, picked(4, &full[3].models[last].id, None));
-    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
+    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol", Some("gpt-6.2-sol"))));
     c.set_accounts(&full);
     let view = c.picker().unwrap();
     assert!(last > 0 && view.rows.model == Some(0));
@@ -255,7 +301,7 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     assert_eq!(view.rows.accounts[3].models, [name(last), name(0)]);
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(2), picked(4, &full[3].models[last].id, None));
-    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
+    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol", Some("gpt-6.2-sol"))));
     let rows = c.picker().unwrap().rows;
     assert_eq!(rows.accounts[3].models, [name(0), name(last)]);
     assert_eq!(rows.model, Some(last));
@@ -475,6 +521,7 @@ fn a_plus_row_the_cli_does_not_have_is_dim_and_says_so() {
     let agy = Own {
         account: 3,
         label: "Gemini 4 Neon".into(),
+        model: Some("gemini-4-neon".into()),
     };
     let no = "not with Antigravity";
     assert_eq!(off(&c, &agy), [("Add an image", no), ("btw", no)]);

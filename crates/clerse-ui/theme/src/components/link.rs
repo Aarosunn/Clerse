@@ -155,8 +155,8 @@ pub fn link_panel(p: LinkPanel) -> gpui::Stateful<Div> {
             .whitespace_normal()
             .child(SharedString::from(format!("Host: {h}")))
     });
-    let open = (p.on_open).map(|on| popout_button("link-open", "Open", true, false, on));
-    let copy = popout_button("link-copy", "Copy", false, false, p.on_copy);
+    let open = (p.on_open).map(|on| popout_button("link-open", "Open", true, on));
+    let copy = popout_button("link-copy", "Copy", false, p.on_copy);
     panel_box("link-panel".into(), true)
         .debug_selector(|| "link-panel".into())
         .w(u(CARD_W))

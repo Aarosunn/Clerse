@@ -719,7 +719,6 @@ impl Workbench {
                         "btw-pin",
                         "Pin to View",
                         true,
-                        false,
                         handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),
                     )));
                 }

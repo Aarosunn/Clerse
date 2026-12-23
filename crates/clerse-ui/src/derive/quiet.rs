@@ -182,6 +182,39 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_own_words_are_heard_by_its_chat_only() {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        let streaming = |id, parent| {
+            let mut n = node(id, Some(parent), Role::Assistant);
+            n.status = NodeStatus::Streaming;
+            n
+        };
+        let (first, second) = (node(1, None, Role::User), node(5, None, Role::User));
+        let nodes = json!([first, streaming(2, 1), second, streaming(6, 5)]);
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+        m.hear_running(0);
+        for (id, chat, from, reply) in [("a", 1, 2, 60), ("b", 5, 6, 70)] {
+            let agent = clerse_protocol::Agent {
+                chat_id: chat,
+                parent_node_id: from,
+                reply_node_id: Some(reply),
+                ..crate::chat::agents::tests::agent(id, AgentStatus::Running, 0)
+            };
+            comes(&mut m, 0, Event::AgentUpdated { agent });
+        }
+        let words = Event::AssistantDelta {
+            node_id: 60,
+            text: "a".into(),
+            offset: None,
+        };
+        assert_eq!(m.touches(&words), Some(vec![1, 2]));
+        comes(&mut m, 4 * MIN, words);
+        assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(4 * MIN), Some(0)));
+    }
+
+    #[test]
     fn an_agents_own_reply_is_silent_on_its_own() {
         let mut m = running();
         let agent = |id: &str, node, above: Option<i64>| clerse_protocol::Agent {

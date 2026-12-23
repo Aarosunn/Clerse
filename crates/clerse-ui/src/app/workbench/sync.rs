@@ -392,9 +392,9 @@ impl Workbench {
         if moved {
             self.camera_auto = fitted;
             let ms = if fitted {
-                motion::SLOW_MS
+                motion::CAMERA_FIT_MS
             } else {
-                motion::BASE_MS
+                motion::CAMERA_FOLLOW_MS
             };
             let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);
@@ -576,11 +576,16 @@ impl Workbench {
             }
             let mut composer_ui = match &v.win.body {
                 Body::Thread {
-                    composer: Composer::Full { model, .. },
+                    composer:
+                        Composer::Full {
+                            model, model_id, ..
+                        },
                     ..
                 } if full => Some(ComposerView {
                     suggest: self.slash.view(),
-                    ..self.controls.composer(line, self.own(id, model))
+                    ..self
+                        .controls
+                        .composer(line, self.own(id, model, model_id.as_deref()))
                 }),
                 _ => None,
             };
@@ -595,11 +600,15 @@ impl Workbench {
             }
             let picked = match &v.win.body {
                 Body::Thread {
-                    composer: Composer::Full { model, .. },
+                    composer:
+                        Composer::Full {
+                            model, model_id, ..
+                        },
                     ..
-                } if !full && self.controls.chosen(line) => {
-                    Some(self.controls.names(line, self.own(id, model)))
-                }
+                } if !full && self.controls.chosen(line) => Some(
+                    self.controls
+                        .names(line, self.own(id, model, model_id.as_deref())),
+                ),
                 _ => None,
             };
             let can_close_chat = match v.win.is_chat() {

@@ -19,6 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+use in_time::{InOrder, LockOrder};
 mod lock;
 #[doc(hidden)]
 pub mod log;
@@ -64,7 +65,7 @@ pub(crate) struct App {
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     workspace_changes: Mutex<()>,
-    view_changes: Mutex<()>,
+    view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
@@ -233,34 +234,41 @@ impl App {
         self.emit(NO_PROJECT, event);
     }
 
-    pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.workspace_changes)
+    pub(crate) fn workspace_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Workspaces, || {
+            in_time::lock(&self.workspace_changes)
+        })
     }
 
-    pub(crate) fn view_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.view_changes)
+    pub(crate) fn view_changes(
+        &self,
+    ) -> InOrder<std::sync::MutexGuard<'_, std::collections::HashMap<clerse_protocol::ViewId, u64>>>
+    {
+        in_time::in_order(LockOrder::Views, || in_time::lock(&self.view_changes))
     }
 
-    pub(crate) fn account_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.account_changes)
+    pub(crate) fn account_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Accounts, || in_time::lock(&self.account_changes))
     }
 
-    pub(crate) fn commands_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.commands_changes)
+    pub(crate) fn commands_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Commands, || {
+            in_time::lock(&self.commands_changes)
+        })
     }
 
-    pub(crate) fn mode_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.mode_changes)
+    pub(crate) fn mode_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Modes, || in_time::lock(&self.mode_changes))
     }
 
     pub(crate) fn canvases_stored(
         &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>> {
-        in_time::lock(&self.canvases_stored)
+    ) -> InOrder<std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>>> {
+        in_time::in_order(LockOrder::Canvases, || in_time::lock(&self.canvases_stored))
     }
 
-    pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        in_time::lock(&self.clear_changes)
+    pub(crate) fn clear_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Clear, || in_time::lock(&self.clear_changes))
     }
 
     pub(crate) fn claim_turn(
@@ -363,8 +371,10 @@ impl App {
         Ok(())
     }
 
-    fn turns(&self) -> std::sync::MutexGuard<'_, Vec<ActiveTurn>> {
-        self.turns.lock().unwrap_or_else(|e| e.into_inner())
+    fn turns(&self) -> InOrder<std::sync::MutexGuard<'_, Vec<ActiveTurn>>> {
+        in_time::in_order(LockOrder::Turns, || {
+            self.turns.lock().unwrap_or_else(|e| e.into_inner())
+        })
     }
 
     pub(crate) fn is_window_busy(&self, head: NodeId) -> Result<bool, RpcError> {
@@ -514,7 +524,7 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
-            view_changes: Mutex::new(()),
+            view_changes: Default::default(),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),

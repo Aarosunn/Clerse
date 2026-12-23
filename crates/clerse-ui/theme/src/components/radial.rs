@@ -50,19 +50,13 @@ pub fn popout_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     primary: bool,
-    danger: bool,
     on_click: RingHandler,
 ) -> impl IntoElement {
     let id: SharedString = id.into();
     let sel = id.clone();
-    let (bg, fg) = match (primary, danger) {
-        (true, _) => (BTW_PIN, BTW_PIN_TEXT),
-        (false, true) => (BTW_BUTTON, HISTORY_DELETE),
-        _ => (BTW_BUTTON, TEXT),
-    };
-    let over = match primary {
-        true => SEND_HOVER,
-        false => BTW_BUTTON_HOVER,
+    let (bg, fg, over) = match primary {
+        true => (BTW_PIN, BTW_PIN_TEXT, SEND_HOVER),
+        false => (CONTROL_FILL, TEXT, hover_fill(CONTROL_FILL)),
     };
     text(TYPE_LABEL, fg)
         .id(ElementId::Name(id))
@@ -250,7 +244,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             d.cursor_pointer()
                 .tooltip(text_tip(b.tip.clone()))
                 .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .keeps_press()
                 .on_click(move |_: &ClickEvent, w, cx| {
                     cx.stop_propagation();
                     on_click(w, cx)

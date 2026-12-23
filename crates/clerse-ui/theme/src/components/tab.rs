@@ -27,7 +27,6 @@ pub struct FolderTab {
     height: f32,
     selected: bool,
     plain: bool,
-    two_sided: bool,
     waiting: bool,
     viewer: bool,
     picked: bool,
@@ -47,7 +46,6 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         height,
         selected,
         plain: false,
-        two_sided: false,
         waiting: false,
         viewer: false,
         picked: false,
@@ -66,10 +64,6 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
 impl FolderTab {
     pub fn plain(mut self) -> Self {
         self.plain = true;
-        self
-    }
-    pub fn two_sided(mut self) -> Self {
-        self.two_sided = true;
         self
     }
     pub fn waiting(mut self, on: bool) -> Self {
@@ -129,10 +123,9 @@ impl RenderOnce for FolderTab {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
         let tile = self.tile || card;
         let high = self.window;
-        let (selected, plain, two_sided, waiting, viewer, h) = (
+        let (selected, plain, waiting, viewer, h) = (
             self.selected,
             self.plain,
-            self.two_sided,
             self.waiting,
             self.viewer,
             self.height,
@@ -162,7 +155,6 @@ impl RenderOnce for FolderTab {
             }
             let mut g = TabGeom::for_height(bounds.size.height);
             g.cover = px((WINDOW_BORDER * k).max(1.));
-            g.two_sided = two_sided;
             if viewer {
                 style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
                 style.outline = None;
@@ -400,21 +392,6 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
         )
 }
 
-pub(super) fn tab_label(
-    selected: bool,
-    lead: TabLead,
-    title: &str,
-    meta: Option<&str>,
-    pill: Option<Pill>,
-) -> Vec<AnyElement> {
-    let tsize = if selected {
-        TYPE_WINDOW_TITLE
-    } else {
-        TYPE_LABEL
-    };
-    tab_label_at(selected, tsize, lead, title, meta, pill)
-}
-
 pub(super) fn tab_time(selected: bool, time: &str) -> Div {
     let (size, c) = if selected {
         (TYPE_TAB_PILL, TAB_TIME_ON_ACCENT)
@@ -430,18 +407,6 @@ pub(super) fn tab_time(selected: bool, time: &str) -> Div {
                 .bg(color_a(PILL_DARK_A))
         })
         .child(SharedString::from(time.to_string()))
-}
-
-pub(super) fn tab_label_at(
-    selected: bool,
-    tsize: f32,
-    lead: TabLead,
-    title: &str,
-    meta: Option<&str>,
-    pill: Option<Pill>,
-) -> Vec<AnyElement> {
-    let t = title_text(tsize, title).into_any_element();
-    tab_label_with(selected, lead, (title, t), meta, pill, false)
 }
 
 pub(super) fn title_text(tsize: f32, title: &str) -> Div {
@@ -523,14 +488,14 @@ fn plain_meta(meta: &str, selected: bool, clay: bool, hover: u32) -> Div {
 
 pub(super) const META_SHRINK: f32 = 1000.;
 
-pub(super) fn tab_slot(tab: AnyElement, keep: f32, fill: bool) -> Div {
+pub(super) fn tab_slot(tab: AnyElement, keep: f32) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .right(u(keep))
         .flex()
-        .child(div().min_w_0().when(fill, |d| d.flex_1()).child(tab))
+        .child(div().min_w_0().flex_1().child(tab))
 }
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

@@ -123,12 +123,21 @@ hold_to() {
 
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
 
+ocr_text() {
+  local png=${1:?ocr_text PNG [CROP]} out=${1%.png}-ocr.png crop=()
+  [ -z "${2:-}" ] || crop=(-crop "$2" +repage)
+  # shellcheck disable=SC2086
+  magick "$png" "${crop[@]}" ${OCR_TURN-} -resize "${OCR_SCALE:-300%}" -colorspace Gray ${OCR_TONE-} \
+    -negate ${OCR_FINISH-} "$out" || return 2
+  tesseract "$out" - --psm "${OCR_PSM:-6}" 2>/dev/null
+}
+
 reads() {
   local box
   ui_read=
   box=$(ui_box "${1:?reads NAME REGEX}") || { ui_unknown "$1"; return 2; }
   capture "$drive_dir/reads.png" || return 2
-  ui_read=$(magick "$drive_dir/reads.png" -crop "$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")" +repage \
-    -resize 300% -colorspace Gray -level "${reads_level:-20%,80%}" -negate png:- | tesseract - - --psm 6 2>/dev/null) || return 2
+  ui_read=$(OCR_TONE="-level ${reads_level:-20%,80%}" ocr_text "$drive_dir/reads.png" \
+    "$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")") || return 2
   grep -qiE -- "$2" <<<"$ui_read" || { echo "drive: \"$1\" reads: $ui_read" >&2; return 1; }
 }

@@ -88,6 +88,7 @@ mod tests {
     fn agent_of(project_id: i64, reply: NodeId, task: NodeId) -> Agent {
         Agent {
             child_node_id: Some(task),
+            reply_node_id: None,
             description: "Job".into(),
             ..Agent::started(project_id, reply, "t1", 1)
         }

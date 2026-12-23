@@ -28,20 +28,20 @@ async fn an_answer_is_kept_per_folder_told_to_every_client_and_can_be_changed() 
 
     for answer in ["yes", "no"] {
         let r = say(&mut c, pid, answer).await;
-        assert_eq!(r["claude"], answer);
+        assert_eq!(r["answer"], answer);
         let told = watcher
             .wait_event(|e| matches!(e, Event::FolderAnswered(_)))
             .await;
         let told = serde_json::to_value(told).unwrap();
         assert_eq!(
-            (&told["project_id"], &told["claude"]),
+            (&told["project_id"], &told["answer"]),
             (&json!(pid), &json!(answer))
         );
     }
 
     env.restart().await;
     let mut c = env.client().await;
-    let kept = json!([{"project_id": pid, "claude": "no"}]);
+    let kept = json!([{"project_id": pid, "answer": "no"}]);
     assert_eq!(c.call("folder.list", json!({})).await, kept);
     let r = c.call("folder.get", json!({"project_id": p2})).await;
     assert_eq!((r.get("claude"), &r["files"]), (None, &json!([])));
@@ -58,7 +58,7 @@ async fn an_answer_cannot_be_forged_or_given_for_no_folder() {
         ("folder.get", json!({"project_id": 99}), "not_found"),
         (
             "folder.answer",
-            json!({"project_id": 99, "claude": "yes"}),
+            json!({"project_id": 99, "answer": "yes"}),
             "not_found",
         ),
     ];
@@ -234,11 +234,11 @@ async fn a_change_after_the_yes_is_asked_about_and_the_file_is_named() {
         json!([".mcp.json is new", "ci/lint.sh changed"])
     );
 
-    let old = json!({"project_id": pid, "claude": "yes", "seen": shown["seen"]});
+    let old = json!({"project_id": pid, "answer": "yes", "seen": shown["seen"]});
     let r = c.call("folder.answer", old).await;
     assert_eq!((r.get("claude"), &r["seen"]), (None, &now["seen"]));
     assert_eq!(send(&mut c, reply).await.unwrap_err().0, "folder_question");
-    assert_eq!(say(&mut c, pid, "yes").await["claude"], "yes");
+    assert_eq!(say(&mut c, pid, "yes").await["answer"], "yes");
     c.turn(reply, "go").await;
     let all = processes(&env);
     assert_eq!(all.len(), 2, "the idle process has the old files");
@@ -251,14 +251,14 @@ async fn an_answer_turned_round_unseen_is_for_the_files_of_the_last_one() {
     add_hook(&env.proj());
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    let yes = json!({"project_id": pid, "claude": "yes"});
+    let yes = json!({"project_id": pid, "answer": "yes"});
     let r = c.call("folder.answer", yes.clone()).await;
     assert_eq!(r.get("claude"), None, "nobody has seen them yet");
     assert_eq!(send(&mut c, root).await.unwrap_err().0, "folder_question");
     say(&mut c, pid, "no").await;
-    assert_eq!(c.call("folder.answer", yes.clone()).await["claude"], "yes");
+    assert_eq!(c.call("folder.answer", yes.clone()).await["answer"], "yes");
     let reply = c.turn(root, "go").await;
-    let no = json!({"project_id": pid, "claude": "no"});
+    let no = json!({"project_id": pid, "answer": "no"});
     c.call("folder.answer", no).await;
     std::fs::write(env.proj().join(".mcp.json"), "{}").unwrap();
     assert_eq!(c.call("folder.answer", yes).await.get("claude"), None);
@@ -273,8 +273,8 @@ async fn a_yes_taken_back_in_settings_ends_the_idle_process() {
     let (pid, root) = c.setup(&env.proj()).await;
     say(&mut c, pid, "yes").await;
     let reply = c.turn(root, "go").await;
-    let no = json!({"project_id": pid, "claude": "no"});
-    assert_eq!(c.call("folder.answer", no).await["claude"], "no");
+    let no = json!({"project_id": pid, "answer": "no"});
+    assert_eq!(c.call("folder.answer", no).await["answer"], "no");
     c.turn(reply, "again").await;
     let all = processes(&env);
     assert_eq!(all.len(), 2, "the idle process has the folder's settings");
@@ -364,7 +364,7 @@ async fn an_agent_asks_again_when_the_answer_was_not_for_the_files_as_they_are()
     let mut mcp = Mcp::start(&env.argv(0)).await;
     let id = mcp.spawn(&task).await.unwrap();
     c.wait_event(waits(id)).await;
-    let unseen = json!({"project_id": pid, "claude": "yes"});
+    let unseen = json!({"project_id": pid, "answer": "yes"});
     c.call("folder.answer", unseen).await;
     c.wait_event(waits(id)).await;
     assert_eq!(processes(&env).len(), 1);
@@ -389,7 +389,7 @@ async fn an_agent_goes_on_when_the_files_are_again_those_with_a_yes() {
     c.wait_event(waits(id)).await;
     std::fs::write(&settings, approved).unwrap();
     let now = c.call("folder.get", json!({"project_id": pid})).await;
-    assert_eq!(now["claude"], "yes");
+    assert_eq!(now["answer"], "yes");
     let goes = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
     c.wait_event(goes).await;
     crate::spawned::until("it runs", || processes(&env).len() == 2).await;

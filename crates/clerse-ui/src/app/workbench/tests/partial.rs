@@ -420,7 +420,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
         17 => Event::FolderAnswered(FolderAnswered {
             project_id: 1,
             driver: clerse_protocol::Driver::Claude,
-            claude: FolderChoice::No,
+            answer: FolderChoice::No,
         }),
         18 => {
             let mut accounts = fixtures::accounts();

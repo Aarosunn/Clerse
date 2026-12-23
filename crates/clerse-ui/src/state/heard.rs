@@ -73,6 +73,9 @@ impl Model {
         if self.index_of(id).is_some() {
             return;
         }
+        if let Some(agent) = self.agents.of_reply(id).cloned() {
+            return self.hear_agent(agent, now_ms);
+        }
         for id in self.waiting_for_agents() {
             self.heard.0.insert(id, now_ms);
         }
@@ -84,13 +87,14 @@ impl Model {
     }
 
     pub fn touches(&self, ev: &Event) -> Option<Vec<NodeId>> {
-        let of = |id: NodeId| match self.index_of(id) {
-            Some(_) => vec![id],
-            None => self.waiting_for_agents(),
-        };
         let agent = |a: &clerse_protocol::Agent| -> Vec<NodeId> {
             let chat = std::iter::once(a.chat_id);
             chat.chain(self.replies_above(a)).collect()
+        };
+        let of = |id: NodeId| match (self.index_of(id), self.agents.of_reply(id)) {
+            (Some(_), _) => vec![id],
+            (None, Some(a)) => agent(a),
+            (None, None) => self.waiting_for_agents(),
         };
         let asked = |req: &PermissionRequest| {
             let mut of = match req.agent_id {

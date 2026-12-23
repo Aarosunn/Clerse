@@ -232,7 +232,7 @@ impl Workbench {
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {
             let to = (pan.0 + by.0, pan.1 + by.1);
-            self.glide_to(to, cam.zoom, clerse_theme::motion::BASE_MS);
+            self.glide_to(to, cam.zoom, clerse_theme::motion::CAMERA_REVEAL_MS);
         }
     }
 
@@ -457,13 +457,27 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn typing_or_modal(&self, window: &Window, cx: &App) -> bool {
-        self.add_open
-            || self.views_menu.is_some()
-            || self.switcher.is_some()
-            || self.controls.open.is_some()
-            || (self.live_ref()).is_some_and(|l| l.model.help || l.model.shell_ask.is_some())
-            || self.input.read(cx).focus.is_focused(window)
+    pub(crate) fn modal(&self) -> Option<Modal> {
+        let live = self.live_ref();
+        if self.add_open {
+            Some(Modal::Add)
+        } else if self.views_menu.is_some() {
+            Some(Modal::ViewsMenu)
+        } else if self.switcher.is_some() {
+            Some(Modal::Switcher)
+        } else if self.controls.open.is_some() {
+            Some(Modal::Popover)
+        } else if live.is_some_and(|l| l.model.shell_ask.is_some()) {
+            Some(Modal::ShellAsk)
+        } else if live.is_some_and(|l| l.model.help) {
+            Some(Modal::Help)
+        } else {
+            None
+        }
+    }
+
+    fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
             || self.about_edit.is_some()
@@ -473,57 +487,15 @@ impl Workbench {
             || self.note_focused(window, cx)
     }
 
+    pub(crate) fn typing_or_modal(&self, window: &Window, cx: &App) -> bool {
+        self.modal().is_some() || self.typing(window, cx)
+    }
+
     pub(crate) fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.add_open {
-            cx.stop_propagation();
-            if e.keystroke.key == "escape" {
-                self.close_add(cx);
-            }
-            return;
+        if let Some(modal) = self.modal() {
+            return self.modal_key(modal, e, window, cx);
         }
-        if self.views_menu.is_some() {
-            cx.stop_propagation();
-            if e.keystroke.key == "escape" {
-                self.views_menu = None;
-                cx.notify();
-            }
-            return;
-        }
-        if self.switcher.is_some() {
-            cx.stop_propagation();
-            if let Some(key) = live::key_name(&e.keystroke) {
-                self.switcher_key(&key, window, cx);
-            }
-            return;
-        }
-        if self.controls.open.is_some() {
-            return self.popover_key(e, window, cx);
-        }
-        if self.live_ref().is_some_and(|l| l.model.shell_ask.is_some()) {
-            cx.stop_propagation();
-            if e.keystroke.key == "escape" {
-                self.answer_shells(ShellAnswer::Cancel, cx);
-            }
-            return;
-        }
-        if self.live_ref().is_some_and(|l| l.model.help) {
-            cx.stop_propagation();
-            if let Some(key) = live::key_name(&e.keystroke)
-                && matches!(key.as_str(), "?" | "escape")
-            {
-                self.model_key(&key, e.is_held, window, cx);
-            }
-            return;
-        }
-        if self.input.read(cx).focus.is_focused(window)
-            || self.path_input.read(cx).focus.is_focused(window)
-            || self.renaming.is_some()
-            || self.about_edit.is_some()
-            || self.perm_reply.is_some()
-            || self.msg_edit_focused(window, cx)
-            || self.btw_focused(window, cx)
-            || self.note_focused(window, cx)
-        {
+        if self.typing(window, cx) {
             return;
         }
         if self.on_canvas()
@@ -620,6 +592,41 @@ impl Workbench {
             && let Some(l) = self.live_mut()
         {
             l.restart_guard();
+        }
+    }
+
+    fn modal_key(
+        &mut self,
+        modal: Modal,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if modal == Modal::Popover {
+            return self.popover_key(e, window, cx);
+        }
+        cx.stop_propagation();
+        let escape = e.keystroke.key == "escape";
+        match modal {
+            Modal::Add if escape => self.close_add(cx),
+            Modal::ViewsMenu if escape => {
+                self.views_menu = None;
+                cx.notify();
+            }
+            Modal::Switcher => {
+                if let Some(key) = live::key_name(&e.keystroke) {
+                    self.switcher_key(&key, window, cx);
+                }
+            }
+            Modal::ShellAsk if escape => self.answer_shells(ShellAnswer::Cancel, cx),
+            Modal::Help => {
+                if let Some(key) = live::key_name(&e.keystroke)
+                    && matches!(key.as_str(), "?" | "escape")
+                {
+                    self.model_key(&key, e.is_held, window, cx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -722,4 +729,14 @@ impl Workbench {
         self.set_zoom(next, at, cx);
         true
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Modal {
+    Add,
+    ViewsMenu,
+    Switcher,
+    Popover,
+    ShellAsk,
+    Help,
 }

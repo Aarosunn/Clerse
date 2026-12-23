@@ -189,7 +189,7 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
-    let scene = fixtures::load("canvas-diff").unwrap();
+    let scene = fixtures::load("canvas-1").unwrap();
     let diff = |w: &&crate::canvas::scene::Win| matches!(w.body, Body::Unified { .. });
     let id = scene.windows.iter().find(diff).unwrap().id;
     let (wb, cx) = open(scene, cx);
@@ -205,7 +205,7 @@ fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
     let text = format!("{}\n", "x".repeat(60)).repeat(100);
     let changed = text.replace('x', "y");
     let mut height = |old: &str, new: &str| {
-        let mut scene = fixtures::load("canvas-diff").unwrap();
+        let mut scene = fixtures::load("canvas-1").unwrap();
         let diff = |w: &&mut Win| matches!(w.body, Body::Unified { .. });
         let w = scene.windows.iter_mut().find(diff).unwrap();
         w.rect.w = 640.;
@@ -429,6 +429,50 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| t.set_zoom(0.5, point(355., 640.), cx));
     let after = seen(cx, a).unwrap();
     assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
+}
+
+#[gpui::test]
+fn a_pointer_that_leaves_the_window_and_comes_back_elsewhere_draws_no_streak(
+    cx: &mut TestAppContext,
+) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let none = Modifiers::default();
+    let frame_at = |cx: &mut VisualTestContext, ms: f64| {
+        wb.update(cx, |t, _| t.frozen_ms = Some(ms));
+        draw(cx);
+    };
+    let (a, b) = (point(px(355.), px(640.)), point(px(355.), px(840.)));
+    frame_at(cx, 0.);
+    cx.simulate_mouse_move(a, None, none);
+    frame_at(cx, 5_000.);
+    cx.simulate_mouse_move(a + point(px(1.), px(0.)), None, none);
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: a,
+        pressed_button: None,
+        modifiers: none,
+    });
+    frame_at(cx, 5_050.);
+    cx.simulate_mouse_move(b, None, none);
+    for ms in [5_067., 5_084., 5_100., 5_150.] {
+        frame_at(cx, ms);
+    }
+    let mid = cx
+        .update(|w, cx| wb.read(cx).stream_point(point(px(355.), px(740.)), w))
+        .unwrap();
+    let near_mid = wb.read_with(cx, |t, _| {
+        let g = clerse_theme::tokens::DOT_GRID;
+        (t.stream.lit(t.now_ms() / 1e3).iter())
+            .filter(|c| (c.i as f32 * g - mid.0).abs() < 1.5 * g)
+            .filter(|c| (c.j as f32 * g - mid.1).abs() < 1.5 * g)
+            .count()
+    });
+    assert_eq!(
+        near_mid, 0,
+        "no stroke from where it left to where it came back"
+    );
 }
 
 #[gpui::test]
@@ -693,7 +737,7 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     let c = crate::app::chrome::canvas_rect(1600., 1000.);
     let pan0 = wb.read_with(cx, |t, _| t.camera.pan);
     cx.simulate_keystrokes("shift-l");
-    let goal1 = wb.read_with(cx, |t, _| t.key_pan.goal()).expect("goal set");
+    let goal1 = wb.read_with(cx, |t, _| t.key_pan.goal).expect("goal set");
     assert!(
         (goal1.0 - (pan0.x - c.w * 0.25)).abs() < 1e-2 && (goal1.1 - pan0.y).abs() < 1e-2,
         "expected quarter-screen goal left: {goal1:?} from {pan0:?} (w={})",
@@ -915,7 +959,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
     impl Render for SbHarness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let geom_v = ScrollbarGeom::compute(300., 300., 1200., self.offset).unwrap();
-            let geom_h = ScrollbarGeom::compute(400., 400., 1200., 0.).unwrap();
             let op = self.state.opacity(self.now_ms);
             let me1 = cx.entity().downgrade();
             let me2 = cx.entity().downgrade();
@@ -948,10 +991,6 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
                                         .ok();
                                     }),
                             )
-                            .floating_scroll_h(
-                                floating_scrollbar("sb-h", ScrollAxis::Horizontal, geom_h)
-                                    .opacity(op),
-                            )
                             .child(div().size_full()),
                     ),
             )
@@ -969,14 +1008,9 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
     cx.run_until_parked();
     let box_b = cx.debug_bounds("sb-box").expect("box");
     let v_b = cx.debug_bounds("sb-v").expect("vertical floating bar");
-    let h_b = cx.debug_bounds("sb-h").expect("horizontal floating bar");
     assert!(
         v_b.origin.x >= box_b.origin.x + box_b.size.width + px(1.5),
         "vertical bar outside right edge: {v_b:?} vs {box_b:?}"
-    );
-    assert!(
-        h_b.origin.y >= box_b.origin.y + box_b.size.height + px(1.5),
-        "horizontal bar outside bottom edge: {h_b:?} vs {box_b:?}"
     );
     view.update(cx, |t, cx| {
         t.state.wake(100.);

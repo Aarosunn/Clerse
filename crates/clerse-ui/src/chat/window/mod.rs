@@ -6,9 +6,7 @@ use std::{
 
 use clerse_theme::{
     Icon,
-    components::{
-        self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, StackTab, TabLead,
-    },
+    components::{self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, TabLead},
     tokens::*,
 };
 use gpui::{
@@ -18,9 +16,7 @@ use gpui::{
 
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
-use crate::canvas::scene::{
-    Body, Composer, DiffKind, Item, Span, TabStatus, Want, Win, WinId, WinKind,
-};
+use crate::canvas::scene::{Body, Composer, DiffKind, Item, TabStatus, Want, Win, WinId, WinKind};
 use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
@@ -220,7 +216,6 @@ pub struct ThreadWindow {
     copied_seq: u64,
     me: Option<gpui::WeakEntity<ThreadWindow>>,
     pub anchored: Vec<usize>,
-    pub stack_back: Vec<Rc<Win>>,
     pub closed: Vec<WinId>,
     pub expanded: Option<crate::canvas::scene::Rect>,
     pub carried: bool,
@@ -301,20 +296,6 @@ impl ThreadWindow {
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
         changed |= self.show_win(v.win);
-        let same_stack = self.stack_back.len() == v.stack_back.len()
-            && self
-                .stack_back
-                .iter()
-                .zip(&v.stack_back)
-                .all(|(a, b)| **a == **b);
-        if !same_stack {
-            self.stack_back = v
-                .stack_back
-                .into_iter()
-                .map(|w| Rc::new(w.clone()))
-                .collect();
-            changed = true;
-        }
         if self.anchored != v.anchored {
             self.anchored = v.anchored;
             changed = true;
@@ -454,7 +435,6 @@ impl ThreadWindow {
             copied_seq: 0,
             me: None,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             pictures: None,
             expanded: None,
@@ -767,7 +747,6 @@ fn streaming(b: &Body) -> bool {
                 }
             )
         }),
-        Body::Summary { streaming, .. } => *streaming,
         _ => false,
     }
 }
@@ -825,19 +804,6 @@ fn attach_kind(k: WinKind) -> AttachKind {
         WinKind::Terminal => AttachKind::Terminal,
         _ => AttachKind::File,
     }
-}
-
-fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
-    ui::prose(size).inlines(spans).caret(streaming)
-}
-
-fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
-    v.iter()
-        .map(|l| ui::DiffLine {
-            new_n: l.new_number,
-            ..ui::diff_line(l.number, l.text.clone(), l.kind.into())
-        })
-        .collect()
 }
 
 fn text_rows(it: &Item, chars_per_line: usize) -> usize {
@@ -901,11 +867,11 @@ mod note;
 mod picture;
 mod rows;
 mod side;
-pub use rows::RowId;
 pub(crate) use rows::row_ids;
+pub use rows::{RowId, RowKind};
 
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, HoverPart, message_field};
+pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
 
 #[cfg(test)]

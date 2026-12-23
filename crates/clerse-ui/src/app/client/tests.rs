@@ -581,7 +581,14 @@ fn a_call_that_still_waited_is_known_not_to_have_arrived() {
     }
     assert!(matches!(next(&mut rx), Some(Incoming::Stuck(true))));
     drop(daemon);
-    assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
+    let said = next(&mut rx);
+    let what = match &said {
+        Some(Incoming::Stuck(on)) => format!("Stuck({on})"),
+        Some(Incoming::Closed(why)) => format!("Closed({why})"),
+        Some(_) => "a message".into(),
+        None => "nothing".into(),
+    };
+    assert!(matches!(said, Some(Incoming::Closed(_))), "{what}");
     let open = conn.drain();
     assert!(open.iter().map(|o| &o.call).eq(&calls));
     assert!(open.iter().map(|o| o.written).eq([true, false, false]));

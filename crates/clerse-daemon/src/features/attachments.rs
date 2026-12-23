@@ -1,13 +1,10 @@
 use crate::errors::bad_request;
-use clerse_protocol::{AttachmentInput, AttachmentKind, RpcError};
+pub(crate) use clerse_protocol::MAX_TEXT_BYTES;
+use clerse_protocol::{
+    AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS, MAX_ATTACHMENT_TOTAL,
+    MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError,
+};
 use std::collections::HashSet;
-
-const MAX_ATTACHMENTS: usize = 20;
-const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-pub(crate) const MAX_TEXT_BYTES: u64 = 256 * 1024;
-const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
-const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
-const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 pub(crate) fn text_block(a: &AttachmentInput) -> String {
     let kind = serde_json::to_value(a.kind).unwrap_or_default();
@@ -91,7 +88,10 @@ pub(crate) fn check_attachments<'a>(
     let mut sizes = Vec::with_capacity(atts.len());
     for a in atts {
         let n = &a.name;
-        if n.trim().is_empty() || n.chars().count() > 200 || n.chars().any(char::is_control) {
+        if n.trim().is_empty()
+            || n.chars().count() > MAX_ATTACHMENT_NAME_CHARS
+            || n.chars().any(char::is_control)
+        {
             return Err(bad_request(
                 "attachment name must be 1-200 characters, no control characters or newlines",
             ));

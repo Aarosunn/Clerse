@@ -220,7 +220,7 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
                 .map(|(i, r)| nav_row(SideItem::Nav(i), r)),
         )
         .child(div().h(u(12.)).flex_none())
-        .child(menu_sidebar_header(&s.collections_header, false).opacity(tx.ink))
+        .child(menu_sidebar_header(&s.collections_header).opacity(tx.ink))
         .children(
             s.collections
                 .iter()

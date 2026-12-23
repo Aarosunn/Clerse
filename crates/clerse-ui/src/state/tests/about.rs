@@ -1,3 +1,4 @@
+use super::super::about::edited;
 use super::*;
 use clerse_protocol::{Author, ChatDescribed};
 

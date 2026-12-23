@@ -1,5 +1,5 @@
 use super::name_field::NAME_FIELD_PAD;
-use super::window::{HeadButtons, HeadLook, controls, ctl_box, keep_press};
+use super::window::{HeadButtons, HeadLook, controls, ctl_box};
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
@@ -314,7 +314,7 @@ impl Head {
                             .hover(|s| s.bg(color_a(BRANCH_CHIP_HOVER_A)))
                             .cursor_pointer()
                             .tooltip(text_tip(tip))
-                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                            .keeps_press()
                             .on_click(h)
                             .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
                     }),
@@ -377,14 +377,10 @@ impl Buttons {
         let look = look(self.card, self.full, self.clay);
         let id = self.id.clone().unwrap_or("frame".into());
         let button = |name: &'static str, i: Icon, ink: u32, lit: bool| {
-            ctl_box(look)
-                .id(name)
-                .group(name)
-                .on_mouse_down(MouseButton::Left, keep_press)
-                .child(
-                    icon(i, u(look.glyph), color(ink))
-                        .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
-                )
+            ctl_box(look).id(name).group(name).keeps_press().child(
+                icon(i, u(look.glyph), color(ink))
+                    .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
+            )
         };
         let chips = self.chips.iter().enumerate().map(|(i, c)| {
             let act = self.acts.ring(move |a| a.chips.get(i).cloned());

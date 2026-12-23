@@ -11,20 +11,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn resolved_permissions(
-        &self,
-        since: i64,
-        limit: usize,
-    ) -> DbResult<Vec<(String, String)>> {
+    #[cfg(test)]
+    pub fn logged(&self, kind: &str) -> DbResult<Vec<String>> {
         let db = self.db();
-        let mut stmt = db.prepare(
-            "SELECT MAX(q.id), q.payload_json, r.payload_json FROM events r
-             JOIN events q ON q.kind = 'control_request' AND q.id < r.id
-              AND json_extract(q.payload_json, '$.request_id') = json_extract(r.payload_json, '$.request_id')
-             WHERE r.kind = 'permission_resolved' AND r.created_at >= ?1
-             GROUP BY r.id ORDER BY r.id DESC LIMIT ?2",
-        )?;
-        stmt.query_map(params![since, limit as i64], |r| Ok((r.get(1)?, r.get(2)?)))?
-            .collect()
+        let mut stmt =
+            db.prepare("SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id DESC")?;
+        stmt.query_map([kind], |r| r.get(0))?.collect()
     }
 }

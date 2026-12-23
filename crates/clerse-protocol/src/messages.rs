@@ -229,13 +229,9 @@ pub enum Call {
     /// → `PermissionRequest[]` still pending.
     #[serde(rename = "events.subscribe")]
     EventsSubscribe { project_id: ProjectId },
-    /// → [`Inbox`](crate::Inbox): pending requests of every project, and those decided at or after
-    /// `since`, newest first, at most 200.
+    /// → [`Inbox`](crate::Inbox): the requests of every project that wait for an answer.
     #[serde(rename = "inbox.list")]
-    InboxList {
-        #[serde(default)]
-        since: i64,
-    },
+    InboxList {},
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {
@@ -268,7 +264,8 @@ pub enum Call {
         project_id: ProjectId,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
-        claude: FolderChoice,
+        #[serde(alias = "claude")]
+        answer: FolderChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<String>,
     },

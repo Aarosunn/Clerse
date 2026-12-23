@@ -100,7 +100,7 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     let no = Call::FolderAnswer {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::No,
+        answer: FolderChoice::No,
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [no]);
@@ -149,11 +149,11 @@ fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppConte
     let yes = Call::FolderAnswer {
         project_id: 1,
         driver,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), std::slice::from_ref(&yes));
-    record["claude"] = json!("yes");
+    record["answer"] = json!("yes");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             assert_eq!(
@@ -210,7 +210,7 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     let yes = Call::FolderAnswer {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
-        claude: FolderChoice::Yes,
+        answer: FolderChoice::Yes,
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [yes]);

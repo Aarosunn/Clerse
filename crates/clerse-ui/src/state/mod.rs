@@ -339,7 +339,6 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub btw_armed: bool,
     pub refused_asks: Vec<(NodeId, String)>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
@@ -389,6 +388,7 @@ pub struct Model {
     pub opened_at_chat: bool,
     pub(crate) opened_on: start::OpenedOn,
     menu_list_pending: bool,
+    refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
     pub pick_folder: bool,
     pub views_made: Vec<clerse_protocol::ViewId>,
@@ -492,7 +492,6 @@ impl Model {
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
-            btw_armed: false,
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
@@ -547,6 +546,7 @@ impl Model {
             opened_at_chat: false,
             opened_on: Default::default(),
             menu_list_pending: false,
+            refused: vec![],
             subscribed: None,
             pick_folder: false,
             views_made: vec![],
@@ -866,24 +866,8 @@ struct TurnOut {
 }
 
 impl TurnOut {
-    fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
-        if let Some(id) = n.content.send_id {
-            return id == self.request;
-        }
-        let says = |prompt: &str| n.content.text.trim() == prompt.trim();
-        let new = n.id > self.newest;
-        n.role == Role::User
-            && n.status != NodeStatus::Draft
-            && match call {
-                Call::TurnSend { prompt, .. } => {
-                    (new && n.parent_id == Some(from.id) || n.id == from.id) && says(prompt)
-                }
-                Call::TurnResend { prompt, .. } => {
-                    new && n.content.resend_of == Some(from.content.resend_of.unwrap_or(from.id))
-                        && prompt.as_deref().is_none_or(says)
-                }
-                _ => false,
-            }
+    fn made(&self, n: &Node) -> bool {
+        n.content.send_id == Some(self.request)
     }
 }
 
@@ -918,7 +902,7 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
-pub use about::{DESCRIPTION_MAX, edited};
+pub use about::DESCRIPTION_MAX;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;

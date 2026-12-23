@@ -543,6 +543,24 @@ fn the_end_of_a_turn_says_why() {
 }
 
 #[test]
+fn only_words_of_a_used_up_quota_read_as_a_rate_limit() {
+    use super::translate::unanswered_kind;
+    let recorded = "\n\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 80h23m11s.\n";
+    assert_eq!(unanswered_kind(recorded), FailureKind::UsageLimit);
+    assert_eq!(
+        unanswered_kind("Rate limit hit, try later"),
+        FailureKind::UsageLimit
+    );
+    for other in [
+        "",
+        "Context limit reached. Try again in 5m.",
+        "Weekly limit: 1 % left",
+    ] {
+        assert_eq!(unanswered_kind(other), FailureKind::Other, "{other}");
+    }
+}
+
+#[test]
 fn a_turns_end_closes_what_is_open() {
     let mut chat = Chat::new();
     let ask = chat.asks(&permission(edit("a", "b")));

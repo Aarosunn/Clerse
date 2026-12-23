@@ -1,29 +1,17 @@
+use super::notes::note_item;
 use super::side::settle;
 use super::*;
 use crate::canvas::views_window::ViewsWin;
 use crate::chat::side::side_win;
 use crate::state::side_windows::{SideKey, SideKind};
 use crate::viewer::view_win;
-use clerse_protocol::{ShellStatus, ViewItem, ViewKind};
-
-fn note(text: &str) -> ViewItem {
-    ViewItem {
-        kind: ViewKind::Note,
-        title: "note".into(),
-        node_id: None,
-        tool_use_id: None,
-        path: None,
-        text: Some(text.into()),
-        media_type: None,
-        data: None,
-    }
-}
+use clerse_protocol::ShellStatus;
 
 fn beside_a_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(2400.), px(1100.)));
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
-    view_answer(&wb, cx, a_view(3, note("")));
+    view_answer(&wb, cx, a_view(3, note_item("")));
     cx.update(|w, _| w.activate_window());
     settle(&wb, cx);
     into_box(&wb, cx);

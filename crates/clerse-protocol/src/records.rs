@@ -32,7 +32,7 @@ pub type ShellId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -87,7 +87,6 @@ pub enum Author {
 pub enum ItemState {
     #[default]
     Active,
-    #[serde(alias = "trashed")]
     Archived,
     #[serde(other)]
     Unknown,
@@ -419,6 +418,14 @@ pub struct AttachmentInput {
     pub data: String,
 }
 
+pub const MAX_ATTACHMENTS: usize = 20;
+pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
+pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
+pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
     match AttachmentKind::deserialize(d)? {
         AttachmentKind::Unknown => Err(serde::de::Error::custom(
@@ -560,8 +567,8 @@ pub struct FolderAnswered {
     pub project_id: ProjectId,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
-    /// The answer, whichever CLI it is for.
-    pub claude: FolderChoice,
+    #[serde(alias = "claude")]
+    pub answer: FolderChoice,
 }
 
 /// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
@@ -571,8 +578,8 @@ pub struct FolderSettings {
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claude: Option<FolderChoice>,
+    #[serde(default, alias = "claude", skip_serializing_if = "Option::is_none")]
+    pub answer: Option<FolderChoice>,
     /// Why it is asked again, a line each (`".mcp.json is new"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
@@ -656,6 +663,36 @@ pub struct SlashCommand {
     pub terminal_only: bool,
 }
 
+/// `init.terminal_slash_commands` leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`).
+pub const CLAUDE_TERMINAL_ONLY: [&str; 14] = [
+    "login",
+    "logout",
+    "memory",
+    "config",
+    "doctor",
+    "mcp",
+    "permissions",
+    "plan",
+    "resume",
+    "hooks",
+    "ide",
+    "terminal-setup",
+    "vim",
+    "exit",
+];
+
+impl SlashCommand {
+    pub fn terminal_only(name: &str) -> Self {
+        SlashCommand {
+            name: name.into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatus {
@@ -685,6 +722,8 @@ pub struct Agent {
     /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_node_id: Option<NodeId>,
     pub description: String,
     /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -738,6 +777,7 @@ impl Agent {
             parent_agent_id: None,
             tool_call_id: tool_call_id.into(),
             child_node_id: None,
+            reply_node_id: None,
             description: String::new(),
             agent_type: None,
             model: None,

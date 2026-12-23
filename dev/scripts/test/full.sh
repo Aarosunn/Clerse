@@ -26,7 +26,7 @@ mount -t tmpfs -o size=4m tmpfs "$live_work/data" || { echo "full: no tmpfs in t
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh
-python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
+python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/stream.ndjson"
 play() { echo "export FAKE_CLAUDE_FIXTURE='$1' FAKE_CLAUDE_DELAY_MS=$2" >"$live_work/play.sh"; }
 quick() { play "$root/dev/fixtures/claude/resume.ndjson" 5; }
 fill() { dd if=/dev/zero of="$live_work/data/ballast" bs=4k 2>/dev/null; echo "left: $(df --output=avail -k "$live_work/data" | tail -1) kB"; }

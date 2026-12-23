@@ -198,6 +198,10 @@ impl Workbench {
             ),
             _ => (&[][..], "Claude"),
         };
+        let commands = match (commands.is_empty(), key.driver) {
+            (true, Driver::Claude) => &slash::BEFORE_ANY_PROCESS[..],
+            _ => commands,
+        };
         let rows: std::sync::Arc<[slash::Row]> =
             slash::slash_rows(commands, key.driver, who).into();
         let rev = self
@@ -227,7 +231,7 @@ impl Workbench {
             self.slash.blur();
         } else {
             let (rev, rows) = self.ensure_slash_rows();
-            self.slash.update_cached(&text, caret, &rows, rev);
+            self.slash.update(&text, caret, &rows, rev);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
@@ -297,7 +301,7 @@ impl Workbench {
             let stale = self.slash_rows_cache.as_ref().is_none_or(|c| c.key != key);
             if stale {
                 let (rev, rows) = self.ensure_slash_rows();
-                self.slash.refresh_cached(&rows, rev);
+                self.slash.refresh(&rows, rev);
             }
         }
         if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
@@ -429,7 +433,7 @@ impl Workbench {
     fn runs_on(&self, line: WinId) -> AccountId {
         self.controls.options(line).account_id.unwrap_or_else(|| {
             let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-            self.own(win, "").account
+            self.own(win, "", None).account
         })
     }
 
@@ -539,14 +543,16 @@ impl Workbench {
         let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
         match &self.scene.windows.iter().find(|w| w.id == at)?.body {
             Body::Thread {
-                composer: Composer::Full { model, .. },
+                composer: Composer::Full {
+                    model, model_id, ..
+                },
                 ..
-            } => Some((win, self.own(at, model))),
+            } => Some((win, self.own(at, model, model_id.as_deref()))),
             _ => None,
         }
     }
 
-    pub(crate) fn own(&self, win: WinId, label: &str) -> Own {
+    pub(crate) fn own(&self, win: WinId, label: &str, model: Option<&str>) -> Own {
         let account = self.live_ref().and_then(|l| {
             let tip = l.model.index_of(l.daemon_window.get(&win)?.tip)?;
             Some(l.model.nodes[tip].account_id)
@@ -554,6 +560,7 @@ impl Workbench {
         Own {
             account: account.unwrap_or(clerse_protocol::FIRST_ACCOUNT),
             label: label.to_string(),
+            model: model.map(Into::into),
         }
     }
 

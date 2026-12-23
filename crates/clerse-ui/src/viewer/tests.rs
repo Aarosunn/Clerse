@@ -1,7 +1,22 @@
+use super::note::{NOTE_NAME_MAX, note_text_call};
 use super::*;
 use crate::state::IdMap;
 use clerse_protocol::{Event, NodeContent, NodeStatus, Role, ToolCall};
 use serde_json::json;
+
+fn fill_card(model: &mut Model, view: ViewId, path: &std::path::Path) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    fill_card_with(model, view, file_item(path)?)
+}
+
+fn drop_on_card(
+    model: &mut Model,
+    view: ViewId,
+    paths: &[std::path::PathBuf],
+) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    dropped_on_card(model, view, paths, file_item(&paths[0]))
+}
 
 fn model() -> Model {
     let mut m = Model::new("/w");

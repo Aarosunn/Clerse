@@ -104,6 +104,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     let [task, run] = chat_of(&mut c, a.id).await;
     assert_eq!([task.id, run.id], made[..2]);
     assert_eq!((a.child_node_id, a.parent_node_id), (Some(task.id), reply));
+    assert_eq!(a.reply_node_id, Some(run.id), "whose words the deltas were");
     assert_eq!((task.role, task.parent_id), (Role::User, None));
     assert_eq!(task.content.text, "Think about and answer: what is 12*13?");
     assert_eq!((run.role, run.status), (Role::Assistant, NodeStatus::Done));
@@ -586,7 +587,8 @@ async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     assert!(!allowed && why.contains("takes no more answers"), "{why}");
 
     let inbox = c.call("inbox.list", json!({})).await;
-    assert_eq!(inbox, json!({ "decided": [], "pending": [] }));
+    assert_eq!(inbox, json!({ "pending": [] }));
+    assert_eq!(crate::harness::decided_in_log(&env), []);
     std::fs::write(dir.join("over"), "").unwrap();
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
         .await;

@@ -45,30 +45,19 @@ impl RenderOnce for TurningIcon {
 
 const PRESSED_OPACITY: f32 = 0.88;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ButtonKind {
-    Primary,
-    Ghost,
-    Danger,
-}
-
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Button {
     label: SharedString,
-    kind: ButtonKind,
-    key: Option<SharedString>,
     icon: Option<Icon>,
     icon_size: f32,
     on_click: Option<(ElementId, Handler)>,
 }
 
-pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
+pub fn button(label: impl Into<SharedString>) -> Button {
     Button {
         label: label.into(),
-        kind,
-        key: None,
         icon: None,
         icon_size: 16.,
         on_click: None,
@@ -76,10 +65,6 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
 }
 
 impl Button {
-    pub fn key(mut self, k: impl Into<SharedString>) -> Self {
-        self.key = Some(k.into());
-        self
-    }
     pub fn icon(mut self, i: Icon) -> Self {
         self.icon = Some(i);
         self
@@ -100,41 +85,24 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (fill, border, label_c) = match self.kind {
-            ButtonKind::Primary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
-            ButtonKind::Ghost => (None, None, TEXT_SECONDARY),
-            ButtonKind::Danger => (None, None, DANGER),
-        };
-        let mut b = text_w(TYPE_CONTROL, label_c, WEIGHT_MEDIUM)
+        let b = text_w(TYPE_CONTROL, TEXT, WEIGHT_MEDIUM)
             .h(u(32.))
             .px(u(12.))
             .flex()
             .items_center()
             .gap(u(8.))
             .rounded(u(8.))
-            .flex_none();
-        if let Some(f) = fill {
-            b = b.bg(color(f));
-        }
-        if let Some(c) = border {
-            b = b.border_1().border_color(color(c));
-        }
-        if let Some(i) = self.icon {
-            b = b.child(icon(i, u(self.icon_size), color(label_c)));
-        }
-        if let Some(k) = self.key {
-            b = b.child(kbd(k));
-        }
-        let b = b.child(self.label);
-        let hover_fill = match self.kind {
-            ButtonKind::Primary => TAG_FILL,
-            ButtonKind::Ghost | ButtonKind::Danger => PILL,
-        };
+            .flex_none()
+            .bg(color(CONTROL_FILL))
+            .border_1()
+            .border_color(color(KEYCAP_BORDER))
+            .children((self.icon).map(|i| icon(i, u(self.icon_size), color(TEXT))))
+            .child(self.label);
         match self.on_click {
             Some((id, h)) => b
                 .id(id)
                 .cursor_pointer()
-                .hover(|s| s.bg(color(hover_fill)))
+                .hover(|s| s.bg(color(TAG_FILL)))
                 .active(|s| s.opacity(PRESSED_OPACITY).top(u(0.5)))
                 .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))

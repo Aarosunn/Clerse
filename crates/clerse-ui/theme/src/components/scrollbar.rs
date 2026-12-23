@@ -136,46 +136,6 @@ impl ScrollbarState {
 
 pub use crate::motion::now_ms;
 
-#[derive(Default)]
-struct SeenThumb {
-    at: Option<(f32, f32)>,
-    state: ScrollbarState,
-    redraw: motion::Redraw,
-}
-
-impl SeenThumb {
-    fn observe(&mut self, thumb: (f32, f32), now_ms: f64) -> f32 {
-        let moved = self
-            .at
-            .is_some_and(|(t, h)| (t - thumb.0).abs() > 1e-3 || (h - thumb.1).abs() > 1e-3);
-        if moved {
-            self.state.wake(now_ms);
-        }
-        self.at = Some(thumb);
-        self.state.opacity(now_ms)
-    }
-}
-
-pub fn scroll_pill_opacity(
-    id: &ElementId,
-    thumb: (f32, f32),
-    window: &mut Window,
-    cx: &mut App,
-) -> f32 {
-    let seen = window.use_keyed_state(ElementId::from((id.clone(), "seen")), cx, |_, _| {
-        SeenThumb::default()
-    });
-    let now = now_ms();
-    let (opacity, next, redraw) = seen.update(cx, |s, _| {
-        let opacity = s.observe(thumb, now);
-        (opacity, s.state.next_draw(now), s.redraw.clone())
-    });
-    if let Some(left) = next {
-        redraw.after(left, window, cx);
-    }
-    opacity
-}
-
 const LIST_HOLD_MS: f64 = 900.;
 
 #[derive(IntoElement)]
@@ -300,17 +260,11 @@ impl RenderOnce for ScrollList {
 pub type ScrollDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ScrollHoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-#[derive(Clone, Copy)]
-enum ThumbPos {
-    Px { pos: f32, len: f32 },
-    Frac { pos: f32, len: f32 },
-}
-
 #[derive(IntoElement)]
 pub struct FloatingScrollbar {
     id: ElementId,
     axis: ScrollAxis,
-    thumb: ThumbPos,
+    geom: ScrollbarGeom,
     opacity: f32,
     active: bool,
     dragging: bool,
@@ -327,29 +281,7 @@ pub fn floating_scrollbar(
     FloatingScrollbar {
         id: id.into(),
         axis,
-        thumb: ThumbPos::Px {
-            pos: geom.thumb_pos,
-            len: geom.thumb_len,
-        },
-        opacity: 1.,
-        active: false,
-        dragging: false,
-        on_thumb_down: None,
-        on_track_down: None,
-        on_hover: None,
-    }
-}
-
-pub fn floating_scrollbar_frac(
-    id: impl Into<ElementId>,
-    axis: ScrollAxis,
-    pos: f32,
-    len: f32,
-) -> FloatingScrollbar {
-    FloatingScrollbar {
-        id: id.into(),
-        axis,
-        thumb: ThumbPos::Frac { pos, len },
+        geom,
         opacity: 1.,
         active: false,
         dragging: false,
@@ -430,27 +362,10 @@ impl RenderOnce for FloatingScrollbar {
             } else {
                 CursorStyle::OpenHand
             });
-        thumb = match (self.axis, self.thumb) {
-            (ScrollAxis::Vertical, ThumbPos::Px { pos, len }) => thumb
-                .left(u(cross_off))
-                .top(u(pos))
-                .w(u(thickness))
-                .h(u(len)),
-            (ScrollAxis::Vertical, ThumbPos::Frac { pos, len }) => thumb
-                .left(u(cross_off))
-                .top(gpui::relative(pos))
-                .w(u(thickness))
-                .h(gpui::relative(len)),
-            (ScrollAxis::Horizontal, ThumbPos::Px { pos, len }) => thumb
-                .top(u(cross_off))
-                .left(u(pos))
-                .h(u(thickness))
-                .w(u(len)),
-            (ScrollAxis::Horizontal, ThumbPos::Frac { pos, len }) => thumb
-                .top(u(cross_off))
-                .left(gpui::relative(pos))
-                .h(u(thickness))
-                .w(gpui::relative(len)),
+        let (pos, len) = (u(self.geom.thumb_pos), u(self.geom.thumb_len));
+        thumb = match self.axis {
+            ScrollAxis::Vertical => thumb.left(u(cross_off)).top(pos).w(u(thickness)).h(len),
+            ScrollAxis::Horizontal => thumb.top(u(cross_off)).left(pos).h(u(thickness)).w(len),
         };
         if let Some(down) = self.on_thumb_down {
             thumb = thumb.on_mouse_down(MouseButton::Left, move |e, w, cx| {
@@ -547,17 +462,6 @@ mod tests {
         let g = ScrollbarGeom::compute(30., 30., 3000., 0.).unwrap();
         assert_eq!(g.track, SCROLL_TRACK_MIN);
         assert_eq!(g.thumb_len, SCROLL_TRACK_MIN);
-    }
-
-    #[test]
-    fn a_pill_shows_when_the_thumb_moves_and_not_for_a_window_merely_drawn() {
-        let mut s = SeenThumb::default();
-        assert_eq!(s.observe((0.1, 0.4), 0.), 0.);
-        assert_eq!(s.observe((0.1, 0.4), 16.), 0.);
-        assert_eq!(s.observe((0.2, 0.4), 32.), 1.);
-        assert_eq!(s.observe((0.2, 0.4), 1100.), 1.);
-        assert!(s.observe((0.2, 0.4), 1282.) < 1.);
-        assert_eq!(s.observe((0.2, 0.4), 1500.), 0.);
     }
 
     #[test]

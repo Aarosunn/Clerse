@@ -10,6 +10,9 @@ is replaced by the real spend at exit; `claude` is <run-dir>/claude, through dev
       runs CMD with CLERSE_REAL_RUN_DIR, _CLAUDE_BIN (the wrapper), _MODEL, _CAP_USD and _MAX_PROCESSES in its env
   realrun.py cost [--cap USD] FILE...    "<usd> <1 if settled, else 0>" for each claude-<n>.ndjson
   realrun.py spent [LEDGER]              dollars spent so far, or why the ledger is refused
+  realrun.py budget [--reserve USD] [--ledger PATH]
+      "<spent> <left>" in dollars; exit 1 (reason on stderr) when the ledger is refused, nothing is left, or spent +
+      reserve could pass the cap. Reads without the lock: the caller holds it (tests/real/run.rs)
   realrun.py login                       `account.update` params for this shell's login (CLAUDE_CONFIG_DIR), or nothing
   realrun.py runs-dir                    the run folder (.runs) of this checkout, also from a linked worktree
 Python scripts import process_cost, runs_dir, ensure_guarded, own_login.
@@ -367,6 +370,9 @@ def main() -> int:
     sub.add_parser("runs-dir")
     s = sub.add_parser("spent")
     s.add_argument("ledger", nargs="?")
+    b = sub.add_parser("budget")
+    b.add_argument("--reserve", type=float, default=0.0)
+    b.add_argument("--ledger")
     args = ap.parse_args()
     if args.cmd_name == "login":
         if login := own_login():
@@ -381,6 +387,19 @@ def main() -> int:
             print(f"{fmt(usd)} {int(ok)}")
         return 0
     try:
+        if args.cmd_name == "budget":
+            p = Path(args.ledger) if args.ledger else ledger_path()
+            try:
+                text = p.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise RefusedError(f"cannot read the ledger: {e}") from None
+            spent_m = spent(text)
+            if spent_m >= CAP_MICROS:
+                raise RefusedError(f"real tier refused: the ledger shows ${fmt(spent_m)} spent, nothing is left of the "
+                                   f"${fmt(CAP_MICROS)} cap ({LEDGER_REL})")
+            check_budget(spent_m, micros(args.reserve))
+            print(f"{fmt(spent_m)} {fmt(CAP_MICROS - spent_m)}")
+            return 0
         if args.cmd_name == "spent":
             p = Path(args.ledger) if args.ledger else ledger_path()
             print(fmt(spent(p.read_bytes().decode("utf-8"))))

@@ -292,7 +292,7 @@ pub enum Ease {
 impl Ease {
     pub fn at(self, t: f32) -> f32 {
         match self {
-            Ease::Standard => clerse_theme::motion::ease(t),
+            Ease::Standard => clerse_theme::motion::ease_out_quint(t),
             Ease::Cubic => clerse_theme::motion::ease_out_cubic(t),
             Ease::Glide => clerse_theme::motion::ease_glide(t),
         }
@@ -338,7 +338,7 @@ impl Glide {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct KeyPan {
-    goal: Option<(f32, f32)>,
+    pub(crate) goal: Option<(f32, f32)>,
 }
 
 impl KeyPan {
@@ -353,10 +353,6 @@ impl KeyPan {
 
     pub fn cancel(&mut self) {
         self.goal = None;
-    }
-
-    pub fn goal(&self) -> Option<(f32, f32)> {
-        self.goal
     }
 
     pub fn nudge(&mut self, pan: (f32, f32), dir: (f32, f32), view: (f32, f32), held: bool) {
@@ -396,7 +392,7 @@ mod tests {
         let mut k = KeyPan::default();
         k.shift((0., 0.), (80., 0.));
         k.shift((10., 0.), (80., 0.));
-        assert_eq!(k.goal(), Some((160., 0.)));
+        assert_eq!(k.goal, Some((160., 0.)));
         let ((x, _), running) = k.step((0., 0.), false).unwrap();
         assert!(running && (x - 160. * KeyPan::EASE).abs() < 1e-3);
     }
@@ -484,12 +480,12 @@ mod tests {
         let mut kp = KeyPan::default();
         assert!(!kp.active());
         kp.nudge((0., 0.), (1., 0.), (1600., 1000.), false);
-        assert_eq!(kp.goal(), Some((400., 0.)));
+        assert_eq!(kp.goal, Some((400., 0.)));
         let (p1, running) = kp.step((0., 0.), false).unwrap();
         assert!(running);
         assert!((p1.0 - 88.).abs() < 1e-4 && p1.1 == 0.);
         kp.nudge(p1, (1., 0.), (1600., 1000.), true);
-        assert_eq!(kp.goal(), Some((592., 0.)));
+        assert_eq!(kp.goal, Some((592., 0.)));
         let mut cur = p1;
         let mut steps = 0;
         while let Some((next, more)) = kp.step(cur, false) {

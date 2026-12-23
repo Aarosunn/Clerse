@@ -20,6 +20,7 @@ pub(super) fn agent(id: i64, parent: i64, name: &str) -> Agent {
         parent_agent_id: None,
         tool_call_id: format!("t{id}"),
         child_node_id: None,
+        reply_node_id: None,
         description: name.into(),
         agent_type: None,
         model: Some("claude-haiku".into()),
@@ -580,6 +581,7 @@ fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
 fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
     let reader = Agent {
         child_node_id: Some(50),
+        reply_node_id: None,
         ..agent(10, 2, "Reader")
     };
     let (wb, cx) = open_with(vec![reader.clone()], cx);

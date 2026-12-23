@@ -34,18 +34,23 @@ struct Row(&'static str, f32);
 
 impl gpui::Render for Row {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(self.1)).flex().flex_col().child(ui::tool_row(
-            13.,
-            true,
-            ui::ToolText {
-                lead: "Write",
-                rest: self.0,
-                counts: "",
-                note: "did not apply · User denied in Clerse 0.0s",
-            },
-            None,
-            ui::ToolMark::Failed,
-        ))
+        div()
+            .w(px(self.1))
+            .flex()
+            .flex_col()
+            .child(ui::tool_row_warned(
+                13.,
+                Some(TEXT_HINT),
+                ui::ToolText {
+                    lead: "Write",
+                    rest: self.0,
+                    counts: "",
+                    note: "did not apply · User denied in Clerse 0.0s",
+                },
+                None,
+                ui::ToolMark::Failed,
+                None,
+            ))
     }
 }
 
@@ -141,6 +146,41 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     let (short, room) = bounds("ls");
     assert_eq!(short.origin.x, room.origin.x);
     assert!(short.size.width < px(30.), "{short:?}");
+}
+
+struct Pressed(Rc<Cell<u32>>);
+
+impl gpui::Render for Pressed {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        use clerse_theme::components::KeepsPress;
+        let presses = self.0.clone();
+        let inner = div()
+            .debug_selector(|| "kept-press".into())
+            .size(px(40.))
+            .keeps_press();
+        div()
+            .size(px(200.))
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                presses.set(presses.get() + 1)
+            })
+            .child(inner)
+    }
+}
+
+#[gpui::test]
+fn a_press_on_what_keeps_it_does_not_reach_the_window_under_it(cx: &mut gpui::TestAppContext) {
+    let presses = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, _| Pressed(presses.clone()));
+    cx.run_until_parked();
+    let at = cx.debug_bounds("kept-press").unwrap().center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(presses.get(), 0);
+    cx.simulate_mouse_down(
+        at + gpui::point(px(100.), px(100.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(presses.get(), 1);
 }
 
 struct Section(Rc<RefCell<Vec<u32>>>, u32);
@@ -323,7 +363,6 @@ fn a_new_permission_card_refollows() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -369,7 +408,6 @@ fn text_after_a_tool_does_not_refollow() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -388,9 +426,12 @@ fn text_after_a_tool_does_not_refollow() {
 
 #[test]
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
-    let mut h = HoverHold::default();
+    let mut h = actions::HoverHold::default();
     use HoverPart::{Buttons, Message};
-    let (m3, m5): (RowId, RowId) = ((3, 1, 0), (5, 0, 0));
+    let (m3, m5) = (
+        RowId::new(3, RowKind::Reply, 0),
+        RowId::new(5, RowKind::User, 0),
+    );
     assert!(
         h.enter(m3, Message),
         "the pointer on message 3 shows its buttons"
@@ -470,7 +511,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -536,7 +576,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
         let v = WinView {
             win: &cleared,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -548,7 +587,7 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
     let on = t.read_with(cx, |t, _| t.on_event.clone());
     let click = |cx: &mut gpui::VisualTestContext, e: WinEvent| cx.update(|w, cx| on(e, w, cx));
-    let copy = WinEvent::Row(id, (1, 0, 0), RowHit::Copy);
+    let copy = WinEvent::Row(id, RowId::new(1, RowKind::User, 0), RowHit::Copy);
     click(cx, copy.clone());
     click(cx, WinEvent::Select(id));
     assert_eq!(*got.borrow(), vec![copy, WinEvent::Select(id)]);

@@ -49,6 +49,10 @@ impl Turn {
             DriverEvent::Agent(line) => {
                 let asked = match &line {
                     AgentLine::ToolUse(l) => self.early_permission(&l.tool_use_id),
+                    AgentLine::ToolResult(l) => {
+                        self.asks.call_over(&l.tool_use_id);
+                        None
+                    }
                     _ => None,
                 };
                 (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
@@ -141,6 +145,7 @@ impl Turn {
     fn tool_end(&mut self, tool: ToolEnd) {
         let call = tool.id.clone();
         let over = CallOver::of(tool.is_error, tool.stopped, &tool.output);
+        self.asks.call_over(&call);
         if let Some(calls) = &self.calls {
             calls.ended(&call);
         }

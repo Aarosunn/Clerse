@@ -18,9 +18,6 @@ source "$live_root/dev/scripts/lib/drive.sh"
 
 live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
-live_grace=$(sed -n 's/^pub const MODAL_GRACE_MS: u64 = \([0-9]*\);/\1/p' "$live_root/crates/clerse-ui/src/state/mod.rs")
-[ -n "$live_grace" ] || { echo "live: no MODAL_GRACE_MS in crates/clerse-ui/src/state/mod.rs" >&2; return 1; }
-live_grace=$(printf '%d.%03d' $(((live_grace + 100) / 1000)) $(((live_grace + 100) % 1000)))
 
 live_real_guard() {
   [ -z "${CLERSE_REAL_RUN_DIR:-}" ] || return 0
@@ -302,7 +299,7 @@ live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .
 
 live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
 live_card_takes_keys() {
-  wait_for "${1:+$1/}perm-card" && sleep "$live_grace" || return
+  wait_for "${1:+$1/}perm-card" && wait_ui .card_takes_keys 2 || return
   ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
 }
 

@@ -43,7 +43,7 @@ impl ThreadWindow {
                 } else {
                     (10., TYPE_SMALL_WINDOW)
                 };
-                let c = ui::Composer::compact(
+                let c = ui::compact_composer(
                     ui::text(size, TEXT_HINT).child(SharedString::from(placeholder.clone())),
                 );
                 let c = if big { c.large() } else { c };
@@ -70,6 +70,7 @@ impl ThreadWindow {
             context,
             model,
             effort,
+            ..
         } = composer
         else {
             return None;
@@ -125,7 +126,10 @@ impl ThreadWindow {
             model: model.into(),
             effort: effort.into(),
             quiet: !self.selected || self.muted || !typable,
-            status: self.status.clone().map(|(s, e)| (s.into(), e)),
+            status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
+                words: words.into(),
+                error,
+            }),
         };
         let on = self.on_event.clone();
         let w = self.rect().w / self.win.scale;
@@ -257,8 +261,7 @@ impl ThreadWindow {
         let full = matches!(composer, Composer::Full { .. });
         let messages = self.rows_are(Rows::Messages);
         let new_chat = full && asks_first(&self.win);
-        let big = full || !self.stack_back.is_empty();
-        let (foot, below) = self.foot(composer, new_chat, big);
+        let (foot, below) = self.foot(composer, new_chat, full);
         if new_chat {
             return div()
                 .relative()
@@ -287,7 +290,7 @@ impl ThreadWindow {
                     .flex_1()
                     .min_h_0()
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
-                    .child(self.thread_list(items, big, column).size_full())
+                    .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
                     .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
                     .children(self.to_end())

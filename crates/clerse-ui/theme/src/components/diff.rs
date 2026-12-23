@@ -30,61 +30,6 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
     }
 }
 
-fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32) -> Div {
-    let (bg, c) = match l.kind {
-        DiffKind::Context => (None, TEXT_SECONDARY),
-        DiffKind::Gap => (Some(DIFF_GAP_BG), DIFF_GAP_INK),
-        DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
-        DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
-    };
-    let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
-    let r = mono(TYPE_MONO_DIFF, c)
-        .h(u(20.))
-        .flex_none()
-        .pl(u(pl))
-        .pr(u(8.))
-        .flex()
-        .items_center()
-        .gap(u(gap))
-        .child(num.child(SharedString::from(l.n.to_string())))
-        .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
-    match bg {
-        Some(b) => r.bg(color(b)),
-        None => r,
-    }
-}
-
-fn diff_column(head: &str, rows: Vec<DiffLine>) -> Div {
-    let rows = rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.));
-    div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .pt(u(8.))
-        .pb(u(6.))
-        .child(
-            mono(TYPE_MONO_TINY, TEXT_FAINT)
-                .h(u(26.))
-                .flex_none()
-                .px(u(10.))
-                .flex()
-                .items_center()
-                .child(SharedString::from(head.to_string())),
-        )
-        .children(rows)
-}
-
-pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .child(diff_column("before", before))
-        .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
-        .child(diff_column("after", after))
-}
-
 pub trait DiffLines: Lines {
     fn kind(&self, i: usize) -> DiffKind;
     fn number(&self, i: usize) -> (u32, Option<u32>);

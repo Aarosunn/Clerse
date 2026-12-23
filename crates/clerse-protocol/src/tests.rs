@@ -20,12 +20,11 @@ fn an_unknown_state_or_author_reads_instead_of_failing() {
 }
 
 #[test]
-fn a_stale_trashed_state_reads_as_archived() {
+fn trashed_is_no_state_any_more_and_old_fields_of_a_project_are_ignored() {
     let s: ItemState = serde_json::from_value(json!("trashed")).unwrap();
-    assert_eq!(s, ItemState::Archived);
-    assert_eq!(serde_json::to_value(s).unwrap(), json!("archived"));
+    assert_eq!(s, ItemState::Unknown);
     let p: Project = serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p",
-        "created_at": 1, "state": "trashed", "starred": true, "trashed_at": 9}))
+        "created_at": 1, "state": "archived", "starred": true, "trashed_at": 9}))
     .unwrap();
     assert_eq!(p.state, ItemState::Archived);
     assert_eq!(
@@ -1032,9 +1031,13 @@ fn canvas_get_set_and_layout_round_trip() {
 #[test]
 fn inbox_list_and_its_result_round_trip() {
     let r = parse(json!({"id": 1, "method": "inbox.list", "params": {"since": 5}}));
-    assert_eq!(r.call, Call::InboxList { since: 5 });
+    assert_eq!(
+        r.call,
+        Call::InboxList {},
+        "an older client's since is no error"
+    );
     let r = parse(json!({"id": 2, "method": "inbox.list", "params": {}}));
-    assert_eq!(r.call, Call::InboxList { since: 0 });
+    assert_eq!(r.call, Call::InboxList {});
     let req = PermissionRequest {
         driver: crate::Driver::Claude,
         request_id: "4:1".into(),
@@ -1056,18 +1059,10 @@ fn inbox_list_and_its_result_round_trip() {
         counts_from: None,
         mode: PermissionMode::Auto,
     };
-    let inbox = Inbox {
-        pending: vec![req.clone()],
-        decided: vec![DecidedPermission {
-            request: req,
-            outcome: PermissionOutcome::Denied,
-            reason: "denied".into(),
-            resolved_at: 8,
-        }],
-    };
+    let inbox = Inbox { pending: vec![req] };
     let v = serde_json::to_value(&inbox).unwrap();
-    assert_eq!(v["decided"][0]["outcome"], "denied");
-    assert_eq!(v["decided"][0]["request"]["tool_name"], "Write");
+    assert_eq!(v["pending"][0]["tool_name"], "Write");
+    assert!(v.get("decided").is_none(), "{v}");
     assert_eq!(serde_json::from_value::<Inbox>(v).unwrap(), inbox);
 }
 
@@ -1395,21 +1390,21 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         ),
         (
             json!({"id": 1, "method": "folder.answer",
-                "params": {"project_id": 2, "claude": "no"}}),
+                "params": {"project_id": 2, "answer": "no"}}),
             Call::FolderAnswer {
                 project_id: 2,
                 driver: Driver::Claude,
-                claude: FolderChoice::No,
+                answer: FolderChoice::No,
                 seen: None,
             },
         ),
         (
             json!({"id": 1, "method": "folder.answer",
-                "params": {"project_id": 2, "driver": "antigravity", "claude": "yes"}}),
+                "params": {"project_id": 2, "driver": "antigravity", "answer": "yes"}}),
             Call::FolderAnswer {
                 project_id: 2,
                 driver: Driver::Antigravity,
-                claude: FolderChoice::Yes,
+                answer: FolderChoice::Yes,
                 seen: None,
             },
         ),
@@ -1424,13 +1419,13 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         assert_eq!(serde_json::to_value(&r).unwrap(), v);
     }
     let answer = json!({"id": 1, "method": "folder.answer",
-        "params": {"project_id": 2, "claude": "yes", "seen": "ab"}});
+        "params": {"project_id": 2, "answer": "yes", "seen": "ab"}});
     assert_eq!(serde_json::to_value(parse(answer.clone())).unwrap(), answer);
-    let v = json!({"project_id": 2, "claude": "yes", "seen": "ab", "files": [".mcp.json"],
+    let v = json!({"project_id": 2, "answer": "yes", "seen": "ab", "files": [".mcp.json"],
         "found": [{"kind": "server", "file": ".mcp.json", "name": "db", "text": "npx db"}],
         "problems": []});
     let record: FolderSettings = serde_json::from_value(v.clone()).unwrap();
-    assert_eq!(record.claude, Some(FolderChoice::Yes));
+    assert_eq!(record.answer, Some(FolderChoice::Yes));
     assert_eq!(serde_json::to_value(&record).unwrap(), v);
     let newer = json!({"kind": "gadget", "file": "f", "name": "", "text": ""});
     let newer: FolderItem = serde_json::from_value(newer).unwrap();
@@ -1438,14 +1433,29 @@ fn folder_calls_the_record_and_the_event_round_trip() {
     let ev = Event::FolderAnswered(FolderAnswered {
         project_id: 2,
         driver: Driver::Claude,
-        claude: FolderChoice::No,
+        answer: FolderChoice::No,
     });
     let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
     assert_eq!(
         v,
-        json!({"event": "folder_answered", "project_id": 2, "claude": "no"})
+        json!({"event": "folder_answered", "project_id": 2, "answer": "no"})
     );
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    let before_3 = json!({"event": "folder_answered", "project_id": 2, "claude": "no"});
+    assert_eq!(serde_json::from_value::<Event>(before_3).unwrap(), ev);
+    let before_3 =
+        json!({"project_id": 2, "claude": "yes", "files": [], "found": [], "problems": []});
+    let record: FolderSettings = serde_json::from_value(before_3).unwrap();
+    assert_eq!(record.answer, Some(FolderChoice::Yes));
+    let before_3 = parse(json!({"id": 1, "method": "folder.answer",
+        "params": {"project_id": 2, "claude": "no"}}));
+    assert!(matches!(
+        before_3.call,
+        Call::FolderAnswer {
+            answer: FolderChoice::No,
+            ..
+        }
+    ));
     assert_eq!(
         serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
         json!(["folder_question", "conflict"])
@@ -1901,6 +1911,7 @@ fn agent_call_event_and_record_round_trip() {
         agent: Agent {
             parent_agent_id: Some(2),
             child_node_id: Some(40),
+            reply_node_id: None,
             answer: Some("Two files, no notes".into()),
             agent_type: Some("general-purpose".into()),
             model: Some("claude-haiku-5-5".into()),
@@ -1957,4 +1968,23 @@ fn chat_describe_request_and_response_round_trip() {
         json!({"description": "Debugging the Unix socket reconnect loop."})
     );
     assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
+}
+
+#[test]
+fn the_attachment_limits_are_the_ones_protocol_md_names() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let mib = |b: u64| b / (1024 * 1024);
+    let said = format!(
+        "<={MAX_ATTACHMENTS} attachments; image <={} MiB decoded; text <={} KiB each and {} MiB in all; {} MiB total; name 1-{MAX_ATTACHMENT_NAME_CHARS} characters",
+        mib(MAX_IMAGE_BYTES),
+        MAX_TEXT_BYTES / 1024,
+        mib(MAX_TEXT_TOTAL),
+        mib(MAX_ATTACHMENT_TOTAL),
+    );
+    assert!(doc.contains(&said), "PROTOCOL.md should say: {said}");
+    assert!(doc.contains("`image/png\\|jpeg\\|gif\\|webp`"));
+    assert_eq!(
+        IMAGE_TYPES.map(|t| t.trim_start_matches("image/")),
+        ["png", "jpeg", "gif", "webp"]
+    );
 }

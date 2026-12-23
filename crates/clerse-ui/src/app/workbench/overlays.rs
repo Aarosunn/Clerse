@@ -233,7 +233,7 @@ impl Workbench {
                         .perform(crate::hub::live::Action::RestartDaemon(offer));
                 });
             });
-            let button = ui::button(offer.label(), ui::ButtonKind::Primary)
+            let button = ui::button(offer.label())
                 .icon(Icon::RotateCw)
                 .icon_size(14.)
                 .on_click(("canvas-restart", offer as usize), press);
@@ -319,7 +319,7 @@ impl Workbench {
                 v.clone()
             }
             None => {
-                let v = cx.new(|_| crate::hub::view::MenuView::live(scene));
+                let v = cx.new(|_| crate::hub::view::MenuView::new(scene));
                 cx.subscribe_in(
                     &v,
                     window,
@@ -472,13 +472,9 @@ impl Workbench {
                     .child(ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")),
             );
         Some(match phase {
-            SplashPhase::Leaving => motion::animate_eased(
-                el,
-                "splash-out",
-                motion::dur(motion::SPLASH_OUT_MS),
-                |t| t,
-                |d, t| d.opacity(motion::splash_out(t)),
-            ),
+            SplashPhase::Leaving => motion::play(el, "splash-out", motion::SPLASH_OUT, |d, e| {
+                d.opacity(1. - e)
+            }),
             _ => el.into_any_element(),
         })
     }

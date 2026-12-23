@@ -148,10 +148,6 @@ pub struct MenuFit {
     pub main_w: f32,
 }
 
-pub fn menu(w: f32) -> MenuFit {
-    menu_with(w, false, false)
-}
-
 pub fn menu_with(w: f32, collapsed: bool, wide_anyway: bool) -> MenuFit {
     let forced = w < SIDEBAR_BREAK && !wide_anyway;
     let icons = collapsed || forced;
@@ -373,7 +369,7 @@ mod tests {
 
     #[test]
     fn a_narrow_window_shows_icons_unless_the_sidebar_was_opened_there() {
-        assert!(menu(959.).forced && !menu(960.).forced);
+        assert!(menu_with(959., false, false).forced && !menu_with(960., false, false).forced);
         let forced = menu_with(900., false, false);
         assert_eq!(
             (forced.icons, forced.forced, forced.sidebar_w),
@@ -384,15 +380,18 @@ mod tests {
             (open.icons, open.forced, open.sidebar_w, open.main_w),
             (false, false, SIDEBAR_W, 900. - SIDEBAR_W - RIGHT_MARGIN)
         );
-        assert_eq!(menu_with(1600., false, true), menu(1600.));
+        assert_eq!(
+            menu_with(1600., false, true),
+            menu_with(1600., false, false)
+        );
         assert!(menu_with(900., true, true).icons);
         assert!(menu_with(1600., true, false).icons);
     }
 
     #[test]
     fn the_main_card_takes_what_the_sidebar_leaves() {
-        assert_eq!(menu(1600.).main_w, 1600. - 240. - 16.);
-        let n = menu(MIN_W);
+        assert_eq!(menu_with(1600., false, false).main_w, 1600. - 240. - 16.);
+        let n = menu_with(MIN_W, false, false);
         assert!(n.icons);
         assert_eq!(n.main_w, MIN_W - SIDEBAR_ICONS_W - 16.);
     }

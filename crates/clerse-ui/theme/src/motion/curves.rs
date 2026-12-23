@@ -44,13 +44,16 @@ beziers! {
     ease_slide(0.32, 0.72, 0., 1.);
     ease_quick(0.2, 0., 0., 1.);
     ease_look(0.5, 0.1, 0.5, 0.9);
-    ease_float(0.37, 0., 0.63, 1.);
     ease_spring(0.2, 0.9, 0.3, 1.2);
     ease_overshoot(0.3, 1.5, 0.5, 1.);
 }
 
 pub fn linear(t: f32) -> f32 {
     t.clamp(0., 1.)
+}
+
+pub fn ease_out_quint(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(5)
 }
 
 pub fn ease_out_cubic(t: f32) -> f32 {

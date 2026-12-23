@@ -1,4 +1,4 @@
-use crate::canvas::scene::{Rect, SectionId};
+use crate::canvas::scene::SectionId;
 
 pub const MAIN: SectionId = 10;
 
@@ -28,14 +28,6 @@ pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32)
         (w - CHAT_MARGIN_W).clamp(CHAT_MIN_W, CHAT_MAX_W),
         (h - CHAT_MARGIN_H).clamp(CHAT_MIN_H, CHAT_MAX_H),
     )
-}
-
-pub fn right(r: &Rect) -> f32 {
-    r.x + r.w
-}
-
-pub fn bottom(r: &Rect) -> f32 {
-    r.y + r.h
 }
 
 #[cfg(test)]

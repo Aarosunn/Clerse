@@ -124,8 +124,7 @@ a_ocr() {
   local png=$live_work/ocr.png
   a_wake
   capture "$png" || return 1
-  magick "$png" -crop "$1" +repage -resize 300% -colorspace Gray -level "${OCR_LEVEL:-0%,100%}" -negate -sharpen 0x1 "$live_work/ocr-c.png" || return 1
-  OCR_TEXT=$(tesseract "$live_work/ocr-c.png" - --psm 6 2>/dev/null)
+  OCR_TEXT=$(OCR_TONE="-level ${OCR_LEVEL:-0%,100%}" OCR_FINISH="-sharpen 0x1" ocr_text "$png" "$1") || return 1
 }
 a_ocr_has() { a_ocr "$1" && grep -qiE "$2" <<<"$OCR_TEXT"; }
 a_ocr_want() {

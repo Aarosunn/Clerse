@@ -250,7 +250,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let yes = clerse_protocol::FolderAnswered {
         project_id: 1,
         driver: clerse_protocol::Driver::Claude,
-        claude: clerse_protocol::FolderChoice::Yes,
+        answer: clerse_protocol::FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(yes), []);
     let calls = m.on_response(&set(2, P::Bypass), told(1, P::Bypass));

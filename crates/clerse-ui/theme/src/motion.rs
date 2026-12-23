@@ -1,5 +1,4 @@
 mod curves;
-mod old;
 mod reduced;
 mod table;
 #[cfg(test)]
@@ -7,7 +6,6 @@ mod tests;
 mod tween;
 
 pub use curves::*;
-pub use old::*;
 pub use reduced::{desktop_asks, disabled, dur, follow_desktop, force_on};
 pub use table::*;
 pub use tween::{Mix, Tween};
@@ -86,6 +84,15 @@ pub fn card_flash(ms: f64, hold_ms: u64) -> f32 {
     if ms < hold_ms as f64 { 1. } else { 0. }
 }
 
+pub const WINDOW_FADE: Motion = Motion {
+    ms: 180,
+    delay_ms: 0,
+    ease: ease_out_quint,
+};
+pub const CAMERA_REVEAL_MS: u64 = 180;
+pub const CAMERA_FOLLOW_MS: u64 = 180;
+pub const CAMERA_FIT_MS: u64 = 260;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
     Fade,
@@ -96,7 +103,7 @@ pub enum Entry {
 impl Entry {
     pub fn ms(self) -> u64 {
         match self {
-            Entry::Fade => BASE_MS,
+            Entry::Fade => WINDOW_FADE.ms,
             Entry::Branch => BRANCH_IN.ms,
             Entry::Card => CARD_IN.ms,
         }
@@ -104,7 +111,7 @@ impl Entry {
 
     pub fn at(self, t: f32) -> (f32, f32, f32) {
         match self {
-            Entry::Fade => (ease(t), 0., 0.),
+            Entry::Fade => ((WINDOW_FADE.ease)(t), 0., 0.),
             Entry::Branch => {
                 let e = (BRANCH_IN.ease)(t);
                 (e, -BRANCH_IN_SLIDE * (1. - e), 0.)

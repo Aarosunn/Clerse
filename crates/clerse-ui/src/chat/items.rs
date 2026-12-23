@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use clerse_theme::{
-    components::{self as ui, ComposerHit, DotState, FullComposer},
+    components::{self as ui, ComposerHit, DotState, FullComposer, KeepsPress},
     tokens::*,
 };
 use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div, prelude::*};
@@ -104,7 +104,7 @@ pub fn tool_view(
         };
         let win = a.win;
         Some(
-            line.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            line.keeps_press()
                 .on_click(move |_, w, cx| {
                     cx.stop_propagation();
                     on(ToolClick::Window(win), w, cx)
@@ -385,7 +385,7 @@ pub fn wrenches(
             };
             let sel = format!("wrench-{key}-{n}");
             let label = tool_label(t);
-            let w = ui::tool_wrench(k, false)
+            let w = ui::tool_wrench(k)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(move || sel.clone());
             match (on.clone(), click) {
@@ -674,7 +674,6 @@ pub fn dot_state(d: Dot) -> DotState {
         Dot::Waiting => DotState::Waiting,
         Dot::Running => DotState::Running,
         Dot::Idle => DotState::Idle,
-        Dot::Done => DotState::Done,
     }
 }
 

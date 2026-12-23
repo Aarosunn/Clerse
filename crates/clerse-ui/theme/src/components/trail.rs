@@ -107,7 +107,7 @@ impl Element for TrailAt {
     }
 }
 
-pub fn tool_wrench(k: f32, on: bool) -> Div {
+pub fn tool_wrench(k: f32) -> Div {
     div()
         .flex_none()
         .ml(u(TOOL_WRENCH_GAP * k))
@@ -118,15 +118,10 @@ pub fn tool_wrench(k: f32, on: bool) -> Div {
         .items_center()
         .justify_center()
         .group("twr")
-        .when(on, |d| d.bg(color(TOOL_WRENCH_HOVER)))
         .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
         .child(
-            icon(
-                Icon::Wrench,
-                u(13. * k),
-                color(if on { ACCENT_TEXT } else { TEXT_PLACEHOLDER }),
-            )
-            .group_hover("twr", |s| s.text_color(color(ACCENT_TEXT))),
+            icon(Icon::Wrench, u(13. * k), color(TEXT_PLACEHOLDER))
+                .group_hover("twr", |s| s.text_color(color(ACCENT_TEXT))),
         )
 }
 

@@ -91,6 +91,12 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                     pressed.update(cx, |t, _| t.link.press_begins(e)).ok();
                 }
             });
+            let exited = this.clone();
+            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    exited.update(cx, |t, _| t.stream.leave()).ok();
+                }
+            });
             let moved = this.clone();
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Bubble {

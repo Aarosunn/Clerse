@@ -11,6 +11,13 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
+impl CardTree {
+    fn rects(&mut self, open: &[ViewId], window: Rect) -> CardLayout {
+        self.settle(open, window);
+        self.lay(window)
+    }
+}
+
 fn at(l: &CardLayout, id: ViewId) -> Rect {
     l.cards
         .iter()

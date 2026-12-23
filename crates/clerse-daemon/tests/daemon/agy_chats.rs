@@ -289,7 +289,7 @@ async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried()
     let c = &node.content;
     assert_eq!(
         (node.status, c.end),
-        (NodeStatus::Error, Some(EndReason::CliError))
+        (NodeStatus::Error, Some(EndReason::RateLimited))
     );
     let why = c.error.as_deref().unwrap();
     assert!(
@@ -1052,7 +1052,7 @@ async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     std::fs::write(rules.join("a.md"), "be kind").unwrap();
     let project = chat.project;
     let about = |driver: &str| json!({ "project_id": project, "driver": driver });
-    let yes = |driver: &str, seen: &Value| json!({ "project_id": project, "driver": driver, "claude": "yes", "seen": seen });
+    let yes = |driver: &str, seen: &Value| json!({ "project_id": project, "driver": driver, "answer": "yes", "seen": seen });
     let hi =
         |node: i64, account: i64| json!({ "node_id": node, "prompt": "hi", "account_id": account });
 
@@ -1076,7 +1076,7 @@ async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
         .c
         .call("folder.answer", yes("antigravity", &card["seen"]))
         .await;
-    assert_eq!(said["claude"], "yes");
+    assert_eq!(said["answer"], "yes");
     let first = chat.start().await;
     assert_eq!(chat.reply(first).await.content.text, "one");
 

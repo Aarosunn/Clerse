@@ -8,7 +8,6 @@ pub struct TabGeom {
     pub shoulder: Pixels,
     pub foot: Pixels,
     pub cover: Pixels,
-    pub two_sided: bool,
 }
 
 impl TabGeom {
@@ -20,7 +19,6 @@ impl TabGeom {
             shoulder: px(h * 0.36),
             foot: px(h * 0.32),
             cover: px((2. * h / 42.).max(2.)),
-            two_sided: false,
         }
     }
 
@@ -52,18 +50,8 @@ fn tab_polygon(b: Bounds<f32>, g: &TabGeom, low: f32) -> (Vec<P>, Vec<f32>) {
     let (corner, shoulder, foot) = (f(g.corner), f(g.shoulder), f(g.foot));
     let mut pts = Vec::new();
     let mut rs = Vec::new();
-    if g.two_sided {
-        pts.extend([
-            point(l, low),
-            point(l, btm),
-            point(l + ft, btm),
-            point(l + ft + run, t),
-        ]);
-        rs.extend([0., 0., foot, shoulder]);
-    } else {
-        pts.extend([point(l, low), point(l, t)]);
-        rs.extend([0., corner]);
-    }
+    pts.extend([point(l, low), point(l, t)]);
+    rs.extend([0., corner]);
     pts.extend([point(r - ft - run, t), point(r - ft, btm), point(r, btm)]);
     rs.extend([shoulder, foot, 0.]);
     (pts, rs)
