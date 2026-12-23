@@ -177,7 +177,7 @@ fn a_canvas_keeps_sixty_entries() {
 #[test]
 fn the_hub_keeps_sixty_entries() {
     let mut u = Undo::default();
-    for i in 0..(HUB_CAP as i64 + 1) {
+    for i in 0..(CAP as i64 + 1) {
         u.push(Surface::Hub, del(i));
     }
     let mut last = None;
@@ -186,7 +186,7 @@ fn the_hub_keeps_sixty_entries() {
         last = Some(e.redo.clone());
         n += 1;
     }
-    assert_eq!(n, HUB_CAP);
+    assert_eq!(n, CAP);
     assert_eq!(
         last.unwrap(),
         [Call::NodeDelete { node_id: 1 }],

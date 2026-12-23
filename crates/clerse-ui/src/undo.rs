@@ -302,14 +302,6 @@ impl Placements {
 }
 
 const CAP: usize = 60;
-pub const HUB_CAP: usize = 60;
-
-fn cap(s: Surface) -> usize {
-    match s {
-        Surface::Hub => HUB_CAP,
-        Surface::Canvas(_) => CAP,
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -395,7 +387,7 @@ impl Undo {
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
-        if st.done.len() > cap(s) {
+        if st.done.len() > CAP {
             st.done.remove(0);
         }
     }
