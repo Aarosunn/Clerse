@@ -7,7 +7,9 @@ use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::features::collections;
 use clerse_protocol::{CollectionId, Event, ItemState, Project, ProjectId, ProjectPatch, RpcError};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// `project.update`: the collection it moves to (one that exists and is not deleted), its state.
 pub fn update_project(
@@ -27,6 +29,32 @@ pub fn update_project(
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     }
     Ok(p)
+}
+
+/// How long a folder may take to say what it is: one on the network can hang.
+const FOLDER_WAIT: Duration = Duration::from_secs(3);
+
+/// The folder a user names as `path`: its canonical path, and its name.
+pub fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
+    let named = PathBuf::from(path);
+    let looked = app.looking.run(Path::new(path), FOLDER_WAIT, move |_| {
+        let real = std::fs::canonicalize(named)?;
+        let is_dir = real.is_dir();
+        Ok::<_, std::io::Error>((real, is_dir))
+    });
+    let (real, is_dir) = looked
+        .ok_or_else(|| bad_request(format!("{path} does not answer: is its drive connected?")))?
+        .map_err(|e| bad_request(format!("{path}: {e}")))?;
+    if !is_dir {
+        return Err(bad_request(format!("{path} is not a directory")));
+    }
+    let name = real.file_name().map(|n| n.to_string_lossy().into_owned());
+    let real = real
+        .into_os_string()
+        .into_string()
+        .map_err(|_| bad_request("path is not valid UTF-8"))?;
+    let name = name.unwrap_or_else(|| real.clone());
+    Ok((real, name))
 }
 
 /// `project.add` of the canonical folder `path`: its workspace, made now when it has none

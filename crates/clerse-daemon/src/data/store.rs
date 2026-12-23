@@ -3,7 +3,7 @@
 
 use clerse_protocol::{AsideId, NodeId};
 use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ pub use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
-use live::{Late, LiveText, Unsaved, why_unsaved};
+use live::{Late, LiveText, Unsaved, overlaid, why_unsaved};
 use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
 pub use nodes::{cancel_pending, end_thinking};
 pub use path::Step;
@@ -49,11 +49,11 @@ pub use shells::ShellEnd;
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
-// ponytail: one connection behind a std Mutex, called straight from async code. Every query is
-// tiny and local, so contention is not a concern for one user. Ceiling: a slow query (huge event
-// log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
+/// One connection, for what is short: every turn saves through it. What reads much has one of its own
+/// ([`Store::snapshot`]).
 pub struct Store {
     conn: Mutex<Connection>,
+    path: PathBuf,
     /// What of a node is newer than its row: the text of a streaming one (deltas since the last
     /// save; backend item 11), all of one whose save failed. Node reads overlay it, `save_node`
     /// drops it. Only touched while `conn` is held by
@@ -113,6 +113,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             conn: Mutex::new(conn),
+            path: path.to_owned(),
             live_text: Mutex::default(),
             live_asides: Mutex::default(),
             late: Mutex::default(),
@@ -130,7 +131,19 @@ impl Store {
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves SQLite itself consistent; keep going.
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+        crate::in_time::lock(&self.conn)
+    }
+
+    /// The store as it is now, for a read that takes long: nobody waits for it.
+    fn snapshot(&self) -> DbResult<Snapshot> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(&self.path, flags)?;
+        db.set_db_config(SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+        let _nothing_is_saved = self.db();
+        // A transaction sees what was there at its first read.
+        db.execute_batch("BEGIN; SELECT 1 FROM sqlite_schema LIMIT 1")?;
+        let live = self.live().clone();
+        Ok(Snapshot { db, live })
     }
 
     /// Lets SQLite forget the pages it read. It reads them again from the system's cache.
@@ -152,6 +165,12 @@ impl Store {
 }
 
 /// Column `i`, the wire name of a unit enum ([`enum_str`]).
+/// See [`Store::snapshot`].
+struct Snapshot {
+    db: Connection,
+    live: HashMap<NodeId, LiveText>,
+}
+
 fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
     use serde::de::IntoDeserializer;
     let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =

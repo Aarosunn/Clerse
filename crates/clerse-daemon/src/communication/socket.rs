@@ -8,22 +8,24 @@ use crate::features::{
     accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
     projects, shells, usage,
 };
+use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, Outcome, PROTOCOL,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
     ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
 /// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
@@ -103,11 +105,13 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
-/// One task per connection; one loop writes both responses and events. `biased` drains queued
-/// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request. Long-running or blocking async RPCs
-/// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
-/// `resp_tx` ([`Late`]) so events and other RPCs on the same connection never block.
+/// One task per connection; one loop writes both responses and events. What the client asks is done in
+/// tasks of its own ([`Calls`]), so that its Stop is read while something slow goes on. Meanwhile its
+/// events wait: a client sees each response followed by the events it caused, before anything about
+/// its next request, and never an answer that is older than an event before it. `biased` takes the
+/// events that are there before the next request begins. RPCs that wait for something else
+/// (`chat.describe`, `project.files`) deliver their responses through `late_tx` ([`Late`]), and events
+/// and other RPCs on the same connection go on meanwhile.
 ///
 /// A client that missed events is let go of: it connects again and reads everything anew, where one
 /// that is told nothing would show a chat without its permission card.
@@ -115,57 +119,55 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
-    let mut sub = Sub {
-        project: None,
-        canvases_seen: HashMap::new(),
-        stop: false,
-        rx: Some(app.events.subscribe()),
-    };
-    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<Late>();
+    let mut rx = Some(app.events.subscribe());
+    let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
+    let mut calls = Calls::new(app.clone(), late_tx);
+    let mut end = None;
     loop {
+        let (idle, project) = (calls.is_idle(), calls.project());
         let out = tokio::select! {
             biased;
-            ev = next_event(&mut sub) => match ev {
+            done = calls.done() => match done {
+                Ok(Some(out)) => out,
+                Ok(None) => continue,
+                Err(_) => break,
+            },
+            ev = next_event(&mut rx, project), if idle => match ev {
                 Next::Event(ev) => encode(&*ev),
                 Next::Missed(n) => {
                     say_missed(n);
                     break;
                 }
-                Next::Closed => { sub.rx = None; continue } // don't spin on it
+                Next::Closed => { rx = None; continue } // don't spin on it
             },
-            Some(late) = resp_rx.recv() => late(),
-            line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
-                Line::Got(line) if line.trim().is_empty() => continue,
-                Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
-                    Some(resp) => resp,
-                    None => continue,
-                },
-                Line::TooLong => {
-                    // Answer, then drop the connection: the rest of the line cannot be trusted.
-                    let r = Response {
-                        id: 0,
-                        outcome: Outcome::Error(bad_request(format!(
-                            "request line over {} MB",
-                            MAX_LINE >> 20
-                        ))),
-                    };
-                    write(&mut wr, &sub, &encode(&r)).await;
-                    // Discard what is still coming (not buffered), or closing with unread data
-                    // resets the connection and the client never sees the answer.
-                    let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        tokio::io::copy(&mut rd, &mut tokio::io::sink()),
-                    )
-                    .await;
-                    break;
+            Some(late) = late_rx.recv(), if idle => {
+                calls.begin(Job::Late(late));
+                continue;
+            }
+            () = std::future::ready(()), if idle && !calls.line.is_empty() => {
+                calls.begin_next();
+                continue;
+            }
+            // All that came before the end is done and answered.
+            () = std::future::ready(()), if idle && end.is_some() => {
+                if let Some(Line::TooLong) = end {
+                    refuse_long(&mut rd, &mut wr, rx.as_ref()).await;
                 }
-                Line::Eof => break, // EOF or read error: client gone
-            },
+                break;
+            }
+            line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
+                match line {
+                    Line::Got(line) if line.trim().is_empty() => {}
+                    Line::Got(line) => calls.take(&line),
+                    Line::TooLong | Line::Eof => end = Some(line), // Eof: a read error too
+                }
+                continue;
+            }
         };
-        let written = write(&mut wr, &sub, &out).await;
+        let written = write(&mut wr, rx.as_ref(), &out).await;
         drop(out);
         app.worked.notify_one();
-        if sub.stop {
+        if calls.stops_daemon() {
             app.stop.notify_one();
         }
         if !written {
@@ -174,12 +176,36 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
+/// The rest of a line that is too long cannot be trusted: says so, and that is the end of the
+/// connection.
+async fn refuse_long(
+    rd: &mut BufReader<OwnedReadHalf>,
+    wr: &mut OwnedWriteHalf,
+    rx: Option<&Events>,
+) {
+    let r = Response {
+        id: 0,
+        outcome: Outcome::Error(bad_request(format!(
+            "request line over {} MB",
+            MAX_LINE >> 20
+        ))),
+    };
+    write(wr, rx, &encode(&r)).await;
+    // Discard what is still coming (not buffered), or closing with unread data resets the connection
+    // and the client never sees the answer.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::io::copy(rd, &mut tokio::io::sink()),
+    )
+    .await;
+}
+
 /// False: the client is gone, or reads so slowly that it missed events meanwhile.
-async fn write(wr: &mut OwnedWriteHalf, sub: &Sub, out: &str) -> bool {
+async fn write(wr: &mut OwnedWriteHalf, rx: Option<&Events>, out: &str) -> bool {
     tokio::select! {
         biased;
         written = wr.write_all(out.as_bytes()) => written.is_ok(),
-        n = missed(sub.rx.as_ref()) => {
+        n = missed(rx) => {
             say_missed(n);
             false
         }
@@ -202,7 +228,7 @@ pub(super) enum Line {
 /// One `\n`-terminated line, never buffering more than `max` bytes. `buf` keeps a partial line
 /// between calls, so a `select!` that drops this future loses nothing.
 pub(super) async fn read_line(
-    rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
+    rd: &mut BufReader<OwnedReadHalf>,
     buf: &mut Vec<u8>,
     max: usize,
 ) -> Line {
@@ -228,17 +254,259 @@ pub(super) async fn read_line(
     }
 }
 
-/// What one connection receives. It listens from the moment it connects, for the events about no
-/// one workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
+/// What a connection receives of. It listens from the moment it connects, for the events about no one
+/// workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
 /// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
+type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+
+/// What the requests of one connection have made of it.
+#[derive(Default)]
 struct Sub {
     project: Option<ProjectId>,
     /// Of `App::canvases_stored`, what it has read or stored itself.
     canvases_seen: HashMap<ProjectId, u64>,
     /// `daemon.stop` was accepted: the daemon goes once the answer is written.
     stop: bool,
-    /// `None` once the channel closed (the daemon is going away).
-    rx: Option<broadcast::Receiver<(ProjectId, Arc<Event>)>>,
+}
+
+/// One thing to do for a connection.
+enum Job {
+    Call(Request),
+    /// `turn.cancel` once more in its place, for the turn that a call before it has started.
+    StopAgain(Request, Arc<AtomicBool>),
+    /// An answer to an earlier request, which is made now.
+    Late(Late),
+    /// To a line that is no request.
+    Refuse(Response),
+}
+
+/// What does not wait for the others.
+enum Ahead {
+    Call(Box<Request>),
+    /// A `turn.cancel` that is answered later, by its [`Job::StopAgain`]. True: it has found its turn.
+    Stop(Option<NodeId>, Arc<AtomicBool>),
+}
+
+struct Waiting {
+    job: Job,
+    /// Of its line, in bytes.
+    size: usize,
+}
+
+/// What a call does to one that would go ahead of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Effect {
+    None,
+    /// It can start the turn that a Stop behind it is for.
+    StartsTurn,
+    /// A `permission.respond` behind it means something else than one before it.
+    ChangesAnswers,
+}
+
+fn effect(job: &Job) -> Effect {
+    let Job::Call(request) = job else {
+        return Effect::None;
+    };
+    match request.call {
+        Call::TurnSend { .. }
+        | Call::TurnResend { .. }
+        | Call::AsideBranch { .. }
+        | Call::ShellTell { .. } => Effect::StartsTurn,
+        Call::ChatSetMode { .. }
+        | Call::AllowRuleDelete { .. }
+        | Call::AllowRuleRestore { .. }
+        | Call::SettingsSet { .. } => Effect::ChangesAnswers,
+        _ => Effect::None,
+    }
+}
+
+/// What is being done, until it gives a `T`.
+type Doing<T> = Option<oneshot::Receiver<T>>;
+
+/// The requests of one connection. They are done one at a time, in the order they came: what one
+/// does, the next one finds. Those that stop or answer something ([`Ahead`]) do not wait for the
+/// others, and no other begins before they are done.
+struct Calls {
+    app: Arc<App>,
+    late: mpsc::UnboundedSender<Late>,
+    line: VecDeque<Waiting>,
+    /// `None` while the request that is being done has it.
+    sub: Option<Sub>,
+    doing: Doing<(Sub, Option<String>)>,
+    /// Of what is being done.
+    effect: Effect,
+    ahead: VecDeque<Ahead>,
+    doing_ahead: Doing<Option<String>>,
+}
+
+/// So many requests of one connection may wait. A client that sends more is not read on until then.
+const MAX_WAITING: usize = 1024;
+
+impl Calls {
+    fn new(app: Arc<App>, late: mpsc::UnboundedSender<Late>) -> Self {
+        Self {
+            app,
+            late,
+            line: VecDeque::new(),
+            sub: Some(Sub::default()),
+            doing: None,
+            effect: Effect::None,
+            ahead: VecDeque::new(),
+            doing_ahead: None,
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.doing.is_none() && self.doing_ahead.is_none()
+    }
+
+    fn has_room(&self) -> bool {
+        self.line.len() + self.ahead.len() < MAX_WAITING
+            && self.line.iter().map(|w| w.size).sum::<usize>() < MAX_LINE
+    }
+
+    fn project(&self) -> Option<ProjectId> {
+        self.sub.as_ref()?.project
+    }
+
+    fn stops_daemon(&self) -> bool {
+        self.sub.as_ref().is_some_and(|sub| sub.stop)
+    }
+
+    /// The client has sent `line`.
+    fn take(&mut self, line: &str) {
+        let size = line.len();
+        let job = match serde_json::from_str::<Request>(line) {
+            Ok(request) => match self.go_ahead(request) {
+                Some(job) => job,
+                None => return,
+            },
+            Err(e) => Job::Refuse(no_request(line, &e)),
+        };
+        self.line.push_back(Waiting { job, size });
+    }
+
+    /// Begins `request` now if it stops or answers what the client was already told of. What is left of
+    /// it to do in its place in the line.
+    fn go_ahead(&mut self, request: Request) -> Option<Job> {
+        match &request.call {
+            Call::TurnCancel { node_id } if self.is_behind(Effect::StartsTurn) => {
+                let found = Arc::new(AtomicBool::new(false));
+                self.ahead.push_back(Ahead::Stop(*node_id, found.clone()));
+                self.begin_ahead();
+                Some(Job::StopAgain(request, found))
+            }
+            Call::PermissionRespond { .. } if self.is_behind(Effect::ChangesAnswers) => {
+                Some(Job::Call(request))
+            }
+            Call::TurnCancel { .. }
+            | Call::AsideCancel { .. }
+            | Call::ShellStop { .. }
+            | Call::PermissionRespond { .. } => {
+                self.ahead.push_back(Ahead::Call(Box::new(request)));
+                self.begin_ahead();
+                None
+            }
+            _ => Some(Job::Call(request)),
+        }
+    }
+
+    fn is_behind(&self, what: Effect) -> bool {
+        self.effect == what || self.line.iter().any(|w| effect(&w.job) == what)
+    }
+
+    fn begin_ahead(&mut self) {
+        if self.doing_ahead.is_some() {
+            return;
+        }
+        let Some(next) = self.ahead.pop_front() else {
+            return;
+        };
+        let (app, late) = (self.app.clone(), self.late.clone());
+        self.doing_ahead = Some(begin(&self.app, move || match next {
+            // None of them asks or changes what the connection has.
+            Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
+            Ahead::Stop(node_id, found) => {
+                // An error is the answer to the second one too.
+                let stopped = stop_turn(&app, node_id).is_ok_and(|s| s == Stopped::Turn);
+                found.store(stopped, Ordering::SeqCst);
+                None
+            }
+        }));
+    }
+
+    /// The next one of the line. Called when nothing is being done.
+    fn begin_next(&mut self) {
+        if let Some(next) = self.line.pop_front() {
+            self.begin(next.job);
+        }
+    }
+
+    /// Called when nothing is being done.
+    fn begin(&mut self, job: Job) {
+        self.effect = effect(&job);
+        let mut sub = self.sub.take().expect("nothing is being done");
+        let (app, late) = (self.app.clone(), self.late.clone());
+        self.doing = Some(begin(&self.app, move || {
+            let out = match job {
+                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::StopAgain(Request { id, call }, found) => {
+                    let Call::TurnCancel { node_id } = call else {
+                        unreachable!("only a Stop is done again")
+                    };
+                    let done = match found.load(Ordering::SeqCst) {
+                        // The agents that work on are for the next Stop, as after any that ends a turn.
+                        true => stop_turn(&app, node_id).map(drop),
+                        false => stop(&app, node_id),
+                    };
+                    let outcome = outcome(done.map(|()| Value::Null));
+                    Some(encode(&Response { id, outcome }))
+                }
+                Job::Late(late) => Some(late()),
+                Job::Refuse(no) => Some(encode(&no)),
+            };
+            (sub, out)
+        }));
+    }
+
+    /// The answer of what is done next, if it has one now. Pends while nothing is being done. Cancel
+    /// safe. Err: it panicked, and what it left half done nobody knows.
+    async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {
+        async fn result<T>(doing: &mut Doing<T>) -> Result<T, oneshot::error::RecvError> {
+            match doing {
+                Some(doing) => doing.await,
+                None => std::future::pending().await,
+            }
+        }
+        tokio::select! {
+            biased;
+            out = result(&mut self.doing_ahead) => {
+                self.doing_ahead = None;
+                self.begin_ahead();
+                out
+            }
+            done = result(&mut self.doing) => {
+                (self.doing, self.effect) = (None, Effect::None);
+                let (sub, out) = done?;
+                self.sub = Some(sub);
+                Ok(out)
+            }
+        }
+    }
+}
+
+/// Does `work` in a task of the daemon's, whose end waits for it, and keeps none of its threads from
+/// the other tasks.
+fn begin<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> oneshot::Receiver<T> {
+    let (done, result) = oneshot::channel();
+    app.spawn(async move {
+        // Err: the connection is gone.
+        let _ = done.send(in_place(work));
+    });
+    result
 }
 
 /// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
@@ -265,15 +533,14 @@ enum Next {
     Closed,
 }
 
-/// Next event this connection gets; pends forever once the channel closed.
-async fn next_event(sub: &mut Sub) -> Next {
-    let Sub { project, rx, .. } = sub;
+/// Next event of `project` or of none; pends forever once the channel closed.
+async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next {
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(*project, pid, &ev) => return Next::Event(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
@@ -282,7 +549,7 @@ async fn next_event(sub: &mut Sub) -> Next {
 }
 
 /// Waits until `rx`, which nobody reads while a write is stuck, has missed events; how many.
-async fn missed(rx: Option<&broadcast::Receiver<(ProjectId, Arc<Event>)>>) -> u64 {
+async fn missed(rx: Option<&Events>) -> u64 {
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
@@ -307,12 +574,8 @@ type Late = Box<dyn FnOnce() -> String + Send>;
 /// The handler runs directly in the daemon's task set (one task, no inner spawn), so
 /// `Handle::shutdown` waits until it is cancelled: a synchronous store write it was doing
 /// finishes first and nothing outlives the shutdown's final flush.
-fn spawn_async_response<F>(
-    app: &Arc<App>,
-    id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
-    fut: F,
-) where
+fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
+where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
 {
     spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
@@ -322,7 +585,7 @@ fn spawn_async_response<F>(
 fn spawn_late<T: Send + 'static>(
     app: &Arc<App>,
     id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
+    resp_tx: &mpsc::UnboundedSender<Late>,
     fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
     now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
 ) {
@@ -344,7 +607,7 @@ fn spawn_late<T: Send + 'static>(
 fn answer_or_spawn(
     app: &Arc<App>,
     id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
+    resp_tx: &mpsc::UnboundedSender<Late>,
     fut: impl Future<Output = Result<Vec<Node>, RpcError>> + Send + 'static,
     now: fn(Vec<Node>) -> Result<Value, RpcError>,
 ) -> Option<Response> {
@@ -386,7 +649,7 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
 /// unwinds or is cancelled without one, with an `internal` error.
 struct Answer {
     id: u64,
-    tx: Option<tokio::sync::mpsc::UnboundedSender<Late>>,
+    tx: Option<mpsc::UnboundedSender<Late>>,
 }
 
 impl Answer {
@@ -414,44 +677,48 @@ impl Drop for Answer {
     }
 }
 
-fn handle_line(
+/// The answer to a line that is no request. It echoes the id back if the line got that far, so the
+/// client can match the error.
+fn no_request(line: &str, e: &serde_json::Error) -> Response {
+    let id = serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|v| v["id"].as_u64())
+        .unwrap_or(0);
+    Response {
+        id,
+        outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
+    }
+}
+
+/// Does what the client asks; `None`: the answer comes later, through `late`.
+fn answer(
     app: &Arc<App>,
-    line: &str,
+    request: Request,
     sub: &mut Sub,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
+    late: &mpsc::UnboundedSender<Late>,
 ) -> Option<String> {
-    let resp = match serde_json::from_str::<Request>(line) {
-        Ok(Request {
-            id,
-            call: Call::NodeList { project_id },
-        }) => match node_list(app, id, project_id) {
+    let Request { id, call } = request;
+    let app_c = app.clone();
+    let resp = match call {
+        Call::NodeList { project_id } => match node_list(app, id, project_id) {
             Ok(line) => return Some(line),
             Err(e) => Some(Response {
                 id,
                 outcome: Outcome::Error(e),
             }),
         },
-        Ok(Request {
-            id,
-            call: Call::ChatDescribe { node_id },
-        }) => {
-            let app_c = app.clone();
-            spawn_async_response(app, id, resp_tx, async move {
+        Call::ChatDescribe { node_id } => {
+            spawn_async_response(app, id, late, async move {
                 describe::describe(&app_c, node_id).await.and_then(to_value)
             });
             None
         }
-        Ok(Request {
-            id,
-            call:
-                Call::ProjectFiles {
-                    project_id,
-                    query,
-                    limit,
-                },
-        }) => {
-            let app_c = app.clone();
-            spawn_async_response(app, id, resp_tx, async move {
+        Call::ProjectFiles {
+            project_id,
+            query,
+            limit,
+        } => {
+            spawn_async_response(app, id, late, async move {
                 files::list(&app_c, project_id, query, limit)
                     .await
                     .and_then(to_value)
@@ -459,59 +726,32 @@ fn handle_line(
             None
         }
         // It waits until the shell is over.
-        Ok(Request {
-            id,
-            call: Call::ShellStop { shell_id },
-        }) => {
-            let app_c = app.clone();
-            spawn_async_response(app, id, resp_tx, async move {
+        Call::ShellStop { shell_id } => {
+            spawn_async_response(app, id, late, async move {
                 shells::stop(&app_c, shell_id).await.and_then(to_value)
             });
             None
         }
-        Ok(Request {
-            id,
-            call: Call::TurnRestore { node_id },
-        }) => {
-            let app_c = app.clone();
+        Call::TurnRestore { node_id } => {
             let restore = async move { Ok(vec![start::restore_attempt(&app_c, node_id).await?]) };
             // (`null`: it was deleted since.)
-            answer_or_spawn(app, id, resp_tx, restore, |n| to_value(n.first()))
+            answer_or_spawn(app, id, late, restore, |n| to_value(n.first()))
         }
-        Ok(Request {
-            id,
-            call: Call::NodeDelete { node_id },
-        }) => {
-            let app_c = app.clone();
+        Call::NodeDelete { node_id } => {
             let delete = async move {
                 chat::delete_branch(&app_c, node_id).await?;
                 Ok(vec![])
             };
-            answer_or_spawn(app, id, resp_tx, delete, |_| Ok(Value::Null))
+            answer_or_spawn(app, id, late, delete, |_| Ok(Value::Null))
         }
-        Ok(Request {
-            id,
-            call: Call::NodeRestore { node_id },
-        }) => {
-            let app_c = app.clone();
+        Call::NodeRestore { node_id } => {
             let restore = async move { chat::restore_branch(&app_c, node_id).await };
-            answer_or_spawn(app, id, resp_tx, restore, to_value)
+            answer_or_spawn(app, id, late, restore, to_value)
         }
-        Ok(req) => Some(Response {
-            id: req.id,
-            outcome: outcome(dispatch(app, req.id, req.call, sub)),
+        call => Some(Response {
+            id,
+            outcome: outcome(dispatch(app, id, call, sub)),
         }),
-        Err(e) => {
-            // Echo the id back if the line got that far, so the client can match the error.
-            let id = serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|v| v["id"].as_u64())
-                .unwrap_or(0);
-            Some(Response {
-                id,
-                outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
-            })
-        }
     };
     resp.map(|r| encode(&r))
 }
@@ -753,6 +993,39 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
     Ok(CanvasLayout::default())
 }
 
+/// `turn.cancel`: ends the turn of the window that `node_id` is in, else the agents that work on
+/// there; without one, every turn.
+fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
+    if let Stopped::NoTurnIn(head) = stop_turn(app, node_id)? {
+        execution::pool::Pool::stop_agents(app, head);
+    }
+    Ok(())
+}
+
+#[derive(PartialEq)]
+enum Stopped {
+    Turn,
+    /// None runs in the window with this head.
+    NoTurnIn(NodeId),
+}
+
+fn stop_turn(app: &App, node_id: Option<NodeId>) -> Result<Stopped, RpcError> {
+    let Some(id) = node_id else {
+        app.cancel_turns(None);
+        return Ok(Stopped::Turn);
+    };
+    if app.cancel_turn_of(id) {
+        return Ok(Stopped::Turn);
+    }
+    // No turn's window changes between the look and the Stop.
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, id)?;
+    Ok(match app.cancel_turns(Some(head)) {
+        true => Stopped::Turn,
+        false => Stopped::NoTurnIn(head),
+    })
+}
+
 fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
@@ -832,19 +1105,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             path,
             collection_id,
         } => {
-            let canon =
-                std::fs::canonicalize(&path).map_err(|e| bad_request(format!("{path}: {e}")))?;
-            if !canon.is_dir() {
-                return Err(bad_request(format!("{path} is not a directory")));
-            }
-            let path = canon
-                .to_str()
-                .ok_or_else(|| bad_request("path is not valid UTF-8"))?;
-            let name = canon
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_owned());
-            to_value(projects::add_project(app, path, &name, collection_id)?)
+            let (path, name) = projects::folder_at(app, &path)?;
+            to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
         Call::PlanGet { node_id } => {
             store
@@ -946,16 +1208,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
-            // No turn's window changes between the look and the Stop.
-            let _order = app.clear_changes();
-            let head = node_id
-                .map(|id| mode::window_head(&app.store, id))
-                .transpose()?;
-            if !app.cancel_turns(head)
-                && let Some(head) = head
-            {
-                execution::pool::Pool::stop_agents(app, head);
-            }
+            stop(app, node_id)?;
             Ok(Value::Null)
         }
         Call::EventsSubscribe { project_id } => {
@@ -1159,7 +1412,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::TurnRestore { .. } => {
-            unreachable!("handled in handle_line")
+            unreachable!("handled in answer")
         }
     }
 }

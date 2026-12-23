@@ -55,7 +55,7 @@ impl Store {
 
     /// Oldest first, deleted ones left out.
     pub fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
-        let db = self.db();
+        let db = self.snapshot()?.db;
         let mut stmt = db.prepare(&format!(
             "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
         ))?;

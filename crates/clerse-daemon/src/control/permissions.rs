@@ -16,6 +16,7 @@ use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
+use crate::in_time;
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
     FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
@@ -289,11 +290,11 @@ impl Permissions {
     }
 
     fn rule_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.rule_changes.lock().unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.rule_changes)
     }
 
     fn deadline_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        (self.deadline_changes.lock()).unwrap_or_else(|e| e.into_inner())
+        in_time::lock(&self.deadline_changes)
     }
 
     /// Takes the request `id` out if it is open and `which`.
