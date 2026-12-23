@@ -17,12 +17,13 @@ use std::{cell::RefCell, rc::Rc};
 /// The room left beyond the cursor row when the list scrolls to it (menu.js `render`).
 const REVEAL_MARGIN: f32 = 12.;
 
-/// The canvas list's scroll, and the cursor row (its place and name) it last brought into view:
-/// the list moves when the cursor does, and otherwise stays where the wheel left it.
+/// The canvas list's scroll, and the cursor row (its canvas) it last brought into view: the list
+/// moves when the cursor goes to another canvas, and otherwise stays where the wheel left it, also
+/// when that canvas gets another place in the list.
 #[derive(Clone, Default)]
 pub struct Follow {
     pub scroll: ScrollHandle,
-    seen: Rc<RefCell<Option<(usize, String)>>>,
+    seen: Rc<RefCell<Option<String>>>,
 }
 
 /// How far to move the list's offset (negative: further down) so a row spanning `row` sits inside
@@ -38,25 +39,25 @@ fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
 }
 
 impl Follow {
-    /// Laid over the cursor row `(index, name)`: once it is where the list cannot show it, the
-    /// list scrolls there.
-    pub(super) fn mark(&self, index: usize, name: &str) -> impl IntoElement + use<> {
-        self.reveals(index, name.to_string(), false)
+    /// Laid over the cursor row, which is of `what`: when the cursor comes to where the list cannot
+    /// show it, the list scrolls there.
+    pub(super) fn mark(&self, what: String) -> impl IntoElement + use<> {
+        self.reveals(what, false)
     }
 
     /// [`Self::mark`] over a form that is typed in: also brought back when the window's size changes.
     pub(super) fn hold(&self, shows: String) -> impl IntoElement + use<> {
-        self.reveals(0, shows, true)
+        self.reveals(shows, true)
     }
 
-    fn reveals(&self, at: usize, name: String, sized: bool) -> impl IntoElement + use<> {
+    fn reveals(&self, shows: String, sized: bool) -> impl IntoElement + use<> {
         let me = self.clone();
         canvas(
             move |row: Bounds<Pixels>, window, _| {
                 let view = me.scroll.bounds();
                 let key = match sized {
-                    true => (at, format!("{name} {:?}", view.size)),
-                    false => (at, name),
+                    true => format!("{shows} {:?}", view.size),
+                    false => shows,
                 };
                 if me.seen.borrow().as_ref() == Some(&key) {
                     return;
@@ -195,7 +196,7 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                             .flex_none()
                             .relative()
                             .debug_selector(move || format!("ws-row-{index}"))
-                            .children(r.cursor.then(|| tx.follow.mark(index, &r.name)))
+                            .children(r.cursor.then(|| tx.follow.mark(format!("canvas {}", r.id))))
                             .child(hit.child(row)),
                     )
                 }
@@ -213,6 +214,7 @@ mod tests {
 
     fn row(cursor: bool, marked: bool) -> WsRow {
         WsRow {
+            id: 0,
             name: "a".into(),
             agent: Default::default(),
             others: vec![],

@@ -12,6 +12,7 @@ fn ws(
     status: Option<(Dot, &str)>,
 ) -> WsRow {
     WsRow {
+        id: 0,
         name: s(name),
         agent: Default::default(),
         others: vec![],

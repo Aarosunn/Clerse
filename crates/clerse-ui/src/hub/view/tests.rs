@@ -1803,3 +1803,28 @@ fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
     let held = wb.read_with(cx, |w, _| w.live_ref().unwrap().model.menu.held.len());
     assert_eq!(held, 1);
 }
+
+/// The wheel moved the list away from the cursor. A canvas that comes to the top gives the cursor's
+/// another place, and the list stays where it is.
+#[gpui::test]
+fn a_canvas_that_moves_up_does_not_scroll_the_list(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu_with(cx, 16);
+    cx.simulate_resize(size(px(1200.), px(420.)));
+    cx.simulate_keystrokes("j k");
+    next_frame(cx);
+    let b = |cx: &mut gpui::VisualTestContext, sel| cx.debug_bounds(sel).expect(sel);
+    let view = b(cx, "menu-main-scroll");
+    wheel(cx, view.center(), 300.);
+    let top = b(cx, "ws-row-0").top();
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        let mut last = m.projects.iter().find(|p| p.id == 16).unwrap().clone();
+        last.restored_at = Some(i64::MAX);
+        m.apply(clerse_protocol::Event::ProjectUpdated { project: last });
+        t.live_mut().unwrap().dirty = true;
+        cx.notify();
+    });
+    next_frame(cx);
+    next_frame(cx);
+    assert_eq!(b(cx, "ws-row-0").top(), top);
+}
