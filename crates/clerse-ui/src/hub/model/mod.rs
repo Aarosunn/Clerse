@@ -1,4 +1,5 @@
 use crate::canvas::scene::Dot;
+use crate::hub::live::KeyBtn;
 use clerse_protocol::{AccountId, Driver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,7 +8,6 @@ pub enum Glyph {
     Alert,
     Archive,
     Folder,
-    FolderOpen,
     Diff,
     Terminal,
     Search,
@@ -21,22 +21,14 @@ pub enum Glyph {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backdrop {
-    None,
-    Menu1,
-    Live,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtnStyle {
     Raised,
     Ghost,
-    Danger,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Btn {
-    pub key: String,
+    pub key: KeyBtn,
     pub label: String,
     /// What its tooltip says; without it the label, which can be cut.
     pub tip: Option<String>,
@@ -45,7 +37,7 @@ pub struct Btn {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
-    pub keys: String,
+    pub key: KeyBtn,
     pub label: String,
 }
 
@@ -98,8 +90,6 @@ pub struct Sidebar {
 pub struct TopBar {
     pub search_placeholder: String,
     pub filter: Option<Filter>,
-    pub search_key: Option<String>,
-    pub live: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -550,7 +540,6 @@ pub const TOAST_MS: u64 = 2200;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuScene {
-    pub backdrop: Backdrop,
     pub screen: Option<Screen>,
     pub overlay: Option<Overlay>,
     pub keys: Option<KeysSheet>,
@@ -582,7 +571,6 @@ mod tests {
     #[test]
     fn empty_scene_is_invalid() {
         let s = MenuScene {
-            backdrop: Backdrop::None,
             screen: None,
             overlay: None,
             keys: None,

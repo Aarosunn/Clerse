@@ -477,20 +477,17 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .justify_center()
         .rounded(u(5.))
         .bg(color(cap_bg));
-    let cap = if b.key == "↵" {
+    let cap = if b.key == KeyBtn::Enter {
         cap.child(icon(Icon::CornerDownLeft, u(12.), color(cap_c)))
     } else {
-        cap.child(sh(&b.key))
+        cap.child(b.key.cap())
     };
-    let key = KeyBtn::of(&b.key);
+    let key = b.key;
     // What an "always" names can be too long for the row: its end is cut, and the tooltip has all.
-    let long = b.key == "a";
+    let long = b.key == KeyBtn::Always;
     let el = div()
-        .id(SharedString::from(format!("wait-btn-{}", b.key)))
-        .debug_selector({
-            let k = b.key.clone();
-            move || format!("wait-btn-{k}")
-        })
+        .id(SharedString::from(format!("wait-btn-{}", key.cap())))
+        .debug_selector(move || format!("wait-btn-{}", key.cap()))
         .h(u(28.))
         .pl(u(4.))
         .pr(u(10.))
@@ -512,11 +509,12 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .when(long, |d| {
             d.tooltip(text_tip(sh(b.tip.as_ref().unwrap_or(&b.label))))
         });
-    let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
-    match key {
-        Some(k) => el.on_click(tx.on(Click::Key(k))).into_any_element(),
-        None => el.into_any_element(),
-    }
+    let el = if key == KeyBtn::Enter {
+        el.mr(u(-10.))
+    } else {
+        el
+    };
+    el.on_click(tx.on(Click::Key(key))).into_any_element()
 }
 
 fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Stateful<Div> {
@@ -598,7 +596,8 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .gap(u(8.))
                     .ml(u(-4.))
                     .children(o.buttons.iter().flat_map(|b| {
-                        let spacer = (b.key == "↵").then(|| div().flex_1().into_any_element());
+                        let spacer =
+                            (b.key == KeyBtn::Enter).then(|| div().flex_1().into_any_element());
                         spacer.into_iter().chain([button(b, tx)])
                     })),
             )
@@ -809,7 +808,7 @@ pub fn sheet(
                 .gap(u(6.))
                 .cursor_pointer()
                 .on_click(tx.on(Click::Key(KeyBtn::Keys)))
-                .child(kbd(sh(&s.keys_hint.keys)).soft())
+                .child(kbd(s.keys_hint.key.cap()).soft())
                 .child(text(TYPE_META, TEXT_HINT).child(sh(&s.keys_hint.label))),
         );
     let mut items: Vec<AnyElement> = s

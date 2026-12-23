@@ -170,6 +170,8 @@ impl Turn {
         );
         self.stop_agents();
         self.node.status = NodeStatus::Error;
+        let held = self.spawned.as_mut().and_then(|a| a.held.take_cost());
+        self.own_cost += held.unwrap_or(0.0);
         self.node.content.cost_usd = self.with_own_cost(self.node.content.cost_usd);
         self.node.content.error = Some(msg.clone());
         self.node.content.end = Some(reason);

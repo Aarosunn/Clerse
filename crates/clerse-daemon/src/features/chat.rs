@@ -199,6 +199,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     loop {
         let running = {
             let _order = app.clear_changes();
+            app.find_windows()?;
             let attempts = app.store.attempts(node_id).map_err(internal)?;
             let under = nodes_under(app, &attempts)?;
             let ids: HashSet<NodeId> = under.iter().map(|n| n.id).collect();

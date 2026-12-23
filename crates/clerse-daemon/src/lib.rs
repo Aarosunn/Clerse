@@ -53,6 +53,8 @@ pub fn find_agy() -> Option<PathBuf> {
 }
 pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
+pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,
@@ -61,9 +63,9 @@ pub struct Config {
     /// The `codex` of accounts that name none. If there is one and no account is Codex's, one is
     /// added. `None`: none was found; it is looked for again when an account needs it.
     pub codex_bin: Option<PathBuf>,
-    /// The `agy` (Antigravity) of accounts that name none. If there is one and no account is
-    /// Antigravity's, one is added. `None`: there is none, and it is not looked for again.
-    pub agy_bin: Option<PathBuf>,
+    /// Looks for the `agy` (Antigravity) of accounts that name none, each time one needs it. If there
+    /// is one at the start and no account is Antigravity's, one is added.
+    pub find_agy: FindBin,
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
@@ -124,7 +126,7 @@ pub(crate) struct App {
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
-    pub agy_bin: Option<PathBuf>,
+    pub(crate) find_agy: FindBin,
     pub(crate) codex: drivers::codex::shared::Connections,
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
@@ -141,10 +143,16 @@ struct ActiveTurn {
     cancel: Arc<Notify>,
     /// An agent's turn: the reply that started it.
     parent: Option<NodeId>,
-    /// The reply it writes, if that one can start agents.
-    starts: Option<NodeId>,
+    /// Its reply can start agents.
+    starts_agents: bool,
     /// It was stopped, or its reply is over: it starts no agent any more.
     closed: bool,
+}
+
+impl ActiveTurn {
+    fn starts_for(&self, reply: NodeId) -> bool {
+        self.starts_agents && self.reply == Some(reply)
+    }
 }
 
 pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -170,10 +178,10 @@ impl TurnSlot {
         self.app.turns().iter().find(|t| self.is(t))?.window_head
     }
 
-    pub(crate) fn starts_agents(&self, reply: NodeId) {
+    pub(crate) fn starts_agents(&self) {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
-            t.starts = Some(reply);
+            t.starts_agents = true;
         }
     }
 
@@ -338,7 +346,7 @@ impl App {
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
         let mut turns = self.turns();
         self.not_stopping()?;
-        if !turns.iter().any(|t| t.starts == Some(parent) && !t.closed) {
+        if !turns.iter().any(|t| t.starts_for(parent) && !t.closed) {
             return Err(busy("the reply that asked for it is over".into()));
         }
         if turns.iter().filter(|t| t.parent.is_some()).count() >= max {
@@ -361,7 +369,7 @@ impl App {
             reply: None,
             cancel: cancel.clone(),
             parent,
-            starts: None,
+            starts_agents: false,
             closed: false,
         });
         TurnSlot {
@@ -372,7 +380,7 @@ impl App {
 
     pub(crate) fn stop_agents(&self, parent: NodeId) {
         for t in self.turns().iter_mut() {
-            t.closed |= t.starts == Some(parent);
+            t.closed |= t.starts_for(parent);
             if t.parent == Some(parent) {
                 t.cancel.notify_one();
             }
@@ -456,7 +464,7 @@ impl App {
             if which(t) {
                 t.cancel.notify_one();
                 t.closed = true;
-                stopped.extend(t.starts);
+                stopped.extend(t.reply.filter(|_| t.starts_agents));
                 notified = true;
             }
         }
@@ -508,6 +516,29 @@ impl App {
                 t.window_head = head.or(t.window_head);
             }
         }
+    }
+
+    /// Reads again the windows that could not be read when their turns stored a reply: until then a
+    /// Stop or a delete there misses the turn. Call with [`App::clear_changes`] held.
+    pub(crate) fn find_windows(&self) -> Result<(), RpcError> {
+        let unknown = |t: &ActiveTurn| t.reply.filter(|_| t.window_head.is_none());
+        let replies: Vec<_> = self.turns().iter().filter_map(unknown).collect();
+        let mut all = Ok(());
+        for reply in replies {
+            match self.store.window_head(reply) {
+                Ok(head) => {
+                    let mut turns = self.turns();
+                    if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {
+                        t.window_head = head;
+                    }
+                }
+                Err(e) => {
+                    let why = format!("a reply may still run there, its chat cannot be read: {e}");
+                    all = Err(errors::internal(why));
+                }
+            }
+        }
+        all
     }
 
     fn window_of(&self, reply: NodeId) -> Option<NodeId> {
@@ -567,7 +598,7 @@ impl App {
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
-            agy_bin: None,
+            find_agy: Arc::new(|| None),
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
@@ -646,7 +677,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         agent_server,
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
-        agy_bin: config.agy_bin,
+        find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         data_dir,
         ..App::idle(store)

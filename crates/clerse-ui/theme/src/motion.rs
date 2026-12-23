@@ -250,12 +250,13 @@ pub fn glide<T: Mix + 'static>(
     tween.value(now)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static HELD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
-/// Stops [`now_ms`] at `ms` on this thread, for tests that count frames.
-#[doc(hidden)]
+/// Stops [`now_ms`] at `ms` on this thread.
+#[cfg(any(test, feature = "test-support"))]
 pub fn hold_clock(ms: f64) {
     HELD.set(Some(ms));
 }
@@ -271,6 +272,7 @@ pub fn since(at: Instant) -> Duration {
 }
 
 pub fn now_ms() -> f64 {
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(held) = HELD.get() {
         return held;
     }

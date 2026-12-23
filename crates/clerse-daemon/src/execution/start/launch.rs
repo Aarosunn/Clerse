@@ -30,7 +30,7 @@ pub(super) fn launch(
         user, assistant, ..
     } = stored;
     if plan.setup.agent_tools {
-        slot.starts_agents(assistant.id);
+        slot.starts_agents();
     }
     let turn = Turn {
         cost_base: plan.cost_base,

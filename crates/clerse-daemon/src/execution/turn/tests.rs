@@ -8,7 +8,7 @@ use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
-use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus, ToolStop};
+use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{PermissionOutcome, ToolKind};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -430,7 +430,8 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
         let (_dir, app, mut turn) = new_turn();
         deny_and_stop(&app);
         let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
-        slot.starts_agents(turn.node.id);
+        slot.writes(turn.node.id);
+        slot.starts_agents();
         let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
         turn.cancel = slot.cancel.clone();
         turn.slot = Some(slot);
@@ -475,6 +476,27 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
 }
 
 #[tokio::test]
+async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
+    let (dir, app, mut turn) = new_turn();
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let unread = format!(
+        "UPDATE nodes SET parent_id = 'x' WHERE id = {}",
+        turn.node.id
+    );
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    db.execute_batch(&unread).unwrap();
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(turn.node.id);
+    assert_eq!(slot.window(), None);
+    turn.cancel = slot.cancel.clone();
+    turn.slot = Some(slot);
+    let (session, _script) = script::session(1);
+    assert!(turn.stops_at_deadline(&AnySession::Script(session)));
+    assert!(stop_pending(&turn.cancel));
+}
+
+#[tokio::test]
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
         let (_dir, app, mut turn) = new_turn();
@@ -499,6 +521,23 @@ async fn the_session_of_a_branch_deleted_before_it_was_idle_ends() {
     let (session, script) = script::session(1);
     script.says.send(completed(false)).unwrap();
     app.store.soft_delete_node(turn.node.id).unwrap();
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    assert!(app.live.list().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_ends_when_it_cannot_be_read_whether_its_branch_was_deleted() {
+    let (dir, app, mut turn) = new_turn();
+    let (session, script) = script::session(1);
+    script.says.send(completed(false)).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    db.execute_batch("ALTER TABLE nodes RENAME COLUMN deleted_at TO unread")
+        .unwrap();
+    assert!(app.store.is_hidden(turn.node.id).is_err());
+    let window = app.store.window_head(turn.node.id).unwrap().unwrap();
+    assert!(app.store.window_epoch(window).is_ok());
     let idle = Some(parked(&turn, session));
     turn.run_once(idle, &Origin::New, &prompt()).await;
     assert_eq!(turn.node.status, NodeStatus::Done);
@@ -1191,4 +1230,73 @@ async fn a_call_that_is_still_written_is_shown_and_never_kept() {
     let over = read();
     assert_eq!((over.coming, turn.node.content.coming.take()), (None, None));
     assert_eq!(over.tools.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
+    let (_dir, app, mut turn) = new_turn();
+    let agent = clerse_protocol::Agent {
+        id: 0,
+        project_id: turn.project_id,
+        chat_id: 0,
+        parent_node_id: turn.node.id,
+        parent_agent_id: None,
+        tool_call_id: "a".into(),
+        child_node_id: None,
+        description: "count".into(),
+        agent_type: None,
+        model: None,
+        account_id: Some(1),
+        effort: None,
+        status: AgentStatus::Running,
+        stuck: None,
+        asks_folder: false,
+        tool_call_count: 0,
+        recent_tools: vec![],
+        steps: vec![],
+        answer: None,
+        started_at: 1,
+        ended_at: None,
+    };
+    let content = NodeContent::default;
+    let (agent, _, reply) = (app.store)
+        .insert_agent(&agent, content(), content())
+        .unwrap();
+    turn.node = reply;
+    turn.spawned = Some(Spawned::new(agent, false));
+    let (mut session, script) = script::session(1);
+    session.agents_open = true;
+    let asks = Ask {
+        agent: Some("a1".into()),
+        ..match bash_ask() {
+            DriverEvent::Ask(ask) => ask,
+            _ => unreachable!(),
+        }
+    };
+    let hour = pool::DEFAULT_IDLE_SECS;
+    let cli = async {
+        script.says.send(completed(false)).unwrap();
+        tokio::time::sleep(Duration::from_secs(hour - 1)).await;
+        script.says.send(DriverEvent::Ask(asks)).unwrap();
+        // The user takes his time.
+        tokio::time::sleep(Duration::from_secs(hour * 3)).await;
+        assert!(script.open());
+        let ask = open_request(&app).await;
+        permissions::respond(&app, &ask, Decision::Deny, None, None).unwrap();
+        tokio::time::sleep(Duration::from_secs(hour - 1)).await;
+        assert!(script.open());
+        Instant::now()
+    };
+    let (idle, prompt) = (parked(&turn, session), prompt());
+    let run = turn.run_once(Some(idle), &Origin::New, &prompt);
+    let (_, late) = tokio::join!(run, cli);
+    assert!(late.elapsed() < Duration::from_secs(5));
+    assert_eq!(turn.node.status, NodeStatus::Error);
+    assert!(
+        turn.node
+            .content
+            .error
+            .unwrap()
+            .contains("no sign for an hour")
+    );
 }

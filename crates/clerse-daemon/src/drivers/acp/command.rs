@@ -3,6 +3,7 @@ use crate::drivers::rpc::command::{EnvRules, Tested, agent, serve, version_in};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Once;
 use tokio::process::Command;
 
 /// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` would send the user's
@@ -38,7 +39,10 @@ pub(crate) fn found() -> Option<PathBuf> {
         Place::Named(bin) => bin,
         Place::Installed => claude::installed("agy", &[]),
         Place::NotLookedFor => {
-            eprintln!("clerse-daemon: agy is not looked for: {BIN_ENV} is not set");
+            static SAID: Once = Once::new();
+            SAID.call_once(|| {
+                eprintln!("clerse-daemon: agy is not looked for: {BIN_ENV} is not set");
+            });
             return None;
         }
     };

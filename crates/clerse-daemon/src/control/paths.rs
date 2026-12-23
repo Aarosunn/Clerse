@@ -94,7 +94,7 @@ fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
 }
 
 /// Where a write to `path` ends, also if nothing is there yet. `None`: that cannot be told.
-fn real(path: &Path) -> Option<PathBuf> {
+pub(crate) fn real(path: &Path) -> Option<PathBuf> {
     let mut at = path.to_owned();
     let mut missing = vec![];
     for _ in 0..MAX_STEPS {

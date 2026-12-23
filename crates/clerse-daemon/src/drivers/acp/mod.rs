@@ -39,6 +39,12 @@ pub(crate) fn capabilities() -> Capabilities {
     }
 }
 
+/// Why `prompt` is not sent: agy would take it for plain text.
+pub(crate) fn no_command(prompt: &str) -> Option<String> {
+    let first = prompt.split_whitespace().next()?;
+    (first == "/compact").then(|| format!("{first} is not available with Antigravity"))
+}
+
 /// Only once a session of it was opened: what `agy usage` does in a login that is signed out is not
 /// known.
 pub(crate) async fn usage(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {

@@ -6,11 +6,10 @@ use crate::state::sentence;
 use clerse_protocol::{AllowRule, Driver, FolderChoice, UsageWindow};
 use std::path::Path;
 
-/// The daemon takes 1 s to 24 h (`control/permissions.rs`).
 pub(super) fn timeout_of(live: &Live) -> u64 {
     live.timeout_secs
-        .unwrap_or(TIMEOUT_DEFAULT)
-        .clamp(1, TIMEOUT_MAX)
+        .unwrap_or(clerse_protocol::PERMISSION_TIMEOUT_DEFAULT_SECS.into())
+        .clamp(1, clerse_protocol::PERMISSION_TIMEOUT_MAX_SECS.into())
 }
 
 pub const SLIDER: RangeInclusive<u64> = 10..=120;

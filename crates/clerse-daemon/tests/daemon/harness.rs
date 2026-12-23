@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
@@ -21,6 +22,7 @@ pub struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
     pub codex_bin: Option<PathBuf>,
+    /// Found once it is there.
     pub agy_bin: Option<PathBuf>,
 }
 
@@ -107,12 +109,13 @@ impl Env {
         guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
         let d = self.dir.path();
         for _ in 0..200 {
+            let agy = self.agy_bin.clone();
             let config = Config {
                 socket: d.join("run/clerse.sock"),
                 db_path: d.join("data/clerse.db"),
                 claude_bin: d.join("claude.sh"),
                 codex_bin: self.codex_bin.clone(),
-                agy_bin: self.agy_bin.clone(),
+                find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
                 transcripts_dir: d.join("transcripts"),
                 agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
             };

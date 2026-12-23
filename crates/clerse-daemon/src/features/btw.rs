@@ -6,6 +6,7 @@ use crate::data::store::{NewBranch, Step, now_ms};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::held::Held;
 use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
@@ -526,6 +527,7 @@ struct Attempt<'a> {
 impl Attempt<'_> {
     async fn run(self, sink: &mut impl AsideSink) -> AttemptOutcome {
         let deadline = Instant::now() + TIMEOUT;
+        let mut cost_base = self.cost_base;
         let given_up = async {
             let (reason, message) = tokio::select! {
                 biased;
@@ -554,10 +556,19 @@ impl Attempt<'_> {
         let _ = session.send(&prompt, self.setup);
 
         let mut said = String::new();
+        let mut held = Held::default();
         let ended = loop {
+            if let Some(end) = held.left_alone(&session, false, cost_base) {
+                break Ok(end);
+            }
             let event = tokio::select! {
                 biased;
-                why = &mut given_up => break Err(why),
+                mut why = &mut given_up => {
+                    if held.waits() && why.reason != EndReason::Cancelled {
+                        why.message += " while an agent it had left work to was still at work";
+                    }
+                    break Err(why);
+                }
                 event = session.next() => match event {
                     Ok(event) => event,
                     Err(gone) => break Err(gone),
@@ -583,7 +594,13 @@ impl Attempt<'_> {
                 DriverEvent::Limits(windows) => {
                     usage::record(self.app, &self.setup.cli, windows);
                 }
-                DriverEvent::TurnEnd(end) => break Ok(end),
+                DriverEvent::TurnEnd(end) => {
+                    if let Some(end) = held.turn_over(end, &session, &mut cost_base) {
+                        break Ok(end);
+                    }
+                }
+                DriverEvent::Woken(_) => held.next_turn(),
+                DriverEvent::OwnTurn { cost } => held.add_cost(cost),
                 DriverEvent::Thinking(_)
                 | DriverEvent::ToolComing(_)
                 | DriverEvent::Compaction(_)
@@ -599,8 +616,6 @@ impl Attempt<'_> {
                 | DriverEvent::Warning(_)
                 | DriverEvent::Notice(_)
                 | DriverEvent::Background(_)
-                | DriverEvent::OwnTurn { .. }
-                | DriverEvent::Woken(_)
                 | DriverEvent::SelfTurn => {}
             }
         };
@@ -613,7 +628,7 @@ impl Attempt<'_> {
             }) if self.can_retry => AttemptOutcome::ResumeMiss,
             Ok(turn) => {
                 sink.on_denials(turn.denied);
-                let mut data = answered(turn, said, self.cost_base);
+                let mut data = answered(turn, said, cost_base);
                 if data.end == EndReason::Auth {
                     let hint = |said| accounts::not_signed_in(self.app, &self.setup.cli, said);
                     data.error = data.error.map(hint);
@@ -622,6 +637,7 @@ impl Attempt<'_> {
             }
             Err(why) => AttemptOutcome::Done(AttemptData {
                 text: said,
+                cost_usd: held.take_cost(),
                 ..AttemptData::failed(why)
             }),
         }
@@ -889,6 +905,71 @@ mod tests {
         assert_eq!((fork.account, fork.model, fork.effort), (codex, None, None));
         let fork = resolve_fork(&app, &chain[..2]).unwrap();
         assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
+    }
+
+    /// The first turn is over at once, its agent never is.
+    #[tokio::test]
+    async fn the_time_of_a_side_question_holds_while_it_waits_for_an_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let (bin, said) = (dir.path().join("claude.sh"), dir.path().join("said"));
+        let script = format!(
+            r#"#!/bin/sh
+read -r prompt
+echo '{{"type":"system","subtype":"init","session_id":"s","model":"m"}}'
+echo '{{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"t","is_backgrounded":true,"task_type":"local_agent"}}'
+echo '{{"type":"assistant","parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Later."}}]}}}}'
+echo '{{"type":"result","is_error":false,"result":"Later.","session_id":"s","total_cost_usd":0.5}}'
+touch '{}'
+read -r more
+"#,
+            said.display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let setup = Setup {
+            cli: accounts::Cli {
+                account: 1,
+                driver: Driver::Claude,
+                bin,
+                config_dir: None,
+            },
+            cwd: dir.path().into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Aside,
+            chat_key: String::new(),
+            agent_tools: false,
+            own_settings: false,
+        };
+        let attempt = Attempt {
+            app: &app,
+            setup: &setup,
+            origin: Origin::New,
+            text: "why?".into(),
+            cost_base: Some(0.0),
+            cancel: None,
+            can_retry: false,
+        };
+        let mut sink = OneShotSink::default();
+        let time_passes = async {
+            while !said.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::pause();
+            tokio::time::advance(TIMEOUT).await;
+            tokio::time::resume();
+        };
+        let (outcome, ()) = tokio::join!(attempt.run(&mut sink), time_passes);
+        let AttemptOutcome::Done(data) = outcome else {
+            panic!("it had a session")
+        };
+        let why = data.error.unwrap();
+        assert!(why.starts_with("timed out while an agent"), "{why}");
+        assert_eq!((&data.text[..], data.cost_usd), ("Later.", Some(0.5)));
     }
 
     #[tokio::test]

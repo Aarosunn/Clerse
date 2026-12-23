@@ -135,13 +135,15 @@ pub(super) fn canvas_1() -> Scene {
 
 pub(super) fn canvas_2() -> Scene {
     let main = win(
-        1,
-        1,
+        Place {
+            id: 1,
+            section: 1,
+            rect: r(114.0, 124.0, 503.0, 774.0),
+        },
         WinKind::Thread,
         "Permission timeouts",
         Some("4 min ago"),
         Dot::Waiting,
-        r(114.0, 124.0, 503.0, 774.0),
         thread(main_items(closed_icons(), true), main_composer()),
     );
     let main = Win {
@@ -153,33 +155,39 @@ pub(super) fn canvas_2() -> Scene {
         ..w
     };
     let animate = stack(win(
-        2,
-        2,
+        Place {
+            id: 2,
+            section: 2,
+            rect: r(686.0, 156.0, 466.0, 380.0),
+        },
         WinKind::Thread,
         "Animate re-layout",
         Some("2 h ago"),
         Dot::Idle,
-        r(686.0, 156.0, 466.0, 380.0),
         Body::Empty,
     ));
     let force = stack(win(
-        3,
-        2,
+        Place {
+            id: 3,
+            section: 2,
+            rect: r(686.0, 196.0, 466.0, 340.0),
+        },
         WinKind::Thread,
         "Force layout",
         Some("3 h ago"),
         Dot::Idle,
-        r(686.0, 196.0, 466.0, 340.0),
         Body::Empty,
     ));
     let tidy = stack(win(
-        4,
-        2,
+        Place {
+            id: 4,
+            section: 2,
+            rect: r(686.0, 232.0, 466.0, 304.0),
+        },
         WinKind::Thread,
         "Tidy tree",
         None,
         Dot::Running,
-        r(686.0, 232.0, 466.0, 304.0),
         thread(
             vec![
                 user("Lay the tree out with Reingold–Tilford and keep the main line straight."),
@@ -199,13 +207,15 @@ pub(super) fn canvas_2() -> Scene {
         ),
     ));
     let per_tool = win(
-        5,
-        3,
+        Place {
+            id: 5,
+            section: 3,
+            rect: r(686.0, 616.0, 467.0, 210.0),
+        },
         WinKind::Thread,
         "Per-tool timeouts",
         Some("writing"),
         Dot::Running,
-        r(686.0, 616.0, 467.0, 210.0),
         thread(per_tool_items(false), compact("Reply on per-tool")),
     );
     let mut windows = vec![main, animate, force, tidy, per_tool];
@@ -268,25 +278,20 @@ pub(super) fn canvas_2() -> Scene {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn card(
-    id: WinId,
-    section: SectionId,
+    at: Place,
     title: &str,
     dot: Dot,
-    rect: Rect,
     spans: Vec<Span>,
     streaming: bool,
     foot: (&str, Option<&str>, Option<&str>, Option<&str>),
 ) -> Win {
     win(
-        id,
-        section,
+        at,
         WinKind::Thread,
         title,
         None,
         dot,
-        rect,
         Body::Summary {
             spans,
             streaming,
@@ -303,22 +308,26 @@ pub(super) fn canvas_3() -> Scene {
         Win {
             pane: Some(crate::chat::pane::WindowKind::Chat),
             ..win(
-                1,
-                1,
+                Place {
+                    id: 1,
+                    section: 1,
+                    rect: r(110.0, 124.0, 475.0, 774.0),
+                },
                 WinKind::Thread,
                 "Permission timeouts",
                 Some("4 min ago"),
                 Dot::Waiting,
-                r(110.0, 124.0, 475.0, 774.0),
                 thread(main_items(closed_icons(), true), main_composer()),
             )
         },
         card(
-            2,
-            2,
+            Place {
+                id: 2,
+                section: 2,
+                rect: r(636.0, 116.0, 284.0, 144.0),
+            },
             "Per-tool timeouts",
             Dot::Running,
-            r(636.0, 116.0, 284.0, 144.0),
             vec![
                 s("Adding a "),
                 c("per_tool"),
@@ -328,11 +337,13 @@ pub(super) fn canvas_3() -> Scene {
             ("writing", None, Some("+22"), Some("−4")),
         ),
         card(
-            3,
-            2,
+            Place {
+                id: 3,
+                section: 2,
+                rect: r(636.0, 306.0, 284.0, 123.0),
+            },
             "Tidy tree layout",
             Dot::Running,
-            r(636.0, 306.0, 284.0, 123.0),
             vec![
                 s("Running "),
                 c("cargo test layout"),
@@ -342,11 +353,13 @@ pub(super) fn canvas_3() -> Scene {
             ("running 0:48", None, Some("+188"), Some("−22")),
         ),
         card(
-            4,
-            3,
+            Place {
+                id: 4,
+                section: 3,
+                rect: r(968.0, 116.0, 284.0, 144.0),
+            },
             "Survive a daemon restart",
             Dot::Idle,
-            r(968.0, 116.0, 284.0, 144.0),
             vec![s(
                 "Probably not worth it for v0. Restarts mid-request are rare and a denied request is easy to retry.",
             )],
@@ -354,11 +367,13 @@ pub(super) fn canvas_3() -> Scene {
             ("1 h ago", Some("4 messages"), None, None),
         ),
         card(
-            5,
-            3,
+            Place {
+                id: 5,
+                section: 3,
+                rect: r(968.0, 316.0, 284.0, 124.0),
+            },
             "Force-directed layout",
             Dot::Idle,
-            r(968.0, 316.0, 284.0, 124.0),
             vec![s(
                 "Barnes–Hut repulsion plus edge springs. Settles in about 40 ticks.",
             )],
@@ -416,13 +431,15 @@ fn diff_body(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Body {
 pub(super) fn canvas_4() -> Scene {
     use DiffKind::*;
     let main = win(
-        1,
-        1,
+        Place {
+            id: 1,
+            section: 1,
+            rect: r(150.0, 110.0, 599.0, 460.0),
+        },
         WinKind::Thread,
         "Permission timeouts",
         Some("4 min ago"),
         Dot::Waiting,
-        r(150.0, 110.0, 599.0, 460.0),
         thread(
             main_items(
                 vec![
@@ -445,13 +462,15 @@ pub(super) fn canvas_4() -> Scene {
         ..main
     };
     let ipc = win(
-        2,
-        1,
+        Place {
+            id: 2,
+            section: 1,
+            rect: r(800.0, 118.0, 560.0, 192.0),
+        },
         WinKind::Diff,
         "ipc.rs",
         Some("+24 −3"),
         Dot::None,
-        r(800.0, 118.0, 560.0, 192.0),
         diff_body(
             vec![
                 dl(110, "match ev {", Context),
@@ -473,24 +492,28 @@ pub(super) fn canvas_4() -> Scene {
         folded: true,
         body: Body::Empty,
         ..win(
-            3,
-            1,
+            Place {
+                id: 3,
+                section: 1,
+                rect: r(800.0, 340.0, 560.0, 46.0),
+            },
             WinKind::Terminal,
             "cargo test permissions",
             Some("12 passed"),
             Dot::None,
-            r(800.0, 340.0, 560.0, 46.0),
             Body::Empty,
         )
     };
     let per_tool = win(
-        4,
-        2,
+        Place {
+            id: 4,
+            section: 2,
+            rect: r(150.0, 636.0, 531.0, 146.0),
+        },
         WinKind::Thread,
         "Per-tool timeouts",
         Some("writing"),
         Dot::Running,
-        r(150.0, 636.0, 531.0, 146.0),
         thread(per_tool_items(false), compact("Reply on per-tool")),
     );
     let per_tool = Win {
@@ -498,13 +521,15 @@ pub(super) fn canvas_4() -> Scene {
         ..per_tool
     };
     let settings = win(
-        5,
-        2,
+        Place {
+            id: 5,
+            section: 2,
+            rect: r(800.0, 632.0, 560.0, 132.0),
+        },
         WinKind::Diff,
         "settings.rs",
         Some("+22 −4"),
         Dot::None,
-        r(800.0, 632.0, 560.0, 132.0),
         diff_body(
             vec![
                 dl(15, "    pub timeout: u64,", Context),
@@ -564,35 +589,41 @@ pub(super) fn canvas_5() -> Scene {
     let mut windows = vec![Win {
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..win(
-            1,
-            3,
+            Place {
+                id: 1,
+                section: 3,
+                rect: r(418.0, 128.0, 751.0, 768.0),
+            },
             WinKind::Thread,
             "Permission timeouts",
             Some("4 min ago"),
             Dot::Waiting,
-            r(418.0, 128.0, 751.0, 768.0),
             thread(main_items(closed_icons(), true), main_composer()),
         )
     }];
     windows.push(dim(win(
-        2,
-        4,
+        Place {
+            id: 2,
+            section: 4,
+            rect: r(1250.0, 128.0, 294.0, 224.0),
+        },
         WinKind::Thread,
         "Survive a daemon restart",
         None,
         Dot::Idle,
-        r(1250.0, 128.0, 294.0, 224.0),
         thread(survive_items(true), compact("Reply on restart")),
     )));
     windows[1].scale = 0.62;
     windows.push(dim(win(
-        3,
-        4,
+        Place {
+            id: 3,
+            section: 4,
+            rect: r(1250.0, 392.0, 294.0, 224.0),
+        },
         WinKind::Thread,
         "Per-tool timeouts",
         None,
         Dot::Running,
-        r(1250.0, 392.0, 294.0, 224.0),
         thread(per_tool_items(true), compact("Reply on per-tool")),
     )));
     windows[2].scale = 0.62;

@@ -2,8 +2,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
+    App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
 /// A ring `w` wide, `gap` outside the box of the positioned element it is put in (design px). A
@@ -293,10 +293,6 @@ pub fn drop_overlay() -> Div {
                 .font_weight(WEIGHT_SEMIBOLD)
                 .child("Drop files or images to attach"),
         )
-}
-
-pub fn any(e: impl IntoElement) -> AnyElement {
-    e.into_any_element()
 }
 
 /// Slides a new value up into place. The first draw is still: only a change plays.

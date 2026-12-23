@@ -323,7 +323,7 @@ pub(super) fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
         .parent()
         .unwrap_or(Path::new(file))
         .display();
-    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+    if super::is_full(e) {
         return format!(
             "This answer could not be saved: the disk with {dir} is full. Free some space, then \
              try again."
