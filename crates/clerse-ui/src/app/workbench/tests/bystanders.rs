@@ -1,8 +1,5 @@
-//! A click on a button that is not a card's answers none that waits, whoever has the keys.
-
 use super::*;
 
-/// What is always there to click while a card waits, and what the card's own window has.
 const BUTTONS: [&str; 14] = [
     "rail-New",
     "rail-Keys",
@@ -20,7 +17,6 @@ const BUTTONS: [&str; 14] = [
     "composer-attach",
 ];
 
-/// btw is opened by a menu's row: there is no button to find.
 const BTW: &str = "btw";
 
 fn press(wb: &Entity<Workbench>, cx: &mut VisualTestContext, button: &'static str) {
@@ -33,7 +29,6 @@ fn press(wb: &Entity<Workbench>, cx: &mut VisualTestContext, button: &'static st
     draw(cx);
 }
 
-/// A question of two, the first one answered.
 fn half_answered() -> PermissionRequest {
     let mut ask = permission("q1", 1);
     ask.tool_name = "AskUserQuestion".into();
@@ -137,7 +132,6 @@ fn no_button_says_not_now_for_the_folder_while_one_types(cx: &mut TestAppContext
     no_button_says_not_now(cx, true);
 }
 
-/// A question comes while the path of a new workspace is typed: the Enter after it was for the path.
 #[gpui::test]
 fn the_enter_of_the_path_field_answers_no_card(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -156,7 +150,6 @@ fn the_enter_of_the_path_field_answers_no_card(cx: &mut TestAppContext) {
     assert_eq!(answered, 0);
 }
 
-/// A click away keeps a new name, whichever button it is on: it is saved, or the field is still open.
 #[gpui::test]
 fn a_button_drops_no_new_name(cx: &mut TestAppContext) {
     for button in BUTTONS.into_iter().chain([BTW]) {
@@ -178,7 +171,6 @@ fn a_button_drops_no_new_name(cx: &mut TestAppContext) {
     }
 }
 
-/// The `+` of the text box opens its menu while a card waits; its keys are the menu's.
 #[gpui::test]
 fn the_plus_menu_opens_beside_a_card(cx: &mut TestAppContext) {
     for typing in [false, true] {
@@ -207,7 +199,6 @@ fn the_plus_menu_opens_beside_a_card(cx: &mut TestAppContext) {
     }
 }
 
-/// Esc closes what is open beside a waiting card, and the card stays as it is.
 #[gpui::test]
 fn esc_closes_what_is_open_and_answers_no_card(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

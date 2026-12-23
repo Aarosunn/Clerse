@@ -4,7 +4,6 @@ use crate::state::NoDaemon;
 
 const FOLDER: &str = "/tmp/a";
 
-/// The app just started in [`FOLDER`], its splash over it.
 fn start(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new(FOLDER);
@@ -28,7 +27,6 @@ fn answer(
     });
 }
 
-/// The launch has played and the splash had its time to fade.
 fn play(cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor()
@@ -59,7 +57,6 @@ fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut Te
     });
     for (call, value) in steps {
         play(cx);
-        // With the motion off too: it waits for what is under it, not for its own time.
         assert!(splash(cx), "before {call:?} is answered");
         answer(&wb, cx, call, value);
     }
@@ -78,7 +75,6 @@ fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut Te
     wb.read_with(cx, |t, cx| assert_eq!(t.input.read(cx).text(), "hello"));
 }
 
-/// What Home says without a daemon, on the canvas: with the button, until one answers.
 #[gpui::test]
 fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     let (wb, cx) = start(cx);
@@ -106,7 +102,6 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     assert!(!says(cx));
 }
 
-/// The app started in [`FOLDER`], which has three chats (1, 3 and 5) and the saved canvas `layout`.
 fn start_with_chats(
     layout: serde_json::Value,
     cx: &mut TestAppContext,
@@ -141,7 +136,6 @@ fn start_with_chats(
     (wb, cx)
 }
 
-/// The camera, and the message that is selected.
 fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Point<Pixels>, f32, i64) {
     wb.read_with(cx, |t, _| {
         let selected = t.live_ref().unwrap().model.selected.unwrap();
@@ -150,7 +144,6 @@ fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Point<Pixels>,
     })
 }
 
-/// The layout saved last, as the daemon keeps it.
 fn last_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> serde_json::Value {
     let saved = sent(wb, cx).into_iter().rev().find_map(|c| match c {
         Call::CanvasSet { layout, .. } => Some(json!(layout)),
@@ -159,7 +152,6 @@ fn last_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> serde_json
     saved.expect("the canvas was saved")
 }
 
-/// Chat `win` is drawn inside the window.
 fn assert_on_screen(cx: &mut VisualTestContext, win: i64) {
     let at = cx.debug_bounds(sel(format!("win-{win}"))).expect("drawn");
     let c = at.center();
@@ -167,14 +159,11 @@ fn assert_on_screen(cx: &mut VisualTestContext, win: i64) {
     assert!(inside, "chat {win} is at {at:?}");
 }
 
-/// R24: the chat that was selected at the end is selected after the next start, with the camera
-/// where it was left, and what is typed goes to it.
 #[gpui::test]
 fn a_start_selects_the_chat_that_was_selected_last(cx: &mut TestAppContext) {
     let (layout, left) = {
         let (wb, cx) = start_with_chats(json!(null), cx);
         assert_eq!(stands(&wb, cx).2, 6, "nothing is known: the newest");
-        // All three show, and a click takes the first one.
         wb.update(cx, |t, cx| {
             t.glide = None;
             t.camera.zoom = 0.3;
@@ -206,8 +195,6 @@ fn a_start_selects_the_chat_that_was_selected_last(cx: &mut TestAppContext) {
     assert_eq!(stands(&wb, cx), there, "the box was on the screen");
 }
 
-/// R24: where the chat selected last is not known (an older canvas) or gone, the selected one is
-/// one that the camera shows, and the camera stays.
 #[gpui::test]
 fn a_start_without_the_last_chat_selects_one_on_the_screen(cx: &mut TestAppContext) {
     let mut layout = {

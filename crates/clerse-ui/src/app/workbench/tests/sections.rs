@@ -1,12 +1,9 @@
-//! A chat's section, wired (C23-C31): a new branch joins it as a tile and the camera fits it; its
-//! title, edges and gutters arrange it in one `canvas.set` and one undo step each.
 use super::windows::head_of;
 use super::*;
 use crate::canvas::section::{self, GAP};
 use crate::derive::{EMPTY_WIN, NO_CHAT};
 use clerse_protocol::{CanvasLayout, SectionLayout};
 
-/// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
 pub(super) fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -28,7 +25,6 @@ pub(super) fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Vi
     (wb, cx)
 }
 
-/// The first chat's section as its layout has it: the box round its tiles.
 fn frame(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> crate::canvas::scene::Rect {
     let s = laid(wb, cx, 0);
     crate::canvas::scene::Rect {
@@ -49,9 +45,6 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-/// C23, C24: a branch made now is a tile beside the chat, as tall as the chat; the section grows
-/// by its width. Nothing is saved for it (the stored layout changes only when the owner arranges
-/// the section); its undo step is the branch's own. The camera fits the grown section.
 #[gpui::test]
 fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -96,7 +89,6 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
     );
 }
 
-/// A chat under the pointer is only moved: neither its window nor another is drawn again.
 #[gpui::test]
 fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -104,7 +96,6 @@ fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext)
     let title = bounds(cx, "section-title").center();
     cx.simulate_mouse_move(title, None, m);
     cx.simulate_mouse_down(title, left, m);
-    // To the left: a pointer that runs ahead of the chat, over its head, lights what it is on.
     cx.simulate_mouse_move(title + point(px(-40.), px(30.)), left, m);
     let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         let drawn = cx.update(|w, _| w.draw_counters());
@@ -118,7 +109,6 @@ fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext)
     assert_eq!(after.2, views, "its windows are not");
 }
 
-/// What is held follows the pointer over the bars too: a chat by its title, and the canvas.
 #[gpui::test]
 fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -127,7 +117,6 @@ fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
         let at = cx.debug_bounds(bar);
         (bar, at.unwrap_or_else(|| panic!("{bar} is drawn")).center())
     });
-    // 40 %: a screen px is 2.5 canvas px.
     let near = |a: f32, b: f32| (a - b).abs() < 0.1;
 
     let title = bounds(cx, "section-title").center();
@@ -198,14 +187,12 @@ fn the_camera_does_not_follow_a_chat_that_was_let_go(cx: &mut TestAppContext) {
     assert_eq!(pan(cx), before);
 }
 
-/// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
 #[gpui::test]
 fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
     let before = frame(&wb, cx);
     let chat = rect_of(&wb, cx, 1);
     let title = bounds(cx, "section-title").center();
-    // 40 x 30 screen px at 40%: 100 x 75 canvas px.
     drag_by(cx, title, point(px(40.), px(30.)));
     let calls = sent(&wb, cx);
     let saved = sections_saved(&calls);
@@ -232,9 +219,6 @@ fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppCont
     assert_eq!(frame(&wb, cx), before);
 }
 
-/// C15, C30: a second chat nobody has arranged yet (derived: no stored section) is dragged by its
-/// own title tab, which stands below the first chat's section; the release stores that chat's
-/// section, moved by the drag, and leaves the first chat's alone.
 #[gpui::test]
 fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -258,7 +242,6 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
     });
     assert!(second.y > first.y + first.h, "chat 2 stands below chat 1");
     let was = laid(&wb, cx, 1);
-    // The tab's text: 30 canvas px in from the section's corner, half a tab above it.
     let grab = screen(&wb, cx, (second.x + 30., second.y - 16.));
     drag_by(cx, grab, point(px(40.), px(30.)));
     let saved = sections_saved(&sent(&wb, cx));
@@ -273,7 +256,6 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
     );
 }
 
-/// C28: the right edge widens the section and keeps its height; the chat keeps its share.
 #[gpui::test]
 fn the_right_edge_widens_the_section(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -290,8 +272,6 @@ fn the_right_edge_widens_the_section(cx: &mut TestAppContext) {
     );
 }
 
-/// C27, C29: the gutter between the chat and a branch shares the room between them; a
-/// double-click on it puts the section's first layout back.
 #[gpui::test]
 fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -303,7 +283,6 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
         l.dirty = true;
     });
     draw(cx);
-    // The new tile refit the camera: back to 40%.
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.4;
@@ -311,7 +290,6 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     });
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     let gutter = bounds(cx, "gutter-0").center();
-    // 8 screen px at 40%: 20 canvas px (past the drag slop).
     drag_by(cx, gutter, point(px(-8.), px(0.)));
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
     assert_eq!((c2.w, b2.w), (chat.w - 20., branch.w + 20.));
@@ -327,9 +305,6 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }
 
-/// One click on the Hub's chosen row opens its canvas, so the second click of a double click lands
-/// on what came up under the pointer. On a gutter it put the stored section back at its first
-/// layout, and saved that.
 #[gpui::test]
 fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -357,7 +332,6 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     draw(cx);
     draw(cx);
     let row = cx.debug_bounds("ws-row-0").expect("the row").center();
-    // The gutter comes up where the row is.
     wb.update(cx, |t, _| t.camera.pan += (row - gutter).map(f32::from));
     let press = |cx: &mut VisualTestContext, click_count| {
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
@@ -379,7 +353,7 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     cx.simulate_mouse_move(row, None, Modifiers::default());
     press(cx, 1);
     if wb.read_with(cx, |t, _| t.view()) == View::Menu {
-        press(cx, 1); // the first only chose the row
+        press(cx, 1);
     }
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
     draw(cx);
@@ -397,13 +371,10 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
         sections_saved(&sent(&wb, cx)),
         Vec::<Vec<SectionLayout>>::new()
     );
-    // A double click of its own still does it.
     double_click(cx, row);
     assert_ne!(laid(&wb, cx, 0), arranged);
 }
 
-/// The section's title, edges and gutters are the chat's: a press on one selects it, and leaves
-/// a selected branch of the same chat alone. The camera stays.
 #[gpui::test]
 fn a_press_on_a_section_selects_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -430,7 +401,6 @@ fn a_press_on_a_section_selects_its_chat(cx: &mut TestAppContext) {
         draw(cx);
     };
     let selected = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.scene.selected);
-    // Chat 1's own gutter: chat 4 has none. The title of a section is by its chat's id.
     select(cx, 4);
     assert_eq!(selected(cx), Some(4));
     let at = bounds(cx, "gutter-0").center();
@@ -446,7 +416,6 @@ fn a_press_on_a_section_selects_its_chat(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), Some(3), "its branch keeps the selection");
 }
 
-/// A section held while the stored canvas comes in is let go: what was held stood on another one.
 #[gpui::test]
 fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -483,9 +452,6 @@ fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut Test
     assert_eq!(laid(&wb, cx, 0).x, there.x);
 }
 
-/// A fit lands on any zoom (45.2 %) and the canvas is drawn at the nearest whole percent (45 %): a
-/// held gutter still moves exactly as far as the pointer, so the next press where it was let go
-/// grabs it.
 #[gpui::test]
 fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -512,7 +478,6 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
         "pressed at {from:?}, let go at {:?}, drawn at {to:?}",
         from + by
     );
-    // 27 px at the drawn 45 %: 60 canvas px.
     assert!((rect_of(&wb, cx, 1).w - (width - 60.)).abs() < 0.1);
     assert_eq!(
         wb.read_with(cx, |t, _| t.camera.zoom),
@@ -521,8 +486,6 @@ fn a_dragged_gutter_stays_under_the_pointer_between_zoom_steps(cx: &mut TestAppC
     );
 }
 
-/// M5: a double click on the section's tab renames the chat (one shared name), and the field
-/// sends it as the chat's title.
 #[gpui::test]
 fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -547,8 +510,6 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
     );
 }
 
-/// `5654f539`: the field starts where the name did and grows with what is typed, up to the width
-/// the section leaves it; the dot and the text stay where they were.
 #[gpui::test]
 fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -560,7 +521,6 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
     };
     let (z, w) = wb.read_with(cx, |t, _| (t.camera.zoom, t.scene.sections[0].rect.w));
     let short = field(cx);
-    // The dot is 8 px, 7 px before the text.
     let text = title.left() + px(15. * z);
     assert!((short.left() - text).abs() < px(1.), "{short:?} {text:?}");
     cx.simulate_input("A name with quite a few more letters");
@@ -570,13 +530,10 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
     assert!(long.size.width > short.size.width, "it grew");
     paste(cx, &" and more".repeat(19));
     cx.simulate_input(" and more");
-    // Drawn on whole screen px, so it may be one of them wider.
     let most = f32::from(field(cx).size.width) + 12. * z;
     assert!(most <= (w - 160.).min(320.) * z + 1., "{most} in {w}");
 }
 
-/// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
-/// camera back at 40% after they refit it, the heads clear of the crumb above them.
 pub(super) fn with_branches(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -600,7 +557,6 @@ pub(super) fn with_branches(
     draw(cx);
 }
 
-/// The screen point of canvas point `(x, y)`.
 pub(super) fn screen(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -612,7 +568,6 @@ pub(super) fn screen(
     })
 }
 
-/// Long enough on a frozen clock for the box to follow the pointer, and for a drop to land.
 pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         wb.update(cx, |t, cx| {
@@ -623,8 +578,6 @@ pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     }
 }
 
-/// What is painted of a section is only placed again while it moves: wherever that is, and whatever
-/// changes in it, it looks like one drawn anew.
 #[gpui::test]
 fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
     clerse_theme::motion::desktop_asks(true);
@@ -674,7 +627,6 @@ fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
     assert!(looks.len() >= 8, "{} looks of 9 steps", looks.len());
 }
 
-/// The section itself has no fold and no minimise (v0.2.0): its tab row is its title only.
 #[gpui::test]
 fn the_section_has_no_fold_button(cx: &mut TestAppContext) {
     let (_wb, cx) = open_small(cx);
@@ -682,8 +634,6 @@ fn the_section_has_no_fold_button(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("section-fold").is_none());
 }
 
-/// C34: a branch tile dragged by its head past 5 px shows the landing box; dropped on the
-/// chat's left half it lands first beside the chat, in one save and the undo step "move a tile".
 #[gpui::test]
 fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -703,7 +653,6 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     settle(&wb, cx);
     bounds(cx, "in-hand");
     let mark = bounds(cx, "landing-box");
-    // The box is where tile 4 lands: where tile 3 stands now (first beside the chat).
     let want = screen(&wb, cx, (b3.x, b3.y));
     assert!(
         (mark.origin.x - want.x).abs() < px(1.) && (mark.origin.y - want.y).abs() < px(1.),
@@ -736,10 +685,7 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     });
 }
 
-/// What a window looks like, wherever it stands: every box within its bounds without its place in
-/// the scene, sorted.
 fn look_of(cx: &mut VisualTestContext, window: &'static str) -> Vec<String> {
-    // The scene is in device px.
     let scale = cx.update(|w, _| w.scale_factor());
     let at = cx.debug_bounds(window).expect("drawn").dilate(px(1.));
     let at = at.map(|v| v * scale);
@@ -754,7 +700,6 @@ fn look_of(cx: &mut VisualTestContext, window: &'static str) -> Vec<String> {
     let mut looks: Vec<_> = (cx.scene().iter())
         .filter(|line| line.contains(" quad ") && within(line).is_some())
         .map(|line| {
-            // `<place> seen <x> <y> <size> <kind> <order> <look>`
             let part = line.split_once(" seen ").unwrap().1;
             let mut words = part.splitn(6, ' ').skip(3);
             let (kind, _, look) = (words.next(), words.next(), words.next());
@@ -765,8 +710,6 @@ fn look_of(cx: &mut VisualTestContext, window: &'static str) -> Vec<String> {
     looks
 }
 
-/// A tile in the hand is drawn at 90%. The first frame that has it in its place again shows it in
-/// full, dropped or sent home, although nothing else in it changed (review RP1, finding 2).
 #[gpui::test]
 fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -774,13 +717,11 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
     let chat = rect_of(&wb, cx, 1);
     let m = Modifiers::default();
     let on_chat = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
-    // The windows have come: one that still fades in has other colours.
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
             w.update(cx, |w, _| w.stand());
         }
     });
-    // Selected, like a tile that was dragged, and the pointer elsewhere.
     click_on(cx, "win-4");
     cx.simulate_mouse_move(on_chat, None, m);
     settle(&wb, cx);
@@ -800,7 +741,6 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
         }
         cx.simulate_mouse_up(on_chat, MouseButton::Left, m);
         cx.run_until_parked();
-        // Frame by frame, and nothing asks for more to be drawn than what changed.
         let mut frames = 0;
         while wb.read_with(cx, |t, _| t.carrying.is_some()) {
             assert!(frames < 100, "{how}: it lands");
@@ -818,8 +758,6 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
     }
 }
 
-/// Esc, a lost release, a window that loses the focus, and a release over nothing (a gap, the open
-/// canvas) all send a held tile home: nothing is saved and there is no undo step.
 #[gpui::test]
 fn a_held_tile_goes_home_without_an_undo_step(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -869,8 +807,6 @@ fn a_held_tile_goes_home_without_an_undo_step(cx: &mut TestAppContext) {
     }
 }
 
-/// Let go with the daemon away, a tile goes back: nothing is stored, and the status does not say
-/// that it moved.
 #[gpui::test]
 fn a_tile_dropped_offline_goes_home_and_says_why(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -892,8 +828,6 @@ fn a_tile_dropped_offline_goes_home_and_says_why(cx: &mut TestAppContext) {
     assert_eq!(status, "not connected");
 }
 
-/// A tab of a stack is pulled out as a miniature of its window; let go beside the chat it is a tile
-/// of its own ("unstack"), and the other window stays.
 #[gpui::test]
 fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppContext) {
     use crate::canvas::{drag, relax::Mover, views_window};
@@ -942,8 +876,6 @@ fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppConte
     assert_eq!(status, "Views 2 has a place of its own (u undoes)");
 }
 
-/// The canvas zooms and pans while a tile is held: it stays at the pointer, and the place is the
-/// one under the pointer now.
 #[gpui::test]
 fn the_canvas_may_zoom_while_a_tile_is_held(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -957,7 +889,6 @@ fn the_canvas_may_zoom_while_a_tile_is_held(cx: &mut TestAppContext) {
     let at = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
     cx.simulate_mouse_move(at, left, m);
     settle(&wb, cx);
-    // Now that point is the lower half of the chat, at another zoom.
     wb.update(cx, |t, cx| {
         t.camera.zoom = 0.5;
         t.camera.pan.x = f32::from(at.x) - (chat.x + chat.w / 2.) * 0.5;
@@ -976,8 +907,6 @@ fn the_canvas_may_zoom_while_a_tile_is_held(cx: &mut TestAppContext) {
     assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
 }
 
-/// The chat is the section's anchor, top left: its tab, dragged past the section's middle, moves
-/// the whole section, and the chat stays left of its branch.
 #[gpui::test]
 fn the_chat_tab_moves_the_section_and_never_the_chat_within_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -998,9 +927,6 @@ fn the_chat_tab_moves_the_section_and_never_the_chat_within_it(cx: &mut TestAppC
     });
 }
 
-/// V12: the Views window's tab dragged past 5 px lifts the window and shows the landing
-/// box; dropped on the chat's left half it lands first beside the chat, one save, undo "move a
-/// tile". A press that does not move changes nothing.
 #[gpui::test]
 fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -1052,8 +978,6 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     });
 }
 
-/// C15, C8: a new chat stands 120 under the others, its section is stored, and the camera shows it without
-/// changing a zoom of 0.7 or more.
 #[gpui::test]
 fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -1084,9 +1008,6 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }
 
-/// C8: the only chat closed (over the socket: the UI keeps two open) and opened again. The "New
-/// chat" window shown meanwhile is no chat, so no place is stored for it; the chat that comes back
-/// is shown whole (its section fitted, as the page's `reopenChat` does), wherever the camera was.
 #[gpui::test]
 fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -1104,7 +1025,6 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.select(Some(2));
-        // The chat's place is stored (arranged once), so a new section would be placed below it.
         let placed = l.sections[0].layout.clone();
         l.model.layout.as_mut().unwrap().sections = vec![placed];
     });
@@ -1117,7 +1037,6 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
             .all(|s| s.root != NO_CHAT),
         "a place was stored for the New chat window: {calls:?}"
     );
-    // Somewhere else, under the zoom a reopen keeps.
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.5;
@@ -1141,8 +1060,6 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
     );
 }
 
-/// UX page `closeChat`, `reopenChat`: the camera goes to the chat the selection went to, and to
-/// the one `u` brings back; closing a chat that is not selected leaves it where it is.
 #[gpui::test]
 fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -1156,7 +1073,6 @@ fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppConte
         });
         draw(cx);
     };
-    // Somewhere else, under the zoom a close keeps.
     let away = |cx: &mut VisualTestContext| {
         wb.update(cx, |t, _| {
             t.glide = None;
@@ -1189,8 +1105,6 @@ fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppConte
     assert_eq!(zoom, 0.5, "chat 3 was not the selected one");
 }
 
-/// UX page `CHS.select(C); fitCur()`: a chat picked in the crumb's list is shown whole; a zoom of
-/// 70 % and more stays.
 #[gpui::test]
 fn a_chat_picked_in_the_list_is_shown_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -1221,8 +1135,6 @@ fn a_chat_picked_in_the_list_is_shown_whole(cx: &mut TestAppContext) {
     fits_section(&wb, cx, 1);
 }
 
-/// UX page `closeChat`: the text box of the closed chat had the keyboard; the chat that is
-/// selected then does not get it. Closing another chat leaves the box alone.
 #[gpui::test]
 fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
@@ -1248,7 +1160,6 @@ fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
     assert!(!types(cx));
 }
 
-/// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
 pub(super) fn open_new_chat(
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -1270,11 +1181,10 @@ pub(super) fn open_new_chat(
     (wb, cx)
 }
 
-/// An empty chat has no line over its box: what went wrong stands under it, and moves nothing.
 #[gpui::test]
 fn an_empty_chat_says_what_went_wrong_under_its_box(cx: &mut TestAppContext) {
     let (wb, cx) = open_new_chat(cx);
-    wb.update(cx, |_, cx| cx.notify()); // at the camera it was given
+    wb.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let at = cx.debug_bounds("composer-box").unwrap();
     assert!(cx.debug_bounds("composer-status").is_none());
@@ -1291,7 +1201,6 @@ fn an_empty_chat_says_what_went_wrong_under_its_box(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("composer-box"), Some(at));
 }
 
-/// The crumb's title opens the list of chats in a workspace that has only its "New chat" too.
 #[gpui::test]
 fn the_crumbs_list_opens_on_an_empty_workspace(cx: &mut TestAppContext) {
     let (wb, cx) = open_new_chat(cx);
@@ -1307,9 +1216,6 @@ fn the_crumbs_list_opens_on_an_empty_workspace(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-switcher").is_some());
 }
 
-/// The "New chat" window moves by its head, resizes by its section's edge, like any chat
-/// (UX page); there is nothing to minimise, so it has no `-`. No node exists to store it under, so nothing is sent; the first
-/// chat takes the box over.
 #[gpui::test]
 fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_new_chat(cx);
@@ -1321,7 +1227,6 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     let edge = bounds(cx, "section-Right").center();
     drag_by(cx, edge, point(px(20.), px(0.)));
     let wide = frame(&wb, cx);
-    // The right edge leaves the height as it was.
     assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h));
     assert!(cx.debug_bounds("win-min-frame-0").is_none(), "no dead -");
     assert!(cx.debug_bounds("win-max-frame-0").is_some());
@@ -1344,7 +1249,6 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     assert_eq!(saved.last().map(|s| s[0].root), Some(1));
 }
 
-/// UX page: `.cwin-head` keeps 12 between the tab and the controls, those 8 before their pill.
 #[gpui::test]
 fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
     let (wb, cx) = super::views_windows::open_with_branch_card(cx);
@@ -1358,7 +1262,6 @@ fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
     assert!((gap - 20.).abs() < 1.5, "{gap}");
 }
 
-/// Asked for all windows at once or for one of them, the section is the same.
 #[gpui::test]
 fn the_windows_of_a_section_are_those_that_name_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

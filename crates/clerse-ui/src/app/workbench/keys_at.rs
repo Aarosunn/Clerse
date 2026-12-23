@@ -1,16 +1,11 @@
-//! The window with the colour is the one that gets what is typed. The keyboard's focus says which
-//! text field that is, and what moved last leads: when a field gets the keys its window takes the
-//! colour, and when another window takes the colour the field gives up the keys.
+//! ADR 0004, "Who owns input": the window with the colour gets what is typed.
 
 use super::*;
 use crate::derive::LitOn;
 
-/// The text field with the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
-    /// The message box: there is one, and it is the selected window's.
     Box,
-    /// One of this window's own: a note, a step, a message or description being edited, an answer.
     Of(WinId),
 }
 
@@ -58,7 +53,6 @@ impl Workbench {
         win.map(Field::Of)
     }
 
-    /// Whether the window of `field` is drawn with the colour. One that is not drawn has none to give.
     fn has_colour(&self, field: Field) -> bool {
         let s = &self.scene;
         let Field::Of(id) = field else {
@@ -84,7 +78,6 @@ impl Workbench {
         w.picked && lit
     }
 
-    /// A View that stands free has the colour, and its text does not have the keys (any more).
     fn card_let_go(&self, field: Option<Field>) -> bool {
         let lit = self.live_ref().and_then(|l| l.ui.lit);
         lit.is_some_and(|l| match l.on {
@@ -93,7 +86,6 @@ impl Workbench {
         })
     }
 
-    /// Once the scene is as the last change left it: the keys and the colour are in one window.
     pub(super) fn settle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.field_with_keys(window, cx);
         if !self.card_let_go(field) {
@@ -101,12 +93,12 @@ impl Workbench {
                 self.keys_at = field.map(|f| (f, true));
                 return;
             };
-            // It cannot have the colour: what is typed still goes where the caret is.
             if self.keys_at == Some((at, false)) {
                 return;
             }
         }
-        // After this frame: what is changed while it is drawn would wait for the next input.
+        // gpui: what changes while a frame is drawn is not drawn before the next input
+        // (`invalidate_view`).
         cx.defer_in(window, |t, w, cx| t.follow_keys(w, cx));
     }
 
@@ -120,7 +112,6 @@ impl Workbench {
             return;
         };
         if self.keys_at == Some((field, true)) {
-            // Another window took the colour.
             self.keys_at = None;
             window.focus(&self.focus);
             self.adopt_focus(window, cx);
@@ -139,7 +130,6 @@ impl Workbench {
             return self.select_side(key, cx);
         }
         let Some(view) = crate::viewer::view_of_win(id) else {
-            // Selected already, its cursor stays at the message it is on.
             return match self.scene.selected == Some(id) {
                 true => self.unselect_views(cx),
                 false => self.click_window(id, None, cx),

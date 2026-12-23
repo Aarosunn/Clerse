@@ -1,8 +1,3 @@
-//! The agents and shells windows (`chat::side`, `state::side_windows`): what a press on a chip, a
-//! row of the list, a tab or a control does. Which tabs are open is the UI's; where the window
-//! stands is its section's layout. Taking a tab or the window away is one undo step of both.
-//! Artifact: `agTabs`, `agOpen`, `agFold`, `agClose`.
-
 use clerse_protocol::{Call, NodeId, SectionLayout};
 use clerse_theme::components::TabRowHit;
 
@@ -17,14 +12,10 @@ use crate::state::side_windows::{Opened, SideId, SideKey, SideKind, Step};
 use crate::undo::Local;
 
 impl Workbench {
-    /// The agents or shells window that scene window `id` is.
     pub(crate) fn side_key(&self, id: WinId) -> Option<SideKey> {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
-    /// the chat in full screen, its list one click on the chip away. On the first canvas frame, as
-    /// [`Self::show_expanded`]: the canvas makes room for what opens from the camera it has.
     pub fn show_sides(&mut self, full: bool) {
         if full {
             self.show_expanded();
@@ -33,8 +24,6 @@ impl Workbench {
         }
     }
 
-    /// `--fixture canvas-shell-tabs`: the first chat's shells, a tab each with its output, and their
-    /// list; `ask`: the question before the branch of the two that run goes.
     pub fn show_shells(&mut self, ask: bool, cx: &mut Context<Self>) {
         let key = SideKey {
             kind: SideKind::Shells,
@@ -51,8 +40,6 @@ impl Workbench {
         });
     }
 
-    /// The first canvas frame of `--fixture canvas-agent-tabs`. It opens after this frame, which is
-    /// being drawn.
     pub(crate) fn sides_opened(&mut self, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.sides_on_open) {
             return;
@@ -71,7 +58,6 @@ impl Workbench {
         });
     }
 
-    /// The windows of every tab that is open, the hidden ones too: each keeps its scroll.
     pub(crate) fn side_tabs(&self) -> Vec<WinId> {
         let Some(l) = self.live_ref() else {
             return vec![];
@@ -81,7 +67,6 @@ impl Workbench {
             .collect()
     }
 
-    /// The name of tab `id` of `key`.
     fn side_name(&self, key: SideKey, id: SideId) -> String {
         (self.live_ref())
             .and_then(|l| l.sides.get(&key)?.iter().find(|e| e.id == id))
@@ -99,7 +84,6 @@ impl Workbench {
         };
         match hit {
             SideHit::List(_) => {}
-            // The release of a drag that ended on a tab is no click.
             SideHit::Tab(TabRowHit::Show(_)) if std::mem::take(&mut self.suppress_head_click) => {}
             SideHit::Tab(TabRowHit::Show(tab)) => {
                 if let Some(l) = self.live_mut() {
@@ -110,7 +94,6 @@ impl Workbench {
             SideHit::Tab(TabRowHit::Close(tab)) => {
                 self.side_step(key, |s| s.close_tab(key, tab), cx);
             }
-            // Its tabs have no name of the user's.
             SideHit::Tab(TabRowHit::Rename(_)) => {}
             SideHit::Tab(TabRowHit::Hold(at)) => {
                 self.select_side(key, cx);
@@ -144,7 +127,6 @@ impl Workbench {
         }
     }
 
-    /// The window of `key` is held at screen point `at`: a drag moves its tile.
     pub(crate) fn carry_side(&mut self, key: SideKey, at: Point<Pixels>, cx: &mut Context<Self>) {
         let root = self.live_ref().and_then(|l| l.model.root_of(key.owner));
         if let Some(root) = root {
@@ -152,14 +134,11 @@ impl Workbench {
         }
     }
 
-    /// The camera shows `r` whole.
     fn fit_side(&mut self, r: Rect, cx: &mut Context<Self>) {
         self.section_fit = Some((r, false));
         cx.notify();
     }
 
-    /// Window `key` takes the colour. Its owner is the selected chat or branch: what is typed goes
-    /// there.
     pub(crate) fn select_side(&mut self, key: SideKey, cx: &mut Context<Self>) {
         let owner = key.owner as WinId;
         let selected = (self.live_ref())
@@ -179,8 +158,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The agent that tool use `t` of the reply `node` started, a chat's reply or an agent's, and
-    /// the list it is in: its window is the one of whoever shows the reply.
     pub(crate) fn agent_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
         let l = self.live_ref()?;
         let call = l.model.message(node)?.content.tools.get(t)?;
@@ -190,8 +167,6 @@ impl Workbench {
         Some((*key, id))
     }
 
-    /// Row `tab` of list `key`: it has a tab at the end of its owner's window, shown and selected;
-    /// one that is there already is lit. Full screen ends first; the list stays.
     pub(crate) fn open_side(&mut self, key: SideKey, tab: SideId, cx: &mut Context<Self>) {
         self.leave_full_screen(cx);
         self.opens_side(key);
@@ -219,7 +194,6 @@ impl Workbench {
         }
     }
 
-    /// Every row of list `key` has a tab.
     pub(crate) fn open_all_sides(&mut self, key: SideKey, cx: &mut Context<Self>) {
         self.leave_full_screen(cx);
         self.opens_side(key);
@@ -238,7 +212,6 @@ impl Workbench {
         self.select_side(key, cx);
     }
 
-    /// Before something is done to window `key`: tabs of agents that are gone do not count.
     fn prune_sides(&mut self, key: SideKey) {
         if let Some(l) = self.live_mut() {
             let list = l.sides.get(&key).map_or(&[][..], Vec::as_slice);
@@ -246,7 +219,6 @@ impl Workbench {
         }
     }
 
-    /// Window `key` is about to open, if it is not open yet: the camera will show it.
     fn opens_side(&mut self, key: SideKey) {
         self.prune_sides(key);
         if self
@@ -258,7 +230,6 @@ impl Workbench {
         }
     }
 
-    /// Full screen ends, and the open list stands beside its chat again.
     fn leave_full_screen(&mut self, cx: &mut Context<Self>) {
         if self.expanded_win().is_none() {
             return;
@@ -270,7 +241,6 @@ impl Workbench {
         }
     }
 
-    /// The camera goes to window `win` when a part of it is out of sight.
     fn reveal_side(&mut self, win: WinId) {
         let (Some(c), Some(r)) = (
             self.last_canvas,
@@ -289,8 +259,6 @@ impl Workbench {
         }
     }
 
-    /// `take` closes or minimises something of window `key`: one undo step, with the section's
-    /// change when the window goes. A closed one forgets its place, a minimised one keeps it.
     fn side_step(
         &mut self,
         key: SideKey,
@@ -341,12 +309,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The user ends shell `id`. No undo step: what it did cannot be taken back.
     pub(crate) fn stop_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
         self.with_shells(cx, |m| m.stop_shell(id));
     }
 
-    /// The model is told how shell `id` ended.
     pub(crate) fn tell_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
         self.with_shells(cx, |m| m.tell_shell(id));
     }
@@ -364,8 +330,6 @@ impl Workbench {
         }
     }
 
-    /// Once a second: the output of the shells whose tab shows is read on, and the running times
-    /// that are not drawn by themselves are drawn again. Nothing is derived for a time.
     pub(crate) fn tick_shells(&mut self, cx: &mut Context<Self>) {
         let shown: Vec<SideId> = (self.scene.windows.iter())
             .filter_map(|w| w.side.head.as_ref())
@@ -389,8 +353,6 @@ impl Workbench {
         }
     }
 
-    /// Window `owner` was cleared, and with it all that its agents and shells were started for:
-    /// their windows go, open or minimised, and so do the places they had. No undo step.
     pub(crate) fn forget_sides(&mut self, owner: NodeId) {
         let Some(l) = self.live_mut() else {
             return;
@@ -406,7 +368,6 @@ impl Workbench {
         }
     }
 
-    /// An undo (`back`) or redo of [`Self::side_step`] hands its part back.
     pub(crate) fn apply_side(&mut self, step: &Step, back: bool) {
         if step.tab().is_none() {
             self.keep_side_view();
@@ -434,8 +395,6 @@ impl Workbench {
     }
 }
 
-/// Every section as drawn, and the one with the window of `key` as it is without it; `forget`:
-/// its place too.
 fn without(
     sections: &[section::Drawn],
     key: SideKey,

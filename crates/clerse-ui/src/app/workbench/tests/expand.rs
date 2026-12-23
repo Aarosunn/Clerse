@@ -1,9 +1,7 @@
-//! Full screen (C12): the arrows' wiring, and the guards that act on the workbench's state.
 use super::*;
 use crate::canvas::expand::{SAY_NO_FOLD, ZOOM};
 use clerse_theme::components::HitZone;
 
-/// The live chat (window 1) drawn on a 1600 x 1000 window, nothing sent yet.
 fn open_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -47,8 +45,6 @@ fn the_arrows_expand_a_chat_and_put_it_back_exactly_sending_nothing(cx: &mut Tes
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
 }
 
-/// A zoom key while the window waits at its end place: the camera goes elsewhere now, so the
-/// window is pinned from that press on (it grew past its place and snapped back).
 #[gpui::test]
 fn a_zoom_key_ends_the_wait_for_the_opening_glide(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
@@ -60,8 +56,6 @@ fn a_zoom_key_ends_the_wait_for_the_opening_glide(cx: &mut TestAppContext) {
     });
 }
 
-/// Add > View in full screen: the new window stands beside the chat, so the chat goes back first
-/// (artifact `C.addView`).
 #[gpui::test]
 fn a_new_views_window_puts_the_expanded_chat_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
@@ -76,13 +70,11 @@ fn a_new_views_window_puts_the_expanded_chat_back(cx: &mut TestAppContext) {
     });
 }
 
-/// R-A6: only a chat goes full screen, even a branch whose title slugs to "main".
 #[gpui::test]
 fn a_branch_titled_main_does_not_expand(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        // 1 → 2 → 3 → 4 is the chat; 5 forks reply 2.
         l.model.nodes.push(node(3, Some(2), Role::User));
         l.model.nodes.push(node(4, Some(3), Role::Assistant));
         let mut b = node(5, Some(2), Role::User);
@@ -149,8 +141,6 @@ fn an_expanded_chat_refuses_head_drag_reset_and_fold(cx: &mut TestAppContext) {
     assert_eq!(expanded(&wb, cx), Some(1), "still expanded");
 }
 
-/// C28: a chat's size is its section's, so a full-screen chat has no resize handles: a corner
-/// hold on it starts nothing, it stays full screen and nothing is saved.
 #[gpui::test]
 fn a_corner_hold_on_a_full_screen_chat_starts_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
@@ -173,13 +163,11 @@ fn a_corner_hold_on_a_full_screen_chat_starts_nothing(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty(), "nothing saved");
 }
 
-/// Where the full-screen window is on the screen.
 fn on_screen(cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
     draw(cx);
     cx.debug_bounds("win-1").expect("the chat is drawn")
 }
 
-/// Within a screen px on every side: the drawn canvas is snapped to whole zoom steps.
 fn same_place(a: gpui::Bounds<Pixels>, b: gpui::Bounds<Pixels>) {
     let sides = [
         (a.left(), b.left()),
@@ -193,8 +181,6 @@ fn same_place(a: gpui::Bounds<Pixels>, b: gpui::Bounds<Pixels>) {
     );
 }
 
-/// `3293a513`: zoom changes only what is inside, a pan does nothing, and the arrows still take
-/// the view back to where it was.
 #[gpui::test]
 fn full_screen_stays_in_its_place_at_any_zoom_and_pan(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);

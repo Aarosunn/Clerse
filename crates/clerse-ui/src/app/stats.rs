@@ -1,14 +1,6 @@
-//! Opt-in frame statistics for measuring streaming cost (the P3.3 streaming-cost check).
-//!
-//! `CLERSE_FRAME_STATS=<path>`: the live workbench records, per frame, the time spent in its
-//! render path and in `derive`, and how many daemon events arrived since the previous frame.
-//! After the turn's `result` plus 2 s of quiet (or when the window goes away) it writes one JSON
-//! object to `<path>`. Until then it rewrites that file every second with the frames so far, so a
-//! session with no turn (pan, zoom, scroll, typing) is measured too: `gap_ms` is the time between
-//! frames that follow each other closely (< 250 ms, i.e. while something moves) and
-//! `cpu_ms_per_frame` the process CPU (all threads: layout, paint, GPU submit) per frame from the
-//! first frame to the last. `counts` is what the frames cost in work ([`Counts`]): the same on
-//! every machine and under any load, which time is not. Unset: nothing is recorded.
+//! `CLERSE_FRAME_STATS=<path>`: frame times and counts as one JSON object, for
+//! `dev/scripts/tools/perf.sh`. `gap_ms` has only frames less than 250 ms apart; `counts` leaves
+//! the first frame out.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -19,8 +11,6 @@ use serde_json::json;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
-/// Record process start at the top of `main()` so `FrameStats` can measure `startup_ms`
-/// (process start to first rendered frame).
 pub fn mark_process_start() {
     let _ = PROCESS_START.set(Instant::now());
 }
@@ -29,11 +19,9 @@ fn process_start() -> Instant {
     *PROCESS_START.get_or_init(Instant::now)
 }
 
-/// Running totals of the work of drawing, read once per frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     draw: DrawCounters,
-    /// Heap allocations of the process (0 in a build that does not count them).
     allocs: u64,
 }
 
@@ -45,7 +33,7 @@ impl Counts {
         }
     }
 
-    /// Each total by name. Outside of tests the batches are not counted: 0.
+    /// `batches` and `path_batches` are 0 outside of tests.
     pub fn named(&self) -> [(&'static str, u64); 10] {
         let d = &self.draw;
         [
@@ -65,9 +53,7 @@ impl Counts {
 
 struct Frame {
     at: Instant,
-    /// The totals when the frame started.
     counts: Counts,
-    /// Process CPU ns when the frame started.
     cpu: u64,
     render_ms: f64,
     derive_ms: Option<f64>,
@@ -84,9 +70,7 @@ pub struct FrameStats {
     first_delta: Option<(Instant, u64)>,
     last_delta: Option<(Instant, u64)>,
     result_at: Option<Instant>,
-    /// Main-thread time spent applying daemon messages (model + view follow-up), all frames.
     handle_ms: f64,
-    /// Elapsed ms from process start (`mark_process_start`) to the end of the first rendered frame.
     startup_ms: Option<f64>,
     written: bool,
 }
@@ -109,7 +93,6 @@ impl FrameStats {
         })
     }
 
-    /// A daemon event was applied to the model.
     pub fn event(&mut self, delta: bool, result: bool) {
         self.events += 1;
         self.events_since_frame += 1;
@@ -124,7 +107,6 @@ impl FrameStats {
         }
     }
 
-    /// One daemon message was handled, starting at `start`.
     pub fn handled(&mut self, start: Instant) {
         self.handle_ms += start.elapsed().as_secs_f64() * 1e3;
     }
@@ -148,7 +130,6 @@ impl FrameStats {
         }
     }
 
-    /// Write once the turn has ended and 2 s have passed with no event (called every second).
     pub fn maybe_write(&mut self) {
         let quiet = self
             .result_at
@@ -179,8 +160,6 @@ impl FrameStats {
         }
     }
 
-    /// Per count: the total over the session and the spread over its frames. The first frame is
-    /// left out, as it lays out everything once.
     fn counts(&self) -> serde_json::Value {
         let frames = self.frames.get(1..).unwrap_or_default();
         let (Some(a), Some(b)) = (frames.first(), frames.last()) else {
@@ -206,15 +185,12 @@ impl FrameStats {
             .map(|w| (w[1].at - w[0].at).as_secs_f64() * 1e3)
             .filter(|g| *g < 250.)
             .collect();
-        // ms of CPU per frame over the whole session (all threads)
         let cpu_per_frame = match (self.frames.first(), self.frames.last()) {
             (Some(a), Some(b)) if self.frames.len() > 1 => {
-                // saturating: a thread that exited takes its CPU out of the sum
                 b.cpu.saturating_sub(a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
             }
             _ => 0.,
         };
-        // CPU per frame while the deltas streamed: all threads, divided by frames in that span.
         let stream = match (self.first_delta, self.last_delta) {
             (Some((t0, c0)), Some((t1, c1))) => {
                 let n = self
@@ -272,9 +248,8 @@ fn spread(mut v: Vec<f64>) -> serde_json::Value {
     json!({ "median": at(0.5), "p95": at(0.95), "max": v[v.len() - 1] })
 }
 
-/// CPU time of this process in ns: the sum over its live threads of `/proc/self/task/*/schedstat`
-/// (first field, ns on CPU). Linux only; 0 elsewhere.
-// ponytail: threads that already exited are not counted; fine for a span inside one session.
+/// The first field of `/proc/<pid>/schedstat` is the time on the CPU in ns (Linux,
+/// `Documentation/scheduler/sched-stats.rst`). 0 elsewhere.
 fn cpu_ns() -> u64 {
     let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
         return 0;
@@ -320,7 +295,6 @@ mod tests {
             startup_ms: None,
             written: true,
         };
-        // 16 ms, 16 ms, then a 1 s idle pause (not a frame gap), then 32 ms
         for (ms, cpu) in [
             (0, 0),
             (16, 10_000_000),
@@ -344,7 +318,6 @@ mod tests {
         assert_eq!(s["gap_ms"]["max"], 32.);
         assert_eq!(s["gap_ms"]["median"], 16.);
         assert_eq!(s["cpu_ms_per_frame"], 10.);
-        // The first frame is left out: 32, 64, 2064, 2128.
         assert_eq!(s["counts"]["allocs"]["total"], 2096);
         assert_eq!(s["counts"]["allocs"]["per_frame"]["median"], 64.);
         assert_eq!(s["counts"]["layouts"]["total"], 0);

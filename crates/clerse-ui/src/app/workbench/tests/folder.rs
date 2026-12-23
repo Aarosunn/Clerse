@@ -1,10 +1,7 @@
-//! The card about a folder's own Claude settings, in the window whose message waits.
-
 use super::side::{agent, open_answered, settle};
 use super::*;
 use clerse_protocol::{Driver, FolderChoice, RpcError};
 
-/// "go" is sent from window 1 and refused; its card is drawn.
 pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -97,7 +94,6 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
         crate::chat::window::turn_runs(&win.win)
     });
     assert!(!busy, "there is no turn to stop yet");
-    // Typing goes on in the box, and is no answer.
     cx.simulate_input("yn");
     assert_eq!(box_text(&wb, cx), "yn");
     assert_eq!(sent(&wb, cx), []);
@@ -111,8 +107,6 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     assert_eq!(sent(&wb, cx), [no]);
 }
 
-/// The chat runs on an account that another window added, and this one has not heard of: the card is
-/// about the CLI that the daemon names.
 #[gpui::test]
 fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -191,8 +185,6 @@ fn the_not_now_button_does_the_same(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), []);
 }
 
-/// No message waits here, only the agent's CLI: the same card at the reply that started it, without
-/// a "Not now".
 #[gpui::test]
 fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &mut TestAppContext) {
     let mut waits = agent(1, 2, "Count");

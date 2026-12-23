@@ -1,6 +1,5 @@
 use super::*;
 
-/// Redraw, so `debug_bounds` reflects what the last click changed.
 fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> bool {
     draw(cx);
     cx.debug_bounds(sel).is_some()
@@ -23,7 +22,6 @@ fn the_rail_plus_opens_the_add_drawer_not_add_workspace(cx: &mut TestAppContext)
     );
     assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode
         != Mode::AddProject));
-    // The same button again closes it (the click lands on the backdrop).
     click_on(cx, "rail-New");
     assert!(!wb.read_with(cx, |t, _| t.add_open));
 }
@@ -68,7 +66,6 @@ fn the_add_menu_rows_are_the_ux_pages_chat_and_view() {
     assert_eq!(labels, [("Chat", false), ("View", false)]);
 }
 
-/// The chat's section as drawn last.
 fn section_of(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -84,8 +81,6 @@ fn section_of(
     })
 }
 
-/// V7 (UX `C.addView("view")`): View opens an empty Views window in the selected chat's
-/// section, and a second one as a tab beside it (one undo step each).
 #[gpui::test]
 fn each_view_row_opens_one_more_empty_views_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -113,8 +108,6 @@ fn each_view_row_opens_one_more_empty_views_window(cx: &mut TestAppContext) {
     );
 }
 
-/// V4 (UX `vpmenu`): the Views window's + menu makes a View of the chosen type in this chat,
-/// linked to it; it tiles into the window, and a new note takes the keyboard.
 #[gpui::test]
 fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     cx: &mut TestAppContext,
@@ -144,7 +137,6 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
         "the menu shuts"
     );
     view_made(&wb, cx, made, a_view(3, item.clone()));
-    // It tiles: the View gets no place, the section keeps it in its window.
     let calls = sent(&wb, cx);
     let kept = |c: &Call| matches!(c, Call::CanvasSet { layout, .. } if layout.sections[0].windows[0].cards == [3]);
     assert!(calls.iter().all(kept), "{calls:?}");
@@ -170,15 +162,12 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     );
 }
 
-/// The open + list of a Views window has the keys, as every list: Esc closes it, and no other does a
-/// thing.
 #[gpui::test]
 fn esc_closes_the_list_of_a_views_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     open_drawer(cx);
     click_on(cx, "add-row-1");
-    // Typing before: the list takes the keys all the same.
     cx.simulate_keystrokes("enter");
     click_on(cx, "views-win-add");
     sent(&wb, cx);
@@ -192,7 +181,6 @@ fn esc_closes_the_list_of_a_views_window(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// Ask the selected chat for its one progress card, as `tool_click` does for a `TodoWrite` row.
 fn add_progress(t: &mut Workbench, cx: &mut gpui::Context<Workbench>) {
     let l = t.live_mut().expect("live");
     let node = l.model.live_selected().expect("a selected chat");
@@ -203,8 +191,6 @@ fn add_progress(t: &mut Workbench, cx: &mut gpui::Context<Workbench>) {
     cx.notify();
 }
 
-/// A chat's progress card (its drawer row went in C2a; C25u reaches it from the chat)
-/// makes the chat's one progress card; its own items tick by click.
 #[gpui::test]
 fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -228,8 +214,6 @@ fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut T
     );
 }
 
-/// C25u: typing a step + Enter in the progress card's inline input adds it, keeps focus, ignores
-/// blank Enter, and clicking the added item ticks it.
 #[gpui::test]
 fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
     cx: &mut TestAppContext,
@@ -260,11 +244,9 @@ fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
     };
     assert_eq!(t1.text.as_deref(), Some("- [ ] ship it\n"));
     view_answer(&wb, cx, a_view(3, t1.clone()));
-    // Blank Enter does nothing and keeps focus.
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(sent(&wb, cx).is_empty(), "blank Enter sends nothing");
-    // Input kept focus: typing another step + Enter adds it without re-clicking.
     cx.simulate_input("second");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -281,7 +263,6 @@ fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
     };
     assert_eq!(t2.text.as_deref(), Some("- [ ] ship it\n- [ ] second\n"));
     view_answer(&wb, cx, a_view(3, t2.clone()));
-    // Clicking the first own item ticks it.
     click_on(cx, "own-step-0");
     let calls = sent(&wb, cx);
     assert!(
@@ -310,9 +291,6 @@ fn esc_or_a_click_outside_closes_the_drawer(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// V7 (UX `rlExt`): the drawer extends from the rail; closed, it slides back in for 0.18 s
-/// (drawn, not clickable), then it is gone. (gpui's test `debug_bounds` keeps selectors from
-/// earlier frames, so "gone" is read from the workbench.)
 #[gpui::test]
 fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -322,7 +300,6 @@ fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(state(cx), (false, true));
     assert!(drawn(cx, "add-drawer-out"), "it slides back in");
-    // Its rows answer nothing while it leaves.
     sent(&wb, cx);
     let row = cx
         .debug_bounds("add-row-0")
@@ -340,7 +317,6 @@ fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
         ));
     cx.run_until_parked();
     assert_eq!(state(cx), (false, false), "then it is gone");
-    // Opening again while it leaves brings the full drawer back at once.
     open_drawer(cx);
     cx.simulate_keystrokes("escape");
     open_drawer(cx);

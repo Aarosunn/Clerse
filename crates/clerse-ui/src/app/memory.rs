@@ -1,13 +1,8 @@
-//! Memory the app has freed goes back to the system. The allocator keeps it for later, and there is
-//! a lot: opening a canvas of 100 chats left 27 MB free beside 30 MB in use.
-
 use gpui::App;
 use std::time::Duration;
 
-/// So long after the last frame of some work.
 const AFTER: Duration = Duration::from_secs(2);
 
-/// From now on, each time the window has drawn no more than a tick now and then for a moment.
 pub fn give_back(cx: &mut App) {
     cx.on_quiet(AFTER, |cx| {
         cx.background_executor().spawn(async { trim() }).detach()
@@ -49,7 +44,6 @@ mod tests {
         }
     }
 
-    /// What frames were made in goes when the work ends, and only then; the next work counts again.
     #[gpui::test]
     fn a_window_that_stopped_drawing_frees_the_room_of_its_frames(cx: &mut TestAppContext) {
         let told = Rc::new(Cell::new(0));
@@ -71,12 +65,10 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(told.get(), round, "once, not every two seconds");
         }
-        // A tick a second, as while a turn runs, is no work: told once, and not again.
         draw(cx, 20, Duration::from_secs(20));
         assert_eq!(told.get(), 3);
     }
 
-    /// The fonts are in the program: there is no second copy of them.
     #[cfg(target_os = "linux")]
     #[test]
     fn bundled_fonts_are_not_copied() {
@@ -87,7 +79,6 @@ mod tests {
         assert!(bytes < font.len() as isize / 4, "{bytes} of {}", font.len());
     }
 
-    /// Every line ever drawn is remembered by the library that shapes text, until it is told not to.
     #[cfg(target_os = "linux")]
     #[test]
     fn shaped_lines_are_forgotten() {

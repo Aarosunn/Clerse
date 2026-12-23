@@ -1,21 +1,5 @@
-//! Full screen (artifact `#win-max`, `fullBox`, `refill`): a chat's arrows control pins it to
-//! the screen between the top crumb and the bottom bar, 8 px from the canvas's sides, and the
-//! arrows again put it back exactly.
-//!
-//! Its place is that screen area in canvas px ([`pinned`]), worked out again whenever the camera
-//! or the app's size changes ([`Workbench::pin_expanded`]): a zoom only changes the size of what
-//! is inside, a pan does nothing (`canvas::glide` refuses it), a resize refits it. It opens at
-//! 80% zoom round the chat's centre, so the camera has the shortest way to go; while that glide
-//! runs the window waits at its end place. Its own rect (`Win::rect`, from the layout) never
-//! changes, so putting it back is dropping the full-screen rect and gliding to the camera from
-//! before ([`Expand::camera`]). Nothing is sent to the daemon either way: no `canvas.set`, no undo
-//! step, and the camera is not saved while a chat is expanded.
-//!
-//! Nothing else of the canvas is drawn meanwhile: no section, line, View, other chat or minimap
-//! ([`Workbench::world_scene`], `select::drawn_rects`). Its fold control is gone and folding it
-//! is refused with the artifact's line; its head does not move its section; nothing fits or
-//! follows. The left popups shut on expand; the btw and tool panels open inside the chat, the
-//! Views list stays shut. Selecting another window (or the window going away) puts it back first.
+//! Full screen: the window keeps its own `Win::rect`, so nothing is sent, and putting it back is
+//! dropping the full-screen rect.
 
 use std::borrow::Cow;
 
@@ -27,37 +11,28 @@ use crate::canvas::camera::Ease;
 use crate::canvas::paint::{Camera, size_f};
 use crate::canvas::scene::{Expanded, Rect, Scene, WinId};
 
-/// The zoom full screen opens at.
 pub const ZOOM: f32 = 0.8;
-/// Screen px between the full-screen window and the canvas's left and right edges ...
+/// Screen px between the full-screen window and the canvas's edges.
 pub const SIDE: f32 = 8.;
-/// ... the top of its tab, just under the crumb's edge, and the canvas top (artifact `fullBox`) ...
 pub const TOP: f32 = 37.;
-/// ... and its bottom and the canvas bottom, where the bottom bar is.
 pub const BAR: f32 = 62.;
 
-/// The status line on expand, on putting back, and on a refused fold (artifact `say`).
 pub const SAY_EXPANDED: &str =
     "full screen at 80%: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
-/// Full screen in force.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Expand {
-    /// The chat window.
     pub win: WinId,
-    /// Where it is drawn (canvas px).
     pub rect: Rect,
     /// The camera (pan, zoom) to go back to: where it was, or was going, on expand.
     pub camera: ((f32, f32), f32),
-    /// The camera is still gliding there: the window waits at its end place. A zoom key ends that:
-    /// its glide goes elsewhere.
+    /// The camera still glides there: the window waits at its end place.
     pub(crate) arriving: bool,
 }
 
-/// Where full screen is on the canvas `c` (window px) under `camera` (the drawn one), in canvas px:
-/// the canvas less [`SIDE`] on the left and right, [`TOP`] and [`BAR`] above and below.
+/// `camera`: the drawn one.
 pub fn pinned(c: Rect, camera: Camera) -> Rect {
     let z = camera.zoom;
     Rect {
@@ -68,8 +43,6 @@ pub fn pinned(c: Rect, camera: Camera) -> Rect {
     }
 }
 
-/// The camera full screen opens with on canvas `c`: at [`ZOOM`], the centre of the chat at `own`
-/// (canvas px) in the middle of the window.
 fn opening(own: Rect, c: Rect) -> Camera {
     let mid = (c.x + c.w / 2., c.y + TOP + (c.h - TOP - BAR) / 2.);
     let (x, y) = (own.x + own.w / 2., own.y + own.h / 2.);
@@ -80,18 +53,14 @@ fn opening(own: Rect, c: Rect) -> Camera {
 }
 
 impl Workbench {
-    /// The chat window in full screen, if any.
     pub(crate) fn expanded_win(&self) -> Option<WinId> {
         self.expanded.map(|e| e.win)
     }
 
-    /// `--fixture canvas-expanded`: the selected chat goes full screen on the first canvas frame
-    /// (once the canvas has its size and the fixture its fitted camera).
     pub fn show_expanded(&mut self) {
         self.expand_on_open = true;
     }
 
-    /// The first canvas frame of `--fixture canvas-expanded`, on canvas `c`.
     pub(crate) fn expand_opened(&mut self, c: Rect, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.expand_on_open)
             && let Some(id) = self.scene.selected
@@ -100,7 +69,6 @@ impl Workbench {
         }
     }
 
-    /// The arrows of chat `id` (a click): full screen, or back from it.
     pub(crate) fn toggle_expand(
         &mut self,
         id: WinId,
@@ -117,14 +85,11 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let btw_open = self.btw.panel.is_some();
         self.expand(id, chrome::canvas_rect(w, h), cx);
-        // The btw panel shut with its box focused: the canvas takes the keys back (`close_btw`).
         if btw_open && self.btw.panel.is_none() {
             window.focus(&self.focus);
         }
     }
 
-    /// Chat `id` goes full screen on canvas `c`. Its arrows act without selecting it (the
-    /// control keeps its press), so an unselected chat is selected first.
     pub(crate) fn expand(&mut self, id: WinId, c: Rect, cx: &mut Context<Self>) {
         if self.scene.selected != Some(id) {
             self.click_window(id, None, cx);
@@ -154,8 +119,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Full screen ends: the window is drawn at its own rect again and the camera glides back to
-    /// where it was on expand.
     pub(crate) fn put_back(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.expanded.take() else {
             return;
@@ -166,8 +129,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Every frame, once the camera is where this frame draws it: the full-screen window keeps its
-    /// place on the screen of canvas `c`.
     pub(crate) fn pin_expanded(&mut self, c: Rect, cx: &mut Context<Self>) {
         let (gliding, camera) = (self.glide.is_some(), self.drawn_camera());
         let Some(e) = &mut self.expanded else {
@@ -189,12 +150,10 @@ impl Workbench {
         }
     }
 
-    /// What the canvas draws round and between the windows: nothing in full screen.
     pub(crate) fn world_scene(&self) -> Cow<'_, Scene> {
         if !self.scene.is_expanded() {
             return Cow::Borrowed(&self.scene);
         }
-        // Empty lists take no memory: this costs nothing per frame.
         Cow::Owned(Scene {
             crumb: vec![],
             sections: vec![],
@@ -211,8 +170,6 @@ impl Workbench {
         })
     }
 
-    /// Every sync: put the full-screen chat back when the selection left it or it is gone (a
-    /// closed chat, another project), then copy what is in force onto the scene.
     pub(crate) fn settle_expanded(&mut self, cx: &mut Context<Self>) {
         if let Some(e) = self.expanded {
             let here = self
@@ -235,8 +192,6 @@ impl Workbench {
         });
     }
 
-    /// A camera move to a place: no fit or follow after it; scroll offsets follow the zoom
-    /// at once when the glide landed at once (motion off).
     pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
         self.camera_auto = false;
         let from = self.camera.zoom;
@@ -247,7 +202,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The status line (live mode; fixtures have none).
     fn say(&mut self, text: &str) {
         if let Source::Live(l) = &mut self.source {
             l.model.status = text.into();
@@ -255,8 +209,7 @@ impl Workbench {
         }
     }
 
-    /// Fold (`p`, the `-`) of window `win`: refused while it is in full screen, with the
-    /// artifact's line. True when refused.
+    /// `true`: refused.
     pub(crate) fn fold_refused(&mut self, win: Option<WinId>) -> bool {
         let refused = win.is_some() && win == self.expanded_win();
         if refused {
@@ -278,7 +231,6 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    /// Where `r` is on the screen under `cam`: (left, top, right, bottom).
     fn on_screen(r: Rect, cam: Camera) -> [f32; 4] {
         let at = |v: f32, pan: f32| pan + v * cam.zoom;
         [
@@ -291,8 +243,6 @@ mod tests {
 
     #[test]
     fn full_screen_is_the_same_place_on_the_screen_at_any_zoom_and_pan() {
-        // The 1600 x 1000 output: canvas x 72, y 18, 1510 x 964. 8 px from its sides, 37 below its
-        // top, 62 above its bottom (artifact `fullBox`).
         let c = chrome::canvas_rect(1600., 1000.);
         let want = [c.x + 8., c.y + 37., c.x + c.w - 8., c.y + c.h - 62.];
         for (zoom, pan) in [
@@ -320,13 +270,11 @@ mod tests {
         assert!((full.y + full.h / 2. - 400.).abs() < 1e-2, "{full:?}");
     }
 
-    /// Full screen of a chat at `own` on the 1600 x 1000 output.
     fn full(own: Rect) -> Rect {
         let c = chrome::canvas_rect(1600., 1000.);
         pinned(c, opening(own, c))
     }
 
-    /// canvas-push (chats 1 and 3) with chat 1 in full screen.
     fn expanded_push() -> (Scene, Scene) {
         let plain = crate::fixtures::load("canvas-push").unwrap();
         let mut exp = plain.clone();
@@ -338,8 +286,6 @@ mod tests {
         (plain, exp)
     }
 
-    /// The sections and every window keep their own rects in full screen (a push and a carry
-    /// work on those); only the drawn list has the big one, alone.
     #[test]
     fn layout_keeps_the_expanded_chats_own_rect() {
         let (plain, exp) = expanded_push();
@@ -370,7 +316,6 @@ mod tests {
             exp.map_ask() == MapAsk::Hidden && exp.minimap,
             "hidden, not switched off"
         );
-        // Back: every window is drawn where it was.
         exp.expanded = None;
         assert_eq!(
             drawn_rects(&exp, &HashSet::new()),

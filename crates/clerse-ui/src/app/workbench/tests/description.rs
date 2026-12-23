@@ -1,6 +1,3 @@
-//! A chat's description row: click it, write, and what reaches the daemon. The row shows only once
-//! the chat has a description (the page draws no "Add a description" line, owner 2026-12-20).
-
 use super::*;
 use clerse_protocol::{Author, ChatDescribed, ErrorCode, RpcError};
 
@@ -16,7 +13,6 @@ fn update(description: &str) -> Call {
     }
 }
 
-/// The chat's root node as the daemon stores it after a write.
 fn described(text: &str, by: Author) -> Event {
     let mut n = node(1, None, Role::User);
     n.content.description = Some(text.into());
@@ -24,13 +20,11 @@ fn described(text: &str, by: Author) -> Event {
     Event::NodeUpdated { node: n }
 }
 
-/// The chat's description is now `text`, the owner's: the row shows it.
 fn describe(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
     turn_ends(wb, cx, described(text, Author::Owner));
     sent(wb, cx);
 }
 
-/// A live canvas in an active window (the field's blur only runs in one).
 fn open_about(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.update(|w, _| w.activate_window());
@@ -41,7 +35,6 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.about_edit.is_some())
 }
 
-/// The shown row's text (None: no row).
 fn row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -78,13 +71,10 @@ fn the_row_opens_a_field_that_enter_saves_and_esc_cancels(cx: &mut TestAppContex
     click_on(cx, "about-text");
     assert!(editing(&wb, cx), "a click opens the field");
     assert!(cx.debug_bounds("about-form").is_some());
-    // Esc cancels; what was typed is dropped.
-    // Letters the canvas binds (i, e) are text here.
     cx.simulate_input(" not this");
     cx.simulate_keystrokes("escape");
     assert!(!editing(&wb, cx));
     assert!(sent(&wb, cx).is_empty());
-    // Enter saves the owner's text, trimmed.
     click_on(cx, "about-text");
     cx.simulate_input(" notes ");
     cx.simulate_keystrokes("enter");
@@ -100,7 +90,6 @@ fn shift_enter_is_a_newline_and_leaving_the_field_saves(cx: &mut TestAppContext)
     cx.simulate_keystrokes("shift-enter");
     cx.simulate_input("two");
     assert!(editing(&wb, cx), "Shift+Enter does not save");
-    // A click away (on the empty canvas) saves.
     click(cx, point(px(5.), px(700.)));
     draw(cx);
     assert!(!editing(&wb, cx));
@@ -117,7 +106,6 @@ fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut Test
     cx.simulate_keystrokes("enter");
     assert_eq!(sent(&wb, cx), vec![update(&"a".repeat(200))]);
     turn_ends(&wb, cx, described(&"a".repeat(200), Author::Owner));
-    // Open it and leave it as it is.
     click_on(cx, "about-text");
     cx.simulate_keystrokes("enter");
     assert!(sent(&wb, cx).is_empty(), "the same text is not sent again");
@@ -149,9 +137,7 @@ fn let_claude_write_it_asks_and_waits_for_the_answer(cx: &mut TestAppContext) {
         vec![Call::ChatDescribe { node_id: 1 }],
         "the typed text is not saved: Claude is asked"
     );
-    // The old text stays while Claude writes, with no note (the page shows none).
     assert_eq!(row(&wb, cx), Some("Old".into()));
-    // Nothing is optimistic: the answer ends the wait, the node event brings the text.
     turn_ends(
         &wb,
         cx,
@@ -188,12 +174,10 @@ fn a_busy_answer_keeps_the_owners_text(cx: &mut TestAppContext) {
 fn a_daemon_event_in_insert_mode_leaves_the_field_open_and_focused(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
     describe(&wb, cx, "it is");
-    // Enter: the composer has the keys (insert mode), then the row is clicked.
     cx.simulate_keystrokes("enter");
     sent(&wb, cx);
     click_on(cx, "about-text");
     cx.simulate_input(" half");
-    // Any event re-runs the model's focus rule; the open field keeps the keys.
     turn_ends(&wb, cx, described("it is", Author::Owner));
     draw(cx);
     assert!(editing(&wb, cx), "the field stays open");
@@ -209,7 +193,6 @@ fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContex
     describe(&wb, cx, "it is");
     click_on(cx, "about-text");
     cx.simulate_input(" mine");
-    // The chat's messages: the window takes the press, the field still loses it.
     let field = wb.read_with(cx, |t, cx| {
         t.about_edit.as_ref().unwrap().editor.read(cx).bounds
     });

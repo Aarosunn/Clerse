@@ -1,7 +1,4 @@
-//! Counts heap allocations, for the performance gate and for `perf.sh` runs built with
-//! `--features perf-counters`. Not in a normal build: there [`count`] is `None`.
-
-/// Allocations and reallocations made by the process so far.
+/// `None` outside of tests and builds with `--features perf-counters`.
 pub fn count() -> Option<u64> {
     #[cfg(any(test, feature = "perf-counters"))]
     return Some(counting::COUNT.load(std::sync::atomic::Ordering::Relaxed));
@@ -9,7 +6,6 @@ pub fn count() -> Option<u64> {
     None
 }
 
-/// What `f` gives, and how many bytes more this thread holds after it than before.
 #[cfg(test)]
 pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
     let before = counting::HELD.get();
@@ -17,7 +13,6 @@ pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
     (out, counting::HELD.get() - before)
 }
 
-/// Runs `check`, a test's own look at the app's work, without counting what it allocates.
 #[cfg(test)]
 pub(crate) fn uncounted(check: impl FnOnce()) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -35,14 +30,11 @@ mod counting {
 
     #[cfg(test)]
     thread_local! {
-        /// Bytes this thread allocated and did not free. Of the thread, so that a test does not see
-        /// what the others do.
         pub static HELD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
     }
 
     #[cfg(test)]
     fn hold(bytes: isize) {
-        // A thread that ends frees after its counter is gone.
         let _ = HELD.try_with(|h| h.set(h.get() + bytes));
     }
     #[cfg(not(test))]

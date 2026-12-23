@@ -1,12 +1,8 @@
-//! Tables in replies: every cell shows all its text, the columns stand still while a row comes in, and a
-//! long table costs nothing while it does not change.
-
 use super::stream::start_turn;
 use super::*;
 use clerse_theme::components as ui;
 use gpui::Bounds;
 
-/// The table that was found cut (22 Dec): code, sentences, code in sentences, a word that is long.
 const TABLE: &str = "| Module | What it does | Worst input | What happens |\n|---|---|---|---|\n\
     | `median.py` | Middle value of a list; averages the two middle ones for an even length | `[]` | \
     `IndexError`. Empty input is not checked, so the index is past the end |\n\
@@ -14,7 +10,6 @@ const TABLE: &str = "| Module | What it does | Worst input | What happens |\n|--
     Returns `\"caf-d-j-and-all-that-follows-in-one-word\"`. Accents are lost |\n\
     | `n` | Pneumonoultramicroscopicsilicovolcanoconiosis, [see](https://a.b) | 0 | |\n";
 
-/// `blocks` in a column `w` wide.
 struct Page {
     blocks: Vec<ui::Block>,
     w: f32,
@@ -30,7 +25,6 @@ impl gpui::Render for Page {
 
 type Cell = (Vec<ui::Inline>, Bounds<Pixels>);
 
-/// Draws the reply `text` in a column `w` wide, and says where the cells of its table are.
 fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Vec<Cell>> {
     let blocks = crate::markdown::parse(text, false);
     let ui::Block::Table { header, rows } = &blocks[0] else {
@@ -58,7 +52,6 @@ fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Ve
     .collect()
 }
 
-/// How many lines the text of a cell takes in `width`, as gpui breaks it.
 fn lines(cx: &mut VisualTestContext, text: &[ui::Inline], font: f32, width: f32) -> usize {
     let part = |i: &ui::Inline| match i.code {
         true => format!("\u{202f}{}\u{202f}", i.text),
@@ -66,7 +59,6 @@ fn lines(cx: &mut VisualTestContext, text: &[ui::Inline], font: f32, width: f32)
     };
     let text: String = text.iter().map(part).collect();
     cx.update(|window, _| {
-        // Every font is as wide in tests.
         let run = window.text_style().to_run(text.len());
         let system = window.text_system();
         let shaped = system.shape_text(text.into(), px(font), &[run], Some(px(width)), None);
@@ -99,7 +91,6 @@ fn every_cell_shows_all_its_text_at_any_width(cx: &mut TestAppContext) {
         }
         let (first, last) = (&rows[0][0].1, &rows.last().unwrap()[0].1);
         heights.push(last.bottom() - first.top());
-        // What is short stands on one line, where there is room for it.
         if w > 600. {
             let short = f32::from(rows[1][0].1.size.width) - 1.5 * font;
             assert_eq!(lines(cx, &rows[1][0].0, font, short), 1);
@@ -109,7 +100,6 @@ fn every_cell_shows_all_its_text_at_any_width(cx: &mut TestAppContext) {
     assert!(heights.is_sorted_by(|a, b| a > b), "{heights:?}");
 }
 
-/// Twelve columns do not fit a chat: the table scrolls sideways, and the wheel alone does not.
 #[gpui::test]
 fn a_table_of_many_columns_scrolls_sideways(cx: &mut TestAppContext) {
     let row = |of: &str| {
@@ -141,7 +131,6 @@ fn a_table_of_many_columns_scrolls_sideways(cx: &mut TestAppContext) {
     assert!(at.right() <= px(677.) && at.left() > px(500.), "{at:?}");
 }
 
-/// Adds `text` to the reply that streams, and lets the chat show it.
 fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str, secs: f64) {
     let delta = Event::AssistantDelta {
         node_id: 4,
@@ -154,7 +143,6 @@ fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str, secs: f6
     }
 }
 
-/// While a row comes in word by word the columns stand still; they move once, when it is whole.
 #[gpui::test]
 fn the_columns_stand_still_while_a_row_comes_in(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -184,7 +172,6 @@ fn the_columns_stand_still_while_a_row_comes_in(cx: &mut TestAppContext) {
     assert!((1..=3).contains(&moves), "{moves}");
 }
 
-/// A chat whose reply is a table of `rows` rows.
 fn long_table(rows: usize) -> String {
     let row =
         |i| format!("| `file_{i}.rs` | some words that wrap in a narrow column, row {i} | {i} |\n");
@@ -192,7 +179,6 @@ fn long_table(rows: usize) -> String {
     format!("| File | What it does | n |\n|---|---|---|\n{rows}")
 }
 
-/// (frames, layout nodes, lines shaped) of what `f` does.
 fn work(cx: &mut VisualTestContext, f: impl FnOnce(&mut VisualTestContext)) -> [u64; 3] {
     let count = |cx: &mut VisualTestContext| {
         let c = cx.update(|w, _| w.draw_counters());
@@ -204,15 +190,12 @@ fn work(cx: &mut VisualTestContext, f: impl FnOnce(&mut VisualTestContext)) -> [
     std::array::from_fn(|i| after[i] - before[i])
 }
 
-/// As much of the reply as comes in `frames`, only what changed drawn.
 fn frames(cx: &mut VisualTestContext, frames: usize) {
     for _ in 0..frames {
         cx.next_frame();
     }
 }
 
-/// Under a long table a reply goes on, and the chat scrolls over it: its cells are not laid out again,
-/// and a row that comes to it is the only one whose text is shaped.
 #[gpui::test]
 fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -236,7 +219,6 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
         frames(cx, 20);
     });
     told(cx, "\nAnd so on.");
-    // Until it shows the table is still the block that grows.
     frames(cx, 60);
     let under = work(cx, |cx| {
         for _ in 0..10 {
@@ -245,7 +227,6 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
         }
     });
     let over = cx.debug_bounds("composer-box").unwrap().center() - point(px(0.), px(200.));
-    // Rows of the table are there: the wheel is the chat's over them too.
     let row_at = |cx: &mut VisualTestContext| {
         let all =
             (0..=201).filter_map(|r| Some((r, cx.debug_bounds(sel(format!("md-cell-{r}-1")))?)));

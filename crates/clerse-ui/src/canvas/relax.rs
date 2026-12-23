@@ -1,32 +1,19 @@
-//! Overlap push-down with mover precedence (C10; artifact `relax`, `pickDir`, `heading`,
-//! `dirOf`: index.html 1959-1964, 4760-4788).
-//!
-//! When a section is dropped on another, or grows into it, the other moves out of the way so no two
-//! sections sit closer than [`GAP`] (`canvas::section::pushed`). The section that moved or grew
-//! (`mover`) never yields; without a mover, the lower one yields. Each push takes the shortest of
-//! right / down / left / up that clears the pair, preferring directions that also land clear of
-//! every other section and never into the mover; the drag's last heading breaks only a near-tie
-//! (within [`TIE_PX`]). Pure: no gpui.
+//! Sections that are too close move apart. The `mover` never yields.
 
 use std::collections::HashMap;
 
 use crate::canvas::scene::{Rect, SectionId};
 
-/// Minimum gap kept between sections (canvas px; artifact `GAP = 80`).
+/// Canvas px, as all distances here.
 pub const GAP: f32 = 80.;
-/// Tolerance inside [`GAP`] below which two windows count as clear (artifact `E = 0.5`).
+/// Closer than [`GAP`] by less than this counts as clear.
 pub const EPS: f32 = 0.5;
-/// Near-tie window within which the drag's last heading wins (canvas px; artifact `pickDir`: 8).
+/// Costs this close are a tie, which the drag's heading breaks.
 pub const TIE_PX: f32 = 8.;
-/// Minimum distance from the last heading anchor before updating the drag heading (canvas px;
-/// artifact `heading`: 12).
 pub const HEADING_STEP_PX: f32 = 12.;
-/// Maximum relaxation passes (artifact `relax`: 16).
 pub const MAX_PASSES: usize = 16;
-/// Maximum pair-clearing steps per direction (artifact `clr`: 64).
 pub const MAX_CLR_STEPS: usize = 64;
 
-/// Cardinal push / drag direction, ordered `"rdlu"` as in the artifact's `pickDir`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
     Right,
@@ -57,7 +44,6 @@ impl Dir {
     }
 }
 
-/// The dominant cardinal direction of vector `(dx, dy)` (artifact `dirOf`, index.html 1960).
 pub fn dir_of(dx: f32, dy: f32) -> Dir {
     if dx.abs() > dy.abs() {
         if dx > 0. { Dir::Right } else { Dir::Left }
@@ -68,9 +54,7 @@ pub fn dir_of(dx: f32, dy: f32) -> Dir {
     }
 }
 
-/// Tracks the way a drag was last heading, not its net move (artifact `heading`, index.html 1962).
-/// Fed the offset from the drag start; updates only after moving more than [`HEADING_STEP_PX`]
-/// from the previous anchor so release jitter does not flip it.
+/// The way a drag was last heading, not its net move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Heading {
     ax: f32,
@@ -94,22 +78,19 @@ impl Heading {
     }
 }
 
-/// The chat section that just moved (and therefore stays put), with its drag heading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mover {
     pub section: SectionId,
     pub dir: Option<Dir>,
 }
 
-/// The boxes of one chat that collide, in canvas coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatSection {
     pub id: SectionId,
     pub rects: Vec<Rect>,
 }
 
-/// The worst-overlapping pair of windows `(p, q)` from `p_rects` and `q_rects` (with `q_rects`
-/// shifted by `(ox, oy)`), or `None` when every pair is at least [`GAP`] - [`EPS`] apart.
+/// The pair that overlaps most, with `q_rects` shifted by `(ox, oy)`.
 fn hit_pq(p_rects: &[Rect], q_rects: &[Rect], ox: f32, oy: f32) -> Option<(Rect, Rect)> {
     let mut best = None;
     let mut best_area = 0.0_f32;
@@ -126,8 +107,7 @@ fn hit_pq(p_rects: &[Rect], q_rects: &[Rect], ox: f32, oy: f32) -> Option<(Rect,
     best
 }
 
-/// How far `q_rects` must travel in direction `g` until no window of it is within [`GAP`] of
-/// `p_rects`: clears the worst pair and re-checks, capped at [`MAX_CLR_STEPS`].
+/// Px that `q_rects` must go in direction `g` to clear `p_rects`.
 fn clr(p_rects: &[Rect], q_rects: &[Rect], g: Dir) -> f32 {
     let (sx, sy) = g.sign();
     let mut t = 0.0_f32;
@@ -145,8 +125,7 @@ fn clr(p_rects: &[Rect], q_rects: &[Rect], g: Dir) -> f32 {
     t
 }
 
-/// Pick the smallest-cost direction allowed by `ok`, letting `pref` win only on a near-tie
-/// (within [`TIE_PX`]) when `pref` is also allowed (artifact `pickDir`, index.html 1964).
+/// `pref` wins a tie ([`TIE_PX`]) when `ok` allows it.
 pub(crate) fn pick_dir(
     costs: [f32; 4],
     pref: Option<Dir>,
@@ -168,16 +147,12 @@ fn top_y(rects: &[Rect]) -> f32 {
     rects.iter().map(|r| r.y).fold(f32::INFINITY, f32::min)
 }
 
-/// Push overlapping chat sections apart (artifact `relax`, index.html 4768-4788).
-///
-/// Returns a `(dx, dy)` delta for each section that moved (non-zero deltas only). The mover
-/// section (if present in `sections`) never moves.
+/// How far each section that moved went.
 pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionId, (f32, f32)> {
     relax_counted(sections, mover).0
 }
 
-/// [`relax`], with how many pushes it made (one per pass that moved something). Fewer than
-/// [`MAX_PASSES`] means it settled: its last pass found every pair clear.
+/// With the number of pushes; fewer than [`MAX_PASSES`]: it settled.
 pub fn relax_counted(
     sections: &[ChatSection],
     mover: Option<Mover>,
@@ -197,9 +172,7 @@ pub fn relax_counted(
     let mut pushes = 0;
 
     for _ in 0..MAX_PASSES {
-        // Afresh from the list order every pass (a stable sort), so a tie in top y keeps the
-        // earlier chat first, not the previous pass's order. Top y is the artifact's section
-        // `bbox().T`: the least y of the same windows.
+        // From the list order in every pass: a tie in top y keeps the earlier chat first.
         let mut order: Vec<usize> = (0..cur.len()).collect();
         order.sort_by(|&ia, &ib| {
             let a_is_m = Some(cur[ia].id) == mover_id;
@@ -304,7 +277,6 @@ mod tests {
 
     #[test]
     fn windows_exactly_gap_apart_do_not_move() {
-        // Exactly GAP (80 px) apart horizontally: clear.
         let exact = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(400. + GAP, 0., 400., 300.)]),
@@ -320,7 +292,6 @@ mod tests {
             .is_empty()
         );
 
-        // Within the E = 0.5 tolerance inside GAP: still clear.
         let inside_eps = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(400. + GAP - EPS, 0., 400., 300.)]),
@@ -336,7 +307,6 @@ mod tests {
             .is_empty()
         );
 
-        // Past E = 0.5 inside GAP: pushes right by 0.6 to reach GAP.
         let past_eps = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(400. + GAP - 0.6, 0., 400., 300.)]),
@@ -354,8 +324,6 @@ mod tests {
 
     #[test]
     fn overlapping_non_mover_moves_the_shortest_clear_way() {
-        // Mover 10 dropped onto the top-left of 11: down (150 + 80 = 230) is shorter than
-        // right (350 + 80 = 430), left (450 + 80 = 530), up (450 + 80 = 530).
         let s = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(50., 150., 400., 300.)]),
@@ -370,8 +338,6 @@ mod tests {
         assert!(!d.contains_key(&10), "mover never moves: {d:?}");
         assert_eq!(d.get(&11), Some(&(0., 230.)));
 
-        // Mover 10 dropped on the left edge of 11: right (100 + 80 = 180) is shorter than
-        // down/up (300 + 80 = 380).
         let s2 = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(300., 0., 400., 300.)]),
@@ -388,9 +354,6 @@ mod tests {
 
     #[test]
     fn a_near_tie_keeps_the_drag_direction() {
-        // Mover 10 (0..400, 0..300), chat 11 at (200, 105) (size 400x300):
-        // right cost = 400 + 80 - 200 = 280
-        // down  cost = 300 + 80 - 105 = 275 (shorter by 5 px <= TIE_PX = 8)
         let s = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(200., 105., 400., 300.)]),
@@ -404,7 +367,6 @@ mod tests {
         );
         assert_eq!(d_right.get(&11), Some(&(280., 0.)), "near-tie keeps Right");
 
-        // Same setup with drag heading Down: Down wins.
         let d_down = relax(
             &s,
             Some(Mover {
@@ -414,8 +376,6 @@ mod tests {
         );
         assert_eq!(d_down.get(&11), Some(&(0., 275.)));
 
-        // Shift chat 11 to (200, 115): down cost = 265, right cost = 280 (diff 15 > 8).
-        // Shortest (Down) wins even when heading Right.
         let s_far = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(200., 115., 400., 300.)]),
@@ -432,12 +392,6 @@ mod tests {
 
     #[test]
     fn a_push_never_lands_in_the_mover() {
-        // Mover M (10) sits at y = 0..300. B (11) sits at y = 400..700 (clear of M by 100 > 80).
-        // C (12) sits at y = 410..550 (below B's top so C yields to B):
-        //   Up cost = 550 + 80 - 400 = 230 (shortest, but lands C at y = 180..320 inside M!)
-        //   Down cost = 700 + 80 - 410 = 370 (clear of M)
-        //   Left / Right cost = 400 + 80 = 480
-        // `safe` must reject Up and push C down (370) instead.
         let s = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(0., 400., 400., 300.)]),
@@ -462,8 +416,6 @@ mod tests {
 
     #[test]
     fn a_clear_direction_beats_a_shorter_colliding_one() {
-        // M (10) overlaps B (11); C (12) sits below B. Down (280) is shorter than Right (480),
-        // but Down lands on C while Right lands clear of every other chat, so Right wins.
         let s = [
             sec(10, vec![rect(0., 100., 400., 300.)]),
             sec(11, vec![rect(0., 200., 400., 300.)]),
@@ -481,13 +433,8 @@ mod tests {
         assert!(!d.contains_key(&12), "C is untouched");
     }
 
-    /// R-A4 #6: the chain settles in exactly two pushes (then a pass that moves nothing, so
-    /// well inside [`MAX_PASSES`]), not by hitting the cap with everything clear.
     #[test]
     fn a_chain_of_three_settles_within_sixteen_passes() {
-        // M (10) dropped onto B (11). Neighbours occupy B's four escape slots (all clear of M
-        // and B initially), so pass 1 pushes B down onto C (12, shortest: 280), and pass 2
-        // pushes C (lower than B) clear of both M and B.
         let s = [
             sec(10, vec![rect(0., 0., 400., 300.)]),
             sec(11, vec![rect(0., 100., 400., 300.)]),
@@ -507,7 +454,6 @@ mod tests {
         assert!(!d.contains_key(&10), "mover stays put");
         assert_eq!(d.get(&11), Some(&(0., 280.)), "pass 1 pushes B down onto C");
         assert!(d.contains_key(&12), "pass 2 pushes C clear: {d:?}");
-        // Verify all pairs are clear after applying deltas.
         let final_rects: Vec<Vec<Rect>> = s
             .iter()
             .map(|c| {
@@ -528,11 +474,6 @@ mod tests {
         }
     }
 
-    /// R-A4 #4: every pass orders the sections afresh from their list order (artifact `relax`:
-    /// `chats.map(...).sort(...)` each pass, a stable sort), so on a tie in top y the earlier
-    /// chat stays, whatever order the previous pass left. Pass 1 pushes B (12) down onto C
-    /// (11) exactly (its other ways are blocked by 13, 14, 15); in pass 2 they tie at y = 380
-    /// and C, earlier in the list, stays: B takes the only safe clear way, down 380 more.
     #[test]
     fn a_tie_in_top_y_is_broken_by_list_order_every_pass() {
         let s = [
@@ -570,9 +511,7 @@ mod tests {
         let mut h = Heading::default();
         assert_eq!(h.feed(5., 5.), None, "within 12 px");
         assert_eq!(h.feed(0., 40.), Some(Dir::Down));
-        // Jitter of 10 px right does not flip heading.
         assert_eq!(h.feed(10., 40.), Some(Dir::Down));
-        // Zig-zag back up by 25 px: net move is still down (+15), but heading is Up.
         assert_eq!(h.feed(10., 15.), Some(Dir::Up));
         assert_eq!(h.dir(), Some(Dir::Up));
     }

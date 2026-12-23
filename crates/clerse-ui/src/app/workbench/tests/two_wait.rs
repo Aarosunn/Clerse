@@ -1,12 +1,9 @@
-//! Requests that wait in several chats at once: which one a key and a click answer.
-
 use super::requests::{active, click_decision_of, decision_of};
 use super::*;
 use std::time::Duration;
 
 const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
 
-/// Chat 1 (1, 2), its branch (5, 6) and chat 7 (7, 8), all on the screen.
 fn three_windows(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(2400.), px(1400.)));
@@ -44,7 +41,6 @@ fn at(id: &str, node: i64) -> PermissionRequest {
     r
 }
 
-/// A card with two questions, their texts named after it.
 fn question(id: &str, node: i64) -> PermissionRequest {
     let mut r = at(id, node);
     r.tool_name = "AskUserQuestion".into();
@@ -59,7 +55,6 @@ fn comes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, r: PermissionReques
     incoming(wb, cx, msg);
 }
 
-/// Everything is drawn, stands still and has stood there for a while.
 fn rest(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     land_rows(wb, cx);
     opened(cx);
@@ -87,7 +82,6 @@ fn to(id: &str, d: Decision) -> Vec<(String, Decision)> {
     vec![(id.to_string(), d)]
 }
 
-/// The tester's case: P waits longer, the user is in Q.
 #[gpui::test]
 fn the_selected_chats_card_answers_whoever_waits_longer(cx: &mut TestAppContext) {
     for (older, newer, win) in [(2, 8, 7), (8, 2, 1), (2, 6, 5), (6, 2, 1)] {
@@ -100,7 +94,6 @@ fn the_selected_chats_card_answers_whoever_waits_longer(cx: &mut TestAppContext)
         cx.simulate_keystrokes("y");
         assert_eq!(responses(&sent(&wb, cx)), to("new", Decision::Allow));
         assert_eq!(selected(&wb, cx), Some(win), "the view stays");
-        // A click answers the card it is on, here and in the other window.
         click_decision_of(&wb, cx, "new", "n");
         assert_eq!(responses(&sent(&wb, cx)), to("new", Decision::Deny));
         click_decision_of(&wb, cx, "old", "n");
@@ -108,8 +101,6 @@ fn the_selected_chats_card_answers_whoever_waits_longer(cx: &mut TestAppContext)
     }
 }
 
-/// In a chat that waits for nothing a key only goes to the one that waits longest, and what follows at
-/// once, or is held, answers nothing there.
 #[gpui::test]
 fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -141,7 +132,6 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     rest(&wb, cx);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), to("old", Decision::Allow));
-    // Answered: the next key goes to the other one, and answers nothing.
     resolved(&wb, cx, "old", true);
     rest(&wb, cx);
     cx.simulate_keystrokes("1");
@@ -160,13 +150,11 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     assert_eq!(answers, Some(json!({"new 1?": "A", "new 2?": "B"})));
 }
 
-/// While the camera is still on its way, a key answers nothing, however long the card has been there.
 #[gpui::test]
 fn no_key_answers_while_the_view_moves(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, at("r", 2));
     rest(&wb, cx);
-    // Motion is off in tests, so nothing is ever under way by itself.
     wb.update(cx, |t, _| t.zooming = Some(gpui::Task::ready(())));
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), []);
@@ -178,7 +166,6 @@ fn no_key_answers_while_the_view_moves(cx: &mut TestAppContext) {
     assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
 }
 
-/// The card with the keys is off the screen: the first key brings it back.
 #[gpui::test]
 fn a_card_out_of_sight_is_shown_before_a_key_answers_it(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -206,8 +193,6 @@ fn a_card_out_of_sight_is_shown_before_a_key_answers_it(cx: &mut TestAppContext)
     assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Deny));
 }
 
-/// Two half answered questions, clicked in turns: each card shows how far it is itself, and sends
-/// what was picked on it.
 #[gpui::test]
 fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -237,7 +222,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     click_decision_of(&wb, cx, "p", "1");
     assert_eq!(shown(cx), ["p 2?", "q 1?", "same 1?"]);
     click_decision_of(&wb, cx, "same", "2");
-    rest(&wb, cx); // the other card of this window may have moved
+    rest(&wb, cx);
     click_decision_of(&wb, cx, "q", "1");
     assert_eq!(shown(cx), ["p 2?", "q 2?", "same 2?"], "each at its own");
     assert_eq!(responses(&sent(&wb, cx)), []);
@@ -263,8 +248,6 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     }
 }
 
-/// The request is taken back, or its time is up, in the moment of the press: the click falls on what
-/// is still drawn, the key on what is not any more. Neither answers the card that is left.
 #[gpui::test]
 fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -275,7 +258,6 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     rest(&wb, cx);
     let button = decision_of(&wb, cx, "a", "y");
     let place = cx.debug_bounds(button).unwrap().center();
-    // Gone in the model, not yet on the screen.
     let goes = |cx: &mut VisualTestContext, id: &str| {
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -301,8 +283,6 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     });
     assert_eq!(responses(&sent(&wb, cx)), []);
     assert!(status(&wb, cx).contains("does not wait any more"));
-    // Drawn: the next card stands where the button was. The second press of a double click is not
-    // for it.
     draw(cx);
     click(cx, place);
     cx.simulate_keystrokes("y");
@@ -316,7 +296,6 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     assert_eq!(responses(&sent(&wb, cx)), to("old", Decision::Allow));
 }
 
-/// A request that comes elsewhere takes neither the view nor the keys from the card one reads.
 #[gpui::test]
 fn a_new_request_leaves_the_keys_where_they_are(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -333,7 +312,6 @@ fn a_new_request_leaves_the_keys_where_they_are(cx: &mut TestAppContext) {
     assert_eq!(responses(&sent(&wb, cx)), to("mine", Decision::Allow));
 }
 
-/// `r` and "Other" open the field of the card they are on, and what is written goes to that one.
 #[gpui::test]
 fn words_go_to_the_card_they_are_written_on(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
@@ -354,8 +332,6 @@ fn words_go_to_the_card_they_are_written_on(cx: &mut TestAppContext) {
     );
 }
 
-/// A press lasts some frames, and the chat it is in is the selected one from its first: the button
-/// stays under the pointer until it is let go.
 #[gpui::test]
 fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
