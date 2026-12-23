@@ -1,5 +1,4 @@
-//! Synthetic long-stream tape: a tree of finished threads plus one long streaming turn on the
-//! main chain. Built from the protocol types, deterministic (seeded PRNG), no I/O.
+//! A synthetic long-stream tape, the same for the same arguments.
 
 use crate::{Dir, Entry, Tape};
 use clerse_protocol::{
@@ -68,7 +67,7 @@ const PROMPTS: &[&str] = &[
     "What breaks if two clients subscribe to the same project?",
 ];
 
-/// xorshift64*: small, fixed, seeded; enough for picking sentences.
+/// xorshift64*.
 struct Rng(u64);
 
 impl Rng {
@@ -112,7 +111,6 @@ impl Builder {
         });
     }
 
-    /// Request then its response 2 ms later; returns the request id.
     fn call(&mut self, call: Call, result: Value) {
         self.next_req += 1;
         let id = self.next_req;
@@ -183,8 +181,7 @@ fn bash_tool(id: NodeId) -> ToolCall {
     }
 }
 
-/// Nodes of `T` finished threads, in id order. Main chain: 4 turns (ids 1..=8); each of the
-/// `T-1` branches forks from a main-chain assistant node (round robin) and has 1-2 turns.
+/// Main chain: 4 turns (ids 1 to 8). Each other thread forks from one of its replies and has 1-2 turns.
 fn tree(rng: &mut Rng, threads: usize) -> Vec<Node> {
     let mut nodes = vec![];
     let mut parent = None;
@@ -218,8 +215,6 @@ fn tree(rng: &mut Rng, threads: usize) -> Vec<Node> {
     nodes
 }
 
-/// Words of the streamed text, each with its separator: a space, or a paragraph break after
-/// a sentence now and then.
 fn stream_words(rng: &mut Rng, words: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut sep = String::new();
@@ -253,8 +248,7 @@ fn deltas(rng: &mut Rng, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// A plausible session: project.add, events.subscribe, node.list, then one `turn.send` on the
-/// last main-chain assistant node that streams `n_deltas` deltas `gap_ms` apart.
+/// One `turn.send` on the last reply of the main chain, which streams `n_deltas` deltas `gap_ms` apart.
 pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let nodes = tree(&mut rng, threads.max(1));
