@@ -303,6 +303,37 @@ fn an_interrupted_command_ends_once() {
     );
 }
 
+/// What the user saw it write is kept: its own end, with all of it, comes after the turn's.
+#[test]
+fn a_stopped_command_keeps_what_it_wrote() {
+    let command = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+    let wrote = |text: &str| {
+        let delta = json!({ "itemId": "c", "delta": text });
+        ("item/commandExecution/outputDelta", delta)
+    };
+    let mut late = command.clone();
+    late["aggregatedOutput"] = json!("1\n2\n3\n");
+    let messages = [
+        ("turn/started", json!({ "turn": { "id": "x" } })),
+        ("item/started", json!({ "item": command })),
+        wrote("1\n"),
+        wrote("2\n"),
+        (
+            "turn/completed",
+            json!({ "turn": { "id": "x", "status": "interrupted" } }),
+        ),
+        ("item/completed", json!({ "item": late })),
+    ];
+    let events = feed(&mut Translator::new("t"), &messages);
+    let ends: Vec<_> = (events.iter())
+        .filter_map(|e| match e {
+            Event::ToolEnd(end) => Some((end.outcome, end.output.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, [(ToolOutcome::Stopped, "1\n2\n")]);
+}
+
 #[test]
 fn tokens_are_those_of_the_turn_and_context_those_of_the_last_request() {
     let turns = |name, thread| {
