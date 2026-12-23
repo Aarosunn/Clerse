@@ -205,6 +205,7 @@ impl App {
             event,
             Event::AssistantDelta { .. }
                 | Event::ThinkingDelta { .. }
+                | Event::ToolComing { .. }
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
         ) {

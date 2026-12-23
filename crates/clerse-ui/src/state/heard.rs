@@ -56,6 +56,7 @@ impl Model {
             | Event::ThinkingDelta { node_id, .. }
             | Event::Compaction { node_id, .. }
             | Event::ContextFill { node_id, .. }
+            | Event::ToolComing { node_id, .. }
             | Event::ToolUse { node_id, .. }
             | Event::ToolResult { node_id, .. }
             | Event::ToolOutput { node_id, .. }
@@ -142,6 +143,7 @@ impl Model {
             | Event::ThinkingDelta { node_id, .. }
             | Event::Compaction { node_id, .. }
             | Event::ContextFill { node_id, .. }
+            | Event::ToolComing { node_id, .. }
             | Event::ToolOutput { node_id, .. }
             | Event::Result { node_id, .. }
             | Event::PlanUpdated { node_id, .. } => Some(of(*node_id)),

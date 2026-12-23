@@ -115,6 +115,7 @@ pub struct Composer {
     picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
+    queue_stays: bool,
     chips: Vec<FileChip>,
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
@@ -141,6 +142,7 @@ impl Composer {
             picker: None,
             context: None,
             queue: vec![],
+            queue_stays: false,
             chips: vec![],
             cue: None,
             suggest: None,
@@ -168,6 +170,7 @@ impl Composer {
             picker: None,
             context: None,
             queue: vec![],
+            queue_stays: false,
             chips: vec![],
             cue: None,
             suggest: None,
@@ -183,8 +186,9 @@ impl Composer {
         self.on_hit = Some(Rc::new(f));
         self
     }
-    pub fn queue(mut self, paragraphs: Vec<SharedString>) -> Self {
-        self.queue = paragraphs;
+    /// `stays`: it can be edited but not removed.
+    pub fn queue(mut self, paragraphs: Vec<SharedString>, stays: bool) -> Self {
+        (self.queue, self.queue_stays) = (paragraphs, stays);
         self
     }
     pub fn chips(mut self, chips: Vec<FileChip>) -> Self {
@@ -404,7 +408,7 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
-fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
+fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) -> AnyElement {
     let more = lines.len().saturating_sub(QUEUE_LINES);
     let rows = div()
         .flex_1()
@@ -482,7 +486,7 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         )
         .child(rows)
         .child(edit)
-        .child(clear);
+        .children((!stays).then_some(clear));
     motion::play(
         tray.relative(),
         "queue-tray-in",
@@ -920,7 +924,10 @@ impl RenderOnce for Composer {
                     .relative()
                     .child(probe(geo.boxed.clone()))
                     .children(wrong)
-                    .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
+                    .children(
+                        (!self.queue.is_empty())
+                            .then(|| queue_tray(self.queue, self.queue_stays, &on)),
+                    )
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
                     .children(self.cue.map(composer_cue))
                     .child(

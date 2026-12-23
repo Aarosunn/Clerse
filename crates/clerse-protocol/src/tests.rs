@@ -362,6 +362,19 @@ fn a_tool_says_what_it_does_and_which_files_it_changed() {
     let v = serde_json::to_value(ToolCall::default()).unwrap();
     assert!(v.get("kind").is_none() && v.get("files").is_none());
 
+    let ev = Event::ToolComing {
+        node_id: 1,
+        call: None,
+    };
+    let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(v, json!({"event": "tool_coming", "node_id": 1}));
+    let ev = Event::ToolComing {
+        node_id: 1,
+        call: Some(Box::new(call)),
+    };
+    let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+
     let ev = Event::ToolOutput {
         node_id: 1,
         id: "t".into(),

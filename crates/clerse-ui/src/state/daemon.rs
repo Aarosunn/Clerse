@@ -1477,6 +1477,11 @@ impl Model {
                     }
                 }
             }
+            Event::ToolComing { node_id, call } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.coming = call.filter(|_| n.status == NodeStatus::Streaming);
+                }
+            }
             Event::ToolUse {
                 node_id,
                 id,
@@ -1487,9 +1492,11 @@ impl Model {
                 text_offset,
             } => {
                 // A node read while the reply runs may have the call already.
-                if let Some(n) = self.node_mut(node_id)
-                    && n.content.tools.iter().all(|t| t.id != id)
-                {
+                let Some(n) = self.node_mut(node_id) else {
+                    return;
+                };
+                n.content.coming = None;
+                if n.content.tools.iter().all(|t| t.id != id) {
                     n.content.tools.push(ToolCall {
                         id,
                         name,
@@ -1605,6 +1612,7 @@ impl Model {
                     if n.content.text.is_empty() {
                         n.content.text = text;
                     }
+                    n.content.coming = None;
                     n.content.cost_usd = cost_usd.or(n.content.cost_usd);
                     n.status = if is_error {
                         NodeStatus::Error
@@ -1740,6 +1748,7 @@ impl Model {
                 if let Some(n) = node_id.and_then(|id| self.node_mut(id)) {
                     n.status = NodeStatus::Error;
                     n.content.error = Some(message.clone());
+                    n.content.coming = None;
                     n.content.end = reason.or(n.content.end);
                 }
                 if reason == Some(EndReason::Cancelled) {

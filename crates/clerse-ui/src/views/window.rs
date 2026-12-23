@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
+use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
 use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{
@@ -188,6 +188,26 @@ fn name_of(l: &Live, (chat, id): WinKey) -> Option<String> {
     views_window::find(&s.layout, id).map(views_window::name)
 }
 
+/// The line for a window that is only a round symbol now, with `n` cards.
+fn away_line(name: &str, n: usize) -> String {
+    let with = match n {
+        0 => String::new(),
+        n => format!(" with {}", its_cards(n)),
+    };
+    format!("{name} minimised{with}: the round symbol at the section's top right brings it back")
+}
+
+/// Of the window that loses its last card in sight when `view` is minimised.
+pub(crate) fn last_card_line(l: &Live, view: ViewId) -> Option<String> {
+    let key = window_of(l, view)?;
+    let cards = cards_of(l, key);
+    let s = l.sections.iter().find(|s| s.layout.root == key.0)?;
+    let mut others = s.open.views.iter().filter(|v| **v != view);
+    (!others.any(|v| cards.contains(v)))
+        .then(|| name_of(l, key))?
+        .map(|name| away_line(&name, cards.len()))
+}
+
 fn its_cards(n: usize) -> String {
     match n {
         1 => "its card".into(),
@@ -242,6 +262,26 @@ pub(crate) fn change(
         *s = section::settle(s, &d.home, &d.open);
     };
     arrange(l, chat, settled, Some(label));
+}
+
+/// Section `d` as `now` with the cards `open`, in one undo step with the calls (undo, redo).
+fn settle_with(
+    l: &mut Live,
+    d: &section::Drawn,
+    now: &SectionLayout,
+    open: &section::Open,
+    label: &str,
+    (undo, redo): (Vec<Call>, Vec<Call>),
+) -> Vec<Call> {
+    let now = section::settle(now, &d.home, open);
+    let mover = Mover {
+        section: d.id,
+        dir: None,
+    };
+    let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
+    new.push(now);
+    let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
+    l.model.arrange_with(&drawn, &new, label, undo, redo)
 }
 
 pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String) {
@@ -406,14 +446,7 @@ impl Workbench {
         let n = cards_of(l, key).len();
         let away = |s: &mut SectionLayout| views_window::minimise(s, key.1, true);
         change(l, key.0, away, &format!("minimise {name}"));
-        let with = if n > 0 {
-            format!(" with {}", its_cards(n))
-        } else {
-            String::new()
-        };
-        l.model.status = format!(
-            "{name} minimised{with}: the round symbol at the section's top right brings it back"
-        );
+        l.model.status = away_line(&name, n);
         cx.notify();
     }
 
@@ -421,11 +454,28 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(name) = name_of(l, key) else {
+        let (Some(name), Some(d)) = (
+            name_of(l, key),
+            (l.sections.iter())
+                .find(|s| s.layout.root == key.0)
+                .cloned(),
+        ) else {
             return;
         };
-        let back = |s: &mut SectionLayout| views_window::minimise(s, key.1, false);
-        change(l, key.0, back, &format!("bring back {name}"));
+        let cards = cards_of(l, key);
+        let mut open = d.open.clone();
+        if !open.views.iter().any(|v| cards.contains(v)) {
+            open.resting.retain(|v| !cards.contains(v));
+            open.views.extend(&cards);
+        }
+        let mut now = d.layout.clone();
+        views_window::minimise(&mut now, key.1, false);
+        let steps = (open.views.iter().filter(|v| cards.contains(v)))
+            .filter_map(|v| crate::viewer::state_step(&l.model, *v, ViewState::Open))
+            .unzip();
+        let calls = settle_with(l, &d, &now, &open, &format!("bring back {name}"), steps);
+        l.send_all(calls);
+        l.dirty = true;
         self.light_views(key);
         if let Some(l) = self.live_mut() {
             l.model.status.clear();
@@ -452,19 +502,10 @@ impl Workbench {
         open.resting.retain(|v| !cards.contains(v));
         let mut now = d.layout.clone();
         views_window::close(&mut now, id);
-        let now = section::settle(&now, &d.home, &open);
-        let (undo, redo) = (cards.iter())
+        let steps = (cards.iter())
             .filter_map(|v| crate::viewer::state_step(&l.model, *v, ViewState::Closed))
             .unzip();
-        let mover = Mover {
-            section: d.id,
-            dir: None,
-        };
-        let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
-        new.push(now);
-        let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
-        let label = format!("close {name}");
-        let calls = (l.model).arrange_with(&drawn, &new, &label, undo, redo);
+        let calls = settle_with(l, &d, &now, &open, &format!("close {name}"), steps);
         if !calls.is_empty() {
             let with = match cards.len() {
                 0 => String::new(),

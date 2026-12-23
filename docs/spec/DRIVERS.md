@@ -129,7 +129,7 @@ enum Command {
 enum DriverEvent {
     Opened { native_id, model },
     Text(String), Thinking(String),
-    ToolStart { id, kind, name, input }, ToolOutput { id, text },
+    ToolComing(None | { id, kind, name, input }), ToolStart { id, kind, name, input }, ToolOutput { id, text },
     ToolEnd { id, ok, output, patch },
     Ask(Permission | Question), AskGone(AskId),
     Plan(Vec<Step>),          // always the whole list
@@ -162,6 +162,7 @@ struct Capabilities {
 | Answer | `control_response` line | JSON reply to the request | JSON reply to the request |
 | Set | restart with new flags | fields on `turn/start` | `session/set_config_option` |
 | Text | `stream_event` | `item/agentMessage/delta` | `agent_message_chunk` |
+| ToolComing (its input is still written) | `content_block_start` of a `tool_use`, then `input_json_delta` | - | - |
 | ToolStart / End | `tool_use` / `tool_result` | `item/started` / `item/completed` | `tool_call` / `tool_call_update` |
 | ResumeAt | message uuid | turn id | `messageId` |
 | TurnEnd | `result` | `turn/completed` | the reply to `session/prompt` |

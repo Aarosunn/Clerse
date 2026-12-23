@@ -538,10 +538,14 @@ impl Model {
                 self.prev_mode = Mode::Normal;
                 self.disarm();
             }
-            if self.front().is_none() {
+            let nobody = self.front().is_none();
+            if nobody {
                 self.status = NOT_THAT_CHAT.into();
             }
             self.show_front();
+            if let Some(shown) = self.selected.filter(|_| nobody) {
+                self.scope_status(shown);
+            }
             return vec![];
         };
         if key == "escape" {
