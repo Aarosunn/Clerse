@@ -56,7 +56,15 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
 
 /// Whose rule wants `req` asked, and that an "always" for its tool does not change that.
 fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
+    let tool = plain_line(&req.tool_name);
     let rule = match whose {
+        RuleSource::Unnamed => {
+            let cli = agent_name(req.driver);
+            return format!(
+                "asks because: a part of this command is on an ask list or needs a yes of its own \
+                 ({cli} does not say which), even if {tool} is always allowed"
+            );
+        }
         RuleSource::Project => "a rule in the project's settings (.claude/settings.json)".into(),
         RuleSource::Local => {
             "a rule in your settings for this project (.claude/settings.local.json)".into()
@@ -65,7 +73,6 @@ fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
         RuleSource::Managed => "a rule in your organization's settings".into(),
         RuleSource::Other => format!("one of {}'s rules", agent_name(req.driver)),
     };
-    let tool = plain_line(&req.tool_name);
     format!("asks because: {rule} wants this asked every time, even if {tool} is always allowed")
 }
 

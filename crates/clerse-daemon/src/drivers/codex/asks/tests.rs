@@ -433,7 +433,7 @@ fn a_no_is_passed_on_in_the_users_words() {
             true,
             Some(
                 "One of your agents asked something. The user is away. Decide yourself and say what you \
-                 assumed.",
+                 assumed. This is not a yes to anything that needs their permission.",
             ),
         ),
     ] {

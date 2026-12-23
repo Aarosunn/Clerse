@@ -591,7 +591,8 @@ async fn an_unanswered_form_is_declined_with_the_word_that_the_user_is_away() {
         chat.prompts(),
         [
             "hi",
-            "The user is away. Decide yourself and say what you assumed."
+            "The user is away. Decide yourself and say what you assumed. This is not a yes to anything \
+             that needs their permission."
         ]
     );
 }

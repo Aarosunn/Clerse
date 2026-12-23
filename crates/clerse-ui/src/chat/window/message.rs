@@ -448,8 +448,8 @@ impl ThreadWindow {
                             !p.active,
                             self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
                         )
-                        .when(short.is_some(), |b| {
-                            b.tooltip(ui::text_tip(o.label.clone()))
+                        .when_some(o.tip.as_ref().or(short.map(|_| &o.label)), |b, tip| {
+                            b.tooltip(ui::text_tip(tip.clone()))
                         });
                         div()
                             .debug_selector(move || format!("decide-{id}-{i}-{key}"))
