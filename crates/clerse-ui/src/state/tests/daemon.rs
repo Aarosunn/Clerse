@@ -48,7 +48,8 @@ fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
         m.resend_edited(1, "edited"),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("edited".into())
+            prompt: Some("edited".into()),
+            options: Default::default(),
         }]
     );
     // Only a sent user message: not a reply, not an unknown node.
@@ -59,6 +60,7 @@ fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
         &Call::TurnResend {
             node_id: 1,
             prompt: Some("edited".into()),
+            options: Default::default(),
         },
         Err(clerse_protocol::RpcError::new(
             clerse_protocol::ErrorCode::Busy,
@@ -76,7 +78,8 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
         m.retry(1),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
     // An armed edit (a refused bubble edit): the next Enter resends with the edited text.
@@ -85,7 +88,8 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
         m.submit("edited"),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("edited".into())
+            prompt: Some("edited".into()),
+            options: Default::default(),
         }]
     );
     assert!(m.resend.is_none() && m.mode == Mode::Normal);
@@ -101,6 +105,7 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     m.on_send_failed(&Call::TurnResend {
         node_id: 1,
         prompt: Some("x".into()),
+        options: Default::default(),
     });
     assert_eq!(m.prompt.text, "x");
     // Its reply lands like any turn's.
@@ -113,6 +118,7 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
         &Call::TurnResend {
             node_id: 3,
             prompt: None,
+            options: Default::default(),
         },
         Ok(started),
     );
@@ -132,6 +138,7 @@ fn a_retried_first_message_is_followed_from_its_chat() {
     let retry = Call::TurnResend {
         node_id: 1,
         prompt: None,
+        options: Default::default(),
     };
     m.on_response(&retry, Ok(started));
     assert_eq!(m.selected, Some(6));
@@ -263,6 +270,7 @@ fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
     let edit = Call::TurnResend {
         node_id: 1,
         prompt: Some("edited".into()),
+        options: Default::default(),
     };
     m.on_send_failed(&edit);
     assert_eq!(m.returned[1..], [(1, "edited".into())]);
@@ -1175,6 +1183,7 @@ fn another_windows_message_is_not_taken_for_the_lost_one() {
         Call::TurnResend {
             node_id: 3,
             prompt: Some("go".into()),
+            options: Default::default(),
         },
     ];
     for (call, by) in sends.iter().flat_map(|c| [(c, 9), (c, 77)]) {

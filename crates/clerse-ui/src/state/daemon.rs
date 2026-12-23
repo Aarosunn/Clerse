@@ -350,6 +350,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } if self.resend.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
@@ -359,6 +360,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } => {
                 self.prompt.set(prompt);
                 self.resend = Some(*node_id);
@@ -1232,7 +1234,10 @@ impl Model {
                 let Some(t) = parse::<TurnStarted>(value) else {
                     return vec![];
                 };
-                if let Call::TurnResend { node_id, prompt } = call {
+                if let Call::TurnResend {
+                    node_id, prompt, ..
+                } = call
+                {
                     let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
                     self.replaced_turn(&t.user_node, old, prompt.is_some());
                 }

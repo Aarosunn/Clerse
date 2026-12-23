@@ -623,6 +623,7 @@ fn a_refused_edit_over_a_draft_is_text_and_no_edit(cx: &mut TestAppContext) {
     let edit = Call::TurnResend {
         node_id: 1,
         prompt: Some("edited".into()),
+        options: Default::default(),
     };
     answer(&wb, cx, &edit, Err(clerse_protocol::ErrorCode::Busy));
     assert_eq!(box_text(&wb, cx), "edited\n\ntyped");
