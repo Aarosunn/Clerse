@@ -1,3 +1,5 @@
+//! Turns that start without a message of the user's: the CLI's own, and an agent's.
+
 use super::{
     AGENT_MODE, AGENT_NOTE, check_effort, check_mode, check_model, check_prompt, in_task,
     max_agents, new_turn, not_hidden, run, task_list_of,
@@ -17,6 +19,7 @@ use clerse_protocol::{
 };
 use std::sync::Arc;
 
+/// Where the reply goes that a CLI writes in a turn it started by itself.
 pub(in crate::execution) struct OwnPlace {
     pub(in crate::execution) slot: TurnSlot,
     /// The window it goes on in; `None`: it starts a branch.
@@ -24,11 +27,11 @@ pub(in crate::execution) struct OwnPlace {
     pub(super) epoch: u32,
 }
 
+/// Why it has no place.
 pub(in crate::execution) enum NoPlace {
     /// Its window runs a turn, which may be about to take this very session.
     Busy,
-    /// Its chat was deleted, or left Bypass, or the user refused the folder's settings (ADR 0032),
-    /// or the daemon stops.
+    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is, or the user
     /// has said "no" to the folder's settings, which the process has. Also when it cannot be read whether
     /// the user has taken such a right back. Or the daemon stops.
     Never,
@@ -36,8 +39,8 @@ pub(in crate::execution) enum NoPlace {
     Failed(RpcError),
 }
 
-/// After the last reply of the session `whose`. The turn runs already, so no limit holds it back.
-/// `apart`: not in the window, whatever goes on there.
+/// The place after the last reply of the session `whose`. The turn runs already, so no limit holds it
+/// back; it counts for those that start later. `apart`: not in the window, whatever goes on there.
 pub(in crate::execution) fn own_place(
     app: &Arc<App>,
     whose: &Parked,
@@ -99,12 +102,12 @@ pub(in crate::execution) fn own_place(
     Ok(OwnPlace { slot, head, epoch })
 }
 
-/// A message nobody wrote says what `woke` it. An error gives `live` back.
 fn not_known(e: &RpcError) {
     let why = &e.message;
     eprintln!("clerse-daemon: a turn of the CLI's own is ended, its rights cannot be read: {why}");
 }
 
+/// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
 /// what `woke` it. An error gives `whose` and `live` back as they were: the CLI's words are still unread.
 pub(in crate::execution) fn start_own_turn(
     app: &Arc<App>,
@@ -121,7 +124,8 @@ pub(in crate::execution) fn start_own_turn(
     Ok(())
 }
 
-/// Nothing that can fail may follow the storing: the reply would stay `streaming`.
+/// Stores that turn's message and its reply, which nothing may follow that can fail: it would stay
+/// `streaming`.
 fn own_turn(
     app: &Arc<App>,
     whose: &Parked,
@@ -151,7 +155,7 @@ fn own_turn(
         Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
         None => None,
     };
-    // `node.delete` does not find a turn that starts a window before its first message.
+    // As in `store`: `node.delete` does not find a turn that starts a window before its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, whose.tip)?;
     let reply = NodeContent {
@@ -199,20 +203,24 @@ fn woke_words(woke: &Woke) -> String {
     }
 }
 
+/// What a reply asks an agent to do.
 pub(crate) struct AgentTask {
     pub reply: NodeId,
     /// What the turn of that reply runs with.
     pub by: Setup,
+    /// Its tool call.
     pub call: String,
     pub name: String,
     pub task: String,
+    /// The account it runs on.
     pub cli: Cli,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
 
-/// For `spawn_agent` (ADR 0031): a chat of its own with one message and one turn. Nothing is stored
-/// before all that can be refused has been.
+/// Starts an agent for a reply (`spawn_agent`, ADR 0031): a chat of its own, in the same folder, with
+/// one message and one turn. As in [`begin_turn`], nothing is stored before all that can be refused has
+/// been.
 pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent, RpcError> {
     check_prompt(&asked.task)?;
     if let Some(m) = &asked.model {
@@ -225,16 +233,15 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     check_mode(cli.driver, AGENT_MODE)?;
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
-    agents::refuse_agents_chat(&parent)?;
+    agents::refuse_agents_chat(&parent)?; // an agent starts none
     let project = (app.store.get_project(parent.project_id).map_err(internal)?)
         .ok_or_else(|| not_found("the workspace is gone"))?;
-    // `None`: the user has to be asked first, at the reply that starts it.
+    // `None`: the question is asked at the reply that starts it, and only its CLI waits for that.
     let own_settings = folder::for_agent(app, &project, cli.driver)?;
-    let slot = app.claim_agent(parent.id, max_agents(app))?;
     let slot = app.claim_agent(parent.id, max_agents(app)?)?; // any early return frees it
 
     let agent = Agent {
-        id: 0,
+        id: 0, // the store gives it, and the chat
         project_id: parent.project_id,
         chat_id: 0,
         parent_node_id: parent.id,
