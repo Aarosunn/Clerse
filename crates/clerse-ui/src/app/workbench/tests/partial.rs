@@ -402,6 +402,61 @@ fn what_an_agent_does_touches_its_chat() {
     assert_eq!(m.touches(&Event::ShellUpdated { shell }), Some(vec![4, 1]));
 }
 
+/// A chat whose replies name no model says that of its account's newest reply, which is in another
+/// chat.
+#[test]
+fn the_model_another_chat_was_answered_by_is_seen() {
+    let mut l = chats();
+    let now = 1_000_000;
+    derive_changed(&l.model, &l.ui, now, &Scope::All);
+    let mut said = vec![];
+    for model in ["claude-opus-1", "claude-opus-2"] {
+        let reply = l.model.nodes.iter().find(|n| n.id == 304).cloned();
+        let mut node = reply.expect("the newest reply of chat 101's account");
+        node.content.model = Some(model.into());
+        l.take_change();
+        l.on_incoming_at(
+            Incoming::msg(ServerMsg::event(Event::NodeUpdated { node })),
+            now,
+        );
+        let scope = l.take_change().unwrap();
+        assert_ne!(scope, Scope::All, "one chat changed");
+        let d = derive_changed(&l.model, &l.ui, now, &scope);
+        assert_whole(&d, &l.model, &l.ui, now);
+        let win = d.scene.windows.into_iter().find(|w| w.id == 101).unwrap();
+        let Body::Thread {
+            composer: Composer::Full { model, .. },
+            ..
+        } = win.body
+        else {
+            panic!("a chat has its text box");
+        };
+        said.push(model);
+    }
+    assert_ne!(said[0], said[1]);
+}
+
+/// The threads are kept between derives: a chat that is closed or opened again is told by them.
+#[test]
+fn a_chat_closed_and_opened_again_goes_and_comes_back() {
+    let mut l = chats();
+    let now = 1_000_000;
+    derive_changed(&l.model, &l.ui, now, &Scope::All);
+    for closed in [true, false] {
+        let mut node = l.model.nodes.iter().find(|n| n.id == 101).cloned().unwrap();
+        node.content.off_canvas = closed;
+        l.take_change();
+        l.on_incoming_at(
+            Incoming::msg(ServerMsg::event(Event::NodeUpdated { node })),
+            now,
+        );
+        let scope = l.take_change().unwrap();
+        let d = derive_changed(&l.model, &l.ui, now, &scope);
+        assert_whole(&d, &l.model, &l.ui, now);
+        assert_eq!(d.scene.windows.iter().any(|w| w.id == 101), !closed);
+    }
+}
+
 proptest! {
     /// Whatever the daemon says and whenever: what is made of the changed chats and the kept windows
     /// is what is made of everything.
