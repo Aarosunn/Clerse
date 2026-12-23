@@ -82,7 +82,7 @@ fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
                 state: clerse_protocol::ViewState::Open,
                 item,
                 place: None,
-                call: None,
+                calls: vec![],
                 created_at: 0,
                 updated_at: 0,
             },

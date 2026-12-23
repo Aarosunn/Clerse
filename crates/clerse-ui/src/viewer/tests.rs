@@ -58,7 +58,7 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         state,
         item,
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -706,7 +706,7 @@ fn note_saves_next_wait_and_applied_edits() {
             state: ViewState::Open,
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
-            call: None,
+            calls: vec![],
             created_at: 0,
             updated_at: 0,
         });
@@ -1222,18 +1222,19 @@ fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
 #[test]
 fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     let mut m = model();
-    m.nodes[1].content.tools = vec![ToolCall {
-        id: "a".into(),
+    let edit = |id: &str, old: &str, new: &str| ToolCall {
+        id: id.into(),
         name: "Edit".into(),
         kind: clerse_protocol::ToolKind::Edit,
-        input: json!({"file_path": "/w/a.rs", "old_string": "1", "new_string": "2"}),
-        result: Some("a result".into()),
+        input: json!({"file_path": "/w/a.rs", "old_string": old, "new_string": new}),
+        result: Some(format!("the result of {id}")),
         ..Default::default()
-    }];
-    let mut v = view_of(5, item_for_tool(&m.nodes[1], 0).unwrap());
+    };
+    m.nodes[1].content.tools = vec![edit("a", "1", "2"), edit("second", "3", "4")];
+    let mut v = view_of(5, item_for_tool(&m.nodes[1], 1).unwrap());
     let cache = ImageCache::default();
     let (before, tokens) = (view_window(&m, &v, &cache), view_tokens(&m, &v));
-    v.call = Some(m.nodes[1].content.tools[0].clone());
+    v.calls = m.nodes[1].content.tools.clone();
     m.apply(Event::NodeDeleted { node_id: 2 });
     assert!(tool_of(&m, &v.item).is_none());
     assert_eq!(view_window(&m, &v, &cache), before);

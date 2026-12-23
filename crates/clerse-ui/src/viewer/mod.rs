@@ -54,7 +54,10 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let text = (item.text.clone())
         .or_else(|| match tool_of(model, item) {
             Some((n, t)) => n.content.tools[t].result.clone(),
-            None => v.call.as_ref()?.result.clone(),
+            None => {
+                let shown = |c: &&ToolCall| Some(&c.id) == item.tool_use_id.as_ref();
+                v.calls.iter().find(shown)?.result.clone()
+            }
         })
         .unwrap_or_default();
     if item.kind == ViewKind::Note && text.trim().is_empty() {
@@ -139,14 +142,14 @@ pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize
 fn uses_of<'a>(
     model: &'a Model,
     item: &ViewItem,
-    call: Option<&'a ToolCall>,
+    calls: &'a [ToolCall],
 ) -> Option<Vec<&'a ToolCall>> {
     match tool_of(model, item) {
         Some((n, t)) => {
             let uses = n.content.diff_of(t);
             Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
         }
-        None => call.map(|c| vec![c]),
+        None => (!calls.is_empty()).then(|| calls.iter().collect()),
     }
 }
 
@@ -154,18 +157,18 @@ pub type Shown = (WinKind, Option<String>, Body);
 
 #[cfg(test)]
 pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
-    item_window_with(model, item, None, image_bytes)
+    item_window_with(model, item, &[], image_bytes)
 }
 
 pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
     let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
-    item_window_with(model, &v.item, v.call.as_ref(), decode)
+    item_window_with(model, &v.item, &v.calls, decode)
 }
 
 fn item_window_with(
     model: &Model,
     tab: &ViewItem,
-    call: Option<&ToolCall>,
+    calls: &[ToolCall],
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
 ) -> Shown {
     let lines = |s: &str| {
@@ -186,7 +189,7 @@ fn item_window_with(
     };
     match tab.kind {
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
-            match uses_of(model, tab, call) {
+            match uses_of(model, tab, calls) {
                 Some(uses) => {
                     let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
