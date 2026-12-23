@@ -567,6 +567,7 @@ impl Translator {
                         || a.ask_rule.is_some()
                         || a.hook_asked
                         || a.safety_check
+                        || a.no_always
                     {
                         Allow::Once
                     } else {
@@ -947,6 +948,7 @@ fn ask_details(ask: &AskLine) -> Vec<String> {
     let anyway = [
         (ask.hook_asked, "a hook wants it"),
         (ask.safety_check, "of Claude's own safety check"),
+        (ask.no_always, "Claude takes no lasting yes for this"),
     ];
     let anyway = anyway
         .into_iter()
