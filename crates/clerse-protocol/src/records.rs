@@ -89,7 +89,6 @@ pub enum Author {
 pub enum ItemState {
     #[default]
     Active,
-    #[serde(alias = "trashed")]
     Archived,
     /// A value this build does not know (a newer daemon): listed like `Active`.
     #[serde(other)]

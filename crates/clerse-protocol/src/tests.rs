@@ -20,12 +20,11 @@ fn an_unknown_state_or_author_reads_instead_of_failing() {
 }
 
 #[test]
-fn a_stale_trashed_state_reads_as_archived() {
+fn trashed_is_no_state_any_more_and_old_fields_of_a_project_are_ignored() {
     let s: ItemState = serde_json::from_value(json!("trashed")).unwrap();
-    assert_eq!(s, ItemState::Archived);
-    assert_eq!(serde_json::to_value(s).unwrap(), json!("archived"));
+    assert_eq!(s, ItemState::Unknown);
     let p: Project = serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p",
-        "created_at": 1, "state": "trashed", "starred": true, "trashed_at": 9}))
+        "created_at": 1, "state": "archived", "starred": true, "trashed_at": 9}))
     .unwrap();
     assert_eq!(p.state, ItemState::Archived);
     assert_eq!(
