@@ -5,7 +5,9 @@
   python3 dev/scripts/tools/codex-fixtures.py --check     only check the committed ones
 
 A raw recording has one JSON object per line: {"dir": "send"|"recv"|"note", "msg": ...}, without the
-account's name and email. Ids that the recorder left as they were get numbers here, after the highest
+account's name and email. Or it is what a tee between the daemon and Codex kept: {"d": ">"|"<", "id",
+"m", "p"} for a message, "re", "rid", "r", "e" for a reply, "answer", "r" for the answer to a request.
+The tee shortens the messages before the first `turn/start`, so the fixture begins there. Ids that the recorder left as they were get numbers here, after the highest
 one of the other fixtures. This script drops what the driver never reads and what
 says something about the recording machine or account, then refuses to write if anything that looks
 personal is left. What is dropped is listed in dev/fixtures/codex/README.md.
@@ -21,6 +23,7 @@ NAMES = {  # raw name -> fixture
     "interrupt-steer": "interrupt-steer",
     "resume-badmodel": "resume-badmodel",
     "background-terminals": "background-terminals",
+    "question": "question",
 }
 DROP = {  # methods the driver ignores and that echo the account, its config or moderation data
     "account/updated", "config/read", "mcpServer/startupStatus/updated", "remoteControl/status/changed",
@@ -32,7 +35,7 @@ DROP_KEYS = {  # inside messages we keep: account state, content hashes, OpenAI'
     "rateLimitReachedType", "rateLimitResetCredits", "rateLimitUpsell", "spendControlReached",
 }
 PROJECT = "/tmp/clerse-fixture"
-RAW_PROJECT = re.compile(r"/home/user/[\w./-]*?/tmp/CAP\b")
+RAW_PROJECT = re.compile(r"/home/[\w.-]+/[\w./-]*?/tmp/(?:CAP\b|CX/work/[\w-]+)")
 PROBE_FOLDER = re.compile(r"/tmp/clerse-probe-\w+")
 PROBE_TAG = re.compile(r"(?<=: )(ends|stop|left|gone)[0-9a-f]{8}\b")  # by it the recorder found its commands
 HOME = re.compile(r"/(?:home|Users)/[\w.-]+")
@@ -80,10 +83,32 @@ def last_number(but):
     return max((int(a or b) for t in texts for a, b in NUMBER.findall(t)), default=0)
 
 
+def untee(raw):
+    """The entries of a tee's file as a recorder writes them, without those it left empty."""
+    out = []
+    for entry in map(json.loads, raw.splitlines()):
+        if entry["d"] not in "<>" or not (out or entry.get("m") == "turn/start"):
+            continue
+        result = {"error": entry["e"]} if entry.get("e") else {"result": entry.get("r")}
+        if "answer" in entry:
+            msg = {"id": entry["answer"], **result}
+        elif "re" in entry:
+            msg = {"id": entry["rid"], **result}
+        elif "p" in entry:
+            own = {k: v for k, v in entry["p"].items() if k != "_delta_len"}  # a note of the tee
+            msg = {"method": entry["m"], "params": own}
+            if entry.get("id") is not None:
+                msg["id"] = entry["id"]
+        else:
+            continue
+        out.append({"dir": "send" if entry["d"] == ">" else "recv", "msg": msg})
+    return out
+
+
 def convert(raw):
     dropped, out = set(), []
-    for line in raw.splitlines():
-        entry = json.loads(line)
+    is_tee = "d" in json.loads(raw.split("\n", 1)[0])
+    for entry in untee(raw) if is_tee else map(json.loads, raw.splitlines()):
         msg = entry["msg"]
         if entry["dir"] not in ("send", "recv") or not isinstance(msg, dict):
             continue

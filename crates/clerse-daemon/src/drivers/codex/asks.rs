@@ -2,7 +2,7 @@
 //! something can only be denied (ADR 0029).
 
 use super::diff::file_patch;
-use super::translate::{Ask, AskKind, InputQuestion};
+use super::translate::{Ask, AskKind, InputQuestion, ToolOutcome};
 use super::wire::{Answer, ChangeKind};
 use crate::control::permissions::{AWAY, No};
 use crate::drivers::event::{self, ALWAYS_COVERS, AskId};
@@ -129,6 +129,10 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     let new = rest.filter(|(key, value)| !value.is_null() && !known(key, value));
     (ask.details).extend(new.map(|(key, value)| format!("Codex also says: {key} = {value}")));
     ask
+}
+
+pub(super) fn approves_a_call(questions: &[InputQuestion]) -> bool {
+    questions.iter().any(|q| q.id.starts_with(APPROVAL_ID))
 }
 
 /// The id of such a question ends in that of the call.
@@ -313,7 +317,7 @@ fn no_answer(questions: &[InputQuestion]) -> Option<NoAnswer> {
     let ids: HashSet<_> = questions.iter().map(|q| &q.id).collect();
     if any(|q| q.is_secret) {
         Some(NoAnswer::Secret)
-    } else if any(|q| q.id.starts_with(APPROVAL_ID)) || questions.iter().any(lasting) {
+    } else if approves_a_call(questions) || questions.iter().any(lasting) {
         Some(NoAnswer::Approves)
     } else if ids.len() != questions.len()
         || questions.is_empty()
@@ -371,6 +375,23 @@ pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) ->
 pub(super) fn away(questions: &[InputQuestion]) -> Option<Answer> {
     let says = |q: &InputQuestion| (q.id.clone(), vec![AWAY.to_owned()]);
     (no_answer(questions).is_none()).then(|| Answer::Choices(questions.iter().map(says).collect()))
+}
+
+/// What the reply keeps of the answer to these questions, in the words of Claude's
+/// (`execution/history.rs` reads them).
+pub(super) fn result(questions: &[InputQuestion], answer: &Answer) -> (ToolOutcome, String) {
+    let Answer::Choices(given) = answer else {
+        return (ToolOutcome::Declined, String::new());
+    };
+    if away(questions).as_ref() == Some(answer) {
+        return (ToolOutcome::Done, AWAY.to_owned());
+    }
+    let told = questions.iter().zip(titles(questions));
+    let told = told.filter_map(|(q, title)| {
+        let said = given.get(&q.id)?.join(", ");
+        Some(format!("\"{title}\"=\"{said}\""))
+    });
+    (ToolOutcome::Done, told.collect::<Vec<_>>().join(", "))
 }
 
 pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {

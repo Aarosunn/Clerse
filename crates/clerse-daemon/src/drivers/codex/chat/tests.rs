@@ -7,7 +7,7 @@ use crate::control::permissions::AWAY;
 use crate::data::store::Store;
 use crate::drivers::Origin;
 use clerse_protocol::{Allow, AttachmentInput, Driver};
-use clerse_protocol::{ShellStatus, TaskStatus, ToolKind};
+use clerse_protocol::{ShellStatus, TaskStatus, ToolKind, ToolStop};
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -131,7 +131,27 @@ impl Chat {
         let method = "item/tool/requestUserInput";
         let ask = json!({ "id": id, "method": method, "params": params });
         self.codex.says(ask).await;
-        self.ask().await
+        let DriverEvent::ToolStart(call) = self.next().await else {
+            panic!("the question is not in the reply");
+        };
+        let ask = self.ask().await;
+        assert_eq!((call.id, call.kind), ("i".into(), ToolKind::Question));
+        assert_eq!(
+            (call.input, Some("i")),
+            (ask.input.clone(), ask.tool_id.as_deref())
+        );
+        ask
+    }
+
+    /// Codex says that request `id` needs no answer any more. What the reply then keeps of it.
+    async fn resolved(&mut self, id: i64) -> crate::drivers::event::ToolEnd {
+        let resolved = json!({ "requestId": id });
+        let method = "serverRequest/resolved";
+        self.codex.tells(method, "t", resolved).await;
+        match self.next().await {
+            DriverEvent::ToolEnd(end) => end,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn allow(&mut self, ask: AskId) {
@@ -754,10 +774,11 @@ async fn words_for_a_user_who_is_away_are_no_yes() {
     tokio::task::yield_now().await;
     chat.deny(ask, No::Away);
     tokio::task::yield_now().await;
-    let resolved = json!({ "requestId": 6 });
-    chat.codex
-        .tells("serverRequest/resolved", "t", resolved)
-        .await;
+    let end = chat.resolved(6).await;
+    assert_eq!(
+        (end.stopped, &end.output[..]),
+        (Some(ToolStop::DuringRun), "")
+    );
     assert_eq!(chat.codex.sent().await["method"], "model/list");
     chat.codex.is_quiet().await;
     let more = timeout(Duration::from_millis(100), chat.session.next()).await;
@@ -825,21 +846,28 @@ async fn a_question_gets_what_the_user_picked_or_a_no() {
     let answers = |answers: Value| Say::Allow {
         input: Some(json!({ "answers": answers })),
     };
-    for (say, heard, warned) in [
+    for (say, heard, warned, kept) in [
         (
             answers(json!({ "Which?": "A", "Which? (2)": "A" })),
             json!({ "answers": two }),
             false,
+            r#""Which?"="A", "Which? (2)"="A""#,
         ),
-        (answers(json!({ "Which?": "A" })), none.clone(), true),
-        (Say::Allow { input: None }, none.clone(), true),
-        (Say::Deny(No::Unanswered), none.clone(), false),
+        (
+            answers(json!({ "Which?": "A" })),
+            none.clone(),
+            true,
+            "declined",
+        ),
+        (Say::Allow { input: None }, none.clone(), true, "declined"),
+        (Say::Deny(No::Unanswered), none.clone(), false, "declined"),
         // As the user's own words would come, but they say themselves that they are not.
         (
             Say::Deny(No::Away),
             json!({ "answers": {
                 "a": { "answers": [AWAY] }, "b": { "answers": [AWAY] } } }),
             false,
+            AWAY,
         ),
     ] {
         let ask = chat.asks_two(5).await;
@@ -851,9 +879,9 @@ async fn a_question_gets_what_the_user_picked_or_a_no() {
         let sent = chat.codex.sent().await;
         assert_eq!(sent, json!({ "id": 5, "result": heard }));
         chat.codex.is_quiet().await;
-        let resolved = json!({ "requestId": 5 });
-        let method = "serverRequest/resolved";
-        chat.codex.tells(method, "t", resolved).await;
+        let end = chat.resolved(5).await;
+        assert_eq!((end.id, &end.output[..]), ("i".into(), kept));
+        assert_eq!(end.is_error, kept == "declined");
     }
 }
 

@@ -113,7 +113,7 @@ impl Shared {
                     from: from.clone(),
                     root,
                     request: request.clone(),
-                    answered: false,
+                    answer: None,
                 };
                 state.asks.insert(ask, open);
             }
@@ -194,12 +194,16 @@ impl Shared {
             }
             let mut messages = Vec::new();
             match event {
-                ThreadEvent::RequestResolved(id) => messages.extend(
-                    (state.asks)
-                        .extract_if(|_, ask| ask.id == id)
-                        .map(|(ask, _)| Message::AskGone(ask))
-                        .next(),
-                ),
+                ThreadEvent::RequestResolved(id) => {
+                    let gone = state.asks.extract_if(|_, ask| ask.id == id).next();
+                    if let Some((number, ask)) = gone {
+                        let is_question = matches!(ask.request, ServerRequest::UserInput(_));
+                        let answer = ask.answer.filter(|_| is_question);
+                        let answer = answer.map(|answer| Message::Answered(number, answer));
+                        messages.extend(answer);
+                        messages.push(Message::AskGone(number));
+                    }
+                }
                 event => messages.push(Message::Event(event)),
             }
             // The card goes, the edit changes, and the new card shows that.
@@ -233,7 +237,8 @@ impl Shared {
         let (first, unanswered) = {
             let mut state = self.state();
             let mut asks = state.asks.iter();
-            let Some((&number, open)) = asks.find(|(_, open)| open.id == *id && !open.answered)
+            let Some((&number, open)) =
+                asks.find(|(_, open)| open.id == *id && open.answer.is_none())
             else {
                 return false;
             };
@@ -241,7 +246,7 @@ impl Shared {
             let first = slot.map(|slot| (slot, open.from.clone(), Message::AskGone(number)));
             (
                 first,
-                state.take_asks(|open| open.id == *id && !open.answered),
+                state.take_asks(|open| open.id == *id && open.answer.is_none()),
             )
         };
         eprintln!("clerse-daemon: warn: codex: two asks with one id; both refused");
