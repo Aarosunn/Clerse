@@ -16,7 +16,9 @@ use crate::control::permissions::{Say, Verdict};
 use crate::drivers::codex::asks::{choices, words};
 use crate::drivers::event::{AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::rpc::event::usage;
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
+use crate::drivers::{
+    Gone, NotOpen, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users,
+};
 use crate::features::accounts::{self, Cli};
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
@@ -110,13 +112,17 @@ pub(super) fn launch(app: &App, cli: &Cli) -> Launch {
 }
 
 impl AcpSession {
-    pub(crate) async fn open(app: &Arc<App>, setup: &Setup, origin: &Origin) -> Result<Self, Gone> {
+    pub(crate) async fn open(
+        app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+    ) -> Result<Self, NotOpen> {
         let cli = &setup.cli;
         let Some(access) = access(&setup.purpose) else {
-            return Err(Gone {
+            return Err(NotOpen::Failed(Gone {
                 reason: EndReason::CliError,
                 message: format!("{NAME} cannot be used for this: nothing was sent"),
-            });
+            }));
         };
         let launch = launch(app, cli);
         let failed = |e: Error| Gone {
@@ -166,12 +172,12 @@ impl AcpSession {
         };
         if let Open::Resume { session_id } = &open {
             if !session.connection.agent().resume {
-                session.lost(format!("this version of {NAME} cannot go on with a chat"));
-                return Ok(session);
+                let why = format!("this version of {NAME} cannot go on with a chat");
+                return Err(NotOpen::SessionGone(why));
             }
             if session.connection.has_open(session_id) {
-                session.lost("another chat goes on with this conversation".into());
-                return Ok(session);
+                let why = "another chat goes on with this conversation";
+                return Err(NotOpen::SessionGone(why.into()));
             }
         }
         let options = session.options(None, None);
@@ -196,10 +202,9 @@ impl AcpSession {
                         }
                     ) && !is_signed_out(&e) =>
             {
-                let why = app.agy.explain(&launch, &e);
-                session.lost(why);
+                return Err(NotOpen::SessionGone(app.agy.explain(&launch, &e)));
             }
-            Err(e) => return Err(failed(e)),
+            Err(e) => return Err(failed(e).into()),
         }
         Ok(session)
     }

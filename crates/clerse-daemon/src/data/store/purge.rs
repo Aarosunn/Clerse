@@ -48,6 +48,7 @@ impl Store {
                  SELECT 'node:' || id FROM purge
              );
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
+             UPDATE deny_notes SET taken_by = NULL WHERE taken_by IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
              UPDATE nodes SET made_from = NULL WHERE made_from IN purge;
@@ -57,6 +58,11 @@ impl Store {
              DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
+        tx.execute(
+            "DELETE FROM deny_notes WHERE aside_id IN (
+                 SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
+            [cutoff],
+        )?;
         let asides = tx.execute(
             "DELETE FROM asides WHERE deleted_at < ?1 OR node_id IN purge",
             [cutoff],
