@@ -457,16 +457,19 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         });
     }
     let mut waiting = false;
-    let folder = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n));
+    let with_cleared = line.last().map_or(&[][..], chain);
+    let asks_here = |id: NodeId| {
+        let shown = visible_nodes.iter().any(|n| n.id == id);
+        shown || with_cleared.iter().any(|&i| model.nodes[i].id == id)
+    };
+    let folder = model.folder_card(asks_here);
     if let Some((from, card, later)) = folder {
         waiting = true;
         nodes_of.push(from);
         items.push(Item::Folder(card.clone(), later));
     }
     for req in &model.permissions {
-        if Some(req.project_id) != model.project
-            || !visible_nodes.iter().any(|n| n.id == req.node_id)
-        {
+        if Some(req.project_id) != model.project || !asks_here(req.node_id) {
             continue;
         }
         waiting = true;
