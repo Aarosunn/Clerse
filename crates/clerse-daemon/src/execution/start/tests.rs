@@ -33,6 +33,7 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
         options: TurnOptions::default(),
         attachments: vec![],
         send_id: None,
+        goes_on: false,
     };
     let send = |ends: Option<&Node>| {
         let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -56,6 +57,7 @@ fn send_from(node_id: NodeId) -> Request {
         options: TurnOptions::default(),
         attachments: vec![],
         send_id: None,
+        goes_on: false,
     }
 }
 
@@ -155,6 +157,54 @@ async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
 }
 
 #[tokio::test]
+async fn a_send_that_goes_on_is_refused_once_something_follows() {
+    let (_dir, app, [.., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let draft = NodeContent {
+        branch_head: true,
+        ..Default::default()
+    };
+    let draft = (app.store)
+        .insert_node(project, Some(answer), Role::User, NodeStatus::Draft, draft)
+        .unwrap();
+    let window = format!("window:{}", draft.id);
+    (app.store)
+        .set_setting(&window, "permission_mode", &serde_json::json!("auto"))
+        .unwrap();
+    let send = |node_id, goes_on| {
+        let asked = Request {
+            goes_on,
+            ..send_from(node_id)
+        };
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        claim(&app, &mut place, wrong)
+            .map(|_| place.head)
+            .map_err(|e| e.code)
+    };
+    assert!(send(answer, true).unwrap().is_some());
+    assert_eq!(send(draft.id, true), Ok(Some(draft.id)));
+
+    (app.store)
+        .insert_node(
+            project,
+            Some(answer),
+            Role::User,
+            NodeStatus::Done,
+            NodeContent::default(),
+        )
+        .unwrap();
+    assert_eq!(send(answer, true), Err(ErrorCode::WentOn));
+    assert_eq!(send(answer, false), Ok(None), "a direct fork");
+    assert_eq!(send(draft.id, true), Ok(Some(draft.id)));
+
+    let mut filled = app.store.get_node(draft.id).unwrap().unwrap();
+    filled.status = NodeStatus::Done;
+    app.store.save_node(&filled).unwrap();
+    assert_eq!(send(draft.id, true), Err(ErrorCode::WentOn));
+    assert_eq!(send(draft.id, false), Err(ErrorCode::BadRequest));
+}
+
+#[tokio::test]
 async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own() {
     let (_dir, app, [chat, _, _, answer]) = chat();
     let project = app.store.get_node(answer).unwrap().unwrap().project_id;
@@ -235,6 +285,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             options: TurnOptions::default(),
             attachments: vec![],
             send_id: None,
+            goes_on: false,
         };
         let (plan, peak) = crate::memory::counted::peak(|| {
             let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -301,6 +352,7 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
             options: TurnOptions::default(),
             attachments: vec![],
             send_id: None,
+            goes_on: false,
         };
         assert!(begin_turn(&app, asked).is_err());
     }
@@ -341,6 +393,7 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
         options: TurnOptions::default(),
         attachments: vec![],
         send_id: None,
+        goes_on: false,
     };
     let (mut place, wrong) = find(&app, &asked).unwrap();
     assert!(place.head.is_none());

@@ -516,6 +516,7 @@ fn message(node_id: i64, size: usize) -> Call {
         prompt: "x".repeat(size),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     }
 }
 

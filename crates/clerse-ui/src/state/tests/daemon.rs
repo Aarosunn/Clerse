@@ -263,6 +263,7 @@ fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
         prompt: "old".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     m.select(Some(4));
     m.prompt.set("newer");
@@ -845,6 +846,7 @@ fn only_a_turn_start_marks_its_reply_followed() {
         prompt: "p".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     let mut reply = node(7, Some(6), Role::Assistant);
     reply.status = NodeStatus::Streaming;
@@ -1159,6 +1161,7 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
             prompt: "go".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         };
         m.batch_tokens(std::slice::from_ref(&call));
         m.on_lost(9, &call);
@@ -1191,6 +1194,7 @@ fn another_windows_message_is_not_taken_for_the_lost_one() {
             prompt: "go".into(),
             options: Default::default(),
             attachments: vec![att("a")],
+            goes_on: true,
         },
         Call::TurnResend {
             node_id: 3,

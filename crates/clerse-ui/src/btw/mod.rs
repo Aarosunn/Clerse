@@ -173,7 +173,11 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     let cut = answer.char_indices().nth(max * 25);
     let start = &answer[..cut.map_or(answer.len(), |(i, _)| i)];
     let line = (answer_blocks(start, plain, true).iter())
-        .map(ui::block_text)
+        .map(|b| match b {
+            Block::CodeBlock { text, .. } => text.clone(),
+            _ if plain => ui::block_text(b),
+            _ => ui::block_text(b).replace('\n', " "),
+        })
         .find(|t| !t.trim().is_empty());
     first_line(line.as_deref().unwrap_or(start), max)
 }

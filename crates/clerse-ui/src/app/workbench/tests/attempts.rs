@@ -722,6 +722,7 @@ fn an_undone_retry_moves_the_selection_and_the_next_prompt_to_the_old_turn(
             prompt: "go on".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
 }
@@ -814,6 +815,7 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
             prompt: "next".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
 }

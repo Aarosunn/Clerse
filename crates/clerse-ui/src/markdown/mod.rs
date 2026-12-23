@@ -193,6 +193,7 @@ struct Builder {
     lists: Vec<OpenList>,
     tasks: Vec<Option<bool>>,
     inl: Vec<Inline>,
+    in_heading: bool,
     bold: u32,
     italic: u32,
     strike: u32,
@@ -254,8 +255,8 @@ impl Builder {
             Event::End(tag) => self.end(tag),
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => self.push_text(&t, false),
             Event::Code(t) => self.push_text(&t, true),
-            Event::SoftBreak => self.push_text(" ", false),
-            Event::HardBreak => self.push_text("\n", false),
+            Event::SoftBreak if self.in_heading => self.push_text(" ", false),
+            Event::SoftBreak | Event::HardBreak => self.push_text("\n", false),
             Event::Rule => {
                 self.flush();
                 self.push_block(Block::Rule);
@@ -271,6 +272,7 @@ impl Builder {
 
     fn start(&mut self, tag: Tag) {
         match tag {
+            Tag::Heading { .. } => self.in_heading = true,
             Tag::Strong => self.bold += 1,
             Tag::Emphasis => self.italic += 1,
             Tag::Strikethrough => self.strike += 1,
@@ -332,6 +334,7 @@ impl Builder {
             }
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             TagEnd::Heading(level) => {
+                self.in_heading = false;
                 let inlines = std::mem::take(&mut self.inl);
                 self.push_block(Block::Heading {
                     level: level as u8,

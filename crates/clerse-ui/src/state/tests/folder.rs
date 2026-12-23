@@ -7,6 +7,7 @@ fn send(node_id: NodeId, prompt: &str) -> Call {
         prompt: prompt.into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     }
 }
 

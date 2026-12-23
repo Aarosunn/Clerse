@@ -182,6 +182,9 @@ async fn an_agents_end_becomes_a_reply_and_the_other_agent_goes_on() {
     );
     let busy = c.start(reply.id, "meanwhile").await.unwrap_err();
     assert_eq!(busy.0, "busy");
+    let late = json!({"node_id": first, "prompt": "meanwhile", "goes_on": true});
+    let late = c.try_call("turn.send", late).await.unwrap_err();
+    assert_eq!(late.0, "went_on");
     allow(&mut c, card.request_id).await;
     c.finished(reply.id).await;
 

@@ -1,4 +1,6 @@
+use super::daemon::turn_from;
 use super::*;
+use crate::chat::queue::{Held, Next, Until};
 
 impl Model {
     /// What the nearest user turn at or above `from` ran with (ADR 0006). The first account is the
@@ -53,6 +55,7 @@ impl Model {
             prompt: message.text,
             options: self.turn_options.clone(),
             attachments: message.files,
+            goes_on: true,
         })
     }
 
@@ -106,6 +109,7 @@ impl Model {
                     prompt,
                     options: self.turn_options.clone(),
                     attachments: std::mem::take(&mut self.attachments),
+                    goes_on: true,
                 };
                 self.turn(call)
             }
@@ -141,6 +145,43 @@ impl Model {
         let tip = self.line_of(id)?.tip;
         let node = &self.nodes[self.index_of(tip)?];
         (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
+    }
+
+    pub(crate) fn waits_for(&self, at: NodeId) -> Option<(NodeId, Until)> {
+        let tip = self.own_line(at)?.tip;
+        let runs = (self.message(tip)).is_some_and(|n| n.status == NodeStatus::Streaming);
+        if runs {
+            return Some((tip, Until::ReplyEnds));
+        }
+        let sent = (self.turns_out.iter()).any(|o| self.one_window(o.from, at));
+        sent.then_some((tip, Until::SendIsAnswered))
+    }
+
+    pub(crate) fn next_of(&self, held: &Held) -> Next {
+        let Some(line) = self.own_line(held.node) else {
+            let gone = held.until != Until::ReplyEnds && self.nodes_of == Some(held.project);
+            return if gone { Next::GiveBack } else { Next::Wait };
+        };
+        let on_its_way = || {
+            let lost = self.lost_sends.iter().map(|(_, call)| call);
+            let mut kept = self.turns_kept().chain(self.folder_kept()).chain(lost);
+            self.turns_out
+                .iter()
+                .any(|o| self.one_window(o.from, held.node))
+                || kept.any(|c| turn_from(c).is_some_and(|n| self.one_window(n, held.node)))
+        };
+        let is_over = |id| (self.message(id)).is_some_and(|n| n.status == NodeStatus::Done);
+        match held.until {
+            Until::ReplyEnds if !is_over(held.node) => return Next::Wait,
+            Until::SendIsAnswered if on_its_way() => return Next::Wait,
+            _ => {}
+        }
+        let replies = (self.message(line.tip)).is_some_and(|n| n.role == Role::Assistant);
+        match held.until {
+            _ if line.tip != held.node && replies => Next::Follow(line.tip),
+            Until::SendIsAnswered => Next::GiveBack,
+            Until::ReplyEnds | Until::MoreIsHeard => Next::Wait,
+        }
     }
 
     pub(super) fn standing(&self, id: NodeId) -> NodeId {

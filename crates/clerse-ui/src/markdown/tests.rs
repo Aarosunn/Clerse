@@ -58,13 +58,43 @@ fn codes_for_a_terminal_are_not_drawn() {
 }
 
 #[test]
+fn a_line_break_is_drawn_in_text_items_and_quotes_but_not_in_a_heading() {
+    for streaming in [false, true] {
+        assert_eq!(
+            parse("1\n2\n**3**", streaming),
+            vec![p(vec![
+                t("1\n2\n"),
+                Inline {
+                    bold: true,
+                    ..t("3")
+                }
+            ])]
+        );
+        assert_eq!(
+            parse("> a\n> b", streaming),
+            vec![Block::Quote(vec![p(vec![t("a\nb")])])]
+        );
+        let list = parse("- a\n  b", streaming);
+        let [Block::List { items, .. }] = &list[..] else {
+            panic!("{list:?}")
+        };
+        assert_eq!(items[0].blocks, vec![p(vec![t("a\nb")])]);
+        let inlines = vec![t("a b")];
+        assert_eq!(
+            parse("a\nb\n===\n", streaming),
+            vec![Block::Heading { level: 1, inlines }]
+        );
+    }
+}
+
+#[test]
 fn paragraph_and_breaks() {
     assert_eq!(
         parse(
             "one
 two", false
         ),
-        vec![p(vec![t("one two")])]
+        vec![p(vec![t("one\ntwo")])]
     );
     assert_eq!(
         parse(
@@ -74,6 +104,7 @@ two",
         ),
         vec![p(vec![t("one\ntwo")])]
     );
+    assert_eq!(parse("a \nb", false), vec![p(vec![t("a\nb")])]);
     assert_eq!(parse("a\n\nb", false).len(), 2);
     assert!(parse("", false).is_empty());
 }
