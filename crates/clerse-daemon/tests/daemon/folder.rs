@@ -375,6 +375,29 @@ async fn an_agent_asks_again_when_the_answer_was_not_for_the_files_as_they_are()
 }
 
 #[tokio::test]
+async fn an_agent_goes_on_when_the_files_are_again_those_with_a_yes() {
+    let task = json!({"name": "n", "task": "t"});
+    let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+    add_hook(&env.proj());
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    say(&mut c, pid, "yes").await;
+    calls(&mut c, root, "go", 1).await;
+    let settings = env.proj().join(".claude/settings.json");
+    let approved = std::fs::read(&settings).unwrap();
+    std::fs::write(&settings, r#"{"apiKeyHelper": "./other.sh"}"#).unwrap();
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&task).await.unwrap();
+    c.wait_event(waits(id)).await;
+    std::fs::write(&settings, approved).unwrap();
+    let now = c.call("folder.get", json!({"project_id": pid})).await;
+    assert_eq!(now["claude"], "yes");
+    let goes = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
+    c.wait_event(goes).await;
+    crate::spawned::until("it runs", || processes(&env).len() == 2).await;
+}
+
+#[tokio::test]
 async fn an_agent_that_waits_for_the_answer_ends_with_its_reply() {
     let task = json!({"name": "n", "task": "t"});
     let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
