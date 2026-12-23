@@ -16,6 +16,7 @@ const STAYS: Duration = Duration::from_secs(5);
 
 pub(super) struct Shown {
     bytes: Arc<[u8]>,
+    size: Option<(u32, u32)>,
     /// `None`: of a type gpui cannot draw.
     picture: Option<(Arc<Image>, Entity<Held>)>,
 }
@@ -77,8 +78,13 @@ impl ThreadWindow {
         let image = image_format(media_type).map(|f| Image::from_bytes(f, bytes.0.to_vec()));
         self.picture = Some(Shown {
             bytes: bytes.0.clone(),
+            size: crate::viewer::image_dimensions(&bytes.0),
             picture: image.map(|i| hold(i, cx)),
         });
+    }
+
+    pub(super) fn picture_size(&self) -> Option<(u32, u32)> {
+        self.picture.as_ref()?.size
     }
 
     pub(super) fn picture(&self) -> Option<Arc<Image>> {

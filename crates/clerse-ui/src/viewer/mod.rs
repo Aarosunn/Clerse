@@ -310,80 +310,15 @@ fn hash_str(s: &str) -> u64 {
     h.finish()
 }
 
+/// Of the picture as it is stored, before the turn its camera asks for. Not for each draw: a JPEG is
+/// read to its end.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4) + height(4)
-    if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
-        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
-        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    // GIF: "GIF87a" / "GIF89a" + width(2 LE) + height(2 LE)
-    if bytes.len() >= 10 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
-        let w = u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32;
-        let h = u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32;
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    // WebP: "RIFF" + size(4) + "WEBP" + chunk("VP8 "|"VP8L"|"VP8X")
-    if bytes.len() >= 30 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        match &bytes[12..16] {
-            b"VP8 " => {
-                let w = (u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3FFF) as u32;
-                let h = (u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3FFF) as u32;
-                return (w > 0 && h > 0).then_some((w, h));
-            }
-            b"VP8L" => {
-                let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
-                let w = (bits & 0x3FFF) + 1;
-                let h = ((bits >> 14) & 0x3FFF) + 1;
-                return Some((w, h));
-            }
-            b"VP8X" => {
-                let w = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1;
-                let h = u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]) + 1;
-                return Some((w, h));
-            }
-            _ => {}
-        }
-    }
-    // JPEG: SOI (FF D8) followed by markers until SOF0..SOF15 (excluding DHT/JPG/DAC).
-    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
-        let mut i = 2;
-        while i + 4 <= bytes.len() {
-            if bytes[i] != 0xFF {
-                break;
-            }
-            while i < bytes.len() && bytes[i] == 0xFF {
-                i += 1;
-            }
-            if i >= bytes.len() {
-                break;
-            }
-            let marker = bytes[i];
-            i += 1;
-            if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
-                continue;
-            }
-            if i + 2 > bytes.len() {
-                break;
-            }
-            let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-            if len < 2 || i + len > bytes.len() {
-                break;
-            }
-            let is_sof = matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
-            if is_sof && len >= 7 {
-                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
-                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
-                return (w > 0 && h > 0).then_some((w, h));
-            }
-            i += len;
-        }
-    }
-    None
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    reader.with_guessed_format().ok()?.into_dimensions().ok()
 }
 
-pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
-    match image_dimensions(bytes) {
+pub fn image_bar_label(name: &str, size: Option<(u32, u32)>) -> String {
+    match size {
         Some((w, h)) => format!("{name} · {w}×{h}"),
         None => name.to_string(),
     }

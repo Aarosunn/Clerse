@@ -401,15 +401,22 @@ fn image_bar_label_formats_dimensions_and_canvas_image_fixture_has_no_diff_badge
     let dims = image_dimensions(png).expect("PNG dimensions");
     assert!(dims.0 > 0 && dims.1 > 0);
     assert_eq!(
-        image_bar_label("ref-t3code.png", png),
+        image_bar_label("ref-t3code.png", Some(dims)),
         format!("ref-t3code.png · {}×{}", dims.0, dims.1)
     );
-    assert_eq!(image_bar_label("broken.png", b"not-an-image"), "broken.png");
+    assert_eq!(image_dimensions(b"not-an-image"), None);
+    assert_eq!(image_bar_label("broken.png", None), "broken.png");
 
-    let mut gif = *b"GIF89a\x40\x01\xF0\x00";
-    assert_eq!(image_dimensions(&gif), Some((320, 240)));
-    gif[0] = b'X';
-    assert_eq!(image_dimensions(&gif), None);
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    for format in [Gif, Jpeg, Png, WebP] {
+        let mut file = std::io::Cursor::new(vec![]);
+        let picture = image::DynamicImage::new_rgb8(320, 240);
+        picture.write_to(&mut file, format).unwrap();
+        let mut bytes = file.into_inner();
+        assert_eq!(image_dimensions(&bytes), Some((320, 240)), "{format:?}");
+        bytes[0] = b'X';
+        assert_eq!(image_dimensions(&bytes), None, "{format:?}");
+    }
 
     let scene = crate::fixtures::load("canvas-image").expect("canvas-image fixture");
     let img_win = scene
