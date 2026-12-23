@@ -270,7 +270,7 @@ impl Workbench {
     }
 
     fn seed_history(&mut self, key: WinId) {
-        let needs = self.history.get(&key).is_none_or(|h| h.is_empty());
+        let needs = self.history.get(&key).is_none_or(crate::chat::SentHistory::is_empty);
         if !needs {
             return;
         }
@@ -301,7 +301,7 @@ impl Workbench {
         let key = self.history_key();
         if step < 0
             && current.is_empty()
-            && !self.history.get(&key).is_some_and(|h| h.is_walking())
+            && !self.history.get(&key).is_some_and(crate::chat::SentHistory::is_walking)
             && let Some(win) = self.composer_win
         {
             if let Some(message) = self.queue.pop_last(win) {
