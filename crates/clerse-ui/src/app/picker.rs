@@ -41,9 +41,9 @@ impl Now {
         let shown = || {
             let a = account(accounts, id).filter(|_| id == own.account)?;
             let raw = own.model.as_deref()?.trim();
-            let bare = raw.split('[').next().unwrap_or(raw);
-            (a.every_model())
-                .find(|m| m.id.eq_ignore_ascii_case(raw) || m.id.eq_ignore_ascii_case(bare))
+            let named = model_display(accounts, id, raw);
+            (a.every_model().find(|m| m.id.eq_ignore_ascii_case(raw)))
+                .or_else(|| a.every_model().find(|m| m.name == named))
                 .map(|m| m.id.clone())
         };
         Now {

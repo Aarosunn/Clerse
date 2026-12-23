@@ -132,6 +132,17 @@ fn two_models_of_one_name_open_on_the_chats_own() {
 }
 
 #[test]
+fn a_model_the_cli_names_in_full_opens_on_its_row() {
+    let mut c = controls();
+    let full = Own {
+        model: Some("claude-sonnet-5-5".into()),
+        ..Own::first("Sonnet 5.5")
+    };
+    c.apply(c.hit(Hit::Model, 1, full));
+    assert_eq!(at(&c), (0, Mod(2)));
+}
+
+#[test]
 fn the_rows_are_the_same_for_every_account_shown_and_the_levels_the_own_models() {
     let mut c = controls();
     open(&mut c, 1, "Opus 5.5");
