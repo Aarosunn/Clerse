@@ -35,8 +35,8 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
         };
         sent_all(&wb, cx).iter().filter_map(of).collect::<Vec<_>>()
     };
-    // Claude's always: the daemon knows whether they are still right.
-    assert_eq!(asked(cx), [1, 2, AGY.1]);
+    // Of every account: the daemon knows whether its list is still right.
+    assert_eq!(asked(cx), [1, 2, AGY.1, 4]);
     click_on_drawn(cx, "picker-account-2");
     let models = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -54,7 +54,7 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     camera_saved(&wb, cx);
     sent(&wb, cx);
     click_on_drawn(cx, "composer-model");
-    assert_eq!(asked(cx), [1, 2], "its own are known now");
+    assert_eq!(asked(cx), [1, 2, AGY.1, 4], "each time");
 }
 
 /// Picked for the next message, so that is what the pill is about.

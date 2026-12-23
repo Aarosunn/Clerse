@@ -7,7 +7,7 @@ use crate::drivers::{self, acp, claude, codex};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::features::models;
-use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
+use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, Model, RpcError};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -119,6 +119,14 @@ fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
         .unwrap_or_else(codex::command::installed)
 }
 
+/// `said`, or if its CLI has not said its models since the daemon started, what it said last.
+fn or_kept(app: &App, id: AccountId, said: Vec<Model>) -> Vec<Model> {
+    match said.is_empty() {
+        true => models::kept(app, id),
+        false => said,
+    }
+}
+
 fn full(app: &App, a: AccountRow) -> Account {
     let (mut auto_asks, mut older_models) = (false, vec![]);
     let (cli_version, models) = match a.driver {
@@ -126,14 +134,14 @@ fn full(app: &App, a: AccountRow) -> Account {
             let bin = codex_bin(app, &a);
             let version = app.codex.version(&bin).map(|v| v.shown());
             let folder = a.config_dir.as_deref().map(Path::new);
-            (version, app.codex.models(&bin, folder))
+            (version, or_kept(app, a.id, app.codex.models(&bin, folder)))
         }
         Driver::Antigravity => {
             let folder = a.config_dir.as_deref().map(Path::new);
             let bin = agy_bin(app, &a).unwrap_or_default();
             let known = app.agy.known(&bin, folder);
             auto_asks = known.auto_asks;
-            (known.version(), known.models)
+            (known.version(), or_kept(app, a.id, known.models))
         }
         Driver::Claude => {
             let list = models::of(app, a.id);
@@ -162,20 +170,20 @@ pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
 }
 
-/// `account.models`: asks an Antigravity that has not said its models, and a Claude whose models are
-/// due. Codex says them with a chat.
+/// `account.models`: asks an Antigravity or a Codex that has not said its models since the daemon
+/// started, and a Claude whose models are due.
 pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> {
     let driver = row(app, id)?.driver;
-    if !matches!(driver, Driver::Antigravity | Driver::Claude) {
+    if driver == Driver::Unknown {
         return Ok(());
     }
     app.not_stopping()?;
     let cli = cli(app, id)?;
-    if driver == Driver::Claude {
-        models::ask(app, &cli);
-    } else {
-        let app_c = app.clone();
-        app.spawn(async move { acp::learn_models(&app_c, &cli).await });
+    let app_c = app.clone();
+    match driver {
+        Driver::Claude => models::ask(app, &cli),
+        Driver::Codex => app.spawn(async move { codex::learn_models(&app_c, &cli).await }),
+        _ => app.spawn(async move { acp::learn_models(&app_c, &cli).await }),
     }
     Ok(())
 }
@@ -277,7 +285,11 @@ pub(crate) fn tell_news(app: &Arc<App>) {
                 return;
             }
             let _order = app_c.account_changes();
-            if let Err(e) = changed(&app_c) {
+            let told = list(&app_c).map(|accounts| {
+                accounts.iter().for_each(|a| models::keep(&app_c, a));
+                app_c.emit_to_all(Event::AccountsUpdated { accounts });
+            });
+            if let Err(e) = told {
                 eprintln!("clerse-daemon: could not send the accounts: {}", e.message);
             }
         }

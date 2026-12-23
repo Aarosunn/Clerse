@@ -128,7 +128,8 @@ def seed(work, chats):
         w.join()
     if failed:
         sys.exit(f"soak: the seed failed: {failed[0]}")
-    first.call("settings.set", scope="global", key="max_concurrent_turns", value=None)
+    # A new connection: the daemon has let go of the first, which read nothing meanwhile.
+    Client(f"{work}/clerse.sock").call("settings.set", scope="global", key="max_concurrent_turns", value=None)
 
 
 class Soak:

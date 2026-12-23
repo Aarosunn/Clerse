@@ -66,8 +66,6 @@ pub enum Event {
         used: u64,
         max: Option<u64>,
     },
-    /// The conversation was compacted.
-    Compacted,
     /// The agent answers with this model from now on. Mostly nobody asked for it.
     Model(String),
     /// The agent runs in this mode from now on, in its own word. It can allow more than the mode

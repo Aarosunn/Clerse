@@ -127,7 +127,7 @@ fn a_branch_on_another_account_starts_with_it() {
 fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     let texts = |m: &Model| {
         let w = window(m, 1);
-        (w.mode.unwrap().1, w.about.unwrap().agent)
+        (w.mode.unwrap().1, w.about.unwrap().agent.to_string())
     };
     let mut m = chat([1, 1, 4]);
     assert_eq!(texts(&m), (Driver::Codex, "Codex".to_string()));
@@ -177,7 +177,8 @@ fn a_failed_reply_says_whose_cli_failed() {
             format!("Could not start Antigravity \u{b7} {quota}"),
         ),
         (4, Crashed, format!("Codex exited early \u{b7} {quota}")),
-        (3, CliError, quota.to_string()),
+        // An hour of the reader's clock says more than agy's words, which are in the tip.
+        (3, CliError, "Rate limited until Jan 4, 8:00".to_string()),
     ] {
         let mut m = chat([account; 3]);
         m.nodes[5].status = NodeStatus::Error;
@@ -186,10 +187,11 @@ fn a_failed_reply_says_whose_cli_failed() {
         let Body::Thread { items, .. } = &window(&m, 1).body else {
             panic!("a chat");
         };
+        let more = (end == CliError).then(|| quota.to_string());
         let failed = |it: &Item| {
             *it == Item::Failed {
                 why: says.clone(),
-                more: None,
+                more: more.clone(),
             }
         };
         assert!(items.iter().any(failed), "{says}: {items:?}");

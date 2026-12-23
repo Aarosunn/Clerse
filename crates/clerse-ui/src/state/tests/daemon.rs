@@ -596,6 +596,52 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
     }
 }
 
+/// Call ids are the CLI's own: two chats, or a chat and an agent, can have the same one.
+#[test]
+fn an_answer_marks_the_call_that_asked_and_no_other_with_its_id() {
+    use clerse_protocol::PermissionOutcome;
+    const AGENT: i64 = 7;
+    let call = || clerse_protocol::ToolCall {
+        id: "call_1".into(),
+        ..Default::default()
+    };
+    // Who asks: (the reply the request names, the agent), and which message has the call.
+    for (asks, agent, has) in [(4, None, 4), (4, Some(AGENT), 6)] {
+        let mut m = model();
+        let mut nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, None, Role::User),
+            node(4, Some(3), Role::Assistant),
+        ];
+        let mut own = node(6, None, Role::Assistant);
+        own.content.agent_id = Some(AGENT);
+        nodes[1].content.tools = vec![call()];
+        match agent {
+            None => nodes[3].content.tools = vec![call()],
+            Some(_) => own.content.tools = vec![call()],
+        }
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m.agent_chat_open(AGENT);
+        m.apply(Event::NodeCreated { node: own });
+        let mut req = permission("r1", "Bash", json!({}));
+        (req.node_id, req.agent_id) = (asks, agent);
+        m.apply(Event::ControlRequest(req));
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+            tool_use_id: Some("call_1".into()),
+            outcome: Some(PermissionOutcome::Allowed),
+            resolved_at: Some(5),
+            message: None,
+        });
+        let answered = |n: &&Node| n.content.tools.iter().any(|t| t.permission.is_some());
+        let marked: Vec<_> = m.messages().filter(answered).map(|n| n.id).collect();
+        assert_eq!(marked, [has]);
+    }
+}
+
 #[test]
 fn permission_respond_reply_removes_the_request() {
     for result in [Ok(json!(null)), Err(rpc(ErrorCode::NotFound))] {
@@ -1424,6 +1470,42 @@ fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     nodes[3].status = NodeStatus::Done;
     let usage = Call::ContextUsage { node_id: 4 };
     assert_eq!(m.on_response(&list, Ok(json!(nodes))), [usage]);
+}
+
+/// The meters were empty until one was clicked, although the daemon knows the numbers.
+#[test]
+fn the_context_of_every_window_is_read_when_a_workspace_opens() {
+    let mut m = Model::new("/p");
+    m.on_connected();
+    m.project = Some(1);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+        node(5, Some(2), Role::User),
+        node(6, Some(5), Role::Assistant),
+        node(7, None, Role::User),
+        node(8, Some(7), Role::Assistant),
+    ];
+    nodes[3].status = NodeStatus::Error;
+    nodes[4].content.branch_head = true;
+    nodes[7].status = NodeStatus::Streaming;
+    let list = Call::NodeList { project_id: 1 };
+    let asked = |calls: Vec<Call>| {
+        let of = |c: &Call| match c {
+            Call::ContextUsage { node_id } => Some(*node_id),
+            _ => None,
+        };
+        calls.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    // Of the chat its failed reply and the whole one before it, which the branch goes on from too;
+    // the reply that runs says its own when it ends.
+    assert_eq!(asked(m.on_response(&list, Ok(json!(nodes)))), [2, 4, 6]);
+    assert!(
+        asked(m.on_response(&list, Ok(json!(nodes)))).is_empty(),
+        "once"
+    );
 }
 
 /// REV2 D13: a list that is refused, or does not read, is not an empty canvas.

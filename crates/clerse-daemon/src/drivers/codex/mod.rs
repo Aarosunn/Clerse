@@ -78,7 +78,8 @@
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
 //! schema: file, permission, MCP and `requestUserInput` asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
-//! compaction, which is a turn with an id of its own and no items, and can be forked after.
+//! compaction we asked for, which is a turn with an id of its own and no items, and can be forked
+//! after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
 
 use crate::App;
 use crate::features::accounts::Cli;
@@ -117,6 +118,20 @@ pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>>
         .inspect_err(|e| eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, e)))
         .ok()?;
     Some(windows.into_iter().map(translate::usage_window).collect())
+}
+
+/// Asks Codex for the models of `cli`'s login, unless they are known: its running process, else one
+/// that ends with the answer. No thread is opened.
+pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
+    if !(app.codex.models(&cli.bin, cli.config_dir.as_deref())).is_empty() {
+        return;
+    }
+    let mut launch = command::Launch::new(&cli.bin, &app.data_dir);
+    launch.home = cli.config_dir.clone();
+    match app.codex.get(&launch, Default::default()).await {
+        Ok(connection) => app.codex.learn_models(&launch, &connection).await,
+        Err(e) => eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, &e)),
+    }
 }
 
 /// What Clerse gets out of Codex.

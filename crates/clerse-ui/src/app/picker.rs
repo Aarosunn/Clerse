@@ -11,7 +11,8 @@ use clerse_theme::components::{PickAt, PickerAccount, PickerRows, PickerView};
 
 use crate::derive::{agent_look, effort_label, model_display, with_account};
 
-/// The one row of an account whose models are not known (yet): its CLI picks.
+/// The one row of an account whose models are not known (yet): its CLI picks. The account the chat
+/// is on has what it runs on there ([`only_row`]).
 const DEFAULT_MODEL: &str = "Default";
 
 /// What a chat runs on while nobody picked: its last message's account, and the label its composer
@@ -96,14 +97,32 @@ fn with_model(a: &Account, m: usize, old: Option<&TurnOptions>) -> TurnOptions {
             efforts.last().cloned()
         }
     });
+    // The one row of an account without a list is what was picked there before.
+    let kept = || {
+        old.filter(|c| a.models.is_empty() && c.account_id == Some(a.id))
+            .and_then(|c| c.model.clone())
+    };
     TurnOptions {
         account_id: Some(a.id),
-        model: model.map(|m| m.id.clone()),
+        model: model.map(|m| m.id.clone()).or_else(kept),
         effort,
     }
 }
 
-fn rows(accounts: &[Account], now: &Now) -> PickerRows {
+/// The row of account `a` while its models are not known.
+fn only_row(a: &Account, own: &Own, now: &Now) -> String {
+    if let Some(picked) = now.model.as_ref().filter(|_| a.id == now.account) {
+        return picked.clone();
+    }
+    // A chat whose model is not known either has the name of its account as its label.
+    if a.id != own.account || own.label == a.name {
+        return DEFAULT_MODEL.into();
+    }
+    let of_it = format!(" \u{b7} {}", a.name);
+    own.label.strip_suffix(&of_it).unwrap_or(&own.label).into()
+}
+
+fn rows(accounts: &[Account], own: &Own, now: &Now) -> PickerRows {
     let levels = now.levels(accounts);
     let at = accounts.iter().position(|a| a.id == now.account);
     let model = at.and_then(|i| match accounts[i].models.as_slice() {
@@ -118,7 +137,7 @@ fn rows(accounts: &[Account], now: &Now) -> PickerRows {
                 look: agent_look(a.driver),
                 name: a.name.clone().into(),
                 models: match a.models.as_slice() {
-                    [] => vec![DEFAULT_MODEL.into()],
+                    [] => vec![only_row(a, own, now).into()],
                     models => models.iter().map(|m| m.name.clone().into()).collect(),
                 },
             })
@@ -162,7 +181,7 @@ impl Picker {
         if accounts.is_empty() {
             return None;
         }
-        let rows = rows(accounts, &Now::of(accounts, &own, choice));
+        let rows = rows(accounts, &own, &Now::of(accounts, &own, choice));
         // Nothing picked: on High, the usual level.
         let usual = || rows.levels.iter().position(|l| l.as_ref() == "High");
         let mut p = Picker {
@@ -300,7 +319,7 @@ impl Picker {
     /// the same account, model and level, wherever their rows went.
     pub fn follow(&mut self, old: &[Account], new: &[Account], choice: Option<&TurnOptions>) {
         let was = old.get(self.shown);
-        let made = rows(new, &Now::of(new, &self.own, choice));
+        let made = rows(new, &self.own, &Now::of(new, &self.own, choice));
         self.shown = (new.iter().position(|a| Some(a.id) == was.map(|w| w.id)))
             .or(made.account)
             .unwrap_or(0);
@@ -314,7 +333,12 @@ impl Picker {
             PickAt::Model(i) => {
                 let id = was.and_then(|a| a.models.get(i)).map(|m| &m.id);
                 let models = &new[self.shown].models;
-                PickAt::Model(models.iter().position(|m| Some(&m.id) == id).unwrap_or(0))
+                // From the one row there was before the list came, to the chat's model in it.
+                let own = made
+                    .model
+                    .filter(|_| id.is_none() && made.account == Some(self.shown));
+                let same = models.iter().position(|m| Some(&m.id) == id);
+                PickAt::Model(same.or(own).unwrap_or(0))
             }
             PickAt::Effort => PickAt::Effort,
             PickAt::Level(i) => level(i).map_or(PickAt::Effort, PickAt::Level),

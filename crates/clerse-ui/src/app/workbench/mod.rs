@@ -660,6 +660,21 @@ impl Workbench {
         }
     }
 
+    /// What the daemon says, as [`Self::with_live`]; each message marks what it can have changed.
+    pub(crate) fn hear(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        said: impl IntoIterator<Item = crate::app::client::Incoming>,
+    ) {
+        self.adopt_focus(window, cx);
+        if let Some(l) = self.live_mut() {
+            said.into_iter().for_each(|msg| l.on_incoming(msg));
+            self.pump_queue(cx);
+            self.follow_model(window, cx);
+        }
+    }
+
     /// Live top-level view (fixtures are always the canvas).
     pub fn view(&self) -> View {
         self.live_ref().map_or(View::Canvas, |l| l.model.view)

@@ -60,11 +60,7 @@ pub(crate) async fn pump(
         let batch = waiting.drain(..together(&waiting)).collect::<Vec<_>>();
         let ok = this.update_in(cx, |v, window, cx| {
             let t = std::time::Instant::now();
-            v.with_live(window, cx, |l| {
-                for msg in batch {
-                    l.on_incoming(msg);
-                }
-            });
+            v.hear(window, cx, batch);
             if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
                 s.handled(t);
             }
@@ -171,7 +167,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
     })
 }
 
-/// Marks the scene dirty once a second while a request is pending (its countdown ticks) or a
+/// Has the scene made again once a second while a request is pending (its countdown ticks) or a
 /// turn is running (its seconds tick on the tab); also flushes the frame stats once the turn
 /// has gone quiet.
 pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
@@ -199,7 +195,7 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     let now = unix_ms();
                     if l.model.ticks(now, drawn) {
                         drawn = now;
-                        l.dirty = true;
+                        l.touch([]);
                         cx.notify();
                     }
                 }

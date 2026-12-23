@@ -1058,6 +1058,56 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     assert_eq!(env.trim(), "env");
 }
 
+/// The picker had only "Default" until a chat had opened.
+#[tokio::test]
+async fn a_look_brings_the_models_of_codex_without_a_chat() {
+    let script = recorded("models-limits", 0..=4);
+    let mut chat = chat(&script).await;
+    let look = json!({ "account_id": chat.account });
+    assert_eq!(
+        chat.c.call("account.models", look.clone()).await,
+        Value::Null
+    );
+    let since = std::time::Instant::now();
+    loop {
+        let accounts = chat.c.call("account.list", json!({})).await;
+        let accounts: Vec<Account> = serde_json::from_value(accounts).unwrap();
+        let models = &accounts.last().unwrap().models;
+        if !models.is_empty() {
+            assert_eq!((models.len(), &models[0].name[..]), (9, "GPT-6.3-Astra"));
+            break;
+        }
+        assert!(since.elapsed().as_secs() < 10, "{}", chat.log());
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // Known now: no process starts for it again.
+    chat.c.call("account.models", look).await;
+    chat.c.call("account.list", json!({})).await;
+    let starts = |env: &Env| {
+        let log = std::fs::read_to_string(env.dir.path().join("codex.log")).unwrap();
+        log.matches("argv app-server").count()
+    };
+    assert_eq!(starts(&chat.env), 1);
+    assert!(chat.sent("thread/start").is_empty());
+
+    // The next daemon has them at once, and asks again when somebody looks.
+    let Chat { mut env, c, .. } = chat;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let accounts = c.call("account.list", json!({})).await;
+    let accounts: Vec<Account> = serde_json::from_value(accounts).unwrap();
+    assert_eq!(accounts.last().unwrap().models.len(), 9);
+    assert_eq!(starts(&env), 1);
+    let look = json!({ "account_id": accounts.last().unwrap().id });
+    c.call("account.models", look).await;
+    let since = std::time::Instant::now();
+    while starts(&env) < 2 {
+        assert!(since.elapsed().as_secs() < 10);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_codex_on_this_computer_gets_one_account_by_itself() {
     let mut env = Env::new("allow").await;

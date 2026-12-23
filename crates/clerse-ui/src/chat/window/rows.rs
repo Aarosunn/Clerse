@@ -199,7 +199,7 @@ mod tests {
         let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
         Rc::new(Win {
             body: Body::Thread {
-                items,
+                items: items.into(),
                 composer: Composer::Compact {
                     placeholder: String::new(),
                 },
