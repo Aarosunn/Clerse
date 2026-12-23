@@ -77,7 +77,8 @@ pub(crate) struct App {
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     workspace_changes: Mutex<()>,
-    view_changes: Mutex<()>,
+    /// How often each View's `item` was stored since the start, for `view.update`'s `conflict`.
+    view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
@@ -278,7 +279,10 @@ impl App {
         })
     }
 
-    pub(crate) fn view_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+    pub(crate) fn view_changes(
+        &self,
+    ) -> InOrder<std::sync::MutexGuard<'_, std::collections::HashMap<clerse_protocol::ViewId, u64>>>
+    {
         in_time::in_order(LockOrder::Views, || in_time::lock(&self.view_changes))
     }
 
@@ -559,7 +563,7 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
-            view_changes: Mutex::new(()),
+            view_changes: Default::default(),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),

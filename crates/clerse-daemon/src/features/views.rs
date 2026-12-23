@@ -6,8 +6,8 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, LeftOutView, Node, NodeId, NodeStatus, ProjectId, Role,
-    RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, Node, NodeId, NodeStatus,
+    ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -156,14 +156,25 @@ pub struct Patch {
     pub tile: bool,
 }
 
-pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
+/// Of `App::view_changes`, what one connection has read or stored itself.
+pub type Seen = HashMap<ViewId, u64>;
+
+pub fn update(app: &App, id: ViewId, patch: Patch, seen: &mut Seen) -> Result<View, RpcError> {
     if patch.unlink && patch.linked_id.is_some() {
         return Err(bad_request("give linked_id or unlink, not both"));
     }
     if patch.tile && patch.place.is_some() {
         return Err(bad_request("give place or tile, not both"));
     }
-    let _order = app.view_changes();
+    let mut written = app.view_changes();
+    let times = written.get(&id).copied().unwrap_or(0);
+    let item_changed = patch.item.is_some();
+    if item_changed && seen.get(&id).is_some_and(|s| *s != times) {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "another window changed this View: read it again",
+        ));
+    }
     let mut v = app
         .store
         .get_view(id)
@@ -192,8 +203,22 @@ pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
         v.place = None;
     }
     app.store.save_view(&mut v).map_err(internal)?;
+    if item_changed {
+        written.insert(id, times + 1);
+        seen.insert(id, times + 1);
+    }
     app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
+}
+
+/// The project's Views, each marked as read by the connection whose `seen` it is.
+pub fn list(app: &App, project_id: ProjectId, seen: &mut Seen) -> Result<Vec<View>, RpcError> {
+    let written = app.view_changes();
+    let views = app.store.list_views(project_id).map_err(internal)?;
+    for v in &views {
+        seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
+    }
+    Ok(views)
 }
 
 pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {

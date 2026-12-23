@@ -763,3 +763,39 @@ async fn a_deleted_branchs_card_keeps_its_call() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_note_changed_in_another_window_since_this_one_read_it_is_refused() {
+    let env = Env::new("allow").await;
+    let mut a = env.client().await;
+    let (pid, _root) = a.setup(&env.proj()).await;
+    let note = |text: &str| json!({"kind": "note", "title": "n", "text": text});
+    let made = a
+        .call(
+            "view.create",
+            json!({"project_id": pid, "item": note("one")}),
+        )
+        .await;
+    let id = made["id"].as_i64().unwrap();
+    let mut b = env.client().await;
+    b.call("view.list", json!({"project_id": pid})).await;
+    let write = |text: &str| json!({"view_id": id, "item": note(text)});
+    a.call("view.update", write("two")).await;
+    a.call("view.update", write("three")).await;
+    let refused = b.try_call("view.update", write("bee")).await.unwrap_err();
+    assert_eq!(refused.0, "conflict", "{refused:?}");
+    let place = json!({"view_id": id, "place": {"x": 1.0, "y": 2.0, "w": 30.0, "h": 40.0}});
+    b.call("view.update", place).await;
+    let listed = b.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0]["item"]["text"], "three");
+    assert_eq!(
+        b.call("view.update", write("bee")).await["item"]["text"],
+        "bee"
+    );
+    let mut never_read = env.client().await;
+    let last = never_read.call("view.update", write("last")).await;
+    assert_eq!(
+        last["item"]["text"], "last",
+        "a window that never read it writes over it"
+    );
+}
