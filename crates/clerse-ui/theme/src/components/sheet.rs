@@ -1,11 +1,8 @@
-//! Modal surfaces over the canvas: scrim, palette-style panel with one input row and key hints
-//! (misc-5), and a plain key-help sheet.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div};
 
-/// Dims everything behind a modal; fill the window with it.
+/// Fill the window with it.
 pub fn scrim() -> Div {
     div()
         .absolute()
@@ -15,7 +12,6 @@ pub fn scrim() -> Div {
         .bg(color_a(SCRIM_A))
 }
 
-/// The palette panel (misc-5): `width` design px, centred by the caller.
 pub fn palette_panel(width: f32) -> Div {
     div()
         .w(u(width))
@@ -29,7 +25,6 @@ pub fn palette_panel(width: f32) -> Div {
         .overflow_hidden()
 }
 
-/// The input row: a context chip (icon + label), the text slot, an `esc` keycap.
 pub fn palette_input_row(chip_icon: Icon, chip: &str, slot: impl IntoElement) -> Div {
     div()
         .h(u(58.))
@@ -68,7 +63,7 @@ pub fn palette_input_row(chip_icon: Icon, chip: &str, slot: impl IntoElement) ->
         .child(kbd("esc"))
 }
 
-/// Footer of key hints: (keycap, what it does) pairs, left to right.
+/// (keycap, what it does) pairs, left to right.
 pub fn palette_footer(hints: &[(&str, &str)]) -> Div {
     div()
         .h(u(36.))

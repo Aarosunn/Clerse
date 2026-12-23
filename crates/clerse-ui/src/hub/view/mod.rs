@@ -1,11 +1,3 @@
-//! The menu screen (menu-1) and its sheets, settings (misc-7) and Waiting (docs/artifact/menu.js
-//! `makeWaiting`), as one root view.
-//!
-//! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
-//! surface) and the status line. The main card's content gets 28 px side padding and 22 px top
-//! padding from here. Each screen module returns only that content. A sheet draws over a scrim
-//! at its own place.
-
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
 use crate::fixtures::menu as menu_fixtures;
@@ -33,70 +25,48 @@ impl gpui::EventEmitter<Click> for MenuView {}
 
 pub struct MenuView {
     scene: MenuScene,
-    /// What the settings sheet keeps by itself (fixture controls, the slider while dragged).
     local: SheetUi,
-    /// Icon sidebar: the row under the pointer (on its icon, on its bulge), and its list's scroll.
     side_on: (Option<SideItem>, Option<SideItem>),
     side_scroll: gpui::ScrollHandle,
     wait_scroll: gpui::ScrollHandle,
-    /// The canvas list's scroll and the cursor row it last brought into view.
     follow: table::Follow,
     page: table::Follow,
-    /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, Instant)>,
-    /// The sidebar the running slide started from: (collapsed, wide_anyway).
     slide_from: (bool, bool),
-    /// When the Hub was last entered: its logo turns into place from then.
     entered: Option<Instant>,
-    /// Collection rows whose count just grew, and when.
     bumped: Vec<(SideItem, Instant)>,
-    /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
     toast_at: Option<(u64, Instant)>,
-    /// Waiting's say line and "Copied" on screen: like `toast_at`.
     say_at: Option<(u64, Instant)>,
     copied_at: Option<(u64, Instant)>,
-    /// Where the pointer was at its last move.
     pointer: Option<Point<Pixels>>,
-    /// The name field that last closed: what it held, a serial, and when it was first drawn
-    /// closing (None: not yet). It slides up for [`motion::FIELD_OUT`] from that draw.
     field_closing: Option<(String, u64, Option<Instant>)>,
-    /// A newly selected Waiting row opening in place over [`motion::WAIT_OPEN`] (only when
-    /// switching rows while Waiting stays open, not on initial mount).
     wait_opening: Option<(String, u64, Instant)>,
-    /// An answered Waiting row collapsing out of the list for [`motion::WAIT_LEAVE_FOLD`] (None:
-    /// not yet drawn). Skipped when motion is disabled.
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
     /// How Waiting's open rows are laid out, as they were last drawn.
     wait_laid: waiting::Kept,
-    /// The collection row the pointer is on while a row is dragged, as its icon row and its
-    /// bulge each report it (see [`MenuView::report_over`]); only read while a drag is on.
     drop_over: (Option<SideItem>, Option<SideItem>),
 }
 
-/// The sidebar's name field as the scene has it (None: closed).
 fn name_field(s: &MenuScene) -> Option<&str> {
     s.screen.as_ref()?.shell.sidebar.name_field.as_deref()
 }
 
-/// A toggle's serial while its slide can still be playing: the animation's state is dropped when
-/// its element is not drawn, so an old serial would replay on reopen or resize. Afterwards `None`.
+/// gpui drops an animation's state when its element is not drawn (`with_element_state`), so an old
+/// serial would play again.
 fn playing(s: Option<(u64, Instant)>) -> Option<u64> {
     s.filter(|(_, at)| motion::since(*at) < Duration::from_millis(motion::SIDEBAR.ms + 50))
         .map(|(n, _)| n)
 }
 
-/// The sidebar's drawn state: collapsed, and opened in a narrow window anyway.
 fn side_state(s: &MenuScene) -> Option<(bool, bool)> {
     let sb = &s.screen.as_ref()?.shell.sidebar;
     Some((sb.collapsed, sb.wide_anyway))
 }
 
-/// Something lies over the sidebar: a sheet or the keys.
 fn covered(s: &MenuScene) -> bool {
     s.overlay.is_some() || s.keys.is_some()
 }
 
-/// The collections whose count is higher in `new` than in `old` (canvases were moved in).
 fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
     let rows = |s: &MenuScene| {
         s.screen
@@ -117,58 +87,33 @@ fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
         .collect()
 }
 
-/// `&str` to `SharedString`, for the screens.
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
-/// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
-/// the workbench hands it to `Model::menu_click` -> `hub::live::click` -> `Action`, the same
-/// actions the keys produce. A control the model knows nothing of (the slider while it moves)
-/// is applied to this view's own [`SheetUi`].
 #[derive(Clone)]
 pub struct Tx {
     me: WeakEntity<MenuView>,
-    /// The icon sidebar's row the pointer is on (its bulge shows), see `shell::icon_sidebar`.
     pub hot: Option<SideItem>,
-    /// The collapsed sidebar list's scroll, so the bulge follows its row.
     pub scroll: gpui::ScrollHandle,
-    /// The Waiting list's scroll, for its thumb.
     pub wait_scroll: gpui::ScrollHandle,
-    /// The canvas list's scroll, which follows the cursor row.
     pub follow: table::Follow,
-    /// The Usage page's, which follows the row or the form that has the keys.
     pub page: table::Follow,
-    /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
-    /// The sidebar state the slide starts from: (collapsed, wide_anyway).
     pub slide_from: (bool, bool),
-    /// The labelled sidebar's text opacity: below 1 while an expanding sidebar's labels wait and
-    /// fade in.
     pub ink: f32,
-    /// Collection counts that just grew, and how far into their swell each is.
     pub bumps: Vec<(SideItem, f32)>,
-    /// How far (linear 0..1) the logo's turn into place is.
     pub turn: f32,
-    /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
-    /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
     pub drop: Option<SideItem>,
-    /// A sheet (Waiting, Settings, a `?` keys sheet) covers the sidebar (menu.css 369): no row
-    /// opens its bulge, which is deferred and would paint and take clicks above the dim.
     pub covered: bool,
 }
 
-/// What a row drag carries: the ghost's label (the canvas's name, or how many canvases go). The
-/// model holds what is dragged ([`Click::DragStart`]); a sidebar collection takes this type's
-/// drop and nothing else.
 pub struct RowDrag(pub SharedString);
 
-/// Where the ghost sits from the pointer, down and right, so it never covers the row under it.
 const GHOST_GAP: f32 = 14.;
 
-/// The drag's ghost (menu.js has the browser's default one): the label on the pill fill, set
-/// off from the pointer. gpui draws a drag view where the grab point of the row was, so `grab`
-/// is added back to put its corner at the pointer.
+/// gpui draws a drag's view at the pointer less where the row was grabbed (`cursor_offset`): `grab`
+/// is added back.
 pub struct DragGhost {
     label: SharedString,
     grab: Point<Pixels>,
@@ -176,7 +121,7 @@ pub struct DragGhost {
 
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Padding, not margin: a margin on the root view is not laid out.
+        // gpui does not lay out a margin on a root view.
         div()
             .pl(self.grab.x + gpui::px(GHOST_GAP))
             .pt(self.grab.y + gpui::px(GHOST_GAP))
@@ -195,12 +140,10 @@ impl Render for DragGhost {
 }
 
 impl Tx {
-    /// Send `c` to the model (emitted; delivered after the event being handled finishes).
     pub fn send(&self, c: Click, _: &mut Window, cx: &mut App) {
         self.me.update(cx, |_, cx| cx.emit(c)).ok();
     }
 
-    /// What motion does to row `item` of the labelled sidebar now.
     pub fn row_fx(&self, item: SideItem) -> RowFx {
         let bump = self.bumps.iter().find(|(i, _)| *i == item);
         RowFx {
@@ -209,8 +152,6 @@ impl Tx {
         }
     }
 
-    /// A click handler that sends `c`. The second press of a double click answers no request: it is
-    /// on the one after that by then.
     pub fn on(&self, c: Click) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let tx = self.clone();
         let once = matches!(&c, Click::Key(k) if k.answers());
@@ -221,9 +162,6 @@ impl Tx {
         }
     }
 
-    /// The pointer entered or left sidebar row `i` (`on_bulge`: its bulge rather than its icon).
-    /// The row is open while the pointer is on either, tracked apart so the order two hover events
-    /// arrive in (leave the icon, enter the bulge) does not matter.
     pub fn hover(&self, i: SideItem, on: bool, on_bulge: bool, cx: &mut App) {
         self.me
             .update(cx, |v, cx| {
@@ -245,8 +183,6 @@ impl Tx {
             .ok();
     }
 
-    /// A drag started on list row `row`, grabbed `at` px from the row's corner: the model takes
-    /// the dragged canvases; the ghost shows `drag`'s label.
     pub fn drag_started(
         &self,
         row: usize,
@@ -262,8 +198,6 @@ impl Tx {
         })
     }
 
-    /// The dragged canvas is over (or left) a drop element of sidebar row `item`: its icon row,
-    /// or `on_bulge` its bulge.
     pub fn drag_over(&self, item: SideItem, over: bool, on_bulge: bool, cx: &mut App) {
         self.me
             .update(cx, |v, cx| {
@@ -274,13 +208,11 @@ impl Tx {
             .ok();
     }
 
-    /// The dragged canvases were dropped on collection `i` of the sidebar.
     pub fn dropped(&self, i: usize, w: &mut Window, cx: &mut App) {
         self.me.update(cx, |v, _| v.drop_over = (None, None)).ok();
         self.send(Click::Drop(i), w, cx);
     }
 
-    /// Change the sheet's own state.
     pub fn sheet(&self, a: SheetAction, cx: &mut App) {
         self.me
             .update(cx, |v, cx| {
@@ -292,15 +224,10 @@ impl Tx {
 }
 
 impl MenuView {
-    /// A menu drawing a fixture scene (`--fixture`, the view tests). Shots hover a row with
-    /// `SHOT_POINTER` (dev/scripts/tools/shot.sh).
     pub fn new(scene: MenuScene) -> Self {
         Self::live(scene)
     }
 
-    /// A menu drawing live data: the scene comes from `hub::live::scene(&live, &state)` and is
-    /// replaced with [`MenuView::set_scene`] whenever either changes. Keys go to
-    /// `hub::live::key` in the caller, which performs the returned `Action`; this view only draws.
     pub fn live(scene: MenuScene) -> Self {
         Self {
             slide_from: side_state(&scene).unwrap_or_default(),
@@ -326,14 +253,10 @@ impl MenuView {
         }
     }
 
-    /// The row a dragged canvas is over, from either of its drop elements.
     pub(crate) fn dropping(&self) -> Option<SideItem> {
         self.drop_over.0.or(self.drop_over.1)
     }
 
-    /// A drop element of `item` (its row, or its bulge) says the dragged canvas is over it or
-    /// not. Each element's report is its own slot, like `side_on`: the order the icon row and
-    /// its bulge report in does not matter. True when what is lit changed.
     fn report_over(&mut self, item: SideItem, over: bool, on_bulge: bool) -> bool {
         let was = self.dropping();
         let slot = if on_bulge {
@@ -349,22 +272,18 @@ impl MenuView {
         self.dropping() != was
     }
 
-    /// The name field sliding closed, while it still slides: what it held and its serial. Timed
-    /// from its first draw, so a slow frame can not skip it.
     fn closing(&self) -> Option<(String, u64)> {
         let (text, n, at) = self.field_closing.as_ref()?;
         at.is_none_or(|at| motion::since(at) < Duration::from_millis(motion::FIELD_OUT.ms + 50))
             .then(|| (text.clone(), *n))
     }
 
-    /// The newly selected Waiting row opening in place, while it still opens.
     fn wait_opening_row(&self) -> Option<(String, u64)> {
         let (id, n, at) = self.wait_opening.as_ref()?;
         (motion::since(*at) < Duration::from_millis(motion::WAIT_OPEN.ms + 50))
             .then(|| (id.clone(), *n))
     }
 
-    /// The answered Waiting row collapsing, while it still collapses.
     fn wait_leaving_row(&self) -> Option<waiting::WaitLeaving> {
         let (row, at) = self.wait_leaving.as_ref()?;
         at.is_none_or(|at| {
@@ -373,7 +292,6 @@ impl MenuView {
         .then(|| row.clone())
     }
 
-    /// The leaving Waiting row is being drawn: start its timer once and schedule cleanup redraw.
     fn wait_leaving_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some((_, at @ None)) = self.wait_leaving.as_mut() {
             *at = Some(motion::now());
@@ -386,8 +304,6 @@ impl MenuView {
         }
     }
 
-    /// The closing field is being drawn: its time starts now (once), and the redraw that takes
-    /// it away is asked for.
     fn closing_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some((_, _, at @ None)) = self.field_closing.as_mut() {
             *at = Some(motion::now());
@@ -395,7 +311,6 @@ impl MenuView {
         }
     }
 
-    /// How far the logo's turn is since the Hub was entered; asks for frames while it turns.
     fn logo_turn(&mut self, window: &mut Window) -> f32 {
         let at = *self.entered.get_or_insert_with(motion::now);
         let dur = motion::HUB_TURN.dur();
@@ -406,8 +321,6 @@ impl MenuView {
         motion::since(at).as_secs_f32() / dur.as_secs_f32()
     }
 
-    /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
-    /// frames while either moves.
     fn sidebar_motion(&mut self, w: f32, window: &mut Window) -> (f32, Vec<(SideItem, f32)>) {
         let dur = Duration::from_millis(motion::COUNT_BUMP.ms);
         self.bumped.retain(|(_, at)| motion::since(*at) < dur);
@@ -432,20 +345,15 @@ impl MenuView {
         (ink, bumps)
     }
 
-    /// The sidebar row whose bulge shows for the pointer.
     pub(crate) fn side_hot(&self) -> Option<SideItem> {
         self.side_on.0.or(self.side_on.1)
     }
 
-    /// The toast to draw: the scene's, for `TOAST_MS` from when it was first drawn. A new one (a
-    /// new serial) starts its time and asks for the redraw that takes it down.
     fn toast(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let t = self.scene.toast.clone()?;
         showing(&mut self.toast_at, t.serial, TOAST_MS, cx).then_some(t.text)
     }
 
-    /// What Waiting shows for a while from when it is first drawn: its say line ([`SAY_MS`]),
-    /// the open row's "Copied" ([`COPIED_MS`]), and an answered row collapsing ([`WAIT_LEAVE_MS`]).
     fn wait_ui(&mut self, cx: &mut Context<Self>) -> waiting::WaitUi {
         let Some(Overlay::Waiting(w)) = &self.scene.overlay else {
             return Default::default();
@@ -467,8 +375,6 @@ impl MenuView {
         }
     }
 
-    /// The pointer moved: a real move (3 px or more, menu.js) while the keyboard's focus mark
-    /// shows hides it, through the model (`Click::Pointer`).
     fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let before = self.pointer.replace(at);
         let mark = self
@@ -484,9 +390,6 @@ impl MenuView {
         }
     }
 
-    /// Redraw once the slide window ends: `playing` stops answering then, and the wrapper only
-    /// leaves the tree (changing every id under it, which loses a pending press) on a render.
-    /// An idle menu would not render until the next press.
     fn redraw_after_slide(cx: &mut Context<Self>) {
         let wait = std::time::Duration::from_millis(motion::SIDEBAR.ms + 60);
         cx.spawn(async move |this, cx| {
@@ -496,19 +399,15 @@ impl MenuView {
         .detach();
     }
 
-    /// The workbench left the menu: gpui sends no "left" to elements that stop being drawn, so
-    /// the hovered row would still be open when the menu comes back.
+    /// gpui tells an element that the pointer left only on a move while it is drawn (`on_hover`).
     pub fn leave(&mut self) {
         self.side_on = (None, None);
-        // The logo turns again on the way back in.
         self.entered = None;
-        // Nor should a field that closed as the Hub went slide on its return.
         self.field_closing = None;
         self.wait_opening = None;
         self.wait_leaving = None;
     }
 
-    /// A sheet alone over the canvas (no list behind it): it leaves the canvas showing.
     pub fn bare(&self) -> bool {
         self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live
     }
@@ -556,11 +455,9 @@ impl MenuView {
                 self.slide_from = before;
                 self.side_slide = Some((self.side_slide.map_or(0, |(n, _)| n + 1), motion::now()));
                 Self::redraw_after_slide(cx);
-                // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
             }
-            // The bulge is not drawn while covered, so gpui never says the pointer left it: the
-            // row would still be open when the sheet closes. (The icon stays drawn and does.)
+            // Not drawn while covered, the bulge never hears from gpui that the pointer left it.
             if covered(&scene) {
                 self.side_on.1 = None;
             }
@@ -571,13 +468,10 @@ impl MenuView {
                     self.bumped.push((item, now));
                 }
             }
-            // The name field closed (Enter, Esc, a press elsewhere): it slides back up.
             if let (Some(typed), None) = (name_field(&self.scene), name_field(&scene)) {
                 let n = self.field_closing.as_ref().map_or(0, |c| c.1 + 1);
                 self.field_closing = Some((typed.to_string(), n, None));
             }
-            // Waiting row transitions: opening a newly selected row (380 ms) and collapsing an
-            // answered or timed-out row (520 ms).
             match (&self.scene.overlay, &scene.overlay) {
                 (Some(Overlay::Waiting(old)), Some(Overlay::Waiting(new)))
                     if !motion::disabled() =>
@@ -638,8 +532,6 @@ impl MenuView {
     }
 }
 
-/// Whether a notice with `serial` still shows, `ms` from when it was first drawn (`at` keeps
-/// that). A new serial starts its time and asks for the redraw that takes it down.
 fn showing(
     at: &mut Option<(u64, Instant)>,
     serial: u64,
@@ -658,9 +550,6 @@ fn showing(
     at.is_some_and(|(_, t)| motion::since(t) < Duration::from_millis(ms))
 }
 
-/// The sheet in a `w` x `h` window. Settings: 84 from the top, centred across (240 at 1600 wide),
-/// at most the window minus the margins wide and `h - 108` high (`fit::overlay`). Waiting:
-/// centred, 72 from the top (menu.css `.wt`).
 fn overlay_at(
     o: &Overlay,
     (w, h): (f32, f32),
@@ -677,9 +566,6 @@ fn overlay_at(
     let mut s = (**s).clone();
     local.apply_to(&mut s);
     let el = settings::overlay(&s, (r.w, r.h), tx, local);
-    // `occlude`: a click on the panel is the panel's, not the scrim's behind it. Motion: the
-    // sheet fades in over 170 ms (`ux-menu.js`). Keys and clicks act on the final state at once;
-    // only the drawing eases.
     let panel = div().absolute().left(u(r.x)).occlude().child(el);
     motion::play(panel, "menu-overlay", motion::HUB_IN, move |p, t| {
         p.top(u(r.y)).opacity(t)
@@ -701,13 +587,10 @@ fn fit_of(s: &Screen, w: f32) -> MenuFit {
     fit::menu_with(w, sb.collapsed, sb.wide_anyway)
 }
 
-/// `s` in a window `w` px wide. Its ground is the view's: one only, or the Hub would hide the canvas
-/// twice while the two cross-fade.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
     let inner = m.main_w - fit::MAIN_PAD;
     let main = home::main(&s.main, inner, tx);
-    // The sidebar's width before the running slide (its old state in this window).
     let (was_collapsed, was_wide) = tx.slide_from;
     let from = fit::menu_with(w, was_collapsed, was_wide).sidebar_w;
     let list = tx.clone();
@@ -731,7 +614,6 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                 .child(
                     card()
                         .debug_selector(|| "menu-main-card".into())
-                        // A press on the list's card gives the list the keys (menu.js `onClick`).
                         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                             list.send(Click::List, w, cx)
                         })
@@ -739,8 +621,6 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         .min_w_0()
                         .child({
                             let pad = div().flex_1().min_h_0().px(u(28.)).pt(u(22.)).pb(u(21.));
-                            // Padding does not clip: the inner box ends where rows must cut, and
-                            // scrolls when the list is taller (`.cm-inner`).
                             pad.child(
                                 div()
                                     .id("menu-main-scroll")
@@ -758,9 +638,6 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
-/// While the sidebar collapses or expands, a clipping box whose width tweens from the old width
-/// to the new one; the sidebar inside keeps its final layout and width (labels are clipped away or
-/// revealed, never reflowed mid-slide).
 fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
     match tx.slide {
         Some(n) if from != to => motion::play(
@@ -773,7 +650,6 @@ fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
     }
 }
 
-/// Play `f(el, k)` over the sidebar's time on its curve (`k` is the eased progress).
 pub(super) fn tween_eased(
     el: gpui::Div,
     id: (&'static str, usize),
@@ -782,10 +658,6 @@ pub(super) fn tween_eased(
     motion::play(el, id, motion::SIDEBAR, f)
 }
 
-/// The `?` keys sheet over the window, the list's, Waiting's or the settings sheet's (menu.js
-/// `keysSheet`: one look, each with its own keys). Only a press on its dim closes it (menu.js
-/// 531 `e.target === el`): the panel's hitbox blocks the mouse, so the dim's below it is not
-/// hovered and its mouse-down does not fire.
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
     let close = tx.clone();
     keys_sheet_element(k, KeysGrid::HUB, move |w, cx| {
@@ -793,8 +665,6 @@ fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
     })
 }
 
-/// The sheet itself, for any host: `on_close` runs on a press on the dim (the canvas's `?` uses
-/// this with its own close).
 pub(crate) fn keys_sheet_element(
     k: &KeysSheet,
     grid: KeysGrid,
@@ -808,7 +678,6 @@ pub(crate) fn keys_sheet_element(
     let panel = keys_panel_in(grid, &k.title, "? or esc closes", &groups)
         .occlude()
         .debug_selector(|| "keys-panel".into());
-    // The panel rises while the dim fades in behind it (`cmKeysUp`, `cmKeysFade`).
     let panel = motion::play(panel, "keys-panel-up", motion::KEYS_PANEL, |p, t| {
         p.relative().top(u(motion::KEYS_RISE * (1. - t))).opacity(t)
     });
@@ -827,7 +696,6 @@ impl Render for MenuView {
         let size = size_f(window.viewport_size());
         let (ink, bumps) = self.sidebar_motion(size.0, window);
         let turn = self.logo_turn(window);
-        // The drag ended, dropped or released anywhere: nothing is over a target any more.
         if !cx.has_active_drag() {
             self.drop_over = (None, None);
         }
@@ -851,8 +719,6 @@ impl Render for MenuView {
             self.closing_drawn(cx);
         }
         let toast = self.toast(cx).map(|t| {
-            // Over everything, centred, `TOAST_BOTTOM` up (menu.css `.cm-toast`); clicks go
-            // through it.
             div()
                 .absolute()
                 .left_0()
@@ -864,7 +730,6 @@ impl Render for MenuView {
         });
         let local = self.local.clone();
         let wait = self.wait_ui(cx);
-        // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).
         let back = match (&self.scene.screen, self.scene.backdrop) {
             (Some(s), _) => Some(screen(s, size.0, &tx)),
             (None, Backdrop::Menu1) => menu_fixtures::load("menu-1")
@@ -874,8 +739,6 @@ impl Render for MenuView {
         };
         let overlay = self.scene.overlay.as_ref();
         let bare = self.bare();
-        // Over a live screen the scrim takes the clicks aimed at the screen behind it; a click on
-        // it closes the sheet.
         let scrim = overlay.map(|_| {
             if self.scene.backdrop == Backdrop::Live {
                 let dismiss = tx.clone();

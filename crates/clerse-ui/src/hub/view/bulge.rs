@@ -1,7 +1,3 @@
-//! The icon sidebar's bulge (`ux-menu.css` `.cm-ext`, `ux-menu.js` `extShow`): one element for
-//! every row. It slides out of the sidebar, glides to the next row while the pointer (or the
-//! keyboard) moves on, and slides back in when it leaves.
-
 use super::Tx;
 use super::sidebar::{bulge_element, row_icon_h};
 use crate::hub::model::SideItem;
@@ -9,8 +5,6 @@ use clerse_theme::motion::{self, Tween};
 use gpui::{App, IntoElement, RenderOnce, Styled, Window};
 use std::{cell::Cell, rc::Rc};
 
-/// What the bulge shows, and where: the row, its label and count, and its top in the icon list's
-/// coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BulgeRow {
     pub item: SideItem,
@@ -20,16 +14,12 @@ pub struct BulgeRow {
     pub top: f32,
 }
 
-/// One frame of the bulge.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BulgeFrame {
     pub row: BulgeRow,
-    /// It is going back: it takes no pointer.
     pub leaving: bool,
-    /// How much of its width is out.
     pub reveal: f32,
     pub top: f32,
-    /// The width it glides at (None: its own).
     pub width: Option<f32>,
     pub ink: f32,
     pub moving: bool,
@@ -42,7 +32,6 @@ pub struct BulgeMotion {
     reveal: Tween,
     top: Tween,
     label: Tween,
-    /// The width it had when it set off for another row, and when.
     glide: Option<(f32, f64)>,
 }
 
@@ -60,14 +49,12 @@ impl Default for BulgeMotion {
 }
 
 impl BulgeMotion {
-    /// The row that should be open now (None: none). `natural` is the open bulge's own width.
     pub fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
         let out = self.reveal.value(now);
         match target {
             Some(row) => {
                 let showing = self.row.as_ref().filter(|_| out > 0.);
                 match showing {
-                    // Out already: it glides over.
                     Some(old) if old.item != row.item => {
                         let width = self.width(natural, now).unwrap_or(natural);
                         self.glide = Some((width, now));
@@ -75,7 +62,6 @@ impl BulgeMotion {
                         self.label = Tween::at_rest(0.);
                         self.label.go(1., now, motion::BULGE_LABEL);
                     }
-                    // The same row, moved by a scroll or a layout: it stays on it.
                     Some(_) => {
                         if row.top != self.top.target() {
                             self.top = Tween::at_rest(row.top);
@@ -105,7 +91,6 @@ impl BulgeMotion {
         (e < 1.).then_some(from + (natural - from) * e)
     }
 
-    /// What to draw at `now`; None once it has gone back in.
     pub fn frame(&self, natural: f32, now: f64) -> Option<BulgeFrame> {
         let row = self.row.clone()?;
         let reveal = self.reveal.value(now);
@@ -128,8 +113,6 @@ impl BulgeMotion {
     }
 }
 
-/// The bulge as an element, keeping its [`BulgeMotion`] in the window. Drawn whenever the icon
-/// sidebar is, so it can close after its row lets go.
 #[derive(IntoElement)]
 pub(super) struct Bulge {
     pub target: Option<BulgeRow>,
@@ -142,7 +125,6 @@ impl RenderOnce for Bulge {
             (BulgeMotion::default(), Rc::new(Cell::new(0_f32)))
         });
         let natural = state.read(cx).1.clone();
-        // A sheet covers the sidebar: it is gone at once, not sliding under the dim.
         if self.tx.covered {
             state.update(cx, |(m, _), _| *m = BulgeMotion::default());
         }
@@ -194,7 +176,7 @@ mod tests {
     #[test]
     fn it_slides_out_over_240_ms_and_back_over_180() {
         if clerse_theme::motion::disabled() {
-            return; // This is about motion; without it: `hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it`.
+            return;
         }
         let mut m = BulgeMotion::default();
         assert_eq!(m.frame(100., 0.), None);
@@ -206,7 +188,6 @@ mod tests {
         assert_eq!((out.reveal, out.moving, out.leaving), (1., false, false));
         m.aim(None, 100., 2000.);
         let going = m.frame(100., 2090.).unwrap();
-        // ease-in: still mostly out halfway through.
         assert!(going.leaving && going.reveal > 0.5, "{}", going.reveal);
         assert_eq!(m.frame(100., 2180.), None);
     }
@@ -214,7 +195,7 @@ mod tests {
     #[test]
     fn another_row_makes_it_glide_and_cross_fade_its_label() {
         if clerse_theme::motion::disabled() {
-            return; // This is about motion; without it: `hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it`.
+            return;
         }
         let mut m = BulgeMotion::default();
         m.aim(row(0, 0.), 0., 0.);
@@ -227,7 +208,6 @@ mod tests {
         assert_eq!(mid.reveal, 1.);
         let end = m.frame(160., 1220.).unwrap();
         assert_eq!((end.top, end.ink, end.width), (38., 1., None));
-        // A scroll under the same row does not glide.
         m.aim(row(1, 20.), 160., 2000.);
         assert_eq!(m.frame(160., 2000.).unwrap().top, 20.);
     }

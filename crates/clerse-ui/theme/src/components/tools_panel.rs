@@ -1,6 +1,3 @@
-//! The tool panel's body (artifact `.tpanel`, `.tp-item`): a finished group of reads, searches
-//! or edits as a list in the left popup; a click on a row opens that tool's output.
-
 use super::*;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -9,36 +6,29 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One tool use of the panel.
 pub struct ToolsRow {
-    /// "Read", "Search", "Edit".
     pub kind: SharedString,
-    /// The path or pattern, wrapped in full.
     pub target: SharedString,
     /// How long it ran ("1.2s"), if known.
     pub time: Option<SharedString>,
-    /// Lines an edited file gained and lost, green and red where the time would be.
+    /// Lines an edited file gained and lost.
     pub counts: Option<(usize, usize)>,
     /// Its output is open in a View.
     pub open: bool,
 }
 
-/// The row of the x, above the list.
 const BAR_H: f32 = 16.;
 
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The body of the tool panel: a slim row with the close x, then one row per tool use or edited
-/// file (its kind and time or counts on the first line, its target under them). `selected` is the row last opened.
+/// `selected`: the row last opened.
 pub fn tools_list(
     rows: Vec<ToolsRow>,
     selected: Option<usize>,
     on_row: RowHandler,
     on_close: PanelHandler,
 ) -> Div {
-    // A slim row for the x: no title, little space (`.tp-bar`). The x is taller than the row, so
-    // the row lies over the list: under it, the list would take the presses on the x's lower half.
     let bar = div()
         .absolute()
         .top_0()

@@ -1,10 +1,3 @@
-//! The Waiting sheet (docs/artifact/menu.js `makeWaiting`, menu.css 259-344 `.wtsheet`): a header,
-//! one list of rows (the selected one open in place: countdown bar, why, the code box, the
-//! buttons, the reply box), the say line, and the `?` keys sheet over it all.
-//!
-//! Motion: the sheet fades in (170 ms), the selected row opens in place (380 ms), the bar drains
-//! with its clock ([`motion::drain`]), and an answered row collapses over 520 ms
-//! ([`motion::wait_leave`]). Keys and clicks act on the model's state at once.
 use super::shell::icon_of;
 use super::{Tx, sh};
 use crate::hub::live::{Click, KeyBtn};
@@ -19,7 +12,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitLeaving {
     pub index: usize,
@@ -27,9 +19,6 @@ pub struct WaitLeaving {
     pub serial: u64,
 }
 
-/// What the view keeps showing for a while (see `MenuView::wait_ui`): the say line's text,
-/// whether the open row's Copy reads "Copied", an opening row's animation serial (only when
-/// switching rows while Waiting is already open), and an answered row while it collapses.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaitUi {
     pub say: Option<String>,
@@ -38,18 +27,13 @@ pub struct WaitUi {
     pub leaving: Option<WaitLeaving>,
 }
 
-/// A numbered line's column: the number's 26 px and its 12 px gap.
 const CODE_NUMBER_W: f32 = 38.;
-/// Rows the capped code box shows (menu.css `.full pre` max-height 160 with 10 px padding).
 const CAP_ROWS: usize = 7;
 
-/// The sheet's width in a window `w` wide (menu.css: min(800, 100% - 48)).
 pub fn width(w: f32) -> f32 {
     WAIT_W.min(w - 48.).max(0.)
 }
 
-/// The code box's text width: the sheet less its border, the open body's padding (20 a side),
-/// the box's border and its padding (14 left, 84 right, where Copy sits).
 pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
 }
@@ -228,22 +212,16 @@ fn reason_rows(reason: &str, w: f32, window: &Window) -> usize {
     })
 }
 
-/// The box has a line under it that opens and closes it.
 fn folds(c: &Code, laid: &Laid) -> bool {
     c.change || laid.long()
 }
 
-/// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
-/// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
-/// 20 bottom) and gaps of 16 between why, the code box, what else is covered and the buttons (28),
-/// the reply box when it is open. Used by the geometry test.
 pub fn open_h(o: &WaitOpen, laid: &Laid, first: bool) -> f32 {
     let rows = if o.code.expanded || !laid.long() {
         laid.code_rows()
     } else {
         CAP_ROWS
     };
-    // "Show all" / "Show less": 32 tall, its top border inside it.
     let more = if folds(&o.code, laid) { 32. } else { 0. };
     let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
     let divider = if first { 0. } else { 1. };
@@ -260,7 +238,6 @@ pub fn open_h(o: &WaitOpen, laid: &Laid, first: bool) -> f32 {
     divider + WAIT_ROW_H + bar + 16. + reason + code + details + 16. + 28. + reply + 20.
 }
 
-/// Hover groups of the open row: the code box, its Copy button, its "Show all" line.
 const CODE: &str = "wait-code";
 const COPY: &str = "wait-copy";
 const MORE: &str = "wait-more";
@@ -273,7 +250,7 @@ fn tone(t: Tone) -> (u32, FontWeight) {
         Tone::Str => (WAIT_STRING, WEIGHT_REGULAR),
         Tone::Var => (WAIT_VAR, WEIGHT_REGULAR),
         Tone::Keyword => (ACCENT_TEXT, WEIGHT_REGULAR),
-        // Geist Mono has no italic face (menu.css draws comments italic).
+        // Geist Mono has no italic face.
         Tone::Comment => (WAIT_COMMENT, WEIGHT_REGULAR),
         Tone::Op => (WAIT_COUNTDOWN, WEIGHT_REGULAR),
         Tone::Dim => (TEXT_HINT, WEIGHT_REGULAR),
@@ -312,8 +289,6 @@ fn code_runs(toks: &[Tok]) -> (String, Vec<TextRun>) {
     }
 }
 
-/// The code box (menu.js `wtFull`): the lines, Copy at the top right, and when it is long its
-/// fade and the "Show all" / "Show less" line.
 fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
     let capped = !c.expanded && laid.long();
     let lines = (c.lines.iter().zip(&laid.code).enumerate()).map(|(i, (l, rows))| {
@@ -358,8 +333,6 @@ fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
         .flex_col()
         .overflow_hidden()
         .children(lines);
-    // Capped: its first rows, the last ones under a 40 px fade at its own bottom (menu.css
-    // `.full.cap pre::after`).
     let pre = if capped {
         div()
             .relative()
@@ -402,7 +375,6 @@ fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
         .border_1()
         .border_color(color(STATUS_RULE))
         .opacity(if copied { 1. } else { 0.75 })
-        // Full over the code box; lit under the pointer (`.full:hover .cp`, `.cp:hover`).
         .group(COPY)
         .group_hover(CODE, |d| d.opacity(1.))
         .cursor_pointer()
@@ -470,20 +442,14 @@ fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
     b
 }
 
-/// The countdown's drain: one per scene, keyed by its request and its time left, so a scene
-/// drawn mid-second starts its own drain from its own value (no time taken off twice, no snap
-/// back at the next tick) and two requests never share one.
 pub fn drain_id(c: &Countdown) -> gpui::ElementId {
     gpui::ElementId::NamedInteger(sh(&format!("wait-bar-{}", c.request)), c.left_ms)
 }
 
-/// The bar's fill `t` of the way through its drain: from the scene's share of the `full` track
-/// to empty, over the time left (menu.js `drain`).
 pub fn bar_w(full: f32, fraction: f32, t: f32) -> f32 {
     full * fraction * (1. - t)
 }
 
-/// Text at `size` in the UI face that takes its colour from its parent.
 fn text_inherit(size: f32) -> Div {
     div()
         .font_family(ui_font())
@@ -492,8 +458,6 @@ fn text_inherit(size: f32) -> Div {
         .whitespace_nowrap()
 }
 
-/// A decision button (menu.css `.ch button`): its keycap, then its label; the primary's keycap
-/// is the request colour.
 fn button(b: &Btn, tx: &Tx) -> AnyElement {
     let go = b.style == BtnStyle::Raised;
     let (cap_bg, cap_c) = if go {
@@ -538,7 +502,6 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .cursor_pointer()
         .hover(|d| d.bg(color_a(WAIT_TRACK_A)).text_color(color(CREAM)))
         .child(cap)
-        // The label takes the button's colour, so it lights with the hover (menu.css 294).
         .child(
             text_inherit(TYPE_MONO_CODE)
                 .min_w_0()
@@ -549,8 +512,6 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .when(long, |d| {
             d.tooltip(text_tip(sh(b.tip.as_ref().unwrap_or(&b.label))))
         });
-    // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
-    // spacer before it, see `open_body`).
     let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
     match key {
         Some(k) => el.on_click(tx.on(Click::Key(k))).into_any_element(),
@@ -558,8 +519,6 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
     }
 }
 
-/// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
-/// the reply box.
 fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Stateful<Div> {
     let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
@@ -632,8 +591,8 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .children(laid.details.iter().map(|r| code_line(r)))
             }))
             .child(
-                // A spacer, not `ml_auto`, puts "open thread" at the end: taffy drops a row's
-                // gaps when a child has an auto margin (they went to the free space instead).
+                // taffy 0.9.0 drops the gaps of a row that holds an auto margin
+                // (`distribute_remaining_free_space`): a spacer instead of `ml_auto`.
                 div()
                     .flex()
                     .gap(u(8.))
@@ -661,7 +620,6 @@ fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
     since.into_iter().chain(clock)
 }
 
-/// One request row (menu.js `row`); the open one has the accent header and its body.
 fn row(
     i: usize,
     r: &WaitRow,
@@ -752,8 +710,6 @@ fn row(
     el.into_any_element()
 }
 
-/// An answered row collapsing out of the list over 520 ms (`ux-menu.css` `.wr.out`). Non-interactive
-/// and without the live row's debug selectors so clicks and queries target the new open row.
 fn leaving_row(l: &WaitLeaving, laid: Option<&Laid>) -> AnyElement {
     let full_h = match (&l.row.open, laid) {
         (Some(o), Some(laid)) => open_h(o, laid, l.index == 0),
@@ -815,7 +771,6 @@ fn leaving_row(l: &WaitLeaving, laid: Option<&Laid>) -> AnyElement {
     )
 }
 
-/// The sheet in a `w` x `h` window, with its keys sheet over everything when it is up.
 pub fn sheet(
     s: &Waiting,
     (w, h): (f32, f32),
@@ -843,7 +798,7 @@ pub fn sheet(
             s.count
                 .map(|n| mono(TYPE_META, TEXT_FAINT).child(sh(&n.to_string()))),
         )
-        // (A spacer, not `ml_auto`: see the buttons in `open_body`.)
+        // A spacer, not `ml_auto`: see `open_body`.
         .child(div().flex_1())
         .child(
             div()
@@ -921,7 +876,6 @@ pub fn sheet(
             body,
         ))
         .children(say);
-    // `wtPop`: it rises and grows to its place while it fades in.
     let card = motion::play(card, "wait-sheet", motion::WAIT_IN, move |c, t| {
         let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
         c.relative()

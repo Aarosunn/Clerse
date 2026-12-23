@@ -1,10 +1,5 @@
-//! What the chat window, the workbench and the camera still call by its v0.1.0 name. The row that
-//! rewrites such a file uses the table instead, and takes the name out here.
-
 use super::*;
 
-/// The app's own beats, from before the artifact had one for the thing: a popover, a window that
-/// just appears, a short camera move; the long camera move.
 pub const FAST_MS: u64 = 120;
 pub const BASE_MS: u64 = 180;
 pub const SLOW_MS: u64 = 260;
@@ -16,7 +11,7 @@ pub fn base() -> Duration {
     dur(BASE_MS)
 }
 
-/// The app's own ease-out (quintic: quick start, soft landing) for those beats.
+/// Quintic: quick start, soft landing.
 pub fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(5)
 }
@@ -30,12 +25,11 @@ pub const UNFOLD_MS: u64 = TOOL_UNFOLD.ms;
 pub const DRAWER_OUT_MS: u64 = DRAWER_OUT.ms;
 pub const SPLASH_OUT_MS: u64 = SPLASH_OUT.total_ms();
 
-/// The leaving splash's opacity at linear time `t` (0..1) of [`SPLASH_OUT_MS`].
+/// `t`: linear time (0..1) of [`SPLASH_OUT_MS`].
 pub fn splash_out(t: f32) -> f32 {
     1. - SPLASH_OUT.at(t * SPLASH_OUT_MS as f32)
 }
 
-/// [`play`] with the app's own ease-out over `d`.
 pub fn animate<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -45,7 +39,6 @@ pub fn animate<E: IntoElement + 'static>(
     animate_eased(el, id, d, ease, f)
 }
 
-/// [`play`] over a bare duration (zero: the end state) and curve.
 pub fn animate_eased<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -62,7 +55,6 @@ pub fn animate_eased<E: IntoElement + 'static>(
     play(el, id, m, f)
 }
 
-/// [`play`] with a wait of `delay_ms` first (a stagger).
 pub fn animate_delayed<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,

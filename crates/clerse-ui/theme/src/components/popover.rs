@@ -1,8 +1,3 @@
-//! The one popover / dropdown list (attach menu, menu filter dropdowns). The model picker is its own
-//! part (`model_picker`) and opens, closes and is dismissed with what is here.
-//!
-//! API (shared with the menu agent; keep it this small):
-//!
 //! ```ignore
 //! pub struct PopoverRow { pub label: SharedString, pub right: Option<SharedString>,
 //!                         pub selected: bool, pub disabled: bool }
@@ -18,10 +13,6 @@
 //!     // (outside clicks land on a transparent backdrop: they close it and reach nothing else)
 //! }
 //! ```
-//!
-//! The popover only draws: which row is the cursor, which is selected and whether it is open all
-//! come in as arguments, and clicks are reported through the callbacks. Keyboard handling (arrows,
-//! j / k, Enter, Esc) belongs to the caller's state, so the keys and the mouse share one reducer.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -33,31 +24,23 @@ use gpui::{
 };
 use std::{rc::Rc, time::Instant};
 
-/// A row's height (design px); the panel's height follows from it. Page `.cpop button`: 13 px
-/// text with 7 px above and below, rows touching.
 const ROW_H: f32 = 33.7;
 
-/// How far above its place a panel starts, and ends (page `dropIn` -4 px, `dropOut` -3 px).
 const DROP_FROM: f32 = 4.;
 const DROP_TO: f32 = 3.;
 
-/// A panel `ms` into its opening (page `dropIn`): (part of its height showing from the top,
-/// opacity, px above its place). The page is opaque at 40 %, and runs the curve on each part.
 fn drop_in(ms: f32) -> (f32, f32, f32) {
     let shown = MENU_IN.at(ms);
     let opacity = (MENU_IN.ease)((ms / (0.4 * MENU_IN.ms as f32)).min(1.));
     (shown, opacity, DROP_FROM * (1. - shown))
 }
 
-/// The full height of a panel with `n` rows: rows, then 5 px padding and 1 px border either
-/// side.
 fn panel_h(n: usize) -> f32 {
     n as f32 * ROW_H + 12.
 }
 
-/// How far into its closing (`MENU_OUT`, eased) a just-closed popover is (0..1), or `None` when it is open, was
-/// never open, or has finished closing (or motion is off). Remembers the close time per `id`;
-/// asks for a frame while it runs, since nothing else would redraw it.
+/// How far into its closing a just-closed popover is (0..1); `None` when it is open, was never
+/// open, or has finished closing. Asks for a frame while it runs: nothing else would redraw it.
 pub(super) fn close_fade(
     id: &ElementId,
     open: bool,
@@ -96,15 +79,12 @@ struct Closing {
     closed_at: Option<Instant>,
 }
 
-/// One row: a label, optional right-hand text (a key, a hint), a check mark when `selected`.
-/// `disabled` rows are dimmed and never call `on_pick`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PopoverRow {
     pub label: SharedString,
     pub right: Option<SharedString>,
     pub selected: bool,
     pub disabled: bool,
-    /// A status dot before the label (the crumb's chat switcher).
     pub dot: Option<DotState>,
 }
 
@@ -137,7 +117,6 @@ impl PopoverRow {
 type PickFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// An anchor element with a row list attached to it. See the module doc for the API.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -185,8 +164,7 @@ impl Popover {
         self.width = design_px;
         self
     }
-    /// Moves a panel that opens upward off its anchor's top-left corner: `dx` to the right,
-    /// `dy` up (design px).
+    /// `dx` to the right, `dy` up (design px).
     pub fn nudge(mut self, dx: f32, dy: f32) -> Self {
         self.nudge = (dx, dy);
         self
@@ -201,8 +179,6 @@ impl Popover {
     }
 }
 
-/// Hover fill for a control that sits on `base`: one step lighter, from existing tokens. Quiet by
-/// design (no glows, never the accent).
 pub fn hover_fill(base: u32) -> u32 {
     match base {
         WINDOW | SEGMENT_TRACK => WINDOW_RAISED,
@@ -215,9 +191,6 @@ pub fn hover_fill(base: u32) -> u32 {
 }
 
 impl Popover {
-    /// One row of a plain list (page `.cpop button`: 7 / 10 px padding, radius 6): the check slot
-    /// when `gutter` (some row of the list can be the chosen one), the label, the right-hand text
-    /// in mono.
     fn list_row(i: usize, r: PopoverRow, gutter: bool) -> gpui::Stateful<gpui::Div> {
         let (fg, right_fg) = if r.disabled {
             (TEXT_FAINT, TEXT_FAINT)
@@ -257,10 +230,9 @@ impl Popover {
     }
 }
 
-/// A panel `full` px high that unrolls downward from its top edge, wherever it hangs, and rolls back
-/// up to close (page `dropIn`, `dropOut`; `fade`: [`close_fade`]). The box keeps the full height
-/// meanwhile, so the top edge stays put; the rows are a fixed height, so it is known without
-/// measuring.
+/// A panel `full` px high that unrolls downward from its top edge and rolls back up to close
+/// (`fade`: [`close_fade`]). The box keeps the full height meanwhile, so that the top edge stays
+/// put.
 pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> gpui::Div {
     let roll = move |d: gpui::Div, (shown, opacity, rise): (f32, f32, f32)| {
         if shown == 1. {
@@ -279,8 +251,6 @@ pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> g
     })
 }
 
-/// What an open panel hangs over: a click outside it lands here, closes it (`f`) and goes no further
-/// (a click on the anchor closes it too, instead of reopening it).
 pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
     deferred(
@@ -302,7 +272,6 @@ pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Win
     .into_any_element()
 }
 
-/// The box of a panel, before its rows.
 pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -318,7 +287,6 @@ pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
-        // A popover that just closed stays drawn, rolling up and inert, for a moment.
         let fade = close_fade(&self.id, self.open, window, cx);
         if !self.open && fade.is_none() {
             return wrap;
@@ -330,8 +298,6 @@ impl RenderOnce for Popover {
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
             let disabled = r.disabled;
             let mut row = Self::list_row(i, r, gutter);
-            // The cursor row is a grey step, not the accent: the selected window's tab already
-            // holds the screen's one solid orange.
             if Some(i) == cursor {
                 row = row.bg(color(CONTROL_FILL));
             }
@@ -355,8 +321,6 @@ impl RenderOnce for Popover {
         } else {
             Corner::BottomLeft
         };
-        // A zero-size marker at the anchor's top-left (or bottom-left) edge: `anchored` places
-        // the panel from its own laid-out origin, and `deferred` paints it above everything.
         let marker = div().absolute().left_0().map(|d| {
             if below {
                 d.top_full()

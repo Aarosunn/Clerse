@@ -1,11 +1,3 @@
-//! Clerse design system: colour and size tokens, bundled fonts, shape painters.
-//!
-//! Source of truth for values is `tokens` (first taken from the 2026-11-27 design handoff and the
-//! early mockups, which are in git history at tag `pre-restructure-2026-12-20`; the visual source
-//! is now `docs/artifact/`). Rule: no colour or font literal anywhere else in the workspace UI
-//! code; everything comes from `tokens`. Sizes go through `tokens::u` (rems) so the canvas can
-//! zoom by overriding the rem size.
-//!
 //! Design rules:
 //! - Accent: solid accent appears once per screen, on the one selected thing; anything else that
 //!   needs emphasis uses a lighter grey, an outline or a small mark.
@@ -28,8 +20,7 @@ pub mod shapes;
 pub mod tokens;
 
 pub use icons::{Assets, Icon, icon};
-/// Call once at startup, before opening a window: registers the bundled fonts. The app must also be
-/// built with `Application::new().with_assets(clerse_theme::Assets)` so icons (`svg()`) resolve.
+/// Call once at startup, before opening a window. The app must also be built with [`Assets`].
 pub fn init(cx: &mut gpui::App) {
     fonts::register(cx);
 }

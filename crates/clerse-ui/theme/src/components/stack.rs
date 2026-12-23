@@ -1,5 +1,3 @@
-//! Minimised views, tab stacks and section heads.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::shapes::TabGeom;
@@ -10,14 +8,11 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// A minimised card's tab hugs its text 7 px tighter than window tabs (canvas-2 Ideas grid).
 fn folded_pad_right(h: f32) -> f32 {
     f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 7.
 }
 
-/// A minimised View: only its tab (the View's orange tab), with restore (+) and, when given,
-/// close (x) beside it; no body. The caller sizes the rect to `MIN_VIEW_W` x `FOLD_TAB`.
-/// Needs an id scope (the buttons are `min-restore` / `min-close`).
+/// A minimised View: only its tab. Needs an id scope (`min-restore`, `min-close`).
 pub fn minimised_view(
     lead: TabLead,
     title: &str,
@@ -73,17 +68,15 @@ pub fn minimised_view(
         .children(on_close.map(|f| btn("min-close", Icon::X).on_click(move |e, w, cx| f(e, w, cx))))
 }
 
-/// One tab of a [`TabStack`].
 pub struct StackTab {
     pub lead: TabLead,
     pub title: SharedString,
     pub meta: Option<SharedString>,
-    /// Draw `meta` as this status pill.
     pub pill: Option<Pill>,
 }
 
-/// Stack of same-kind windows: folder tabs offset to the right and one step lower each; the last
-/// tab is the front window, whose body (children) and controls show. Offsets come from here.
+/// Tabs offset to the right and one step lower each; the last one is the front window, whose body
+/// and controls show.
 #[derive(IntoElement)]
 pub struct TabStack {
     tabs: Vec<StackTab>,
@@ -106,7 +99,7 @@ pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
 }
 
 impl TabStack {
-    /// A click on tab `i` (back to front, as given). Call inside an id scope.
+    /// Tab `i`, back to front. Call inside an id scope.
     pub fn on_tab(
         mut self,
         f: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static,
@@ -114,7 +107,6 @@ impl TabStack {
         self.on_tab = Some(Rc::new(f));
         self
     }
-    /// The front window's `-` and maximise controls (stepped form only).
     pub fn on_controls(
         mut self,
         min: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -142,7 +134,6 @@ impl RenderOnce for TabStack {
         for (i, t) in std::mem::take(&mut self.tabs).into_iter().enumerate() {
             let x = x_step * i as f32;
             let top = step * i as f32;
-            // Stack tabs are main-size (canvas-2: 14 px titles, 13.5 px dot-to-title).
             let pad_right =
                 f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h + 8.;
             let mut tab = folder_tab(h, false)
@@ -161,7 +152,6 @@ impl RenderOnce for TabStack {
                 t.pill,
             ));
             if i < front {
-                // Strip down to where the next folder's body starts.
                 root = root.child(
                     div()
                         .absolute()
@@ -198,7 +188,6 @@ impl RenderOnce for TabStack {
             let on = on.clone()?;
             Some(move |e: &ClickEvent, w: &mut Window, cx: &mut App| on(e, w, cx))
         };
-        // The buttons' ids ("win-min", "win-max") live in the caller's id scope.
         root.child(
             controls(
                 None,
@@ -223,7 +212,6 @@ impl RenderOnce for TabStack {
 }
 
 impl TabStack {
-    /// Tab `i`'s box, clickable when there is a handler.
     fn tab_at(&self, i: usize, tab: Div) -> AnyElement {
         match &self.on_tab {
             Some(h) => {
@@ -239,8 +227,7 @@ impl TabStack {
     }
 }
 
-/// Section: label (and count) above a very subtle fill, no border. Fill the parent; its last
-/// child should be [`section_fill`].
+/// Fill the parent; its last child should be [`section_fill`].
 pub fn section(label: &str, count: Option<u32>) -> Div {
     let mut head = div()
         .flex()
@@ -256,7 +243,6 @@ pub fn section(label: &str, count: Option<u32>) -> Div {
     div().flex().flex_col().child(head)
 }
 
-/// The fill box of a section; put it as the last child of [`section`].
 pub fn section_fill() -> Div {
     div()
         .flex_1()
@@ -265,24 +251,18 @@ pub fn section_fill() -> Div {
         .p(u(14.))
 }
 
-// Section with a secondary label part (canvas-4 lanes: "Main thread  from turn 2").
-
-/// A plain section (a lane, a column of the board): its head, 17 px and 9 px above the fill.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lane {
     pub label: SharedString,
     pub count: Option<u32>,
-    /// Drawn after the label and count in hint grey.
     pub detail: Option<SharedString>,
-    /// Before the label (board columns).
     pub dot: DotState,
-    /// Moves the head right (lanes leave room for gutter lines).
     pub inset: f32,
     /// With its head, in design px.
     pub size: (f32, f32),
 }
 
-/// `lane`, laid out once and then only placed again; `id` tells it from its neighbours.
+/// `id` tells it from its neighbours.
 pub fn lane(id: impl Into<ElementId>, lane: Lane) -> gpui::Kept<Lane> {
     gpui::kept(id, px(lane.size.0), lane, |lane, _, _| {
         let head = div()

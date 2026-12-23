@@ -1,12 +1,3 @@
-//! C18: what hangs under a message of yours. Retry, edit, copy and branch (artifact `.mact`,
-//! index.html 565-571, `showMa` 2405, batch 2 `.mact:not(.ract)`): four 26 px buttons 2 px apart,
-//! 14 px icons in `MSG_ACTION_TEXT`, a button under the pointer `MSG_ACTION_HOVER` with [`TEXT`].
-//! They sit at the bubble's right end, 2 px under it, while the pointer is on the message (and
-//! `MSG_ACTIONS_HIDE_MS` after it leaves); the caller places and shows them. Under a reply
-//! (`.ract`): copy, hide, edit — no branch button. And the bubble's edit form
-//! (`editBubble` 2440, CSS `.bedit-acts` 573-578): the editor, then a line with the note on the
-//! left and Cancel / Save.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
@@ -16,7 +7,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One button of the row under your message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MsgAction {
     Retry,
@@ -26,7 +16,6 @@ pub enum MsgAction {
 }
 
 impl MsgAction {
-    /// Left to right, as the artifact lays them out.
     pub const ALL: [MsgAction; 4] = [
         MsgAction::Retry,
         MsgAction::Edit,
@@ -34,7 +23,6 @@ impl MsgAction {
         MsgAction::Branch,
     ];
 
-    /// The button's tooltip and name (the artifact's `title`).
     pub fn tip(self) -> &'static str {
         match self {
             MsgAction::Retry => "Retry",
@@ -44,7 +32,7 @@ impl MsgAction {
         }
     }
 
-    /// Its `debug_selector` stem: `<stem>-<id>`.
+    /// Its `debug_selector` is `<stem>-<id>`.
     pub fn stem(self) -> &'static str {
         match self {
             MsgAction::Retry => "retry",
@@ -65,7 +53,6 @@ impl MsgAction {
     }
 }
 
-/// One button of the row under an assistant reply (artifact `.ract`): copy, hide, edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyAction {
     Copy,
@@ -74,7 +61,6 @@ pub enum ReplyAction {
 }
 
 impl ReplyAction {
-    /// Left to right, as the artifact lays them out (no branch button on a reply).
     pub const ALL: [ReplyAction; 3] = [ReplyAction::Copy, ReplyAction::Hide, ReplyAction::Edit];
 
     pub fn tip(self) -> &'static str {
@@ -103,23 +89,18 @@ impl ReplyAction {
     }
 }
 
-/// Hears a button click.
 type ActionHandler<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 
-/// Hears a button click under a user message.
 pub type MsgActionHandler = ActionHandler<MsgAction>;
 
-/// Hears a button click under an assistant reply.
 pub type ReplyActionHandler = ActionHandler<ReplyAction>;
 
-/// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
-/// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
+/// `id` is one per message; `copied`: the copy button shows the tick.
 pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
     message_actions_of(id, copied, &MsgAction::ALL, on)
 }
 
-/// [`message_actions`] with only `actions` (a branch's message of yours: copy and branch, UX
-/// page `showRa` for `.bb`).
+/// [`message_actions`] with only `actions`.
 pub fn message_actions_of(
     id: impl Into<SharedString>,
     copied: bool,
@@ -134,7 +115,6 @@ pub fn message_actions_of(
     )
 }
 
-/// Copy, hide, edit under an assistant reply (no branch button).
 pub fn reply_actions(
     id: impl Into<SharedString>,
     copied: bool,
@@ -149,8 +129,6 @@ pub fn reply_actions(
     )
 }
 
-/// A row of small icon buttons under the message `id`, one per action. `of`: its selector's stem,
-/// its tooltip and its icon.
 fn action_row<A: Copy + 'static>(
     id: SharedString,
     actions: &[A],
@@ -179,7 +157,6 @@ fn action_row<A: Copy + 'static>(
                 icon(glyph, u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
                     .group_hover(group, |s| s.text_color(color(TEXT))),
             )
-            // Keeps its press: the message under it would move the cursor or select on it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_: &ClickEvent, w, cx| {
                 cx.stop_propagation();
@@ -192,33 +169,26 @@ fn action_row<A: Copy + 'static>(
         .children(actions.iter().copied().map(button))
 }
 
-/// How the edit form was left by a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditEnd {
     Cancel,
     Save,
 }
 
-/// What the bubble editor changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditMode {
-    /// Editing a user message: what is sent takes its place.
     Ask,
-    /// Display-only edit of an assistant reply (M26).
+    /// Changes what is shown, not what the model has.
     ReplyEdit,
 }
 
-/// Hears Cancel or Save.
 pub type EditEndHandler = Rc<dyn Fn(EditEnd, &mut Window, &mut App)>;
 
-/// The note left of the buttons when a message is edited.
 pub const EDIT_NOTE: &str = "replaces the answer and everything after it";
 
-/// The note left of the buttons when editing an assistant reply for display only (M26).
 pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
 
-/// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
-/// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
+/// `editor`: the caller's text field.
 pub fn message_edit_form_mode(
     editor: AnyElement,
     size: f32,
@@ -270,7 +240,8 @@ pub fn message_edit_form_mode(
                     .hover(|s| s.bg(color(MSG_EDIT_SAVE_HOVER)))
             })
             .when(!go, |d| d.hover(|s| s.bg(color(MSG_EDIT_BUTTON_HOVER))))
-            // Mouse down, not click: the field loses focus on the press, before a click lands.
+            // The press, not the click: the press takes the focus from the field, before a click
+            // lands.
             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                 cx.stop_propagation();
                 on_end(end, w, cx)
@@ -285,7 +256,6 @@ pub fn message_edit_form_mode(
         .mt(u(8.))
         .when(!reply, |d| {
             d.child(
-                // In a narrow window it goes on below, as the page's does.
                 text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
                     .debug_selector(|| "edit-note".to_string())
                     .flex_1()
@@ -296,8 +266,6 @@ pub fn message_edit_form_mode(
         })
         .child(button(EditEnd::Cancel))
         .child(button(EditEnd::Save));
-    // A reply is edited in place: the full message width, no box, no note (UX page
-    // `.cwin .rediting`, `editReply`).
     if reply {
         return div()
             .debug_selector(|| "edit-form".to_string())

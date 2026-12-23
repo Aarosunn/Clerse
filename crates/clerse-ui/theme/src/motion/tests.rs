@@ -1,20 +1,16 @@
 use super::*;
 use gpui::{Hsla, Rgba};
 
-// ---- the table against the artifact ----
-
-/// A curve as the artifact writes it.
 #[derive(Debug)]
 enum Css {
     Bezier([f64; 4]),
     Linear,
-    /// `1 - (1 - k)^3`, and the page's `glide` (a cosine).
+    /// `1 - (1 - k)^3`, and a cosine.
     Cubic,
     Cosine,
 }
 
 impl Css {
-    /// The first curve named in `s`; CSS's default when none is.
     fn read(s: &str) -> Css {
         if let Some((_, rest)) = s.split_once("cubic-bezier(") {
             let args = rest.split_once(')').expect("closed").0;
@@ -33,7 +29,6 @@ impl Css {
             s.split(|c: char| !c.is_alphanumeric() && c != '-')
                 .any(|x| x == w)
         };
-        // The keywords as the CSS spec defines them.
         if word("linear") {
             Css::Linear
         } else if word("ease-in-out") {
@@ -47,7 +42,7 @@ impl Css {
         }
     }
 
-    /// The curve at `t`, worked out another way than the product does: a fine walk along it.
+    /// Worked out another way than the product does: a fine walk along the curve.
     fn at(&self, t: f64) -> f64 {
         match *self {
             Css::Linear => t,
@@ -68,7 +63,6 @@ impl Css {
     }
 }
 
-/// `s` cut at the commas that are not inside brackets.
 fn parts(s: &str) -> Vec<&str> {
     let (mut out, mut depth, mut from) = (Vec::new(), 0, 0);
     for (i, c) in s.char_indices() {
@@ -86,7 +80,7 @@ fn parts(s: &str) -> Vec<&str> {
     out
 }
 
-/// The CSS times (`.28s`) in `s`, in ms.
+/// In ms.
 fn css_times(s: &str) -> Vec<u64> {
     s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
         .filter_map(|w| w.strip_suffix('s')?.parse::<f64>().ok())
@@ -94,7 +88,7 @@ fn css_times(s: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The numbers in `s` that follow one of the ways the scripts write a time.
+/// The numbers that follow one of the ways the scripts write a time.
 fn script_times(s: &str) -> Vec<u64> {
     let mut at: Vec<(usize, u64)> = Vec::new();
     for lead in [
@@ -117,8 +111,8 @@ fn script_times(s: &str) -> Vec<u64> {
     at.into_iter().map(|(_, n)| n).collect()
 }
 
-/// `(duration, delay)` as the source says. A transition list counts by its first timed part; a
-/// `transition-delay` list by its first that is not 0.
+/// `(duration, delay)`. A transition list counts by its first timed part; a `transition-delay` list
+/// by its first that is not 0.
 fn times(source: &str) -> (u64, u64) {
     let mut v = Vec::new();
     for piece in source.split('…') {
@@ -210,8 +204,6 @@ fn a_motion_waits_runs_and_stays_at_its_end() {
     assert_eq!(m.total_ms(), 150);
 }
 
-// ---- tweens ----
-
 const STEADY: Motion = Motion {
     ms: 100,
     delay_ms: 0,
@@ -229,7 +221,6 @@ fn a_tween_rests_until_retargeted_and_goes_on_from_where_it_is() {
     assert_eq!((t.value(0.), t.running(0.)), (2., false));
     head(&mut t, 4., 1000., STEADY);
     assert_eq!((t.value(1050.), t.running(1050.)), (3., true));
-    // Somewhere else: a full run from here. The same target again does not restart it.
     head(&mut t, 0., 1050., STEADY);
     head(&mut t, 0., 1090., STEADY);
     assert_eq!(t.value(1050.), 3.);
@@ -245,14 +236,12 @@ fn a_tween_turned_round_takes_only_the_time_it_had_used() {
     head(&mut t, 0., 30., STEADY);
     assert!((t.value(30.) - 0.3).abs() < 1e-6 && t.running(59.));
     assert_eq!((t.value(60.5), t.running(60.5)), (0., false));
-    // Turned again on the way back, 15 ms in: 0.15 up, 85 ms to go.
     let mut t = Tween::at_rest(0_f32);
     head(&mut t, 1., 0., STEADY);
     head(&mut t, 0., 30., STEADY);
     head(&mut t, 1., 45., STEADY);
     assert!((t.value(45.) - 0.15).abs() < 1e-6);
     assert!(t.running(129.) && !t.running(130.5));
-    // Once it stood still, the way back is a full run.
     head(&mut t, 0., 500., STEADY);
     assert!(t.running(599.));
 }
@@ -285,17 +274,14 @@ fn a_rect_and_a_colour_move_as_one() {
     head(&mut t, [10., 20., 200., 50.], 0., STEADY);
     assert_eq!(t.value(50.), [5., 10., 150., 50.]);
 
-    // Plain channel values: this is about the sums, not a colour of the app.
     let of = |[r, g, b, a]: [f32; 4]| Rgba { r, g, b, a };
     let clear = of([0., 0., 0., 0.]);
     let mut c = Tween::at_rest(clear);
     head(&mut c, of([1., 0.5, 0., 1.]), 0., STEADY);
-    // Out of `transparent` it is the colour itself, half there, not a darker one.
     assert_eq!(c.value(50.), of([1., 0.5, 0., 0.5]));
     assert_eq!(c.value(100.), of([1., 0.5, 0., 1.]));
     let red = Hsla::from(of([1., 0., 0., 1.]));
     let mid = Rgba::from(red.mix(Hsla::from(of([0., 0., 1., 1.])), 0.5));
-    // Through purple, not round the colour wheel.
     assert!((mid.r - 0.5).abs() < 0.01 && mid.g < 0.01 && (mid.b - 0.5).abs() < 0.01);
 }
 
@@ -307,8 +293,6 @@ fn a_spring_runs_past_its_target_and_lands_on_it() {
     assert!(top > 1.05, "{top}");
     assert_eq!(t.value(420.), 1.);
 }
-
-// ---- shapes ----
 
 #[test]
 fn the_splash_waits_a_beat_then_eases_out() {
@@ -366,7 +350,6 @@ fn a_bump_rises_twelve_px_and_fades_in_on_one_curve() {
     assert_eq!(bump(0.5), (6., 0.5));
 }
 
-/// menu.css `.rule.out`: opacity .2s; height .3s after a .1s delay.
 #[test]
 fn a_removed_rule_fades_first_and_folds_from_its_first_quarter() {
     assert_eq!(rule_out(0.), (1., 1.));
@@ -377,7 +360,6 @@ fn a_removed_rule_fades_first_and_folds_from_its_first_quarter() {
     assert_eq!(rule_out(400.), (0., 0.));
 }
 
-/// menu.css `.wr.out`: opacity .2s; height .38s after a .12s delay.
 #[test]
 fn an_answered_waiting_row_fades_then_collapses() {
     assert_eq!(wait_leave(0.), (1., 1.));
@@ -403,7 +385,6 @@ fn clear_schedule_staggers_messages_and_reduced_motion_drops_it_all() {
     assert_eq!(r.out_total_ms(true), 0);
 }
 
-/// REF `P9-clear`: the label holds for 480 ms, is gone at 700, and the new one is in at 960.
 #[test]
 fn a_cut_branchs_label_goes_out_with_the_line_and_the_new_one_comes_in() {
     assert_eq!(clear_label(0.), (false, 1.));
@@ -423,7 +404,6 @@ fn a_branch_flash_holds_a_third_then_eases_out_and_a_card_goes_out_at_once() {
     assert_eq!((card_flash(899., 900), card_flash(900., 900)), (1., 0.));
 }
 
-/// `@keyframes sent`: from its place down by 3 px, and back.
 #[test]
 fn a_send_pushes_the_composer_down_and_lets_it_back() {
     let at = |k: f32| send_recoil(k * SEND_RECOIL.ms as f32);

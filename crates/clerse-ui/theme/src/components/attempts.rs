@@ -1,7 +1,3 @@
-//! C0: the counter `‹ n/N ›` beside a message of yours that has docked branches (artifact `.batt`,
-//! `forkDraw`): the chat's own line is 1, the branches made at the message follow. Arrows are
-//! disabled at the ends; the number drags a branch out into a window of its own.
-
 use super::*;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -10,25 +6,21 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Which arrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttemptsHit {
     Prev,
     Next,
 }
 
-/// The versions of one message, the chat's own line first, then its docked branches: which is shown
-/// (0-based) of how many.
+/// The versions of one message: the chat's own line first, then its docked branches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempts {
     pub index: usize,
     pub count: usize,
-    /// The names of the docked branches, in order.
     pub names: Vec<SharedString>,
 }
 
 impl Attempts {
-    /// Version `i` in words (`forkDraw`'s `name`).
     fn name(&self, i: usize) -> String {
         match i.checked_sub(1).and_then(|k| self.names.get(k)) {
             Some(n) => format!("the branch \u{201c}{n}\u{201d}"),
@@ -36,12 +28,10 @@ impl Attempts {
         }
     }
 
-    /// The tooltip of `hit`, the artifact's `title`; empty for an arrow at its end.
     pub fn tip(&self, hit: AttemptsHit) -> String {
         (self.step(hit)).map_or_else(String::new, |i| format!("Show {}", self.name(i)))
     }
 
-    /// The number's tooltip: what is shown, and what dragging it opens.
     pub fn count_tip(&self) -> String {
         let out = match self.index {
             0 => self.name(1),
@@ -51,12 +41,10 @@ impl Attempts {
         format!("Shown: {shown}. Drag this out to open {out} in its own window")
     }
 
-    /// A message with one version shows no counter.
     pub fn shown(&self) -> bool {
         self.count > 1
     }
 
-    /// `n/N`, 1-based.
     pub fn label(&self) -> String {
         format!("{}/{}", self.index + 1, self.count)
     }
@@ -69,7 +57,6 @@ impl Attempts {
         self.index + 1 < self.count
     }
 
-    /// The version an arrow goes to, or `None` when that arrow is disabled.
     pub fn step(&self, hit: AttemptsHit) -> Option<usize> {
         match hit {
             AttemptsHit::Prev => self.can_prev().then(|| self.index - 1),
@@ -77,25 +64,17 @@ impl Attempts {
         }
     }
 
-    /// Width of the `n/N` count: at least `ATTEMPTS_COUNT_W`, wider for long labels (Geist
-    /// Mono's advance is .6 em at 11.5 px).
     pub fn count_w(&self) -> f32 {
         (self.label().chars().count() as f32 * 0.6 * 11.5).max(ATTEMPTS_COUNT_W)
     }
 }
 
-/// Gap between the pill's pieces (`.batt { gap: 2px }`).
 const GAP: f32 = 2.;
 
-/// Hears an arrow click (only enabled arrows call it).
 pub type AttemptsHandler = Rc<dyn Fn(AttemptsHit, &mut Window, &mut App)>;
 
-/// Hears a press on the `n/N` count (at that screen point): a drag of the version out of the
-/// switcher may start.
 pub type CountGrab = Rc<dyn Fn(Point<gpui::Pixels>, &mut Window, &mut App)>;
 
-/// The counter: `‹`, `n/N`, `›`. Right-align it in its row; the row is
-/// `ATTEMPTS_H` tall. `id` makes its arrows' ids unique (one pill per message).
 pub fn attempts_pill(
     id: impl Into<SharedString>,
     a: &Attempts,
@@ -134,7 +113,6 @@ pub fn attempts_pill(
                 d.cursor_pointer()
                     .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
                     .tooltip(text_tip(a.tip(hit)))
-                    // Keeps its press: the chat or canvas under it would select or pan on it.
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, w, cx| {
                         cx.stop_propagation();
@@ -144,7 +122,6 @@ pub fn attempts_pill(
     };
     let count_id = format!("{id}-count");
     let count_sel = count_id.clone();
-    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and if it drags.
     let count_tip = a.count_tip();
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))

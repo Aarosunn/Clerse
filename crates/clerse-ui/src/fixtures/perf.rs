@@ -1,7 +1,4 @@
-//! Deterministic scenes for the performance harness (`dev/scripts/tools/perf.sh`).
-//!
-//! Each scene is self-contained and pure so `dev/scripts/tools/perf.sh` can drive it through
-//! `--fixture <name>` and input events without depending on internal layout numbers.
+//! Scenes for `dev/scripts/tools/perf.sh`.
 
 use super::*;
 
@@ -22,8 +19,6 @@ pub(super) fn load(name: &str) -> Option<Scene> {
     }
 }
 
-/// One chat with 400 messages (200 user + 200 assistant), interleaved tool rows and fenced code
-/// blocks, starting scrolled to the end (`scroll_end: true`).
 fn perf_long_chat() -> Scene {
     let mut items = Vec::with_capacity(500);
     for i in 0..200usize {
@@ -112,7 +107,6 @@ fn perf_long_chat() -> Scene {
     sc
 }
 
-/// 20 chat windows / tiles arranged in a 5x4 grid, with 10 open View windows linked beside them.
 fn perf_tiles_20() -> Scene {
     let mut sections = Vec::with_capacity(20);
     let mut windows = Vec::with_capacity(30);
@@ -242,11 +236,8 @@ fn perf_tiles_20() -> Scene {
     sc
 }
 
-/// Lines of a large file or output.
 const LARGE: usize = 5_000;
 
-/// Line `i` of a large file: most are short, some wrap, a few hold tabs or letters the code font
-/// does not have.
 fn large_line(i: usize) -> String {
     match i % 100 {
         7 => String::new(),
@@ -261,7 +252,6 @@ fn large_line(i: usize) -> String {
     }
 }
 
-/// A change of [`LARGE`] rows: of every ten, one goes, two come, the rest stay.
 fn large_change() -> Vec<DiffLine> {
     (0..LARGE)
         .map(|i| {
@@ -278,7 +268,6 @@ fn large_change() -> Vec<DiffLine> {
         .collect()
 }
 
-/// A chat whose request to change [`LARGE`] rows stands open.
 fn perf_large_ask() -> Scene {
     let mut sc = perf_long_chat();
     let rows = large_change();
@@ -307,7 +296,6 @@ fn perf_large_ask() -> Scene {
     sc
 }
 
-/// Four Views of [`LARGE`] lines each: a diff side by side, one stacked, a file and an output.
 fn perf_large_views() -> Scene {
     let lines = || (0..LARGE).map(large_line).collect();
     let diff = || Body::Unified {

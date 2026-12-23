@@ -1,10 +1,6 @@
-//! A long column of rows of which only those that show are built: a diff, a file, an output.
-//!
-//! Where a row stands follows from the heights of those above it, so all heights are known without
-//! laying anything out: [`RowText`] counts the lines a text wraps to, by the same rule as gpui. Code
-//! is set in one width, so for most lines that is a division; a line with letters from other fonts is
-//! shaped once and remembered. A row that shows is laid out by gpui; if it turns out taller or
-//! shorter than thought, its real height counts from the next frame on.
+//! A long column of rows of which only those that show are built. All heights are known without a
+//! layout: [`RowText`] counts the lines a text wraps to by gpui's own rule. A row that shows is
+//! laid out; if it is not as tall as thought, its real height counts from the next frame on.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -16,7 +12,7 @@ use gpui::{
 
 use crate::tokens::mono_font;
 
-/// The rows of a [`LongRows`]. Lengths are in window px.
+/// Lengths are in window px.
 pub trait RowSource: 'static {
     fn count(&self) -> usize;
     /// Whether these are the rows of `was`, drawn alike: what is known of those is then kept, and
@@ -26,7 +22,7 @@ pub trait RowSource: 'static {
     fn prepare(&mut self) {}
     /// How tall row `i` is in a column this wide.
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32;
-    /// Whether the height of row `i` hangs on no text, but also counts its margins.
+    /// The height of row `i` hangs on no text, and counts its margins.
     fn fixed(&self, _: usize) -> bool {
         false
     }
@@ -38,10 +34,8 @@ pub trait RowSource: 'static {
     fn row(&self, i: usize) -> AnyElement;
 }
 
-/// A character and where it starts, in font sizes.
 type Placed = (char, f32);
 
-/// Counts the lines a text in the code font takes.
 pub struct RowText<'a> {
     window: &'a Window,
     rem: Pixels,
@@ -49,7 +43,6 @@ pub struct RowText<'a> {
     shaped: &'a mut HashMap<Box<str>, Rc<(Vec<Placed>, f32)>>,
 }
 
-/// How wide the code font is, in font sizes: its characters, and a tab.
 #[derive(Clone, Copy)]
 struct Widths {
     char: f32,
@@ -88,7 +81,6 @@ impl RowText<'_> {
     /// How wide `text` is on one line, in window px.
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         let ems = (self.widths.of(text)).unwrap_or_else(|| self.shaped(text).1);
-        // As a text's element rounds its width.
         (ems * self.u(size)).ceil()
     }
 
@@ -106,14 +98,13 @@ impl RowText<'_> {
     }
 }
 
-/// The size text is shaped at to be measured.
 const EM: Pixels = px(16.);
 
 fn shape(text: &str, window: &Window) -> std::sync::Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font(mono_font()),
-        color: Default::default(), // measured, never painted
+        color: Default::default(),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -133,7 +124,7 @@ impl Widths {
         chars as f32 * self.char + tabs as f32 * self.tab
     }
 
-    /// How wide `text` is; `None` if some of it is not in the code font.
+    /// `None` if some of it is not in the code font.
     fn of(self, text: &str) -> Option<f32> {
         let known = (text.bytes()).all(|b| matches!(b, b'\t' | b' '..=b'~'));
         let tabs = text.bytes().filter(|b| *b == b'\t').count();
@@ -146,7 +137,6 @@ impl Widths {
 fn wrapped(glyphs: impl Iterator<Item = Placed>, end: f32, width: f32) -> usize {
     let mut glyphs = glyphs.enumerate().peekable();
     let (mut lines, mut line_start, mut line_x) = (1, 0, 0.);
-    // The last place in the line where it may break.
     let mut candidate = None;
     let mut before = '\0';
     while let Some((i, (c, x))) = glyphs.next() {
@@ -154,7 +144,6 @@ fn wrapped(glyphs: impl Iterator<Item = Placed>, end: f32, width: f32) -> usize 
             candidate = Some((i, x));
         }
         let next = glyphs.peek().map_or(end, |(_, (_, x))| *x);
-        // The space after a word hangs over the edge.
         let hangs = c == ' ' && before != ' ';
         if next - line_x > width && i > line_start && !hangs {
             (line_start, line_x) = candidate.take().unwrap_or((i, x));
@@ -165,27 +154,24 @@ fn wrapped(glyphs: impl Iterator<Item = Placed>, end: f32, width: f32) -> usize 
     lines
 }
 
-/// What is known of the rows from frame to frame.
 pub struct KeptRows<S> {
     source: S,
     rem: Pixels,
     widths: Option<Widths>,
     shaped: HashMap<Box<str>, Rc<(Vec<Placed>, f32)>>,
-    /// Rows that are not as tall as thought, by the bits of the column's width.
+    /// Rows that are not as tall as thought, by index and the bits of the column's width.
     real: HashMap<(usize, u32), f32>,
-    /// The rows as placed at the widths of late, the newest last: a layout asks for more than one.
+    /// The rows as placed at the last widths, the newest last: a layout asks for more than one.
     columns: Vec<Column>,
-    /// How wide the column is by itself.
     natural: Option<f32>,
 }
 
-/// The rows in a column this wide: where each starts; one more: where the last ends.
+/// `tops`: where each row starts, and where the last one ends.
 struct Column {
     width: f32,
     tops: Vec<f32>,
 }
 
-/// So many widths are kept.
 const COLUMNS: usize = 4;
 
 impl Column {
@@ -193,7 +179,6 @@ impl Column {
         self.tops.last().copied().unwrap_or(0.)
     }
 
-    /// The rows that reach into `lo..hi`.
     fn between(&self, lo: f32, hi: f32) -> std::ops::Range<usize> {
         let rows = self.tops.len() - 1;
         let first = (self.tops.partition_point(|top| *top <= lo)).saturating_sub(1);
@@ -201,7 +186,6 @@ impl Column {
         first..end.min(rows).max(first)
     }
 
-    /// Makes row `i` this tall.
     fn shift(&mut self, i: usize, height: f32) {
         let by = height - (self.tops[i + 1] - self.tops[i]);
         for top in &mut self.tops[i + 1..] {
@@ -251,7 +235,6 @@ impl<S: RowSource> KeptRows<S> {
         self.natural.unwrap_or(0.)
     }
 
-    /// The rows in a column this wide.
     fn place(&mut self, width: f32, window: &Window) -> &mut Column {
         let known = self.columns.iter().position(|c| c.width == width);
         let column = match known {
@@ -283,7 +266,6 @@ impl<S: RowSource> KeptRows<S> {
         column
     }
 
-    /// The width that was laid out where the bounds, which are rounded, are `width` wide.
     fn laid(&self, width: f32) -> f32 {
         let off = |c: &&Column| (c.width - width).abs();
         let nearest = self.columns.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
@@ -291,15 +273,14 @@ impl<S: RowSource> KeptRows<S> {
     }
 }
 
-/// See the module's head. It is as tall as all its rows, and as wide as its column makes it: stretch
-/// it.
+/// As tall as all its rows, and as wide as its column makes it: stretch it.
 pub struct LongRows<S> {
     id: ElementId,
     source: Option<S>,
     pad_top: f32,
 }
 
-/// A column of `source`'s rows; `id` tells it from others in the same window.
+/// `id` tells it from others in the same window.
 pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<S> {
     LongRows {
         id: id.into(),
@@ -309,7 +290,7 @@ pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<
 }
 
 impl<S: RowSource> LongRows<S> {
-    /// Every row, as a plain column would hold them: what tests compare this element with.
+    /// Every row, as a plain column would hold them: tests compare this element with it.
     pub fn into_rows(self) -> Vec<AnyElement> {
         let mut source = self.source.expect("not drawn yet");
         source.prepare();
@@ -368,16 +349,12 @@ impl<S: RowSource> Element for LongRows<S> {
         let rows = kept.clone();
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
             let mut rows = rows.borrow_mut();
-            // As a text does, it asks for no more than its own width while none is set: a column
-            // that is filled to its edge then counts as laid out (taffy's cache), before the
-            // `w_full` in it have their width.
             let (width, column) = match (known.width, available.width) {
                 (Some(width), _) => (width.into(), width.into()),
                 (None, AvailableSpace::Definite(room)) => {
                     let room = f32::from(room);
                     (rows.natural(window).min(room), room)
                 }
-                // By itself no row wraps.
                 (None, _) => (rows.natural(window), f32::INFINITY),
             };
             size(px(width), px(rows.place(column, window).height()) + pad_top)
@@ -401,7 +378,6 @@ impl<S: RowSource> Element for LongRows<S> {
             return vec![];
         }
         let top = bounds.top() + pad_top;
-        // Not the bounds' own width: a text could wrap elsewhere.
         let width = kept.laid(bounds.size.width.into());
         let column = kept.place(width, window);
         let range = column.between((shown.top() - top).into(), (shown.bottom() - top).into());
@@ -410,8 +386,6 @@ impl<S: RowSource> Element for LongRows<S> {
         let ids: Vec<LayoutId> = (rows.iter_mut())
             .map(|row| row.request_layout(window, cx))
             .collect();
-        // One column again, under the room of the rows left out, and begun as far between two
-        // device pixels as the whole one: so every row is rounded as with all of them there.
         let begin = window.layout_fraction(*layout);
         let column = |width: Option<f32>| {
             let mut style = Style {
@@ -437,7 +411,6 @@ impl<S: RowSource> Element for LongRows<S> {
         for (i, id) in range.zip(ids) {
             let height = f32::from(window.layout_bounds(id).size.height);
             let column = kept.place(width, window);
-            // Heights are drawn rounded to a device pixel, on both sides.
             let known = (height - (column.tops[i + 1] - column.tops[i])).abs() <= 1.5;
             if !known && !kept.source.fixed(i) {
                 kept.place(width, window).shift(i, height);
@@ -445,11 +418,10 @@ impl<S: RowSource> Element for LongRows<S> {
             }
         }
         if wrong {
-            // A notify inside a draw is lost.
+            // gpui drops a notify made while it draws.
             let view = window.current_view();
             cx.defer(move |cx| cx.notify(view));
         }
-        // What the tree begins with is in the bounds already, rounded.
         let down = bounds.origin - window.layout_bounds(rows_layout).origin;
         window.with_element_offset(down, |window| {
             for row in &mut rows {

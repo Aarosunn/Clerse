@@ -1,8 +1,5 @@
-//! Component gallery: every component in every state, on the real frame (page 0, "canvas family")
-//! and on the menu surfaces (page 1, "menu family"). 1600 x 1000 design px, like the mockups.
-//! Sample words are the mockups' own. Open with `clerse --fixture gallery` / `gallery-menu` /
-//! `gallery-md` / `gallery-parts` / `gallery-motion`.
-//! The gallery only arranges components; nothing here is a component of its own.
+//! Component gallery: every component in every state. Open with `clerse --fixture gallery`,
+//! `gallery-menu`, `gallery-md`, `gallery-parts` or `gallery-motion`.
 
 use crate::Icon;
 use crate::components::*;
@@ -11,8 +8,8 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples,
-/// 3 the shared canvas pieces (C0), 4 every motion.
+/// `page`: 0 the canvas family, 1 the menu family, 2 markdown, 3 the shared canvas pieces, 4 every
+/// motion.
 pub struct Gallery {
     pub page: usize,
 }
@@ -25,7 +22,6 @@ impl Gallery {
 
 type R = (f32, f32, f32, f32);
 
-/// Absolutely positioned box at a design-px rect.
 fn at(r: R) -> Div {
     div()
         .absolute()
@@ -49,17 +45,14 @@ fn s(x: &str) -> SharedString {
     SharedString::from(x.to_string())
 }
 
-/// Small hint caption above a group.
 fn caption(x: &str) -> Div {
     text(11., TEXT_HINT).child(s(x))
 }
 
-/// A section at a rect: label above, fill below holding `body`.
 fn sec(rect: R, name: &str, count: u32, fill: Div) -> Div {
     at(rect).child(section(name, Some(count)).size_full().child(fill))
 }
 
-/// A permission card as the app builds it: its answers are keys with words beside them.
 fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
     let key = |key: &'static str, label: &'static str, primary| {
         perm_key_button(key, key, label, primary, false, |_, _, _| {}).into_any_element()
@@ -73,7 +66,6 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
 }
 
 fn selected_body() -> Div {
-    // Messages are a 432 px column; the margin at its right holds the attachment buttons.
     let messages = div()
         .w(u(432.))
         .flex()
@@ -93,7 +85,6 @@ fn selected_body() -> Div {
             "Requests from Claude should time out after 60 seconds and be denied automatically.",
             TYPE_BODY,
         ))
-        // A minimised tool line: its wrench after the last word, its time and mark at the right.
         .child(
             div()
                 .relative()
@@ -113,7 +104,6 @@ fn selected_body() -> Div {
                     tool_unfold(1.).into_any_element(),
                 ))),
         )
-        // The message j / k picked in a chat: the bar left of its bubble.
         .child(bubble_marked(
             "Make the timeout configurable, up to 120 seconds.",
             TYPE_BODY,
@@ -130,7 +120,6 @@ fn selected_body() -> Div {
             "cargo clippy -p clerse-daemon -- -D warnings",
             None,
         ))
-        // A command that is shown in full, however long it is.
         .child(perm_card(
             "Codex wants to run",
             "",
@@ -143,7 +132,6 @@ fn selected_body() -> Div {
                 .into_any_element(),
             ),
         ))
-        // A folder's own Claude settings: used or left out?
         .child(folder_card(
                 "This folder has its own Claude settings",
             [
@@ -158,7 +146,6 @@ fn selected_body() -> Div {
             ],
             "What you sent waits for the answer.",
         ))
-        // An edit of several files that covers more than its files.
         .child(perm_card(
             "Codex wants to edit",
             "2 files",
@@ -174,7 +161,6 @@ fn selected_body() -> Div {
                 .into_any_element(),
             ),
         ))
-        // A change with rows left out: a click on the last line shows them.
         .child(perm_card(
             "Claude wants to edit",
             "src/settings.rs",
@@ -237,10 +223,7 @@ fn selected_body() -> Div {
         )))
 }
 
-/// Body of a small unselected window: `content` rows, then the compact reply box.
 fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
-    // The reply box is anchored to the bottom with absolute left/right: a wrapping paragraph above it
-    // would otherwise let gpui shrink a `w_full` flex child to its content.
     div()
         .size_full()
         .relative()
@@ -275,9 +258,6 @@ fn legend_row(state: DotState, word: &str) -> Div {
 }
 
 fn canvas_page() -> impl IntoElement {
-    // Chats have no dot: a live, waiting, failed or stopped one gets a pill instead.
-
-    // A folded chat: its head on a strip, the dash a square.
     let folded = at((96., 284., 250., TILE_TAB + FOLD_STRIP)).child(
         window_frame(true, "Main")
             .id("folded")
@@ -299,7 +279,6 @@ fn canvas_page() -> impl IntoElement {
             .child(legend_row(DotState::Done, "done")),
     );
     let sel = div().w_full().h_full().child(
-        // Longer than the tab has room for: the title gives way, the pill and controls stay.
         window_frame(
             true,
             "Permission timeouts on the canvas, per tool, with a countdown",
@@ -326,7 +305,6 @@ fn canvas_page() -> impl IntoElement {
         .pill(Pill::Failed)
         .child(branch_body(
             vec![
-                // The message j / k picked in a branch: an outline round it.
                 bubble_marked(
                     "Is that worth doing for v0?",
                     TYPE_SMALL_WINDOW,
@@ -539,8 +517,6 @@ impl Render for Gallery {
     }
 }
 
-/// Markdown page: a sample reply using every construct at message width (14 px), and a reply cut
-/// mid-`**bold` with the caret.
 fn markdown_page() -> impl IntoElement {
     fn t(x: &str) -> Inline {
         Inline::plain(x)

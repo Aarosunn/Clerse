@@ -1,5 +1,3 @@
-//! Canned scenes with the mockups' sample data, for `clerse --fixture <name>`.
-
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
 use clerse_protocol::{Account, AccountId, Capabilities, Driver, PermissionMode, ToolKind};
@@ -8,7 +6,6 @@ pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
 }
 
-/// What the Claude tool `name` does, for sample tool calls (the daemon says it for real ones).
 pub fn kind_of(name: &str) -> ToolKind {
     match name {
         "Bash" => ToolKind::Command,
@@ -22,8 +19,6 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
-/// A Claude account with the daemon's four models and both permission modes, that takes images, side
-/// questions and agents; no other ability is given. For scenes and tests.
 pub fn account(id: AccountId, name: &str) -> Account {
     let claude = [
         ("fable", "Fable 5.2"),
@@ -61,7 +56,6 @@ fn models(list: &[(&str, &str)], efforts: &[&str]) -> Vec<clerse_protocol::Model
         .collect()
 }
 
-/// The UX page's four accounts (index.html `ACCTS`), whose picker the scene fixtures show.
 pub fn accounts() -> Vec<Account> {
     let four = ["low", "medium", "high", "xhigh"];
     let gemini = [
@@ -92,7 +86,6 @@ pub fn accounts() -> Vec<Account> {
     ]
 }
 
-/// Every valid `--fixture` name: scenes plus the theme gallery pages.
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
     v.extend(DEV);
@@ -102,139 +95,78 @@ pub fn all_names() -> Vec<&'static str> {
     v
 }
 
-/// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
-/// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
 pub const DEV: &[&str] = &[
     "canvas-md",
-    // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
-    // failed, stopped and failed turns, a question card.
     "canvas-look",
-    // The same chat in full screen as the UX page's sample conversation (`--fixture
-    // canvas-look-full`; main.rs expands it and sets its turn times and edited reply): minimised
-    // tools as wrenches after a sentence and on a line of their own, the Progress note after a
-    // sentence, an edited reply's toggle, finished turns' times, an edit's permission card.
     "canvas-look-full",
     "splash",
     "canvas-turns",
     "canvas-plan",
-    // C25u: a chat with a pinned Progress View (3 plan steps + 2 own items, one ticked).
     "canvas-progress",
     "canvas-diff",
     "canvas-diff-failed",
-    // C6: canvas-1 after its chat was resized by the corner handle.
     "canvas-resized",
     "canvas-image",
-    // L4a: three View cards side by side: a new file's diff, a Rust file, an empty image card.
     "canvas-cards",
     "canvas-note",
     "canvas-add-menu",
-    // C4: canvas-1 with the `?` keys sheet open.
     "canvas-keys",
-    // C15: canvas-1 with its chat's Views list open (open, minimised, closed).
     "canvas-views",
-    // C8: canvas-1 after its chat was dragged by its head.
     "canvas-moved",
-    // C9: a derived chat with a branch and a View in its section, then during a title drag.
     "canvas-section",
     "canvas-section-moved",
-    // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
-    // P3b: two chats; the Views window of the second holds a card of a branch of the first and one
-    // of a closed chat.
     "canvas-card-abroad",
-    // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
-    // C23u: canvas-1 with a chat per permission mode (the head pills).
     "canvas-modes",
-    // C12: canvas-1 with its chat in full screen (main.rs expands it on the first frame).
     "canvas-expanded",
-    // C13: a derived chat with two sibling branches and a sub-branch, each at its corner.
     "canvas-branches",
-    // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
     "canvas-slash",
-    // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
     "canvas-cleared",
-    // C22u: canvas-1 with `@` typed in its composer (main.rs types it): the `@` file list open.
     "canvas-mention",
-    // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
     "canvas-plus",
-    // C21: a derived chat's section: the chat, two branches and the Views window.
     "canvas-tiles",
-    // C22: that section while a branch waits on a permission request: brick outline, amber dot.
     "canvas-tiles-waiting",
-    // D2: its chat asks to edit several files, with what else the answer covers.
     "canvas-codex-ask",
-    // The same card after a click on its "… more lines".
     "canvas-codex-ask-open",
-    // Claude asks to edit (a change longer than the card shows at first, with a line wider than
-    // the card) and to run a command longer than the card is wide.
     "canvas-claude-edit",
     "canvas-claude-run",
     // It asks to run a command that an `ask` rule of the project's settings wants asked every time.
     "canvas-claude-rule",
-    // D2: it asks to run a command longer than the card is wide: all of it shows.
     "canvas-codex-run",
-    // P11c: its folder has its own Claude settings: the card that asks whether to use them.
     "canvas-folder-question",
-    // D2: it asks for a secret: a question that can only be declined.
     "canvas-codex-secret",
-    // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
     "canvas-codex",
-    // F3: that section with a branch put under the chat, in the left column.
     "canvas-tiles-column",
-    // C34: its last branch held by its head over the chat: the landing box first beside it.
     "canvas-tiles-drag",
-    // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
-    // P5: a chat with agents, their list and window open (main.rs opens them on a live model);
-    // the chat in full screen, where a click on its chip opens the list inside it.
     "canvas-agent-tabs",
     "canvas-agent-tabs-full",
-    // D6: the same, with agents on accounts of their own.
     "canvas-agents-any-model",
-    // P6: a chat with commands left running in the background, their list and window open.
     "canvas-shell-tabs",
-    // The question before a branch where commands still run is deleted.
     "canvas-shell-ask",
-    // F9: that chat as one of Codex's, from Bypass to Auto while two of them run.
     "canvas-shell-rights",
-    // D5: a chat that Codex goes on with, not all of it told, and then Claude again.
     "canvas-other-agent",
-    // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
-    // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
-    // M20: canvas-1's chat with a branch shown in place that has no message yet.
     "canvas-attempts",
-    // M20: the same branch with a message, and a branch of its own there: two counters.
     "canvas-docked",
-    // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
-    // and permission card with the inline reason box open (M36).
     "canvas-l3b",
-    // M67: canvas-1 with a three-line draft in the composer (main.rs types it): the box grows.
     "canvas-draft",
-    // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
     "canvas-chips",
-    // P7b: canvas-1 with the model picker open on its second account (main.rs opens it).
     "picker-accounts",
-    // P7b: a message sent with pictures and a file (main.rs gives the pictures' bytes).
     "sent-files",
-    // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
     "canvas-panes",
 ];
 
-/// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
 pub const MENU: &[&str] = &[
     "menu-1",
     "misc-7",
-    // The live Hub's sidebar (H2b): `menu::hub`.
     "hub-sidebar",
     "hub-sidebar-icons",
     "hub-sidebar-field",
     "hub-sidebar-focus",
-    // Its daemon card focused (H8b).
     "hub-sidebar-daemon",
-    // Its list (H3): `menu::hub`.
     "hub-list",
     "hub-list-collection",
     "hub-list-archive",
@@ -253,25 +185,18 @@ pub const MENU: &[&str] = &[
     "hub-list-filter-open",
     "hub-list-narrow",
     "hub-list-marks",
-    // The list's `?` keys sheet.
     "hub-list-keys",
-    // Its marking keys (H4a): `menu::hub`.
     "hub-list-range",
     "hub-list-cut",
     "hub-list-refused",
     "hub-list-archived",
-    // An archive taken back with `u` (H8b).
     "hub-list-undone",
-    // The marks of more than one agent (P10): `menu::hub`.
     "hub-list-agents",
-    // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
-    // New, folder first (H8a): `menu::hub`.
     "hub-list-new",
     "hub-list-existing",
     "hub-list-restored",
-    // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
     "hub-waiting-long",
@@ -281,22 +206,17 @@ pub const MENU: &[&str] = &[
     "hub-waiting-change",
     "hub-waiting-keys",
     "hub-waiting-empty",
-    // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
-    // SHOT_W=900).
     "hub-settings-daemon",
     "hub-settings-permissions",
     "hub-settings-keys",
-    // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
-    // Usage (H7c): both bars, folded header, and empty state; several accounts (P10).
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
     "hub-settings-usage-accounts",
     "hub-settings-add-account",
     "hub-settings-rename-account",
-    // Cost (H7d): 30-day Claude spend, empty state, and an agent that tells no price.
     "hub-settings-cost",
     "hub-settings-cost-empty",
     "hub-settings-cost-tokens",
@@ -310,12 +230,10 @@ const GALLERY: [&str; 5] = [
     "gallery-motion",
 ];
 
-/// Theme gallery fixtures (drawn by `clerse_theme::gallery`, not a [`Scene`]): their page number.
 pub fn gallery_page(name: &str) -> Option<usize> {
     GALLERY.iter().position(|g| *g == name)
 }
 
-/// The rows of the `canvas-views` fixture's Views list: one View in each of three states.
 pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     use clerse_protocol::ViewState::{Closed, Minimised, Open};
     [
@@ -335,8 +253,6 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     .collect()
 }
 
-/// What the daemon would answer `project.files` for the `canvas-mention` fixture's `@`: the
-/// artifact's stand-in list (`SUG_FILES`).
 pub fn mention_files() -> Vec<String> {
     [
         "crates/clerse-ui/src/views/input.rs",
@@ -353,7 +269,6 @@ pub fn mention_files() -> Vec<String> {
     .into()
 }
 
-/// The rows of the `canvas-btw` fixture's history: three btws, the middle one has a branch.
 pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
         id,
@@ -389,7 +304,6 @@ pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     ]
 }
 
-/// What fixture `name` shows in the hand (`Workbench::show_carried`).
 pub fn carried(name: &str) -> Option<sections::Posed> {
     match name {
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).1,
@@ -419,24 +333,14 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-note" => canvas_note(),
         "canvas-modes" => canvas_modes(),
         "canvas-panes" => canvas_panes(),
-        // The Add menu is opened by main.rs; the scene is the plain canvas.
         "canvas-add-menu" => canvas_1(),
-        // The keys sheet is opened by main.rs; the scene is the plain canvas.
         "canvas-keys" => canvas_1(),
-        // The Views list is opened by main.rs over [`views_rows`]; the scene is the plain canvas.
         "canvas-views" => canvas_1(),
-        // The btw history is opened by main.rs over [`btw_rows`]; the scene is the plain canvas.
         "canvas-btw" => canvas_1(),
-        // Its chat goes full screen on the first frame (main.rs); the label is the live app's
-        // (100% base), so it reads 80% there.
         "canvas-expanded" => as_live(canvas_1()),
-        // main.rs types `/` into the composer; the scene is the plain canvas.
         "canvas-slash" => canvas_1(),
-        // main.rs types `@` and hands the list the files of `mention_files`.
         "canvas-mention" => canvas_1(),
-        // main.rs opens the composer's `+` menu; the scene is the plain canvas.
         "canvas-plus" => canvas_1(),
-        // main.rs puts a three-line draft in the composer; the scene is the plain canvas.
         "canvas-draft" => canvas_1(),
         "canvas-chips" => canvas_1(),
         "picker-accounts" => canvas_1(),
@@ -485,7 +389,6 @@ pub fn load(name: &str) -> Option<Scene> {
     Some(scene)
 }
 
-/// What live mode shows before the daemon answers: no project, no windows.
 fn splash() -> Scene {
     Scene {
         crumb: vec![crumb("clerse", false, true)],
@@ -503,7 +406,6 @@ fn splash() -> Scene {
     }
 }
 
-/// A `w` x `h` picture (a PNG's base64): red grows to the right, green to the bottom.
 pub fn picture(w: u32, h: u32) -> String {
     use base64::Engine;
     let px = |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 120]);
@@ -514,7 +416,6 @@ pub fn picture(w: u32, h: u32) -> String {
     base64::engine::general_purpose::STANDARD.encode(png.into_inner())
 }
 
-/// The bytes of [`sent_files`]' pictures, by attachment id; the last cannot be read.
 pub fn sent_pictures() -> [(clerse_protocol::AttachmentId, String); 3] {
     [
         (1, picture(640, 360)),
@@ -567,8 +468,6 @@ mod tests {
         assert_eq!(names().len(), 5);
     }
 
-    /// R-F2e: each canvas's main thread is a chat (`Win::chat`), so it goes full screen as
-    /// canvas-1's do.
     #[test]
     fn each_canvas_main_thread_is_a_chat() {
         for n in ["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"] {
@@ -622,7 +521,6 @@ mod tests {
         let Item::Assistant { blocks, .. } = &items[1] else {
             panic!()
         };
-        // heading, paragraph, 2 lists + tasks, code, quote, rule, table: every construct is a block
         assert!(blocks.len() >= 9, "{blocks:?}");
     }
 

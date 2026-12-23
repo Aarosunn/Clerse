@@ -44,9 +44,7 @@ fn the_fan_hangs_from_the_middle_of_its_edge_and_holds_over_zone_and_fan() {
     let r = chat();
     let a = fan_anchor(r);
     assert_eq!((a.x, a.y), (100., 200.));
-    // The zone's far corner is outside the fan's half disc but still holds.
     assert!(over_fan(r, (70., 110.)));
-    // The fan's own area beyond the zone holds; far canvas and the window itself do not.
     assert!(over_fan(r, (10., 200.)));
     assert!(!over_fan(r, (-20., 200.)));
     assert!(!over_fan(r, (200., 200.)), "inside the window");
@@ -65,8 +63,6 @@ fn the_bump_edge_takes_the_windows_border_colour() {
     assert_eq!(edge_line(true), WAITING);
 }
 
-// ---------------------------------------------------------------- through gpui
-
 use crate::state::Model;
 use crate::state::tests::{heads_branch, node};
 use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
@@ -74,7 +70,6 @@ use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::json;
 
-/// Connected, project 1 open: user 1 -> assistant 2, the reply selected.
 fn open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new("/w");
@@ -101,8 +96,6 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
 }
 
-/// Draw once the fan's open motion has run: its buttons fly out, and one still at zero is
-/// not drawn.
 fn settle(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
@@ -116,8 +109,6 @@ fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Draw once a left popup has opened: it wipes in, and until then its rows are partly
-/// clipped, so a click on one can miss.
 fn settle_popup(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
@@ -143,7 +134,6 @@ fn aside(id: i64) -> Aside {
     }
 }
 
-/// Chat 1 (user 1 -> assistant 2) with a branch window 3 off reply 2; nodes to windows.
 fn badge_model() -> (Model, IdMap<NodeId, WinId>) {
     let mut m = Model::new("/w");
     m.nodes = vec![
@@ -178,8 +168,6 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
     }
 }
 
-/// R-C4: the chat's Views badge counts what its Views list shows, not a branch's Views
-/// (artifact `ringDefs`: `!v.branch`); a branch's fan counts none.
 #[test]
 fn the_views_badge_counts_what_the_chats_list_shows() {
     let (mut m, wins) = badge_model();
@@ -194,7 +182,6 @@ fn the_views_badge_counts_what_the_chats_list_shows() {
     assert_eq!(left(&m, 1)[1], Some(2), "the window's btws");
 }
 
-/// Screen point of world point `p`.
 fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, p: (f32, f32)) -> Point<Pixels> {
     wb.read_with(cx, |t, _| {
         let c = t.camera;
@@ -246,27 +233,20 @@ fn the_left_fans_history_button_opens_the_btw_history_and_the_fan_goes(cx: &mut 
     assert_eq!(shown(&wb, cx), None, "the panel took the left");
 }
 
-/// R-C4: a chat beside the rail keeps its fans on its own edges (artifact `pos`): the left
-/// zone and bump are not pulled into the window body; the rail covers them until a pan.
 #[gpui::test]
 fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
-    // Pan so the chat's left edge sits 10 px right of the rail.
     let r = chat_rect(&wb, cx);
     let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
     wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
     redraw(cx);
     let r = chat_rect(&wb, cx);
     let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-    // Off the window's own box, over which its tab stands (page: `ringGeo`).
     let tab = clerse_theme::tokens::TAB_SELECTED;
     assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
     assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
 }
 
-/// R-F2c: the rail covers whatever of the canvas lies under it, as it blocks `pointerenter`
-/// in the artifact. With a fan open (every pointer move is followed then), resting on the
-/// rail over a window's hidden left zone opens no fan there.
 #[gpui::test]
 fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
@@ -289,7 +269,6 @@ fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
     assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
 }
 
-/// Rest in the left zone until the ring opens and is drawn.
 fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     rest_in_zone(wb, cx);
     cx.executor()
@@ -310,7 +289,6 @@ fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId> {
     wb.read_with(cx, |t, _| t.radial.fan.shown())
 }
 
-/// Let the linger run out.
 fn linger(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_LINGER_MS + 10));
@@ -325,14 +303,12 @@ fn the_left_fan_closes_200_ms_after_the_pointer_left_however_it_left(cx: &mut Te
     let (zx, my) = (z.x + z.w / 2., r.y + r.h / 2.);
     let left = Some(1);
 
-    // Fast: one jump far left onto bare canvas. It lingers, then goes.
     open_left(&wb, cx);
     move_to(&wb, cx, (r.x - 200., my));
     assert_eq!(shown(&wb, cx), left, "lingers");
     linger(cx);
     assert_eq!(shown(&wb, cx), None, "fast out");
 
-    // Slow: 3 px steps left; it stays while the pointer walks and goes after the last step.
     open_left(&wb, cx);
     let mut x = zx;
     while x > r.x - 200. {
@@ -343,20 +319,16 @@ fn the_left_fan_closes_200_ms_after_the_pointer_left_however_it_left(cx: &mut Te
     linger(cx);
     assert_eq!(shown(&wb, cx), None, "slow out");
 
-    // Back on the fan within the linger keeps it.
     open_left(&wb, cx);
     move_to(&wb, cx, (r.x - 200., my));
     move_to(&wb, cx, (r.x - 30., my));
     linger(cx);
     assert_eq!(shown(&wb, cx), left, "came back in time");
 
-    // Straight from the zone onto a window, in one move.
     move_to(&wb, cx, (r.x + 60., my));
     linger(cx);
     assert_eq!(shown(&wb, cx), None, "zone straight onto the window");
 
-    // Straight from the zone onto occluding chrome (the crumb), in one move: only the
-    // window-wide listener hears it.
     open_left(&wb, cx);
     cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
     cx.run_until_parked();
@@ -364,15 +336,12 @@ fn the_left_fan_closes_200_ms_after_the_pointer_left_however_it_left(cx: &mut Te
     assert_eq!(shown(&wb, cx), None, "zone straight onto the crumb");
 }
 
-/// R-C4: a pointer that leaves the zone onto occluding chrome during the open delay
-/// cancels the open (only the window-wide listener hears that move).
 #[gpui::test]
 fn leaving_onto_chrome_before_the_open_delay_ends_opens_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     rest_in_zone(&wb, cx);
     redraw(cx);
     assert!(wb.read_with(cx, |t, _| t.radial.fan.is_pending()));
-    // Onto the crumb, in one move.
     cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
@@ -380,12 +349,9 @@ fn leaving_onto_chrome_before_the_open_delay_ends_opens_nothing(cx: &mut TestApp
     assert_eq!(shown(&wb, cx), None);
 }
 
-/// R-C4: with chat 1's Views list open, branch 5's Views button is not lit, and it moves the
-/// list to branch 5 instead of closing it; on branch 5 it then closes it.
 #[gpui::test]
 fn the_views_button_is_lit_on_its_owner_only_and_moves_the_list_there(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
-    // Reply 2 goes on with 3 -> 4; user 5 off reply 2 is branch window 5.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.nodes.extend([
@@ -418,8 +384,6 @@ fn the_views_button_is_lit_on_its_owner_only_and_moves_the_list_there(cx: &mut T
     assert_eq!(owner(&wb, cx), None, "and closes there");
 }
 
-/// R-C4: no fan on a window the Focus stage dimmed, nor under a modal overlay (help, the Add
-/// drawer, the chat switcher); an open fan closes when one shows.
 #[gpui::test]
 fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
@@ -476,13 +440,11 @@ fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
     assert_eq!(fans(&wb, cx), [1, 5]);
 }
 
-/// R-C4: a fan button's title is its hover tooltip (the buttons have no labels).
 #[gpui::test]
 fn a_fan_buttons_title_shows_as_its_tooltip(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        // Reply 2 goes on in 3 and branches into window 5: the chat's one child.
         l.model.nodes.extend([
             node(3, Some(2), Role::User),
             node(4, Some(3), Role::Assistant),
@@ -496,15 +458,12 @@ fn a_fan_buttons_title_shows_as_its_tooltip(cx: &mut TestAppContext) {
     assert!(hover_shows(cx, "radial-history", "text-tip: btw history"));
 }
 
-/// Rest the pointer on fan button `id` (after a step off the fan, which hides the last tip,
-/// and straight back, before the fan's linger ends) until its tooltip shows; true when the
-/// tooltip `tip` (`text_tip`'s selector: `text-tip: <text>`) has been drawn. gpui never
-/// forgets a debug selector, so each `tip` is asked for when it is drawn the first time.
+/// The tooltip `tip` shows over button `id`. gpui keeps the box of what was drawn once
+/// (`debug_bounds`), so ask for each `tip` when it is drawn the first time.
 fn hover_shows(cx: &mut VisualTestContext, id: &'static str, tip: &'static str) -> bool {
     let b = cx.debug_bounds(id).expect("button drawn");
     assert!(cx.debug_bounds(tip).is_none(), "{tip}: not drawn yet");
     cx.simulate_mouse_move(point(px(1500.), px(40.)), None, Modifiers::none());
-    // A shown tooltip finds itself unhovered in a frame's prepaint and hides in the next.
     redraw(cx);
     redraw(cx);
     cx.simulate_mouse_move(b.center(), None, Modifiers::none());
@@ -534,7 +493,6 @@ fn clicking_views_opens_the_list_and_the_left_fan_goes(cx: &mut TestAppContext) 
     cx.run_until_parked();
     redraw(cx);
     assert!(wb.read_with(cx, |t, _| t.radial.fan.closing().is_empty()));
-    // With the list open the left zone opens nothing.
     rest_in_zone(&wb, cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
@@ -542,7 +500,6 @@ fn clicking_views_opens_the_list_and_the_left_fan_goes(cx: &mut TestAppContext) 
     assert_eq!(shown(&wb, cx), None);
 }
 
-/// R-A6: full screen shuts the open btw panel and hands the keys back to the canvas.
 #[gpui::test]
 fn expanding_shuts_the_btw_panel_and_the_canvas_takes_the_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
@@ -571,9 +528,6 @@ fn no_fan_opens_while_a_chat_is_expanded(cx: &mut TestAppContext) {
     assert_eq!(shown(&wb, cx), None);
 }
 
-/// C28, M47 (artifact `ok()`: `!box.before`, IX 3218; `posSide`): in full screen no fan
-/// opens and the Views list stays shut, but the btw panel opens from its key and stands inside
-/// the chat, over its left side; put back, the Views list opens again.
 #[gpui::test]
 fn the_btw_panel_opens_inside_an_expanded_chat_and_the_views_list_stays_shut(
     cx: &mut TestAppContext,
@@ -614,7 +568,6 @@ fn the_btw_panel_opens_inside_an_expanded_chat_and_the_views_list_stays_shut(
     );
 }
 
-/// UX `spClose` / `libOut`: a closed left popup stays drawn for its 190 ms wipe.
 #[gpui::test]
 fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) {
     clerse_theme::motion::force_on();
@@ -635,7 +588,6 @@ fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) 
     }
 }
 
-/// UX `vwReveal`: a row of the Views list lights that View's card.
 #[gpui::test]
 fn a_views_list_row_flashes_its_card(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
@@ -677,7 +629,6 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
         "",
         "nothing in the chat"
     );
-    // The answer shows in the panel; Pin to View makes a note View.
     let mut a = aside(7);
     a.question = "what is two plus two".into();
     wb.update(cx, |t, _| {
@@ -742,7 +693,6 @@ fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut Test
     cx.simulate_input("fourth question");
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);
-    // The daemon refuses it (`busy`: three btws already run).
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(
@@ -765,7 +715,6 @@ fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut Test
     assert_eq!(text, "fourth question");
 }
 
-/// A click beside the text of the btw box types there too.
 #[gpui::test]
 fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
@@ -775,7 +724,6 @@ fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
         wb.update_in(cx, |t, w, _| w.focus(&t.focus));
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
-        // Where it is now: the camera makes room for the panel.
         let at = cx.debug_bounds("btw-box").expect("the box");
         let edge = gpui::point(px(3.), px(3.));
         let spot = [at.center(), at.origin + edge, at.bottom_right() - edge][i];
@@ -799,7 +747,6 @@ fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("B");
     redraw(cx);
     assert!(wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
-    // The crumb's workspace name (or tab) opens the Hub while the box has the focus.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.view = crate::state::View::Menu;
@@ -807,8 +754,6 @@ fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
     });
     redraw(cx);
     assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
-    // Rewritten (H3): Esc never leaves the Hub; with nothing there to take back it does
-    // nothing, and it does not reach the unseen panel either. Tab leaves.
     cx.simulate_keystrokes("escape");
     redraw(cx);
     assert_eq!(
@@ -822,7 +767,6 @@ fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
         crate::state::View::Canvas
     );
-    // A closed chat takes its panel with it.
     cx.simulate_keystrokes("B");
     redraw(cx);
     assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
@@ -861,13 +805,12 @@ fn a_history_row_opens_and_delete_is_undone_with_u(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), vec![Call::AsideRestore { aside_id: 7 }]);
 }
 
-/// F verify4 14: Turn into branch closes the history (the camera goes to the branch).
 #[gpui::test]
 fn turn_into_branch_closes_the_btw_history(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     wb.update(cx, |t, _| {
         t.live_mut().unwrap().model.asides.push(aside(7));
-        t.camera.pan.x += 400.; // room for the history left of the chat
+        t.camera.pan.x += 400.;
     });
     cx.simulate_keystrokes("ctrl-b");
     settle_popup(cx);
@@ -898,7 +841,6 @@ fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
         })
     });
     wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
-    // 42 is not a scene window, so `sync` drops it again: only the bookkeeping is checked.
     assert!(wb.read_with(cx, |t, _| t.radial.kids.contains_key(&1)));
     wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
     assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)
@@ -906,13 +848,9 @@ fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
     let _ = MouseButton::Left;
 }
 
-/// C28 (artifact "hide all children" / "show all children"): each is one undo step, and
-/// `u` / `ctrl-r` put back exactly what it hid or showed. Driven by the real keys (`X`, `u`,
-/// `ctrl-r`), so their routing to the workbench's hidden set is covered too (R-A8).
 #[gpui::test]
 fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
-    // A branch off node 2: window 3 hangs off the chat.
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
         let made = Call::BranchCreate {
@@ -923,7 +861,6 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
-        // Back on the chat (a new branch's keys go to its composer).
         l.model.select(Some(2));
         l.dirty = true;
         cx.notify();
@@ -938,7 +875,6 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
             h
         })
     };
-    // The canvas takes the keys (the new branch focused its composer).
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     sent(&wb, cx);
@@ -956,7 +892,6 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
     assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)));
     key(cx, "ctrl-r");
     assert_eq!(hidden(cx), kids);
-    // Show them again: also one step, undone by hiding them again.
     key(cx, "X");
     assert_eq!(hidden(cx), Vec::<WinId>::new());
     key(cx, "u");
@@ -967,7 +902,6 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
     );
 }
 
-/// The left fan's pictures from the top, the page's own (`RI` in `versions/ux/index.html`).
 #[gpui::test]
 fn the_left_fan_has_the_pages_icons(cx: &mut TestAppContext) {
     use clerse_theme::icons::Icon;

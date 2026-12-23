@@ -1,7 +1,3 @@
-//! Views on the canvas: the mouse and key actions on View cards, sent to the
-//! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
-//! workbench.
-
 pub(crate) mod drag;
 pub(crate) mod window;
 
@@ -16,7 +12,6 @@ use crate::state::Model;
 use crate::viewer;
 
 impl Workbench {
-    /// A click on a tool line: its content opens as a View.
     pub(crate) fn open_tool(&mut self, node: NodeId, t: usize, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -37,10 +32,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `o` on a reply: each of its tools opens as a View, brought back when its window is
-    /// minimised or behind another tab; when every one of them is already there to see, those
-    /// Views close instead (undoable). A margin icon (`icon`, counted over the tools that have
-    /// one) does the same for its own tool alone.
     pub(crate) fn toggle_message_views(
         &mut self,
         node: NodeId,
@@ -64,7 +55,6 @@ impl Workbench {
             .iter()
             .map(|&t| viewer::find_tool(&l.model, node, t))
             .collect();
-        // One in another chat's section is not here to see: the camera goes to it.
         let win = l.win_of_node.get(&node).copied();
         let away =
             |v: ViewId| win.is_some_and(|w| viewer::abroad(&l.model, &l.sections, v, w).is_some());
@@ -79,7 +69,7 @@ impl Workbench {
         };
         if !held.is_empty() && held.iter().all(|h| h.is_some_and(open)) {
             let mut ids: Vec<ViewId> = held.into_iter().flatten().collect();
-            ids.sort_unstable(); // dedup drops neighbours only: [V1, V2, V1] closed V1 twice
+            ids.sort_unstable();
             ids.dedup();
             for v in ids {
                 let calls = viewer::set_state(&mut l.model, v, ViewState::Closed, "close view");
@@ -102,8 +92,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A press on a window: a View becomes the selected View (its tab lighter), and the Views
-    /// window it is tiled in takes the colour.
     pub(crate) fn pick_view(&mut self, id: WinId, cx: &mut Context<Self>) {
         let Some(v) = viewer::view_of_win(id) else {
             return;
@@ -121,7 +109,6 @@ impl Workbench {
         }
     }
 
-    /// Own step `i` of View window `id`: tick or untick it.
     pub(crate) fn toggle_item(&mut self, id: WinId, i: usize, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
             && let Some(v) = viewer::view_of_win(id)
@@ -132,9 +119,6 @@ impl Workbench {
         }
     }
 
-    /// A note's editor changed: its text goes to the daemon after a quiet moment
-    /// (`viewer::SAVE_AFTER_MS`), the last edit restarting the wait. Dropping the old timer
-    /// cancels it.
     pub(crate) fn note_edited(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = viewer::view_of_win(win) else {
             return;
@@ -160,7 +144,6 @@ impl Workbench {
         }));
     }
 
-    /// A note editor lost focus: its unsaved text goes now.
     pub(crate) fn note_blurred(&mut self, win: WinId, cx: &mut Context<Self>) {
         if let Some(view) = viewer::view_of_win(win)
             && let Some(text) = self.note_saves.take(view)
@@ -169,7 +152,6 @@ impl Workbench {
         }
     }
 
-    /// Flush every pending note edit now.
     pub(crate) fn flush_note_saves(&mut self, cx: &mut Context<Self>) {
         self.note_timer = None;
         let all = self.note_saves.take_all();
@@ -198,8 +180,6 @@ impl Workbench {
                 cx.notify();
             }
         }
-        // The next app knows a note's text as ours by what is in the kept file: after a crash it would
-        // take one that is not there for another window's.
         self.keep_now(cx);
     }
 
@@ -216,7 +196,6 @@ impl Workbench {
             return;
         };
         self.focus_note = None;
-        // What was typed since it was asked for is in the text box until now.
         let view = viewer::view_of_win(win);
         let waited = (self.live_mut()).and_then(|l| l.model.coming.take_note(view?));
         if let Some(c) = waited {
@@ -236,7 +215,6 @@ impl Workbench {
         window.focus(&focus);
     }
 
-    /// A note takes no files: those put in the box for `c` are in the one the user came from.
     fn files_back(
         &mut self,
         c: &crate::state::coming::Coming,
@@ -249,16 +227,12 @@ impl Workbench {
         }
     }
 
-    /// A note editor has the keyboard: the canvas keys stay out of its way.
     pub(crate) fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.windows
             .values()
             .any(|w| w.read(cx).note_focused(window, cx))
     }
 
-    /// Whether `p` is on a note editor that shows there (exempt from canvas Shift-pan): the
-    /// window drawn on top at `p` must be an unfolded note. The editors' own bounds are from
-    /// their last paint, so a folded, hidden or covered note still has them.
     pub(crate) fn in_note_editor(
         &self,
         p: gpui::Point<gpui::Pixels>,
@@ -271,12 +245,10 @@ impl Workbench {
             .is_some_and(|w| w.read(cx).in_note_editor(p, window, cx))
     }
 
-    /// The text in the editor of note window `win`.
     fn note_text(&self, win: WinId, cx: &Context<Self>) -> Option<String> {
         self.windows.get(&win)?.read(cx).note_text(cx)
     }
 
-    /// A View's x: it closes (kept in the collection; `u` reopens it).
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.flush_note_saves(cx);
         self.pick_view(id, cx);
@@ -290,9 +262,6 @@ impl Workbench {
         }
     }
 
-    /// A View made from a menu (a Views window's +, the composer's New note): `make` builds its
-    /// calls from the model and the selected chat. It tiles into its chat's Views window; a new
-    /// empty note takes the keyboard once the daemon has made it.
     pub(crate) fn add_view(
         &mut self,
         _window: &mut Window,
@@ -304,7 +273,6 @@ impl Workbench {
         };
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
-                // The user writes in a new note at once.
                 let is_note =
                     |c: &Call| matches!(c, Call::ViewCreate { item, .. } if empty_note(item));
                 for call in calls {
@@ -321,8 +289,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Before a derive: the Views asked for have arrived. One the daemon had already (a later edit
-    /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
     /// the keyboard (artifact `vwNewNote`: focus when empty) as soon as it has an editor (`note_made`).
     /// If the user went elsewhere since, it takes the words typed for it, not the keys.
     pub(crate) fn place_new_view(&mut self, cx: &mut Context<Self>) {
@@ -351,10 +317,6 @@ fn empty_note(item: &clerse_protocol::ViewItem) -> bool {
     item.kind == clerse_protocol::ViewKind::Note && item.text.as_deref().is_none_or(str::is_empty)
 }
 
-/// The window on top at canvas point `(x, y)` (`windows` in paint order, last on top), unless it
-/// is folded: a folded window draws nothing but its tab.
-/// The unfolded window drawn on top at canvas point (`x`, `y`): a hidden window, or one a full
-/// screen chat hides, is not drawn (`select::drawn_rects`, back to front).
 fn shown_at(
     scene: &crate::canvas::scene::Scene,
     hidden: &std::collections::HashSet<WinId>,
@@ -407,9 +369,6 @@ mod tests {
         assert_eq!(topmost_unfolded(wins.into_iter(), 400., 10.), None);
     }
 
-    /// R-C3: a hidden window, or every View while a chat is full screen, is not drawn, so it
-    /// owns no point (it used to block Shift-select in a note under it, or count as a note over
-    /// the full screen chat).
     #[test]
     fn a_window_that_is_not_drawn_owns_no_point() {
         use crate::canvas::scene::{Expanded, WinKind};

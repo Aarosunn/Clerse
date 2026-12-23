@@ -69,7 +69,6 @@ fn ids_round_trip_and_never_meet_node_or_pinned_ids() {
     assert_eq!(view_of_win(view_win(7)), Some(7));
     assert_eq!(view_of_win(7), None, "a node id");
     assert_eq!(view_of_win(crate::derive::pinned_win(0)), None);
-    // Run 6's Viewer ids (bit 62) in an old saved layout match nothing.
     assert_eq!(view_of_win((1 << 62) | (2 << 16)), None);
 }
 
@@ -88,13 +87,11 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
         view: view(5, ViewState::Open, item.clone()),
     });
     assert!(open_tool(&m, 2, 0).is_empty(), "its card is already open");
-    // Another tool of the chat is a card of its own, never a tab of this one.
     let calls = open_tool(&m, 2, 1);
     let [Call::ViewCreate { item: other, .. }] = &calls[..] else {
         panic!("{calls:?}")
     };
     assert_eq!(other.kind, ViewKind::Output);
-    // A card the user minimised or closed comes back by its tool row.
     for gone in [ViewState::Minimised, ViewState::Closed] {
         m.apply(Event::ViewUpdated {
             view: view(5, gone, item.clone()),
@@ -103,7 +100,6 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
     }
 }
 
-/// The edits a reply made to one file in a row are one diff, whichever of them it was opened by.
 #[test]
 fn a_file_edited_twice_has_one_view_with_both_edits() {
     let mut m = model();
@@ -136,7 +132,6 @@ fn view_of(id: ViewId, item: ViewItem) -> View {
     view(id, ViewState::Open, item)
 }
 
-/// Node 1 and 2 are the chat's window 1; node 3 is a branch window 3.
 fn windows() -> IdMap<NodeId, WinId> {
     [(1, 1), (2, 1), (3, 3)].into_iter().collect()
 }
@@ -186,12 +181,9 @@ fn the_views_list_follows_where_a_view_was_made_not_its_link() {
         (v.node_id, v.linked_id) = (node, linked);
         m.apply(Event::ViewUpdated { view: v });
     };
-    // Made at the chat, linked; made at the chat by a tool click (unlinked from the start).
     put(1, ViewState::Open, Some(2), Some(2));
     put(2, ViewState::Open, Some(2), None);
-    // Closed: unlinked by closing, still the window of the node it was made at.
     put(3, ViewState::Closed, Some(2), None);
-    // Made in the branch; made from the Add menu (no node: no window's).
     put(4, ViewState::Open, Some(3), Some(3));
     put(5, ViewState::Closed, Some(3), None);
     put(6, ViewState::Open, None, None);
@@ -201,7 +193,6 @@ fn the_views_list_follows_where_a_view_was_made_not_its_link() {
             .map(|r| r.view)
             .collect()
     };
-    // The chat's list has all of its section, the branch's cards too.
     assert_eq!(ids(1), [1, 2, 3, 4, 5]);
     assert_eq!(ids(3), [4, 5]);
 }
@@ -261,8 +252,6 @@ fn a_picked_image_or_text_file_makes_an_image_or_file_item() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V19 / V20: an empty card is filled by a picked or dropped file, one undo step that empties it
-/// again; an image card takes only images; a card holding something else takes nothing.
 #[test]
 fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
     let dir = std::env::temp_dir().join(format!("clerse-fill-{}", std::process::id()));
@@ -284,7 +273,6 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
             view: view_of(id, blank(kind)),
         });
     }
-    // An empty file card takes an image or a text file.
     for path in [&png, &txt] {
         let calls = fill_card(&mut m, 6, path).unwrap();
         let [
@@ -300,7 +288,6 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
         assert_eq!(i.kind == ViewKind::Image, path == &png);
         assert_eq!(m.undo(), vec![item_call(6, blank(ViewKind::File))]);
     }
-    // An empty image card refuses text; a note refuses everything.
     assert_eq!(
         fill_card(&mut m, 5, &txt).unwrap_err(),
         "pick an image file"
@@ -314,7 +301,6 @@ fn a_file_fills_an_empty_card_and_an_image_card_only_takes_images() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V17: a file card shows the file's lines under line numbers, in the colours of its language.
 #[test]
 fn a_file_card_is_numbered_code_in_its_languages_colours() {
     let mut item = item_of_kind(ViewKind::File, Some("fn a() {}\n\nlet b = 1;"), None);
@@ -360,7 +346,6 @@ fn closing_and_minimising_are_undoable() {
         vec![state_call(5, ViewState::Closed)]
     );
     assert_eq!(m.undo(), vec![state_call(5, ViewState::Open)]);
-    // A linked View unlinks as it closes (its card stops going out as context); undo links it.
     let mut v = view(5, ViewState::Open, a);
     v.linked_id = Some(2);
     m.apply(Event::ViewUpdated { view: v });
@@ -407,7 +392,6 @@ fn an_image_card_draws_its_picture_from_the_bytes_it_holds() {
             bytes: bytes.to_vec().into()
         }
     );
-    // Bytes that are not base64 say so instead of drawing nothing.
     let (_, _, body) = item_window(&model(), &item_of_kind(ViewKind::Image, None, Some("%%%")));
     assert!(matches!(body, Body::Terminal { .. }), "{body:?}");
 }
@@ -423,13 +407,11 @@ fn image_bar_label_formats_dimensions_and_canvas_image_fixture_has_no_diff_badge
     );
     assert_eq!(image_bar_label("broken.png", b"not-an-image"), "broken.png");
 
-    // GIF header (320x240)
     let mut gif = *b"GIF89a\x40\x01\xF0\x00";
     assert_eq!(image_dimensions(&gif), Some((320, 240)));
     gif[0] = b'X';
     assert_eq!(image_dimensions(&gif), None);
 
-    // canvas-image fixture must not inherit WinKind::Diff's status badge.
     let scene = crate::fixtures::load("canvas-image").expect("canvas-image fixture");
     let img_win = scene
         .windows
@@ -508,15 +490,12 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
     );
     assert_eq!(&*a3, &b2);
 
-    // The same content in a new `String` (a rebuilt model) is found by hash, not decoded again.
     let moved = m.views[0].item.data.clone();
     m.views[0].item.data = moved;
     let a4 = img_bytes(&crate::derive::derive(&m, &ui, 3000).scene);
     assert_eq!(ui.image_cache.decodes(), 2, "moved content must not decode");
     assert!(std::sync::Arc::ptr_eq(&a3, &a4));
 
-    // R-C3: a View update can free the image's string and hand its address to the next one:
-    // same place, same length, other content. (Here: changed in place, then any update.)
     let b3 = [0x89u8, b'P', b'N', b'G', 4, 5, 6];
     let d3 = base64::engine::general_purpose::STANDARD.encode(b3);
     let data = m.views[0].item.data.as_mut().unwrap();
@@ -535,15 +514,12 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
     assert_eq!(&*a5, &b3, "the new content shows, not the cached bytes");
     m.apply(Event::ViewDeleted { view_id: 8 });
 
-    // A View that is gone leaves nothing behind.
     assert_eq!(ui.image_cache.cached(), 1);
     m.views.clear();
     crate::derive::derive(&m, &ui, 4000);
     assert_eq!(ui.image_cache.cached(), 0, "an unshown image is evicted");
 }
 
-/// The lines of a card are made once: a derive that changes nothing about it hands out the same
-/// ones, and one that changes its content never shows the old.
 #[test]
 fn a_card_keeps_its_lines_until_its_content_changes() {
     use std::sync::Arc;
@@ -576,7 +552,6 @@ fn a_card_keeps_its_lines_until_its_content_changes() {
         });
     }
     let mut ui = crate::derive::UiState::default();
-    // Where the lines of a card are, and the last of them.
     let lines = |m: &Model, ui: &crate::derive::UiState, id: ViewId| -> (usize, String) {
         let scene = crate::derive::derive(m, ui, 0).scene;
         let w = scene.windows.iter().find(|w| w.id == view_win(id));
@@ -627,7 +602,6 @@ fn a_note_is_named_by_its_first_line() {
     assert_eq!(note_name("retry idea\nmore"), "retry idea");
     assert_eq!(note_name("\n\n  later line\nx"), "later line");
     assert_eq!(note_name(&"é".repeat(40)), "é".repeat(NOTE_NAME_MAX));
-    // The daemon refuses control characters in a title.
     assert_eq!(note_name("a\tb\r"), "ab");
 }
 
@@ -635,7 +609,7 @@ fn a_note_is_named_by_its_first_line() {
 fn editing_a_note_rewrites_its_text_and_name() {
     let mut m = model();
     let note = ViewItem {
-        title: "note".into(), // as every new one
+        title: "note".into(),
         ..item_of_kind(ViewKind::Note, Some(""), None)
     };
     let file = item_of_kind(ViewKind::File, Some("f"), None);
@@ -655,12 +629,10 @@ fn editing_a_note_rewrites_its_text_and_name() {
     };
     assert_eq!(item.text.as_deref(), Some("retry idea\nmore"));
     assert_eq!(item.title, "retry idea");
-    // A card that is gone, or not a note, is left alone.
     assert_eq!(note_text_call(&m, 6, "x"), None);
     assert_eq!(note_text_call(&m, 9, "x"), None);
 }
 
-/// The name goes with the first line only while it was made from it (page `noteName`).
 #[test]
 fn a_name_the_user_gave_a_note_stays_when_one_writes_in_it() {
     let long = "a first line that is longer than any name made from it may be";
@@ -674,7 +646,6 @@ fn a_name_the_user_gave_a_note_stays_when_one_writes_in_it() {
     assert_eq!(after("Release", "", "buy milk"), "Release");
     assert_eq!(after("Release", "buy milk", "buy bread"), "Release");
     assert_eq!(after("Release", "buy milk", ""), "Release");
-    // Every name that is made from a text: of a new note, of a reply, of a pinned btw.
     for made in [
         note_name(long),
         note_title(long),
@@ -694,7 +665,6 @@ fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
     s.edit(5, "ab".into(), 1300);
     assert!(s.due(1700).is_empty(), "400 ms after the last edit");
     assert_eq!(s.due(1800), vec![5]);
-    // Taking it (the editor lost focus) saves the latest text now, once.
     assert_eq!(s.take(5).as_deref(), Some("ab"));
     assert_eq!(s.take(5), None);
     assert!(s.due(9999).is_empty());
@@ -759,8 +729,6 @@ fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
     assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
 }
 
-/// The composer `+` menu's New note: the same empty note, made at the selected message and
-/// linked to the head of the window it was made in (R-B4).
 #[test]
 fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     let m = model();
@@ -783,7 +751,6 @@ fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     assert!(linked_note_view(&m, None, Some(1)).is_err());
 }
 
-/// An empty Progress card.
 fn progress_item() -> ViewItem {
     ViewItem {
         kind: ViewKind::Progress,
@@ -804,7 +771,6 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
     let tab = progress_item();
     let v = view(7, ViewState::Open, tab.clone());
     m.apply(Event::ViewUpdated { view: v.clone() });
-    // Empty: plain "progress" and empty lists.
     assert_eq!(progress_title(&m, &v), "progress");
     assert_eq!(
         progress_body(&m, &v),
@@ -822,7 +788,6 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
     });
-    // Add Claude's plan (1 done, 1 doing, 1 todo) + 2 own items (1 done, 1 todo).
     m.apply(Event::PlanUpdated {
         node_id: 2,
         tasks: vec![
@@ -865,7 +830,6 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         vec![("Check shots".into(), true), ("Update map".into(), false)]
     );
     assert_eq!(progress_title(&m, &v2), "progress 2/5");
-    // The derived card carries the live n/total title.
     let d = crate::derive::derive(&m, &crate::derive::UiState::default(), 0);
     let win = d
         .scene
@@ -913,7 +877,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
     });
-    // Give assistant node 2 a TaskCreate tool call + a plan.
     m.nodes[1].content.tools.push(ToolCall {
         id: "tk1".into(),
         name: "TaskCreate".into(),
@@ -957,7 +920,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     assert!(!plan_pinned(&m, 2));
     assert!(has_card(&m));
     let tab = progress_item();
-    // Pinning (Open or Minimised) hides the card and leaves the quiet note.
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab.clone()),
     });
@@ -969,7 +931,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     });
     assert!(plan_pinned(&m, 2));
     assert!(!has_card(&m));
-    // Closing the View brings the plan card back.
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Closed, tab),
     });
@@ -977,8 +938,6 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     assert!(has_card(&m));
 }
 
-/// R-C3: the same file picked again after it changed on disk: the new item has the old one's
-/// kind, path and title. Undo still puts the old bytes back, and redo the new ones.
 #[test]
 fn undoing_a_replace_with_the_same_file_puts_the_old_picture_back() {
     let dir = std::env::temp_dir().join(format!("clerse-same-image-{}", std::process::id()));
@@ -1034,7 +993,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
         view: view_of(7, old.clone()),
     });
 
-    // The card under the click changed: a note is not an image, and a missing card is gone.
     assert!(fill_card(&mut m, 6, &file).is_err());
     assert!(fill_card(&mut m, 5, &file).is_err());
     assert!(m.undo().is_empty(), "a refused replace is no step");
@@ -1049,7 +1007,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
         panic!("an item update")
     };
     assert_eq!(new.data.as_deref(), Some(new_data.as_str()));
-    // The daemon's event brings the new item in; undo and redo swap it.
     m.apply(Event::ViewUpdated {
         view: view_of(7, new.clone()),
     });
@@ -1061,8 +1018,6 @@ fn replacing_an_image_is_one_undo_step_and_only_an_image_card_takes_it() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// V9, V10: a card leaves its Views window loose and unlinked, moves keeping its link, and tiles
-/// again linked to its chat; each move is one undo step whose undo puts the place and link back.
 #[test]
 fn a_cards_place_and_link_move_together_in_one_undo_step() {
     let mut m = model();
@@ -1111,7 +1066,6 @@ fn a_cards_place_and_link_move_together_in_one_undo_step() {
         "{:?}",
         e.undo
     );
-    // Loose now (the daemon's answer); a move keeps its link as it is.
     let mut v = m.views.iter().find(|v| v.id == 4).unwrap().clone();
     (v.place, v.linked_id) = (Some(*p), None);
     m.apply(Event::ViewUpdated { view: v });
@@ -1155,8 +1109,6 @@ fn a_free_view_is_460_wide_and_its_chats_height_kept_between_320_and_460() {
     assert_eq!(place::loose_size(900.), (460., 460.));
 }
 
-/// V30: a linked View's estimate is its text over 4 plus 12; empty notes and other chats' Views
-/// count nothing.
 #[test]
 fn linked_views_count_about_a_token_per_four_characters() {
     let mut m = model();
@@ -1176,8 +1128,6 @@ fn linked_views_count_about_a_token_per_four_characters() {
     assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
 }
 
-/// The reply that made a card is in a deleted branch, so not loaded: the daemon sends its tool call
-/// with the View, and the card shows the same as before.
 #[test]
 fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     let mut m = model();
@@ -1199,8 +1149,6 @@ fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     assert_eq!(view_tokens(&m, &v), tokens);
 }
 
-/// `cardIn`: into another chat's section a card is linked to that chat, whatever its link was, and
-/// the undo puts link and place back.
 #[test]
 fn a_card_that_crosses_is_linked_to_the_chat_it_stands_in() {
     let mut m = model();
@@ -1236,8 +1184,6 @@ fn a_card_that_crosses_is_linked_to_the_chat_it_stands_in() {
     }
 }
 
-/// UX page `.tview .tf-t.on`: the tab's tail ends 85 before the card's right edge, and in a narrow
-/// card the tab keeps the room of a short name (`min-width: 84px`).
 #[gpui::test]
 fn a_cards_tab_ends_before_its_buttons_and_keeps_a_short_name(cx: &mut gpui::TestAppContext) {
     use gpui::{IntoElement, ParentElement, Styled, div, px};

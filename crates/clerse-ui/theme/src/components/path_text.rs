@@ -1,5 +1,3 @@
-//! A path that is cut at its start, with "…", where it has less room than it needs.
-
 use super::*;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
@@ -8,8 +6,7 @@ use gpui::{
 
 const DOTS: &str = "\u{2026}";
 
-/// One line of mono text whose end always shows: a file's name says more than the folders above
-/// it. (gpui's own ellipsis cuts the end.) Its width is its text's, and it gives way.
+/// One line of mono text cut at its start: gpui's own ellipsis cuts the end.
 pub(super) struct PathText {
     pub text: SharedString,
     /// Design px.
@@ -39,9 +36,8 @@ impl PathText {
     }
 }
 
-/// The byte `text` is shown from so that it takes at most `room`: the first character with enough
-/// room for the rest and for the `dots` before it. `at`: where the character at a byte begins.
-/// `None`: not even the last one fits beside the dots.
+/// The byte `text` is shown from so that it and the `dots` before it take at most `room`. `at`:
+/// where the character at a byte begins. `None`: not even the last one fits.
 fn cut(
     text: &str,
     at: impl Fn(usize) -> Pixels,
@@ -62,7 +58,6 @@ impl IntoElement for PathText {
 
 impl Element for PathText {
     type RequestLayoutState = Option<WrappedLine>;
-    /// The line as it is drawn.
     type PrepaintState = Option<WrappedLine>;
 
     fn id(&self) -> Option<ElementId> {
@@ -101,7 +96,6 @@ impl Element for PathText {
         _: &mut App,
     ) -> Option<WrappedLine> {
         let whole = line.take()?;
-        // The layout rounds to whole device pixels: a part of one may be missing.
         let room = bounds.size.width + px(1.);
         if whole.width() <= room {
             return Some(whole);
@@ -136,7 +130,6 @@ mod tests {
 
     #[test]
     fn a_path_is_cut_between_two_letters_and_its_end_shows() {
-        // Every letter 10 px wide, whatever its bytes.
         let shown = |text: &str, room: f32| {
             let at = |i: usize| px(text[..i].chars().count() as f32 * 10.);
             let whole = at(text.len());
