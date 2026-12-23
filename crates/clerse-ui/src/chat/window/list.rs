@@ -7,7 +7,7 @@ use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
 use super::*;
 use crate::state::IdMap;
-use clerse_theme::components::{Block, BlockSeen, BlockSpan, MD_BLOCK_GAP};
+use clerse_theme::components::{BlockSeen, BlockSpan, Blocks, MD_BLOCK_GAP};
 
 /// The list's padding in design px.
 struct Pads {
@@ -249,7 +249,7 @@ impl ThreadList {
 }
 
 /// The blocks of a reply long enough to build only some.
-fn long_reply(it: &Item) -> Option<&[Block]> {
+fn long_reply(it: &Item) -> Option<&Blocks> {
     match it {
         Item::Assistant { blocks, .. } if blocks.len() >= MIN_BLOCKS => Some(blocks),
         _ => None,
@@ -580,6 +580,7 @@ impl ThreadWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_theme::components::Block;
 
     const BASIS: Basis = Basis {
         scale: 1.,

@@ -56,7 +56,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   a view first: what it can be scrolled by is in px of its render.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
-  run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
+  run by run: copied as a block, then moved, cut and faded where they are. Renderers read `scene.drawn` where they read `scene` before
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
 - `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
   that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
@@ -94,6 +94,14 @@ by `dev/scripts/tools/perf-gate.sh`):
   `copied_areas`): a path is drawn and copied within its bounds rounded out to whole pixels. At the
   bounds themselves every soft pixel whose middle lies outside was lost: a line was soft on one side
   and cut on the other. Areas that then share a pixel are copied as one. Not done for macOS and Windows.
+- `src/platform/blade/{blade_renderer.rs,shaders.wgsl}`: what the vertices of a path have in common (colour, bounds,
+  clip) goes to the GPU once per path. 0.2.2 works it out and sends it with every vertex: a fifth of a pan over 20 tiles.
+- `src/scene.rs` (`path_pictures`), `src/platform/blade/blade_renderer.rs`: batches of paths that share no pixel are painted
+  into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
+  clears and resolves a picture as large as the window. Not done for macOS and Windows.
+- `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
+- `src/platform/blade/blade_renderer.rs` (`path_textures_new`): the intermediate pictures of paths are initialised when they are
+  made. 0.2.2 does it in every frame that has a path, a barrier each.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
@@ -148,7 +156,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
-  (the theme's `shapes::kept`).
+  (the theme's `shapes::kept`), and all of them share its triangles (`Arc`, with a scale and a shift applied when they go to the GPU).
+  `Path::corners`: where they stand, for the theme's tests.
 - `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
@@ -172,6 +181,10 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.
+  A press, or a wheel over a scaled view, draws the window before it is handled
+  (`settle_layer_under_pointer`): in that draw the clock stands at the time of the frame that shows
+  (`hold_motion`, `Window::drawn_at`), and what steps by frames asks `motion_held`. A glide went on in it, and
+  the press hit what that brought under the pointer, which nobody had seen yet.
 
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 

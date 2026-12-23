@@ -22,7 +22,8 @@ fn sized(cx: &mut VisualTestContext) {
 
 /// Runs `frame` [`FRAMES`] times, each followed by what the frame before asked to draw, and writes
 /// what they cost to `$CLERSE_WORK_COUNTS/<scenario>.json`. With motion on, what the marks paint
-/// depends on the clock: those counts are left out.
+/// depends on the clock: those counts are left out. `most_views` is no sum: the most views that one
+/// frame rendered.
 fn count(
     scenario: &str,
     cx: &mut VisualTestContext,
@@ -36,24 +37,31 @@ fn count(
             cx.frame_now();
         }
     }
+    let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
     let before = cx.update(|w, _| Counts::read(w));
+    let mut most_views = 0;
     for i in 0..FRAMES {
+        let had = views(cx);
         frame(i, cx);
+        let drawn_at_once = views(cx);
         if clerse_theme::motion::disabled() {
             cx.frame_now();
         } else {
             cx.next_frame();
         }
+        let then = views(cx) - drawn_at_once;
+        most_views = most_views.max(drawn_at_once - had).max(then);
     }
     let after = cx.update(|w, _| Counts::read(w));
     let by_the_clock = |name: &str| {
         let painted = ["primitives", "batches", "path_batches", "allocs"];
         !clerse_theme::motion::disabled() && painted.contains(&name)
     };
-    let counts: Map<String, Value> = (before.named().iter().zip(after.named()))
+    let mut counts: Map<String, Value> = (before.named().iter().zip(after.named()))
         .filter(|((name, _), _)| !by_the_clock(name))
         .map(|((name, before), (_, after))| (name.to_string(), json!(after - before)))
         .collect();
+    counts.insert("most_views".into(), json!(most_views));
     let counts = Value::Object(counts).to_string();
     println!("{scenario} {counts}");
     if let Some(dir) = std::env::var_os("CLERSE_WORK_COUNTS") {
@@ -296,15 +304,18 @@ fn zoom_tiles(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("perf-tiles-20").unwrap(), cx);
     sized(cx);
     let at = point(px(800.), px(500.));
-    let to = |cx: &mut VisualTestContext, zoom: f32| {
-        wb.update(cx, |t, cx| t.set_zoom(zoom, at.map(f32::from), cx));
-        cx.run_until_parked();
-    };
-    to(cx, 0.9);
+    wb.update(cx, |t, cx| t.set_zoom(0.9, at.map(f32::from), cx));
+    cx.run_until_parked();
     let mut zooms = Vec::with_capacity(FRAMES);
     count("zoom-tiles", cx, |i, cx| {
-        to(cx, 0.3 + (i as f32 + 1. - 60.).abs() / 100.);
         zooms.push(wb.read_with(cx, |t, _| t.camera.zoom));
+        let (wb, zoom) = (wb.clone(), 0.3 + (i as f32 + 1. - 60.).abs() / 100.);
+        // Along with what else waits for the next frame, so that a step is one frame.
+        cx.update(|window, _| {
+            window.on_next_frame(move |_, cx| {
+                wb.update(cx, |t, cx| t.set_zoom(zoom, at.map(f32::from), cx));
+            });
+        });
     });
     zooms.dedup();
     assert_eq!(zooms.len(), FRAMES, "every step zoomed");

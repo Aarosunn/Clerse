@@ -27,14 +27,17 @@ struct ParseEntry {
     cut: Cut,
     blocks: Blocks,
     seq: u64,
+    /// The derive that asked for it last ([`ParseCache::derives`]).
+    seen: u64,
 }
 
 #[derive(Default)]
 struct ParseCache {
     entries: IdMap<ParseKey, ParseEntry>,
-    visited: IdSet<ParseKey>,
     total_bytes: usize,
     seq: u64,
+    /// How many derives there were: each ends with a sweep.
+    derives: u64,
 }
 
 /// Asked of every message on the canvas at each derive, so the fast one: it is only compared with the
@@ -57,9 +60,8 @@ impl ParseCache {
         if !same {
             return None;
         }
-        self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
-        e.seq = self.seq;
+        (e.seq, e.seen) = (self.seq, self.derives);
         Some(e.blocks.clone())
     }
 
@@ -75,9 +77,8 @@ impl ParseCache {
         let key = (id, piece);
         #[cfg(test)]
         worked(|w| w.read += text.len());
-        self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
-        let seq = self.seq;
+        let (seq, seen) = (self.seq, self.derives);
         // What was parsed for good of a shorter version of this text.
         let known = (self.entries.get(&key)).filter(|e| {
             let same = |start| hash_of(start) == e.hash.0;
@@ -93,21 +94,20 @@ impl ParseCache {
             && (e.hash, e.len) == (hash, text.len())
             && (!e.blocks.is_empty() || text.is_empty())
         {
-            (e.seq, e.at) = (seq, text.as_ptr() as usize);
+            (e.seq, e.seen, e.at) = (seq, seen, text.as_ptr() as usize);
             return e.blocks.clone();
         }
         #[cfg(test)]
         worked(|w| w.parsed += text.len() - from.at);
         let (blocks, cut) = if streaming {
-            markdown::parse_on(text, known.as_ref().map(|(b, c, _)| (&b[..], *c)))
+            markdown::parse_on(text, known.as_ref().map(|(b, c, _)| (b, *c)))
         } else {
             let read = match piece {
                 WRITTEN => markdown::written(text),
                 _ => markdown::parse(text, false),
             };
-            (read, Cut::default())
+            (read.into(), Cut::default())
         };
-        let blocks = Blocks::from(blocks);
         let entry = ParseEntry {
             streaming,
             hash: if cut == from { hash } else { hashed(cut) },
@@ -116,6 +116,7 @@ impl ParseCache {
             cut,
             blocks: blocks.clone(),
             seq,
+            seen,
         };
         let old = self.entries.insert(key, entry).map_or(0, |e| e.len);
         self.total_bytes = self.total_bytes.saturating_sub(old) + text.len();
@@ -142,13 +143,14 @@ impl ParseCache {
         }
     }
 
-    /// Drop every entry not visited since the last sweep (cleared epochs, closed chats, deleted
+    /// Drop every entry not asked for since the last sweep (cleared epochs, closed chats, deleted
     /// nodes, switched projects).
     fn sweep(&mut self) {
-        let visited = std::mem::take(&mut self.visited);
+        let now = self.derives;
+        self.derives += 1;
         let mut bytes = 0usize;
-        self.entries.retain(|k, e| {
-            let keep = visited.contains(k);
+        self.entries.retain(|_, e| {
+            let keep = e.seen == now;
             if keep {
                 bytes += e.len;
             }
@@ -221,9 +223,9 @@ mod tests {
             a, b,
             "streaming=true auto-closes **, streaming=false keeps literal"
         );
-        // Same key & text returns an O(1) Arc clone of the exact same allocation.
+        // Same key & text returns the exact same allocation.
         let b2 = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
-        assert!(std::sync::Arc::ptr_eq(&b.0, &b2.0));
+        assert!(b.same(&b2));
 
         // Sweep drops entries that were not visited in the latest pass (cleared / closed chats).
         c.get_or_parse(2, 0, "second reply", false, 16, 1024);
@@ -277,14 +279,14 @@ mod tests {
             WORK.take();
             let got = c.get_or_parse(1, 0, &text, true, 16, PARSED_MAX_BYTES);
             assert!(WORK.take().parsed < 2 * part.len(), "{word:?}");
-            assert_eq!(*got.0, *markdown::parse(&text, true));
+            assert_eq!(got, markdown::parse(&text, true));
         }
         // Another text of the same message (an edit) is not read on from.
         let other = text.replacen("Some", "Same", 1);
         let got = c.get_or_parse(1, 0, &other, true, 16, PARSED_MAX_BYTES);
-        assert_eq!(*got.0, *markdown::parse(&other, true));
+        assert_eq!(got, markdown::parse(&other, true));
         let done = c.get_or_parse(1, 0, &other, false, 16, PARSED_MAX_BYTES);
-        assert_eq!(*done.0, *markdown::parse(&other, false));
+        assert_eq!(done, markdown::parse(&other, false));
     }
 
     /// A text that nothing touched is not read again; one that grew, moved or began to stream is.
@@ -295,7 +297,7 @@ mod tests {
         let read = |text: &str, streaming, untouched| {
             WORK.take();
             let got = parsed(1, 0, text, streaming, untouched);
-            assert_eq!(*got.0, *markdown::parse(text, streaming));
+            assert_eq!(got, markdown::parse(text, streaming));
             WORK.take().read
         };
         assert_eq!(read(&text, false, true), text.len(), "never seen");
@@ -318,7 +320,7 @@ mod tests {
             all
         };
         let (first, second) = (derive(), derive());
-        let kept = |(a, b): (&Blocks, &Blocks)| std::sync::Arc::ptr_eq(&a.0, &b.0);
+        let kept = |(a, b): (&Blocks, &Blocks)| a.same(b);
         assert!(first.iter().zip(&second).all(kept));
     }
 

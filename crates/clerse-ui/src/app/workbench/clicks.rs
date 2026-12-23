@@ -1098,13 +1098,13 @@ impl Workbench {
     pub fn show_look_states(&mut self, cx: &mut Context<Self>) {
         let id = self.scene.selected.unwrap_or(1);
         if let Source::Fixture { turn_times, .. } = &mut self.source {
-            let time = |item: usize, text: &str| crate::chat::live::TurnTime {
+            let time = |item: usize, ms: i64| crate::chat::live::TurnTime {
                 item,
                 node: item as clerse_protocol::NodeId,
-                text: text.into(),
+                ms,
                 ended_ms: 0,
             };
-            turn_times.insert(id, vec![time(2, "18s"), time(5, "41s")]);
+            turn_times.insert(id, vec![time(2, 18_000), time(5, 41_000)]);
         }
         if let Some(win) = self.windows.get(&id) {
             win.update(cx, |t, cx| {

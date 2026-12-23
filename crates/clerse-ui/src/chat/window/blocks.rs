@@ -26,7 +26,7 @@ pub(super) const MIN_BLOCKS: usize = 8;
 
 /// What a block's height depends on in itself.
 pub(super) fn block_hash(b: &Block) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = rustc_hash::FxHasher::default();
     b.hash(&mut h);
     h.finish()
 }
