@@ -7,7 +7,7 @@ use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::derive::agent_look;
-use crate::hub::live::{Click, SheetAction, SheetUi, slider_value, track_fraction};
+use crate::hub::live::{Click, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_protocol::AccountId;
 use clerse_theme::components::*;
@@ -179,6 +179,42 @@ fn row_press(
     move |_, w, cx| tx.send(Click::PageRow(i), w, cx)
 }
 
+/// A choice whose options all show, side by side: `(name, is it the present one, its click)`. The
+/// options are `{id}-{i}` for scripts.
+fn segments<const N: usize>(
+    id: &'static str,
+    options: [(&'static str, bool, Click); N],
+    tx: &Tx,
+) -> Div {
+    let option = |(i, (name, on, click)): (usize, (&'static str, bool, Click))| {
+        // The label's colour is the segment's own, so hovering brightens it.
+        text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
+            .line_height(relative(HUB_LINE_HEIGHT))
+            .id((id, i))
+            .debug_selector(move || format!("{id}-{i}"))
+            .h(u(COST_SEG_H))
+            .px(u(10.))
+            .rounded(u(6.))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(on, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
+            .hover(|s| s.text_color(color(TEXT)))
+            .on_click(tx.on(click))
+            .child(name)
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .p(u(2.))
+        .rounded(u(8.))
+        .border_1()
+        .border_color(color(STATUS_RULE))
+        .children(options.into_iter().enumerate().map(option))
+}
+
 /// The body of the Permissions page (menu.js `makePerms`): one card with the timeout and what a
 /// timeout does; the always-allowed tools with their count; the note.
 fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
@@ -204,6 +240,26 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                     .cursor_pointer()
                     .debug_selector(|| "settings-row-timeout".into())
                     .on_mouse_down(MouseButton::Left, row_press(tx, 0)),
+                )
+                .child(
+                    setting_row(
+                        "Questions",
+                        QUESTIONS
+                            .iter()
+                            .find(|(_, _, waits)| *waits == p.questions_wait)
+                            .map_or("", |(_, does, _)| does),
+                        segments(
+                            "settings-questions",
+                            QUESTIONS.map(|(name, _, waits)| {
+                                (name, waits == p.questions_wait, Click::QuestionsWait(waits))
+                            }),
+                            tx,
+                        )
+                        .into_any_element(),
+                        false,
+                        false,
+                    )
+                    .debug_selector(|| "settings-row-questions".into()),
                 )
                 .child(
                     setting_row(

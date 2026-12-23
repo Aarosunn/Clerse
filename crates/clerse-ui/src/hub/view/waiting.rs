@@ -543,6 +543,20 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
     )
 }
 
+/// A row's right end: since when it waits, and the time it has left.
+fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
+    let time = |c: u32, t: &String| mono(TYPE_META, c).flex_none().child(sh(t));
+    let since = (r.since.as_ref()).map(|t| time(since_c, t).debug_selector(|| "wait-since".into()));
+    let clock = r.clock.as_ref().map(|t| {
+        time(clock_c, t)
+            .debug_selector(|| "wait-clock".into())
+            .min_w(u(36.))
+            .flex()
+            .justify_end()
+    });
+    since.into_iter().chain(clock)
+}
+
 /// One request row (menu.js `row`); the open one has the accent header and its body.
 fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement {
     let open = r.open.is_some();
@@ -595,14 +609,7 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
     } else {
         place.flex_none()
     };
-    head = head.child(place).child(
-        mono(TYPE_META, clock_c)
-            .min_w(u(36.))
-            .flex_none()
-            .flex()
-            .justify_end()
-            .child(sh(&r.clock)),
-    );
+    head = head.child(place).children(times(r, place_c, clock_c));
     let mut el = div().flex().flex_col().child(head);
     if i > 0 {
         el = el.border_t_1().border_color(color(ROW_DIVIDER));
@@ -611,9 +618,8 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
         let body = open_body(o, sheet_w, ui_, tx);
         let divider = if i == 0 { 0. } else { 1. };
         let body_h = (open_h(o, sheet_w, i == 0) - divider - WAIT_ROW_H).max(0.);
-        let req_id = o.bar.as_ref().map(|c| c.request.as_str());
-        let child = match (&ui_.opening, req_id) {
-            (Some((id, serial)), Some(cur)) if id == cur => motion::play(
+        let child = match &ui_.opening {
+            Some((id, serial)) if *id == o.request => motion::play(
                 div().overflow_hidden().child(body),
                 ("wait-open-body", *serial as usize),
                 motion::WAIT_OPEN,
@@ -679,14 +685,7 @@ fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
                 .text_ellipsis()
                 .child(sh(&l.row.place)),
         )
-        .child(
-            mono(TYPE_META, clock_c)
-                .min_w(u(36.))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child(sh(&l.row.clock)),
-        );
+        .children(times(&l.row, place_c, clock_c));
     let mut inner = div().flex().flex_col().h(u(full_h)).child(head);
     if open {
         inner = inner.bg(color(WAIT_ROW_OPEN));

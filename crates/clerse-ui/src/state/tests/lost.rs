@@ -434,6 +434,23 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
     connect_again(&mut m);
     m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
     assert_eq!(m.status, "connection lost — may not be done: your answer");
+    // Whether questions wait is asked for again.
+    for stored in [json!(null), json!(false)] {
+        let mut m = model();
+        let (scope, key) = (String::from("global"), String::from("questions_wait"));
+        let get = Call::SettingsGet {
+            scope: scope.clone(),
+            key: key.clone(),
+        };
+        let value = json!(false);
+        let set = [Call::SettingsSet { scope, key, value }];
+        go_out(&mut m, 1, &set);
+        breaks(&mut m, 1, &set);
+        connect_again(&mut m);
+        m.on_response(&get, Ok(stored.clone()));
+        let not = m.status == "connection lost — not done: change a setting";
+        assert_eq!(not, stored.is_null(), "{}", m.status);
+    }
     // No list tells about these; they are said in one line.
     let mut m = model();
     let calls = [

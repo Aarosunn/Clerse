@@ -1147,6 +1147,7 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     for (sel, h) in [
         ("settings-row-timeout", 68.),
+        ("settings-row-questions", 68.),
         ("settings-row-when", 68.),
         ("settings-rule-3", 52.),
         ("settings-rule-1", 52.),
@@ -1157,7 +1158,11 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     let card = cx.debug_bounds("settings-rules").expect("rules");
     assert_eq!(card.size.height, px(3. * 52. + 2.));
     let got = clicks_of(&view, cx);
-    for sel in ["settings-when-button", "settings-rule-x-2"] {
+    for sel in [
+        "settings-questions-1",
+        "settings-when-button",
+        "settings-rule-x-2",
+    ] {
         let at = cx.debug_bounds(sel).expect(sel).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
@@ -1165,6 +1170,7 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     assert_eq!(
         *got.borrow(),
         [
+            Click::QuestionsWait(false),
             Click::PageRow(1),
             Click::When(true),
             Click::PageRow(3),
@@ -1442,7 +1448,8 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         files: vec![],
         details: vec![],
         requested_at: Some(now - 30_000),
-        deadline_ms: now + left,
+        deadline_ms: Some(now + left),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     };

@@ -33,12 +33,13 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
    control_response to that turn's stdin and emits `permission_resolved`. With
    `global/permission_on_timeout` = `stop` the timer writes nothing and cancels the turn instead.
+   A question has no timer while `global/questions_wait` is on (ADR 0037).
    The node is saved to the DB on every delta, tool event and result, so `node.list` is live.
 5. `result` → node `done`/`error` with text, cost, model, session id, resume point (last assistant uuid); turn slot released;
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turns` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", turn slot released before the events go out.
-7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
+7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_deadline`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
@@ -53,6 +54,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
 - **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60, clamped to 1..86400 s).
+- **Nobody answers a question**: it waits; with `global/questions_wait` = `false` the CLI is told after that time that the
+  user is away (ADR 0037).
 - **`busy`**: one turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns`
   (1-12, default 10) in all (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
 - **"another clerse daemon is already listening"**: something answers on the socket. A dead

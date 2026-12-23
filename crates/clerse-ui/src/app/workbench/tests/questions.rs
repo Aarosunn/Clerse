@@ -155,3 +155,77 @@ fn ticks_wait_for_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(ticked.into_iter().collect::<Vec<_>>(), [0, 1]);
 }
+
+/// The countdown on the card of the open question.
+fn seconds_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<u32> {
+    wb.read_with(cx, |t, _| {
+        let items = t.scene.windows.iter().flat_map(|w| match &w.body {
+            Body::Thread { items, .. } => &items[..],
+            _ => &[],
+        });
+        let mut cards = items.filter_map(|i| match i {
+            Item::Permission(p) => Some(p.seconds_left),
+            _ => None,
+        });
+        cards.next().expect("the card")
+    })
+}
+
+/// A question waits, and Settings are one click from "Don't wait": then its card counts down, as the
+/// daemon says, and it stops when any window turns it back. The card stays the same question.
+#[gpui::test]
+fn the_setting_reaches_a_question_that_waits(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("q", 1);
+    ask.tool_name = "AskUserQuestion".into();
+    ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+    ask.input = json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]});
+    ask.deadline_ms = None;
+    let pending = json!([ask]);
+    let ask = ServerMsg::event(Event::ControlRequest(ask));
+    incoming(&wb, cx, Incoming::msg(ask));
+    pause(&wb, cx);
+    assert_eq!(seconds_left(&wb, cx), None);
+    sent(&wb, cx);
+
+    click_on(cx, "rail-Settings");
+    click_on(cx, "settings-nav-1");
+    click_on(cx, "settings-questions-1");
+    let set = Call::SettingsSet {
+        scope: "global".into(),
+        key: "questions_wait".into(),
+        value: json!(false),
+    };
+    assert!(sent(&wb, cx).contains(&set));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+
+    let now = crate::chat::live::unix_ms();
+    let deadline = |deadline_ms, counts_from| {
+        Incoming::msg(ServerMsg::event(Event::PermissionDeadline {
+            request_id: "q".into(),
+            deadline_ms,
+            counts_from,
+        }))
+    };
+    incoming(&wb, cx, deadline(Some(now + 60_000), Some(now)));
+    draw(cx);
+    let left = seconds_left(&wb, cx).expect("it counts down");
+    assert!((30..=60).contains(&left), "{left}");
+    incoming(&wb, cx, deadline(None, None));
+    draw(cx);
+    assert_eq!(seconds_left(&wb, cx), None);
+
+    // The connection is made again: the list says how it stands now.
+    let asked = Call::EventsSubscribe { project_id: 1 };
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_disconnected("gone");
+        m.on_connected();
+        m.on_response(&asked, Ok(pending));
+        assert_eq!(m.permissions.len(), 1);
+        assert_eq!(m.permissions[0].deadline_ms, None);
+    });
+}

@@ -292,6 +292,28 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     assert_eq!(scene(&one, &st).cursors(), ["When the timeout passes"]);
 }
 
+/// "Questions": a click on the other one is the setting, a click on the present one is nothing.
+#[test]
+fn one_click_says_whether_questions_wait() {
+    let mut l = with_rules();
+    let mut st = opened(Section::Permissions);
+    assert!(perms(&l, &st).questions_wait, "the daemon's default");
+    assert_eq!(click(&mut st, &l, Click::QuestionsWait(true)), None);
+    assert_eq!(
+        click(&mut st, &l, Click::QuestionsWait(false)),
+        Some(set("questions_wait", json!(false)))
+    );
+    l.questions_wait = Some(false);
+    assert!(!perms(&l, &st).questions_wait);
+    assert_eq!(
+        click(&mut st, &l, Click::QuestionsWait(true)),
+        Some(set("questions_wait", json!(true)))
+    );
+    let mut elsewhere = opened(Section::Usage);
+    let there = click(&mut elsewhere, &l, Click::QuestionsWait(true));
+    assert_eq!(there, None);
+}
+
 /// menu.js 714-722: a click on the choice opens it (the keys go to the page, on its row), an
 /// option picks it, `x` removes a rule, a click on a row puts the keys there; a press outside
 /// closes an open choice before it closes the sheet.

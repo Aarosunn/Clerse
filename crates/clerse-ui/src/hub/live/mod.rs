@@ -76,6 +76,7 @@ pub use keys::{key, paste_text};
 use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
+pub use settings::QUESTIONS;
 use settings::*;
 pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
@@ -135,6 +136,8 @@ pub struct Live {
     pub allow_rules: Vec<AllowRule>,
     /// Whether Claude uses each folder's own settings, where the user has said (by workspace).
     pub folders: Vec<clerse_protocol::FolderAnswered>,
+    /// `global/questions_wait`; None = the daemon default, yes.
+    pub questions_wait: Option<bool>,
     /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id (`account.list`, kept current by `accounts_updated`).
@@ -452,7 +455,7 @@ pub fn due(st: &mut MenuState, pending: &[PermissionRequest], now_ms: i64) -> Ve
             return false;
         };
         h.ticks = h.ticks.saturating_sub(1);
-        if h.ticks == 0 || r.deadline_ms - now_ms < 2000 {
+        if h.ticks == 0 || r.deadline_ms.is_some_and(|at| at - now_ms < 2000) {
             out.push(h.call.clone());
             return false;
         }
