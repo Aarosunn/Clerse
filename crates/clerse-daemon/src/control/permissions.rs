@@ -269,22 +269,12 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
     let mut seen = HashSet::new();
     let decided = rows
         .into_iter()
-        .filter_map(|(q, r)| {
-            let Ok(Event::ControlRequest(request)) = serde_json::from_str(&q) else {
-                return None;
-            };
+        .filter_map(|(request, outcome, reason, resolved_at)| {
+            let request: PermissionRequest = serde_json::from_str(&request).ok()?;
             if !seen.insert(request.request_id.clone()) {
                 return None;
             }
-            let Ok(Event::PermissionResolved {
-                reason,
-                outcome: Some(outcome),
-                resolved_at: Some(resolved_at),
-                ..
-            }) = serde_json::from_str(&r)
-            else {
-                return None;
-            };
+            let outcome = serde_json::from_value(Value::String(outcome)).ok()?;
             (outcome != PermissionOutcome::Cancelled).then_some(DecidedPermission {
                 request,
                 outcome,

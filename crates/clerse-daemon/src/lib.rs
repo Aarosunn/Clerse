@@ -203,6 +203,9 @@ impl App {
     }
 
     fn log_event(&self, event: &Event) {
+        if let Err(e) = self.note_permission(event) {
+            eprintln!("clerse-daemon: the inbox could not keep a permission request: {e}");
+        }
         let mut v = serde_json::to_value(event).expect("events serialize");
         if !matches!(event, Event::ControlRequest(_)) {
             for (within, field) in STORED_ELSEWHERE {
@@ -217,6 +220,27 @@ impl App {
             .insert_event(v["node_id"].as_i64(), kind, &v.to_string())
         {
             eprintln!("clerse-daemon: could not persist {kind} event: {e}");
+        }
+    }
+
+    fn note_permission(&self, event: &Event) -> data::store::DbResult<()> {
+        match event {
+            Event::ControlRequest(request) => {
+                let json = serde_json::to_string(request).expect("requests serialize");
+                self.store.note_permission_asked(&request.request_id, &json)
+            }
+            Event::PermissionResolved {
+                request_id,
+                reason,
+                outcome: Some(outcome),
+                resolved_at: Some(at),
+                ..
+            } => {
+                let outcome = serde_json::to_value(outcome).expect("outcomes serialize");
+                let outcome = outcome.as_str().unwrap_or_default();
+                self.store.note_permission_resolved(request_id, outcome, reason, *at)
+            }
+            _ => Ok(()),
         }
     }
 

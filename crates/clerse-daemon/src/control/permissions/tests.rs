@@ -572,3 +572,16 @@ async fn a_turn_stops_when_it_cannot_be_read_whether_it_should() {
     on_timeout_expired(&app, &id, i64::MAX);
     assert_eq!(turn.try_recv().unwrap().stop, Some(asst));
 }
+
+#[tokio::test]
+async fn the_inbox_keeps_a_decision_that_the_event_log_did_not() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    app.store.hide_table("events", true);
+    let mut asks = Asks::new(&app);
+    asks.ask(pid, asst, bash_ask("kept", PermissionMode::Auto));
+    let request = app.perms.pending().pop().unwrap().request_id;
+    respond(&app, &request, Decision::Deny, None, None).unwrap();
+    let decided = inbox(&app, 0).unwrap().decided;
+    let [one] = &decided[..] else { panic!("{decided:?}") };
+    assert_eq!((one.request.request_id.as_str(), one.outcome), (request.as_str(), PermissionOutcome::Denied));
+}
