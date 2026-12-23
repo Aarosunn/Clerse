@@ -116,7 +116,7 @@ pub(crate) struct Threads {
 
 /// All that [`thread_map`] and [`kept::Found`] read of a message.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Shape {
+pub struct Shape {
     id: NodeId,
     parent: Option<NodeId>,
     resend_of: Option<NodeId>,
@@ -139,6 +139,28 @@ impl Shape {
             draft: n.status == NodeStatus::Draft,
             closed: n.content.off_canvas,
         }
+    }
+}
+
+/// The threads of a list of messages, as long as it still reads the same.
+#[derive(Debug)]
+pub struct KeptThreads(Vec<Shape>, std::rc::Rc<Threads>);
+
+impl KeptThreads {
+    pub(crate) fn of(
+        kept: &std::cell::RefCell<Option<KeptThreads>>,
+        nodes: &[Node],
+    ) -> std::rc::Rc<Threads> {
+        let shapes = || nodes.iter().map(Shape::of);
+        let mut kept = kept.borrow_mut();
+        if let Some(KeptThreads(of, map)) = &*kept
+            && shapes().eq(of.iter().copied())
+        {
+            return map.clone();
+        }
+        let map = std::rc::Rc::new(thread_map(nodes));
+        *kept = Some(KeptThreads(shapes().collect(), map.clone()));
+        map
     }
 }
 

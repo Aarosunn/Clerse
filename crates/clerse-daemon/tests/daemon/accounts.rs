@@ -396,3 +396,66 @@ async fn a_new_agents_first_task_does_not_replace_the_old_plan() {
     c.aside_done(aside).await;
     assert_eq!(env.task_list(3), env.task_list(2));
 }
+
+/// The old account is at its limit, so the message is asked again on another (F48): as a turn sent there
+/// would be, but in the message's place. Without a word about it the message's own options hold.
+#[tokio::test]
+async fn a_message_asked_again_runs_on_what_the_resend_names() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let with = json!({"account_id": second, "model": "opus", "effort": "high"});
+    let (_, a1) = c.turn_with(root, "one", with.clone()).await;
+    let (u2, a2) = c.turn_with(a1, "two", with).await;
+    let a3 = c.turn(a2, "three").await;
+
+    // In the middle of the chat, on the first account: neither model nor effort goes along.
+    let again = json!({"node_id": u2, "account_id": 1, "prompt": "two, edited"});
+    let (u4, a4) = c.resent(again).await;
+    let argv = env.argv(spawns(&env) - 1);
+    for left in ["--resume", "opus", "--effort"] {
+        assert!(!argv.contains(left), "{left}: {argv}");
+    }
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation"), "{told}");
+    assert!(
+        told.contains("two, edited") && !told.contains("three"),
+        "{told}"
+    );
+    let nodes = c.nodes(pid).await;
+    let node = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!([node(u4).account_id, node(a4).account_id], [1, 1]);
+    assert_eq!(
+        (node(u4).parent_id, node(u4).content.resend_of),
+        (Some(a1), Some(u2))
+    );
+    assert!(node(u2).content.replaced && !node(a3).content.replaced);
+    assert_eq!(node(a4).content.replayed, Some(Replayed { left_out: 0 }));
+
+    // Only a model: on the message's account, with no effort of its own.
+    let (u5, _) = c.resent(json!({"node_id": u2, "model": "haiku"})).await;
+    // Nothing: as the message was asked.
+    let (u6, _) = c.resent(json!({"node_id": u2})).await;
+    let nodes = c.nodes(pid).await;
+    let asked = |id: i64| {
+        let n = nodes.iter().find(|n| n.id == id).unwrap();
+        let of = &n.content;
+        (n.account_id, of.model.as_deref(), of.effort.as_deref())
+    };
+    assert_eq!(asked(u5), (second, Some("haiku"), None));
+    assert_eq!(asked(u6), (second, Some("opus"), Some("high")));
+
+    // What `turn.send` refuses is refused here, and nothing is stored.
+    for (bad, why) in [
+        (json!({"account_id": 99}), "not_found"),
+        (json!({"model": "-x"}), "bad_request"),
+        (json!({"effort": "a b"}), "bad_request"),
+    ] {
+        let mut params = bad;
+        params["node_id"] = json!(u6);
+        let e = c.try_call("turn.resend", params).await;
+        assert_eq!(e.unwrap_err().0, why);
+    }
+    assert_eq!(c.nodes(pid).await.len(), nodes.len());
+}

@@ -76,6 +76,8 @@ impl Model {
             }
             self.selected = Some(id);
             self.followed = None;
+            self.front_moved();
+            self.left_new();
         }
     }
 
@@ -100,8 +102,8 @@ impl Model {
     /// The line a message typed at `id` goes on: its window's, which is a docked branch's where one
     /// stands in place; of an attempt that was replaced, the line that shows its message. `None`:
     /// not loaded.
-    // ponytail: builds every thread of the project, O(nodes). Asked when something is sent, starts
-    // or is taken back, never per frame.
+    // ponytail: looks at every message of the project, O(nodes), to see whether the threads still
+    // stand. Asked when something is sent, starts or is taken back, and while a request waits.
     pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
         self.line(id, true)
     }
@@ -112,7 +114,7 @@ impl Model {
     }
 
     fn line(&self, id: NodeId, shown: bool) -> Option<Line> {
-        let map = crate::derive::thread_map(&self.nodes);
+        let map = crate::derive::KeptThreads::of(&self.threads, &self.nodes);
         let id = map.stand_in.get(&id).copied().unwrap_or(id);
         let at = self.index_of(id)?;
         let own = map.list.iter().find(|t| t.nodes.contains(&at))?;
@@ -134,6 +136,7 @@ impl Model {
     /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared
     /// from the box too, so Esc does not leave it behind as a draft prompt (review-6 #3).
     pub(super) fn disarm(&mut self) {
+        self.coming.leave();
         self.resend = None;
         self.btw_armed = false;
         if self.desc_armed.take().is_some() {
@@ -149,6 +152,17 @@ impl Model {
         // Out of a new chat's composer (`focus_composer_over_card`): a waiting card takes the keys back.
         if mode == Mode::Normal {
             self.sync_modal();
+        }
+    }
+
+    /// Out of the text box by a click: as `set_mode(Normal)`, but the selection stays where it is, also
+    /// when it is another chat that waits.
+    fn box_left(&mut self) {
+        self.disarm();
+        self.mode = Mode::Normal;
+        self.front_moved();
+        if self.oldest_request().is_some() {
+            self.enter_modal();
         }
     }
 
@@ -169,7 +183,7 @@ impl Model {
         let armed = self.resend.is_some() || self.btw_armed || self.desc_armed.is_some();
         match (self.mode, typing) {
             (Mode::Normal, true) => self.mode = Mode::Insert,
-            (Mode::Insert, false) if !armed => self.set_mode(Mode::Normal),
+            (Mode::Insert, false) if !armed => self.box_left(),
             // Over a waiting card: where the keys go once it is answered. The card stays in
             // request mode (its buttons still answer a click); Esc then only leaves the text box
             // (`key_modal`).
@@ -185,7 +199,7 @@ impl Model {
     /// was typed in. A card that waits gets the keys, not an answer.
     pub fn leave_box(&mut self) {
         match self.mode {
-            Mode::Insert | Mode::AddProject => self.set_mode(Mode::Normal),
+            Mode::Insert | Mode::AddProject => self.box_left(),
             Mode::Modal if self.prev_mode != Mode::Normal => {
                 self.prev_mode = Mode::Normal;
                 self.disarm();
@@ -215,14 +229,14 @@ impl Model {
             .permissions
             .iter()
             .position(|p| p.request_id == request_id)?;
-        let was_front = self.front_request() == Some(request_id);
         let req = self.permissions.remove(i);
-        self.give_words_back(&req, was_front);
-        if was_front {
+        self.give_words_back(&req);
+        if self.answers_of.as_deref() == Some(request_id) {
             self.reset_question();
         }
+        self.picked_card.take_if(|id| id == request_id);
         self.front_moved();
-        if self.front().is_none() {
+        if self.oldest_request().is_none() {
             self.leave_modal();
         }
         Some(req)
@@ -236,28 +250,52 @@ impl Model {
         {
             return;
         }
-        let owner = req.node_id;
+        let (id, owner) = (req.request_id.clone(), req.node_id);
+        let reads_another = self.front().is_some();
         self.permissions.push(req);
-        if self.front().is_none() {
+        if self.oldest_request().is_none() {
             // No card can be drawn (another project, a closed chat, a node not loaded): inbox
             // badge only, keys stay where they are.
             return;
         }
         // Put the card on screen: select the thread that owns it, unless the user is typing
-        // (the composer must not jump to another thread under their cursor).
-        if !matches!(self.mode, Mode::Insert | Mode::AddProject) && self.index_of(owner).is_some() {
+        // (the composer must not jump to another thread under their cursor) or has a card before
+        // them, whose keys must not become another's.
+        let mode = match self.mode {
+            Mode::Modal => self.prev_mode,
+            mode => mode,
+        };
+        let typing = matches!(mode, Mode::Insert | Mode::AddProject);
+        let drawn = self.drawn_requests().any(|p| p.request_id == id);
+        if !typing && !reads_another && drawn {
             self.select(Some(owner));
         }
         self.enter_modal();
     }
 
-    /// In request mode, select the thread that owns the front request, so its card is the one
-    /// on screen when the keys answer it.
+    /// In request mode, select the message a card stands at: the one the keys answer, or, where the
+    /// selected chat waits for nothing, the one that waits longest.
     pub(super) fn show_front(&mut self) {
-        let owner = self.front().map(|p| p.node_id);
-        if self.mode == Mode::Modal && owner.is_some_and(|o| self.index_of(o).is_some()) {
+        let owner = (self.front().or(self.oldest_request())).map(|p| p.node_id);
+        let typing = self.coming.typing().is_some();
+        if self.mode == Mode::Modal && !typing && owner.is_some() {
             self.select(owner);
         }
+    }
+
+    /// The card of request `id` was clicked: it is the one before the user, so it has the keys, and
+    /// its chat is the selected one. False when it does not wait here any more.
+    pub fn pick_card(&mut self, id: &str) -> bool {
+        let owner = self.drawn_requests().find(|p| p.request_id == id);
+        let Some(owner) = owner.map(|p| p.node_id) else {
+            return false;
+        };
+        self.picked_card = Some(id.into());
+        if self.front_request() != Some(id) {
+            self.select(Some(owner));
+        }
+        self.front_moved();
+        self.front_request() == Some(id)
     }
 
     pub(super) fn enter_modal(&mut self) {
@@ -344,7 +382,7 @@ impl Model {
     /// screen; when the drawn card's chat closes, the keys go back to the canvas.
     pub(super) fn sync_modal(&mut self) {
         self.front_moved();
-        match (self.front().is_some(), self.mode) {
+        match (self.oldest_request().is_some(), self.mode) {
             (true, Mode::Normal) => {
                 self.enter_modal();
                 self.show_front();

@@ -1228,6 +1228,7 @@ pub(crate) use sides::agent_text;
 pub use sides::{SideSel, Sides};
 use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
+pub use windows::KeptThreads;
 pub(crate) use windows::written;
 pub(crate) use windows::*;
 

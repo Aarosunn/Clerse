@@ -45,6 +45,8 @@ pub struct Live {
     pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     /// Which pending request each canvas card shows (from the last canvas derive).
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
+    /// The requests each window shows cards of, in order, and since when it is these.
+    cards_since: HashMap<WinId, (Vec<String>, u64)>,
     /// Which windows can be renamed, and the key their title is kept under (from the last derive).
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     /// The daemon window each thread window shows (`Derived::daemon_window`, from the last
@@ -140,6 +142,7 @@ impl Live {
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
+            cards_since: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
             docks: vec![],
@@ -207,6 +210,32 @@ impl Live {
     pub fn sync_guard(&mut self) {
         let now = self.now_ms();
         self.guard.sync(self.model.front_request(), now);
+    }
+
+    /// The cards were drawn anew: since when each window has the ones it has.
+    pub fn note_cards(&mut self) {
+        let now = self.now_ms();
+        let mut cards: HashMap<WinId, Vec<(usize, String)>> = HashMap::new();
+        for ((win, item), id) in &self.request_of_item {
+            (cards.entry(*win).or_default()).push((*item, id.clone()));
+        }
+        let was = std::mem::take(&mut self.cards_since);
+        for (win, mut ids) in cards {
+            ids.sort_unstable();
+            let ids: Vec<String> = ids.into_iter().map(|(_, id)| id).collect();
+            let since = match was.get(&win) {
+                Some((same, since)) if *same == ids => *since,
+                _ => now,
+            };
+            self.cards_since.insert(win, (ids, since));
+        }
+    }
+
+    /// The cards of window `win` are not the ones that stood there a moment ago: a click there may
+    /// have been meant for what was under the pointer before.
+    pub fn cards_just_came(&self, win: WinId) -> bool {
+        let since = self.cards_since.get(&win).map(|c| c.1);
+        since.is_none_or(|at| self.now_ms().saturating_sub(at) < crate::state::MODAL_GRACE_MS)
     }
 
     /// The grace period starts again from now.

@@ -78,6 +78,7 @@ fn one_answer_lets_every_window_go_in_order() {
     let retry = Call::TurnResend {
         node_id: 3,
         prompt: None,
+        options: Default::default(),
     };
     assert_eq!(refuse(&mut m, &retry), []);
     // More for the same place joins what waits there: alone it would find the window busy.
@@ -107,6 +108,7 @@ fn not_now_gives_back_what_waits_in_that_window_only() {
     let edit = Call::TurnResend {
         node_id: 3,
         prompt: Some("edited".into()),
+        options: Default::default(),
     };
     refuse(&mut m, &edit);
     assert!(m.folder_not_now(|n| n == 2));
