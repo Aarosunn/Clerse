@@ -719,7 +719,8 @@ fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext)
         (860., "ls", true),
         (330., "ls", false),
         (330., "", false),
-        (860., &"cargo test ".repeat(30)[..], false),
+        (860., &"cargo test ".repeat(30)[..], true),
+        (330., &"cargo test ".repeat(30)[..], false),
     ] {
         let mut win = one_turn(WindowKind::Chat);
         win.rect.w = width;

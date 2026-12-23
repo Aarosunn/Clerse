@@ -351,6 +351,8 @@ pub const TYPE_PERM: f32 = 13.5;
 pub const PERM_LINE: f32 = 1.45;
 /// Puts the countdown on the title's baseline.
 pub const PERM_TIME_DROP: f32 = 3.;
+/// With less than this beside the time, the time goes under the title.
+pub const PERM_TITLE_MIN: f32 = 150.;
 pub const TYPE_PERM_CODE: f32 = 12.5;
 pub const TYPE_PERM_KEY: f32 = 12.5;
 pub const QUESTION_OPTION: u32 = 0xD4CEC5;

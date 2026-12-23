@@ -181,8 +181,8 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
         .child(
             div()
                 .debug_selector(|| "perm-title".into())
-                .flex_auto()
-                .min_w_0()
+                .flex_1()
+                .min_w(u(PERM_TITLE_MIN))
                 .flex()
                 .items_center()
                 .flex_wrap()
