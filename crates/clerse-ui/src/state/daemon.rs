@@ -639,13 +639,13 @@ impl Model {
         let mut asked = HashSet::new();
         for t in crate::derive::threads(&self.nodes) {
             let from = t.from.and_then(|id| self.index_of(id));
-            let above = std::iter::successors(from.map(|i| &self.nodes[i]), |n| {
+            let mut above = std::iter::successors(from.map(|i| &self.nodes[i]), |n| {
                 Some(&self.nodes[self.index_of(n.parent_id?)?])
             });
             let own = || t.nodes.iter().rev().map(|&i| &self.nodes[i]).filter(over);
             asked.extend(own().next().map(|n| n.id));
             asked.extend(own().find(|n| n.status == NodeStatus::Done).map(|n| n.id));
-            asked.extend((above.filter(over)).next().map(|n| n.id));
+            asked.extend(above.find(over).map(|n| n.id));
         }
         let mut asked: Vec<_> = asked.into_iter().collect();
         asked.sort_unstable();
