@@ -492,6 +492,18 @@ async fn a_process_with_something_running_is_neither_idle_nor_evicted() {
     assert!(!busy.open() && tips(&app).is_empty());
 }
 
+#[tokio::test]
+async fn of_deleted_replies_only_the_sessions_that_rest_end() {
+    let (_dir, app) = app(&[]);
+    let [other, rests, busy] = [1, 2, 3].map(|tip| parked(&app, tip, tip as u32 * 10));
+    busy.says.send(started("a")).unwrap();
+    until(|| app.live.any_busy()).await;
+    app.live.end_resting(|tip| tip != 1);
+    until(|| !rests.open()).await;
+    assert_eq!(tips(&app), [1, 3]);
+    assert!(other.open() && busy.open());
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_agent_only_the_driver_knows_of_keeps_its_process() {
     let (_dir, app) = app(&[("live_memory_mb", 0), ("live_idle_secs", 60)]);

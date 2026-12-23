@@ -320,6 +320,15 @@ impl Pool {
         drop(gone);
     }
 
+    /// Ends the sessions in which nothing runs and whose tip is `gone`: deleted. The next message after
+    /// an undo starts a process that resumes.
+    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+        let ended: Vec<Idle> = (self.idle())
+            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .collect();
+        drop(ended);
+    }
+
     /// Session `id` is over, or runs a turn. False: it was not here any more.
     fn remove(&self, id: u64) -> bool {
         let mut idle = self.idle();

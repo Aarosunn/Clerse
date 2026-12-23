@@ -95,6 +95,35 @@ async fn an_idle_process_is_killed_after_the_idle_timeout() {
 }
 
 #[tokio::test]
+async fn the_process_of_a_deleted_branch_ends_and_after_an_undo_the_next_message_resumes() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (branch, of_branch) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    c.call("node.delete", json!({"node_id": branch})).await;
+    let [chats, branchs] = fake_pids(&env)[..] else {
+        panic!("log:\n{}", env.log())
+    };
+    let ended = async {
+        while !is_dead(branchs) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+    ended.expect("the process of the branch ends");
+    assert!(!is_dead(chats));
+
+    c.call("node.restore", json!({"node_id": branch})).await;
+    let sid = sid_of(&c.nodes(pid).await, of_branch);
+    c.turn_with(of_branch, "three", json!({"model": "opus"}))
+        .await;
+    assert_eq!(spawns(&env), 3, "log:\n{}", env.log());
+    let argv = env.argv(2);
+    assert!(argv.contains(&format!("--resume {sid} ")), "{argv}");
+}
+
+#[tokio::test]
 async fn the_live_settings_are_checked() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

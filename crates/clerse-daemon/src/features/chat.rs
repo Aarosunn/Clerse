@@ -227,6 +227,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             }
             if running.is_empty() {
                 app.store.soft_delete_node(node_id).map_err(internal)?;
+                app.live.end_resting(|tip| ids.contains(&tip));
                 // The cards get their content before the nodes that had it go.
                 views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
