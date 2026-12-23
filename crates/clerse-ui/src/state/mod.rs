@@ -184,18 +184,27 @@ pub struct Ticks {
     pub options: std::collections::BTreeSet<usize>,
     /// The user's own words, "Other\u{2026}".
     pub words: Option<String>,
+    /// Enter came with nothing ticked: the card says why nothing went out.
+    pub none: bool,
 }
 
-/// An entry of `answers` as one reads it: the label or words, or all of them.
-pub fn said_text(answer: &Value) -> Option<String> {
-    match answer {
-        Value::String(said) => Some(said.clone()),
-        Value::Array(all) => {
-            let all: Vec<_> = all.iter().filter_map(Value::as_str).collect();
-            (!all.is_empty()).then(|| all.join(", "))
-        }
-        _ => None,
+/// `answers` to `qs` as one reads them. The user's own words stand in quotes: a comma in them does not
+/// begin another answer.
+pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let mut all = vec![];
+    for (question, said) in answers {
+        let q = qs.iter().find(|q| q.question == *question);
+        let own = |said: &str| q.is_some_and(|q| q.options.iter().all(|o| o.0 != said));
+        let said = match said {
+            Value::Array(several) => &several[..],
+            one => std::slice::from_ref(one),
+        };
+        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
+            true => format!("\u{201c}{s}\u{201d}"),
+            false => s.to_string(),
+        }));
     }
+    all.join(", ")
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -210,7 +219,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 }
 
 /// The questions in a `question` call's input.
-fn questions_in(input: &Value) -> Vec<Question> {
+pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
     let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
@@ -549,6 +558,8 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
+    /// The project was opened at a chat, which is on screen wherever its camera was left.
+    pub opened_at_chat: bool,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -720,6 +731,7 @@ impl Model {
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            opened_at_chat: false,
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,

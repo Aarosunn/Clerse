@@ -1,5 +1,5 @@
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
-use collections::FxHashMap;
+use collections::{FxHashMap, FxHashSet};
 use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::SmallVec;
 use std::{
@@ -550,10 +550,12 @@ impl WindowTextSystem {
     pub(crate) fn copy_noted_lines(&self, layouts: &mut LineLayouts) {
         let noted = self.line_layout_cache.noted.lock().take();
         let noted = noted.unwrap_or_default();
+        // A long block of code has thousands.
+        let noted: FxHashSet<_> = noted.iter().map(Arc::as_ptr).collect();
         let current = self.line_layout_cache.current_frame.read();
         let mut taken = self.line_layout_cache.taken.lock();
         for (key, line) in &current.wrapped_lines {
-            if noted.iter().any(|noted| Arc::ptr_eq(noted, line)) {
+            if noted.contains(&Arc::as_ptr(line)) {
                 layouts.current.insert_wrapped(key.clone(), line.clone());
                 // For another width.
                 let unwrapped = CacheKey {

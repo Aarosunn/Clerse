@@ -244,7 +244,11 @@ pub(super) fn card(
                 };
             }
             let at_cursor = front && options.len() == model.option_cursor;
-            options.push(opt("enter", "done", at_cursor));
+            let done = match ticks.is_some_and(|p| p.none) {
+                true => "done: nothing is picked yet",
+                false => "done",
+            };
+            options.push(opt("enter", done, at_cursor));
         }
         options.push(decline);
         return PermissionCard {
@@ -551,8 +555,8 @@ pub(super) fn asked(input: &Value) -> String {
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
-    let vals: Vec<String> = map.values().filter_map(said_text).collect();
-    (!vals.is_empty()).then(|| vals.join(", "))
+    let said = chosen(map, &questions_in(input));
+    (!said.is_empty()).then_some(said)
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {

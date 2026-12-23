@@ -268,3 +268,49 @@ fn a_card_dropped_on_a_symbol_of_another_section_leaves_the_camera(cx: &mut Test
         assert_eq!(t.target_camera(), camera, "the camera stays");
     });
 }
+
+/// The Hub's search found a canvas by its second chat, and Enter opens it from another canvas: that
+/// chat shows, though the canvas was left with the camera on the first one. It stayed there when the
+/// layout came after the messages.
+#[gpui::test]
+fn a_canvas_opened_at_a_chat_shows_it_wherever_its_camera_was(cx: &mut TestAppContext) {
+    let (wb, cx) = open_two(false, cx);
+    let (nodes, mut layout) = wb.update(cx, |t, _| {
+        let m = &t.live_mut().unwrap().model;
+        (m.nodes.clone(), m.saved_layout().unwrap().clone())
+    });
+    layout.camera = Some(clerse_protocol::Camera {
+        x: 0.,
+        y: 0.,
+        zoom: 0.6,
+    });
+    let on_screen = |cx: &mut VisualTestContext| {
+        let r = going_to(&wb, cx, 10);
+        let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
+        r.y >= c.y && r.y + r.h <= c.y + c.h
+    };
+    for (search, shows) in [("chat ten", true), ("", false)] {
+        open_workspace(&wb, cx, 2, &[]);
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.view = View::Menu;
+                l.model.menu.filter = Some(search.into());
+                l.model.menu.ws = Some(1);
+                let list = Call::NodeList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!(nodes)));
+                drop(l.model.key("enter"));
+                assert_eq!(l.model.project, Some(1));
+            })
+        });
+        draw(cx);
+        let answer = |cx: &mut VisualTestContext, call: Call, v: serde_json::Value| {
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| drop(l.model.on_response(&call, Ok(v))))
+            });
+            draw(cx);
+        };
+        answer(cx, Call::NodeList { project_id: 1 }, json!(nodes));
+        answer(cx, Call::CanvasGet { project_id: 1 }, json!(layout));
+        assert_eq!(on_screen(cx), shows, "{search:?}");
+    }
+}
