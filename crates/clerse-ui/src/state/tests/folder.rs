@@ -339,6 +339,12 @@ fn an_agent_of_a_workspace_that_is_not_open_waits_in_the_hub() {
     tell(&mut m, stopped);
     assert_eq!((waits(&m), m.waiting_count()), (vec![], 0));
     tell(&mut m, agent(8, 3, true));
+    let unread = clerse_protocol::RpcError::new(ErrorCode::Internal, "disk");
+    let again = m.on_response(&Call::AgentWaiting {}, Err(unread));
+    assert_eq!((again, waits(&m)), (vec![Call::AgentWaiting {}], vec![8]));
+    m.on_answer(0, &Call::AgentWaiting {}, Ok(json!("?")));
+    assert_eq!(waits(&m), [8]);
+    assert!(m.menu_refresh().contains(&Call::AgentWaiting {}));
     m.on_disconnected("gone");
     assert!(waits(&m).is_empty());
 }

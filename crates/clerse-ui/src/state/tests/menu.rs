@@ -17,6 +17,7 @@ fn menu_model() -> Model {
             Call::AllowRuleList {},
             Call::FolderList {},
             Call::ShellRunning {},
+            Call::AgentWaiting {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "permission_on_timeout".into()

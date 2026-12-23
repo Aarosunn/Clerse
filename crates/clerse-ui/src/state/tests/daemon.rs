@@ -1088,6 +1088,30 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
 }
 
 #[test]
+fn a_list_read_for_another_workspace_settles_no_undo() {
+    let ask = Call::AsideList { project_id: 1 };
+    let delete = Call::AsideDelete { aside_id: 9 };
+    let restore = Call::AsideRestore { aside_id: 9 };
+    let subscribed = Call::EventsSubscribe { project_id: 1 };
+    for read_before in [false, true] {
+        let mut m = model();
+        m.act("delete", vec![restore.clone()], vec![delete.clone()]);
+        m.on_response(&delete, Ok(Value::Null));
+        assert_eq!(m.undo(), std::slice::from_ref(&restore));
+        m.on_disconnected("gone");
+        m.on_connected();
+        if read_before {
+            m.listed.push(ask.clone());
+        }
+        m.open_project(2);
+        m.on_response(&ask, Ok(json!([])));
+        m.open_project(1);
+        m.on_response(&subscribed, Ok(Value::Null));
+        assert!(m.undo.unsettled(Surface::Canvas(1)), "{read_before}");
+    }
+}
+
+#[test]
 fn an_undo_that_waits_for_a_list_reads_it_again() {
     let list = Call::NodeList { project_id: 1 };
     let mut m = model();

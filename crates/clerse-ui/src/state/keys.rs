@@ -79,6 +79,7 @@ impl Model {
             Call::AllowRuleList {},
             Call::FolderList {},
             Call::ShellRunning {},
+            Call::AgentWaiting {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
