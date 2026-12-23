@@ -239,7 +239,12 @@ async fn archiving_a_chat_is_soft_and_a_state_nobody_knows_is_refused() {
         let e = c.try_call("project.update", json!({"project_id": pid, "state": state}));
         assert_eq!(e.await.unwrap_err().0, "bad_request");
     }
-    let n = c.nodes(pid).await.into_iter().find(|n| n.id == root).unwrap();
+    let n = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == root)
+        .unwrap();
     assert!(n.content.state.is_active(), "{n:?}");
 }
 
