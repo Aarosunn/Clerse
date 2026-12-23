@@ -21,7 +21,7 @@ pub struct BtwRow {
     /// The answer cut to one line (shown while the row is shut).
     pub answer: SharedString,
     /// The whole answer (shown once it is open).
-    pub full: SharedString,
+    pub full: Vec<Block>,
     pub age: SharedString,
     pub open: bool,
     /// This btw has a branch: the tag jumps to it.
@@ -166,11 +166,12 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
             .pt(u(2.))
             .pb(u(10.))
             .child(
-                text(VIEWS_ROW_TEXT, BTW_ANSWER)
-                    .whitespace_normal()
-                    .line_height(gpui::relative(1.5))
-                    .mb(u(8.))
-                    .child(r.full),
+                div().mb(u(8.)).child(
+                    markdown(&r.full, VIEWS_ROW_TEXT)
+                        .color(BTW_ANSWER)
+                        .line(1.5)
+                        .id(ElementId::NamedInteger("btw-full".into(), i as u64)),
+                ),
             )
             .child(
                 div()

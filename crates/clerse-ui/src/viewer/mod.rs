@@ -15,7 +15,8 @@ pub mod panel;
 pub mod place;
 pub use bodies::Bodies;
 pub use note::{
-    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
+    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after,
+    note_text_call,
 };
 
 use crate::btw::root_of;

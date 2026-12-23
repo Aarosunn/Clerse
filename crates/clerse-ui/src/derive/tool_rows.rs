@@ -71,6 +71,20 @@ pub(super) fn tool_row(
     }
 }
 
+/// The `target` of call `t` as a row shows it: the path of a file inside `folder`, the workspace's,
+/// from there on. (A request's card shows it whole.)
+pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
+    let folder = folder.trim_end_matches('/');
+    if folder.is_empty() || !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
+        return target;
+    }
+    let inside = target.strip_prefix(folder);
+    match inside.and_then(|rest| rest.strip_prefix('/')) {
+        Some(rest) if !rest.is_empty() => rest.to_string(),
+        _ => target,
+    }
+}
+
 /// What a call's row says it does: its verb and what it does it to.
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
@@ -369,6 +383,30 @@ mod tests {
             ..call
         };
         assert!(!line(&runs, Running, None).2);
+    }
+
+    /// F40: "Read /home/me/work/app/src/main.rs", in the workspace /home/me/work/app.
+    #[test]
+    fn a_path_inside_the_workspace_is_shown_from_there() {
+        let call = |kind| ToolCall {
+            kind,
+            ..Default::default()
+        };
+        let shown =
+            |kind, target: &str, folder: &str| in_folder(&call(kind), target.to_string(), folder);
+        let read = |target: &str, folder: &str| shown(ToolKind::Read, target, folder);
+        assert_eq!(read("/w/app/src/a.rs", "/w/app"), "src/a.rs");
+        assert_eq!(read("/w/app/src/a.rs", "/w/app/"), "src/a.rs");
+        assert_eq!(shown(ToolKind::Edit, "/w/app/a.rs +2", "/w/app"), "a.rs +2");
+        for other in ["/w/apple/a.rs", "/w/app", "/w/app/", "/etc/hosts", "a.rs"] {
+            assert_eq!(read(other, "/w/app"), other);
+        }
+        assert_eq!(read("/etc/hosts", ""), "/etc/hosts", "no workspace");
+        assert_eq!(read("/etc/hosts", "/"), "/etc/hosts", "the whole disk");
+        // A command stays as it ran, a pattern as it was looked for.
+        for kind in [ToolKind::Command, ToolKind::Search, ToolKind::Other] {
+            assert_eq!(shown(kind, "/w/app/run", "/w/app"), "/w/app/run");
+        }
     }
 
     /// The row of a coloured command and the window its output opens in show its words.

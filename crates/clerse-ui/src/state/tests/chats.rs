@@ -59,9 +59,9 @@ fn side_questions_arm_ask_list_delete_and_branch() {
     assert_eq!(m.asides[0].content.text, "abc");
     // Finishing shows the answer on the status line once.
     let mut done = aside(5, Some(2), NodeStatus::Done);
-    done.content.text = "It is\nfour.".into();
+    done.content.text = "It is\n**four**, see `a.rs`.\n\n- more".into();
     m.apply(Event::AsideUpdated { aside: done });
-    assert_eq!(m.status, "btw: It is four.");
+    assert_eq!(m.status, "btw: It is four, see a.rs.");
     m.on_response(
         &Call::AsideList { project_id: 1 },
         Ok(json!([

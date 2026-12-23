@@ -108,6 +108,28 @@ fn a_request_without_a_card_is_in_nobodys_way(cx: &mut TestAppContext) {
     assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
 }
 
+/// The way the status line names is there: the Hub's Waiting has the request, and answers it.
+#[gpui::test]
+fn a_request_without_a_card_is_answered_in_the_hub(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    tell(&wb, cx, by_agent("a"));
+    sent_again(&wb, cx);
+    pause(&wb, cx);
+    click_on(cx, "rail-Inbox");
+    pause(&wb, cx);
+    sent(&wb, cx);
+    cx.simulate_keystrokes("n");
+    // Held for the Hub's undo window, then sent (hub::live::due).
+    let calls: Vec<_> = wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        (0..crate::hub::live::HOLD_TICKS)
+            .flat_map(|_| crate::hub::live::due(&mut m.menu, &m.permissions, 0))
+            .collect()
+    });
+    assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
+}
+
 /// Q10: half of a card is not what it asks. All of it has to stand on the screen before a key answers.
 #[gpui::test]
 fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
