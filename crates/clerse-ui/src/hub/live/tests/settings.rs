@@ -1055,7 +1055,7 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
         name: "Spare".into(),
         folder: "/home/me/.claude-3".into(),
         on: Some(AccountField::Folder),
-        refused: Some("already used".into()),
+        refused: Some("Already used".into()),
         is_new: false,
     };
     assert_eq!(form, shown);

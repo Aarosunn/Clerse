@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::*;
 use crate::derive::{is_old, relative_time};
+use crate::state::sentence;
 use clerse_protocol::{Driver, FolderChoice, UsageWindow};
 use std::path::Path;
 
@@ -543,8 +544,8 @@ pub fn account_answered(st: &mut MenuState, call: &Call, refused: Option<String>
         return false;
     };
     new.sent = None;
-    if refused.is_some() {
-        new.refused = refused;
+    if let Some(why) = refused {
+        new.refused = Some(sentence(&why));
         return true;
     }
     st.sheet.adding = None;
