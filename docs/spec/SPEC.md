@@ -73,7 +73,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Settings.** Daemon (status, paths, running background commands), Permissions (timeout and its action, whether questions wait, always-allowed list, answers about folders' own settings), Usage (accounts and their limits, asked for while the page is open, ADR 0033), Cost (30 days, by canvas, chat and model).
 
-**Keys.** Canvas: `j k` messages; `h l`, arrows, shift+`hjkl` pan; `+` or `=`, `-`, `0` zoom; `g g`/`G` first/last; `↵`/`i` composer; `b` branch; `e` rename, `E` description; `a` Views list; `o` the message's Views; `shift-p` pin the files a reply used; `ctrl-u` the `+` menu; `B` side question, `ctrl-b` its history; `X` hide or show a window's branches and Views; `m` map, `z` focus, `p` fold the window; `[ ]` chats; `ctrl-n` type a workspace path, `ctrl-o` pick a folder; `ctrl-c` stop; `tab` Hub; `?` sheet (lists only some). No letter fires while a text field has focus. Radials, drags and the rail have no key.
+**Keys.** Canvas: `j k` messages; `h l`, arrows, shift+`hjkl` pan; `+` or `=`, `-`, `0` zoom; `g g`/`G` first/last; `↵`/`i` composer; `b` branch; `e` rename, `E` description; `a` Views list; `o` the message's Views; `shift-p` pin the next file a reply used as a View, or close them when all are; `ctrl-u` the `+` menu; `B` side question, `ctrl-b` its history; `X` hide or show a window's branches and Views; `m` map, `z` focus, `p` fold the window; `[ ]` chats; `ctrl-n` type a workspace path, `ctrl-o` pick a folder; `ctrl-c` stop; `tab` Hub; `?` sheet (lists only some). No letter fires while a text field has focus. Radials, drags and the rail have no key.
 
 **Undo.** `u`/`ctrl-r`, 60 steps, per surface, never on Claude's work. Canvas: close chat, View or branch, delete btw, moves, resizes. Hub: canvas and collection moves, archive, deleted collections, removed allow rules. Text fields keep their own `ctrl-z`.
 
@@ -112,6 +112,6 @@ Not allowed:
 
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" holds for the workspace, so it also covers its other chats.
 - Background commands keep their CLI process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
-- A crash loses at most the last 5 s of streaming text; soft-deleted branches and btws are never purged.
+- A crash loses at most the last 5 s of streaming text, a power cut also what came since the last send or end of a reply (ADR 0021); soft-deleted branches and btws are never purged.
 - Cost in dollars is Claude only (Codex and Antigravity tell tokens at most).
 - Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

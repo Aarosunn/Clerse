@@ -184,6 +184,10 @@ impl Workbench {
             return;
         }
         self.workspace = now;
+        if was.is_none() {
+            let line = Some(EMPTY_WIN);
+            self.box_becomes(EMPTY_WIN, None, BoxAt { line, project: now });
+        }
         let there = now.and_then(|p| self.left.get_mut(&p));
         let there = there.map(|l| (std::mem::take(&mut l.picks), l.edit.take()));
         let (picks, edit) = there.unwrap_or_default();
@@ -213,6 +217,10 @@ impl Workbench {
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
+        }
+        if to.is_some_and(|win| win != EMPTY_WIN) {
+            let (project, line) = (self.workspace, to);
+            self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
         if let Some(h) = self.history.get_mut(&self.history_key()) {
             h.reset();
@@ -364,24 +372,19 @@ impl Workbench {
         let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
             return;
         };
-        let mut paths: Vec<String> = n
-            .content
-            .tools
-            .iter()
+        let paths: Vec<String> = (n.content.tools.iter())
             .map(|t| crate::derive::str_of(&t.input, "file_path"))
             .filter(|p| !p.is_empty())
             .collect();
-        paths.dedup();
-        let pinned = &mut l.ui.pinned_files;
-        match paths.iter().find(|p| !pinned.iter().any(|f| &f.path == *p)) {
-            Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
-            None => pinned.retain(|f| !paths.contains(&f.path)),
+        let windows = &l.win_of_node;
+        let here = |v: &clerse_protocol::View| {
+            (v.node_id).is_some_and(|n| windows.get(&n) == windows.get(&node))
+        };
+        let (calls, back) = crate::viewer::pin_files(&mut l.model, node, &paths, here);
+        l.send_all(calls);
+        if let Some(view) = back {
+            crate::views::window::reveal(l, view);
         }
-        let ui = &mut l.ui;
-        ui.titles.retain(|k, _| match k {
-            crate::derive::TitleKey::File(p) => ui.pinned_files.iter().any(|f| &f.path == p),
-            _ => true,
-        });
         l.dirty = true;
         cx.notify();
     }
@@ -590,9 +593,8 @@ impl Workbench {
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
-                match crate::viewer::view_of_win(id) {
-                    Some(v) => self.grab_card(v, at, n == 2, cx),
-                    None => self.win_drag = Some((id, at)),
+                if let Some(v) = crate::viewer::view_of_win(id) {
+                    self.grab_card(v, at, n == 2, cx);
                 }
             }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),

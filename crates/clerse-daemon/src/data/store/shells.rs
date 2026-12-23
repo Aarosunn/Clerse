@@ -157,17 +157,10 @@ impl Store {
         stmt.query_map([], |r| r.get(0))?.collect()
     }
 
-    pub fn settle_shells(&self, now: i64) -> DbResult<()> {
-        let db = self.db();
-        db.execute(
-            "UPDATE shells SET status = 'stopped', ended_at = MAX(?1, started_at)
-             WHERE status = 'running'",
-            [now],
-        )?;
-        db.execute(
-            "UPDATE shells SET told = 0, tell_waits = 0 WHERE tell_waits = 1",
-            [],
-        )?;
+    /// None of [`Self::shells_to_tell`] is told: the user can ask again.
+    pub fn untell_waiting(&self) -> DbResult<()> {
+        let sql = "UPDATE shells SET told = 0, tell_waits = 0 WHERE tell_waits = 1";
+        self.db().execute(sql, [])?;
         Ok(())
     }
 

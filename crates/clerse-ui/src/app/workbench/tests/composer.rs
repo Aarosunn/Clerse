@@ -401,6 +401,45 @@ fn options(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protoco
     wb.read_with(cx, |t, _| t.controls.options(1))
 }
 
+/// The level a message with `text` goes out with.
+fn goes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) -> Option<String> {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(text);
+    cx.simulate_keystrokes("enter");
+    let calls = sent(wb, cx);
+    let on = calls.into_iter().find_map(|c| match c {
+        Call::TurnSend { options, .. } => Some(options),
+        _ => None,
+    });
+    on.expect("it goes out").effort
+}
+
+/// A message goes out without a level in a chat whose first one had one: its box says none, and the
+/// next message has none.
+#[gpui::test]
+fn a_level_that_was_left_out_does_not_come_back(cx: &mut TestAppContext) {
+    let mut nodes = super::unsent::chat(clerse_protocol::NodeStatus::Done);
+    let first = &mut nodes[0].content;
+    (first.model, first.effort) = (Some("opus".into()), Some("high".into()));
+    let (wb, cx) = super::unsent::app(cx, nodes);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(2), w, cx));
+    draw(cx);
+    assert_eq!(options(&wb, cx).effort.as_deref(), Some("high"));
+    let none = runs_on(1, "opus", None);
+    wb.update(cx, |t, _| {
+        t.controls.pick_again(1, none.clone());
+        t.controls.picked(1, Some(2));
+    });
+    assert_eq!(goes(&wb, cx, "one"), None);
+    from_elsewhere(&wb, cx, 10, 2, &none);
+    let says = wb.read_with(cx, |t, cx| {
+        let view = t.windows[&1].read(cx).composer_ui.clone();
+        view.unwrap().effort
+    });
+    assert_eq!(says, None);
+    assert_eq!(goes(&wb, cx, "two"), None);
+}
+
 #[gpui::test]
 fn a_box_nobody_picked_in_follows_the_last_message_of_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = haiku_chat(cx);

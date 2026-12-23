@@ -354,17 +354,24 @@ fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
         .collect()
 }
 
+/// The card of [`open_with_viewer`]: View 1.
+const FILE_CARD: WinId = (1 << 60) | 1;
+
+/// With a file as a card that stands free on the canvas.
 fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.ui.pinned_files.push(crate::derive::PinnedFile {
-            path: "/w/a.txt".into(),
-            lines: vec!["one".into()],
-        });
-        l.dirty = true;
-    });
-    draw(cx);
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::File,
+        title: "a.txt".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: Some("/w/a.txt".into()),
+        text: Some("one".into()),
+        media_type: None,
+        data: None,
+    };
+    view_answer(&wb, cx, a_view(1, item));
+    windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);
     (wb, cx)
 }
 

@@ -108,6 +108,7 @@ impl Store {
         reports::told_on(&tx, along.reports, message.id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
+        self.to_disk.notify_one();
         Ok((message, reply))
     }
 
@@ -130,6 +131,7 @@ impl Store {
         reports::told_on(&tx, reports, id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
+        self.to_disk.notify_one();
         self.live().remove(&id);
         Ok(Some((message, reply)))
     }

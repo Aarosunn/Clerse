@@ -1123,3 +1123,34 @@ async fn a_shell_that_ends_in_its_own_turn_was_waited_for_and_can_be_told_there(
     assert_eq!(s.parent_node_id, turn.node.id);
     assert_eq!(app.shells.count(), 0);
 }
+
+#[tokio::test]
+async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
+    let (_dir, app, mut turn) = new_turn();
+    let asked = || {
+        let once = stop_pending(app.store.to_disk());
+        assert!(!stop_pending(app.store.to_disk()));
+        once
+    };
+    let (project, parent) = (turn.project_id, Some(turn.node.id));
+    let text = NodeContent::default;
+    (app.store)
+        .insert_turn(1, project, parent, text(), text(), Default::default())
+        .unwrap();
+    assert!(asked(), "a new message");
+    let draft = (app.store.insert_draft(None, project, parent, text(), None)).unwrap();
+    assert!(!asked(), "nothing was sent");
+    let sent = app
+        .store
+        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[]);
+    assert!(sent.unwrap().is_some());
+    assert!(asked(), "a draft");
+    turn.handle(DriverEvent::Text("yes".into()));
+    turn.handle(DriverEvent::BlockEnd);
+    assert!(!asked(), "the reply runs");
+    turn.handle(ended(End::Completed));
+    assert!(asked(), "its end");
+    let (_dir, app, mut turn) = new_turn();
+    turn.fail(EndReason::Crashed, "gone".into());
+    assert!(stop_pending(app.store.to_disk()), "a reply that failed");
+}

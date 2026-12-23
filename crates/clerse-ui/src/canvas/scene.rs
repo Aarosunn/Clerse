@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use crate::state::side_windows::SideKind;
 
-/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`; pinned files:
-/// `derive::pinned_win`.
+/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
 pub type StackId = u32;
@@ -535,7 +534,7 @@ pub enum Item {
     },
     /// How long it ran, if known.
     Stopped(Option<String>),
-    /// Nothing has come of the running reply for some minutes.
+    /// Nothing has come of the running reply for some minutes, or a command's output cannot be read.
     Quiet(String),
     /// `more`: the last lines of what the CLI said.
     Failed {

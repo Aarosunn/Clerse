@@ -379,7 +379,11 @@ impl Model {
             }
             Call::BranchCreate { .. } => {
                 if !self.new_refused(call) {
+                    let of = self.first_message.as_ref().map(|m| m.project);
                     self.first_message_back();
+                    if of.is_some() && of != self.project {
+                        self.say_words_back(of);
+                    }
                 }
                 self.first_mode_moves();
             }
@@ -736,9 +740,9 @@ impl Model {
             {
                 return vec![];
             }
-            Err(_) if matches!(call, Call::ShellOutput { .. }) => {
+            Err(e) if matches!(call, Call::ShellOutput { .. }) => {
                 if let Call::ShellOutput { shell_id, .. } = call {
-                    self.shells.output_answer(*shell_id, None);
+                    self.shells.output_answer(*shell_id, Err(e.message));
                 }
                 return vec![];
             }
@@ -1250,7 +1254,8 @@ impl Model {
                 vec![]
             }
             Call::ShellOutput { shell_id, .. } => {
-                match self.shells.output_answer(*shell_id, parse(value)) {
+                let piece = serde_json::from_value(value).map_err(|e| e.to_string());
+                match self.shells.output_answer(*shell_id, piece) {
                     true => self.shells_read(&[*shell_id]),
                     false => vec![],
                 }

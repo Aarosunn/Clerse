@@ -206,10 +206,15 @@ const ASK_PARTS: &[&str] = &[
     "agent_id",
 ];
 
+/// It is there and not `false`: a value we do not know counts as a yes.
+fn is_set(part: &Value) -> bool {
+    !matches!(part, Value::Null | Value::Bool(false))
+}
+
 /// Whose `ask` rule raised `request`, if one did or may have. By the CLI's text for `ask_rule_source`, an
 /// ask rule asks wherever that part is; for `matched_ask_rule` it has a name and no text (2.1.356).
 fn ask_rule(request: &Value) -> Option<RuleSource> {
-    let says = |part: &str| !matches!(request[part], Value::Null | Value::Bool(false));
+    let says = |part: &str| is_set(&request[part]);
     let kind = &request["decision_reason_type"];
     if kind == "rule" {
         Some(rule_source(&request["decision_reason_rule_source"]))
@@ -697,7 +702,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     ask_rule: ask_rule(r),
                     hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
                     safety_check: r["classifier_approvable"] == false,
-                    no_always: r["suppress_always_allow_rule"] == true,
+                    no_always: is_set(&r["suppress_always_allow_rule"]),
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),

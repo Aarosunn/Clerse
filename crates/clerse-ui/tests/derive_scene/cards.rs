@@ -2,61 +2,6 @@
 
 use super::*;
 
-#[test]
-fn a_pinned_file_is_a_read_only_file_window_after_the_attachments() {
-    let m = model(chain());
-    let dir = std::env::temp_dir().join(format!("clerse-pin-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("notes.txt");
-    std::fs::write(&path, "one\ntwo\n").unwrap();
-    let ui = UiState {
-        pinned_files: vec![
-            PinnedFile::read(path.to_str().unwrap()),
-            PinnedFile::read("/no/such/file"),
-        ],
-        ..Default::default()
-    };
-    let d = run(&m, &ui);
-    let w = win(&d, pinned_win(0));
-    assert_eq!((w.kind, w.title.as_str()), (WinKind::File, "notes.txt"));
-    let Body::Terminal { lines, .. } = &w.body else {
-        panic!()
-    };
-    assert_eq!(lines[..], ["one", "two"]);
-    assert!(w.rect.w > 0. && w.rect.h > 0.);
-    assert_ne!(w.rect, win(&d, pinned_win(1)).rect);
-    let Body::Terminal { lines, .. } = &win(&d, pinned_win(1)).body else {
-        panic!()
-    };
-    assert!(lines[0].starts_with("cannot read"));
-    // No chat link: a pin belongs to no message.
-    assert!(d.scene.links.iter().all(|l| l.to_win != pinned_win(0)));
-    std::fs::remove_dir_all(dir).ok();
-}
-
-#[test]
-fn a_pinned_files_title_follows_its_path_not_its_position() {
-    use clerse_ui::derive::TitleKey;
-    let pin = |p: &str| PinnedFile {
-        path: p.into(),
-        lines: vec![],
-    };
-    let m = model(chain());
-    let mut ui = UiState {
-        pinned_files: vec![pin("/w/a.txt"), pin("/w/b.txt")],
-        ..Default::default()
-    };
-    ui.titles
-        .insert(TitleKey::File("/w/a.txt".into()), "Spec".into());
-    let d = run(&m, &ui);
-    assert_eq!(win(&d, pinned_win(0)).title, "Spec");
-    assert_eq!(win(&d, pinned_win(1)).title, "b.txt");
-    // a.txt unpinned: b.txt is index 0 now and keeps its own name.
-    ui.pinned_files.remove(0);
-    let d = run(&m, &ui);
-    assert_eq!(win(&d, pinned_win(0)).title, "b.txt");
-}
-
 /// V1 + V16: Views come from the daemon. Each is its own card named by its item; a minimised
 /// or closed one is not drawn at all.
 #[test]

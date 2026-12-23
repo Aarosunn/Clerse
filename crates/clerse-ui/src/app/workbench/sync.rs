@@ -547,8 +547,7 @@ impl Workbench {
                     (l.model.index_of(*n))
                         .is_some_and(|i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
                 }
-                Some(k) => l.ui.titles.contains_key(k),
-                None => false,
+                _ => false,
             });
             let rename = self
                 .renaming

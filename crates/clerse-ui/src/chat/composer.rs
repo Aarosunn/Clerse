@@ -9,7 +9,7 @@ use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{BoxAt, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
@@ -655,7 +655,7 @@ impl Workbench {
     }
 
     fn pick_attachments(&mut self, images_only: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let asked = self.composer_win;
+        let to = self.files_asked();
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -664,10 +664,13 @@ impl Workbench {
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
-            this.update_in(cx, |t, w, cx| match picked {
-                Ok(Ok(Some(paths))) => t.attach_for(asked, &paths, images_only, w, cx),
-                Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
-                _ => {}
+            this.update_in(cx, |t, w, cx| {
+                let to = t.files_come(to);
+                match picked {
+                    Ok(Ok(Some(paths))) => t.attach_for(to, &paths, images_only, w, cx),
+                    Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
+                    _ => {}
+                }
             })
             .ok();
         })
@@ -685,26 +688,33 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.attach_for(self.composer_win, paths, images_only, window, cx);
+        self.attach_for(self.box_now(), paths, images_only, window, cx);
     }
 
-    /// Files for line `line`: chips in its text box, or in its draft if another line has the box.
+    /// Files for box `to`: chips in it, or in its draft if another one is in use.
     /// With `images_only`, anything that is not an image is refused.
     pub(crate) fn attach_for(
         &mut self,
-        line: Option<WinId>,
+        to: BoxAt,
         paths: &[std::path::PathBuf],
         images_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let away = line.filter(|_| line != self.composer_win);
-        if away == Some(EMPTY_WIN) {
-            let gone = "the files are not attached: the new chat they were for is gone";
-            return self.attach_note(gone.into(), window, cx);
-        }
-        let no_images = self.no_images(line);
-        let mut draft = away.map(|w| self.drafts.remove(&w).unwrap_or_default());
+        let away = to.line.filter(|_| to != self.box_now());
+        let new_chat = to.project.filter(|_| away == Some(EMPTY_WIN));
+        let no_images = match new_chat.filter(|_| to.project != self.workspace) {
+            Some(project) => {
+                let picks = self.left.get(&project).map(|l| l.picks.options(EMPTY_WIN));
+                let account = picks.and_then(|o| o.account_id).unwrap_or(FIRST_ACCOUNT);
+                (self.live_ref()).and_then(|l| lacks(&l.model.accounts, account, Lack::Images))
+            }
+            None => self.no_images(to.line),
+        };
+        let mut draft = away.map(|w| match new_chat {
+            Some(project) => std::mem::take(&mut self.left.entry(project).or_default().new_chat),
+            None => self.drafts.remove(&w).unwrap_or_default(),
+        });
         self.with_live(window, cx, |l| {
             let mut swap = |l: &mut Live| {
                 if let Some(d) = &mut draft {
@@ -730,8 +740,12 @@ impl Workbench {
             }
         });
         if let Some((line, draft)) = away.zip(draft).filter(|(_, d)| !d.is_empty()) {
-            self.return_to_box(line, draft, cx);
+            match new_chat {
+                Some(project) => (self.left.entry(project).or_default().new_chat).push_front(draft),
+                None => self.return_to_box(line, draft, cx),
+            }
             self.kept.changed = true;
+            cx.notify();
         }
     }
 

@@ -212,9 +212,5 @@ mod tests {
         );
         assert!(!resizable(&win(1, WinKind::Thread, false)), "chat");
         assert!(!resizable(&win(5, WinKind::Thread, false)), "branch");
-        assert!(
-            !resizable(&win(crate::derive::pinned_win(0), WinKind::File, false)),
-            "pinned file"
-        );
     }
 }
