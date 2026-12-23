@@ -1487,6 +1487,78 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
 }
 
+/// The request of an agent whose window is not open is gone: its own chat tells whether the answer
+/// arrived, and until it is read the words are neither in the box nor lost.
+#[test]
+fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
+    use clerse_protocol::PermissionOutcome::{self, Cancelled, Denied, Pending};
+    let mut ask = permission("r1", "Bash", json!({"command": "ls"}));
+    (ask.tool_use_id, ask.agent_id) = (Some("t1".into()), Some(7));
+    let list = Call::NodeList { project_id: 1 };
+    let read = Call::AgentNodes { agent_id: 7 };
+    let chat = |outcome: PermissionOutcome, message: Option<&str>, status| {
+        let mut reply = node(51, None, Role::Assistant);
+        (reply.status, reply.content.agent_id) = (status, Some(7));
+        reply.content.tools = vec![clerse_protocol::ToolCall {
+            id: "t1".into(),
+            permission: Some(clerse_protocol::ToolPermission {
+                outcome,
+                requested_at: 1,
+                resolved_at: None,
+                message: message.map(str::to_string),
+            }),
+            ..Default::default()
+        }];
+        reply
+    };
+    let gone = || {
+        let mut m = model();
+        m.apply(Event::ControlRequest(ask.clone()));
+        let calls = m.deny_with_reply("r1", "because");
+        m.on_lost(9, &calls[0]);
+        m.on_closed("socket closed");
+        read_again(&mut m, json!([]));
+        let nodes = json!(m.nodes);
+        assert_eq!(
+            m.on_response(&list, Ok(nodes.clone())),
+            std::slice::from_ref(&read)
+        );
+        assert_eq!(m.on_response(&list, Ok(nodes)), [], "once");
+        assert_eq!((m.returned.len(), m.lost_answers.len()), (0, 1));
+        m
+    };
+    let back = || vec![(2, crate::chat::queue::Message::from("because"))];
+    let ended = chat(Denied, Some("because"), NodeStatus::Done);
+    let stopped = chat(Cancelled, None, NodeStatus::Error);
+    for (nodes, returned) in [
+        (vec![ended.clone()], vec![]),
+        (vec![stopped.clone()], back()),
+        (vec![], back()),
+    ] {
+        let mut m = gone();
+        m.on_response(&read, Ok(json!(nodes)));
+        assert_eq!((m.returned, m.lost_answers.len()), (returned, 0));
+    }
+    // The agent goes on, and its chat says it later.
+    for (node, returned) in [(ended, vec![]), (stopped, back())] {
+        let mut m = gone();
+        let now = chat(Pending, None, NodeStatus::Streaming);
+        m.on_response(&read, Ok(json!([now])));
+        assert_eq!((m.returned.len(), m.lost_answers.len()), (0, 1));
+        m.apply(Event::NodeUpdated { node });
+        assert_eq!((m.returned, m.lost_answers.len()), (returned, 0));
+    }
+    let mut m = gone();
+    m.on_response(&read, Err(rpc(ErrorCode::NotFound)));
+    assert_eq!((m.returned, m.lost_answers.len()), (back(), 0));
+    // The connection breaks before the chat is read: asked again on the next one.
+    let mut m = gone();
+    m.on_closed("socket closed");
+    read_again(&mut m, json!([]));
+    let nodes = json!(m.nodes);
+    assert_eq!(m.on_response(&list, Ok(nodes)), [read]);
+}
+
 #[test]
 fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     let list = Call::NodeList { project_id: 1 };
