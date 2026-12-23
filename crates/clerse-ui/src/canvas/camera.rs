@@ -3,7 +3,7 @@ use clerse_protocol::{NodeId, ProjectId};
 use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
 
-const MARGIN: f32 = 16.;
+pub(super) const MARGIN: f32 = 16.;
 
 pub const REVEAL_SPARE: (f32, f32) = (2. * MARGIN, 2. * MARGIN + CRUMB_DEPTH + BAR_DEPTH);
 

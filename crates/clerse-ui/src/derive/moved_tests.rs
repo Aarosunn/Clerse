@@ -70,7 +70,10 @@ fn the_line_says_how_much_was_left_out() {
         (1, "now on Codex \u{b7} 1 older message left out"),
         (12, "now on Codex \u{b7} 12 older messages left out"),
     ] {
-        m.nodes[3].content.replayed = Some(Replayed { left_out });
+        m.nodes[3].content.replayed = Some(Replayed {
+            left_out,
+            ..Default::default()
+        });
         assert_eq!(lines(&m, 1), [(2, says.to_string())]);
     }
 }
@@ -78,11 +81,40 @@ fn the_line_says_how_much_was_left_out() {
 #[test]
 fn what_a_new_session_of_the_same_account_was_not_told_is_said_too() {
     let mut m = chat([1, 1, 1]);
-    m.nodes[5].content.replayed = Some(Replayed { left_out: 0 });
+    m.nodes[5].content.replayed = Some(Replayed {
+        left_out: 0,
+        ..Default::default()
+    });
     assert_eq!(lines(&m, 1), []);
-    m.nodes[5].content.replayed = Some(Replayed { left_out: 12 });
+    m.nodes[5].content.replayed = Some(Replayed {
+        left_out: 12,
+        ..Default::default()
+    });
     let says = "12 older messages left out".to_string();
     assert_eq!(lines(&m, 1), [(4, says)]);
+}
+
+#[test]
+fn linked_views_that_did_not_go_along_are_named() {
+    let mut m = chat([1, 1, 1]);
+    for (views, says) in [
+        (&["Plan"][..], "linked View not sent along: Plan"),
+        (
+            &["Plan", "Notes"],
+            "linked Views not sent along: Plan, Notes",
+        ),
+    ] {
+        m.nodes[5].content.replayed = Some(Replayed {
+            left_out: 0,
+            views_left_out: (views.iter())
+                .map(|v| clerse_protocol::LeftOutView {
+                    view_id: 1,
+                    name: v.to_string(),
+                })
+                .collect(),
+        });
+        assert_eq!(lines(&m, 1), [(4, says.to_string())]);
+    }
 }
 
 #[test]
@@ -118,7 +150,10 @@ fn a_branch_cut_loose_by_clear_says_what_was_left_out_at_its_first_message() {
     let mut m = chat([1, 1, 1]);
     m.nodes[0].content.detached_from = Some(99);
     assert_eq!(lines(&m, 1), []);
-    m.nodes[1].content.replayed = Some(Replayed { left_out: 12 });
+    m.nodes[1].content.replayed = Some(Replayed {
+        left_out: 12,
+        ..Default::default()
+    });
     let says = "12 older messages left out".to_string();
     assert_eq!(lines(&m, 1), [(0, says)]);
 }

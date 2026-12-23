@@ -616,7 +616,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
 }
 
 /// What the line above message `n` says when another account answers it than gave the reply before
-/// it, and how many messages did not fit when a new session was told the chat. After a `/clear`
+/// it, and what did not go along when a new session was told the chat. After a `/clear`
 /// nothing was carried over. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
@@ -629,9 +629,9 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let account = model.accounts.iter().find(|a| a.id == n.account_id);
     let name = account.map_or_else(|| "another agent".into(), |a| plain_line(&a.name));
     let reply = next.filter(|r| r.parent_id == Some(n.id));
-    let left_out = reply
-        .and_then(|r| r.content.replayed)
-        .map_or(0, |r| r.left_out);
+    let replayed = reply.and_then(|r| r.content.replayed.as_ref());
+    let left_out = replayed.map_or(0, |r| r.left_out);
+    let views = replayed.map_or(&[][..], |r| &r.views_left_out);
     let moved = before.is_some_and(|b| b.account_id != n.account_id);
     let moved = moved.then(|| format!("now on {name}"));
     let cut = match left_out {
@@ -639,7 +639,14 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
         1 => Some("1 older message left out".to_string()),
         k => Some(format!("{k} older messages left out")),
     };
-    let says: Vec<String> = moved.into_iter().chain(cut).collect();
+    let names: Vec<String> = views.iter().map(|v| plain_line(&v.name)).collect();
+    let names = names.join(", ");
+    let views = match views.len() {
+        0 => None,
+        1 => Some(format!("linked View not sent along: {names}")),
+        _ => Some(format!("linked Views not sent along: {names}")),
+    };
+    let says: Vec<String> = moved.into_iter().chain(cut).chain(views).collect();
     (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 

@@ -77,7 +77,7 @@ pub(super) fn store(
 
     let reply = NodeContent {
         session_epoch: plan.epoch,
-        replayed: plan.told.replayed,
+        replayed: plan.told.replayed.clone(),
         ..Default::default()
     };
     let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();

@@ -6,8 +6,8 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
-    TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, Event, LeftOutView, Node, NodeId, NodeStatus, ProjectId, Role,
+    RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -251,33 +251,37 @@ pub(crate) fn agent_over(app: &App, node: &Node) {
 pub type Linked = Vec<(ViewId, AttachmentInput)>;
 
 /// Every View linked to one of `windows` whose rendering differs from what `chain` last sent for it.
-/// So a fork from before a View was sent gets it again, and an unchanged one is sent once.
+/// So a fork from before a View was sent gets it again, and an unchanged one is sent once, unless a
+/// session that was lost since has left it out.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
     windows: &[NodeId],
     chain: &[Step],
 ) -> Result<Linked, RpcError> {
-    let views: Vec<View> = app
-        .store
-        .list_views(project_id)
-        .map_err(internal)?
-        .into_iter()
-        .filter(|v| v.linked_id.is_some_and(|l| windows.contains(&l)))
-        .collect();
+    let views = linked_to(app, project_id, windows)?;
     if views.is_empty() {
         return Ok(vec![]);
     }
-    let mut sent: HashMap<ViewId, AttachmentInput> = HashMap::new();
+    let mut sent: HashMap<ViewId, Option<AttachmentInput>> = HashMap::new();
+    let replies = chain.iter().filter(|s| s.role == Role::Assistant);
+    let replies: Vec<NodeId> = replies.map(|s| s.id).collect();
+    let mut left_out = app.store.views_left_out(&replies).map_err(internal)?;
     let answered = |i: usize| {
         chain
             .get(i + 1)
             .is_some_and(|r| r.status != NodeStatus::Error)
     };
-    let users = chain.iter().enumerate().rev();
-    for (_, s) in users.filter(|&(i, n)| n.role == Role::User && answered(i)) {
+    for (i, s) in chain.iter().enumerate().rev() {
         if views.iter().all(|v| sent.contains_key(&v.id)) {
             break;
+        }
+        // The message above the reply has what it brought itself: it is not among these.
+        for view in left_out.remove(&s.id).unwrap_or_default() {
+            sent.entry(view).or_insert(None);
+        }
+        if s.role != Role::User || !answered(i) {
+            continue;
         }
         let Some(n) = app.store.get_node(s.id).map_err(internal)? else {
             continue;
@@ -287,7 +291,7 @@ pub fn linked_context(
             continue;
         }
         for (v, a) in app.store.view_attachments(&ids).map_err(internal)? {
-            sent.entry(v).or_insert(a);
+            sent.entry(v).or_insert(Some(a));
         }
     }
     // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
@@ -303,7 +307,7 @@ pub fn linked_context(
     let mut out = vec![];
     for v in views {
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && sent.get(&v.id) != Some(&a)
+            && sent.get(&v.id).and_then(Option::as_ref) != Some(&a)
         {
             out.push((v.id, a));
         }
@@ -311,20 +315,62 @@ pub fn linked_context(
     Ok(out)
 }
 
-/// For a session that turned out not to have what came before message `id`: the Views the message
-/// brings itself, and the other linked ones.
-pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<(Vec<ViewId>, Linked), RpcError> {
+#[derive(Default)]
+pub(crate) struct Again {
+    /// The Views the message brings itself.
+    pub brought: Vec<ViewId>,
+    pub linked: Linked,
+    /// Linked ones that could not be read.
+    pub unread: Vec<LeftOutView>,
+}
+
+/// For a session that turned out not to have what came before message `id`.
+pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Again, RpcError> {
     let Some(n) = app.store.get_node(id).map_err(internal)? else {
-        return Ok((vec![], vec![]));
+        return Ok(Again::default());
     };
     let path = app.store.path(id).map_err(internal)?;
     let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-    let brought: Vec<ViewId> = (n.content.attachments.iter())
-        .filter_map(|a| a.view_id)
-        .collect();
-    let mut linked = linked_context(app, n.project_id, &windows, &[])?;
-    linked.retain(|(v, _)| !brought.contains(v));
-    Ok((brought, linked))
+    let recv_window = match windows.last() {
+        Some(&recv) => app.store.window_head(recv).map_err(internal)?,
+        None => None,
+    };
+    let mut again = Again {
+        brought: (n.content.attachments.iter())
+            .filter_map(|a| a.view_id)
+            .collect(),
+        ..Default::default()
+    };
+    for v in linked_to(app, n.project_id, &windows)? {
+        if again.brought.contains(&v.id) {
+            continue;
+        }
+        match render(app, &v, &[], recv_window) {
+            Ok(Some(a)) => again.linked.push((v.id, a)),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("clerse-daemon: node {id}: View {}: {}", v.id, e.message);
+                again.unread.push(LeftOutView {
+                    view_id: v.id,
+                    name: name_of(&v),
+                });
+            }
+        }
+    }
+    Ok(again)
+}
+
+fn linked_to(app: &App, project_id: ProjectId, windows: &[NodeId]) -> Result<Vec<View>, RpcError> {
+    let mut views = app.store.list_views(project_id).map_err(internal)?;
+    views.retain(|v| v.linked_id.is_some_and(|l| windows.contains(&l)));
+    Ok(views)
+}
+
+fn name_of(v: &View) -> String {
+    match v.item.title.trim().is_empty() {
+        true => format!("View {}", v.id),
+        false => v.item.title.clone(),
+    }
 }
 
 /// `None`: nothing to send, or the receiving chat has it: the View was made by a reply in `chain`, or
@@ -347,11 +393,7 @@ fn render(
     {
         return Ok(None);
     }
-    let name = if t.title.trim().is_empty() {
-        format!("View {}", v.id)
-    } else {
-        t.title.clone()
-    };
+    let name = name_of(v);
     let note = |data: String| AttachmentInput {
         kind: AttachmentKind::Note,
         name: name.clone(),

@@ -372,6 +372,10 @@ pub enum Call {
     /// → `Node[]`: the agent's own chat in tree preorder. Mid-turn the node events carry the rest.
     #[serde(rename = "agent.nodes")]
     AgentNodes { agent_id: AgentId },
+    /// → [`Agent`](crate::Agent)`[]`: every one that waits for `folder.answer`, in any project, oldest
+    /// first. `agent_updated` of such a one goes to every client until it waits no longer.
+    #[serde(rename = "agent.waiting")]
+    AgentWaiting {},
     /// → [`Shell`](crate::Shell)`[]` of `node_id`'s chat, oldest first, ended ones too.
     #[serde(rename = "shell.list")]
     ShellList { node_id: NodeId },

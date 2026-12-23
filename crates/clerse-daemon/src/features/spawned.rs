@@ -476,11 +476,11 @@ impl Spawned {
 
     pub(crate) fn folder_answered(&mut self, app: &App) {
         (self.agent.asks_folder, self.agent.stuck) = (false, None);
-        tell(app, &self.agent);
+        tell(app, &self.agent, Told::Everyone);
     }
 
     pub(crate) fn asks_folder_again(&self, app: &App) {
-        tell(app, &self.agent);
+        tell(app, &self.agent, Told::Everyone);
     }
 
     pub(crate) fn started_by(&self) -> NodeId {
@@ -501,15 +501,29 @@ impl Spawned {
         }
         let now = record(&self.agent, &self.steps, reply, self.answer_from, folder);
         if now != self.agent {
-            tell(app, &now);
+            let told = match self.agent.asks_folder {
+                true => Told::Everyone,
+                false => Told::Workspace,
+            };
+            tell(app, &now, told);
             self.agent = now;
         }
     }
 }
 
-fn tell(app: &App, agent: &Agent) {
+enum Told {
+    /// Who has its workspace open.
+    Workspace,
+    /// It waits for the user, or did until now.
+    Everyone,
+}
+
+fn tell(app: &App, agent: &Agent, told: Told) {
     match app.store.save_agent(agent, None) {
-        Ok(agent) => app.emit(agent.project_id, Event::AgentUpdated { agent }),
+        Ok(agent) => match told {
+            Told::Workspace => app.emit(agent.project_id, Event::AgentUpdated { agent }),
+            Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
+        },
         Err(e) => eprintln!("clerse-daemon: could not save agent {}: {e}", agent.id),
     }
 }

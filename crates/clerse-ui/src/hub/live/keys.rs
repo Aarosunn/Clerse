@@ -198,7 +198,7 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str, stack: bool) 
             let row = Ctx::new(live, st)
                 .pending()
                 .iter()
-                .position(|r| r.request_id == h.request.request_id);
+                .position(|w| w.id() == h.request.request_id);
             h.ticks = HOLD_TICKS;
             st.held.push(h);
             st.row = row.unwrap_or(st.row);
@@ -230,13 +230,8 @@ fn escape(st: &mut MenuState, live: &Live) {
 
 pub(super) fn pin(st: &mut MenuState, live: &Live) {
     let cx = Ctx::new(live, st);
-    let r = cx.request();
-    let row = r.and_then(|r| {
-        cx.pending()
-            .iter()
-            .position(|x| x.request_id == r.request_id)
-    });
-    let id = r.map(|r| r.request_id.clone());
+    let id = cx.request().map(Wait::id);
+    let row = (id.as_ref()).and_then(|id| cx.pending().iter().position(|w| w.id() == *id));
     drop(cx);
     st.request = id;
     st.row = row.unwrap_or(0);

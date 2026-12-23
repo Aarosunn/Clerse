@@ -151,11 +151,11 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(view), Some(path)) = (crate::viewer::view_of_win(win), paths.first()) else {
+        let Some(view) = crate::viewer::view_of_win(win) else {
             return;
         };
         self.with_live(window, cx, |l| {
-            match crate::viewer::fill_card(&mut l.model, view, path) {
+            match crate::viewer::drop_on_card(&mut l.model, view, paths) {
                 Ok(calls) => l.send_all(calls),
                 Err(e) => l.model.set_error(e),
             }
