@@ -325,6 +325,38 @@ fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     input.read_with(cx, |i, _| i.text().to_string())
 }
 
+/// The user opens workspace `project_id`, which has `nodes`; the list takes a moment.
+fn open_workspace(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    project_id: i64,
+    nodes: &[clerse_protocol::Node],
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            if l.model.projects.iter().all(|p| p.id != project_id) {
+                l.model.projects.push(Project {
+                    id: project_id,
+                    ..Default::default()
+                });
+            }
+            drop(l.model.open_project(project_id));
+        });
+        t.with_live(w, cx, |_| {});
+        t.with_live(w, cx, |l| {
+            let list = Call::NodeList { project_id };
+            let next = l.model.on_response(&list, Ok(json!(nodes)));
+            l.send_all(next);
+        });
+        t.with_live(w, cx, |l| {
+            let canvas = Call::CanvasGet { project_id };
+            let layout = clerse_protocol::CanvasLayout::default();
+            l.model.on_response(&canvas, Ok(json!(layout)));
+        });
+    });
+    draw(cx);
+}
+
 /// Feeds a recorded daemon session straight into the model (no socket).
 fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
     play_tape_to(wb, cx, name, usize::MAX);

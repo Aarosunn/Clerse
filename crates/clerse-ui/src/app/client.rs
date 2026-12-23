@@ -7,7 +7,7 @@
 //! ponytail: blocking writes on the UI thread; move them to a writer thread if a
 //! stalled daemon ever freezes the window.
 
-use crate::state::no_daemon::{Age, NoDaemon, age_of};
+use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
     Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
 };
@@ -101,9 +101,6 @@ pub struct Finder {
     /// An old daemon was stopped for ours. Done once per app: if the one we start is old too, the
     /// two would take turns forever.
     replaced: bool,
-    /// "Restart now" was offered: pressed, it ends what the old daemon still does. No other button
-    /// may.
-    may_end_work: bool,
     /// This app has worked with a daemon.
     connected: bool,
     /// Ours, not answering yet.
@@ -121,7 +118,6 @@ impl Default for Finder {
         Finder {
             may_start: true,
             replaced: false,
-            may_end_work: false,
             connected: false,
             started: None,
             failure: None,
@@ -133,30 +129,29 @@ impl Default for Finder {
 
 impl Finder {
     /// Connect to a daemon of this version, starting it if need be. An older one is stopped first,
-    /// if it is idle or the user said to; a newer one never. `pressed`: the button beside the
-    /// reason given last ([`NoDaemon::button`]). Blocks up to seconds. A daemon that takes long to
+    /// if it is idle or the user said to ([`Press::RestartNow`]); a newer one never. `pressed`: the
+    /// button pressed since the last try began. Blocks up to seconds. A daemon that takes long to
     /// start is looked at again by the next try; one that refuses to (data of a newer Clerse, say)
     /// gives its own reason.
-    pub fn find(&mut self, socket: &Path, pressed: bool) -> Result<Connection, NoDaemon> {
+    pub fn find(&mut self, socket: &Path, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
         self.find_with(socket, pressed, start_daemon)
     }
 
     fn find_with(
         &mut self,
         socket: &Path,
-        pressed: bool,
+        pressed: Option<Press>,
         start: impl Fn(&Path) -> Result<Started, String>,
     ) -> Result<Connection, NoDaemon> {
-        let end_work = pressed && self.may_end_work;
-        if pressed {
+        if pressed.is_some() {
             self.may_start = true;
             self.replaced = false;
             self.failure = None;
+        }
+        if pressed == Some(Press::GoOn) {
             self.put_aside = None;
         }
-        let found = self.look(socket, end_work, start);
-        self.may_end_work = matches!(found, Err(NoDaemon::Old { .. }));
-        found
+        self.look(socket, pressed == Some(Press::RestartNow), start)
     }
 
     fn look(
@@ -613,8 +608,7 @@ mod tests {
     ) -> Result<(), NoDaemon> {
         let give_up = Instant::now() + Duration::from_secs(30);
         loop {
-            let found =
-                (finder.find_with(socket, false, |_| panic!("started unasked"))).map(|_| ());
+            let found = (finder.find_with(socket, None, |_| panic!("started unasked"))).map(|_| ());
             if is(&found) {
                 return found;
             }
@@ -716,11 +710,9 @@ mod tests {
             fake_daemon(socket, Some(started), 0, tx.clone());
             Ok(script(dir.path(), "exit 0"))
         };
-        let mut finder = Finder {
-            may_end_work: true,
-            ..Finder::default()
-        };
-        let found = finder.find_with(&socket, restart, start).map(|_| ());
+        let pressed = restart.then_some(Press::RestartNow);
+        let found = Finder::default().find_with(&socket, pressed, start);
+        let found = found.map(|_| ());
         (found, calls.try_iter().collect())
     }
 
@@ -778,8 +770,13 @@ mod tests {
         let mut find =
             |pressed| (finder.find_with(&socket, pressed, |_| panic!("one runs"))).map(|_| ());
         let told = Err(NoDaemon::PutAside(kept));
-        assert_eq!((find(false), find(false)), (told.clone(), told));
-        assert_eq!(find(true), Ok(()));
+        assert_eq!((find(None), find(None)), (told.clone(), told.clone()));
+        assert_eq!(
+            find(Some(Press::TryAgain)),
+            told,
+            "pressed before it was said"
+        );
+        assert_eq!(find(Some(Press::GoOn)), Ok(()));
     }
 
     /// Two builds of one release: the new app does not go on with the old daemon. A window that
@@ -799,7 +796,7 @@ mod tests {
                 connected,
                 ..Finder::default()
             };
-            assert!(finder.find_with(&socket, false, start).is_ok());
+            assert!(finder.find_with(&socket, None, start).is_ok());
             let stopped = [VERSION, stop(false), VERSION];
             let asked: Vec<Call> = calls.try_iter().collect();
             assert_eq!(asked, stopped[..if connected { 1 } else { 3 }]);
@@ -820,7 +817,7 @@ mod tests {
         let dir = dir.path().join("data"); // made by `open_log`
         let start_error = |run: &str| {
             let find =
-                Finder::default().find_with(&dir.join("s.sock"), false, |_| Ok(script(&dir, run)));
+                Finder::default().find_with(&dir.join("s.sock"), None, |_| Ok(script(&dir, run)));
             match find.map(|_| ()) {
                 Err(NoDaemon::Down(why)) => why,
                 other => panic!("{other:?}"),
@@ -860,7 +857,7 @@ mod tests {
             start_wait: Duration::ZERO,
             ..Finder::default()
         };
-        let first = finder.find_with(&socket, false, |_| {
+        let first = finder.find_with(&socket, None, |_| {
             let run = format!("cd '{}'; {slow}", dir.path().display());
             Ok(script(dir.path(), &run))
         });
@@ -873,7 +870,7 @@ mod tests {
         until(&mut finder, &socket, |f| *f == full).unwrap_err();
 
         let (tx, _calls) = mpsc::channel();
-        let again = finder.find_with(&socket, true, |socket| {
+        let again = finder.find_with(&socket, Some(Press::TryAgain), |socket| {
             fake_daemon(socket, Some(PROTOCOL), 0, tx.clone());
             Ok(script(dir.path(), "exit 0"))
         });
@@ -888,14 +885,28 @@ mod tests {
         let (tx, calls) = mpsc::channel();
         fake_daemon(&socket, OLD, 1, tx);
         let mut finder = Finder::default();
-        let mut press = || {
-            let found = finder.find_with(&socket, true, |_| Err("no".into()));
+        let mut press = |button| {
+            let found = finder.find_with(&socket, Some(button), |_| Err("no".into()));
             found.map(|_| ())
         };
-        assert!(matches!(press(), Err(NoDaemon::Old { .. })));
-        assert_eq!(press(), Err(NoDaemon::Down("no".into())), "it was ended");
+        // Also right after a try that found the old one: the press may be older than that.
+        for _ in 0..2 {
+            assert!(matches!(press(Press::TryAgain), Err(NoDaemon::Old { .. })));
+        }
+        let down = Err(NoDaemon::Down("no".into()));
+        assert_eq!(press(Press::RestartNow), down, "it was ended");
         let calls: Vec<_> = calls.try_iter().collect();
-        assert_eq!(calls, [VERSION, stop(false), VERSION, stop(true)]);
+        assert_eq!(
+            calls,
+            [
+                VERSION,
+                stop(false),
+                VERSION,
+                stop(false),
+                VERSION,
+                stop(true)
+            ]
+        );
     }
 
     /// Another updated app was faster: its daemon listens before the old one is over.
@@ -908,7 +919,7 @@ mod tests {
         fake_daemon_then(&socket, OLD, 0, tx, move || {
             fake_daemon(&next.0, Some(PROTOCOL), 0, next.1);
         });
-        let found = Finder::default().find_with(&socket, false, |_| panic!("one runs"));
+        let found = Finder::default().find_with(&socket, None, |_| panic!("one runs"));
         assert_eq!(found.map(|_| ()), Ok(()));
         let calls: Vec<_> = calls.try_iter().collect();
         assert_eq!(calls, [VERSION, stop(false), VERSION]);
@@ -925,7 +936,7 @@ mod tests {
         fake_daemon(&newer, Some(PROTOCOL + 1), 0, tx);
         let mut finder = Finder::default();
         let mut find = |socket: &Path| {
-            let found = finder.find_with(socket, false, |_| panic!("one runs"));
+            let found = finder.find_with(socket, None, |_| panic!("one runs"));
             found.map(|_| ())
         };
         assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: false }));

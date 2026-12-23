@@ -1080,6 +1080,87 @@ fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCon
     (wb, vcx)
 }
 
+/// What is typed, attached and picked in a workspace without a chat waits there.
+#[gpui::test]
+fn a_draft_stays_in_the_workspace_it_was_typed_in(cx: &mut TestAppContext) {
+    let (wb, cx) = open_empty(cx);
+    let empty = crate::derive::EMPTY_WIN;
+    let file = clerse_protocol::AttachmentInput {
+        kind: clerse_protocol::AttachmentKind::File,
+        name: "a.txt".into(),
+        media_type: None,
+        data: "x".into(),
+    };
+    let picked = clerse_protocol::TurnOptions {
+        account_id: Some(2),
+        ..Default::default()
+    };
+    let write = |text: &str, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| t.input.update(cx, |i, _| i.fill(text.into())));
+        draw(cx);
+    };
+    let there = |cx: &mut VisualTestContext| {
+        let text = box_text(&wb, cx);
+        wb.read_with(cx, |t, _| {
+            let files = t.live_ref().unwrap().model.attachments.len();
+            let options = t.controls.options(t.composer_win.unwrap());
+            (text, files, options)
+        })
+    };
+    let nothing = (String::new(), 0, Default::default());
+    let chat = |id, project_id| {
+        let mut nodes = [
+            node(id, None, Role::User),
+            node(id + 1, Some(id), Role::Assistant),
+        ];
+        nodes.iter_mut().for_each(|n| n.project_id = project_id);
+        nodes
+    };
+    write("for one", cx);
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.attachments.push(file);
+        t.controls.seed(empty, picked.clone());
+    });
+    open_workspace(&wb, cx, 2, &chat(20, 2));
+    assert_eq!(there(cx), nothing, "a workspace with a chat");
+    write("for two", cx);
+    open_workspace(&wb, cx, 3, &[]);
+    assert_eq!(there(cx), nothing, "another empty one");
+    write("for three", cx);
+    open_workspace(&wb, cx, 1, &[]);
+    assert_eq!(there(cx), ("for one".into(), 1, picked));
+    open_workspace(&wb, cx, 2, &chat(20, 2));
+    assert_eq!(there(cx).0, "for two");
+    // Another window made a chat there meanwhile: the draft is in its box.
+    open_workspace(&wb, cx, 3, &chat(30, 3));
+    assert_eq!(there(cx).0, "for three");
+}
+
+/// What is typed while a workspace still loads joins the draft that waits in its chat.
+#[gpui::test]
+fn a_draft_is_there_beside_what_was_typed_while_its_workspace_loaded(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let write = |text: &str, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| t.input.update(cx, |i, _| i.fill(text.into())));
+    };
+    write("first half", cx);
+    open_workspace(&wb, cx, 2, &[]);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| drop(l.model.open_project(1)));
+    });
+    draw(cx);
+    write("second half", cx);
+    let nodes = [node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let list = Call::NodeList { project_id: 1 };
+            drop(l.model.on_response(&list, Ok(json!(nodes))));
+        });
+    });
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "first half\n\nsecond half");
+}
+
 #[gpui::test]
 fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
     // An empty project's "New chat" placeholder has no daemon window: nothing to clear.

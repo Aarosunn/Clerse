@@ -444,6 +444,7 @@ impl Workbench {
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
+        self.change_workspace(cx);
         self.settle_expanded(cx);
         // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
@@ -539,6 +540,7 @@ impl Workbench {
         }
         let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
         self.move_draft(box_at.map(line), cx);
+        self.new_chat_back(cx);
         self.input_win = box_at;
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {

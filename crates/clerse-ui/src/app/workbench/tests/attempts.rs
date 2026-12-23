@@ -362,6 +362,59 @@ fn edit_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Strin
     })
 }
 
+/// Saved while there is no daemon, a changed text stays in its editor and goes out once there is one.
+#[gpui::test]
+fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let save = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, w, cx)
+        });
+        cx.run_until_parked();
+    };
+    let connected = |on: bool, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| match on {
+                true => drop(l.model.on_connected()),
+                false => l.model.on_disconnected("gone"),
+            })
+        });
+        cx.run_until_parked();
+    };
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" again");
+    connected(false, cx);
+    save(cx);
+    let changed = "Make the timeout configurable again";
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(changed));
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "not connected");
+    assert!(sent(&wb, cx).is_empty());
+    connected(true, cx);
+    save(cx);
+    assert!(!editing(&wb, cx));
+    assert!(matches!(
+        &sent(&wb, cx)[..],
+        [Call::TurnResend { node_id: 1, prompt: Some(p) }] if p == changed
+    ));
+
+    // A reply's shown text too.
+    let (w, i) = at(&wb, cx, 2);
+    wb.update_in(cx, |t, window, cx| t.edit_reply(w, i, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("shorter");
+    connected(false, cx);
+    save(cx);
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some("shorter"));
+    connected(true, cx);
+    save(cx);
+    assert!(matches!(
+        &sent(&wb, cx)[..],
+        [Call::ReplyUpdate { node_id: 2, display_text: Some(t), .. }] if t == "shorter"
+    ));
+}
+
 /// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
 /// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
 /// emptied text sends nothing.

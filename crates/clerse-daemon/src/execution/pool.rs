@@ -155,11 +155,12 @@ impl Pool {
     pub(crate) async fn take_wait(
         app: &App,
         tip: NodeId,
-        window: NodeId,
+        window: Option<NodeId>,
         wanted: &Setup,
     ) -> Option<Live> {
         let pool = &app.live;
-        let own = mode::window_head(&app.store, tip).is_ok_and(|head| head == window);
+        let of_tip = mode::window_head(&app.store, tip).ok();
+        let own = of_tip.is_some() && of_tip == window;
         loop {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
@@ -170,10 +171,7 @@ impl Pool {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
-            if !own && pool.is_busy(tip) {
-                return None;
-            }
-            if let Some(w) = Self::take(app, tip, wanted).await {
+            if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
             if !settling {
@@ -183,8 +181,9 @@ impl Pool {
         }
     }
 
-    /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives; if
+    /// something runs in it, only for the window that is its `own`.
+    async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
         /// Given up on (a Stop) with the session already on its way, it is over like any other.
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
@@ -198,8 +197,11 @@ impl Pool {
         }
         let entry = {
             let mut idle = app.live.idle();
-            let i = (idle.iter())
-                .position(|p| p.tip == tip && !p.retired && drivers::fits(&p.setup, wanted))?;
+            let i = idle.iter().position(|p| {
+                // Asked with the lock that hands it out held: it can have been parked just now.
+                let may = own || p.rests();
+                p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
+            })?;
             idle.remove(i)
         };
         let (tx, rx) = oneshot::channel();
@@ -296,11 +298,6 @@ impl Pool {
 
     fn is_retired(&self, id: u64) -> bool {
         self.idle().iter().any(|p| p.id == id && p.retired)
-    }
-
-    /// Something runs in the idle session that last produced `tip`.
-    fn is_busy(&self, tip: NodeId) -> bool {
-        self.idle().iter().any(|p| p.tip == tip && p.busy.is())
     }
 
     /// Something runs in the background of a process without a turn.
@@ -771,14 +768,17 @@ mod tests {
         let (_dir, app) = app(&[]);
         let script = parked(&app, 7, 1);
         let auto = setup(PermissionMode::Auto);
-        assert!(Pool::take(&app, 8, &auto).await.is_none());
+        assert!(Pool::take(&app, 8, true, &auto).await.is_none());
         let bypass = setup(PermissionMode::Bypass);
-        assert!(Pool::take(&app, 7, &bypass).await.is_none());
+        assert!(Pool::take(&app, 7, true, &bypass).await.is_none());
         assert_eq!(tips(&app), [7], "asking for something else leaves it there");
 
-        let live = Pool::take(&app, 7, &auto).await.expect("it is there");
+        let live = Pool::take(&app, 7, true, &auto).await.expect("it is there");
         assert!(tips(&app).is_empty() && script.open());
-        assert!(Pool::take(&app, 7, &auto).await.is_none(), "only once");
+        assert!(
+            Pool::take(&app, 7, true, &auto).await.is_none(),
+            "only once"
+        );
         drop(live);
         assert!(!script.open());
     }
@@ -813,7 +813,7 @@ mod tests {
         };
         park(&app, whose, live);
         {
-            let mut asked = std::pin::pin!(Pool::take(&app, reply, &auto));
+            let mut asked = std::pin::pin!(Pool::take(&app, reply, true, &auto));
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
             assert!(asked.as_mut().poll(&mut cx).is_pending());
             // One task: the pool's runs only while this one waits, and then hands it over.
@@ -1012,7 +1012,7 @@ mod tests {
         let settling = Pool::settling(&app, 5);
         let waits = {
             let (app, auto) = (app.clone(), auto.clone());
-            tokio::spawn(async move { Pool::take_wait(&app, 5, 1, &auto).await.is_some() })
+            tokio::spawn(async move { Pool::take_wait(&app, 5, Some(1), &auto).await.is_some() })
         };
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waits.is_finished());
@@ -1024,7 +1024,7 @@ mod tests {
         let settling = Pool::settling(&app, 6);
         let waits = {
             let app = app.clone();
-            tokio::spawn(async move { Pool::take_wait(&app, 6, 1, &auto).await.is_none() })
+            tokio::spawn(async move { Pool::take_wait(&app, 6, Some(1), &auto).await.is_none() })
         };
         drop(settling);
         assert!(waits.await.unwrap());
@@ -1074,12 +1074,24 @@ mod tests {
         let script = parked(&app, tip, 1);
         script.says.send(started("a")).unwrap();
         until(|| app.live.any_busy()).await;
-        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_none());
+        assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_none());
         assert!(script.open() && tips(&app) == [tip]);
-        assert!((Pool::take_wait(&app, tip, chat, &auto).await).is_some());
+        assert!((Pool::take_wait(&app, tip, Some(chat), &auto).await).is_some());
 
         let _idle = parked(&app, tip, 1);
-        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_some());
+        assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_some());
+
+        // Only its driver knows of the agent in it.
+        let (mut session, _script) = script::session(1);
+        session.agents_open = true;
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: chat,
+            setup: auto.clone(),
+        };
+        park(&app, whose, live(&app, session));
+        assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_none());
     }
 
     fn started(task: &str) -> DriverEvent {
@@ -1213,7 +1225,7 @@ mod tests {
             };
             assert!(woken().is_none());
             if takes {
-                assert!(Pool::take(&app, tip, &auto).await.is_some());
+                assert!(Pool::take(&app, tip, true, &auto).await.is_some());
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
             match woken() {
@@ -1264,7 +1276,7 @@ mod tests {
         let (id, ..) = app.live.list()[0];
         app.live.expire(id);
         let auto = setup(PermissionMode::Auto);
-        assert!(Pool::take(&app, 1, &auto).await.is_none());
+        assert!(Pool::take(&app, 1, true, &auto).await.is_none());
         assert!(script.open(), "its task goes on");
         script.says.send(over("a")).unwrap();
         until(|| !script.open() && tips(&app).is_empty()).await;

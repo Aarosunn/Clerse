@@ -137,7 +137,8 @@ impl Workbench {
     }
 
     /// Close the message editor. Save of changed text sends it in the message's place; Cancel, or
-    /// Save of unchanged or empty text, sends nothing. While the window's turn runs a changed text cannot be saved: the editor stays open.
+    /// Save of unchanged or empty text, sends nothing. A changed text cannot be saved while the window's
+    /// turn runs, or without a daemon: the editor stays open.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
@@ -148,11 +149,18 @@ impl Workbench {
             return;
         };
         let typed = edit.editor.read(cx).text().trim().to_string();
-        let replaces = edit.mode == EditMode::Ask
-            && end == EditEnd::Save
-            && !typed.is_empty()
-            && typed != edit.old.trim();
-        if replaces && self.one_turn_at_a_time(edit.win, "save", cx) {
+        let (win, mode) = (edit.win, edit.mode);
+        let changed = end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim();
+        if changed
+            && let Some(l) = self.live_mut()
+            && !l.model.connected
+        {
+            l.model.status = "not connected".into();
+            l.dirty = true;
+            cx.notify();
+            return;
+        }
+        if changed && mode == EditMode::Ask && self.one_turn_at_a_time(win, "save", cx) {
             return;
         }
         let Some(edit) = self.msg_edit.take() else {
@@ -161,7 +169,7 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             match edit.mode {
                 EditMode::Ask => {
-                    if replaces {
+                    if changed {
                         let calls = l.model.resend_edited(edit.node, &typed);
                         l.send_all(calls);
                     } else {
@@ -169,7 +177,7 @@ impl Workbench {
                     }
                 }
                 EditMode::ReplyEdit => {
-                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                    if changed {
                         let prev = l
                             .model
                             .message(edit.node)
