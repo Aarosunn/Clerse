@@ -4,7 +4,7 @@ use super::{
     AGENT_MODE, AGENT_NOTE, check_effort, check_mode, check_model, check_prompt, in_task,
     max_agents, new_turn, not_hidden, run, task_list_of,
 };
-use crate::data::store::{NewBranch, now_ms};
+use crate::data::store::{Along, NewBranch, now_ms};
 use crate::drivers::event::Woke;
 use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{internal, not_found};
@@ -61,7 +61,7 @@ pub(in crate::execution) fn own_place(
     let setup = &whose.setup;
     if setup.cli.driver == Driver::Claude && setup.own_settings {
         let no = folder::is_no(app, whose.project_id);
-        if no.inspect_err(|e| not_known(e)).unwrap_or(true) {
+        if no.inspect_err(not_known).unwrap_or(true) {
             return Err(NoPlace::Never);
         }
     }
@@ -162,12 +162,15 @@ fn own_turn(
         session_epoch: epoch,
         ..Default::default()
     };
-    let (account, starts) = (
+    let (account, along) = (
         whose.setup.cli.account,
-        head.is_none().then_some(NewBranch { mode, aside: None }),
+        Along {
+            starts: head.is_none().then_some(NewBranch { mode, aside: None }),
+            reports: &[],
+        },
     );
     let (message, reply) = (app.store)
-        .insert_turn(account, project, Some(whose.tip), content, reply, starts)
+        .insert_turn(account, project, Some(whose.tip), content, reply, along)
         .map_err(internal)?;
     slot.writes(reply.id);
     for node in [&message, &reply] {

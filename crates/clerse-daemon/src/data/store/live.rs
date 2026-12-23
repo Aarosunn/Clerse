@@ -2,11 +2,13 @@
 //! could not be saved.
 
 use super::asides::{ASIDE_SELECT, aside_from_row};
-use super::{DbResult, NODE_SELECT, Store, agents, node_from_row, save_aside_on, save_node_on};
+use super::{
+    DbResult, NODE_SELECT, Store, agents, node_from_row, reports, save_aside_on, save_node_on,
+};
 use clerse_protocol::{Agent, AgentId, Aside, AsideId, Node, NodeId, Thinking};
 use rusqlite::{Connection, OptionalExtension};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::MutexGuard;
 use tokio::sync::Notify;
@@ -17,6 +19,8 @@ use tokio::sync::Notify;
 pub(super) struct Late {
     pub(super) asides: HashMap<AsideId, Aside>,
     pub(super) agents: HashMap<AgentId, Agent>,
+    /// See [`Store::owe_report`].
+    pub(super) reports: HashSet<AgentId>,
 }
 
 /// What came since a node's last save: each part whole, not only the new piece.
@@ -107,6 +111,10 @@ impl Store {
         late.asides.retain(|_, a| save_aside_on(db, a).is_err());
         late.agents
             .retain(|_, a| agents::write_late(db, a).is_err());
+        let Late {
+            agents, reports, ..
+        } = &mut *late;
+        reports.retain(|id| agents.contains_key(id) || reports::owe_on(db, *id).is_err());
     }
 
     /// What came of node `id` since its last save, to add to. Rings if nothing had.
@@ -217,6 +225,9 @@ impl Store {
         }
         for a in late.agents.values() {
             done = done.and(agents::write_late(&db, a));
+        }
+        for id in &late.reports {
+            done = done.and(reports::owe_on(&db, *id));
         }
         done
     }
