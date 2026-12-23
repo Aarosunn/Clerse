@@ -4,14 +4,18 @@
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::Setup;
+use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
-use crate::features::agents::{MAX_RECENT_TOOLS, format_tool_label, in_short, last_said};
+use crate::features::agents::{
+    MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
+};
+use crate::features::context::setting_scope;
 use crate::features::{accounts, folder, mode, plan};
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeId, NodeStatus, PlanTask,
-    Role, ToolCall, ToolKind,
+    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
+    NodeStatus, PlanTask, Role, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -26,6 +30,8 @@ const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
 const SAME_FAILURES: usize = 3;
+/// Of a reply (`node:<id>`): where in its text its last turn begins, if it had several.
+const ANSWER_FROM: &str = "answer_from";
 
 /// What the running reply of one CLI session called of the agent tools. Its turn writes here what it
 /// sees; the calls that come over the socket are held against it.
@@ -403,13 +409,23 @@ fn stands(app: &App, a: &Agent) -> rusqlite::Result<Value> {
         return Ok(said);
     }
     let content = reply.map(|n| &n.content);
-    if let Some(answer) = content.and_then(last_said) {
+    let from = match reply {
+        Some(n) => app.store.get_setting(&setting_scope(n.id), ANSWER_FROM)?,
+        None => None,
+    };
+    let from = from.and_then(|at| at.as_u64()).unwrap_or(0) as usize;
+    if let Some(answer) = content.and_then(|c| answer(c, from)) {
         said["answer"] = cut(answer).into();
     }
     if let Some(why) = content.and_then(|c| c.error.as_deref()) {
         said["reason"] = why.into();
     }
     Ok(said)
+}
+
+/// What it said in its last turn, which begins at `from`; if that is nothing, what it said before.
+fn answer(reply: &NodeContent, from: usize) -> Option<&str> {
+    last_said_since(reply, from).or_else(|| last_said(reply))
 }
 
 pub(crate) fn cut(answer: &str) -> String {
@@ -425,6 +441,9 @@ pub(crate) struct Spawned {
     agent: Agent,
     steps: Vec<PlanTask>,
     pub other_cli: bool,
+    pub held: Held,
+    /// [`ANSWER_FROM`]
+    answer_from: usize,
 }
 
 impl Spawned {
@@ -433,6 +452,17 @@ impl Spawned {
             agent,
             steps: vec![],
             other_cli,
+            held: Held::default(),
+            answer_from: 0,
+        }
+    }
+
+    /// What it has said so far is not its answer: a turn with a report is to come.
+    pub(crate) fn answers_later(&mut self, app: &App, reply: &Node) {
+        self.answer_from = reply.content.text.len();
+        let (scope, from) = (setting_scope(reply.id), json!(self.answer_from));
+        if let Err(e) = app.store.set_setting(&scope, ANSWER_FROM, &from) {
+            eprintln!("clerse-daemon: agent {}: {e}", self.agent.id);
         }
     }
 
@@ -469,7 +499,7 @@ impl Spawned {
         if self.agent.status != AgentStatus::Running {
             return;
         }
-        let now = record(&self.agent, &self.steps, reply, folder);
+        let now = record(&self.agent, &self.steps, reply, self.answer_from, folder);
         if now != self.agent {
             tell(app, &now);
             self.agent = now;
@@ -503,7 +533,7 @@ pub(crate) fn settle(app: &App, reply: &Node) {
     }
 }
 
-fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Agent {
+fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: &Path) -> Agent {
     let c = &reply.content;
     let status = match (reply.status, c.end) {
         (NodeStatus::Streaming, _) => AgentStatus::Running,
@@ -528,7 +558,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Age
         }
         .filter(|_| runs),
         asks_folder: agent.asks_folder && runs,
-        answer: in_short(status, Some(c), c.error.as_deref()),
+        answer: in_short(status, answer(c, from), c.error.as_deref()),
         ended_at: (!runs).then(|| c.finished_at.unwrap_or(0).max(agent.started_at)),
         ..agent.clone()
     }

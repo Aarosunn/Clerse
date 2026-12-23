@@ -22,7 +22,7 @@ fn reply_of(sent: Value) -> i64 {
     sent["assistant_node"]["id"].as_i64().unwrap()
 }
 
-async fn no_cli_left(env: &Env) {
+pub async fn no_cli_left(env: &Env) {
     let log = |name| std::fs::read_to_string(env.dir.path().join(name)).unwrap_or_default();
     let logs = log("fake.log") + &log("second.log");
     let gone = |pid: &str| {
