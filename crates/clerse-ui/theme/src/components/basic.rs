@@ -24,6 +24,25 @@ pub(super) fn newest<T: Default + 'static>(
     cell
 }
 
+pub(super) fn newest_handler<H: Clone + 'static>(
+    key: ElementId,
+    now: H,
+    through: impl FnOnce(std::rc::Rc<std::cell::RefCell<H>>) -> H,
+    window: &mut Window,
+) -> H {
+    type Kept<H> = (std::rc::Rc<std::cell::RefCell<H>>, H);
+    window.with_global_id(key, |key, window| {
+        window.with_element_state(key, |kept: Option<Kept<H>>, _| {
+            let (cell, handler) = kept.unwrap_or_else(|| {
+                let cell = std::rc::Rc::new(std::cell::RefCell::new(now.clone()));
+                (cell.clone(), through(cell))
+            });
+            *cell.borrow_mut() = now;
+            (handler.clone(), (cell, handler))
+        })
+    })
+}
+
 pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
     let out = gap + w;
     div()

@@ -848,18 +848,14 @@ impl RenderOnce for Composer {
             agents: st.agents,
             quiet: st.quiet,
             off,
-            on: on.clone().map(|on| -> HitHandler {
-                let on = newest(
-                    gpui::ElementId::from("composer-controls-on"),
-                    Some(on),
-                    window,
-                );
-                Rc::new(move |hit, w, cx| {
-                    let on = on.borrow().clone();
-                    if let Some(on) = on {
+            on: on.clone().map(|on| {
+                let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
+                    Rc::new(move |hit, w, cx| {
+                        let on = cell.borrow().clone();
                         on(hit, w, cx)
-                    }
-                })
+                    })
+                };
+                newest_handler("composer-controls-on".into(), on, through, window)
             }),
             meter: geo.meter.clone(),
         };

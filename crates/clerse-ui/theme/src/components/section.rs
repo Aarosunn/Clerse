@@ -198,17 +198,16 @@ impl RenderOnce for SectionFrame {
             return shows.draw(field, window, cx);
         };
         if let Some(on) = shows.on_down.take() {
-            let on = newest(
-                ElementId::from((id.clone(), "section-down")),
-                Some(on),
-                window,
-            );
-            shows.on_down = Some(Rc::new(move |hit, e, w, cx| {
-                let on = on.borrow().clone();
-                if let Some(on) = on {
+            let through = |cell: Rc<std::cell::RefCell<SectionHandler>>| -> SectionHandler {
+                Rc::new(move |hit, e, w, cx| {
+                    let on = cell.borrow().clone();
                     on(hit, e, w, cx)
-                }
-            }));
+                })
+            };
+            let on = window.with_global_id(id.clone(), |_, window| {
+                newest_handler("section-down".into(), on, through, window)
+            });
+            shows.on_down = Some(on);
         }
         let within = px(shows.size.0);
         let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
