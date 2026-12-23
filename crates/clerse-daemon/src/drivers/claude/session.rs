@@ -16,6 +16,7 @@ use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
 use clerse_protocol::{EndReason, ToolKind};
 use std::collections::{HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -27,8 +28,6 @@ const LAST_WRITE: Duration = Duration::from_secs(1);
 /// How long what a process said may still take to get here once it has exited. Its stdout ends with it,
 /// unless something it started holds that open.
 const LAST_WORDS: Duration = Duration::from_secs(1);
-/// A longer line is not remembered ([`ClaudeSession::hear`]).
-const LINE_KEPT: usize = 64 * 1024;
 
 pub(crate) struct ClaudeSession {
     live: Live,
@@ -36,8 +35,9 @@ pub(crate) struct ClaudeSession {
     opened_at: i64,
     talk: Talk,
     commands: Commands,
-    /// The last line, if it has an id of its own.
-    last_line: String,
+    /// What the last line hashes to, if it has an id of its own. Not the line: a session that rests
+    /// would keep its last answer, and there can be a hundred.
+    last_line: Option<u64>,
     /// It has exited: until when its last words are waited for.
     ends_by: Option<Instant>,
     /// It has had a message.
@@ -107,7 +107,7 @@ impl ClaudeSession {
                 Instant::now(),
             ),
             commands: Commands::default(),
-            last_line: String::new(),
+            last_line: None,
             ends_by: None,
             used: false,
             killed: false,
@@ -125,16 +125,17 @@ impl ClaudeSession {
 
     /// Reads a line. Each has an id of its own, so one that comes twice in a row is one.
     fn hear(&mut self, Printed(line, _room): Printed) {
-        if line == self.last_line {
+        let has_id = line.contains(r#""uuid":"#) || line.contains(r#""request_id":"#);
+        let hash = has_id.then(|| {
+            let mut hasher = DefaultHasher::new();
+            line.hash(&mut hasher);
+            hasher.finish()
+        });
+        if hash.is_some() && hash == self.last_line {
             return;
         }
         self.talk.read(&line, Instant::now());
-        let has_id = line.contains(r#""uuid":"#) || line.contains(r#""request_id":"#);
-        self.last_line = if has_id && line.len() <= LINE_KEPT {
-            line
-        } else {
-            String::new()
-        };
+        self.last_line = hash;
     }
 
     /// Reads what is there already: lines printed since anybody last looked. False: the process has
@@ -379,6 +380,7 @@ mod tests {
     use super::*;
     use crate::control::permissions::Say;
     use crate::features::accounts::Cli;
+    use crate::memory::counted;
     use std::os::unix::fs::PermissionsExt;
 
     /// A session whose `claude` reads the message and then does what `script` says.
@@ -436,6 +438,35 @@ mod tests {
             "claude exited without a result (exit status: 3)"
         );
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
+    }
+
+    /// Every chat used today can have such a session. Not its reply, nor the CLI's last long answer.
+    #[tokio::test]
+    async fn a_session_that_rests_keeps_nothing_of_what_was_said() {
+        let long = "word ".repeat(20_000);
+        let delta = format!(
+            r#"{{"type":"stream_event","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{long}"}}}},"uuid":"1"}}"#
+        );
+        let end = format!(
+            r#"{{"type":"result","subtype":"success","is_error":false,"result":"{long}","uuid":"2"}}"#
+        );
+        let before = counted::now();
+        let (_dir, mut session) = said_hi_to(&format!(
+            "echo '{delta}'\necho '{end}'\necho '{end}'\nread -r more"
+        ));
+        loop {
+            let said = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
+            if matches!(said, Ok(Ok(DriverEvent::TurnEnd(_)))) {
+                break;
+            }
+            assert!(matches!(said, Ok(Ok(_))), "{said:?}");
+        }
+        // The same line again is no second end.
+        let more = tokio::time::timeout(Duration::from_millis(300), session.next()).await;
+        assert!(more.is_err(), "{more:?}");
+        let (texts, kept) = (delta.capacity() + end.capacity(), counted::now() - before);
+        let kept = kept - texts as isize;
+        assert!(kept < 40_000, "{kept} bytes");
     }
 
     /// It read settings that nobody was asked about: its reply is not taken.
