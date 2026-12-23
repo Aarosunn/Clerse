@@ -326,6 +326,33 @@ async fn a_stop_ends_the_clis_own_turn_and_the_agents_but_no_shell() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
+/// No turn runs, only what the last one left: a Stop in its window ends the agents, not the shell, and
+/// Claude does not go on by itself any more. Also right after the reply, whose process is still asked
+/// about its context.
+#[tokio::test]
+async fn a_stop_where_only_agents_work_ends_them() {
+    for extra in ["", "FAKE_CLAUDE_CONTEXT=silent"] {
+        let env = env_with(&short("Mine."), &short("Yours."), extra).await;
+        let (mut c, pid, first) = begin(&env).await;
+        let before = c.nodes(pid).await.len();
+        c.call("turn.cancel", json!({"node_id": first})).await;
+        for _ in 0..2 {
+            c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.status == AgentStatus::Stopped))
+                .await;
+        }
+        let shells = c.call("shell.list", json!({"node_id": first})).await;
+        assert_eq!(shells[0]["status"], json!(ShellStatus::Running));
+        end(&env, "b1");
+        c.wait_event(
+            |e| matches!(e, Event::ShellUpdated { shell } if shell.status == ShellStatus::Done),
+        )
+        .await;
+        c.turn(first, "go on").await;
+        assert_eq!((interrupts(&env), spawns(&env)), (2, 1), "{}", env.log());
+        assert_eq!(c.nodes(pid).await.len(), before + 2);
+    }
+}
+
 /// The message waits behind an agent's report, whose words its reply begins with. Stopped there, Claude
 /// has never read it: the next one must bring it along.
 #[tokio::test]

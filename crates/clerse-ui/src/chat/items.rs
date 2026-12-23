@@ -41,6 +41,8 @@ pub enum ToolClick {
     TellShell(clerse_protocol::ShellId),
     /// Ends the background command.
     StopShell(clerse_protocol::ShellId),
+    /// Ends the agents that work in the chat of this reply, where no turn runs.
+    StopAgents(clerse_protocol::NodeId),
 }
 
 /// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
@@ -238,6 +240,19 @@ pub fn tool_view(
                 ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
                     .mr(u(-8.))
                     .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
+            });
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()
+        }
+        Item::AgentRights { text, stop } => {
+            let stop = on.zip(*stop).map(|(on, (reply, n))| {
+                let says = match n {
+                    0 | 1 => "Stop".to_owned(),
+                    n => format!("Stop {n} agents"),
+                };
+                ui::quiet_button("agents-rights-stop", says, SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::StopAgents(reply), w, cx))
             });
             let k = size / TOOL_ROW_TYPE;
             ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()

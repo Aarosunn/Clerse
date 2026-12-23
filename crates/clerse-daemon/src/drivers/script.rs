@@ -5,6 +5,7 @@ use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, 
 use crate::control::permissions::Verdict;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -22,6 +23,8 @@ pub(crate) struct ScriptSession {
     pub deaf_while_it_asks: bool,
     /// Only the driver knows of an agent in it.
     pub agents_open: bool,
+    /// The CLI is about to tell what an agent found.
+    pub report_due: Arc<AtomicBool>,
     /// Killed, it is over only once the other end is dropped.
     pub dies: Option<oneshot::Receiver<()>>,
     /// What it still says once it is killed.
@@ -60,6 +63,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         users: None,
         deaf_while_it_asks: true,
         agents_open: false,
+        report_due: Default::default(),
         dies: None,
         last: VecDeque::new(),
         left: (Vec::new(), true),
@@ -125,6 +129,10 @@ impl Session for ScriptSession {
 
     fn agents_open(&self) -> bool {
         self.agents_open
+    }
+
+    fn report_due(&self) -> bool {
+        self.report_due.load(Ordering::SeqCst)
     }
 
     fn stop_task(&mut self, task: &str) {

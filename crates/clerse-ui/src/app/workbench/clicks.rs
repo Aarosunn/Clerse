@@ -702,6 +702,10 @@ impl Workbench {
         if let ToolClick::StopShell(id) = c {
             return self.stop_shell(id, cx);
         }
+        if let ToolClick::StopAgents(reply) = c {
+            let node_id = Some(reply);
+            return self.with_shells(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };

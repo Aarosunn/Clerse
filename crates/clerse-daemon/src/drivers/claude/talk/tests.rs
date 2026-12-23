@@ -199,7 +199,7 @@ fn a_stop_takes_a_waiting_message_back() {
     c.ends("a");
     c.told();
     c.send("two");
-    assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
     assert!(matches!(&c.told()[..],
         [.., DriverEvent::TurnEnd(t)] if t.end == End::Interrupted));
     c.says(init());
@@ -238,10 +238,13 @@ fn a_stop_while_nobody_knows_whose_turn_began_interrupts_and_does_not_kill() {
     for own_first in [true, false] {
         let mut c = Chat::new(&["a", "b"]);
         c.send("two");
-        assert!(matches!(c.talk.interrupt(), Stop::MustKill), "not begun");
+        assert!(
+            matches!(c.talk.interrupt(c.now), Stop::MustKill),
+            "not begun"
+        );
         c.ends("a");
         c.says(init());
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["user", "interrupt"]);
         if own_first {
             c.says(own_result("a"));
@@ -506,7 +509,7 @@ fn a_stop_takes_back_what_is_asked() {
                 c.told();
                 assert_eq!(c.wrote(), ["user"]);
             }
-            assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+            assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
             assert_eq!(c.wrote(), ["interrupt"]);
             if crossing {
                 assert!(c.talk.close_ask(ask, true).is_some());
@@ -682,6 +685,28 @@ fn the_last_agents_report_is_a_reply_and_the_empty_turn_after_it_is_not() {
     assert_eq!(c.wrote(), ["user"]);
 }
 
+/// Its `result` has what the other agent has spent meanwhile: a cost, and still nothing to read.
+#[test]
+fn an_empty_turn_with_a_cost_is_no_reply() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.says(started("b"));
+    c.ends("a");
+    reports(&mut c, "a");
+    c.told();
+    c.says(init());
+    let mut end = own_result("a");
+    end["result"] = "".into();
+    end["model_usage_since_last_result"] = json!({"m": {"costUSD": 0.004}});
+    c.says(end);
+    let told = c.told();
+    let [DriverEvent::OwnTurn { cost: Some(cost) }] = told[..] else {
+        panic!("{told:?}")
+    };
+    assert!(cost > 0.0);
+    assert!(c.wrote().is_empty() && c.talk.agents_open());
+}
+
 #[test]
 fn two_agents_have_a_reply_each_in_whatever_order_their_turns_come() {
     // One after the other (recorded); both at once, by task and by kind; one turn for both reports.
@@ -773,7 +798,7 @@ fn after_a_stop_no_report_is_told() {
         }
         c.says(init());
         c.says(says("report"));
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["interrupt"]);
         if crosses {
             c.ends("b");
@@ -860,8 +885,8 @@ fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
     assert_eq!(texts(&c.told()), ["yours"]);
 }
 
-/// The model was asked something after the agent's end, so it may know. If the report comes in a turn of
-/// its own all the same, it is told; an empty turn is not, and a shell's is interrupted.
+/// The model was asked something after the agent's end, and so has its report: no turn follows (recorded
+/// 2026-12-22, CLI 2.1.356). One that does is for something else, and is interrupted.
 #[test]
 fn an_agent_that_ends_in_a_turn_of_ours() {
     for next in ["report", "empty", "shell"] {
@@ -885,10 +910,33 @@ fn an_agent_that_ends_in_a_turn_of_ours() {
                 c.says(requesting());
             }
         }
-        let woke = usize::from(next == "report");
-        assert_eq!(woken(&c.told()).len(), woke, "{next}");
-        let stops = usize::from(next == "shell");
-        assert_eq!(c.wrote().len(), stops, "{next}");
+        assert!(woken(&c.told()).is_empty(), "{next}");
+        assert_eq!(c.wrote(), ["interrupt"], "{next}");
+    }
+}
+
+/// Nobody has recorded what the CLI does with the report then: its process stays the second in which it
+/// can come.
+#[test]
+fn the_report_is_due_again_when_the_reply_that_had_it_fails() {
+    for fails in [false, true] {
+        let mut c = Chat::new(&[]);
+        c.send("two");
+        c.says(init());
+        c.says(started("a"));
+        c.ends("a");
+        c.says(requesting());
+        let mut end = result(None);
+        end["is_error"] = fails.into();
+        c.says(end);
+        c.told();
+        let due = (c.talk.agents_open(), c.talk.report_due());
+        assert_eq!(due, (fails, fails));
+        if fails {
+            reports(&mut c, "a");
+            assert_eq!(woken(&c.told()).len(), 1);
+            assert_eq!(c.wrote(), ["user"], "nothing was interrupted");
+        }
     }
 }
 
@@ -1007,7 +1055,7 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
         if waits {
             c.send("two");
         }
-        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
         assert_eq!(c.wrote(), ["interrupt"]);
         assert!(ends_of_turns(&c.told()).is_empty(), "the CLI still talks");
         let mut end = own_result("shell");
@@ -1023,6 +1071,61 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
     }
 }
 
+/// As recorded with CLI 2.1.356: an interrupt between turns ends the agents without a turn. What comes
+/// after it wakes nobody until the next message.
+#[test]
+fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
+    let killed = |task: &str| {
+        json!({"type": "system", "subtype": "task_notification", "task_id": task,
+            "status": "stopped", "summary": "x"})
+    };
+    let mut c = Chat::new(&["shell"]);
+    assert!(matches!(c.talk.interrupt(c.now), Stop::MustKill), "a shell");
+    for task in ["a", "b", "c"] {
+        c.says(started(task));
+    }
+    c.ends("a"); // its report is due
+    c.told();
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(c.wrote(), ["interrupt"]);
+    c.says(killed("b"));
+    assert!(c.talk.agents_open(), "until the CLI says that all are over");
+    c.says(killed("c"));
+    assert!(!c.talk.agents_open());
+    for task in ["a", "shell"] {
+        if task == "shell" {
+            c.ends(task);
+        }
+        c.says(init());
+        c.says(requesting());
+        assert_eq!(c.wrote(), ["interrupt"], "{task}");
+        c.says(own_result(task));
+        let told = c.told();
+        assert!(woken(&told).is_empty() && ends_of_turns(&told).is_empty());
+    }
+    c.send("two");
+    assert_eq!(c.wrote(), ["user"]);
+    c.says(init());
+    c.says(started("d"));
+    c.says(result(None));
+    c.ends("d");
+    c.says(init());
+    c.says(requesting());
+    assert_eq!(woken(&c.told()).len(), 1, "told again");
+}
+
+/// It lands on a turn that has just begun: that one must end too.
+#[test]
+fn a_stop_between_turns_ends_the_one_that_has_begun() {
+    let mut c = Chat::new(&[]);
+    c.says(started("a"));
+    c.ends("a");
+    c.says(init());
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    assert_eq!(c.wrote(), ["interrupt"]);
+    assert!(!c.wake(), "it does not end: killed");
+}
+
 /// The message was written as the turn began: the Stop hits that one, and then the message's.
 #[test]
 fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
@@ -1032,7 +1135,7 @@ fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
     c.ends("shell");
     c.says(init());
     assert_eq!(c.wrote(), ["user"]);
-    assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+    assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
     assert_eq!(c.wrote(), ["interrupt"]);
     c.says(own_result("shell"));
     assert!(c.wrote().is_empty(), "ours has not begun");

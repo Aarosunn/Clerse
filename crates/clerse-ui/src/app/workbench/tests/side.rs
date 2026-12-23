@@ -5,7 +5,7 @@ use crate::canvas::scene::ToolState;
 use crate::chat::side::side_win;
 use crate::chat::window::SideHit;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{Agent, AgentStatus, NodeStatus, SectionTile};
+use clerse_protocol::{Agent, AgentStatus, NodeStatus, PermissionMode, SectionTile};
 use clerse_theme::components::SideMark;
 
 const CHAT: SideKey = SideKey {
@@ -711,9 +711,52 @@ fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) 
     let task = || "Count the lines".to_string();
     let running = "running in background".to_string();
     assert_eq!(line(cx), (task(), running, ToolState::Running));
+    let ends = |status, after, cx: &mut VisualTestContext| {
+        let agent = Agent {
+            status,
+            ended_at: Some(runs.started_at + after),
+            ..runs.clone()
+        };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.apply(Event::AgentUpdated { agent });
+            l.dirty = true;
+        });
+        settle(&wb, cx);
+    };
+    ends(AgentStatus::Done, 42_000, cx);
+    assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
+    // One that failed at once has no tick either.
+    ends(AgentStatus::Failed, 700, cx);
+    assert_eq!(line(cx).2, ToolState::Failed);
+}
+
+/// No turn runs, but an agent does: the send button stops it, unless there is something to send. So
+/// does ctrl-c. (The branch beside it has a send button all the time.)
+#[gpui::test]
+fn the_send_button_stops_agents_while_the_box_is_empty(cx: &mut TestAppContext) {
+    let runs = agent(10, 2, "Count the lines");
+    let (wb, cx) = open_with(vec![runs.clone()], cx);
+    let stop = [Call::TurnCancel { node_id: Some(2) }];
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), stop);
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "", "the agent's row says it");
+    cx.simulate_keystrokes("escape enter");
+    cx.simulate_input("next");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-stop").is_none());
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt == "next"),
+        "{calls:?}"
+    );
     let agent = Agent {
-        status: AgentStatus::Done,
-        ended_at: Some(runs.started_at + 42_000),
+        status: AgentStatus::Stopped,
+        ended_at: Some(20),
         ..runs
     };
     wb.update(cx, |t, _| {
@@ -722,7 +765,114 @@ fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) 
         l.dirty = true;
     });
     settle(&wb, cx);
-    assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-stop").is_none());
+}
+
+/// The branch waits for an answer: a Stop in the chat beside it ends that chat's agents, and the card
+/// stays unanswered.
+#[gpui::test]
+fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Count the lines")], cx);
+    let mut request = permission("p1", 1);
+    request.node_id = 4;
+    let event = Event::ControlRequest(request);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    // The card took the selection with it. The user goes back.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    sent(&wb, cx);
+    let stop = [Call::TurnCancel { node_id: Some(2) }];
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop);
+    wb.update_in(cx, |t, w, cx| {
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+    });
+    assert_eq!(sent(&wb, cx), stop);
+    // The square that is drawn last is the branch's, which waits: it stops the branch.
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(4) }]);
+    let waits = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.permissions.len());
+    assert_eq!(waits, 1);
+}
+
+/// An agent is taken to keep the mode of its process, so the chat says that it does, with a Stop. That
+/// ends every agent, and while a reply runs it would end that instead: then there is none.
+#[gpui::test]
+fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
+    cx: &mut TestAppContext,
+) {
+    let runs = vec![agent(10, 2, "Count the lines"), agent(11, 2, "Read on")];
+    let (wb, cx) = open_with(runs.clone(), cx);
+    let change = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            f(&mut l.model);
+            l.dirty = true;
+        });
+        settle(&wb, cx);
+    };
+    let mode = |m: &mut Model, mode| {
+        m.apply(Event::ChatModeUpdated {
+            node_id: 1,
+            mode,
+            bypass_cli: None,
+        })
+    };
+    let lines = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!("a thread")
+            };
+            let line = |it: &Item| match it {
+                Item::AgentRights { text, stop } => Some((text.clone(), *stop)),
+                _ => None,
+            };
+            items.iter().filter_map(line).collect::<Vec<_>>()
+        })
+    };
+    change(cx, &|m| mode(m, PermissionMode::Auto));
+    assert_eq!(lines(cx), [], "they were started in Auto");
+    change(cx, &|m| {
+        m.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
+        mode(m, PermissionMode::Bypass);
+    });
+    assert_eq!(lines(cx), []);
+    change(cx, &|m| mode(m, PermissionMode::Auto));
+    let says =
+        |name: &str| format!("Agent \u{201c}{name}\u{201d} still works with the rights of Bypass");
+    let two = [
+        (says("Count the lines"), None),
+        (says("Read on"), Some((2, 2))),
+    ];
+    assert_eq!(lines(cx), two);
+    sent(&wb, cx);
+    click_on(cx, "agents-rights-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(2) }]);
+    change(cx, &|m| {
+        m.apply(Event::AgentUpdated {
+            agent: Agent {
+                status: AgentStatus::Stopped,
+                ended_at: Some(20),
+                ..runs[1].clone()
+            },
+        })
+    });
+    assert_eq!(lines(cx), [(says("Count the lines"), Some((2, 1)))]);
+    // The next reply runs.
+    change(cx, &|m| {
+        let mut asked = node(5, Some(2), Role::User);
+        asked.content.permission_mode = Some(PermissionMode::Auto);
+        let mut reply = node(6, Some(5), Role::Assistant);
+        reply.status = NodeStatus::Streaming;
+        m.nodes.extend([asked, reply]);
+    });
+    assert_eq!(lines(cx), [(says("Count the lines"), None)]);
 }
 
 /// An agent that another agent started stands under that one in the chat's list, a step further in,

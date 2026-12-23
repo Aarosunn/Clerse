@@ -332,13 +332,17 @@ impl Session for ClaudeSession {
     }
 
     fn interrupt(&mut self) -> Stop {
-        let stop = self.talk.interrupt();
+        let stop = self.talk.interrupt(Instant::now());
         self.write();
         stop
     }
 
     fn agents_open(&self) -> bool {
         self.talk.agents_open()
+    }
+
+    fn report_due(&self) -> bool {
+        self.talk.report_due()
     }
 
     fn stop_task(&mut self, task: &str) {
