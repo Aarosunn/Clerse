@@ -666,8 +666,11 @@ fn turn_send_options_are_flat_optional_and_closed() {
     };
     assert_eq!(c.replayed.as_ref(), Some(&replayed));
     assert_eq!(json!(replayed), json!({"left_out": 3}));
-    replayed.views_left_out.push("plan".into());
-    let v = json!({"left_out": 3, "views_left_out": ["plan"]});
+    replayed.views_left_out.push(LeftOutView {
+        view_id: 7,
+        name: "plan".into(),
+    });
+    let v = json!({"left_out": 3, "views_left_out": [{"view_id": 7, "name": "plan"}]});
     assert_eq!(json!(replayed), v);
     assert_eq!(serde_json::from_value::<Replayed>(v).unwrap(), replayed);
 }

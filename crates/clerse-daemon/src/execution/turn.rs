@@ -1,7 +1,7 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -14,8 +14,8 @@ use crate::features::spawned::{Calls, Spawned};
 use crate::features::{folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
-    ProjectId, ViewId,
+    AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
+    NodeStatus, PermissionMode, ProjectId, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -250,9 +250,9 @@ impl Turn {
         }
     }
 
-    /// The linked Views go with `prompt` again. All the Views that it has then, and the names of
-    /// those left out. `None`: it is not known which are linked.
-    fn link_again(&self, prompt: &mut Prompt) -> Option<(Vec<ViewId>, Vec<String>)> {
+    /// The linked Views go with `prompt` again. All the Views that it has then, and those left out.
+    /// `None`: it is not known which are linked.
+    fn link_again(&self, prompt: &mut Prompt) -> Option<(Vec<ViewId>, Vec<LeftOutView>)> {
         let Some(message) = self.node.parent_id else {
             return Some(Default::default());
         };
@@ -260,16 +260,25 @@ impl Turn {
             .inspect_err(|e| eprintln!("clerse-daemon: node {message}: {}", e.message))
             .ok()?;
         let (mut along, mut left_out) = (again.brought, again.unread);
-        for (view, a) in again.linked {
-            match check_attachments(prompt.attachments.iter().chain([&a])) {
+        let images = drivers::capabilities(self.setup.cli.driver).images;
+        for (view_id, a) in again.linked {
+            let fits = match a.kind {
+                AttachmentKind::Image if !images => Err("the CLI takes no images".into()),
+                _ => {
+                    check_attachments(prompt.attachments.iter().chain([&a])).map_err(|e| e.message)
+                }
+            };
+            match fits {
                 Ok(_) => {
-                    along.push(view);
+                    along.push(view_id);
                     prompt.attachments.push(a);
                 }
-                Err(e) => {
-                    let why = e.message;
-                    eprintln!("clerse-daemon: node {message}: View {view} left out: {why}");
-                    left_out.push(a.name);
+                Err(why) => {
+                    eprintln!("clerse-daemon: node {message}: View {view_id} left out: {why}");
+                    left_out.push(LeftOutView {
+                        view_id,
+                        name: a.name,
+                    });
                 }
             }
         }

@@ -255,10 +255,16 @@ pub struct Replayed {
     /// So many of the older messages did not fit: the session was not told them.
     #[serde(default)]
     pub left_out: u32,
-    /// The names of linked Views that should have gone along again and did not. What an earlier message
-    /// brought of one is still told with that message.
+    /// Linked Views that should have gone along again and did not: they go with the next message. What
+    /// an earlier one brought of them is still told with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub views_left_out: Vec<String>,
+    pub views_left_out: Vec<LeftOutView>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct LeftOutView {
+    pub view_id: ViewId,
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

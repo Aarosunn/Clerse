@@ -6,8 +6,8 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
-    TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, Event, LeftOutView, Node, NodeId, NodeStatus, ProjectId, Role,
+    RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -251,7 +251,8 @@ pub(crate) fn agent_over(app: &App, node: &Node) {
 pub type Linked = Vec<(ViewId, AttachmentInput)>;
 
 /// Every View linked to one of `windows` whose rendering differs from what `chain` last sent for it.
-/// So a fork from before a View was sent gets it again, and an unchanged one is sent once.
+/// So a fork from before a View was sent gets it again, and an unchanged one is sent once, unless a
+/// session that was lost since has left it out.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
@@ -262,16 +263,25 @@ pub fn linked_context(
     if views.is_empty() {
         return Ok(vec![]);
     }
-    let mut sent: HashMap<ViewId, AttachmentInput> = HashMap::new();
+    let mut sent: HashMap<ViewId, Option<AttachmentInput>> = HashMap::new();
+    let replies = chain.iter().filter(|s| s.role == Role::Assistant);
+    let replies: Vec<NodeId> = replies.map(|s| s.id).collect();
+    let mut left_out = app.store.views_left_out(&replies).map_err(internal)?;
     let answered = |i: usize| {
         chain
             .get(i + 1)
             .is_some_and(|r| r.status != NodeStatus::Error)
     };
-    let users = chain.iter().enumerate().rev();
-    for (_, s) in users.filter(|&(i, n)| n.role == Role::User && answered(i)) {
+    for (i, s) in chain.iter().enumerate().rev() {
         if views.iter().all(|v| sent.contains_key(&v.id)) {
             break;
+        }
+        // The message above the reply has what it brought itself: it is not among these.
+        for view in left_out.remove(&s.id).unwrap_or_default() {
+            sent.entry(view).or_insert(None);
+        }
+        if s.role != Role::User || !answered(i) {
+            continue;
         }
         let Some(n) = app.store.get_node(s.id).map_err(internal)? else {
             continue;
@@ -281,7 +291,7 @@ pub fn linked_context(
             continue;
         }
         for (v, a) in app.store.view_attachments(&ids).map_err(internal)? {
-            sent.entry(v).or_insert(a);
+            sent.entry(v).or_insert(Some(a));
         }
     }
     // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
@@ -297,7 +307,7 @@ pub fn linked_context(
     let mut out = vec![];
     for v in views {
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && sent.get(&v.id) != Some(&a)
+            && sent.get(&v.id).and_then(Option::as_ref) != Some(&a)
         {
             out.push((v.id, a));
         }
@@ -310,8 +320,8 @@ pub(crate) struct Again {
     /// The Views the message brings itself.
     pub brought: Vec<ViewId>,
     pub linked: Linked,
-    /// The names of linked ones that could not be read.
-    pub unread: Vec<String>,
+    /// Linked ones that could not be read.
+    pub unread: Vec<LeftOutView>,
 }
 
 /// For a session that turned out not to have what came before message `id`.
@@ -340,7 +350,10 @@ pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Again, RpcError> {
             Ok(None) => {}
             Err(e) => {
                 eprintln!("clerse-daemon: node {id}: View {}: {}", v.id, e.message);
-                again.unread.push(name_of(&v));
+                again.unread.push(LeftOutView {
+                    view_id: v.id,
+                    name: name_of(&v),
+                });
             }
         }
     }

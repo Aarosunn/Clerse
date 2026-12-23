@@ -639,7 +639,7 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
         1 => Some("1 older message left out".to_string()),
         k => Some(format!("{k} older messages left out")),
     };
-    let names: Vec<String> = views.iter().map(|v| plain_line(v)).collect();
+    let names: Vec<String> = views.iter().map(|v| plain_line(&v.name)).collect();
     let names = names.join(", ");
     let views = match views.len() {
         0 => None,

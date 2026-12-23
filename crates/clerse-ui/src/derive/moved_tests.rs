@@ -106,7 +106,12 @@ fn linked_views_that_did_not_go_along_are_named() {
     ] {
         m.nodes[5].content.replayed = Some(Replayed {
             left_out: 0,
-            views_left_out: views.iter().map(|v| v.to_string()).collect(),
+            views_left_out: (views.iter())
+                .map(|v| clerse_protocol::LeftOutView {
+                    view_id: 1,
+                    name: v.to_string(),
+                })
+                .collect(),
         });
         assert_eq!(lines(&m, 1), [(4, says.to_string())]);
     }
