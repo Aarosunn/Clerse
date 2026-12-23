@@ -153,6 +153,7 @@ c_no() {
   done_all || bad "the turn did not end"
   answered_once || bad "the CLI got $(($(answers) - had)) answers"
   grep '"type":"control_response"' "$FAKE_CLAUDE_LOG" | tail -1 | grep -q "$t" || bad "the CLI did not get the reason"
+  empty "$t" || bad "the reason arrived, and stands in the message box too"
 }
 
 start || { echo "cut: no session"; exit 1; }
