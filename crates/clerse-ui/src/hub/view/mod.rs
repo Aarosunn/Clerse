@@ -66,6 +66,8 @@ pub struct MenuView {
     /// An answered Waiting row collapsing out of the list for [`motion::WAIT_LEAVE_FOLD`] (None:
     /// not yet drawn). Skipped when motion is disabled.
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
+    /// How Waiting's open rows are laid out, as they were last drawn.
+    wait_laid: waiting::Kept,
     /// The collection row the pointer is on while a row is dragged, as its icon row and its
     /// bulge each report it (see [`MenuView::report_over`]); only read while a drag is on.
     drop_over: (Option<SideItem>, Option<SideItem>),
@@ -319,6 +321,7 @@ impl MenuView {
             field_closing: None,
             wait_opening: None,
             wait_leaving: None,
+            wait_laid: Default::default(),
             drop_over: (None, None),
         }
     }
@@ -663,12 +666,12 @@ fn overlay_at(
     (w, h): (f32, f32),
     tx: &Tx,
     local: &SheetUi,
-    wait: &waiting::WaitUi,
+    (wait, kept): (&waiting::WaitUi, &mut waiting::Kept),
     window: &Window,
 ) -> AnyElement {
     let s = match o {
         Overlay::Settings(s) => s,
-        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait, window),
+        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait, kept, window),
     };
     let r = fit::overlay(w, h, settings::SIZE, 84.);
     let mut s = (**s).clone();
@@ -893,7 +896,10 @@ impl Render for MenuView {
         )
         .children(back)
         .children(scrim)
-        .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait, window)))
+        .children(overlay.map(|o| {
+            let wait = (&wait, &mut self.wait_laid);
+            overlay_at(o, size, &tx, &local, wait, window)
+        }))
         .children(self.scene.keys.as_ref().map(|k| keys_sheet_over(k, &tx)))
         .children(toast)
     }

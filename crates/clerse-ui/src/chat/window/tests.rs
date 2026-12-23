@@ -260,6 +260,7 @@ fn a_new_permission_card_refollows() {
     };
     let card = Item::Permission(crate::canvas::scene::PermissionCard {
         request_id: String::new(),
+        question: 0,
         active: true,
         title: String::new(),
         command: String::new(),
@@ -734,6 +735,7 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
         };
         items.push(Item::Permission(PermissionCard {
             request_id: "r".into(),
+            question: 0,
             title: "Claude wants to use mcp__docs__search".into(),
             command: "{}".into(),
             active: true,
@@ -769,6 +771,7 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
     let height = |cx: &mut gpui::TestAppContext, command: String| {
         let card = crate::canvas::scene::PermissionCard {
             request_id: String::new(),
+            question: 0,
             active: true,
             title: "Codex wants to run".into(),
             command,
@@ -805,6 +808,7 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     };
     let card = crate::canvas::scene::PermissionCard {
         request_id: String::new(),
+        question: 0,
         active: true,
         title: "Codex wants to edit".into(),
         command: "2 files".into(),
@@ -851,6 +855,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
         };
         let card = PermissionCard {
             request_id: String::new(),
+            question: 0,
             active: true,
             title: "Codex wants to edit".into(),
             command: "1 file".into(),

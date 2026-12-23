@@ -582,17 +582,21 @@ pub(super) fn beside_reply(st: &mut MenuState, live: &Live, b: KeyBtn) -> bool {
         deny_why(st, live);
         return true;
     }
-    close_reply(st, live);
+    st.close_reply(&live.pending);
     false
 }
 
-/// The reply box closes, unsent: its words go to the text box of the chat that asked.
-fn close_reply(st: &mut MenuState, live: &Live) {
-    st.editing = Editing::None;
-    let words = std::mem::take(&mut st.text);
-    let asked = Ctx::new(live, st).exact().map(|r| r.node_id);
-    if let Some(node) = asked.filter(|_| !words.trim().is_empty()) {
-        st.spill = Some((node, words));
+impl MenuState {
+    /// The reply box, if it is open, closes unsent: its words go to the text box of the chat that
+    /// asked. `pending`: what waits.
+    pub fn close_reply(&mut self, pending: &[PermissionRequest]) {
+        if self.editing != Editing::Why {
+            return;
+        }
+        self.editing = Editing::None;
+        let words = std::mem::take(&mut self.text);
+        let asked = (pending.iter()).find(|r| Some(&r.request_id) == self.request.as_ref());
+        self.spill = asked.map(|r| (r.node_id, words));
     }
 }
 
@@ -608,8 +612,8 @@ pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
     if st.editing == Editing::Spill {
         st.editing = Editing::None;
     }
-    if st.request.as_ref() != Some(&id) && st.editing == Editing::Why {
-        close_reply(st, live);
+    if st.request.as_ref() != Some(&id) {
+        st.close_reply(&live.pending);
     }
     st.request = Some(id);
     st.row = i;

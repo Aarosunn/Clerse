@@ -57,6 +57,35 @@ fn click(cx: &mut VisualTestContext, sel: &'static str) {
     cx.run_until_parked();
 }
 
+/// The folder is read again while the button is held: the card says something else now.
+#[gpui::test]
+fn a_press_on_a_folders_card_never_ends_on_what_was_read_since(cx: &mut TestAppContext) {
+    use super::requests::{let_go_on, press_on};
+    let (wb, cx) = asked(cx);
+    press_on(cx, "folder-yes-1");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let read = Call::FolderGet {
+                project_id: 1,
+                driver: Driver::Claude,
+            };
+            let found = json!([{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
+                                "text": "rm -rf x"}]);
+            let record = json!({"project_id": 1, "seen": "cd", "found": found, "problems": [],
+                                "files": [".claude/settings.json"]});
+            l.model.on_response(&read, Ok(record));
+        })
+    });
+    draw(cx);
+    draw(cx);
+    read_it(cx);
+    let_go_on(cx, "folder-yes-1");
+    let answers = |c: &Call| matches!(c, Call::FolderAnswer { .. });
+    assert!(!sent(&wb, cx).iter().any(answers));
+    click(cx, "folder-yes-1");
+    assert!(sent(&wb, cx).iter().any(answers), "pressed anew, it counts");
+}
+
 #[gpui::test]
 fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx);
