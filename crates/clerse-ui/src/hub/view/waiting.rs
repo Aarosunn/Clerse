@@ -13,8 +13,9 @@ use clerse_theme::components::{kbd, mono, text, text_tip, text_w, thin_scroll};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::FluentBuilder,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
+    prelude::FluentBuilder,
 };
 
 /// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
@@ -36,10 +37,6 @@ pub struct WaitUi {
     pub leaving: Option<WaitLeaving>,
 }
 
-/// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): lines are broken by it.
-// ponytail: an estimate, not the laid-out text. What is not ASCII counts as two characters, as a
-// CJK glyph is drawn, or a row would end past the box's edge, unseen. Upgrade: measure with `window.text_system().shape_text` at the box's width.
-const CODE_CHAR_W: f32 = 7.5;
 /// A numbered line's column: the number's 26 px and its 12 px gap.
 const CODE_NUMBER_W: f32 = 38.;
 /// Rows the capped code box shows (menu.css `.full pre` max-height 160 with 10 px padding).
@@ -56,110 +53,151 @@ pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
 }
 
-/// A line as the box draws it at `per` characters a row (menu.css `.full pre`: pre-wrap,
-/// `break-all`, so a row is broken where it fills, inside a word too). An empty line is one row.
-pub fn break_line(line: &[Tok], per: usize) -> Vec<Vec<Tok>> {
+/// The text of an open row, broken into the rows it is drawn as.
+pub struct Laid {
+    /// The code box's rows, for each of its lines.
+    code: Vec<Vec<Vec<Tok>>>,
+    /// What else an allow covers.
+    details: Vec<Vec<Tok>>,
+    /// How many rows the reason takes; it wraps by itself.
+    reason: usize,
+}
+
+impl Laid {
+    /// `o` in a sheet `sheet_w` wide, by the text as it is drawn.
+    pub fn new(o: &WaitOpen, sheet_w: f32, window: &Window) -> Laid {
+        let number = if o.code.numbered { CODE_NUMBER_W } else { 0. };
+        let (code, open) = (code_w(sheet_w) - number, sheet_w - 2. - 40.);
+        let detail = |d: &String| {
+            let tok = Tok {
+                text: d.clone(),
+                tone: Tone::Dim,
+            };
+            break_line(&[tok], open, window)
+        };
+        Laid {
+            code: (o.code.lines.iter())
+                .map(|l| break_line(l, code, window))
+                .collect(),
+            details: o.details.iter().flat_map(detail).collect(),
+            reason: (o.reason.as_ref()).map_or(0, |r| reason_rows(r, open, window)),
+        }
+    }
+
+    fn code_rows(&self) -> usize {
+        self.code.iter().map(Vec::len).sum()
+    }
+
+    /// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
+    pub fn long(&self) -> bool {
+        self.code_rows() > CAP_ROWS
+    }
+}
+
+/// `design_px` as the window draws it.
+fn drawn_px(design_px: f32, window: &Window) -> Pixels {
+    u(design_px).to_pixels(window.rem_size())
+}
+
+/// A line of code in rows at most `w` wide (menu.css `.full pre`: pre-wrap, `break-all`, so a row is
+/// broken where it fills, inside a word too). An empty line is one row.
+fn break_line(line: &[Tok], w: f32, window: &Window) -> Vec<Vec<Tok>> {
+    let (text, runs) = code_runs(line);
+    let size = drawn_px(TYPE_MONO_CODE, window);
+    let layout = window.text_system().layout_line(&text, size, &runs, None);
+    let starts: Vec<(usize, f32)> = (layout.graphemes(&text))
+        .map(|(at, _, x)| (layout.runs[at.run_ix].glyphs[at.glyph_ix].index, x.into()))
+        .collect();
+    let ends = (starts.iter().skip(1).map(|(_, x)| *x)).chain([layout.width.into()]);
+    let mut chars: Vec<(usize, f32)> = (starts.iter().zip(ends))
+        .map(|((i, x), end)| (*i, end - x))
+        .collect();
+    // They stand as they are drawn, which for right-to-left text is not the order of the text.
+    chars.sort_by_key(|(i, _)| *i);
+    split(line, &breaks(&chars, drawn_px(w, window).into()))
+}
+
+/// Where the rows after the first start: each takes the characters (where it is, how wide) that `room`
+/// holds, and one at least.
+fn breaks(chars: &[(usize, f32)], room: f32) -> Vec<usize> {
+    // The sum of many widths is not exact.
+    let room = room + 0.01;
+    let mut starts = vec![];
+    let mut used = 0.;
+    for (n, (i, w)) in chars.iter().enumerate() {
+        if n > 0 && used + w > room {
+            starts.push(*i);
+            used = 0.;
+        }
+        used += w;
+    }
+    starts
+}
+
+/// `line` cut at these places in its text.
+fn split(line: &[Tok], starts: &[usize]) -> Vec<Vec<Tok>> {
     let mut rows = vec![vec![]];
-    let mut room = per.max(1);
+    let mut starts = starts.iter().copied().peekable();
+    let mut at = 0;
     for t in line {
-        let mut rest = t.text.as_str();
-        while !rest.is_empty() {
-            if room == 0 {
+        let end = at + t.text.len();
+        while at < end {
+            if starts.next_if_eq(&at).is_some() {
                 rows.push(vec![]);
-                room = per.max(1);
             }
-            let mut end = 0;
-            for c in rest.chars() {
-                let columns = if c.is_ascii() { 1 } else { 2 };
-                if columns > room {
-                    // One that no row has room for still goes on.
-                    if end > 0 || room < per {
-                        room = 0;
-                        break;
-                    }
-                }
-                end += c.len_utf8();
-                room = room.saturating_sub(columns);
-            }
-            let (head, tail) = rest.split_at(end);
-            if head.is_empty() {
-                continue;
-            }
+            let to = starts.peek().map_or(end, |s| end.min(*s));
             rows.last_mut().expect("one row at least").push(Tok {
-                text: head.into(),
+                text: t.text[t.text.len() - (end - at)..t.text.len() - (end - to)].into(),
                 tone: t.tone,
             });
-            rest = tail;
+            at = to;
         }
     }
     rows
 }
 
-/// Characters a row of `c` holds in a box whose text is `w` wide.
-fn per_row(c: &Code, w: f32) -> usize {
-    let number = if c.numbered { CODE_NUMBER_W } else { 0. };
-    ((w - number) / CODE_CHAR_W).floor().max(1.) as usize
-}
-
-/// Rows the code takes laid out `w` wide.
-pub fn code_rows(c: &Code, w: f32) -> usize {
-    let per = per_row(c, w);
-    c.lines.iter().map(|l| break_line(l, per).len()).sum()
-}
-
-/// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
-pub fn long(c: &Code, w: f32) -> bool {
-    code_rows(c, w) > CAP_ROWS
-}
-
-/// What else an allow covers, broken into rows as wide as the open body.
-fn detail_rows(o: &WaitOpen, sheet_w: f32) -> Vec<Vec<Tok>> {
-    let per = ((sheet_w - 2. - 40.) / CODE_CHAR_W).floor().max(1.) as usize;
-    let line = |d: &String| {
-        let tok = Tok {
-            text: d.clone(),
-            tone: Tone::Dim,
-        };
-        break_line(&[tok], per)
+fn reason_rows(reason: &str, w: f32, window: &Window) -> usize {
+    let run = TextRun {
+        len: reason.len(),
+        font: gpui::font(ui_font()),
+        color: color(WAIT_REASON),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
     };
-    o.details.iter().flat_map(line).collect()
-}
-
-/// Rows the reason takes: an estimate by its length, as its letters differ in width. Only for the
-/// height a row opens and leaves by; the text wraps by itself.
-fn reason_rows(reason: &str, sheet_w: f32) -> usize {
-    let per = ((sheet_w - 2. - 40.) / (TYPE_WAIT_REASON * 0.5)).max(1.) as usize;
-    (reason.lines())
-        .map(|l| l.chars().count().div_ceil(per).max(1))
-        .sum()
+    let (size, w) = (drawn_px(TYPE_WAIT_REASON, window), drawn_px(w, window));
+    let lines = (window.text_system()).shape_text(sh(reason), size, &[run], Some(w), None);
+    lines.map_or(1, |lines| {
+        lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
+    })
 }
 
 /// The box has a line under it that opens and closes it.
-fn folds(c: &Code, w: f32) -> bool {
-    c.change || long(c, w)
+fn folds(c: &Code, laid: &Laid) -> bool {
+    c.change || laid.long()
 }
 
 /// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
 /// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
 /// 20 bottom) and gaps of 16 between why, the code box, what else is covered and the buttons (28),
 /// the reply box when it is open. Used by the geometry test.
-pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
-    let w = code_w(sheet_w);
-    let rows = if o.code.expanded || !long(&o.code, w) {
-        code_rows(&o.code, w)
+pub fn open_h(o: &WaitOpen, laid: &Laid, first: bool) -> f32 {
+    let rows = if o.code.expanded || !laid.long() {
+        laid.code_rows()
     } else {
         CAP_ROWS
     };
     // "Show all" / "Show less": 32 tall, its top border inside it.
-    let more = if folds(&o.code, w) { 32. } else { 0. };
+    let more = if folds(&o.code, laid) { 32. } else { 0. };
     let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
     let divider = if first { 0. } else { 1. };
     let bar = if o.bar.is_some() { 2. } else { 0. };
-    let reason = o.reason.as_ref().map_or(0., |r| {
-        reason_rows(r, sheet_w) as f32 * WAIT_CODE_LINE + 16.
-    });
+    let reason = match laid.reason {
+        0 => 0.,
+        n => n as f32 * WAIT_CODE_LINE + 16.,
+    };
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
-    let details = match detail_rows(o, sheet_w).len() {
+    let details = match laid.details.len() {
         0 => 0.,
         n => 16. + n as f32 * WAIT_CODE_LINE,
     };
@@ -189,15 +227,17 @@ fn tone(t: Tone) -> (u32, FontWeight) {
     }
 }
 
-/// One row of a code line as coloured runs.
+/// One row of a code line as coloured runs. An empty one keeps its height.
 fn code_line(toks: &[Tok]) -> StyledText {
-    let mut whole = String::new();
-    let mut runs = vec![];
-    for t in toks.iter().filter(|t| !t.text.is_empty()) {
-        whole.push_str(&t.text);
-        let (c, weight) = tone(t.tone);
-        runs.push(TextRun {
-            len: t.text.len(),
+    let (text, runs) = code_runs(toks);
+    StyledText::new(text).with_runs(runs)
+}
+
+fn code_runs(toks: &[Tok]) -> (String, Vec<TextRun>) {
+    let run = |len, t| {
+        let (c, weight) = tone(t);
+        TextRun {
+            len,
             font: gpui::Font {
                 weight,
                 ..gpui::font(mono_font())
@@ -206,29 +246,21 @@ fn code_line(toks: &[Tok]) -> StyledText {
             background_color: None,
             underline: None,
             strikethrough: None,
-        });
+        }
+    };
+    let toks = || toks.iter().filter(|t| !t.text.is_empty());
+    let text: String = toks().map(|t| t.text.as_str()).collect();
+    match text.is_empty() {
+        true => (" ".into(), vec![run(1, Tone::Plain)]),
+        false => (text, toks().map(|t| run(t.text.len(), t.tone)).collect()),
     }
-    if whole.is_empty() {
-        // An empty line keeps its height.
-        whole.push(' ');
-        runs.push(TextRun {
-            len: 1,
-            font: gpui::font(mono_font()),
-            color: color(TEXT),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        });
-    }
-    StyledText::new(whole).with_runs(runs)
 }
 
 /// The code box (menu.js `wtFull`): the lines, Copy at the top right, and when it is long its
 /// fade and the "Show all" / "Show less" line.
-fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
-    let capped = !c.expanded && long(c, code_w(sheet_w));
-    let per = per_row(c, code_w(sheet_w));
-    let lines = c.lines.iter().enumerate().map(|(i, l)| {
+fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
+    let capped = !c.expanded && laid.long();
+    let lines = (c.lines.iter().zip(&laid.code).enumerate()).map(|(i, (l, rows))| {
         let tint = match l.first().map(|t| t.tone) {
             Some(Tone::Added) => Some(PERM_DIFF_ADD_BG),
             Some(Tone::Removed) => Some(PERM_DIFF_DEL_BG),
@@ -255,7 +287,7 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .children(break_line(l, per).iter().map(|r| code_line(r))),
+                .children(rows.iter().map(|r| code_line(r))),
         )
     });
     let pre = mono(TYPE_MONO_CODE, TEXT)
@@ -338,7 +370,7 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .overflow_hidden()
         .child(pre.debug_selector(|| "wait-pre".into()))
         .child(copy);
-    if folds(c, code_w(sheet_w)) {
+    if folds(c, laid) {
         let label = match (c.change, c.expanded) {
             (true, false) => "Show changes".to_string(),
             (true, true) => "Hide changes".to_string(),
@@ -468,7 +500,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
 
 /// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
 /// the reply box.
-fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
+fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
     let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
         let fraction = c.fraction;
@@ -528,14 +560,14 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
             .flex_col()
             .gap(u(16.))
             .children(reason)
-            .child(code_box(&o.code, sheet_w, ui_.copied, tx))
+            .child(code_box(&o.code, laid, ui_.copied, tx))
             .children((!o.details.is_empty()).then(|| {
                 mono(TYPE_MONO_CODE, TEXT_HINT)
                     .debug_selector(|| "wait-details".into())
                     .line_height(u(WAIT_CODE_LINE))
                     .flex()
                     .flex_col()
-                    .children(detail_rows(o, sheet_w).iter().map(|r| code_line(r)))
+                    .children(laid.details.iter().map(|r| code_line(r)))
             }))
             .child(
                 // A spacer, not `ml_auto`, puts "open thread" at the end: taffy drops a row's
@@ -568,7 +600,7 @@ fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
 }
 
 /// One request row (menu.js `row`); the open one has the accent header and its body.
-fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement {
+fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx, window: &Window) -> AnyElement {
     let open = r.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
         (CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
@@ -625,9 +657,10 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
         el = el.border_t_1().border_color(color(ROW_DIVIDER));
     }
     if let Some(o) = &r.open {
-        let body = open_body(o, sheet_w, ui_, tx);
+        let laid = Laid::new(o, sheet_w, window);
+        let body = open_body(o, &laid, sheet_w, ui_, tx);
         let divider = if i == 0 { 0. } else { 1. };
-        let body_h = (open_h(o, sheet_w, i == 0) - divider - WAIT_ROW_H).max(0.);
+        let body_h = (open_h(o, &laid, i == 0) - divider - WAIT_ROW_H).max(0.);
         let child = match &ui_.opening {
             Some((id, serial)) if *id == o.request => motion::play(
                 div().overflow_hidden().child(body),
@@ -653,9 +686,9 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
 
 /// An answered row collapsing out of the list over 520 ms (`ux-menu.css` `.wr.out`). Non-interactive
 /// and without the live row's debug selectors so clicks and queries target the new open row.
-fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
+fn leaving_row(l: &WaitLeaving, sheet_w: f32, window: &Window) -> AnyElement {
     let full_h = match &l.row.open {
-        Some(o) => open_h(o, sheet_w, l.index == 0),
+        Some(o) => open_h(o, &Laid::new(o, sheet_w, window), l.index == 0),
         None => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
     };
     let open = l.row.open.is_some();
@@ -715,7 +748,13 @@ fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
 }
 
 /// The sheet in a `w` x `h` window, with its keys sheet over everything when it is up.
-pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyElement {
+pub fn sheet(
+    s: &Waiting,
+    (w, h): (f32, f32),
+    tx: &Tx,
+    ui_: &WaitUi,
+    window: &Window,
+) -> AnyElement {
     let sheet_w = width(w);
     let header = div()
         .h(u(56.))
@@ -749,11 +788,11 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         .rows
         .iter()
         .enumerate()
-        .map(|(i, r)| row(i, r, sheet_w, ui_, tx))
+        .map(|(i, r)| row(i, r, sheet_w, ui_, tx, window))
         .collect();
     if let Some(l) = &ui_.leaving {
         let at = l.index.min(items.len());
-        items.insert(at, leaving_row(l, sheet_w));
+        items.insert(at, leaving_row(l, sheet_w, window));
     }
     let body = div()
         .id("wait-list")
@@ -842,22 +881,29 @@ mod tests {
             tone,
         };
         let line = [tok("cargo", Tone::Command), tok(" clippy", Tone::Plain)];
+        // What is not ASCII is as wide as two.
+        let chars = |text: &str| -> Vec<(usize, f32)> {
+            let w = |c: char| if c.is_ascii() { 1. } else { 2. };
+            text.char_indices().map(|(i, c)| (i, w(c))).collect()
+        };
         assert_eq!(
-            break_line(&line, 8),
+            split(&line, &breaks(&chars("cargo clippy"), 8.)),
             vec![
                 vec![tok("cargo", Tone::Command), tok(" cl", Tone::Plain)],
                 vec![tok("ippy", Tone::Plain)],
             ]
         );
-        assert_eq!(break_line(&line, 12).len(), 1);
-        // A wide glyph takes two places; one that no row has room for gets a row.
-        let wide = |per| {
-            let rows = break_line(&[tok("a\u{4e00}\u{4e00}b", Tone::Plain)], per);
+        let whole = split(&line, &breaks(&chars("cargo clippy"), 12.));
+        assert_eq!(whole, [line.to_vec()]);
+        // One that no row has room for gets a row.
+        let wide = |room| {
+            let text = "a\u{4e00}\u{4e00}b";
+            let rows = split(&[tok(text, Tone::Plain)], &breaks(&chars(text), room));
             let text = |r: Vec<Tok>| r.iter().map(|t| t.text.as_str()).collect::<String>();
             rows.into_iter().map(text).collect::<Vec<_>>()
         };
-        assert_eq!(wide(4), ["a\u{4e00}", "\u{4e00}b"]);
-        assert_eq!(wide(1), ["a", "\u{4e00}", "\u{4e00}", "b"]);
-        assert_eq!(break_line(&[], 8), vec![Vec::<Tok>::new()]);
+        assert_eq!(wide(4.), ["a\u{4e00}", "\u{4e00}b"]);
+        assert_eq!(wide(1.), ["a", "\u{4e00}", "\u{4e00}", "b"]);
+        assert_eq!(split(&[], &[]), vec![Vec::<Tok>::new()]);
     }
 }
