@@ -4,7 +4,6 @@ use crate::drivers::harm::{harmed, harms};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-/// A chat whose turn is over, with the background tasks `tasks` still running (run ids `r-…`).
 struct Chat {
     talk: Talk,
     now: Instant,
@@ -334,7 +333,6 @@ fn what_a_background_agent_asks_is_asked_at_any_time() {
     }
 }
 
-/// In the CLI's schema; nobody has recorded it.
 #[test]
 fn a_task_that_is_moved_to_the_background_is_told_as_started_there_once() {
     for (kind, is_shell) in [("local_bash", true), ("local_agent", false)] {
@@ -372,7 +370,6 @@ fn a_task_that_is_moved_to_the_background_is_told_as_started_there_once() {
     }
 }
 
-/// Each line is in the CLI's schema, the three together were not recorded.
 #[test]
 fn a_task_told_as_in_the_background_twice_over_is_started_once() {
     let mut c = Chat::new(&[]);
@@ -553,7 +550,6 @@ fn ends_of_turns(events: &[DriverEvent]) -> Vec<&End> {
         .collect()
 }
 
-/// The recording had an interrupt there, which ended the two other agents.
 #[test]
 fn a_recorded_turn_of_the_clis_own_is_told_while_agents_work() {
     let mut c = asked_once();
@@ -617,7 +613,6 @@ fn by_agent(task: &str, failed: bool) -> Woke {
     }
 }
 
-/// Seen with 2.1.356.
 fn reports(c: &mut Chat, task: &str) {
     c.says(init());
     c.says(requesting());
@@ -882,7 +877,6 @@ fn an_agent_that_ends_in_a_turn_of_ours() {
     }
 }
 
-/// Nobody has recorded what the CLI does with the report then.
 #[test]
 fn the_report_is_due_again_when_the_reply_that_had_it_fails() {
     for fails in [false, true] {
@@ -1102,7 +1096,6 @@ fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
     assert!(c.wrote().is_empty(), "once");
 }
 
-/// The recording had an interrupt of the prober's there; ours would not come.
 #[test]
 fn a_recorded_turn_for_the_last_agent_is_told_and_the_next_message_answered() {
     let mut c = asked_once();
@@ -1190,8 +1183,6 @@ proptest! {
     }
 }
 
-/// Whoever waits for the report ([`crate::execution::held::Held`]) takes a gap for its end, and asks
-/// at the end of each turn, before the next line is read. The empty turn after a report is none.
 #[test]
 fn in_the_recordings_agents_stay_open_from_the_turns_end_until_the_turn_with_the_report() {
     for name in ["agent_background", "agent_nested_ask"] {

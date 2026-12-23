@@ -8,15 +8,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// No answer in time is not an error: the version stays unknown.
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
-/// The binary and the account's config folder.
 type Login = (PathBuf, Option<PathBuf>);
-/// Locked while a process starts, so that two chats never start two.
 type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 
-/// Holds none of them: the chats do, and the last chat to go ends its process.
 #[derive(Default)]
 pub struct Connections {
     places: Mutex<HashMap<Login, Place>>,
@@ -35,7 +31,6 @@ impl Connections {
         if let Some(connection) = running.upgrade().filter(|c| c.ended().is_none()) {
             return Ok(connection);
         }
-        // With each start, because Codex may have been updated since the last one.
         let (version, opened) = tokio::join!(
             launch.version(VERSION_LIMIT),
             Connection::open(launch, limits)
@@ -62,7 +57,6 @@ impl Connections {
         });
     }
 
-    /// When it was last started; `None`: not started yet, or it did not say.
     pub fn version(&self, bin: &Path) -> Option<Version> {
         self.versions.borrow().get(bin).cloned()
     }
@@ -71,7 +65,6 @@ impl Connections {
         self.versions.subscribe()
     }
 
-    /// Lowest level of effort first. Empty until one of its chats has asked.
     pub(crate) fn models(&self, bin: &Path, home: Option<&Path>) -> Vec<Model> {
         let login = (bin.to_owned(), home.map(Path::to_owned));
         self.models
@@ -103,12 +96,10 @@ impl Connections {
         }
     }
 
-    /// With a version we have not tested it says so.
     pub fn explain(&self, bin: &Path, error: &Error) -> String {
         if let Error::Closed(exit) = error
             && exit.asked
         {
-            // While a chat holds the process, nothing else ends it.
             return "stopped, because Codex did not react to Stop in another chat".into();
         }
         let text = error.text("Codex");

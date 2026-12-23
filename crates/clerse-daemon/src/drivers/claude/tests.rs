@@ -86,7 +86,6 @@ fn allow_fixture_streams_a_bash_call_and_its_output() {
 
 #[test]
 fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
-    // Recorded with `--tools TOOLS`.
     let evs = fixture("plan_tasks");
     let Some(CliEvent::Init { tools, .. }) = evs.first() else {
         panic!("init first")
@@ -152,7 +151,6 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
         "turns add up to the session total"
     );
 
-    // The base is invented: the recording does not have its source's.
     let resumed = costs(&fixture("resume"))[0];
     let base = 0.005;
     let turn = per_turn_cost(None, Some(resumed), Some(base)).unwrap();
@@ -194,17 +192,13 @@ fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
             .map(|c| micros(c.unwrap()))
             .collect()
     };
-    // Their totals, 7041 and 5206, include their source's.
     assert_eq!(micros_of("resume"), [1051]);
     assert_eq!(micros_of("session_resumed"), [816]);
     assert_eq!(micros_of("multiturn"), [5261, 1047]);
-    // A btw forked from a live chat: its total starts again.
     assert_eq!(micros_of("tasks_btw"), [3601]);
-    // The subagent's own spend is part of the turn's.
     assert_eq!(micros_of("subagent"), [11148]);
     assert_eq!(micros_of("subagent_forwarded"), [6773]);
     assert_eq!(micros_of("agent_nested"), [9774]);
-    // What an agent in the background spends after the turn is in the CLI's own next one.
     assert_eq!(micros_of("agent_background"), [2849, 2097, 0]);
 }
 
@@ -397,7 +391,6 @@ fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
 
 #[test]
 fn permission_mode_fixtures_echo_the_mode_in_init() {
-    // The daemon's `--permission-mode manual` reads back as "default".
     for (name, mode) in [
         ("mode_auto", "auto"),
         ("mode_plan", "plan"),
@@ -498,7 +491,6 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
     );
     assert_eq!(result_text(&resumed), "PINEAPPLE");
     assert_eq!(result_text(&fixture("session_fresh")), "NONE");
-    // The source had exited: the fork's total includes the source's.
     let source = costs(&fixture("session_clear"))[0];
     let total = costs(&resumed)[0];
     assert_eq!((micros(source), micros(total)), (4390, 5206));
@@ -506,7 +498,6 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
         micros(per_turn_cost(None, Some(total), Some(source)).unwrap()),
         816
     );
-    // The source was alive: it does not.
     let chat = costs(&fixture("tasks_chat"))[0];
     let btw = costs(&fixture("tasks_btw"))[0];
     assert_eq!((micros(chat), micros(btw)), (6917, 3601));
@@ -668,8 +659,6 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
     out
 }
 
-/// A message was sent before the first line and before each later init, except where the CLI woke
-/// up by itself.
 fn told_all(name: &str) -> Vec<DriverEvent> {
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
     let (mut t, mut out) = (chat(), Out::default());
@@ -781,7 +770,6 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-/// The right side was read off the recordings, not printed by the code under test.
 const TOLD: [(&str, &str); 45] = [
     (
         "ask_rule",
@@ -1189,7 +1177,6 @@ fn an_ask_says_what_may_be_answered() {
     assert_eq!(allow(ToolKind::Command, false, rule), Allow::Once);
 }
 
-/// By the CLI's own texts for these fields (2.1.356), what the host allowed before answers none of these.
 #[test]
 fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
     let ask = |why: &Value| {

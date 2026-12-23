@@ -250,7 +250,6 @@ async fn a_shells_end_is_told_that_way_too_and_the_last_agents_end_as_well() {
     assert_eq!(c.nodes(pid).await.len(), before + 4);
 }
 
-/// Recorded with CLI 2.1.356: each agent hands its report over, and an empty turn follows.
 #[tokio::test]
 async fn each_agents_report_is_a_reply_and_the_empty_turns_leave_nothing() {
     let env = env_with(&short("Mine."), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;

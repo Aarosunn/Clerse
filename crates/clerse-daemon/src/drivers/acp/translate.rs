@@ -22,24 +22,18 @@ pub use crate::drivers::rpc::event::{
 };
 pub use clerse_protocol::ToolKind;
 
-/// Ended tool calls whose late updates are known as such.
 const ENDED_KEPT: usize = 64;
 
 pub struct Translator {
-    /// ACP has no ids for them.
     turns: u64,
     running: bool,
-    /// [`Event::SelfTurn`] was said.
     woke: bool,
     open: Vec<Tool>,
     ended: VecDeque<String>,
-    /// By its id if it has one.
     text: Option<Option<String>>,
     thought: Option<Option<String>>,
-    /// What the last piece belonged to, until something else comes.
     writing: Option<Block>,
     thought_before: bool,
-    /// The last message of the turn that a fork can start after.
     message_id: Option<String>,
     asks: Vec<WaitingAsk>,
     tokens: Option<Tokens>,
@@ -56,18 +50,15 @@ enum Block {
 struct WaitingAsk {
     number: AskNumber,
     tool_id: Option<String>,
-    /// A yes that is on its way looks at it too.
     may_allow: Arc<AtomicBool>,
 }
 
 impl WaitingAsk {
-    /// It is about something else now than the user saw.
     fn changed(&self) {
         self.may_allow.store(false, Ordering::SeqCst);
     }
 }
 
-/// Put together from all that was said about it.
 #[derive(Default)]
 struct Tool {
     id: String,
@@ -80,10 +71,7 @@ struct Tool {
     output: Value,
     meta: Value,
     started: bool,
-    /// Bytes of `text` already sent as live output; `None`: the text was replaced, so the rest
-    /// comes with the end.
     sent: Option<usize>,
-    /// Something about what it does could not be read.
     unread: bool,
     declined: bool,
 }
@@ -129,7 +117,6 @@ impl Translator {
         }
     }
 
-    /// `None`: it is not open. Can turn to `false` after the ask was shown.
     pub(super) fn may_allow(&self, ask: AskNumber) -> Option<Arc<AtomicBool>> {
         let ask = self.asks.iter().find(|a| a.number == ask);
         ask.map(|a| a.may_allow.clone())
@@ -159,12 +146,10 @@ impl Translator {
             }
             Update::Usage { used, size, turn } => {
                 self.count(turn.filter(|_| self.running));
-                // 0 comes when a session is opened, before anything was counted (recorded).
                 if used > 0 {
                     out.push_back(Event::Context { used, max: size });
                 }
             }
-            // Whatever it changed was not shown.
             Update::Unreadable => {
                 self.open.iter_mut().for_each(|tool| tool.unread = true);
                 self.asks.iter().for_each(WaitingAsk::changed);
@@ -177,14 +162,12 @@ impl Translator {
                 self.ended.retain(|id| *id != change.id);
                 self.tool(change, out);
             }
-            // An update to a call we never heard of is taken for its start.
             Update::ToolChanged(change) if self.ended.contains(&change.id) => {}
             Update::ToolChanged(change) => self.tool(change, out),
             Update::Plan(steps) => out.push_back(Event::Plan(steps)),
         }
     }
 
-    /// Each report counts all of the turn so far: never the sum.
     fn count(&mut self, tokens: Option<Tokens>) {
         let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
         self.tokens = tokens.filter(more).or(self.tokens);
@@ -197,7 +180,6 @@ impl Translator {
         }
     }
 
-    /// A message without an id ends when something else comes; one with an id goes on.
     fn interrupts(message: &mut Option<Option<String>>) {
         if *message == Some(None) {
             *message = None;
@@ -271,13 +253,10 @@ impl Translator {
         let asked = self.asks.iter().any(about);
         let shown = asked.then(|| tool.asked_about());
         tool.apply(change);
-        // The user saw what it was before.
         if asked && (tool.unread || shown != Some(tool.asked_about())) {
             let asks = self.asks.iter().filter(|ask| about(ask));
             asks.for_each(WaitingAsk::changed);
         }
-        // A pending call is often announced before the model has written its input, and a row
-        // cannot change later.
         if status != Status::Pending || tool.has_input() {
             tool.start(out);
         }
@@ -301,7 +280,6 @@ impl Translator {
             self.ended.pop_front();
         }
         self.ended.push_back(tool.id.clone());
-        // One that was announced and never shown just goes.
         if tool.started {
             out.push_back(Event::ToolEnd(tool.end(outcome)));
         }
@@ -319,7 +297,6 @@ impl Translator {
                 let tool = &mut self.open[at];
                 let shown = tool.asked_about();
                 tool.apply(tool_call);
-                // The same call asked about once more, and not the same any more.
                 if tool.unread || shown != tool.asked_about() {
                     let earlier = |a: &&WaitingAsk| a.tool_id.as_ref() == Some(&tool.id);
                     let earlier = self.asks.iter().filter(earlier);
@@ -345,7 +322,6 @@ impl Translator {
                 let meta = form.meta.clone();
                 (tool_id, form_ask(form), meta)
             }
-            // Has no session, so the connection has already refused it.
             AgentRequest::Unsupported { .. } => return,
         };
         self.asks.push(WaitingAsk {
@@ -363,7 +339,6 @@ impl Translator {
     }
 
     fn ask_gone(&mut self, ask: AskNumber, denied: bool, out: &mut VecDeque<Event>) {
-        // Not there: its turn has ended, which said so already.
         let Some(at) = self.asks.iter().position(|a| a.number == ask) else {
             return;
         };
@@ -387,12 +362,10 @@ impl Translator {
                 self.count(reply.tokens());
                 turn_end(reply.stop_reason, stopped)
             }
-            // An agent may also end a stopped prompt with an error.
             Err(_) if stopped => TurnEnd::Interrupted,
             Err(error) => TurnEnd::Failed(failure(error)),
         };
         if !last {
-            // The turn goes on with the message that steered it.
             if let TurnEnd::Failed(failure) = end {
                 out.push_back(Event::Warning(failure.message));
             }
@@ -452,7 +425,6 @@ impl Tool {
             let text = texts.join("\n");
             self.sent = (self.sent).filter(|sent| text.starts_with(&self.text[..*sent]));
             self.text = text;
-            // A result in words does not take back what was changed.
             if !diffs.is_empty() {
                 self.diffs = diffs;
             }
@@ -539,7 +511,6 @@ impl Tool {
         }
     }
 
-    /// ACP has no tool names, only a title for people.
     fn name(&self) -> String {
         match self.title.is_empty() {
             true => "tool".into(),
@@ -553,7 +524,6 @@ impl Tool {
             .filter(|text| !text.is_empty())
     }
 
-    /// Under a name we know, or else its title.
     fn command(&self) -> &str {
         self.input_text(&["command", "CommandLine", "command_line", "cmd"])
             .unwrap_or(&self.title)
@@ -563,7 +533,6 @@ impl Tool {
         self.input_text(&["cwd", "Cwd", "working_directory"])
     }
 
-    /// With what its kind promises (PROTOCOL.md, "ToolKind").
     fn shown_input(&self) -> Value {
         let mut input = match &self.input {
             Value::Object(fields) => fields.clone(),
@@ -608,7 +577,6 @@ impl Tool {
         Value::Object(input)
     }
 
-    /// When this changes, the user has not seen it.
     fn asked_about(&self) -> (AskKind, [String; 2], [Value; 2], Vec<String>) {
         let (what, _) = self.asked();
         let words = [self.title.clone(), self.text.clone()];
@@ -616,7 +584,6 @@ impl Tool {
         (what, words, values, self.paths.clone())
     }
 
-    /// Also whether that shows all of it.
     fn asked(&self) -> (AskKind, bool) {
         let named = !self.title.trim().is_empty();
         if self.kind == Kind::Execute {
@@ -634,7 +601,6 @@ impl Tool {
         }
         if self.kind == Kind::Edit || !self.diffs.is_empty() {
             let files = asked_patches(&self.diffs);
-            // An edit without a visible change would hide what it does.
             let shown = |f: &AskedPatch| {
                 let changes = f.hunks.as_ref().is_some_and(|h| !h.is_empty());
                 !f.path.is_empty() && (changes || f.kind == ChangeKind::Add)
@@ -659,7 +625,6 @@ impl Tool {
 fn form_ask(form: FormAsk) -> AskKind {
     let fields = match form.fields {
         Shown::Is(fields) if !fields.is_empty() => fields,
-        // A question of yes or no; or one we cannot read, which can only be declined.
         _ => {
             return AskKind::Server {
                 server: String::new(),
@@ -676,7 +641,6 @@ fn form_ask(form: FormAsk) -> AskKind {
     AskKind::Question(questions)
 }
 
-/// `message`: what the whole form is about, said with its first field.
 fn question(field: Field, message: Option<String>) -> InputQuestion {
     let option = |label: &str| InputOption {
         label: label.to_owned(),
@@ -732,7 +696,6 @@ fn turn_end(reason: StopReason, stopped: bool) -> TurnEnd {
     }
 }
 
-/// agy says what went wrong (a model, a quota) only in words.
 fn failure(error: RpcError) -> Failure {
     let details = match &error.data {
         Value::Null => None,

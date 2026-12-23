@@ -4,7 +4,6 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
 impl Store {
-    /// Archived ones included.
     pub fn list_projects(&self) -> DbResult<Vec<Project>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!("SELECT {PROJECT_COLS} FROM projects ORDER BY id"))?;
@@ -21,7 +20,6 @@ impl Store {
             .optional()
     }
 
-    /// An existing path returns the row it has.
     pub fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
         let db = self.db();
         db.execute(
@@ -45,7 +43,6 @@ impl Store {
             .optional()
     }
 
-    /// False: nothing changed.
     pub fn update_project(
         &self,
         id: ProjectId,
@@ -62,7 +59,6 @@ impl Store {
             .map(|mut done| done.pop().expect("one patch, one answer")))
     }
 
-    /// All or nothing, in order; each workspace as it is now, and whether it changed.
     pub fn update_projects(&self, patches: &[ProjectPatch]) -> Outcome<Vec<(Project, bool)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -101,8 +97,6 @@ impl Store {
         Ok(Ok(done))
     }
 
-    /// Also stamps `restored_at`, which the Hub's Recent sorts by; undoing an archive does not
-    /// ([`Store::update_project`]). False: it was active.
     pub fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
         let db = self.db();
         let changed = db.execute(

@@ -12,17 +12,13 @@ use tokio::sync::oneshot;
 
 pub(super) struct OpenAsk {
     pub(super) id: RequestId,
-    /// `root` or a subagent of it.
     pub(super) from: String,
-    /// The opened thread it went to.
     pub(super) root: String,
     pub(super) request: ServerRequest,
-    /// The ask is kept with it until Codex confirms, to tell the chat which one that was.
     pub(super) answer: Option<Answer>,
 }
 
 impl OpenAsk {
-    /// What the edit changes is not in the ask itself.
     pub(super) fn edit(&self) -> Option<&str> {
         match &self.request {
             ServerRequest::FileChange(ask) => Some(&ask.item_id),
@@ -41,7 +37,6 @@ pub(super) fn edit<'a>(
 
 #[derive(Default)]
 pub(super) struct RunningTurn {
-    /// Empty: a command or an edit came before the turn's start.
     pub(super) id: String,
     pub(super) commands: Vec<RunningCommand>,
     pub(super) edits: HashMap<String, Vec<FileChange>>,
@@ -51,35 +46,25 @@ pub(super) struct RunningTurn {
 #[derive(Clone)]
 pub(super) struct RunningCommand {
     pub(super) item_id: String,
-    /// Codex's `processId`. A command that needed an ask never gets one before its end (recorded).
     pub(super) terminal: Option<String>,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) threads: HashMap<String, Slot<Routed>>,
-    /// Subagent thread → the opened one. Kept when the chat closes: the subagent works on, and the
-    /// chat may come back.
     pub(super) children: HashMap<String, String>,
     pub(super) asks: HashMap<AskNumber, OpenAsk>,
-    /// By thread, whether or not a chat has it open.
     pub(super) turns: HashMap<String, RunningTurn>,
     pub(super) left_running: HashMap<String, Vec<RunningCommand>>,
-    /// Commands (thread, item) that we end and that did not report their end yet.
     pub(super) stopping: HashSet<(String, String)>,
-    /// Threads whose turn we asked for and that did not start yet.
     pub(super) starting: HashSet<String>,
-    /// Their chat gave them up.
     pub(super) left: HashSet<String>,
     pub(super) settings: HashMap<String, oneshot::Sender<Value>>,
-    /// New ones that do not have their access yet ([`Open::widen`]): what they say of it is not for
-    /// the chat.
     pub(super) narrow: HashSet<String>,
     pub(super) limits: BTreeMap<String, RateLimits>,
 }
 
 impl State {
-    /// Returns those that still need an answer.
     pub(super) fn take_asks(&mut self, which: impl Fn(&OpenAsk) -> bool) -> Vec<RequestId> {
         (self.asks)
             .extract_if(|_, ask| which(ask))
@@ -88,7 +73,6 @@ impl State {
             .collect()
     }
 
-    /// After a Stop only a no can be sent.
     pub(super) fn answer(
         &self,
         root: &str,
@@ -109,7 +93,6 @@ impl State {
         Ok(json!({ "id": open.id, "result": result }))
     }
 
-    /// No other answer to it counts any more.
     pub(super) fn take_answer(
         &mut self,
         root: &str,
@@ -131,7 +114,6 @@ impl State {
         parent.map_or(thread_id, String::as_str).to_owned()
     }
 
-    /// A subagent's own thread is only ever named in its parent's messages (recorded).
     pub(super) fn note_child(&mut self, root: &str, event: &ThreadEvent) {
         if let ThreadEvent::ItemStarted(item) | ThreadEvent::ItemCompleted(item) = event
             && let Item::SubAgentActivity {
@@ -145,13 +127,11 @@ impl State {
         }
     }
 
-    /// Returns the asks that a new turn leaves without an answer.
     pub(super) fn note(&mut self, thread_id: &str, event: &ThreadEvent) -> Vec<RequestId> {
         match event {
             ThreadEvent::TurnStarted { turn_id } => {
                 let turn = self.turns.entry(thread_id.to_owned()).or_default();
                 if !goes_on(&mut turn.id, turn_id) {
-                    // The end of the turn before was lost. Its commands are not this one's.
                     let new = RunningTurn {
                         id: turn_id.clone(),
                         ..RunningTurn::default()
@@ -198,8 +178,6 @@ impl State {
         Vec::new()
     }
 
-    /// A yes to what a card showed must not count for an edit that has changed, also not one that
-    /// is on its way. So the ask goes on under a new number. Returns both numbers.
     pub(super) fn ask_again(
         &mut self,
         thread_id: &str,
@@ -244,7 +222,6 @@ impl State {
         (self.stopping).extend(items.map(|item| (thread.to_owned(), item)));
     }
 
-    /// As (thread, turn).
     pub(super) fn stop_all(&mut self, root: &str) -> Vec<(String, String)> {
         let threads: Vec<_> = (self.turns.keys())
             .filter(|thread| self.root(thread) == root)
@@ -255,7 +232,6 @@ impl State {
             .collect()
     }
 
-    /// `None`: there is none, or it was stopped before, or its start is still to come.
     pub(super) fn stop(&mut self, thread: &str) -> Option<(String, String)> {
         let turn = self.turns.get_mut(thread)?;
         if turn.stopped || turn.id.is_empty() {
@@ -265,12 +241,10 @@ impl State {
         Some((thread.to_owned(), turn.id.clone()))
     }
 
-    /// Its chat gave it up, or it is a subagent whose parent has no turn any more.
     pub(super) fn unfollowed(&self, thread: &str, root: &str) -> bool {
         self.left.contains(root) || (thread != root && !self.turns.contains_key(root))
     }
 
-    /// While something of it runs we still need its messages: they end its commands.
     pub(super) fn done_with(&self, root: &str) -> bool {
         self.left.contains(root)
             && !self.starting.contains(root)
@@ -282,13 +256,11 @@ impl State {
         (self.stopping.iter()).any(|(thread, _)| self.root(thread) == root)
     }
 
-    /// `end` cannot be read, and we had asked for a stop.
     pub(super) fn was_stopped(&self, thread_id: &str, end: &Turn) -> bool {
         let running = self.turns.get(thread_id);
         end.status == Status::Unknown && running.is_some_and(|now| now.stopped && end.ends(&now.id))
     }
 
-    /// `None`: it is not the end of the running turn.
     pub(super) fn end_turn(
         &mut self,
         thread_id: &str,

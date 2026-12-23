@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// What `Config::claude_bin` holds when nothing names a path.
 const CLAUDE: &str = "claude";
 const HOME_FOLDERS: [&str; 4] = [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin"];
 const SYSTEM_FOLDERS: [&str; 2] = ["/usr/local/bin", "/opt/homebrew/bin"];
@@ -18,8 +17,6 @@ const NOT_INSTALLED: &str = "Claude Code was not found on PATH or in the usual f
 (~/.local/bin, /usr/local/bin). Install it with `curl -fsSL https://claude.ai/install.sh | bash`, \
 run `claude` once to log in, then send again.";
 
-/// The `claude` of an account that names none. Looked up for each process, so installing it needs
-/// no restart of the daemon.
 pub(crate) fn claude_bin(app: &App) -> Result<PathBuf, RpcError> {
     if let Some(bin) = setting_str(app, "claude_bin")? {
         return Ok(bin.into());
@@ -39,8 +36,6 @@ pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
-/// The file `bin` leads to, whose path has the version in it when the CLI installed itself, and
-/// when that was written.
 pub(crate) fn build_of(bin: &Path) -> Option<String> {
     let bin = match bin.components().count() {
         1 => installed(bin.to_str()?, &[]),
@@ -52,8 +47,6 @@ pub(crate) fn build_of(bin: &Path) -> Option<String> {
     Some(format!("{} {}", file.display(), written.as_millis()))
 }
 
-/// A launch from the app menu often has a `PATH` without `~/.local/bin`. The bare name if there is
-/// none, which [`spawn_error`] explains.
 fn find_cli(
     name: &str,
     path: Option<&OsStr>,
@@ -61,7 +54,6 @@ fn find_cli(
 ) -> PathBuf {
     path.into_iter()
         .flat_map(std::env::split_paths)
-        // A relative entry would be read against another folder when spawned.
         .filter(|dir| dir.is_absolute())
         .chain(folders)
         .map(|dir| dir.join(name))
@@ -81,14 +73,10 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
 /// SPEC, "Client identity spoofing".
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
 const ENTRYPOINT: &str = "clerse";
-/// The owner's override of [`ENTRYPOINT`]. An inherited `CLAUDE_CODE_ENTRYPOINT` does not count:
-/// inside Claude Code it is `cli` or `sdk-cli`.
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
-/// Without it the CLI prints thinking blocks with no words in them (recorded with 2.1.354).
 const THINKING_DISPLAY: &str = "summarized";
 
-/// The CLI's settings folder, which is its login.
 pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 /// The CLI keeps a task list per session id, and every spawn forks a new session: we name the list
@@ -106,7 +94,6 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
-/// The user's MCP tools, and what a newer CLI adds.
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
     let listed: Vec<&str> = TOOLS.split(',').collect();
     init.iter()
@@ -125,8 +112,6 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-/// Without a folder of its own the variable is removed, so the login never depends on the shell
-/// that started the daemon.
 fn start(cli: &Cli) -> Command {
     let mut cmd = Command::new(&cli.bin);
     match &cli.config_dir {
@@ -171,7 +156,6 @@ pub(crate) fn command(
         "--tools",
         TOOLS,
     ]);
-    // Always passed: the user's own `defaultMode` would override the window's mode.
     cmd.args(["--permission-mode", mode_flag(mode)]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
@@ -183,13 +167,11 @@ pub(crate) fn command(
     finish_command(cmd, cwd)
 }
 
-/// `--add-dir` alone does not read the folder's `CLAUDE.md`; with this it does, `@import`s too.
 const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
 /// Leaves out the settings the folder brings along (ADR 0032). For every process of the chat alike:
 /// another prompt prefix loses the cache.
 pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
-    // `--add-dir` takes all that follows it up to the next flag, so one stands behind it.
     cmd.arg("--add-dir").arg(cwd);
     cmd.args(["--setting-sources", "user"]);
     cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
@@ -341,7 +323,6 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
         ENTRYPOINT_ENV,
         entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
     );
-    // For [`KillTree`](crate::drivers::process::KillTree).
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)

@@ -24,7 +24,6 @@ impl Store {
         self.insert_node_as(None, project_id, parent_id, role, status, content)
     }
 
-    /// `account`: `None` = its parent's. With `content.resend_of` it stands in that message's place.
     #[cfg(test)]
     pub fn insert_node_as(
         &self,
@@ -42,7 +41,6 @@ impl Store {
         Ok(node)
     }
 
-    /// `starts`: the draft is the head of a window of its own, in that mode.
     pub fn insert_draft(
         &self,
         account: Option<AccountId>,
@@ -62,7 +60,6 @@ impl Store {
         Ok(node)
     }
 
-    /// If this fails the node is kept in memory and written with the next save that works.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
         let saved = save_node_on(&db, node);
@@ -86,7 +83,6 @@ impl Store {
         saved
     }
 
-    /// Read, change and write under one hold of the store lock. `Ok(None)`: no such node.
     pub fn patch_node<E>(
         &self,
         id: NodeId,
@@ -95,7 +91,6 @@ impl Store {
         self.patch_node_inner(id, false, f)
     }
 
-    /// [`Self::patch_node`]; `Ok(None)` also when `id` or a node above it is deleted.
     pub fn patch_visible_node<E>(
         &self,
         id: NodeId,
@@ -132,7 +127,6 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    /// Where the CLI's `--resume-session-at` cuts: the last assistant message of `id`'s turn.
     pub fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE nodes SET last_message_uuid = ?2 WHERE id = ?1",
@@ -153,7 +147,6 @@ impl Store {
             .flatten())
     }
 
-    /// False: there was none, or another turn has taken it.
     pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
         let sql = "UPDATE nodes SET last_message_uuid = NULL
                    WHERE id = ?1 AND last_message_uuid IS NOT NULL";
@@ -186,7 +179,6 @@ impl Store {
             .collect()
     }
 
-    /// In tree order; only one is in memory at a time.
     pub fn each_visible_node(
         &self,
         project_id: ProjectId,
@@ -242,7 +234,6 @@ impl Store {
             .collect()
     }
 
-    /// The newest reply on the line of the window `id` is in.
     pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         let Some(head) = self.window_head(id)? else {
             return Ok(None);
@@ -259,7 +250,6 @@ impl Store {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Every attempt at message `id`; false when it already was deleted.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
@@ -312,7 +302,6 @@ const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
 
-/// Marks what nobody answered before the turn ended as cancelled.
 pub fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();
     for p in c
@@ -626,7 +615,6 @@ mod tests {
         }
     }
 
-    /// See the QPSG setting in [`Store::open`].
     #[test]
     fn a_kept_statement_is_prepared_once_whatever_is_bound_to_it() {
         let dir = tempfile::tempdir().unwrap();

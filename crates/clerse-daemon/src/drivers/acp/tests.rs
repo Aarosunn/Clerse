@@ -195,7 +195,6 @@ fn the_recording_is_understood() {
     };
     assert_eq!(efforts("claude-opus-5-5"), ["high", "low", "medium"]);
     assert_eq!(efforts("gemini-4-neon"), ["high", "low", "medium", "xhigh"]);
-    // Not an effort: `gemini-pro-orchestrator-neon` is a model of its own.
     assert_eq!(efforts("gemini-pro-orchestrator"), [""; 0]);
 
     let mut chat = Chat::new();
@@ -293,7 +292,6 @@ fn a_tool_call_is_put_together_from_its_updates() {
         let content = json!({ "type": "content", "content": { "type": "text", "text": text } });
         json!({ "toolCallId": "t", "status": "in_progress", "content": [content] })
     };
-    // Each update has all of the output so far.
     let live = |text: &str| Event::ToolOutput {
         id: "t".into(),
         text: text.into(),
@@ -562,7 +560,6 @@ fn tokens_are_counted_once() {
             "thoughtTokens": thought, "cachedReadTokens": 40 } }))
     };
     let mut chat = Chat::new();
-    // The message that was steered, then the one that steered: the second counts all.
     chat.push(Message::PromptEnd {
         reply: usage(110, 10, 0),
         stopped: false,

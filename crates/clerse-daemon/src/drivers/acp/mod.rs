@@ -34,19 +34,15 @@ pub(crate) fn capabilities() -> Capabilities {
         thinking: true,
         questions: true,
         live_output: true,
-        // Not built, or not known to work.
         ..Capabilities::default()
     }
 }
 
-/// Why `prompt` is not sent: agy would take it for plain text.
 pub(crate) fn no_command(prompt: &str) -> Option<String> {
     let first = prompt.split_whitespace().next()?;
     (first == "/compact").then(|| format!("{first} is not available with Antigravity"))
 }
 
-/// Only once a session of it was opened: what `agy usage` does in a login that is signed out is not
-/// known.
 pub(crate) async fn usage(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {
     limits::ask(&chat::launch(app, cli)).await
 }
@@ -56,7 +52,6 @@ pub(crate) fn has_opened(app: &App, cli: &Cli) -> bool {
     !known.models.is_empty()
 }
 
-/// In a session of its own, which gets no message, in our folder.
 pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
     let known = || app.agy.known(&cli.bin, cli.config_dir.as_deref());
     let launch = chat::launch(app, cli);

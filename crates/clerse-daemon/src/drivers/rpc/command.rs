@@ -2,11 +2,8 @@ use std::ffi::{OsStr, OsString};
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// Which inherited variables an agent must not see, beside those no child may see: it must use the
-/// login of its own config folder, never a key of ours.
 pub struct EnvRules {
     pub prefixes: &'static [&'static str],
-    /// Names under a prefix that say where things are or how to work, not who the user is.
     pub keep: &'static [&'static str],
 }
 
@@ -42,7 +39,6 @@ pub fn serve(cmd: &mut Command) {
 
 pub type Numbers = (u32, u32, u32);
 
-/// The first word of `text` that starts with `a.b.c`, and those numbers.
 pub fn version_in(text: &str) -> Option<(Numbers, &str)> {
     text.split_whitespace().find_map(|word| {
         let word = word.trim_start_matches('v');
@@ -52,7 +48,6 @@ pub fn version_in(text: &str) -> Option<(Numbers, &str)> {
     })
 }
 
-/// Never a reason to refuse: it is what to tell the user when something looks wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tested {
     Yes,
@@ -61,7 +56,6 @@ pub enum Tested {
 }
 
 impl Tested {
-    /// `range`: first and last tested `major.minor`.
     pub fn within((major, minor, _): Numbers, range: ((u32, u32), (u32, u32))) -> Self {
         if (major, minor) < range.0 {
             Self::Older

@@ -2,7 +2,6 @@ use super::{DbResult, NODE_SELECT, Store, Unsaved, enum_from_row, node_from_row}
 use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, OptionalExtension, Row};
 
-/// One message on the way up a chat, without its content.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Step {
     pub id: NodeId,
@@ -20,7 +19,6 @@ impl Store {
         Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
     }
 
-    /// From the root of the tree down to `id`, itself included.
     pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
         self.path_on(&self.db(), id)
     }
@@ -63,7 +61,6 @@ impl Store {
     }
 }
 
-/// In an agent's own chat: the chat that agent was started in, through any number of agents.
 pub(super) fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     let mut at = node;
     loop {

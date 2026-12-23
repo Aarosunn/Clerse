@@ -409,7 +409,6 @@ async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
-/// `claude` runs its commands in sessions of their own: no signal to its group reaches them.
 #[tokio::test]
 async fn a_process_that_is_killed_takes_its_commands_along() {
     for when in ["no reaction to Stop", "evicted", "idle", "shutdown"] {

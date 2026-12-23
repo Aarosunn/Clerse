@@ -384,7 +384,6 @@ async fn a_running_turn_is_announced_to_every_connection() {
 
 #[tokio::test]
 async fn error_result_with_api_status_is_typed() {
-    // Made by hand: status 529 is in no recording.
     let err = json!({"type":"result","is_error":true,"result":"Overloaded","session_id":"s",
         "api_error_status":529})
     .to_string();
@@ -684,7 +683,6 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
 
 #[tokio::test]
 async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
-    // Not a recording: `gone` with the text that the binary of 2.1.332 has for an unknown message uuid.
     a_missed_resume_reruns_once("gone_uuid").await;
 }
 

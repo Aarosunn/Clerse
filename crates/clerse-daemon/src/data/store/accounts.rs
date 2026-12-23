@@ -18,16 +18,13 @@ pub struct AccountRow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelList {
     pub offered: Vec<Model>,
-    /// What the CLI still takes but does not offer.
     pub older: Vec<Model>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelsSaid {
-    /// `None`: its program was not found.
     pub build: Option<String>,
     pub ask_again_at: i64,
-    /// Empty: that build has never said.
     pub list: ModelList,
 }
 
@@ -61,7 +58,6 @@ impl Store {
             .optional()
     }
 
-    /// `a.id` is ignored.
     pub fn add_account(&self, a: &AccountRow) -> DbResult<AccountId> {
         let db = self.db();
         db.execute(
@@ -100,7 +96,6 @@ impl Store {
         Ok(())
     }
 
-    /// `None`: never asked, or what is stored does not read.
     pub fn models_said(&self, id: AccountId) -> DbResult<Option<ModelsSaid>> {
         let json: Option<Option<String>> = (self.db())
             .query_row(

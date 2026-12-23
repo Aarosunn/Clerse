@@ -78,7 +78,6 @@ impl CodexSession {
         let Some(left) = self.left.get_mut(id) else {
             return;
         };
-        // A process has no exit code below 0.
         let code = code.filter(|c| *c >= 0);
         let its_own = code.is_some_and(|c| c < 128);
         let stopped = left.stop != Ending::No && !its_own
@@ -118,7 +117,6 @@ impl CodexSession {
                 left.stop = Ending::Asked;
                 self.look_at = Instant::now() + LOOK_AFTER_STOP;
             }
-            // This Codex has no list to look at: nobody saw it end.
             Ok(()) => self.over_with(&id, ShellStatus::Unknown, None),
             Err(Error::Closed(_)) => {}
             Err(e) => {
@@ -161,8 +159,6 @@ impl CodexSession {
         }
     }
 
-    /// A command that Codex lists no more may be about to say how it ended: so that counts the
-    /// second time, or at once after a Stop.
     pub(super) fn looked(
         &mut self,
         thread: &str,
@@ -176,7 +172,6 @@ impl CodexSession {
             Err(e) => {
                 self.can_look &= !e.not_served();
                 self.warn(format!("Codex did not say which commands still run: {e}"));
-                // A Stop must get its answer.
                 for id in asked {
                     let why = "Codex did not say whether it has ended; it may still run";
                     self.not_ended(id.clone(), why.into());
@@ -243,7 +238,6 @@ impl CodexSession {
             Event::Thinking(text) => Said::Thinking(text),
             Event::BlockEnd => Said::BlockEnd,
             Event::ToolOutput { id, text } => Said::ToolOutput { id, text },
-            // Its turns are its parent's doing, and its context is its own.
             _ => return,
         };
         let line = AgentLine::Said { call, said };

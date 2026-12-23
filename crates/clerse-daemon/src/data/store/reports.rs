@@ -11,13 +11,10 @@ const KEY: &str = "agent_report";
 #[derive(Debug, Deserialize)]
 pub struct OwedReport {
     pub agent: AgentId,
-    /// The reply that started it: who goes on after that waits for the report.
     pub after: NodeId,
-    /// The messages that took it along, one in each line of the chat.
     pub told: Vec<NodeId>,
 }
 
-/// Nothing for an agent that has not ended by itself.
 pub(super) fn owe_on(db: &Connection, agent: AgentId) -> DbResult<()> {
     db.execute(
         "INSERT INTO settings (scope, key, value_json)
@@ -31,8 +28,6 @@ pub(super) fn owe_on(db: &Connection, agent: AgentId) -> DbResult<()> {
     Ok(())
 }
 
-/// Message `by` is being stored and has the reports of `agents`, in the caller's transaction: they are
-/// told with it or not at all.
 pub(super) fn told_on(db: &Connection, agents: &[AgentId], by: NodeId) -> DbResult<()> {
     for agent in agents {
         db.execute(
@@ -45,12 +40,9 @@ pub(super) fn told_on(db: &Connection, agents: &[AgentId], by: NodeId) -> DbResu
 }
 
 impl Store {
-    /// The chat of `agent`, which has ended, has yet to be told what it found. If that cannot be
-    /// written, it is with the next save that works.
     pub fn owe_report(&self, agent: AgentId) {
         let db = self.db();
         let mut late = self.late();
-        // While the row of the agent is older than its end, it does not say that it has one.
         if !late.agents.contains_key(&agent) {
             match owe_on(&db, agent) {
                 Ok(()) => {

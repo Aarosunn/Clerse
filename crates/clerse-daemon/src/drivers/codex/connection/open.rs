@@ -33,7 +33,6 @@ impl Connection {
             messages,
             shared: self.shared.clone(),
         };
-        // Its messages follow the reply at once, so the reader itself must put it in place.
         let shared = self.shared.clone();
         let narrow = open.widen(options.access, "").is_some();
         let opens = move |result: &Value| {
@@ -49,7 +48,6 @@ impl Connection {
             .await?;
         let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
-        // From here on an error drops `events`, which gives the thread up.
         let settings;
         let rights = match open.widen(options.access, &opened.thread_id) {
             Some(params) => {
@@ -75,7 +73,6 @@ impl Connection {
         Ok((opened, events))
     }
 
-    /// It can have keys of the user's: take what is needed, never log or keep it.
     async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
         let params = json!({ "cwd": path_text(&options.cwd) });
         let mut reply = self.request("config/read", params).await?;
@@ -95,8 +92,6 @@ impl Connection {
         let mut off: Map<_, _> = servers
             .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
             .collect();
-        // No config names ours, and Codex takes no server without a command. This one does nothing,
-        // should it be started all the same.
         off.entry(SERVER)
             .or_insert_with(|| json!({ "command": "true", "enabled": false }));
         let features = json!({
@@ -113,7 +108,6 @@ impl Connection {
         Ok(())
     }
 
-    /// In words. Empty: no tool, and none to come.
     pub(super) async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
         let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
         let servers = match self.shared.list("mcpServerStatus/list", params).await {
@@ -123,7 +117,6 @@ impl Connection {
             }
             Err(e) => return Err(e),
         };
-        // Without tools it may be starting: with an error instead of them, or by its status.
         let no_tools = |s: &Value| s["tools"].as_object().is_some_and(Map::is_empty);
         let off = |s: &Value| {
             no_tools(s)
@@ -142,7 +135,6 @@ impl Connection {
             .collect())
     }
 
-    /// `None`: this Codex cannot say.
     async fn trusted_folders(
         &self,
         options: &ThreadOptions,

@@ -1,8 +1,6 @@
 use serde::de::IgnoredAny;
 use std::borrow::Cow;
 
-/// `line` with foreign bytes and halves of a surrogate pair replaced: JavaScript writes such a half
-/// when it cuts a text inside an emoji. `None`: it has neither.
 pub(crate) fn mend(line: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(line);
     whole_pairs(&text).or(match text {
@@ -38,7 +36,6 @@ pub(crate) fn is_whole(line: &[u8]) -> bool {
     serde_json::from_slice::<IgnoredAny>(line).is_ok()
 }
 
-/// Where a whole message begins behind one that was cut before its line end.
 pub(crate) fn second_message(line: &str) -> Option<usize> {
     (line.match_indices("{\"").map(|(at, _)| at))
         .filter(|at| *at > 0)
