@@ -76,7 +76,7 @@ fn what_was_found_stays_until_it_is_written_again() {
     let old = [draft("old", &["file"])];
     keep(&mut new(), &old, 0);
     let mut b = new();
-    assert_eq!(b.look(), [old.clone()]);
+    assert_eq!(b.look(), std::slice::from_ref(&old));
     keep(&mut b, &[draft("typed before it came", &[])], 0);
     assert_eq!(folders(dir.path()).len(), 2);
     drop(b); // it ended before it had them

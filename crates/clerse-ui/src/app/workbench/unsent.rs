@@ -322,7 +322,7 @@ impl Workbench {
             What::Question { text, open } => {
                 let unsent = self.btw.unsent.entry(line).or_default();
                 *unsent = Message::in_front(&text, unsent);
-                self.kept.btw = Some(line).filter(|_| open).or(self.kept.btw);
+                self.kept.btw = open.then_some(line).or(self.kept.btw);
             }
             // Leaving the field saves it, and so did the end of the app.
             What::About { text } => {
