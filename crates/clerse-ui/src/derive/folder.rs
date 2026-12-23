@@ -1,12 +1,13 @@
-//! The card that asks about what a folder brings along for Claude or Antigravity, from what the daemon read there.
+//! The card that asks about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR
+//! 0035).
 
 use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
 
-/// Everything the files hold, nothing cut: the user decides by it. The text is the repo's, so what
-/// would not be seen in it is made visible.
+/// Nothing is cut: the user decides by it. The text is the repo's, so what would not be seen in it
+/// is made visible.
 pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
@@ -18,7 +19,6 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
         },
         texts: vec![plain_text(&i.text).into()],
     };
-    // First: why it asks again.
     let mut parts: Vec<FolderPart> = (f.changed.iter())
         .map(|what| FolderPart {
             label: plain_line(&format!("Why it asks again: {what}")).into(),
@@ -38,8 +38,8 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
                 texts: rules,
             });
         }
-        // Each stands apart: a line break in a value is visible and starts no line, and a value
-        // that goes on below does not look like one more variable.
+        // A line break in a value is visible and starts no line: a value that goes on below does
+        // not look like one more variable.
         let vars: Vec<_> = here(Env)
             .map(|i| plain_line(&format!("{}={}", i.name, i.text)).into())
             .collect();
@@ -89,8 +89,8 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     }
 }
 
-/// The line beside the answers, with what counts most: a long card's top may be scrolled away.
-/// `unread`: not all of it could be read, so the counts may leave something out.
+/// With what counts most: a long card's top may be scrolled away. `unread`: not all of it could be
+/// read, so the counts may leave something out.
 fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: bool) -> String {
     let some = |n: usize, one: &str| match n {
         0 => None,
@@ -255,7 +255,6 @@ mod tests {
         assert_eq!(texts(&c.parts[2]), ["ci/x.sh"]);
     }
 
-    /// A name cannot write a line of its own on the card, or turn one around.
     #[test]
     fn a_files_name_is_one_plain_line_wherever_it_stands() {
         use FolderItemKind::*;

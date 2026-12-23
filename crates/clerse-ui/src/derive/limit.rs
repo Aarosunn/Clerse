@@ -1,13 +1,12 @@
-//! Until when an account is out of its limit, read from what its CLI said. Each has its own words, and
-//! some are only there: "try again at 11:41 PM." (Codex; "at Dec 26th, 2026 3:41 PM." on another day),
-//! "resets 3pm (Europe/Berlin)" or "resets Dec 26 at 3pm" (Claude), "Resets in 80h23m11s." (agy).
+//! Until when an account is out of its limit, read from what its CLI said ("Resets in 80h23m11s.":
+//! `dev/fixtures/agy`).
 
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 
-/// The end of the limit that `text`, said at `said_ms`, tells of, on the clock of `tz`: "23:41", or
-/// "Dec 26, 3:23" on another day than it was said. `None`: it names no time this can read.
+/// On the clock of `tz`: "23:41", or "Dec 26, 3:23" on another day than it was said. `None`: it
+/// names no time this can read.
 pub(super) fn until(text: &str, said_ms: i64, tz: &TimeZone) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let said = Timestamp::from_millisecond(said_ms).ok()?;
@@ -20,7 +19,6 @@ pub(super) fn until(text: &str, said_ms: i64, tz: &TimeZone) -> Option<String> {
     Some(end.strftime(form).to_string())
 }
 
-/// The time that `rest` begins with.
 fn moment(rest: &str, said: Timestamp, tz: &TimeZone) -> Option<Timestamp> {
     let rest = rest.to_ascii_lowercase();
     if let Some(span) = ["in ", "after "].iter().find_map(|w| rest.strip_prefix(w)) {
@@ -34,7 +32,6 @@ fn moment(rest: &str, said: Timestamp, tz: &TimeZone) -> Option<Timestamp> {
         if matches!(word, "at" | "on") {
             continue;
         }
-        // "11:41 PM" is two words, "3pm" one.
         let half = words.peek().map(|w| w.trim_end_matches(['.', ';', ')']));
         let half = half.filter(|w| matches!(*w, "am" | "pm")).unwrap_or("");
         if let Some(time) = clock(&format!("{word}{half}")) {
@@ -102,7 +99,7 @@ fn clock(word: &str) -> Option<Time> {
     Time::new(hour, minute, 0, 0).ok()
 }
 
-/// "80h23m11s", "3 days 4 hours 5 minutes".
+/// "80h23m11s", "3 days 4 hours 5 minutes"
 fn duration(text: &str) -> Option<SignedDuration> {
     let (mut secs, mut rest) = (0_i64, text);
     loop {
@@ -134,7 +131,6 @@ mod tests {
     #[test]
     fn each_clis_words_for_the_end_of_a_limit_are_read() {
         let tz = TimeZone::fixed(Offset::constant(-5));
-        // 2026-12-22 19:00 there.
         let said = "2026-12-23T00:00:30Z".parse::<Timestamp>().unwrap();
         for (text, says) in [
             ("credits or try again at 11:41 PM.", Some("23:41")),

@@ -1,10 +1,7 @@
-//! Text formatting: token counts, durations, relative times, crumbs, model names.
-
 use super::*;
 use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
 
-/// How the CLI an account runs is drawn: the one place that knows.
 pub fn agent_look(driver: Driver) -> AgentLook {
     match driver {
         Driver::Claude => AgentLook::Claude,
@@ -14,11 +11,9 @@ pub fn agent_look(driver: Driver) -> AgentLook {
     }
 }
 
-/// The name the composer shows for a model of a chat on `account`, as the page spells it ("Sonnet
-/// 5.5"), from whatever the daemon or the settings hold: the id of a model that account lists, or else
-/// another one ("sonnet", its listed name: what it means differs between two versions of a CLI), or
-/// a claude id ("claude-sonnet-5-5", "claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]": its family
-/// and its own version). Anything else ("default", a name no account lists) is shown as it is.
+/// From whatever the daemon or the settings hold: the id of a model that account lists, or its
+/// listed name ("sonnet": what it means differs between two versions of a CLI), or a claude id
+/// ("claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]").
 pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> String {
     let raw = raw.trim();
     let id = raw.split('[').next().unwrap_or(raw);
@@ -39,7 +34,7 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     let Some(family) = rest.split('-').find(is_word) else {
         return raw.to_string();
     };
-    // Version digits: short numbers only (a date like 20250805 is not one), the first two.
+    // A date like 20250805 is no version.
     let digits: Vec<&str> = rest
         .split('-')
         .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
@@ -57,8 +52,8 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     name
 }
 
-/// What a chat on `account` shows for the model called `name`: with the account's own name behind it
-/// when another account of the same CLI comes first ("Opus 5.5 \u{b7} Claude 2").
+/// With the account's own name behind it when another account of the same CLI comes first ("Opus
+/// 5.5 \u{b7} Claude 2").
 pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
     let own = accounts.iter().find(|a| a.id == account);
     match own {
@@ -69,7 +64,6 @@ pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> S
     }
 }
 
-/// An effort level in words: the page's names, else the CLI's own word.
 pub fn effort_label(level: &str) -> String {
     match level {
         "xhigh" => "Extra high".into(),
@@ -81,7 +75,7 @@ pub fn effort_label(level: &str) -> String {
     }
 }
 
-/// `s` on one line, cut to `n` characters at a word end and ended with "…" (UX page `short`).
+/// On one line, cut to `n` characters at a word end and ended with "…".
 fn short(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n {
@@ -100,8 +94,6 @@ fn short(s: &str, n: usize) -> String {
     )
 }
 
-/// Whether a message asks for the description to be written (UX `ASK`): a "write", "update",
-/// "set", "change", "add", "rewrite" or "fill in" with the word "description" after it.
 fn asks_for_description(text: &str) -> bool {
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower
@@ -118,9 +110,8 @@ fn asks_for_description(text: &str) -> bool {
         .is_some_and(|i| words[i + 1..].contains(&"description"))
 }
 
-/// A branch's description before anyone writes one (UX `C.describe`): "Working on: " and its first
-/// message, then with more messages " · 3 turns, latest: " and the last. `messages` are the
-/// thread's messages of yours; the ones that ask for a description do not count. `None`: none left.
+/// A branch's description before anyone writes one. `messages` are yours; the ones that ask for a
+/// description do not count. `None`: none left.
 pub fn working_on(messages: &[&str]) -> Option<String> {
     let said: Vec<&str> = messages
         .iter()
@@ -136,8 +127,7 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
     Some(out.chars().take(200).collect())
 }
 
-/// Whether `stored` is what the daemon gave a branch by itself: its first message, on one line and
-/// cut at the end. (Claude's words, asked for, or the owner's are something else.)
+/// What the daemon gave a branch by itself: its first message, on one line and cut at the end.
 pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
     match stored.strip_suffix('\u{2026}') {
@@ -146,7 +136,6 @@ pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
     }
 }
 
-/// A context window: "1M", "200k".
 pub(super) fn format_window(t: u64) -> String {
     if t >= 1_000_000 {
         let m = format!("{:.1}", t as f64 / 1_000_000.);
@@ -156,8 +145,7 @@ pub(super) fn format_window(t: u64) -> String {
     }
 }
 
-/// A token count as the page writes it (`fmtT`): "512", "11.8k", "109k" (no decimal from 100k),
-/// "1.2M".
+/// "512", "11.8k", "109k", "1.2M"
 pub fn format_tokens(t: u64) -> String {
     let trim = |x: String| x.strip_suffix(".0").map_or(x.clone(), str::to_string);
     if t >= 1_000_000 {
@@ -171,7 +159,7 @@ pub fn format_tokens(t: u64) -> String {
     }
 }
 
-/// How long a turn took or has taken: "4s", "1m 12s" (whole seconds, like a shell prompt timer).
+/// "4s", "1m 12s"
 pub fn format_duration(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
     if secs < 60 {
@@ -181,7 +169,7 @@ pub fn format_duration(ms: i64) -> String {
     }
 }
 
-/// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates).
+/// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates)
 pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
     let mins = (now_ms - at_ms).max(0) / 60_000;
     match mins {
@@ -199,10 +187,8 @@ pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// From this age on a number that goes old by itself is marked as old.
 pub(super) const OLD_MS: i64 = 15 * 60_000;
 
-/// Whether a number from `at_ms` is only the last known.
 pub fn is_old(at_ms: i64, now_ms: i64) -> bool {
     now_ms - at_ms > OLD_MS
 }
@@ -258,7 +244,6 @@ mod tests {
         assert_eq!(model_display("claude-3-5-haiku-20241022"), "Haiku 3.5");
         assert_eq!(model_display("default"), "default", "unknown words stay");
         assert_eq!(model_display("gpt-5.6-sol"), "gpt-5.6-sol");
-        // Before the accounts are in, a claude id still reads.
         assert_eq!(super::model_display(&[], 1, "claude-opus-5-5"), "Opus 5.5");
     }
 
@@ -286,7 +271,6 @@ mod tests {
             "Opus 5.5",
             "of an account that does not list it"
         );
-        // What answered says its version itself.
         assert_eq!(name(1, "claude-opus-5-6"), "Opus 5.6");
     }
 

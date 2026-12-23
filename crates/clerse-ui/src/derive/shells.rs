@@ -1,6 +1,4 @@
-//! What a background shell says of itself, the same wherever it shows: on the line of the command
-//! that started it, in the list and window of its chat (`derive::sides`), in the Hub, and on the
-//! quiet line its chat gets when it ended by itself, or runs with rights that the chat gave up.
+//! What a background shell says of itself, the same wherever it shows.
 
 use clerse_protocol::{AgentStatus, PermissionMode, Shell, ShellStatus};
 use clerse_theme::components::SideMark;
@@ -9,7 +7,6 @@ use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::state::side_windows::SideKind;
 
-/// Its command as one line.
 pub fn command_line(s: &Shell) -> String {
     let first = |t: &str| {
         plain_line(
@@ -25,13 +22,11 @@ pub fn command_line(s: &Shell) -> String {
     }
 }
 
-/// The command as a tab says it: "npm run dev" is "dev".
 pub(super) fn tab_name(command: &str) -> String {
     let short = (command.strip_prefix("npm run ")).or(command.strip_prefix("npx "));
     short.filter(|s| !s.is_empty()).unwrap_or(command).into()
 }
 
-/// "running", "finished, exit 0", "failed, exit 1", "stopped".
 pub(crate) fn shell_word(s: &Shell) -> String {
     let word = match s.status {
         ShellStatus::Running => "running",
@@ -46,7 +41,6 @@ pub(crate) fn shell_word(s: &Shell) -> String {
     }
 }
 
-/// `secs` as "5s", "2m 3s", "1h 2m".
 pub(crate) fn run_time(secs: i64) -> String {
     let secs = secs.max(0);
     match (secs / 3600, secs / 60 % 60, secs % 60) {
@@ -56,7 +50,6 @@ pub(crate) fn run_time(secs: i64) -> String {
     }
 }
 
-/// How long it ran; `None` while it runs.
 pub(crate) fn shell_ran(s: &Shell) -> Option<String> {
     let end = match (s.ended_at, s.status) {
         (Some(end), _) => end,
@@ -75,11 +68,9 @@ pub(super) fn shell_mark(s: &Shell) -> SideMark {
     }
 }
 
-/// What the line of a call says whose command or agent goes on without it.
 pub(super) const IN_BACKGROUND: &str = "running in background";
 
-/// The line of the command that started `s`. The CLI has its answer at once ("runs in the
-/// background"), so by itself the line would say it is done.
+/// The CLI has its answer at once, so by itself the line would say it is done.
 pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
     row.background = Some(SideKind::Shells);
     row.time = None;
@@ -99,9 +90,9 @@ pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
     });
 }
 
-/// The quiet lines of the shells that `nodes` started: each with the index of the reply it stands
-/// under, the last one there was when the shell ended. Only of one that ended by itself, and that
-/// nobody told the CLI of but the user from here. None under a reply that is still being written.
+/// Each with the index of the reply it stands under, the last one there was when the shell ended.
+/// Only of one that ended by itself, and that nobody told the CLI of. None under a reply that is
+/// still being written.
 pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
     let Some(root) = nodes.first().and_then(|n| model.root_of(n.id)) else {
         return vec![];
@@ -118,7 +109,6 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
             let end = s.ended_at.unwrap_or(s.started_at);
             let later = |n: &&Node| n.role == Role::Assistant && n.created_at <= end;
             let at = (nodes[from..].iter().rposition(later)).map_or(from, |k| from + k);
-            // It is told to whoever answers next, or was to who answered then.
             let teller = nodes.iter().rfind(|n| n.content.shell_id == Some(s.id));
             let last = || nodes.iter().rfind(|n| n.role == Role::Assistant);
             let hears = teller.or_else(last).map_or(s.parent_node_id, |n| n.id);
@@ -135,11 +125,9 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
         .collect()
 }
 
-/// The quiet lines of the commands of Codex that a turn in Bypass left running in a chat that is in
-/// Bypass no more: each keeps the rights it was started with (ADR 0029). `chain`: all nodes of the
-/// chat, those before a `/clear` too; `shown`: what is on screen. They stand under the newest reply
-/// that is written, all at its index. A command of Claude's needs no line, only its agents do
-/// ([`agents_old_rights`]).
+/// The commands of Codex that a turn in Bypass left running in a chat that is in Bypass no more:
+/// each keeps the rights it was started with (ADR 0029). `chain`: all nodes of the chat, those
+/// before a `/clear` too; `shown`: what is on screen.
 pub(super) fn old_rights(
     model: &Model,
     head: NodeId,
@@ -159,8 +147,8 @@ pub(super) fn old_rights(
         .collect()
 }
 
-/// The chat of the window `head` if that is in Bypass no more, and the index of the newest reply shown
-/// that is written.
+/// The chat of the window `head` if that is in Bypass no more, and the index of the newest reply
+/// shown that is written.
 fn gave_bypass_up(model: &Model, head: NodeId, shown: &[&Node]) -> Option<(NodeId, usize)> {
     let given_up = (model.known_mode(head)).is_some_and(|m| m != PermissionMode::Bypass);
     let root = model.root_of(head).filter(|_| given_up)?;
@@ -176,9 +164,9 @@ fn began_in_bypass(model: &Model, cli: Driver, reply: NodeId, chain: &[&Node]) -
         && model.driver_of(reply) == cli
 }
 
-/// The same for the agents of Claude that work on in a process which was started in Bypass (ADR 0023). A
-/// Stop ends all agents of the chat, so there is one, under the last line; none while a reply runs, which
-/// it would end instead. Those that the daemon runs have a mode of their own.
+/// The same for the agents of Claude that work on in a process which was started in Bypass (ADR
+/// 0023). None while a reply runs, as a Stop would end that instead. Those that the daemon runs
+/// have a mode of their own.
 pub(super) fn agents_old_rights(
     model: &Model,
     head: NodeId,
@@ -238,7 +226,6 @@ mod tests {
         }
     }
 
-    /// A chat of two turns: reply 2 started what runs, reply 4 came at 5 s.
     fn chat(shells: Vec<Shell>) -> Model {
         let mut m = crate::state::tests::model();
         m.nodes = vec![
@@ -298,7 +285,6 @@ mod tests {
         assert_eq!(lines(&m, 2), [line(1)], "started before a /clear");
         m.nodes[3].status = NodeStatus::Streaming;
         assert_eq!(lines(&m, 0), [line(1)]);
-        // One that a turn in Auto started, and one of Claude's.
         m.nodes[0].content.permission_mode = Some(PermissionMode::Auto);
         assert_eq!(lines(&m, 0), []);
         m.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
@@ -323,7 +309,6 @@ mod tests {
             n.account_id = 4;
         }
         assert_eq!(hears(&m), "Codex");
-        // Told to Claude, and Codex went on after that.
         m.nodes[2].account_id = 1;
         m.nodes[2].content.shell_id = Some(3);
         assert_eq!(hears(&m), "Claude");
@@ -343,7 +328,6 @@ mod tests {
             ],
             "under the reply that was the last one then"
         );
-        // Claude heard of one by itself; the user had the other told.
         let told = |id, st| Shell {
             told: true,
             ..shell(id, st)
@@ -353,7 +337,6 @@ mod tests {
             m.apply(clerse_protocol::Event::ShellUpdated { shell });
         }
         assert_eq!(lines(&m), [(3, "npm run s4 failed, exit 1".into(), true)]);
-        // It waits for the end of the reply; one that ended before that reply stays where it was.
         let early = Shell {
             ended_at: Some(4_000),
             ..shell(6, Done)

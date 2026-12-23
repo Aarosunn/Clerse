@@ -1,9 +1,5 @@
-//! The context panel's numbers (UX page `ctxRows` / `ctxDraw`): the daemon's snapshot of what fills
-//! the model's window, turned into the theme's [`ContextData`]. Pure.
-//!
-//! The daemon sends the CLI's own categories and ids; this picks each one's colour and icon, sorts
-//! the used ones biggest first, puts the Views linked to the chat among them, and sets the
-//! deferred, free and reserved rows apart below.
+//! The context panel's numbers: the daemon's snapshot of what fills the model's window, as the
+//! theme's [`ContextData`]. The categories and ids are the CLI's own.
 
 use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
 use clerse_theme::{
@@ -14,14 +10,10 @@ use clerse_theme::{
 
 use super::{format_tokens, format_window};
 
-/// The name of the row for the Views linked to the chat (UX "View (linked)").
 pub const LINKED_ROW: &str = "View (linked)";
 
-/// From this share of the window the CLI is about to compact (page `warn`).
 const WARN_AT: f64 = 0.75;
 
-/// The colour and icon of a category, by the CLI's id (else its name): the page's own seven, and a
-/// quiet grey for one a newer CLI adds.
 fn look(c: &ContextCategory) -> (u32, Icon) {
     let key =
         c.id.clone()
@@ -50,14 +42,13 @@ fn look(c: &ContextCategory) -> (u32, Icon) {
 /// What a CLI said of the window after its last full answer.
 #[derive(Clone, Copy)]
 pub(super) enum Since {
-    /// All that fills it.
     All(u64),
     /// What the chat takes of it, now that it was summarised.
     Chat(u64),
 }
 
-/// `u` with what was said since: only the chat grew or shrank, the rest is as it was. `None`: `u` does
-/// not say how much of it the chat was, and that is needed.
+/// Only the chat grew or shrank. `None`: `u` does not say how much of it the chat was, and that is
+/// needed.
 pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage> {
     let mut u = u.clone();
     let row = |u: &ContextUsage, is: fn(&ContextCategory) -> bool| {
@@ -84,12 +75,9 @@ pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage>
     Some(u)
 }
 
-/// The panel for one chat.
-///
 /// `snapshot` is the daemon's breakdown at the end of the last finished turn; without it the
-/// header-only numbers (`tokens`, from the last `result`) stand alone, and without those too the
-/// chat has had no turn. `window` is the model's window when no snapshot says it, `linked` the
-/// tokens of the Views linked to the chat (they ride its next turn), `model` its display name.
+/// header-only `tokens` stand alone. `window` counts when no snapshot says it, `linked` are the
+/// tokens of the Views linked to the chat (they ride its next turn).
 pub fn context_data(
     snapshot: Option<&ContextUsage>,
     tokens: Option<u64>,
@@ -176,7 +164,6 @@ pub fn context_data(
         .collect();
     let mut sizes: Vec<u64> = used.iter().map(|(_, t)| *t).collect();
     if linked > 0 {
-        // Among the others by size, as the page sorts it.
         let at = sizes
             .iter()
             .position(|t| *t < linked)
@@ -303,7 +290,6 @@ mod tests {
         d.rows.iter().map(|r| r.name.as_str()).collect()
     }
 
-    /// A CLI that gives totals only: its window and its tokens, and no made-up rows.
     #[test]
     fn a_snapshot_without_categories_is_its_totals_and_says_so() {
         let mut s = snap(20_000, 100_000, vec![]);
@@ -353,7 +339,6 @@ mod tests {
             dim,
             ["Tools (deferred)", "Free", "Reserved for auto-compact"]
         );
-        // The bar: a segment per used row, then free, then the hatched reserve.
         let kinds: Vec<_> = d.bar.iter().map(|b| b.kind).collect();
         assert_eq!(
             kinds,
