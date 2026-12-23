@@ -584,13 +584,17 @@ impl Model {
             return vec![];
         }
         self.reloaded();
-        let mut calls = match first && self.nodes_of == Some(project_id) {
+        let opened = self.nodes_of != Some(project_id);
+        let mut calls = match first && !opened {
             true => self.context_of_ended(&nodes),
             false => vec![],
         };
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.reorder();
+        if opened {
+            calls.extend(self.context_of_windows());
+        }
         self.settle_lost_sends(project_id);
         self.first_mode_moves();
         if self.first_message.is_none() {
@@ -625,6 +629,28 @@ impl Model {
         (nodes.iter())
             .filter(|n| over(n) && !known.contains(&n.id))
             .map(|n| Call::ContextUsage { node_id: n.id })
+            .collect()
+    }
+
+    /// How full every window is, for its meter: its last reply, the last whole one if that failed (it
+    /// may have no number), and of a branch the reply it goes on from.
+    fn context_of_windows(&self) -> Vec<Call> {
+        let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
+        let mut asked = HashSet::new();
+        for t in crate::derive::threads(&self.nodes) {
+            let from = t.from.and_then(|id| self.index_of(id));
+            let above = std::iter::successors(from.map(|i| &self.nodes[i]), |n| {
+                Some(&self.nodes[self.index_of(n.parent_id?)?])
+            });
+            let own = || t.nodes.iter().rev().map(|&i| &self.nodes[i]).filter(over);
+            asked.extend(own().next().map(|n| n.id));
+            asked.extend(own().find(|n| n.status == NodeStatus::Done).map(|n| n.id));
+            asked.extend((above.filter(over)).next().map(|n| n.id));
+        }
+        let mut asked: Vec<_> = asked.into_iter().collect();
+        asked.sort_unstable();
+        (asked.into_iter())
+            .map(|node_id| Call::ContextUsage { node_id })
             .collect()
     }
 

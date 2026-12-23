@@ -1426,6 +1426,42 @@ fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     assert_eq!(m.on_response(&list, Ok(json!(nodes))), [usage]);
 }
 
+/// The meters were empty until one was clicked, although the daemon knows the numbers.
+#[test]
+fn the_context_of_every_window_is_read_when_a_workspace_opens() {
+    let mut m = Model::new("/p");
+    m.on_connected();
+    m.project = Some(1);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+        node(5, Some(2), Role::User),
+        node(6, Some(5), Role::Assistant),
+        node(7, None, Role::User),
+        node(8, Some(7), Role::Assistant),
+    ];
+    nodes[3].status = NodeStatus::Error;
+    nodes[4].content.branch_head = true;
+    nodes[7].status = NodeStatus::Streaming;
+    let list = Call::NodeList { project_id: 1 };
+    let asked = |calls: Vec<Call>| {
+        let of = |c: &Call| match c {
+            Call::ContextUsage { node_id } => Some(*node_id),
+            _ => None,
+        };
+        calls.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    // Of the chat its failed reply and the whole one before it, which the branch goes on from too;
+    // the reply that runs says its own when it ends.
+    assert_eq!(asked(m.on_response(&list, Ok(json!(nodes)))), [2, 4, 6]);
+    assert!(
+        asked(m.on_response(&list, Ok(json!(nodes)))).is_empty(),
+        "once"
+    );
+}
+
 /// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
 #[test]
 fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
