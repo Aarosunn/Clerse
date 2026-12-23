@@ -94,12 +94,10 @@ impl Workbench {
             || self.add_open
             || self.switcher.is_some()
             || self.controls.open.is_some()
-            || self.splash.is_some();
-        if !self.on_canvas()
-            || self.scene.is_expanded()
-            || modal
-            || !matches!(l.model.mode, Mode::Normal | Mode::Modal)
-        {
+            || self.splash.is_some()
+            || self.link.is_open()
+            || l.model.mode == Mode::AddProject;
+        if !self.on_canvas() || self.scene.is_expanded() || modal {
             return vec![];
         }
         let Some(chat) = l.selected_section() else {

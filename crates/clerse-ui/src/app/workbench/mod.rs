@@ -184,6 +184,7 @@ pub struct Workbench {
     pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) pending_flash: Option<PendingFlash>,
     pub(crate) radial: crate::popups::radial::Radial,
+    pub(crate) link: crate::popups::LinkPopup,
     pub(crate) folder_picker: fn() -> Result<Option<String>, String>,
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     pub(crate) expand_on_open: bool,
@@ -388,6 +389,7 @@ impl Workbench {
             }
         })
         .detach();
+        Self::hear_link_presses(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
         Workbench {
@@ -487,6 +489,7 @@ impl Workbench {
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
+            link: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
             left_slide: None,
@@ -893,6 +896,7 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(self.shell_ask_overlay(win_h, cx))
+            .children(self.link_card(cx))
             .children(splash)
             .children(hold_cursor)
             .child(release::anywhere(cx));

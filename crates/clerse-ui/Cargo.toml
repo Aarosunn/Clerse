@@ -35,6 +35,7 @@ gpui.workspace = true
 futures.workspace = true
 pulldown-cmark.workspace = true
 base64 = "0.22"
+url = "2.5"
 # The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
 # pictures). The version and formats gpui already builds. MIT/Apache.
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
