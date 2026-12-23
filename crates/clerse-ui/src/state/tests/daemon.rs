@@ -1535,3 +1535,39 @@ fn a_piece_that_came_after_a_gap_waits_for_the_list() {
     m.apply(think(0, "early", 0));
     assert_eq!(thinking(&m)[0].text, "early");
 }
+
+/// Every other end of a request is the user's answer, and the tool's line shows that.
+#[test]
+fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
+    use PermissionOutcome::{Allowed, Cancelled, Deferred, Denied, TimedOut};
+    let after = |outcome, reason: &str, message: Option<&str>| {
+        let mut m = model();
+        m.status = "as it was".into();
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: outcome == Allowed,
+            reason: reason.into(),
+            tool_use_id: None,
+            outcome: Some(outcome),
+            resolved_at: Some(9),
+            message: message.map(str::to_owned),
+        });
+        (m.status.clone(), m.status_scope())
+    };
+    for (outcome, reason, message) in [
+        (Allowed, "allowed", None),
+        (Allowed, "Bash is always allowed for this project", None),
+        (Denied, "denied", None),
+        (Denied, "use rg", Some("use rg")),
+        (Deferred, "deferred", None),
+    ] {
+        let as_it_was = ("as it was".to_owned(), None);
+        assert_eq!(after(outcome, reason, message), as_it_was, "{reason}");
+    }
+    for (outcome, reason) in [(TimedOut, "timed out"), (Cancelled, "no longer asked")] {
+        // The request of `permission` is node 2's.
+        let said = (format!("denied: {reason}"), Some(2));
+        assert_eq!(after(outcome, reason, None), said);
+    }
+}
