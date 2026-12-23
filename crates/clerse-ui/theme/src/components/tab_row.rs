@@ -365,7 +365,7 @@ fn row_tab(
             .keeps_press()
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
-                on(TabRowHit::Close(id), w, cx)
+                on(TabRowHit::Close(id), w, cx);
             })
             .child(icon(Icon::X, u(11.), ink))
             .map(|d| match shown {
@@ -376,7 +376,7 @@ fn row_tab(
                     .top(u(3.))
                     .bg(color(STACK_TAB_HOVER_FILL))
                     .invisible()
-                    .group_hover(group.clone(), |s| s.visible()),
+                    .group_hover(group.clone(), gpui::Styled::visible),
             })
     };
     let on = on.clone();
@@ -418,7 +418,7 @@ fn row_tab(
                     .left_0()
                     .size_full()
                     .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
+                    .group_hover(group.clone(), gpui::Styled::visible)
                     .child(shape(color(STACK_TAB_HOVER_FILL))),
             )
         })
@@ -450,7 +450,7 @@ fn row_tab(
                 2 => TabRowHit::Rename(id),
                 _ => TabRowHit::Show(id),
             };
-            on(hit, w, cx)
+            on(hit, w, cx);
         });
     let slot = match shown {
         true => div().flex_none(),

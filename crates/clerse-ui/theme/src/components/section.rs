@@ -182,7 +182,7 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
         })
         .on_mouse_down(MouseButton::Left, move |e, w, cx| {
             cx.stop_propagation();
-            on(SectionHit::Gutter(i), e, w, cx)
+            on(SectionHit::Gutter(i), e, w, cx);
         })
         .child(if beside {
             bar.w(u(3.)).h(u(44.))
@@ -201,7 +201,7 @@ impl RenderOnce for SectionFrame {
             let through = |cell: Rc<std::cell::RefCell<SectionHandler>>| -> SectionHandler {
                 Rc::new(move |hit, e, w, cx| {
                     let on = cell.borrow().clone();
-                    on(hit, e, w, cx)
+                    on(hit, e, w, cx);
                 })
             };
             let on = window.with_global_id(id.clone(), |_, window| {
@@ -324,12 +324,12 @@ impl Shows {
                 MouseButton::Left,
                 move |e, w, cx| {
                     cx.stop_propagation();
-                    press(SectionHit::Title, e, w, cx)
+                    press(SectionHit::Title, e, w, cx);
                 },
             );
             let edge = on.clone();
             let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
-                edge(SectionHit::Edge(z), e, w, cx)
+                edge(SectionHit::Edge(z), e, w, cx);
             });
             out = out
                 .children(

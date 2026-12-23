@@ -25,7 +25,7 @@ mod counting {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    pub static COUNT: AtomicU64 = AtomicU64::new(0);
+    pub(super) static COUNT: AtomicU64 = AtomicU64::new(0);
 
     #[cfg(test)]
     thread_local! {
@@ -44,8 +44,10 @@ mod counting {
     #[global_allocator]
     static ALLOCATOR: Counting = Counting;
 
-    // SAFETY: every call goes to `System` unchanged, which upholds the contract; the only thing
-    // added are counters. `unsafe` because `GlobalAlloc` can be implemented no other way.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "every call goes to `System` unchanged, which upholds the contract of `GlobalAlloc`"
+    )]
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             COUNT.fetch_add(1, Ordering::Relaxed);

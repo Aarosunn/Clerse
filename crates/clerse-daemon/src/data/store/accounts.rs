@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct AccountRow {
+pub(crate) struct AccountRow {
     pub id: AccountId,
     pub driver: Driver,
     pub name: String,
@@ -14,13 +14,13 @@ pub struct AccountRow {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ModelList {
+pub(crate) struct ModelList {
     pub offered: Vec<Model>,
     pub older: Vec<Model>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModelsSaid {
+pub(crate) struct ModelsSaid {
     pub build: Option<String>,
     pub ask_again_at: i64,
     pub list: ModelList,
@@ -44,19 +44,19 @@ pub(super) fn driver(r: &Row, i: usize) -> DbResult<Driver> {
 }
 
 impl Store {
-    pub fn accounts(&self) -> DbResult<Vec<AccountRow>> {
+    pub(crate) fn accounts(&self) -> DbResult<Vec<AccountRow>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!("{ACCOUNT_SELECT} ORDER BY id"))?;
         stmt.query_map([], from_row)?.collect()
     }
 
-    pub fn account(&self, id: AccountId) -> DbResult<Option<AccountRow>> {
+    pub(crate) fn account(&self, id: AccountId) -> DbResult<Option<AccountRow>> {
         self.db()
             .query_row(&format!("{ACCOUNT_SELECT} WHERE id = ?1"), [id], from_row)
             .optional()
     }
 
-    pub fn add_account(&self, a: &AccountRow) -> DbResult<AccountId> {
+    pub(crate) fn add_account(&self, a: &AccountRow) -> DbResult<AccountId> {
         let db = self.db();
         db.execute(
             "INSERT INTO accounts (driver, name, bin, config_dir) VALUES (?1, ?2, ?3, ?4)",
@@ -65,7 +65,7 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    pub fn save_account(&self, a: &AccountRow) -> DbResult<()> {
+    pub(crate) fn save_account(&self, a: &AccountRow) -> DbResult<()> {
         self.db().execute(
             "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
                  usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END,
@@ -76,7 +76,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn usage_limits(&self) -> DbResult<Vec<AccountUsage>> {
+    pub(crate) fn usage_limits(&self) -> DbResult<Vec<AccountUsage>> {
         let db = self.db();
         let mut stmt =
             db.prepare("SELECT usage_json FROM accounts WHERE usage_json IS NOT NULL ORDER BY id")?;
@@ -86,7 +86,7 @@ impl Store {
             .collect())
     }
 
-    pub fn save_usage_limits(&self, u: &AccountUsage) -> DbResult<()> {
+    pub(crate) fn save_usage_limits(&self, u: &AccountUsage) -> DbResult<()> {
         self.db().execute(
             "UPDATE accounts SET usage_json = ?2 WHERE id = ?1",
             params![u.account_id, to_json(u)],
@@ -94,7 +94,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn models_said(&self, id: AccountId) -> DbResult<Option<ModelsSaid>> {
+    pub(crate) fn models_said(&self, id: AccountId) -> DbResult<Option<ModelsSaid>> {
         let json: Option<Option<String>> = (self.db())
             .query_row(
                 "SELECT models_json FROM accounts WHERE id = ?1",
@@ -105,7 +105,7 @@ impl Store {
         Ok(json.flatten().and_then(|j| serde_json::from_str(&j).ok()))
     }
 
-    pub fn save_models_said(&self, id: AccountId, said: &ModelsSaid) -> DbResult<()> {
+    pub(crate) fn save_models_said(&self, id: AccountId, said: &ModelsSaid) -> DbResult<()> {
         self.db().execute(
             "UPDATE accounts SET models_json = ?2 WHERE id = ?1",
             params![id, to_json(said)],

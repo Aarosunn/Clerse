@@ -30,7 +30,7 @@ fn new_picks_a_folder_adds_it_and_an_existing_canvas_opens_after_the_toast(
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(&add, Ok(json!(p)));
             l.send_all(next);
-        })
+        });
     });
     cx.run_until_parked();
     let view =

@@ -282,12 +282,12 @@ fn a_canvas_opened_at_a_chat_shows_it_wherever_its_camera_was(cx: &mut TestAppCo
                 l.model.on_response(&list, Ok(json!(nodes)));
                 drop(l.model.key("enter"));
                 assert_eq!(l.model.project, Some(1));
-            })
+            });
         });
         draw(cx);
         let answer = |cx: &mut VisualTestContext, call: Call, v: serde_json::Value| {
             wb.update_in(cx, |t, w, cx| {
-                t.with_live(w, cx, |l| drop(l.model.on_response(&call, Ok(v))))
+                t.with_live(w, cx, |l| drop(l.model.on_response(&call, Ok(v))));
             });
             draw(cx);
         };

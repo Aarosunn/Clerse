@@ -61,7 +61,7 @@ fn a_new_views_window_puts_the_expanded_chat_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     assert_eq!(expanded(&wb, cx), Some(1));
-    wb.update(cx, |t, cx| t.add_views_window(cx));
+    wb.update(cx, super::super::Workbench::add_views_window);
     assert_eq!(expanded(&wb, cx), None);
     fits_section(&wb, cx, 1);
     wb.read_with(cx, |t, _| {
@@ -123,7 +123,7 @@ fn an_expanded_chat_refuses_head_drag_reset_and_fold(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     let at = point(px(800.), px(80.));
     wb.update_in(cx, |t, w, cx| {
-        t.win_event(WinEvent::Hold(1, HitZone::Head, at), w, cx)
+        t.win_event(WinEvent::Hold(1, HitZone::Head, at), w, cx);
     });
     assert!(
         wb.read_with(cx, |t, _| t.win_hold.is_none()),

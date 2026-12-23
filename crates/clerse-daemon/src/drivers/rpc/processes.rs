@@ -3,11 +3,11 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
-pub type Login = (PathBuf, Option<PathBuf>);
+pub(crate) type Login = (PathBuf, Option<PathBuf>);
 
 type Place<C> = Arc<tokio::sync::Mutex<Weak<C>>>;
 
-pub struct Processes<C>(Mutex<HashMap<Login, Place<C>>>);
+pub(crate) struct Processes<C>(Mutex<HashMap<Login, Place<C>>>);
 
 impl<C> Default for Processes<C> {
     fn default() -> Self {
@@ -16,14 +16,17 @@ impl<C> Default for Processes<C> {
 }
 
 impl<C> Processes<C> {
-    pub async fn get<E, F: Future<Output = Result<C, E>>>(
+    pub(crate) async fn get<E, F: Future<Output = Result<C, E>>>(
         &self,
         login: Login,
         alive: impl Fn(&C) -> bool,
         start: impl FnOnce() -> F,
     ) -> Result<Arc<C>, E> {
         let place = {
-            let mut places = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut places = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             places.entry(login).or_default().clone()
         };
         let mut running = place.lock().await;

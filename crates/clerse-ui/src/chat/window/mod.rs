@@ -345,7 +345,7 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         move |_, w, cx| {
             cx.stop_propagation();
-            on(ev.clone(), w, cx)
+            on(ev.clone(), w, cx);
         }
     }
     pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {

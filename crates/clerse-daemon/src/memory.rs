@@ -28,7 +28,7 @@ pub(crate) async fn give_back(app: Arc<App>) {
             eprintln!("clerse-daemon: could not give back the pages of the program: {e}");
         }
     })
-    .await
+    .await;
 }
 
 async fn rest(app: &App, page_out: impl Fn()) {
@@ -135,8 +135,10 @@ pub(crate) mod counted {
         });
     }
 
-    // SAFETY: every call goes to `System` unchanged, which upholds the contract; only counters are
-    // added. `unsafe` because `GlobalAlloc` can be implemented no other way.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "every call goes to `System` unchanged, which upholds the contract of `GlobalAlloc`"
+    )]
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             add(layout.size() as isize);
@@ -199,7 +201,7 @@ mod tests {
             rest(&resting, || {
                 count.fetch_add(1, Ordering::SeqCst);
             })
-            .await
+            .await;
         });
         let given = || given.load(Ordering::SeqCst);
         app.worked.notify_one();

@@ -10,33 +10,33 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::time::timeout;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum End {
+pub(crate) enum End {
     Closed(Exit),
     TooSlow,
     Replaced,
 }
 
-pub struct Patience {
+pub(crate) struct Patience {
     left: Duration,
     at: Instant,
 }
 
 impl Patience {
-    pub fn new(stall: Duration) -> Self {
+    pub(crate) fn new(stall: Duration) -> Self {
         Self {
             left: stall * 2,
             at: Instant::now(),
         }
     }
 
-    pub fn left(&mut self, stall: Duration, now: Instant) -> Duration {
+    pub(crate) fn left(&mut self, stall: Duration, now: Instant) -> Duration {
         let passed = now.saturating_duration_since(self.at);
         self.left = (self.left + passed / 4).min(stall * 2);
         self.at = now;
         self.left
     }
 
-    pub fn spend(&mut self, waited: Duration, now: Instant) {
+    pub(crate) fn spend(&mut self, waited: Duration, now: Instant) {
         self.left = self.left.saturating_sub(waited);
         self.at = now;
     }
@@ -44,7 +44,7 @@ impl Patience {
 
 type Queued<M> = (M, Option<OwnedSemaphorePermit>);
 
-pub struct Slot<M> {
+pub(crate) struct Slot<M> {
     queue: mpsc::Sender<Queued<M>>,
     room: Arc<Semaphore>,
     bytes: usize,
@@ -68,7 +68,7 @@ impl<M> Clone for Slot<M> {
     }
 }
 
-pub struct Inbox<M> {
+pub(crate) struct Inbox<M> {
     queue: mpsc::Receiver<Queued<M>>,
     first: mpsc::UnboundedReceiver<M>,
     waiting: Arc<watch::Sender<usize>>,
@@ -76,7 +76,7 @@ pub struct Inbox<M> {
     end: Arc<OnceLock<End>>,
 }
 
-pub fn inbox<M>(limits: &Limits) -> (Slot<M>, Inbox<M>) {
+pub(crate) fn inbox<M>(limits: &Limits) -> (Slot<M>, Inbox<M>) {
     let (queue, messages) = mpsc::channel(limits.queue.max(1));
     let bytes = limits.queue_bytes.clamp(1, u32::MAX as usize);
     let (first, jumped) = mpsc::unbounded_channel();
@@ -102,27 +102,27 @@ pub fn inbox<M>(limits: &Limits) -> (Slot<M>, Inbox<M>) {
 }
 
 impl<M> Slot<M> {
-    pub fn belongs_to(&self, inbox: &Inbox<M>) -> bool {
+    pub(crate) fn belongs_to(&self, inbox: &Inbox<M>) -> bool {
         Arc::ptr_eq(&self.end, &inbox.end)
     }
 
-    pub fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.end, &other.end)
     }
 
-    pub fn end(&self, why: End) {
+    pub(crate) fn end(&self, why: End) {
         let _ = self.end.set(why);
     }
 
-    pub fn jump(&self, message: M) {
+    pub(crate) fn jump(&self, message: M) {
         let _ = self.first.send(message);
     }
 
-    pub fn unread(&self) -> bool {
+    pub(crate) fn unread(&self) -> bool {
         *self.waiting.borrow() > 0
     }
 
-    pub async fn all_read(&self) {
+    pub(crate) async fn all_read(&self) {
         let mut waiting = self.waiting.subscribe();
         tokio::select! {
             _ = waiting.wait_for(|n| *n == 0) => {}
@@ -130,7 +130,7 @@ impl<M> Slot<M> {
         }
     }
 
-    pub async fn queue(&self, message: M, limit: Duration) -> bool {
+    pub(crate) async fn queue(&self, message: M, limit: Duration) -> bool {
         self.waiting.send_modify(|n| *n += 1);
         let sent = (self.queue.send_timeout((message, None), limit).await).is_ok();
         if !sent {
@@ -140,7 +140,7 @@ impl<M> Slot<M> {
         sent
     }
 
-    pub async fn deliver(&self, message: M, link: &Link) -> bool {
+    pub(crate) async fn deliver(&self, message: M, link: &Link) -> bool {
         self.waiting.send_modify(|n| *n += 1);
         let stall = link.limits.stall;
         let half_free = |free: usize, all: usize| free * 2 >= all;
@@ -184,7 +184,7 @@ impl<M> Slot<M> {
 }
 
 impl<M> Inbox<M> {
-    pub async fn next(&mut self) -> Result<M, End> {
+    pub(crate) async fn next(&mut self) -> Result<M, End> {
         if std::mem::take(&mut self.taking) {
             self.waiting.send_modify(|n| *n -= 1);
         }

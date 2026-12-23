@@ -16,15 +16,15 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use crate::drivers::rpc::event::{
+pub(super) use crate::drivers::rpc::event::{
     Ask, AskKind, Event, Failure, FailureKind, InputOption, InputQuestion, Status, Tokens, ToolEnd,
     ToolOutcome, ToolStart, TurnEnd,
 };
-pub use clerse_protocol::ToolKind;
+pub(super) use clerse_protocol::ToolKind;
 
 const ENDED_KEPT: usize = 64;
 
-pub struct Translator {
+pub(super) struct Translator {
     turns: u64,
     running: bool,
     woke: bool,
@@ -77,7 +77,7 @@ struct Tool {
 }
 
 impl Translator {
-    pub fn new(settings: &Settings) -> Self {
+    pub(super) fn new(settings: &Settings) -> Self {
         Self {
             turns: 0,
             running: false,
@@ -96,7 +96,7 @@ impl Translator {
         }
     }
 
-    pub fn push(&mut self, said: Said, out: &mut VecDeque<Event>) {
+    pub(super) fn push(&mut self, said: Said, out: &mut VecDeque<Event>) {
         if said.in_turn && !self.running && !matches!(said.message, Message::AskGone { .. }) {
             self.running = true;
             self.woke = false;

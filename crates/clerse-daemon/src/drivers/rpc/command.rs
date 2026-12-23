@@ -2,13 +2,13 @@ use std::ffi::{OsStr, OsString};
 use std::process::Stdio;
 use tokio::process::Command;
 
-pub struct EnvRules {
+pub(crate) struct EnvRules {
     pub prefixes: &'static [&'static str],
     pub keep: &'static [&'static str],
 }
 
 impl EnvRules {
-    pub fn apply(&self, cmd: &mut Command, inherited: impl Iterator<Item = OsString>) {
+    pub(crate) fn apply(&self, cmd: &mut Command, inherited: impl Iterator<Item = OsString>) {
         crate::drivers::process::scrub_inherited_env(cmd);
         for key in inherited {
             let name = key.to_string_lossy();
@@ -21,7 +21,7 @@ impl EnvRules {
     }
 }
 
-pub fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
+pub(crate) fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
     let mut cmd = Command::new(bin);
     rules.apply(&mut cmd, std::env::vars_os().map(|(k, _)| k));
     cmd.stdin(Stdio::null())
@@ -31,15 +31,15 @@ pub fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
     cmd
 }
 
-pub fn serve(cmd: &mut Command) {
+pub(crate) fn serve(cmd: &mut Command) {
     cmd.stdin(Stdio::piped());
     #[cfg(unix)]
     cmd.process_group(0);
 }
 
-pub type Numbers = (u32, u32, u32);
+pub(crate) type Numbers = (u32, u32, u32);
 
-pub fn version_in(text: &str) -> Option<(Numbers, &str)> {
+pub(crate) fn version_in(text: &str) -> Option<(Numbers, &str)> {
     text.split_whitespace().find_map(|word| {
         let word = word.trim_start_matches('v');
         let numbers = word.split(['-', '+']).next()?;
@@ -49,14 +49,14 @@ pub fn version_in(text: &str) -> Option<(Numbers, &str)> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tested {
+pub(crate) enum Tested {
     Yes,
     Older,
     Newer,
 }
 
 impl Tested {
-    pub fn within((major, minor, _): Numbers, range: ((u32, u32), (u32, u32))) -> Self {
+    pub(crate) fn within((major, minor, _): Numbers, range: ((u32, u32), (u32, u32))) -> Self {
         if (major, minor) < range.0 {
             Self::Older
         } else if (major, minor) > range.1 {

@@ -46,7 +46,9 @@ fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.first() {
-                Some(Item::User { attempts, .. }) => attempts.first().map(|a| a.label()),
+                Some(Item::User { attempts, .. }) => attempts
+                    .first()
+                    .map(clerse_theme::components::Attempts::label),
                 _ => None,
             },
             _ => None,
@@ -97,7 +99,7 @@ fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_pro
                 Ok(json!({"user_node": user, "assistant_node": answer})),
             );
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
     stands(wb, cx, 1, 3);
@@ -179,7 +181,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
             t.with_live(w, cx, |l| {
                 assert_eq!(l.model.on_response(call, Ok(value)), []);
                 l.dirty = true;
-            })
+            });
         });
         draw(cx);
     };
@@ -201,7 +203,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
             t.with_live(w, cx, |l| {
                 let calls = if back { l.model.undo() } else { l.model.redo() };
                 l.send_all(calls);
-            })
+            });
         });
         sent(&wb, cx)
     };
@@ -345,7 +347,7 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
     let (wb, cx) = open_said(cx);
     let save = |cx: &mut VisualTestContext| {
         wb.update_in(cx, |t, w, cx| {
-            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, w, cx)
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, w, cx);
         });
         cx.run_until_parked();
     };
@@ -354,7 +356,7 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
             t.with_live(w, cx, |l| match on {
                 true => drop(l.model.on_connected()),
                 false => l.model.on_disconnected("gone"),
-            })
+            });
         });
         cx.run_until_parked();
     };
@@ -441,7 +443,7 @@ fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppConte
         cx.simulate_input("three");
         assert_eq!(boxed(&wb, cx), "three");
         wb.update_in(cx, |t, _, cx| {
-            t.input.update(cx, |i, _| i.fill(String::new()))
+            t.input.update(cx, |i, _| i.fill(String::new()));
         });
     }
 }
@@ -479,7 +481,7 @@ fn another_workspace_does_not_leave_the_keys_in_an_editor_of_the_last(cx: &mut T
         assert!(composer || canvas, "{mode:?}");
         open_workspace(&wb, cx, 1, &nodes);
         wb.update_in(cx, |t, w, cx| {
-            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx);
         });
     }
 }
@@ -503,7 +505,7 @@ fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&made, Ok(new));
-        })
+        });
     });
     draw(cx);
     let typing = wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w));
@@ -632,7 +634,7 @@ fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAp
                 l.model.on_lost(9, &calls[0]);
                 l.model.on_closed("socket closed");
                 l.model.on_connected();
-            })
+            });
         });
         draw(cx);
         assert!(!editing(&wb, cx), "not known yet");
@@ -642,13 +644,13 @@ fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAp
                 nodes[1].content.display_text = arrived.then(|| text.into());
                 let list = Call::NodeList { project_id: 1 };
                 l.model.on_response(&list, Ok(json!(nodes)));
-            })
+            });
         });
         draw(cx);
         let there = edit_text(&wb, cx);
         assert_eq!(there.as_deref(), (!arrived).then_some(text));
         wb.update_in(cx, |t, w, cx| {
-            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx);
         });
         draw(cx);
         assert!(!editing(&wb, cx), "once");
@@ -887,7 +889,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
                 .on_response(&made, Ok(json!(heads_branch(node(5, Some(4), Role::User)))));
             l.model.select(Some(5));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     let (title, rows, crumb) = wb.read_with(cx, |t, _| {

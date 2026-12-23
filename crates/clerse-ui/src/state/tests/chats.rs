@@ -377,7 +377,7 @@ fn a_change_refused_after_another_windows_goes_on_top_of_it() {
         layout: layout.clone(),
     };
     assert_eq!(again, vec![set(&both)]);
-    assert_eq!(m.layout, Some(both.clone()));
+    assert_eq!(m.layout, Some(both));
     assert!(m.layout_came);
     m.on_response(&again[0], Ok(json!(null)));
     let back = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 9.);

@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 
-pub fn config(dir: &Path, socket: &str, db: &str) -> Config {
+pub(crate) fn config(dir: &Path, socket: &str, db: &str) -> Config {
     Config {
         socket: dir.join(socket),
         db_path: dir.join(db),

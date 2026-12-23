@@ -92,11 +92,11 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
     let down = {
         let (tx, value_at) = (tx.clone(), value_at.clone());
         move |e: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-            tx.sheet(SheetAction::DragTo(value_at(e.position.x)), cx)
+            tx.sheet(SheetAction::DragTo(value_at(e.position.x)), cx);
         }
     };
     let follow = {
-        let (tx, value_at, b) = (tx.clone(), value_at, bounds.clone());
+        let (tx, value_at, b) = (tx.clone(), value_at, bounds);
         canvas(
             move |bd, _, _| b.set(bd),
             move |_, _, window, _| {
@@ -105,9 +105,9 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
                 }
                 let (t1, v1) = (tx.clone(), value_at.clone());
                 window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
-                    t1.sheet(SheetAction::DragTo(v1(e.position.x)), cx)
+                    t1.sheet(SheetAction::DragTo(v1(e.position.x)), cx);
                 });
-                let (t2, v2) = (tx.clone(), value_at.clone());
+                let (t2, v2) = (tx.clone(), value_at);
                 window.on_mouse_event(move |e: &MouseUpEvent, _, w, cx| {
                     if e.button == MouseButton::Left {
                         t2.sheet(SheetAction::DragEnd, cx);

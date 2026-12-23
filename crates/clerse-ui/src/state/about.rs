@@ -4,7 +4,7 @@ use super::*;
 
 pub const DESCRIPTION_MAX: usize = 200;
 
-pub fn edited(stored: &str, typed: &str) -> Option<String> {
+pub(super) fn edited(stored: &str, typed: &str) -> Option<String> {
     let text: String = typed.trim().chars().take(DESCRIPTION_MAX).collect();
     let text = text.trim_end();
     (text != stored).then(|| text.to_owned())

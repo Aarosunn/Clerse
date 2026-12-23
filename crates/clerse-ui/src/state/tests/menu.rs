@@ -457,10 +457,7 @@ fn the_menu_loads_the_collection_list_and_keeps_it_current() {
         name: "Work".into(),
         position: 1,
     };
-    let calls = m.on_response(
-        &Call::CollectionList {},
-        Ok(json!([inbox.clone(), work.clone()])),
-    );
+    let calls = m.on_response(&Call::CollectionList {}, Ok(json!([inbox, work])));
     assert!(calls.is_empty());
     assert_eq!(m.collections, [inbox.clone(), work.clone()]);
     assert_eq!(m.menu_live(0).collections, m.collections);
@@ -497,7 +494,7 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
         kind: crate::fixtures::kind_of("Bash"),
         created_at: 1_700,
     };
-    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule.clone()])));
+    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule])));
     m.on_response(&get, Ok(json!("stop")));
     let l = m.menu_live(0);
     assert_eq!(

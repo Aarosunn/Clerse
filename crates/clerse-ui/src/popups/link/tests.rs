@@ -135,7 +135,7 @@ fn a_press_that_moves_is_no_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_text_box_keeps_its_text_and_the_keys_stay_out_of_it(cx: &mut TestAppContext) {
     let (wb, cx) = open("See [this](https://a.example)", cx);
-    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    wb.update_in(cx, crate::app::workbench::Workbench::focus_composer);
     redraw(cx);
     cx.simulate_input("half a thought");
     let text = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {

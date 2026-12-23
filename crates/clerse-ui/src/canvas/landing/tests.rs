@@ -92,7 +92,7 @@ fn a_new_branch_has_a_place_beside_a_lone_chat() {
 
 fn two_windows() -> Drawn {
     let one = with(&open(&[], &[7]));
-    let mut s = one.layout.clone();
+    let mut s = one.layout;
     let id = windows::make(&mut s);
     s.windows[1].cards.push(8);
     let d = drawn(&s, &open(&[], &[7, 8]));
@@ -325,7 +325,7 @@ fn a_card_that_crosses_is_in_the_other_section_only() {
     let shown = d.layout.stacks[0].shown;
     let v = windows::find(&d.layout, shown).unwrap().cards[0];
     let left = without(&d, &d.layout, v);
-    let mut open = d.open.clone();
+    let mut open = d.open;
     open.views.retain(|o| *o != v);
     let next = windows::top(&left, &open, shown);
     assert!(next != shown && section::has(&left, SectionTile::Views(next)));

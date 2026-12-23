@@ -196,16 +196,20 @@ mod tests {
         (home, repo, sub)
     }
 
-    fn folder(path: &Path) -> Result<Start, String> {
-        Ok(Start::Folder(path.to_str().unwrap().into()))
+    fn folder(path: &Path) -> Start {
+        Start::Folder(path.to_str().unwrap().into())
     }
 
     #[test]
     fn it_opens_the_folder_it_is_started_in_as_it_is() {
         let (home, repo, sub) = disk();
         let started = |cwd: &Path| run(&[]).start(Ok(cwd.into()), Some(home.path()));
-        assert_eq!(started(&repo), folder(&repo));
-        assert_eq!(started(&sub), folder(&sub), "not the repository above it");
+        assert_eq!(started(&repo), Ok(folder(&repo)));
+        assert_eq!(
+            started(&sub),
+            Ok(folder(&sub)),
+            "not the repository above it"
+        );
     }
 
     #[test]
@@ -236,12 +240,12 @@ mod tests {
             let args = run(&[named.to_str().unwrap()]);
             args.start(Ok("/".into()), Some(home.path()))
         };
-        assert_eq!(started(&sub), folder(&sub));
-        assert_eq!(started(&sub.join("..")), folder(&repo));
+        assert_eq!(started(&sub), Ok(folder(&sub)));
+        assert_eq!(started(&sub.join("..")), Ok(folder(&repo)));
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
-        assert_eq!(started(Path::new(".")), folder(&here));
+        assert_eq!(started(Path::new(".")), Ok(folder(&here)));
         let own = home.path().canonicalize().unwrap();
-        assert_eq!(started(&own), folder(&own), "home, when it is named");
+        assert_eq!(started(&own), Ok(folder(&own)), "home, when it is named");
         for (wrong, says) in [("gone", "there is no folder"), ("file", "is not a folder")] {
             let said = started(&repo.join(wrong)).unwrap_err();
             assert!(said.contains(says) && !said.contains('\n'), "{said}");

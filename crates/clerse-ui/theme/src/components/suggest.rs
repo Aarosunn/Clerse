@@ -277,7 +277,7 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
         .hover(|st| st.bg(color(SUGGEST_ROW_ON)))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
-            on_pick(i, w, cx)
+            on_pick(i, w, cx);
         })
         .child(text_run)
         .child(div().flex_1())

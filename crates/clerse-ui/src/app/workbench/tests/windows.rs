@@ -395,7 +395,7 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
         assert_eq!(
             t.live_ref().unwrap().model.status,
             "View back to a new View's size"
-        )
+        );
     });
 }
 
@@ -467,7 +467,7 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
         "nothing is saved while held"
     );
     wb.read_with(cx, |t, _| {
-        assert_eq!(t.scene.selected, Some(id), "the press selects")
+        assert_eq!(t.scene.selected, Some(id), "the press selects");
     });
     cx.simulate_mouse_up(grab + point(px(60.), px(40.)), MouseButton::Left, m);
     cx.run_until_parked();
@@ -490,7 +490,7 @@ fn a_head_drag_moves_the_chats_section_and_saves_once(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(rect_of(&wb, cx, id), before, "u puts it back");
     wb.read_with(cx, |t, _| {
-        assert_eq!(t.live_ref().unwrap().model.status, "undid move section")
+        assert_eq!(t.live_ref().unwrap().model.status, "undid move section");
     });
 }
 

@@ -99,7 +99,7 @@ pub fn attempts_pill(
         }
         div()
             .id(ElementId::Name(el_id.into()))
-            .debug_selector(move || sel.clone())
+            .debug_selector(move || sel)
             .group(group)
             .size(u(ATTEMPTS_ARROW))
             .flex()
@@ -115,7 +115,7 @@ pub fn attempts_pill(
                     .keeps_press()
                     .on_click(move |_: &ClickEvent, w, cx| {
                         cx.stop_propagation();
-                        on_step(hit, w, cx)
+                        on_step(hit, w, cx);
                     })
             })
     };
@@ -124,7 +124,7 @@ pub fn attempts_pill(
     let count_tip = a.count_tip();
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))
-        .debug_selector(move || count_sel.clone())
+        .debug_selector(move || count_sel)
         .min_w(u(a.count_w()))
         .py(u(3.))
         .flex()
@@ -137,7 +137,7 @@ pub fn attempts_pill(
                 .hover(|st| st.bg(color(ATTEMPTS_HOVER)).text_color(color(TEXT)))
                 .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();
-                    grab(e.position, w, cx)
+                    grab(e.position, w, cx);
                 })
         });
     div()

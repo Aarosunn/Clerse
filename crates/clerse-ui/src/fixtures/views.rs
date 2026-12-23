@@ -4,7 +4,7 @@ use crate::derive::UiState;
 use clerse_protocol::{CanvasLayout, Event, View, ViewPlace, ViewsStack, ViewsWindow};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Look {
+pub(super) enum Look {
     Three,
     Two,
     Loose,
@@ -18,7 +18,7 @@ impl Look {
     }
 }
 
-pub fn views_window(look: Look) -> Scene {
+pub(super) fn views_window(look: Look) -> Scene {
     let mut nodes = vec![
         you(1, None, "Make the permission timeout a setting."),
         agent(

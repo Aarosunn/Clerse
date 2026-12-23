@@ -10,15 +10,15 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use crate::drivers::rpc::event::{Answer, PlanStep, SlashCommand, Status, Tokens};
-pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
+pub(super) use crate::drivers::rpc::event::{Answer, PlanStep, SlashCommand, Status, Tokens};
+pub(super) use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 pub(super) const VERSION: i64 = 1;
 const SESSION_GONE: i64 = -32002;
 pub(super) const SIGNED_OUT: i64 = -32000;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Incoming {
+pub(super) enum Incoming {
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
@@ -35,7 +35,7 @@ pub enum Incoming {
     Ignored,
 }
 
-pub fn parse_line(line: &[u8]) -> Incoming {
+pub(super) fn parse_line(line: &[u8]) -> Incoming {
     match message::read(line) {
         Line::Request { id, method, params } => Incoming::Request {
             id,
@@ -73,16 +73,16 @@ fn unread_line(line: Line, start: &[u8]) -> Incoming {
     }
 }
 
-pub fn is_session_gone(error: &Error) -> bool {
+pub(super) fn is_session_gone(error: &Error) -> bool {
     matches!(error, Error::Refused { error, .. } if error.code == SESSION_GONE)
 }
 
-pub fn is_signed_out(error: &Error) -> bool {
+pub(super) fn is_signed_out(error: &Error) -> bool {
     matches!(error, Error::Refused { error, .. } if error.code == SIGNED_OUT)
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Update {
+pub(super) enum Update {
     Text(Chunk),
     Thought(Chunk),
     ToolCall(ToolChange),
@@ -100,7 +100,7 @@ pub enum Update {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Chunk {
+pub(super) struct Chunk {
     pub message_id: Option<String>,
     pub text: String,
 }
@@ -176,7 +176,7 @@ fn block_text(block: &Value) -> String {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ToolChange {
+pub(super) struct ToolChange {
     #[serde(rename = "toolCallId")]
     pub id: String,
     #[serde(default)]
@@ -198,7 +198,7 @@ pub struct ToolChange {
 }
 
 impl ToolChange {
-    pub fn readable(&self) -> bool {
+    pub(super) fn readable(&self) -> bool {
         self.title.readable()
             && self.kind.readable()
             && self.locations.readable()
@@ -212,7 +212,7 @@ impl ToolChange {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Kind {
+pub(super) enum Kind {
     Read,
     Edit,
     Delete,
@@ -228,12 +228,12 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Location {
+pub(super) struct Location {
     pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToolContent {
+pub(super) enum ToolContent {
     Text(String),
     Diff(Diff),
     Unknown,
@@ -241,7 +241,7 @@ pub enum ToolContent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Diff {
+pub(super) struct Diff {
     pub path: String,
     #[serde(default)]
     pub old_text: Option<String>,
@@ -260,7 +260,7 @@ impl<'de> Deserialize<'de> for ToolContent {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum AgentRequest {
+pub(super) enum AgentRequest {
     Permission(Box<PermissionAsk>),
     Form(FormAsk),
     Unsupported { method: String },
@@ -268,7 +268,7 @@ pub enum AgentRequest {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PermissionAsk {
+pub(super) struct PermissionAsk {
     pub session_id: String,
     pub tool_call: ToolChange,
     #[serde(default, deserialize_with = "lenient")]
@@ -293,14 +293,14 @@ impl PermissionAsk {
         of_kind.next().filter(|_| of_kind.next().is_none())
     }
 
-    pub fn allow_name(&self) -> Option<&str> {
+    pub(super) fn allow_name(&self) -> Option<&str> {
         self.only("allow_once").map(|o| o.name.as_str())
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FormAsk {
+pub(super) struct FormAsk {
     pub session_id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub tool_call_id: Option<String>,
@@ -313,7 +313,7 @@ pub struct FormAsk {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Field {
+pub(super) struct Field {
     pub key: String,
     pub title: String,
     pub description: String,
@@ -322,7 +322,7 @@ pub struct Field {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FieldKind {
+pub(super) enum FieldKind {
     Text,
     Number,
     Integer,
@@ -335,7 +335,7 @@ pub enum FieldKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldOption {
+pub(super) struct FieldOption {
     pub value: String,
     pub label: String,
 }
@@ -507,7 +507,7 @@ impl AgentRequest {
         known.unwrap_or(Self::Unsupported { method })
     }
 
-    pub fn session_id(&self) -> Option<&str> {
+    pub(super) fn session_id(&self) -> Option<&str> {
         match self {
             Self::Permission(a) => Some(&a.session_id),
             Self::Form(a) => Some(&a.session_id),
@@ -515,7 +515,7 @@ impl AgentRequest {
         }
     }
 
-    pub fn can_allow(&self) -> bool {
+    pub(super) fn can_allow(&self) -> bool {
         match self {
             Self::Permission(a) => a.only("allow_once").is_some() && a.tool_call.readable(),
             Self::Form(a) => a.no_fields() && !a.message.trim().is_empty(),
@@ -523,7 +523,7 @@ impl AgentRequest {
         }
     }
 
-    pub fn result(&self, answer: &Answer) -> Option<Value> {
+    pub(super) fn result(&self, answer: &Answer) -> Option<Value> {
         let selected = |option: &PermissionOption| json!({ "outcome": { "outcome": "selected", "optionId": option.option_id } });
         match (self, answer) {
             (_, Answer::Allow) if !self.can_allow() => None,
@@ -540,7 +540,7 @@ impl AgentRequest {
         }
     }
 
-    pub fn cancelled(&self) -> Value {
+    pub(super) fn cancelled(&self) -> Value {
         match self {
             Self::Form(_) => json!({ "action": "cancel" }),
             _ => json!({ "outcome": { "outcome": "cancelled" } }),
@@ -549,7 +549,7 @@ impl AgentRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
+pub(super) enum Access {
     Auto,
     Ask,
 }
@@ -562,7 +562,7 @@ impl Access {
         }
     }
 
-    pub fn covers(self, mode: &str) -> bool {
+    pub(super) fn covers(self, mode: &str) -> bool {
         mode == self.mode() || mode == ASK_MODE || mode == "plan"
     }
 }
@@ -570,7 +570,7 @@ impl Access {
 pub(super) const ASK_MODE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Settings {
+pub(super) struct Settings {
     pub mode: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -579,14 +579,14 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Model {
+pub(super) struct Model {
     pub id: String,
     pub name: String,
     pub efforts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Choice {
+pub(super) struct Choice {
     #[serde(rename = "value")]
     pub id: String,
     #[serde(default, deserialize_with = "lenient")]
@@ -601,7 +601,7 @@ pub(super) enum Setting {
 }
 
 impl Setting {
-    pub fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Model => "model",
             Self::Effort => "thought_level",
@@ -620,7 +620,7 @@ impl Settings {
             };
             let found = options.into_iter().find(named);
             let current = found.and_then(|o| o["currentValue"].as_str());
-            let choices = found.map(|o| choices(&o["options"])).unwrap_or_default();
+            let choices = found.map_or_default(|o| choices(&o["options"]));
             (current.map(str::to_owned), choices)
         };
         let (mode, _) = option(Setting::Mode);
@@ -669,7 +669,7 @@ fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionOptions {
+pub(super) struct SessionOptions {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -678,7 +678,7 @@ pub struct SessionOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Open {
+pub(super) enum Open {
     New,
     Resume { session_id: String },
 }
@@ -709,13 +709,13 @@ impl Open {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opened {
+pub(super) struct Opened {
     pub session_id: String,
     pub settings: Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Agent {
+pub(super) struct Agent {
     pub name: String,
     pub version: String,
     pub resume: bool,
@@ -748,7 +748,7 @@ pub(super) fn prompt(session_id: &str, text: &str) -> Value {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StopReason {
+pub(super) enum StopReason {
     EndTurn,
     MaxTokens,
     MaxTurnRequests,
@@ -761,7 +761,7 @@ pub enum StopReason {
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct PromptReply {
+pub(super) struct PromptReply {
     #[serde(deserialize_with = "lenient")]
     pub stop_reason: StopReason,
     #[serde(deserialize_with = "lenient")]
@@ -786,11 +786,11 @@ struct Usage {
 }
 
 impl PromptReply {
-    pub fn parse(reply: Value) -> Self {
+    pub(super) fn parse(reply: Value) -> Self {
         serde_json::from_value(reply).unwrap_or_default()
     }
 
-    pub fn tokens(&self) -> Option<Tokens> {
+    pub(super) fn tokens(&self) -> Option<Tokens> {
         self.usage?.tokens()
     }
 }

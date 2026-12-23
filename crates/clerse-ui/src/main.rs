@@ -32,10 +32,10 @@ const OPENS: &[(&str, Open)] = &[
     }),
     ("canvas-add-menu", |wb, _, _| wb.show_add_menu()),
     ("canvas-views", |wb, _, _| {
-        wb.show_views_list(clerse_ui::fixtures::views_rows())
+        wb.show_views_list(clerse_ui::fixtures::views_rows());
     }),
     ("canvas-btw", |wb, _, _| {
-        wb.show_btw_history(clerse_ui::fixtures::btw_rows())
+        wb.show_btw_history(clerse_ui::fixtures::btw_rows());
     }),
     ("canvas-keys", |wb, _, _| wb.show_keys_sheet()),
     ("canvas-note", |wb, _, _| wb.focus_first_note()),
@@ -47,19 +47,19 @@ const OPENS: &[(&str, Open)] = &[
     ("canvas-slash", |wb, window, cx| wb.show_slash(window, cx)),
     ("canvas-plus", |wb, window, cx| wb.show_plus(window, cx)),
     ("picker-accounts", |wb, window, cx| {
-        wb.show_picker(window, cx)
+        wb.show_picker(window, cx);
     }),
     ("canvas-draft", |wb, window, cx| wb.show_draft(window, cx)),
     ("canvas-chips", |wb, _, cx| wb.show_chips(cx)),
     ("sent-files", |wb, _, cx| wb.show_sent_files(cx)),
     ("canvas-l3b", |wb, window, cx| {
-        wb.show_l3b_states(window, cx)
+        wb.show_l3b_states(window, cx);
     }),
     ("canvas-description", |wb, window, cx| {
-        wb.show_about_edit(window, cx)
+        wb.show_about_edit(window, cx);
     }),
     ("canvas-mention", |wb, window, cx| {
-        wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx)
+        wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx);
     }),
 ];
 

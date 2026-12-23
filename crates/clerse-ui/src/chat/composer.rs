@@ -30,7 +30,7 @@ fn mode_in(l: &Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
     }
 }
 
-pub const MAX_SENT_HISTORY: usize = 200;
+pub(super) const MAX_SENT_HISTORY: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SlashRowsKey {
@@ -140,7 +140,9 @@ impl Workbench {
             let (_, rows) = self.ensure_slash_rows();
             match self.slash.key("enter", &text, &rows) {
                 Some(o) => self.slash_outcome(o, window, cx),
-                None => self.input.update(cx, |i, cx| i.submit_now(cx)),
+                None => self
+                    .input
+                    .update(cx, super::note_editor::NoteEditor::submit_now),
             }
             return;
         };
@@ -363,7 +365,7 @@ impl Workbench {
             Outcome::Native(Native::Clear)
                 if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
-                self.say_send_first(cx)
+                self.say_send_first(cx);
             }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
@@ -647,7 +649,7 @@ impl Workbench {
                 });
                 self.add_view(window, cx, move |m, node| {
                     crate::viewer::linked_note_view(m, node, head)
-                })
+                });
             }
             AttachRow::SideQuestion => self.open_btw(window, cx),
         }
@@ -732,7 +734,7 @@ impl Workbench {
                 [] => {}
                 [why] => l.model.set_error(why.clone()),
                 [why, more @ ..] => {
-                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()))
+                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()));
                 }
             }
         });

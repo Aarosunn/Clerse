@@ -74,14 +74,18 @@ fn write_live_aside(db: &Connection, id: AsideId, text: &str) -> DbResult<()> {
 
 impl Store {
     pub(super) fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
-        self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+        self.live_text
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn coming(&self) -> MutexGuard<'_, Coming> {
-        self.coming.lock().unwrap_or_else(|e| e.into_inner())
+        self.coming
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn set_coming(&self, id: NodeId, call: Option<Box<ToolCall>>) {
+    pub(crate) fn set_coming(&self, id: NodeId, call: Option<Box<ToolCall>>) {
         let mut coming = self.coming();
         match call {
             Some(call) => drop(coming.insert(id, call)),
@@ -90,11 +94,15 @@ impl Store {
     }
 
     pub(super) fn live_asides(&self) -> MutexGuard<'_, HashMap<AsideId, String>> {
-        self.live_asides.lock().unwrap_or_else(|e| e.into_inner())
+        self.live_asides
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn late(&self) -> MutexGuard<'_, Late> {
-        self.late.lock().unwrap_or_else(|e| e.into_inner())
+        self.late
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn save_late(&self, db: &Connection) {
@@ -126,29 +134,35 @@ impl Store {
         add(entry.or_default());
     }
 
-    pub fn text_waits(&self) -> &Notify {
+    pub(crate) fn text_waits(&self) -> &Notify {
         &self.text_waits
     }
 
-    pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
+    pub(crate) fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
         self.grow(id, |live| match &mut live.text {
             Some(text) => text.push_str(delta),
             none => *none = Some(whole.to_owned()),
         });
     }
 
-    pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
+    pub(crate) fn append_live_thinking(
+        &self,
+        id: NodeId,
+        index: usize,
+        delta: &str,
+        whole: &Thinking,
+    ) {
         self.grow(id, |live| match &mut live.thinking {
             Some((i, open)) if *i == index => open.text.push_str(delta),
             other => *other = Some((index, whole.clone())),
         });
     }
 
-    pub fn set_live_context(&self, id: NodeId, tokens: u64) {
+    pub(crate) fn set_live_context(&self, id: NodeId, tokens: u64) {
         self.grow(id, |live| live.context_tokens = Some(tokens));
     }
 
-    pub fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
+    pub(crate) fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
         match self.live_asides().entry(id) {
             Entry::Occupied(mut text) => text.get_mut().push_str(delta),
             Entry::Vacant(none) => {
@@ -158,7 +172,7 @@ impl Store {
         }
     }
 
-    pub fn save_live_text(&self) -> DbResult<()> {
+    pub(crate) fn save_live_text(&self) -> DbResult<()> {
         let db = self.db();
         let mut done = Ok(());
         let nodes: Vec<NodeId> = (self.live().iter())
@@ -197,7 +211,7 @@ impl Store {
         done
     }
 
-    pub fn flush_live_text(&self) -> DbResult<()> {
+    pub(crate) fn flush_live_text(&self) -> DbResult<()> {
         let ids: Vec<NodeId> = self.live().keys().copied().collect();
         let mut done = Ok(());
         for id in ids {
@@ -218,11 +232,11 @@ impl Store {
         done
     }
 
-    pub fn unsaved(&self, id: NodeId) -> Option<String> {
+    pub(crate) fn unsaved(&self, id: NodeId) -> Option<String> {
         Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
     }
 
-    pub fn why_unsaved(&self, e: &rusqlite::Error) -> String {
+    pub(crate) fn why_unsaved(&self, e: &rusqlite::Error) -> String {
         why_unsaved(&self.db(), e)
     }
 

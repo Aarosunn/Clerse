@@ -5,7 +5,7 @@ const AFTER: Duration = Duration::from_secs(2);
 
 pub fn give_back(cx: &mut App) {
     cx.on_quiet(AFTER, |cx| {
-        cx.background_executor().spawn(async { trim() }).detach()
+        cx.background_executor().spawn(async { trim() }).detach();
     });
 }
 

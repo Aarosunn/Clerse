@@ -151,7 +151,7 @@ fn open_on_it(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCon
                 n.account_id = AGY.1;
             }
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
     sent(&wb, cx);
@@ -178,7 +178,7 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
     wb.update_in(cx, |t, w, cx| t.attach_paths(&both, false, w, cx));
     assert_eq!(chip_names(&wb, cx), ["a.txt"], "a text still goes along");
     assert_eq!(status(&wb, cx), "Antigravity takes no images here");
-    wb.update_in(cx, |t, w, cx| t.paste_attach(w, cx));
+    wb.update_in(cx, super::super::Workbench::paste_attach);
     assert_eq!(status(&wb, cx), "Antigravity takes no images here");
 
     let described = wb.update_in(cx, |t, _, _| t.live_mut().unwrap().model.describe(1));
@@ -253,7 +253,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
                 let next = l.model.on_response(&send, Err(why));
                 assert_eq!(next, std::slice::from_ref(&get), "about its own files");
                 l.model.on_response(&get, Ok(record.clone()));
-            })
+            });
         });
         draw(cx);
         draw(cx);

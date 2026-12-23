@@ -31,22 +31,22 @@ fn moved(from: Point<Pixels>, to: Point<Pixels>) -> bool {
 }
 
 impl LinkPopup {
-    pub fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.open.is_some()
     }
 
-    pub fn is_pressed(&self) -> bool {
+    pub(crate) fn is_pressed(&self) -> bool {
         (self.press.as_ref()).is_some_and(|p| p.address.is_some())
     }
 
-    pub fn press_begins(&mut self, e: &MouseDownEvent) {
+    pub(crate) fn press_begins(&mut self, e: &MouseDownEvent) {
         self.press = (e.button == MouseButton::Left).then_some(Press {
             at: e.position,
             address: None,
         });
     }
 
-    pub fn press_moves(&mut self, to: Point<Pixels>) {
+    pub(crate) fn press_moves(&mut self, to: Point<Pixels>) {
         self.press.take_if(|p| moved(p.at, to));
     }
 }
@@ -113,7 +113,8 @@ impl Workbench {
         let keys = cx.intercept_keystrokes(move |e, _, cx| {
             cx.stop_propagation();
             if e.keystroke.key == "escape" {
-                this.update(cx, |t, cx| t.close_link(cx)).ok();
+                this.update(cx, super::super::app::workbench::Workbench::close_link)
+                    .ok();
             }
         });
         self.link.open = Some(Open {
@@ -137,7 +138,8 @@ impl Workbench {
             let (this, address) = (this.clone(), address.clone());
             Rc::new(move |_, cx| {
                 f(&address, cx);
-                this.update(cx, |t, cx| t.close_link(cx)).ok();
+                this.update(cx, super::super::app::workbench::Workbench::close_link)
+                    .ok();
             })
         };
         Some(ui::LinkCard {
@@ -147,7 +149,7 @@ impl Workbench {
                 host: host_read_otherwise(address).map(Into::into),
                 on_open: opens(address).then(|| act(|address, cx| cx.open_url(address))),
                 on_copy: act(|address, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.into()))
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.into()));
                 }),
             },
             on_dismiss: act(|_, _| {}),

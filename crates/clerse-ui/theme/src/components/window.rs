@@ -129,7 +129,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
             (Some(win), Some(h)) => {
                 let sel = format!("{name}-{win}");
                 b.id(name)
-                    .debug_selector(move || sel.clone())
+                    .debug_selector(move || sel)
                     .group(name)
                     .cursor_pointer()
                     .tooltip(text_tip(tip))
@@ -146,7 +146,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .flex()
         .justify_end()
         .when(bottom > 0., |d| d.items_end().pb(u(bottom)))
-        .when(bottom == 0., |d| d.items_center())
+        .when(bottom == 0., gpui::Styled::items_center)
         .gap(u(gap))
         .children(lead)
         .children(fold.then(|| {

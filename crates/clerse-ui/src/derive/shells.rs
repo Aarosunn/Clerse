@@ -262,7 +262,7 @@ mod tests {
                 node_id: 1,
                 mode,
                 bypass_cli: None,
-            })
+            });
         };
         assert_eq!(lines(&m, 0), [], "nobody knows the mode yet");
         set(&mut m, PermissionMode::Bypass);

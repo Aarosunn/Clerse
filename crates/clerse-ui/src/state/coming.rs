@@ -4,7 +4,7 @@ use clerse_protocol::ViewId;
 const COMING_TAG: u64 = 1 << 56;
 
 #[derive(Debug, Clone)]
-pub struct Coming {
+pub(crate) struct Coming {
     pub line: u64,
     call: Call,
     pub from: Option<NodeId>,
@@ -16,7 +16,7 @@ pub struct Coming {
 }
 
 #[derive(Debug, Default)]
-pub struct AllComing {
+pub(crate) struct AllComing {
     waits: Vec<Coming>,
     typing: Option<u64>,
     pub settled: Vec<(Coming, Option<NodeId>)>,
@@ -24,20 +24,20 @@ pub struct AllComing {
 }
 
 impl AllComing {
-    pub fn typing(&self) -> Option<u64> {
+    pub(crate) fn typing(&self) -> Option<u64> {
         self.typing
     }
 
-    pub fn leave(&mut self) {
+    pub(crate) fn leave(&mut self) {
         self.typing = None;
     }
 
-    pub fn at(&self, line: u64) -> Option<&Coming> {
+    pub(crate) fn at(&self, line: u64) -> Option<&Coming> {
         let settled = self.settled.iter().map(|(c, _)| c);
         self.waits.iter().chain(settled).find(|c| c.line == line)
     }
 
-    pub fn all(&self) -> impl Iterator<Item = &Coming> {
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Coming> {
         self.waits.iter()
     }
 
@@ -53,17 +53,20 @@ impl AllComing {
         }
     }
 
-    pub fn typed_note(&self) -> Option<ViewId> {
+    pub(crate) fn typed_note(&self) -> Option<ViewId> {
         let typing = self.typing?;
         self.waits.iter().find(|c| c.line == typing)?.note
     }
 
-    pub fn take_note(&mut self, view: ViewId) -> Option<Coming> {
+    pub(crate) fn take_note(&mut self, view: ViewId) -> Option<Coming> {
         let i = self.waits.iter().position(|c| c.note == Some(view))?;
         Some(self.waits.remove(i))
     }
 
-    pub fn take_left_notes(&mut self, views: &[clerse_protocol::View]) -> Vec<(ViewId, Coming)> {
+    pub(crate) fn take_left_notes(
+        &mut self,
+        views: &[clerse_protocol::View],
+    ) -> Vec<(ViewId, Coming)> {
         let typed = self.typed_note();
         let made: Vec<ViewId> = (self.waits.iter().filter_map(|c| c.note))
             .filter(|id| Some(*id) != typed && views.iter().any(|v| v.id == *id))
@@ -73,7 +76,7 @@ impl AllComing {
             .collect()
     }
 
-    pub fn typing_note(&self) -> bool {
+    pub(crate) fn typing_note(&self) -> bool {
         self.typing
             .and_then(|l| self.at(l))
             .is_some_and(Coming::is_note)

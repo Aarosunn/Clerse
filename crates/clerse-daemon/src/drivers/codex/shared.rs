@@ -12,14 +12,18 @@ use tokio::sync::watch;
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-pub struct Connections {
+pub(crate) struct Connections {
     processes: Processes<Connection>,
     versions: watch::Sender<HashMap<PathBuf, Version>>,
     models: watch::Sender<HashMap<Login, Vec<Model>>>,
 }
 
 impl Connections {
-    pub async fn get(&self, launch: &Launch, limits: Limits) -> Result<Arc<Connection>, Error> {
+    pub(crate) async fn get(
+        &self,
+        launch: &Launch,
+        limits: Limits,
+    ) -> Result<Arc<Connection>, Error> {
         let login = (launch.bin.clone(), launch.home.clone());
         let start = || async {
             let (version, opened) = tokio::join!(
@@ -49,11 +53,11 @@ impl Connections {
         });
     }
 
-    pub fn version(&self, bin: &Path) -> Option<Version> {
+    pub(crate) fn version(&self, bin: &Path) -> Option<Version> {
         self.versions.borrow().get(bin).cloned()
     }
 
-    pub fn versions(&self) -> watch::Receiver<HashMap<PathBuf, Version>> {
+    pub(crate) fn versions(&self) -> watch::Receiver<HashMap<PathBuf, Version>> {
         self.versions.subscribe()
     }
 
@@ -88,7 +92,7 @@ impl Connections {
         }
     }
 
-    pub fn explain(&self, bin: &Path, error: &Error) -> String {
+    pub(crate) fn explain(&self, bin: &Path, error: &Error) -> String {
         if let Error::Closed(exit) = error
             && exit.asked
         {

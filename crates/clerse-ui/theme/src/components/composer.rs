@@ -239,7 +239,7 @@ fn on_press<E: InteractiveElement>(d: E, hit: ComposerHit, on: &HitHandler) -> E
     let on = on.clone();
     d.on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
         cx.stop_propagation();
-        on(hit, w, cx)
+        on(hit, w, cx);
     })
 }
 
@@ -857,7 +857,7 @@ impl RenderOnce for Composer {
                 let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
                     Rc::new(move |hit, w, cx| {
                         let on = cell.borrow().clone();
-                        on(hit, w, cx)
+                        on(hit, w, cx);
                     })
                 };
                 newest_handler("composer-controls-on".into(), on, through, window)
@@ -923,7 +923,7 @@ impl RenderOnce for Composer {
                     .when_some(on.clone(), |d, on| on_press(d, ComposerHit::Type, &on))
                     .debug_selector(|| "composer-box".into())
                     .relative()
-                    .child(probe(geo.boxed.clone()))
+                    .child(probe(geo.boxed))
                     .children(wrong)
                     .children(
                         (!self.queue.is_empty())

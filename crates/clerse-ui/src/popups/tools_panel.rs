@@ -252,7 +252,11 @@ impl Workbench {
                 a.update(cx, |t, cx| t.open_panel_row(i, cx)).ok();
             }),
             Rc::new(move |_, cx| {
-                b.update(cx, |t, cx| t.close_tools_panel(cx)).ok();
+                b.update(
+                    cx,
+                    super::super::app::workbench::Workbench::close_tools_panel,
+                )
+                .ok();
             }),
         );
         let reveal = ("tools-panel", p.serial);

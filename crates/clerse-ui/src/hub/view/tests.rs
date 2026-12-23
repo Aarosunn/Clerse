@@ -88,10 +88,10 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
             if *c != Click::List {
-                sink.borrow_mut().push(c.clone())
+                sink.borrow_mut().push(c.clone());
             }
         })
-        .detach()
+        .detach();
     });
     for sel in [
         "menu-new",
@@ -134,9 +134,9 @@ fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            sink.borrow_mut().push(c.clone());
         })
-        .detach()
+        .detach();
     });
     let at = cx.debug_bounds("hub-new-canvas").expect("drawn").center();
     cx.simulate_click(at, Modifiers::default());
@@ -569,7 +569,7 @@ fn a_press_that_barely_moves_is_a_click_not_a_drag(cx: &mut TestAppContext) {
 fn a_click_moves_the_cursor_then_opens_across_the_day_headers(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().model.projects[0].created_at = crate::chat::live::unix_ms()
+        t.live_mut().unwrap().model.projects[0].created_at = crate::chat::live::unix_ms();
     });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -611,7 +611,7 @@ fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut
     let file = std::env::temp_dir().join(format!("clerse-ui-prefs-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&file);
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().model.load_prefs(file.clone())
+        t.live_mut().unwrap().model.load_prefs(file.clone());
     });
     let width = |cx: &mut gpui::VisualTestContext| {
         cx.debug_bounds("menu-sidebar").expect("sidebar").size.width
@@ -749,9 +749,9 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
     let menu = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
     cx.update(|_, cx| {
         cx.subscribe(&menu, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            sink.borrow_mut().push(c.clone());
         })
-        .detach()
+        .detach();
     });
     for (row, name) in [(0, "Inbox"), (1, "Work")] {
         let at = cx
@@ -973,9 +973,9 @@ fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            sink.borrow_mut().push(c.clone());
         })
-        .detach()
+        .detach();
     });
     for sel in ["settings-nav-1", "settings-nav-3", "settings-keys"] {
         let at = cx.debug_bounds(sel).expect(sel).center();
@@ -1002,9 +1002,9 @@ fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            sink.borrow_mut().push(c.clone());
         })
-        .detach()
+        .detach();
     });
     let at = cx.debug_bounds("keys-panel").expect("panel").center();
     cx.simulate_click(at, Modifiers::default());
@@ -1023,9 +1023,9 @@ fn clicks_of(
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(view, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            sink.borrow_mut().push(c.clone());
         })
-        .detach()
+        .detach();
     });
     got
 }
@@ -1580,7 +1580,7 @@ fn the_bar_drains_on_from_each_new_scene() {
     assert_eq!(waiting::bar_w(full, later.fraction, 1.), 0.);
     let other = Countdown {
         request: "r2".into(),
-        ..first.clone()
+        ..first
     };
     assert_ne!(waiting::drain_id(&first), waiting::drain_id(&other));
 }

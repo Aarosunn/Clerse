@@ -99,7 +99,7 @@ impl Workbench {
         }
         // gpui: what changes while a frame is drawn is not drawn before the next input
         // (`invalidate_view`).
-        cx.defer_in(window, |t, w, cx| t.follow_keys(w, cx));
+        cx.defer_in(window, super::Workbench::follow_keys);
     }
 
     fn follow_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {

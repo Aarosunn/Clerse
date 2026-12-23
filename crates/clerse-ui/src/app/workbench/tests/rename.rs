@@ -418,7 +418,7 @@ fn a_chats_name_typed_offline_goes_out_later(cx: &mut TestAppContext) {
             t.with_live(w, cx, |l| {
                 f(&mut l.model);
                 l.dirty = true;
-            })
+            });
         });
         draw(cx);
     };
@@ -441,7 +441,7 @@ fn a_chats_name_typed_offline_goes_out_later(cx: &mut TestAppContext) {
             let list = Call::NodeList { project_id: 1 };
             let next = l.model.on_response(&list, Ok(nodes));
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
     assert_eq!(title_of(&wb, cx, 1), "Planner");
@@ -462,7 +462,7 @@ fn a_cards_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
     open(cx);
     cx.simulate_input("Planner");
     let online = |cx: &mut VisualTestContext, on| {
-        wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = on)
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = on);
     };
     let typed = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {

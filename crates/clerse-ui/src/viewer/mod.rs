@@ -528,7 +528,7 @@ pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Opt
 
 pub fn chat_name(model: &Model, chat: NodeId) -> String {
     let node = model.index_of(chat).map(|i| &model.nodes[i]);
-    node.map(crate::derive::branch_name).unwrap_or_default()
+    node.map_or_default(crate::derive::branch_name)
 }
 
 pub fn collection(
@@ -667,8 +667,7 @@ pub fn progress_body(model: &Model, v: &View) -> Body {
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
-            .map(crate::derive::plan_steps)
-            .unwrap_or_default(),
+            .map_or_default(crate::derive::plan_steps),
         mine: own_items(v.item.text.as_deref().unwrap_or("")),
     }
 }

@@ -161,7 +161,7 @@ impl gpui::Render for Pressed {
         div()
             .size(px(200.))
             .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
-                presses.set(presses.get() + 1)
+                presses.set(presses.get() + 1);
             })
             .child(inner)
     }

@@ -239,9 +239,7 @@ impl Workbench {
     }
 
     pub fn live(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cwd = std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+        let cwd = std::env::current_dir().map_or_default(|p| p.display().to_string());
         let mut model = Model::new(&cwd);
         match start {
             Start::Home => model.start_in_menu(),
@@ -324,15 +322,15 @@ impl Workbench {
         let input = cx.new(|cx| NoteEditor::composer("", chat_box(), window, cx));
         let path_input = cx.new(|cx| TextInput::new("", window, cx));
         cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
-            t.on_submit(e.0.clone(), w, cx)
+            t.on_submit(e.0.clone(), w, cx);
         })
         .detach();
         cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, w, cx| {
-            t.recall(e.0, w, cx)
+            t.recall(e.0, w, cx);
         })
         .detach();
         cx.subscribe_in(&input, window, |t, _, _: &PasteFiles, w, cx| {
-            t.paste_attach(w, cx)
+            t.paste_attach(w, cx);
         })
         .detach();
         cx.subscribe_in(&input, window, |t, _, _: &CopyNothing, w, cx| {
@@ -358,11 +356,11 @@ impl Workbench {
             cx.defer_in(w, |t, w, cx| {
                 t.adopt_focus(w, cx);
                 cx.notify();
-            })
+            });
         })
         .detach();
         cx.on_blur(&input_focus, window, |_, w, cx| {
-            cx.defer_in(w, |t, w, cx| t.slash_update(w, cx))
+            cx.defer_in(w, Workbench::slash_update);
         })
         .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
@@ -374,14 +372,14 @@ impl Workbench {
         .detach();
         let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
         cx.subscribe(&pictures, |t, _, _: &crate::chat::pictures::Wanted, cx| {
-            t.sync_pictures(cx)
+            t.sync_pictures(cx);
         })
         .detach();
         // gpui: a notify during a draw reaches no observer and asks for no frame (`window.rs`,
         // `invalidate_view`), so the scene is derived before the frame, not in `render`.
         cx.observe_self(|t, cx| {
             t.kept.changed = true;
-            t.refresh(cx)
+            t.refresh(cx);
         })
         .detach();
         cx.observe_window_activation(window, |t, w, cx| {
@@ -701,11 +699,14 @@ impl Render for Workbench {
         } else {
             self.space_held.then_some(CursorStyle::OpenHand)
         };
-        let hold_cursor = (self.win_hold.as_ref().map(|h| h.cursor()))
-            .or(self.in_hand().then_some(CursorStyle::ClosedHand))
-            .or(pan)
-            .filter(|_| self.on_canvas())
-            .map(crate::canvas::drag::hold_cursor);
+        let hold_cursor = (self
+            .win_hold
+            .as_ref()
+            .map(super::super::canvas::drag::Hold::cursor))
+        .or(self.in_hand().then_some(CursorStyle::ClosedHand))
+        .or(pan)
+        .filter(|_| self.on_canvas())
+        .map(crate::canvas::drag::hold_cursor);
 
         let root = div()
             .id("workbench")
@@ -789,7 +790,7 @@ impl Render for Workbench {
                 }
             }))
             .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
-                t.attach_paths(p.paths(), false, w, cx)
+                t.attach_paths(p.paths(), false, w, cx);
             }))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))

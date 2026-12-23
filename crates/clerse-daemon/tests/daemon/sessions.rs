@@ -246,7 +246,7 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
     assert_eq!(spawns(&env), 1, "the process goes on: {}", env.log());
 }
 
-pub fn fake_pids(env: &Env) -> Vec<u32> {
+pub(crate) fn fake_pids(env: &Env) -> Vec<u32> {
     env.log()
         .lines()
         .filter_map(|l| l.strip_prefix("pid ")?.parse().ok())

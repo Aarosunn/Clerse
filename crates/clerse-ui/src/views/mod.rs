@@ -140,7 +140,8 @@ impl Workbench {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait_ms))
                 .await;
-            this.update_in(cx, |t, w, cx| t.save_due_notes(w, cx)).ok();
+            this.update_in(cx, super::app::workbench::Workbench::save_due_notes)
+                .ok();
         }));
     }
 

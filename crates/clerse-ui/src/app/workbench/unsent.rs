@@ -63,7 +63,7 @@ impl Workbench {
         self._tasks.push(task);
         let me = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
-            me.update(cx, |t, cx| t.may_close(cx)).unwrap_or(true)
+            me.update(cx, super::Workbench::may_close).unwrap_or(true)
         });
         cx.on_release(|t, cx| t.end(cx)).detach();
         cx.on_app_quit(|t, cx| {
@@ -252,7 +252,7 @@ impl Workbench {
                     let left = left.and_then(|p| self.left.get(&p));
                     let options = left.map(|left| left.picks.options(win));
                     let options = options.unwrap_or_else(|| self.picked(win));
-                    new_chat(project, message, options, &mut all)
+                    new_chat(project, message, options, &mut all);
                 }
                 false => at(win as NodeId, draft(win, message), &mut all),
             }
@@ -354,7 +354,11 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
-        let wire = || l.conn.iter().flat_map(|conn| conn.unanswered());
+        let wire = || {
+            l.conn
+                .iter()
+                .flat_map(super::super::client::Conn::unanswered)
+        };
         for (of, value, known) in m.names_unsaved(wire()) {
             let chat = match of {
                 Of::Chat(id, _) => Some(id),
@@ -397,7 +401,7 @@ impl Workbench {
                         options,
                         newest: None,
                     };
-                    at(node_id, what, &mut all)
+                    at(node_id, what, &mut all);
                 }
                 Call::TurnResend {
                     node_id,

@@ -21,7 +21,7 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
       )"#;
 
 impl Store {
-    pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+    pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;

@@ -382,7 +382,7 @@ impl Model {
                 ..
             } => {
                 self.keep_lost_answer(call);
-                self.not_answered(request_id, message.as_deref())
+                self.not_answered(request_id, message.as_deref());
             }
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             Call::ProjectAdd { .. } => {
@@ -404,7 +404,7 @@ impl Model {
             } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
             Call::ViewCreate { .. } => {
                 self.new_refused(call);
-                self.other_text_answered(call, false)
+                self.other_text_answered(call, false);
             }
             Call::AsideBranch { .. } => {
                 self.new_refused(call);

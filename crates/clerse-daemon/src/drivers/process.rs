@@ -1,4 +1,4 @@
-pub mod guard;
+pub(crate) mod guard;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -321,7 +321,9 @@ impl StderrTail {
         tokio::spawn(async move {
             let mut part = [0; 4096];
             while let Ok(n @ 1..) = stderr.read(&mut part).await {
-                let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+                let mut tail = tail
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 tail.extend_from_slice(&part[..n]);
                 let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
                 tail.drain(..excess);
@@ -330,7 +332,10 @@ impl StderrTail {
     }
 
     pub(crate) fn text(&self) -> String {
-        let tail = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let tail = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         String::from_utf8_lossy(&tail).into_owned()
     }
 }

@@ -138,7 +138,9 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
     let g = |h: Option<(&str, u32)>, rows: &[&str]| {
         (
             h.map(|(l, n)| (l.to_string(), n)),
-            rows.iter().map(|r| r.to_string()).collect::<Vec<_>>(),
+            rows.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>(),
         )
     };
     let mut st = MenuState::default();

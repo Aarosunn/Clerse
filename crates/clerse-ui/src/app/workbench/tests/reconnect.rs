@@ -20,7 +20,7 @@ fn on_model<R>(
         t.with_live(w, cx, |l| {
             out = Some(f(&mut l.model));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     out.unwrap()
@@ -94,7 +94,7 @@ fn a_gap_in_the_middle_of_a_reply_ends_with_the_full_text(cx: &mut TestAppContex
         t.windows[&1].update(cx, |w, _| {
             w.follow_tail = false;
             w.scroll.set_offset(point(px(0.), px(-40.)));
-        })
+        });
     });
     cx.simulate_input("held");
     cx.simulate_keystrokes("enter");
@@ -255,7 +255,7 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
                 assert_eq!(box_text(&wb, cx), "draft");
             }
             wb.update_in(cx, |t, _, cx| {
-                t.input.update(cx, |i, cx| i.set_text("", cx))
+                t.input.update(cx, |i, cx| i.set_text("", cx));
             });
         }
     }
