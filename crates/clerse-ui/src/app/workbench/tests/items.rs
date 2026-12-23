@@ -129,7 +129,6 @@ fn the_replys_action_row_does_not_sit_on_the_tool_line_under_it(cx: &mut TestApp
     );
 }
 
-/// gpui tells the buttons that the pointer came before it tells the text that it left.
 #[gpui::test]
 fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

@@ -1,5 +1,3 @@
-//! ADR 0012.
-
 use super::{DbResult, Store, enum_str};
 use clerse_protocol::{AllowRule, AllowRuleId, Driver, ProjectId, ToolKind};
 use rusqlite::{OptionalExtension, params};

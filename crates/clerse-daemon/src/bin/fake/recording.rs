@@ -1,6 +1,3 @@
-//! What `clerse-fake-acp` and `clerse-fake-codex` play: a recording's lines as steps, each the line
-//! that Clerse sent with what came back before the next one.
-
 use super::fail;
 use serde_json::Value;
 use std::io::Write;

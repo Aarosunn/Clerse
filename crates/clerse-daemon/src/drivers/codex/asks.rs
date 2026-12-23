@@ -80,7 +80,6 @@ fn always(kind: ToolKind) -> String {
     )
 }
 
-/// ADR 0031.
 pub(super) struct OurCall {
     pub id: String,
     pub tool: String,

@@ -1,4 +1,3 @@
-//! The app opens on the canvas of the folder it is started in (ADR 0034).
 use super::*;
 use crate::state::NoDaemon;
 
