@@ -8,7 +8,7 @@ use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use clerse_protocol::{
-    Compaction, Event, Node, NodeId, PermissionOutcome, RpcError, Thinking, ToolCall,
+    Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
     ToolPermission,
 };
 
@@ -257,4 +257,15 @@ pub(crate) fn tell_late(app: &App, node: Node) {
         Ok(true) => {}
         Err(e) => eprintln!("clerse-daemon: could not read node {}: {e}", node.id),
     }
+}
+
+/// Tells every client `text`, which is about no reply that still runs.
+pub(crate) fn notice(app: &App, project: ProjectId, text: String) {
+    eprintln!("clerse-daemon: {text}");
+    let error = Event::Error {
+        node_id: None,
+        message: text,
+        reason: None,
+    };
+    app.emit(project, error);
 }

@@ -726,6 +726,16 @@ async fn watch(
                     };
                     commands::record(&app, whose.project_id, list, &line);
                 }
+                Ok(DriverEvent::Warning(text)) => {
+                    eprintln!("clerse-daemon: warn: after node {}: {text}", whose.tip);
+                }
+                Ok(DriverEvent::Notice(text)) => {
+                    reply::change_late(&app, whose.tip, |n| {
+                        let error = n.content.error.as_mut();
+                        error.map(|e| *e = format!("{e}. {text}")).is_some()
+                    });
+                    reply::notice(&app, whose.project_id, text);
+                }
                 Ok(_) => {} // about a turn that is over
                 Err(_) => break,
                 }

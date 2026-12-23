@@ -115,6 +115,7 @@ impl Translator {
             Message::Ask(ask, request) => thread.ask(ask, request, out),
             Message::AskGone(ask) => thread.ask_gone(ask, out),
             Message::StillRunning(ids) => thread.still_running(ids, out),
+            Message::OthersEnded(n) => out.push_back(Event::OthersEnded(n)),
             Message::Event(event) => thread.event(event, out),
         }
         // A subagent's result is what it said last.

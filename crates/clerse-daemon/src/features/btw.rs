@@ -647,6 +647,7 @@ impl Attempt<'_> {
                 | DriverEvent::AskGone(_)
                 | DriverEvent::YesNotSaid { .. }
                 | DriverEvent::Warning(_)
+                | DriverEvent::Notice(_)
                 | DriverEvent::Background(_)
                 | DriverEvent::OwnTurn { .. }
                 | DriverEvent::Woken(_)

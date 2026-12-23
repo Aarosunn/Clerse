@@ -707,6 +707,32 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
     }
 }
 
+/// It comes after the end of the stopped reply that it is about.
+#[tokio::test]
+async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
+    let (_dir, app) = app(&[]);
+    let (_, tip) = chat(&app);
+    let mut reply = app.store.get_node(tip).unwrap().unwrap();
+    (reply.status, reply.content.error) = (NodeStatus::Error, Some("cancelled".into()));
+    app.store.save_node(&reply).unwrap();
+    let script = parked(&app, tip, 1);
+    let mut events = app.events.subscribe();
+    let text = "two others ended too";
+    script.says.send(DriverEvent::Notice(text.into())).unwrap();
+    let told = async {
+        loop {
+            let (_, e) = events.recv().await.unwrap();
+            if let Event::Error { message, .. } = &*e {
+                return message.clone();
+            }
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+    assert_eq!(told.unwrap(), text);
+    let reply = app.store.get_node(tip).unwrap().unwrap();
+    assert_eq!(reply.content.error.unwrap(), format!("cancelled. {text}"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
     let (_dir, app) = app(&[]);

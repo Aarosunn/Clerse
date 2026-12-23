@@ -418,11 +418,19 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
     let variant = format!("Invalid request: unknown variant `{list}`, expected one of `x`");
     for (code, message) in [(NOT_SERVED, "?"), (REFUSED, &variant)] {
         let mut codex = play(Limits::default(), 8);
-        let _events = stopped_turn(&mut codex).await;
+        let mut events = stopped_turn(&mut codex).await;
         let unknown = json!({ "error": { "code": code, "message": message } });
         codex.serves(list, unknown).await;
         let clean = "thread/backgroundTerminals/clean";
         codex.serves(clean, json!({ "result": {} })).await;
+        // The command of the turn before went with them.
+        let told = loop {
+            match next_end(&mut events).await {
+                Message::Event(_) => {}
+                message => break message,
+            }
+        };
+        assert_eq!(told, Message::OthersEnded(1));
     }
 }
 

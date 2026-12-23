@@ -212,12 +212,28 @@ impl Shared {
     }
 
     /// Only for a Codex that cannot end single commands: a stopped turn must not go on working,
-    /// even if the thread's older commands end with it.
-    async fn end_all_commands(&self, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
+    /// even if the thread's older commands end with it. The chat is told how many those are.
+    async fn end_all_commands(
+        self: &Arc<Self>,
+        thread: &str,
+        commands: &[RunningCommand],
+    ) -> Vec<String> {
+        let (others, slot) = {
+            let state = self.state();
+            let left = state.left_running.get(thread).into_iter().flatten();
+            let others = left.filter(|c| commands.iter().all(|mine| mine.item_id != c.item_id));
+            let slot = state.threads.get(&state.root(thread)).cloned();
+            (others.count(), slot)
+        };
         let params = json!({ "threadId": thread });
         let method = "thread/backgroundTerminals/clean";
         match self.link.request(method, params).await {
-            Ok(_) => commands.iter().map(|c| c.item_id.clone()).collect(),
+            Ok(_) => {
+                if let Some(slot) = slot.filter(|_| others > 0) {
+                    self.tell(slot, thread, Message::OthersEnded(others)).await;
+                }
+                commands.iter().map(|c| c.item_id.clone()).collect()
+            }
             Err(e) => {
                 warn("ending all commands", &e);
                 Vec::new()

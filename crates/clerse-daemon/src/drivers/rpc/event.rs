@@ -81,6 +81,8 @@ pub enum Event {
     /// as in any turn, or not at all: the driver says which.
     SelfTurn,
     Warning(String),
+    /// The agent could not end the commands of a stopped turn alone: it ended so many others too.
+    OthersEnded(usize),
     /// The turn goes on: the agent tries the request again by itself.
     Retrying(Failure),
     /// What a subagent does. `child_id` is the id of its `agent` call; after a chat was reopened

@@ -78,6 +78,8 @@ pub(crate) enum DriverEvent {
     Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+    /// What the user must know of the last reply, and what came too late for it.
+    Notice(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

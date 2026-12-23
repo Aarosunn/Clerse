@@ -79,6 +79,8 @@ pub enum Message {
     AskGone(AskNumber),
     /// The turn was stopped, but these commands of it (item ids) could not be ended.
     StillRunning(Vec<String>),
+    /// Codex could not end the commands of a stopped turn alone: it ended so many of earlier turns too.
+    OthersEnded(usize),
 }
 
 struct Shared {
