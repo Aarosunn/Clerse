@@ -1,6 +1,3 @@
-//! Item drawing shared by the canvas windows and the menu: tool lines, permission
-//! previews, the full composer, turn times and dots.
-
 use std::rc::Rc;
 
 use clerse_theme::{
@@ -16,43 +13,28 @@ use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 use crate::state::side_windows::SideKind;
 
-/// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolClick {
-    /// A summary line: fold or unfold its rows (the index of its first tool use names it).
+    /// A summary line, by the index of its first tool use.
     Group(usize),
-    /// A single line: open or close that tool's attachment window (index into the reply's tools).
+    /// Index into the reply's tools.
     Open(usize),
-    /// The dash on a finished line: fold every finished tool line of every chat (D5).
     Minimise,
-    /// The `+` beside minimised lines' time: bring them all back.
     Restore,
-    /// The quiet Progress note: unfold the plan's card, or go to the View it is pinned to.
     Plan,
-    /// The plan card's Dismiss.
     DismissPlan,
-    /// "also edited in X" on an edit row (M55): go to that window.
     Window(WinId),
-    /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
     PinPlan,
-    /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
     Retry,
-    /// "Tell Claude" on the line of a shell that ended.
     TellShell(clerse_protocol::ShellId),
-    /// Ends the background command.
     StopShell(clerse_protocol::ShellId),
-    /// Ends the agents that work in the chat of this reply, where no turn runs.
     StopAgents(clerse_protocol::NodeId),
 }
 
-/// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
-/// lines' time (`.tunfold`) and a failed reply's Retry button.
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
-/// The line of a command that was left running in the background.
 pub const SHELL_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
-/// A finished turn's time (`.tdur`).
 pub const TURN_TIME_TIP: &str = "How long this turn took";
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
@@ -68,10 +50,7 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     }
 }
 
-/// The tool lines of a thread item. `key` tells this item's
-/// lines apart from the others'; `on` is the live click handler (none: lines are plain);
-/// `can_open`: a single line may open its attachment window (canvas only). `lit`: the panel of
-/// this line is open.
+/// `key` tells this item's lines apart from the others'. `on`: `None` for plain lines.
 pub fn tool_view(
     it: &Item,
     size: f32,
@@ -80,8 +59,6 @@ pub fn tool_view(
     can_open: bool,
     lit: bool,
 ) -> AnyElement {
-    // The dash of a finished line. It acts on mouse down and stops there, so the line's own
-    // click (open / unfold) does not also fire.
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
         Some(
@@ -117,7 +94,6 @@ pub fn tool_view(
             .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
-    // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
     let also = |r: &ToolRow| -> Option<AnyElement> {
         let a = r.also.as_ref()?;
         let line = ui::also_edited_line(size, &format!("also edited in {}", a.name))
@@ -187,7 +163,6 @@ pub fn tool_view(
                 Some(ToolClick::Group(g.rows[0].index)),
                 None,
             );
-            // UX page `.trows { gap: 1px; padding-left: 23px }` at 13 px.
             let rows = g.open.then(|| {
                 div()
                     .w_full()
@@ -202,7 +177,6 @@ pub fn tool_view(
         Item::Plan(_) | Item::PlanNote { .. } => {
             plan_line(size, it.plan_note().unwrap_or_default(), key, on)
         }
-        // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
         Item::Quiet(text) => {
             let k = size / TOOL_ROW_TYPE;
@@ -278,8 +252,6 @@ pub fn tool_view(
             ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
-            // UX page `.tmin-bare`: a 24 px line, its wrenches at the start, their time and mark
-            // 2 px off its foot at the right.
             let k = size / TOOL_ROW_TYPE;
             let (wrenches, _) = wrenches(tools, size, key, on.clone(), can_open);
             let (tail, _) = tools_tail(tools, size, key, on);
@@ -297,7 +269,6 @@ pub fn tool_view(
     }
 }
 
-/// What a minimised tool line was (its wrench's tip): "Read 3 files", "$ cargo test".
 fn tool_label(it: &Item) -> String {
     let join = |a: &str, b: &str| {
         if b.is_empty() {
@@ -313,12 +284,10 @@ fn tool_label(it: &Item) -> String {
     }
 }
 
-/// The seconds a tool line's time says ("1.2s"; none for "running 3s", "not run").
 fn seconds(time: Option<&str>) -> Option<f32> {
     time?.strip_suffix('s')?.parse().ok()
 }
 
-/// How long a minimised tool line ran: its own time, or its rows' together (a summary line).
 fn line_seconds(it: &Item) -> Option<f32> {
     match it {
         Item::Tool(r) => seconds(r.time.as_deref()),
@@ -332,8 +301,6 @@ fn group_seconds(g: &ToolGroup) -> Option<f32> {
     (g.rows.iter().filter_map(of)).reduce(|a, b| a + b)
 }
 
-/// The counts after a summary line's words and the time at its end (UX page `runGroup`): how long
-/// the running one takes, then the counts and what all of them took.
 fn summary_end(g: &ToolGroup) -> (&str, String) {
     if let Some(r) = g.rows.iter().find(|r| r.state.busy()) {
         return ("", r.note());
@@ -345,8 +312,6 @@ fn summary_end(g: &ToolGroup) -> (&str, String) {
     )
 }
 
-/// What the time and mark at the end of minimised tool lines say (UX page `ptSum`): one line's
-/// own time ("3.1s"), several lines' total; the last one's mark, a cross if any of them failed.
 pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
     let state = |it: &Item| match it {
         Item::Tool(r) => r.state,
@@ -370,9 +335,6 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
     (time, mark)
 }
 
-/// The wrenches of minimised tool lines (UX page `.twrs`): one per line, in one row that wraps
-/// as a whole; and the line width they take. A click on one does what a click on its line did:
-/// a summary line opens its panel or diffs, a single line its View.
 pub fn wrenches(
     tools: &[Item],
     size: f32,
@@ -413,8 +375,6 @@ pub fn wrenches(
     (row.into_any_element(), ui::tool_wrenches_w(tools.len(), k))
 }
 
-/// The total time and mark of minimised tool lines with the `+` that brings every line back
-/// (UX page `.ptail`), and its width.
 pub fn tools_tail(
     tools: &[Item],
     size: f32,
@@ -439,8 +399,6 @@ pub fn tools_tail(
     (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
 }
 
-/// A line's runs with their colours: the theme's syntax colour for each kind, `plain` for text
-/// that is no token (the code colour in a View, the card's text in a permission preview).
 pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {
     use crate::viewer::highlight::Tok;
     runs.into_iter()
@@ -468,9 +426,8 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
         .collect()
 }
 
-/// What a request card shows under its head: what else an allow covers, then every file of an
-/// edit over its change; a file the head names stands without its path. Until the card is open it
-/// shows the first few rows of the change, and a click on the line that counts the rest is `on_more`.
+/// What a request card shows under its head: what else an allow covers, then every file of an edit
+/// over its change. Until the card is open, the first few rows of the change.
 pub fn perm_preview(
     p: &crate::canvas::scene::PermissionCard,
     key: &str,
@@ -509,8 +466,6 @@ pub fn perm_preview(
     Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
-/// The first `shown` rows of file `file` in the colours of the file's language (UX page `askEdit`:
-/// `highlight(line, lang)` by the path's extension, as the diff View does).
 struct AskRows {
     files: std::sync::Arc<[crate::canvas::scene::AskFile]>,
     file: usize,
@@ -540,7 +495,6 @@ impl ui::Lines for AskRows {
         syntax_runs(runs, PERM_CARD_TEXT)
     }
     fn same(&self, was: &Self) -> bool {
-        // The same `Arc` is equal at once.
         (self.file, self.shown) == (was.file, was.shown) && self.files == was.files
     }
 }
@@ -566,8 +520,6 @@ impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
     }
 }
 
-/// The key a click on option `o` of card `p` stands for: permission card decisions (`y`, `a`, `n`,
-/// `d`, `r` for commands) and question card options (`1`..`9`, `n`).
 pub(super) fn decision_key(
     p: &crate::canvas::scene::PermissionCard,
     o: &crate::canvas::scene::PermOption,
@@ -580,7 +532,6 @@ pub(super) fn decision_key(
     }
 }
 
-/// The theme's composer click, minus sending, in `ui_state` terms.
 pub fn hit(h: ComposerHit) -> Option<Hit> {
     Some(match h {
         ComposerHit::Send
@@ -601,8 +552,6 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
     })
 }
 
-/// The full composer with this thread's UI-only state (model label, the open
-/// popover) and its clicks going to `on_hit`.
 pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
@@ -627,7 +576,6 @@ pub fn full_composer(
         let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
         c = c.suggest(list, at);
     }
-    // The panel names the model the box shows (a pick changes it before the next turn).
     let mut context = context.clone();
     context.model = v.model.clone();
     c = c.context(context);
@@ -637,14 +585,11 @@ pub fn full_composer(
             rows.iter().map(popover_row).collect(),
             *cursor,
         ),
-        // The panel draws itself from the scene's numbers.
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }
 
-/// The `/` list for a composer box `composer_w` wide, and where it goes from the box's top
-/// left; a picked row reports `ComposerHit::Suggest`.
 fn suggest_list(
     s: &SuggestView,
     closing: bool,
@@ -710,8 +655,6 @@ pub fn dot_state(d: Dot) -> DotState {
     }
 }
 
-/// Whether the pointer is on a finished turn's reply, as its time sees it: on it, just off it
-/// (still fading out), or not for a while.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnHover {
     On,
@@ -719,12 +662,8 @@ pub enum TurnHover {
     Off,
 }
 
-/// A finished turn's time fading in as the pointer comes to its reply and out as it leaves
-/// (page `.tdur { transition: opacity .3s }`).
 pub const TURN_FADE_MS: u64 = clerse_theme::motion::TURN_TIME.ms;
 
-/// The time's opacity at eased progress `e` of a fade: in when the pointer is on the reply, out
-/// when it just left, never there at rest.
 pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
     match hover {
         TurnHover::On => e,
@@ -733,10 +672,6 @@ pub fn turn_time_opacity(hover: TurnHover, e: f32) -> f32 {
     }
 }
 
-/// The room a finished turn's time takes under its reply (UX page `.tdur`: `margin: -18px 0
-/// -8px; padding: 8px 0` around an 11.5 px line in a column with 20 px gaps, so finished turns
-/// stand 25 px further apart), and how far below the reply its text starts (10 px), in a big
-/// window; a small one scales both with its type.
 pub fn turn_time_room(big: bool) -> (f32, f32) {
     let k = if big {
         1.
@@ -746,7 +681,6 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
     (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
 }
 
-/// The Progress note on a line of its own; a click on it (`on`) shows the plan.
 fn plan_line(
     size: f32,
     (done, total): (usize, usize),
@@ -766,10 +700,6 @@ fn plan_line(
     div().flex().child(note).into_any_element()
 }
 
-/// How long a finished turn took, right-aligned in the room under its reply
-/// ([`turn_time_room`], which the row keeps whether the time shows or not: nothing moves when it
-/// appears). It shows for a few seconds after the turn ends, then only while the pointer is over
-/// the reply, fading in and out; with motion off it is always shown.
 pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
     use clerse_theme::motion;
     let size = if big { TYPE_TURN_TIME } else { TYPE_TOOL_LINE };
@@ -800,8 +730,6 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
         });
     }
     let label = label.opacity(0.);
-    // Only a turn that has just ended plays the linger; an older one (a window opened later, a
-    // re-render) stays hidden until hovered.
     if crate::chat::live::unix_ms() - t.ended_ms < motion::TURN_LINGER.ms as i64 {
         motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
     } else {
@@ -836,12 +764,10 @@ mod turn_time_tests {
             background: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
-        // One line: its own time and mark.
         assert_eq!(
             tail_of(&[one(Some("1.2s"), T::Done)]),
             ("1.2s".into(), ui::ToolMark::Done)
         );
-        // A summary line counts its rows; a time that is not seconds ("not run") counts nothing.
         let group = Item::ToolGroup(ToolGroup {
             lead: "Read 2 files".into(),
             rest: String::new(),
@@ -855,7 +781,6 @@ mod turn_time_tests {
             tail_of(&[group.clone(), one(Some("not run"), T::Done)]),
             ("3.1s".into(), ui::ToolMark::Done)
         );
-        // Any failure shows the cross, wherever it is; no times, no time.
         assert_eq!(
             tail_of(&[one(None, T::Failed), group]),
             ("3.1s".into(), ui::ToolMark::Failed)
@@ -866,9 +791,6 @@ mod turn_time_tests {
         );
     }
 
-    /// UX page `runGroup`: the time of what runs, then the counts after the words and the time all
-    /// of them took; and `runOneEdit`, `runCmd`: an edit ends in its counts, a command in how it
-    /// ended and its time.
     #[test]
     fn a_line_says_its_time_while_it_runs_and_its_counts_once_it_is_through() {
         use crate::canvas::scene::ToolState as T;

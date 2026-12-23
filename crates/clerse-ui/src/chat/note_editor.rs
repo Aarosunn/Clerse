@@ -1,13 +1,6 @@
-//! The multi-line text area of a Working Note tab (`.tv-note` in the artifact): wraps, caret,
-//! mouse and shift-arrow selection, clipboard, undo. The editing rules are `NoteBuffer`; this
-//! draws it, maps keys and the platform's IME calls onto it, and tells its owner when the text
-//! changed (`NoteEvent`). Enter is a newline here (the composer's `Submit` action, reused so
-//! both editors share the `TextInput` key context that keeps canvas letter keys out). As a
-//! [`Field`] (a chat's description) it is a short, capped text where Enter saves, Shift+Enter is
-//! the newline and Esc cancels. As a composer ([`Field::composer`]: the chat's message box and the
-//! btw box) Enter sends the text out (`Submitted`), Shift+Enter is the newline, Up / Down step
-//! through the owner's sent messages (`HistoryStep`) once the caret is on the first / last row,
-//! and Ctrl+V with files or no text on the clipboard asks for them (`PasteFiles`).
+//! The multi-line text area of a note; as a [`Field`] a short, capped text or a message box. The
+//! editing rules are `NoteBuffer`. Enter is the composer's `Submit` action, so both editors share
+//! the `TextInput` key context that keeps canvas letter keys out.
 
 mod text;
 use text::NoteText;
@@ -53,23 +46,16 @@ actions!(
     ]
 );
 
-/// Key context that adds the note editor's own bindings (clipboard, selection, undo) on top of
-/// `input::CONTEXT` (the editor's element has both: "TextInput NoteEditor"); the composer's input
-/// does not have it, so ctrl-v still attaches there.
+/// Added on top of `input::CONTEXT` for the note editor's own bindings (clipboard, selection,
+/// undo).
 pub const NOTE_CONTEXT: &str = "NoteEditor";
 
-/// Key context a [`Field`] adds, for the keys only a field has (Esc cancels it).
 pub const FIELD_CONTEXT: &str = "NoteField";
 
-/// What the owner of a note editor hears.
 pub enum NoteEvent {
-    /// The text changed (typed, pasted, undone): save it, debounced.
     Edited,
-    /// The editor lost focus: save now.
     Blurred,
-    /// A [`Field`]'s Enter: the text is done.
     Submitted,
-    /// A [`Field`]'s Esc: drop what was typed.
     Cancelled,
 }
 
@@ -79,15 +65,13 @@ impl gpui::EventEmitter<HistoryStep> for NoteEditor {}
 impl gpui::EventEmitter<PasteFiles> for NoteEditor {}
 impl gpui::EventEmitter<CopyNothing> for NoteEditor {}
 
-/// Ctrl+C in a composer with nothing selected: there is nothing to copy, so the owner may take
-/// the key (the workbench stops the running turn with it; M69).
+/// Ctrl+C in a composer with nothing selected: the owner may take the key.
 pub struct CopyNothing;
 
-/// Ctrl+V in a composer with files on the clipboard, or no text: the owner may attach them, or an
-/// image from it.
+/// Ctrl+V in a composer with files on the clipboard, or no text.
 pub struct PasteFiles;
 
-/// The files on the clipboard. Text that only names some is none: it stays text.
+/// Text that only names some is none: it stays text.
 pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]> {
     held.entries().iter().find_map(|e| match e {
         gpui::ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
@@ -95,44 +79,32 @@ pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]>
     })
 }
 
-/// Min height of the text area (artifact `min-height: 120px`), design px.
 const MIN_H: f32 = 120.;
-/// Its padding (artifact `.tv-note` 14px 16px): a press there is a press on the text.
 const PAGE_PAD: (f32, f32) = (16., 14.);
 
-/// What Enter does in a [`Field`].
-/// Text brought back from history rising in (UX page `recall .22s ease-out`).
 const RECALL_RISE: f32 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter {
-    /// Ends the edit (`NoteEvent::Submitted`); Esc cancels it.
     Save,
-    /// Sends the text out and empties the box (`Submitted`); Esc is the owner's.
     Send,
 }
 
-/// What turns the page-sized note editor into a short field (a chat's description, artifact
-/// `.cdesc textarea`): a cap on the characters, its own type and height, Enter / Esc keys.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Field {
     pub max_chars: usize,
-    /// Shown while it is empty.
     pub hint: &'static str,
     /// Type size, line height (a multiple of it) and least height, design px.
     pub size: f32,
     pub line: f32,
     pub min_h: f32,
-    /// The most height, design px: past it the field scrolls (to the caret) instead of growing.
+    /// Past it the field scrolls instead of growing.
     pub max_h: Option<f32>,
     pub enter: Enter,
-    /// The caret's colour.
     pub caret: u32,
 }
 
 impl Field {
-    /// A message box (artifact `textarea.cinput`, 14px / 1.5) from `min_h` to `max_h` design px:
-    /// past `max_h` the text scrolls.
     pub fn composer(min_h: f32, max_h: f32) -> Self {
         Field {
             max_chars: usize::MAX,
@@ -147,68 +119,50 @@ impl Field {
     }
 }
 
-/// A new chat's box: type size and height (design px).
 const ROOMY_SIZE: f32 = 15.5;
 const ROOMY_MIN_H: f32 = 110.;
-/// The chat's message box with one line in it.
 const CHAT_MIN_H: f32 = 21.;
-/// Past this height the message box scrolls.
 pub(crate) const CHAT_MAX_H: f32 = 110.;
-/// How much a new chat's box grows after `/clear`, from one line of its own type.
 pub(crate) const ROOMY_GROWTH: f32 = ROOMY_MIN_H - ROOMY_SIZE * COMPOSER_LINE;
 
-/// Line height of a composer box, a multiple of its type size.
 pub const COMPOSER_LINE: f32 = 1.5;
 
-/// The chat composer's box: one row (`min-height: 21px`) to 110 px.
 pub fn chat_box() -> Field {
     Field::composer(CHAT_MIN_H, CHAT_MAX_H)
 }
 
-/// The btw panel's box: three rows with its 11 px padding (`calc(3 * 1.5em + 16px)`, less the
-/// padding the panel draws) to 180 px.
 pub fn btw_box() -> Field {
     Field::composer(3. * 21. + 16. - 22., 180. - 22.)
 }
 
 pub struct NoteEditor {
     pub focus: FocusHandle,
-    /// Where it was last painted.
     pub bounds: Bounds<Pixels>,
-    /// The view it was painted in, which may have moved since.
     view: Option<gpui::EntityId>,
     buf: NoteBuffer,
-    /// A mouse drag that started in the text is selecting.
     selecting: bool,
     /// Where the caret was asked to go with Up / Down: its x is kept across short lines.
     wanted_x: Option<Pixels>,
     scroll: Option<gpui::ScrollHandle>,
     scroll_to_caret: bool,
-    /// How many times history has been brought back into it: each one plays `recall`.
     recalls: usize,
     layout: Option<Layout>,
-    /// The box of a chat with nothing in it yet: bigger type and a taller box
-    /// ([`NoteEditor::set_roomy`]).
     roomy: Option<f32>,
-    /// A short field rather than a page ([`NoteEditor::field`]).
     field: Option<Field>,
-    /// Shown while the text is empty.
     pub placeholder: SharedString,
     _focus_watch: [Subscription; 2],
 }
 
-/// What the last paint shaped: enough to turn a byte offset into a point and back.
 struct Layout {
     origin: Point<Pixels>,
     line_height: Pixels,
-    /// One entry per `\n`-separated line: its first byte and its wrapped shape.
+    /// One entry per `
+    /// `-separated line: its first byte and its wrapped shape.
     lines: Vec<(usize, gpui::WrappedLine)>,
-    /// Nothing typed: the lines are the placeholder, and every offset is the origin.
     placeholder: bool,
 }
 
 impl Layout {
-    /// Top of line `k` relative to the origin.
     fn top(&self, k: usize) -> Pixels {
         self.lines[..k]
             .iter()
@@ -228,11 +182,9 @@ impl Layout {
             .unwrap_or_default();
         self.origin + point(p.x, self.top(k) + p.y)
     }
-    /// Whether byte `at` is on the first visual row of the text.
     fn first_row(&self, at: usize) -> bool {
         self.point_of(at).y < self.origin.y + self.line_height
     }
-    /// Whether byte `at` is on the last visual row of the text.
     fn last_row(&self, at: usize) -> bool {
         let Some((_, last)) = self.lines.last() else {
             return true;
@@ -252,7 +204,7 @@ impl Layout {
         let Some((start, line)) = self.lines.get(k) else {
             return 0;
         };
-        // Below the text, the line's last row: gpui has no index for a row past the wraps.
+        // `WrappedLine::closest_index_for_position` gives `Err(0)` for a row past the wraps.
         let last_row = line.size(self.line_height).height - self.line_height * 0.5;
         let local = point(
             rel.x.max(px(0.)),
@@ -273,12 +225,10 @@ impl NoteEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        // As `TextInput`: a repaint on focus changes puts the input handler (and the caret) in,
-        // or takes them out, of a cached canvas frame.
+        // As `TextInput`: the input handler is only there after a focused paint.
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |this, _, cx| {
-                // A composition in progress is kept as typed text, and saved before the blur.
                 if this.buf.settle() {
                     cx.emit(NoteEvent::Edited);
                 }
@@ -304,13 +254,11 @@ impl NoteEditor {
         }
     }
 
-    /// Where the text is in the window now.
     pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
         let moved = self.view.map(|view| window.cached_view_offset(view));
         self.bounds + moved.unwrap_or_default()
     }
 
-    /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
     pub fn field(text: &str, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scroll = field.max_h.map(|_| gpui::ScrollHandle::new());
         let mut e = Self::new("", scroll, window, cx);
@@ -320,7 +268,6 @@ impl NoteEditor {
         e
     }
 
-    /// A message box: empty, with `placeholder` shown, Enter sending ([`Field::composer`]).
     pub fn composer(
         placeholder: &str,
         field: Field,
@@ -332,9 +279,6 @@ impl NoteEditor {
         e
     }
 
-    /// A chat with nothing in it yet shows its message box roomier (UX page
-    /// `.cwin.empty textarea.cinput`: 15.5 px type, 110 px tall). `on`: how much of that height it has, 0..1 (after `/clear` it grows). Only a
-    /// message box changes.
     pub fn set_roomy(&mut self, on: Option<f32>, cx: &mut Context<Self>) {
         if self.roomy != on && self.field.is_some_and(|f| f.enter == Enter::Send) {
             self.roomy = on;
@@ -342,30 +286,25 @@ impl NoteEditor {
         }
     }
 
-    /// [`Self::fill`] with text from the prompt history: it rises in (UX page `recall`).
     pub fn recall(&mut self, text: String) {
         self.fill(text);
         self.recalls += 1;
     }
 
-    /// Replace the whole text (a per-chat draft, a recalled message), caret at the end. The
-    /// undo history is dropped; nothing is emitted (the owner put it there).
+    /// Caret at the end. The undo history is dropped, and nothing is emitted.
     pub fn fill(&mut self, text: String) {
         let at = text.len();
         self.fill_at(text, at);
     }
-    /// As `fill`, with the caret at byte `caret` (clamped to the text, back to a char boundary).
     pub fn fill_at(&mut self, text: String, caret: usize) {
         self.buf = NoteBuffer::new(&text);
         self.buf.move_to(caret, false);
         self.wanted_x = None;
         self.scroll_to_caret = true;
     }
-    /// The caret's byte offset in the text.
     pub fn caret(&self) -> usize {
         self.buf.cursor()
     }
-    /// What Enter does for a composer: hand the text to the owner and empty the box.
     pub fn submit_now(&mut self, cx: &mut Context<Self>) {
         let text = self.buf.text().to_string();
         self.buf = NoteBuffer::new("");
@@ -378,7 +317,6 @@ impl NoteEditor {
         self.buf.text()
     }
 
-    /// The stored text changed outside (another client, a reload): show it.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.buf.text() != text {
             self.buf.reset(text);
@@ -386,7 +324,6 @@ impl NoteEditor {
         }
     }
 
-    /// Run an edit on the buffer: the text changed, so tell the owner.
     fn edited(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
         f(&mut self.buf);
         self.changed(cx);
@@ -397,8 +334,8 @@ impl NoteEditor {
         cx.emit(NoteEvent::Edited);
         cx.notify();
     }
-    /// A caret move. It ends a composition in progress, keeping its preedit as typed text,
-    /// which is then an edit to save.
+    /// Ends a composition in progress, keeping its preedit as typed text, which is then an edit to
+    /// save.
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
         let settled = self.buf.settle();
         f(&mut self.buf);
@@ -410,9 +347,8 @@ impl NoteEditor {
         cx.notify();
     }
 
-    /// Up / Down by one visual row (`select` extends the selection); the first / last row goes
-    /// to the start / end of the text. In a composer, that same press (no selection) also asks
-    /// the owner for an older / newer sent message: the caret was already on the edge row.
+    /// By one visual row; the first / last row goes to the start / end of the text. In a composer,
+    /// that same press (no selection) also asks the owner for an older / newer sent message.
     fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
         let Some(l) = &self.layout else { return };
         let at = l.point_of(self.buf.cursor());
@@ -458,7 +394,6 @@ impl NoteEditor {
             self.changed(cx);
         }
     }
-    /// Enter: a newline in a note, the end of a field, the send of a composer.
     fn enter(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         match self.field.map(|f| f.enter) {
             Some(Enter::Send) => self.submit_now(cx),
@@ -543,7 +478,6 @@ impl NoteEditor {
         if self.buf.undo() {
             self.changed(cx);
         } else {
-            // A dropped preedit still needs a repaint.
             cx.notify();
         }
     }
@@ -610,7 +544,6 @@ impl EntityInputHandler for NoteEditor {
             .marked()
             .map(|r| self.utf16(r.start)..self.utf16(r.end))
     }
-    /// The IME accepts the preedit as it stands.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.buf.settle() {
             self.changed(cx);
@@ -717,7 +650,6 @@ impl Render for NoteEditor {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-            // A drag that began in it can end anywhere.
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .w_full()
             .min_h(u(min_h))
@@ -734,7 +666,6 @@ impl Render for NoteEditor {
                 d.top(u(RECALL_RISE * (1. - t))).opacity(0.3 + 0.7 * t)
             }),
         };
-        // A field with a most height scrolls itself; a page scrolls in its window's body.
         match (self.field.and_then(|f| f.max_h), &self.scroll) {
             (Some(max_h), Some(scroll)) => gpui::div()
                 .id("note-field")

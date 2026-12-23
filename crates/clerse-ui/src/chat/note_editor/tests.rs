@@ -12,8 +12,6 @@ fn drawn<'a>(
     (e, cx)
 }
 
-/// Up / Down move by visual rows and keep the column across a short line; they need the
-/// layout the last paint made.
 #[gpui::test]
 fn up_and_down_move_by_row_and_keep_the_column(cx: &mut TestAppContext) {
     let (e, cx) = drawn("abcd\nx\nefgh", cx);
@@ -43,7 +41,6 @@ fn each_history_recall_replays_the_rise(cx: &mut TestAppContext) {
     });
 }
 
-/// A press puts the caret at the character under the pointer.
 #[gpui::test]
 fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
     let (e, cx) = drawn("ab\ncd", cx);
@@ -52,13 +49,11 @@ fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
         let l = e.layout.as_ref().unwrap();
         (l.origin, l.line_height)
     });
-    // The right end of the second row is past its text: the caret goes to the end.
     cx.simulate_click(
         point(b.right() - px(2.), text.y + lh * 1.5),
         Default::default(),
     );
     assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 5);
-    // Beside and above the text too: the page's padding is its own.
     for at in [
         text + point(px(1.), lh * 0.5),
         b.origin + point(px(1.), px(1.)),
@@ -74,14 +69,12 @@ fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
 
 #[test]
 fn selection_rows_handles_float_drift_and_empty_layout_does_not_panic() {
-    // Exact drift case from R-C1 #7: origin.y=237.5, lh=22.4, 4 rows (k=3).
     let lh = px(22.4);
     let a = point(px(10.), px(237.5));
     let b = point(px(40.), px(304.7));
     assert_eq!(selection_rows(a, b, lh), 4);
     assert_eq!(selection_rows(a, a, lh), 1);
 
-    // R-C1 #14: empty Layout::lines must not panic on point_of / index_at.
     let empty = Layout {
         origin: point(px(5.), px(7.)),
         line_height: lh,
@@ -121,7 +114,6 @@ fn ime_preedit_does_not_emit_edited_and_move_clears_marked(cx: &mut TestAppConte
     });
 }
 
-/// Counts the `Edited` events `e` emits.
 fn count_edits(
     e: &Entity<NoteEditor>,
     cx: &mut gpui::VisualTestContext,
@@ -138,8 +130,6 @@ fn count_edits(
     (n, sub)
 }
 
-/// An IME commit is one undo step back to the text before the composition began, never to
-/// the raw preedit.
 #[gpui::test]
 fn undo_after_an_ime_commit_gives_back_the_text_before_the_composition(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
@@ -150,7 +140,6 @@ fn undo_after_an_ime_commit_gives_back_the_text_before_the_composition(cx: &mut 
         e.replace_text_in_range(None, "か", w, cx);
         assert_eq!(e.text(), "hiか");
     });
-    // Events reach subscribers once the update ends.
     assert_eq!(edited.get(), 1);
     e.update_in(cx, |e, w, cx| {
         e.undo(&Undo, w, cx);
@@ -160,8 +149,6 @@ fn undo_after_an_ime_commit_gives_back_the_text_before_the_composition(cx: &mut 
     });
 }
 
-/// A caret move mid-composition keeps the preedit as typed text: it is saved (`Edited`)
-/// and one undo step, so no unsaved characters stay on screen.
 #[gpui::test]
 fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
@@ -179,8 +166,6 @@ fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
     });
 }
 
-/// Leaving the editor mid-composition keeps the preedit as typed text and saves it before
-/// the blur (the owner saves on `Edited`, then closes on `Blurred`).
 #[gpui::test]
 fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
@@ -210,7 +195,6 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     });
 }
 
-/// A chat composer box, drawn, holding `text`.
 fn composer_drawn<'a>(
     text: &str,
     cx: &'a mut TestAppContext,
@@ -222,7 +206,6 @@ fn composer_drawn<'a>(
     (e, cx)
 }
 
-/// What a composer says to its owner while `f` runs: "sent <text>", "history <step>", "files".
 fn heard(
     e: &Entity<NoteEditor>,
     cx: &mut gpui::VisualTestContext,
@@ -247,7 +230,6 @@ fn heard(
     log.take()
 }
 
-/// Enter hands the whole multi-line text to the owner and empties the box.
 #[gpui::test]
 fn enter_sends_the_text_and_empties_the_box(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("one\ntwo", cx);
@@ -256,7 +238,6 @@ fn enter_sends_the_text_and_empties_the_box(cx: &mut TestAppContext) {
     e.read_with(cx, |e, _| assert_eq!((e.text(), e.caret()), ("", 0)));
 }
 
-/// Shift+Enter (the `NewLine` action) adds a line at the caret and sends nothing.
 #[gpui::test]
 fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("ab", cx);
@@ -268,8 +249,6 @@ fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
     e.read_with(cx, |e, _| assert_eq!((e.text(), e.caret()), ("a\nb", 2)));
 }
 
-/// The box is one row (21 px) tall, grows a row at a time and stops at 110 px, where the
-/// text scrolls (artifact `textarea.cinput`).
 #[gpui::test]
 fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("", cx);
@@ -283,8 +262,6 @@ fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppCo
     }
 }
 
-/// Up / Down walk the owner's sent messages only from the first / last row; elsewhere they
-/// move the caret a row (and a selection extended with shift never asks for history).
 #[gpui::test]
 fn up_and_down_ask_for_history_only_on_the_first_and_last_row(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("ab\ncd\nef", cx);
@@ -309,9 +286,6 @@ fn up_and_down_ask_for_history_only_on_the_first_and_last_row(cx: &mut TestAppCo
     assert!(said.is_empty());
 }
 
-/// A paste keeps its newlines (and turns CRLF into LF); with no text on the clipboard the
-/// owner is asked for an image instead. Files are the owner's too, though their names come along as
-/// text; text that only names a file is text.
 #[gpui::test]
 fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("", cx);
@@ -338,7 +312,6 @@ fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppCon
     e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\ncfile:///w/a.txt"));
 }
 
-/// The editor in a short scrolling box, as a note window holds it.
 struct Page {
     scroll: gpui::ScrollHandle,
     editor: Entity<NoteEditor>,
@@ -356,8 +329,6 @@ impl Render for Page {
     }
 }
 
-/// Typing past the box scrolls the caret into view by itself: the offset the paint sets
-/// shows on the next frame without another key or event.
 #[gpui::test]
 fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
     let scroll = gpui::ScrollHandle::new();

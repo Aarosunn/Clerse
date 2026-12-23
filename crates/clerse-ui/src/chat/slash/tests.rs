@@ -22,7 +22,6 @@ fn shown_names(m: &SlashMenu) -> Vec<&str> {
     m.shown.iter().map(|s| s.row.name.as_str()).collect()
 }
 
-/// Claude's terminal commands mean nothing to another CLI, and what is sent is not sent to it.
 #[test]
 fn a_codex_chat_lists_compact_and_clerses_own() {
     let rows = super::slash_rows(&[], Driver::Codex, "Codex");
@@ -32,8 +31,6 @@ fn a_codex_chat_lists_compact_and_clerses_own() {
     assert_eq!(rows[1].note, "sent to Codex");
 }
 
-/// Every command of the list in an Antigravity chat: Clerse's own work there, `/compact` does not
-/// (ADR 0035), and Claude's terminal commands are none of its.
 #[test]
 fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
     let rows = super::slash_rows(&[], Driver::Antigravity, "Antigravity");
@@ -149,16 +146,13 @@ fn the_lit_row_survives_a_refilter_clamped_and_resets_on_reopen() {
         m.key("down", "/", &rows);
     }
     assert_eq!(m.cursor, 4);
-    // Fewer rows: the index clamps to the last.
     m.update("/ex", 3, &rows);
     assert_eq!(shown_names(&m), ["exit", "context"]);
     assert_eq!(m.cursor, 1);
-    // No match closes it; the next opening starts at the top.
     m.update("/exq", 4, &rows);
     assert!(!m.is_open());
     m.update("/ex", 3, &rows);
     assert_eq!((m.cursor, m.opened), (0, 2));
-    // The same text and caret again (a repaint) changes nothing.
     m.key("down", "/ex", &rows);
     m.update("/ex", 3, &rows);
     assert_eq!(m.cursor, 1);
@@ -184,7 +178,6 @@ fn up_and_down_wrap_and_esc_closes_until_the_text_changes() {
     assert_eq!(m.key("down", "/", &rows), None, "shut: history's key");
     m.update("/c", 2, &rows);
     assert!(m.is_open());
-    // Leaving the input closes it; coming back looks afresh.
     m.blur();
     assert!(!m.shows());
     m.update("/c", 2, &rows);
@@ -203,20 +196,17 @@ fn enter_on_a_whole_command_runs_natives_explains_terminal_only_and_sends_the_re
     for sent in ["/foo", "/simplify", "/cost", "/model now", "model", "/", ""] {
         assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
     }
-    // Through the menu: the list is shut, so Enter is `slashRun`'s.
     let mut m = SlashMenu::default();
     assert_eq!(
         m.key("enter", "/model", &rows),
         Some(Outcome::Native(Native::Model))
     );
     assert_eq!(m.key("enter", "/foo", &rows), None);
-    // "/vim" typed opens the list on its row; Esc shuts it, then Enter explains.
     m.update("/vim", 4, &rows);
     m.key("escape", "/vim", &rows);
     assert_eq!(m.key("enter", "/vim", &rows), Some(Outcome::Handled));
     assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
     assert!(m.shows() && !m.is_open());
-    // The message stays over a repaint, and goes when the text changes.
     m.update("/vim", 4, &rows);
     assert!(m.message.is_some());
     m.update("/vi", 3, &rows);
@@ -232,7 +222,6 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     for _ in 0..6 {
         m.key("down", "/", &rows);
     }
-    // Row 6 of rows 29 px tall with 1 px gaps in a 168 px viewport: its foot, 209, less 168.
     assert_eq!(m.scroll, 41.);
     let Some(SuggestView {
         body:
@@ -282,7 +271,6 @@ fn picking_a_pass_through_fills_slash_name_and_a_space_keeping_what_followed() {
         })
     );
     assert!(!m.is_open());
-    // A picked shortcut runs; a picked terminal-only row explains.
     m.update("/mo", 3, &rows);
     assert_eq!(m.pick(0, "/mo", &rows), Outcome::Native(Native::Model));
     assert!(!m.shows());
@@ -339,11 +327,9 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
         panic!("{:?}", m.view())
     };
     assert!(rows.iter().all(|r| r.note.is_none() && !r.dimmed));
-    // More typing: the list stays until the next answer, which is asked for in its turn.
     m.update("see @cra", 8, &[]);
     assert!(m.is_open());
     assert_eq!(m.wants_files(), Some("cra"));
-    // The same letters again (the caret moved inside the word's text) ask nothing new.
     assert!(m.take_ask("cra"));
     m.update("see @cra", 8, &[]);
     assert_eq!(m.wants_files(), None);
@@ -351,8 +337,6 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
 
 #[test]
 fn a_late_files_answer_never_replaces_a_message_the_box_says() {
-    // R-B4: `say` (e.g. the busy /clear refusal) left the `@word` query set, so its late
-    // files answer could replace the message.
     let mut m = SlashMenu::default();
     m.update("@cr", 3, &[]);
     m.say("a turn is running".into());
@@ -367,10 +351,8 @@ fn an_answer_for_other_letters_is_dropped_and_never_replaces_a_newer_list() {
     m.update("@c", 2, &[]);
     m.update("@cr", 3, &[]);
     m.offer_files("cr", strs(&["crates/a.rs"]));
-    // The slower answer for "c" arrives after.
     m.offer_files("c", strs(&["a.c", "b.c"]));
     assert_eq!(paths(&m), ["crates/a.rs"]);
-    // No `@word` any more (or the list was shut): a late answer opens nothing.
     m.update("@cr and", 7, &[]);
     m.offer_files("cr", strs(&["x"]));
     assert!(!m.is_open());
@@ -395,7 +377,6 @@ fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list(
     m.update("@srz", 4, &[]);
     m.offer_files("srz", vec![]);
     assert!(!m.shows());
-    // Typing on reopens it at the top, as a new opening.
     m.update("@sr", 3, &[]);
     m.offer_files("sr", strs(&["a", "b"]));
     assert_eq!((m.cursor, m.opened), (0, 2));
@@ -433,7 +414,6 @@ fn picking_a_file_replaces_the_at_word_up_to_the_caret_and_leaves_the_caret_afte
         })
     );
     assert!(!m.shows());
-    // Tab and a click pick the same way; a lone `@` at the start.
     m.update("@", 1, &[]);
     m.offer_files("", strs(&["a b.rs"]));
     assert_eq!(
@@ -452,11 +432,9 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
     let mut m = SlashMenu::default();
     let v0 = m.version();
 
-    // Typing normal prose while closed does not bump version.
     m.update_cached("hello", 5, &rows_v1, 1);
     assert_eq!(m.version(), v0);
 
-    // Open `/` and capture the Arc pointer for query "".
     m.update_cached("/", 1, &rows_v1, 1);
     assert_ne!(m.version(), v0);
     let first_ptr = match m.view().unwrap().body {
@@ -464,7 +442,6 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
         _ => panic!("expected rows"),
     };
 
-    // Filter to `/s`, then backspace back to `/`: hits the per-query cache (same Arc).
     m.update_cached("/s", 2, &rows_v1, 1);
     m.update_cached("/", 1, &rows_v1, 1);
     let second_ptr = match m.view().unwrap().body {
@@ -473,19 +450,16 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
     };
     assert_eq!(first_ptr, second_ptr, "re-entering `/` reuses cached rows");
 
-    // Same rev -> refresh_cached is a no-op.
     let v_before_noop = m.version();
     assert!(!m.refresh_cached(&rows_v1, 1));
     assert_eq!(m.version(), v_before_noop);
 
-    // New rev with an added command -> refresh_cached invalidates cache and shows it.
     let rows_v2 = slash_rows(&[cmd("simplify"), cmd("superpowers:tdd"), cmd("verify")]);
     assert!(m.refresh_cached(&rows_v2, 2));
     assert_ne!(m.version(), v_before_noop);
     assert!(shown_names(&m).contains(&"verify"));
 }
 
-/// The chat's commands come a moment after `/` was typed, and stand above Clerse's own.
 #[test]
 fn the_lit_command_stays_lit_when_others_arrive() {
     let few = slash_rows(&[]);
