@@ -23,6 +23,22 @@ fn mark(text: &str) -> u64 {
 
 const TWO_WINDOWS: &str =
     "this note was changed in another window too: that text is in a note of its own";
+const CARD_CHANGED: &str =
+    "not saved: this card was changed in another window in the meantime, please do it again";
+
+fn card_changed(call: &Call, result: &Result<Value, RpcError>) -> Option<ViewId> {
+    match (call, result) {
+        (
+            Call::ViewUpdate {
+                view_id,
+                item: Some(_),
+                ..
+            },
+            Err(e),
+        ) if e.code == ErrorCode::Conflict => Some(*view_id),
+        _ => None,
+    }
+}
 
 impl Model {
     pub(crate) fn wrote(&mut self, id: ViewId, text: &str) {
@@ -58,8 +74,17 @@ impl Model {
     }
 
     pub(super) fn after_another_card(&self, call: &Call, result: &Result<Value, RpcError>) -> bool {
-        matches!(call, Call::ViewUpdate { item: Some(_), .. })
-            && matches!(result, Err(e) if e.code == ErrorCode::Conflict)
+        card_changed(call, result).is_some_and(|id| self.unsaved.contains_key(&id))
+    }
+
+    pub(super) fn card_refused(
+        &mut self,
+        call: &Call,
+        result: &Result<Value, RpcError>,
+    ) -> Option<Vec<Call>> {
+        card_changed(call, result)?;
+        self.notice(CARD_CHANGED.into());
+        Some(self.read_cards_again(call))
     }
 
     pub(super) fn read_cards_again(&mut self, call: &Call) -> Vec<Call> {

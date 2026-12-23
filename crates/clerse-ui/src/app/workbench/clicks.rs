@@ -395,6 +395,7 @@ impl Workbench {
         let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
             return;
         };
+        let project = n.project_id;
         let paths: Vec<String> = (n.content.tools.iter())
             .map(|t| crate::derive::str_of(&t.input, "file_path"))
             .filter(|p| !p.is_empty())
@@ -418,7 +419,7 @@ impl Workbench {
                 let Source::Live(l) = &mut t.source else {
                     return;
                 };
-                let (calls, back) = viewer::pinned_read(&mut l.model, node, read);
+                let (calls, back) = viewer::pinned_read(&mut l.model, project, node, read);
                 l.send_all(calls);
                 if let Some(view) = back {
                     crate::views::window::reveal(l, view);
