@@ -8,7 +8,10 @@ pub fn read_cwd_file(path: &Path) -> Option<String> {
 }
 
 pub fn yazi_command(terminal: &str, cwd_file: &Path) -> Option<Command> {
-    let mut words = terminal.split_whitespace();
+    let whole = Path::new(terminal).is_file().then_some(terminal);
+    let mut words = whole
+        .into_iter()
+        .chain(terminal.split_whitespace().filter(|_| whole.is_none()));
     let mut cmd = Command::new(words.next()?);
     cmd.args(words)
         .arg("-e")
@@ -100,5 +103,11 @@ mod tests {
             ["--single-instance", "-e", "yazi", "--cwd-file=/run/x/cwd"]
         );
         assert!(yazi_command("  ", f).is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("my terminal");
+        std::fs::write(&path, "").unwrap();
+        let c = yazi_command(path.to_str().unwrap(), f).unwrap();
+        assert_eq!(c.get_program(), path.as_os_str());
+        assert_eq!(c.get_args().next().unwrap(), "-e");
     }
 }
