@@ -617,6 +617,7 @@ async fn the_budget_applies_when_the_last_task_ends() {
     assert!(tips(&app).is_empty());
 }
 
+/// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
 /// else the CLI's reply is a branch. Whether or not the message of ours is stored by then.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {

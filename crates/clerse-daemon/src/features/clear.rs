@@ -52,7 +52,6 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         ));
     }
 
-    // Snapshot first: the pool's mutex and the store's are never nested.
     // Evict any idle live process parked for this window (ADR 0009 / 0015).
     for (id, _) in mode::idle_in(app, head)? {
         app.live.expire(id);

@@ -74,7 +74,7 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    /// The message and its reply, whose turn starts. `starts`: it is the head of a branch in that mode.
+    /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
     /// its reply, whose turn starts: both or none. If it tells how a shell ended (`shell_id`), that one
     /// waits for it no longer.
     pub fn insert_turn(

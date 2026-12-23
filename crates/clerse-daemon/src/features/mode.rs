@@ -214,7 +214,6 @@ pub(crate) fn set_mode(
     })
 }
 
-/// The caller holds [`App::mode_changes`].
 /// The processes that idle in window `head`, by their id in the pool. Err: that of one cannot be told.
 pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, RpcError> {
     let mut there = vec![];

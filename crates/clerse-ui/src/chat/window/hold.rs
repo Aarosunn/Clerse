@@ -52,8 +52,6 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
         Change::Clear => motion::dur(ClearSchedule::new(n, false).out_total_ms(false)),
         Change::Fold => motion::dur(motion::FOLD_MS),
     }
-/// While `held` is set the old thread is still drawn: an event naming an item index is dropped,
-/// because the workbench would resolve that index against the new thread.
 }
 
 pub(super) struct Hold {
