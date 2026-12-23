@@ -285,7 +285,8 @@ pub enum Call {
     },
     /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
     /// with the old attempt, redo with the new one (ADR 0024). A turn running in that window is
-    /// stopped first, as by `turn.cancel`; the answer comes when it is done. Runs nothing. Emits
+    /// stopped first, as by `turn.cancel`; the answer comes when it is done, and is `null` if the
+    /// attempt was deleted by then. Runs nothing. Emits
     /// `node_updated` for the attempt it replaces and for itself; no-op when it already stands.
     /// Errors: `not_found`, `bad_request` (not a sent user message, or one from before the window's
     /// last `/clear`), `busy` (the turn does not stop).

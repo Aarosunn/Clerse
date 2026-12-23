@@ -1067,7 +1067,11 @@ impl Model {
                     && Some(node.project_id) == self.project
                 {
                     let id = node.id;
+                    let stands = !node.content.replaced;
                     self.upsert(node);
+                    if !stands {
+                        return vec![]; // no more: the answer came late
+                    }
                     self.set_standing(id);
                     // The daemon takes no send from the attempt that left: go on at the end of
                     // the line that is back.

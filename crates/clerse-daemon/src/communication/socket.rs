@@ -10,8 +10,8 @@ use crate::features::{
 };
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
-    Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, Outcome, PROTOCOL,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -107,7 +107,7 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 /// events before reading the next request, so a client sees each response followed by the
 /// events it caused, before anything about its next request. Long-running or blocking async RPCs
 /// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
-/// `resp_tx` so events and other RPCs on the same connection never block.
+/// `resp_tx` ([`Late`]) so events and other RPCs on the same connection never block.
 ///
 /// A client that missed events is let go of: it connects again and reads everything anew, where one
 /// that is told nothing would show a chat without its permission card.
@@ -121,7 +121,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
         stop: false,
         rx: Some(app.events.subscribe()),
     };
-    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<Late>();
     loop {
         let out = tokio::select! {
             biased;
@@ -133,7 +133,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                 }
                 Next::Closed => { sub.rx = None; continue } // don't spin on it
             },
-            Some(resp) = resp_rx.recv() => resp,
+            Some(late) = resp_rx.recv() => late(),
             line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
                 Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
@@ -295,6 +295,10 @@ async fn missed(rx: Option<&broadcast::Receiver<(ProjectId, Arc<Event>)>>) -> u6
     }
 }
 
+/// The line that answers a request which was not answered at once. Made when it is written: events
+/// that came after what the request did are written before it, so it says what is so by then.
+type Late = Box<dyn FnOnce() -> String + Send>;
+
 /// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
 /// `internal` error if the handler panics) so every request `id` is answered.
 ///
@@ -304,45 +308,69 @@ async fn missed(rx: Option<&broadcast::Receiver<(ProjectId, Arc<Event>)>>) -> u6
 fn spawn_async_response<F>(
     app: &Arc<App>,
     id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
     fut: F,
 ) where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
 {
+    spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
+}
+
+/// [`spawn_async_response`] whose answer is `now` of what `fut` gave.
+fn spawn_late<T: Send + 'static>(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
+    fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
+    now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
+) {
     let mut answer = Answer {
         id,
         tx: Some(resp_tx.clone()),
     };
+    let app_c = app.clone();
     app.spawn(async move {
         let res = fut.await;
-        answer.send(res);
+        answer.send(move || res.and_then(|v| now(&app_c, v)));
     });
 }
 
 /// [`spawn_async_response`] for a request that only waits when a turn has to stop first, or for one
 /// before it that does ([`App::undo_order`]). Else it is done here and now, so the connection's next
-/// request finds it done, as with any other.
-fn answer_or_spawn<F>(
+/// request finds it done, as with any other. `now`: the answer, from the nodes as they are when it is
+/// written.
+fn answer_or_spawn(
     app: &Arc<App>,
     id: u64,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
-    fut: F,
-) -> Option<Response>
-where
-    F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
-{
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
+    fut: impl Future<Output = Result<Vec<Node>, RpcError>> + Send + 'static,
+    now: fn(Vec<Node>) -> Result<Value, RpcError>,
+) -> Option<Response> {
     let mut fut = Box::pin(fut);
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     match fut.as_mut().poll(&mut cx) {
         std::task::Poll::Ready(r) => Some(Response {
             id,
-            outcome: outcome(r),
+            outcome: outcome(r.and_then(now)),
         }),
         std::task::Poll::Pending => {
-            spawn_async_response(app, id, resp_tx, fut);
+            spawn_late(app, id, resp_tx, fut, move |app, nodes| {
+                now(as_they_are(app, nodes)?)
+            });
             None
         }
     }
+}
+
+/// `nodes` as the store has them now, without those deleted since.
+fn as_they_are(app: &App, nodes: Vec<Node>) -> Result<Vec<Node>, RpcError> {
+    let mut now = vec![];
+    for n in nodes {
+        if !app.store.is_hidden(n.id).map_err(internal)? {
+            now.extend(app.store.get_node(n.id).map_err(internal)?);
+        }
+    }
+    Ok(now)
 }
 
 fn outcome(r: Result<Value, RpcError>) -> Outcome {
@@ -356,18 +384,20 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
 /// unwinds or is cancelled without one, with an `internal` error.
 struct Answer {
     id: u64,
-    tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    tx: Option<tokio::sync::mpsc::UnboundedSender<Late>>,
 }
 
 impl Answer {
-    fn send(&mut self, res: Result<Value, RpcError>) {
+    fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
         let Some(tx) = self.tx.take() else { return };
-        let resp = Response {
-            id: self.id,
-            outcome: outcome(res),
-        };
+        let id = self.id;
         // Err only means the connection is gone.
-        let _ = tx.send(encode(&resp));
+        let _ = tx.send(Box::new(move || {
+            encode(&Response {
+                id,
+                outcome: outcome(res()),
+            })
+        }));
     }
 }
 
@@ -378,7 +408,7 @@ impl Drop for Answer {
         } else {
             internal("request task aborted")
         };
-        self.send(Err(e));
+        self.send(move || Err(e));
     }
 }
 
@@ -386,7 +416,7 @@ fn handle_line(
     app: &Arc<App>,
     line: &str,
     sub: &mut Sub,
-    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<Late>,
 ) -> Option<String> {
     let resp = match serde_json::from_str::<Request>(line) {
         Ok(Request {
@@ -442,29 +472,28 @@ fn handle_line(
             call: Call::TurnRestore { node_id },
         }) => {
             let app_c = app.clone();
-            answer_or_spawn(app, id, resp_tx, async move {
-                let node = start::restore_attempt(&app_c, node_id).await?;
-                to_value(node)
-            })
+            let restore = async move { Ok(vec![start::restore_attempt(&app_c, node_id).await?]) };
+            // (`null`: it was deleted since.)
+            answer_or_spawn(app, id, resp_tx, restore, |n| to_value(n.first()))
         }
         Ok(Request {
             id,
             call: Call::NodeDelete { node_id },
         }) => {
             let app_c = app.clone();
-            answer_or_spawn(app, id, resp_tx, async move {
+            let delete = async move {
                 chat::delete_branch(&app_c, node_id).await?;
-                Ok(Value::Null)
-            })
+                Ok(vec![])
+            };
+            answer_or_spawn(app, id, resp_tx, delete, |_| Ok(Value::Null))
         }
         Ok(Request {
             id,
             call: Call::NodeRestore { node_id },
         }) => {
             let app_c = app.clone();
-            answer_or_spawn(app, id, resp_tx, async move {
-                to_value(chat::restore_branch(&app_c, node_id).await?)
-            })
+            let restore = async move { chat::restore_branch(&app_c, node_id).await };
+            answer_or_spawn(app, id, resp_tx, restore, to_value)
         }
         Ok(req) => Some(Response {
             id: req.id,
@@ -1222,6 +1251,64 @@ mod tests {
         );
     }
 
+    /// A restore that had to wait is answered after the events since, which the client has by then: with
+    /// the message as it was, a deleted branch came back in the app.
+    #[tokio::test]
+    async fn a_late_answer_says_what_is_so_when_it_is_written() {
+        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let add = |parent, role, resend_of| {
+            let content = NodeContent {
+                resend_of,
+                ..Default::default()
+            };
+            let node = store.insert_node(project, parent, role, NodeStatus::Done, content);
+            node.unwrap().id
+        };
+        let root = add(None, Role::User, None);
+        let reply = add(Some(root), Role::Assistant, None);
+        let asked = add(Some(reply), Role::User, None);
+        let again = add(Some(reply), Role::User, Some(asked));
+        let app = App::for_test(store);
+        let mut sub = Sub {
+            project: None,
+            canvases_seen: HashMap::new(),
+            stop: false,
+            rx: None,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        // Request `method`, done but not written yet.
+        let mut late = async |method: &str| {
+            let line = format!(r#"{{"id":1,"method":"{method}","params":{{"node_id":{asked}}}}}"#);
+            let before = app.undo_order.lock().await;
+            assert_eq!(handle_line(&app, &line, &mut sub, &tx), None, "it waits");
+            drop(before);
+            rx.recv().await.unwrap()
+        };
+        let result = |late: Late| -> Value {
+            serde_json::from_str::<Value>(&late()).unwrap()["result"].take()
+        };
+        let restored = late("turn.restore").await;
+        assert_eq!(result(restored)["id"], asked);
+
+        let restored = late("turn.restore").await;
+        start::restore_attempt(&app, again).await.unwrap();
+        assert_eq!(result(restored)["content"]["replaced"], true);
+
+        let restored = late("turn.restore").await;
+        chat::delete_branch(&app, asked).await.unwrap();
+        assert_eq!(result(restored), Value::Null);
+
+        let restored = late("node.restore").await;
+        assert_eq!(result(restored).as_array().unwrap().len(), 2);
+        chat::delete_branch(&app, asked).await.unwrap();
+        let restored = late("node.restore").await;
+        chat::delete_branch(&app, asked).await.unwrap();
+        assert_eq!(result(restored), serde_json::json!([]));
+    }
+
     #[tokio::test]
     async fn panicking_async_request_still_answers_with_internal_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -1233,7 +1320,7 @@ mod tests {
             panic!("simulated handler panic");
         });
 
-        let line = rx.recv().await.expect("must answer panicking request");
+        let line = rx.recv().await.expect("must answer panicking request")();
         let resp: Response = serde_json::from_str(&line).unwrap();
         assert_eq!(resp.id, 99);
         match resp.outcome {

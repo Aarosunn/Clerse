@@ -1129,6 +1129,22 @@ fn a_chat_is_read_again_only_after_its_events_are_asked_for() {
     assert_eq!(reads(&mut m), 0, "once");
 }
 
+/// The daemon answers a restore late when a turn had to stop first. By then another attempt may
+/// stand there again.
+#[test]
+fn a_late_restore_does_not_put_its_attempt_back_over_a_newer_one() {
+    let mut m = model();
+    let mut old = node(3, Some(2), Role::User);
+    old.content.replaced = true;
+    let mut new = node(5, Some(2), Role::User);
+    new.content.resend_of = Some(3);
+    for node in [old.clone(), new] {
+        m.apply(Event::NodeUpdated { node });
+    }
+    m.on_response(&Call::TurnRestore { node_id: 3 }, Ok(json!(old)));
+    assert_eq!(m.standing(3), 5);
+}
+
 /// As with a send: the daemon has taken the edit and lets go of the app before it answers. The edit
 /// is no draft any more, a second Enter would ask it a second time.
 #[test]
