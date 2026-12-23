@@ -3,6 +3,8 @@
 
 use super::*;
 
+const AGENT_CHAIN_MAX: usize = 17;
+
 #[derive(Default)]
 pub(super) struct Heard(HashMap<NodeId, i64>);
 
@@ -223,6 +225,6 @@ impl Model {
         agent: &'a clerse_protocol::Agent,
     ) -> impl Iterator<Item = &'a clerse_protocol::Agent> {
         let outer = |a: &&'a clerse_protocol::Agent| self.agents.find(a.parent_agent_id?);
-        std::iter::successors(Some(agent), outer).take(17)
+        std::iter::successors(Some(agent), outer).take(AGENT_CHAIN_MAX)
     }
 }
