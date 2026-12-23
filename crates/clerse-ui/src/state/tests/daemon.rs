@@ -1684,6 +1684,34 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
     }
 }
 
+/// The agent decides what the user was to choose, and nothing that needed their permission.
+#[test]
+fn a_question_nobody_answered_says_who_decides() {
+    use clerse_protocol::Allow;
+    for (allow, says) in [
+        (Allow::Once, "no answer in time: the agent decides"),
+        (Allow::No, "denied: timed out"),
+    ] {
+        let mut m = model();
+        let input = json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]});
+        let mut ask = permission("q", "AskUserQuestion", input);
+        ask.allow = allow;
+        m.apply(Event::ControlRequest(ask));
+        m.apply(Event::PermissionResolved {
+            request_id: "q".into(),
+            node_id: None,
+            agent_id: None,
+            allowed: false,
+            reason: "timed out".into(),
+            tool_use_id: None,
+            outcome: Some(PermissionOutcome::TimedOut),
+            resolved_at: Some(9),
+            message: None,
+        });
+        assert_eq!(m.status, says);
+    }
+}
+
 /// A new note from a menu is a step: `u` took back the one before it instead. A View made with
 /// something in it is none: the daemon may have handed back one that stood already.
 #[test]

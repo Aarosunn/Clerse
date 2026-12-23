@@ -527,9 +527,11 @@ pub(crate) fn on_request(
         return refuse(app, project_id, node_id, &turn, ask);
     }
 
-    // The chat of an agent that the daemon runs is in no window, and the reply that started it waits
-    // for it: such a question always has a deadline.
-    let can_wait = ask.kind == ToolKind::Question && ask.started_by.is_none();
+    // Two sorts of questions always have a deadline. One that can only be declined asks for a permission
+    // ([`PermissionRequest::is_choice`]). And the chat of an agent that the daemon runs is in no window,
+    // while the reply that started it waits for it.
+    let is_choice = ask.kind == ToolKind::Question && ask.allow != Allow::No;
+    let can_wait = is_choice && ask.started_by.is_none();
     let _order = app.perms.deadline_changes();
     let asked = now_ms();
     let deadline_ms = (!can_wait || !questions_wait(app)).then(|| asked + timeout_ms(app));
@@ -683,8 +685,7 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
         return;
     };
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let stop =
-        p.req.kind != ToolKind::Question && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
+    let stop = !p.req.is_choice() && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
     resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
@@ -756,7 +757,7 @@ fn resolve(
             }
         }
         Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
-            (_, ToolKind::Question) if outcome == PermissionOutcome::TimedOut => No::Away,
+            _ if outcome == PermissionOutcome::TimedOut && p.req.is_choice() => No::Away,
             _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
             (Some(words), _) => No::Because(words.clone()),
             (None, ToolKind::Question) => No::Unanswered,

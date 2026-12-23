@@ -389,6 +389,14 @@ fn question(request_id: &str) -> Ask {
     }
 }
 
+/// One that hides an approval, or asks for a secret.
+fn only_to_decline(request_id: &str) -> Ask {
+    Ask {
+        allow: Allow::No,
+        ..question(request_id)
+    }
+}
+
 fn set_wait(app: &Arc<App>, waits: bool) {
     let key = QUESTIONS_WAIT_KEY;
     app.store.set_setting("global", key, &json!(waits)).unwrap();
@@ -414,6 +422,7 @@ async fn only_a_question_of_a_chat_waits() {
     assert!(!has_deadline(question("q")));
     assert!(has_deadline(of_an_agent()));
     assert!(has_deadline(bash_ask("b", PermissionMode::Auto)));
+    assert!(has_deadline(only_to_decline("d")));
     set_wait(&app, false);
     assert!(has_deadline(question("q")));
     set_wait(&app, true);
@@ -485,4 +494,24 @@ async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
     assert!(!decided.stop);
     assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
     assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::Away));
+}
+
+/// It asks for a permission, so it ends as one: a plain no that leaves nothing to the CLI, and the
+/// setting for a timeout holds.
+#[tokio::test]
+async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    for stop in [false, true] {
+        let value = json!(if stop { "stop" } else { "continue" });
+        app.store
+            .set_setting("global", ON_TIMEOUT_KEY, &value)
+            .unwrap();
+        let (tx, mut turn) = unbounded_channel();
+        on_request(&app, pid, asst, tx, only_to_decline("d"));
+        let id = app.perms.pending()[0].request_id.clone();
+        on_timeout_expired(&app, &id, i64::MAX);
+        let decided = turn.try_recv().expect("it has a deadline");
+        assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::TimedOut));
+        assert_eq!(decided.stop, stop);
+    }
 }

@@ -95,6 +95,12 @@ pub enum Allow {
 }
 
 impl PermissionRequest {
+    /// The user is to choose, and can: a question that can only be declined hides an approval or asks for
+    /// a secret, so it is a request for a permission.
+    pub fn is_choice(&self) -> bool {
+        self.kind == ToolKind::Question && self.allow != Allow::No
+    }
+
     /// From when to when its time runs, for a client's countdown. `None`: it has no deadline, or its
     /// begin is not known.
     pub fn span(&self) -> Option<(i64, i64)> {

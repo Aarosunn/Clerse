@@ -542,7 +542,7 @@ pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) 
         } else {
             ""
         };
-        let what = match limited(r) {
+        let what = match r.is_choice() {
             true => "No answer in time, the agent decides",
             false => "Timed out, denied",
         };

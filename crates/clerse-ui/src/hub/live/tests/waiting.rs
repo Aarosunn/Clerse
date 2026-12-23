@@ -863,4 +863,10 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
         says.starts_with("No answer in time, the agent decides: "),
         "{says}"
     );
+    // One that hides an approval was a request for a permission.
+    l.pending[0].allow = clerse_protocol::Allow::No;
+    let mut st = opened(&l);
+    timed_out(&mut st, &l.pending[0], None);
+    let says = st.toast_text().unwrap();
+    assert!(says.starts_with("Timed out, denied: "), "{says}");
 }
