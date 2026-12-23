@@ -13,8 +13,9 @@ impl Model {
         let mut out = TurnOptions::default();
         let mut account = None;
         let mut cur = Some(from);
-        while let Some(id) = cur {
-            let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
+        // (Asked on each frame of a reply: not a search per message, and no further than it takes.)
+        while let Some(id) = cur.filter(|_| out.model.is_none() || out.effort.is_none()) {
+            let Some(n) = self.index_of(id).map(|i| &self.nodes[i]) else {
                 break;
             };
             if n.role == Role::User {

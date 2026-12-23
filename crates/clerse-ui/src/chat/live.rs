@@ -3,6 +3,7 @@
 //! sends calls and feeds responses and events into the model. The loops that do so over time are
 //! in `connection`.
 
+use crate::state::IdMap;
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -40,8 +41,8 @@ pub struct Live {
     /// Only the chats of these messages did (none: time went by), unless `dirty`.
     touched: Option<BTreeSet<NodeId>>,
     /// Which node each thread item shows / which window shows a node (from the last derive).
-    pub node_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), NodeId>,
-    pub win_of_node: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    pub node_of_item: IdMap<(crate::canvas::scene::WinId, usize), NodeId>,
+    pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     /// Which pending request each canvas card shows (from the last canvas derive).
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
     /// Which windows can be renamed, and the key their title is kept under (from the last derive).
@@ -54,7 +55,7 @@ pub struct Live {
     /// is in, and the nodes drawn nowhere (from the last derive).
     pub docks: Vec<crate::derive::Dock>,
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
-    pub folded: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    pub folded: IdMap<NodeId, crate::canvas::scene::WinId>,
     /// Each chat's and branch's agents (and shells), as listed.
     pub sides: crate::derive::Sides,
     pub hidden: std::collections::HashSet<NodeId>,
@@ -389,22 +390,18 @@ impl Live {
     /// every turn whose end the daemon recorded, not only the ones this UI watched. Uses the
     /// item map of the last derive. One pass over the items for all windows.
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
-        let nodes: HashMap<NodeId, &clerse_protocol::Node> =
-            self.model.messages().map(|n| (n.id, n)).collect();
-        let mut last: HashMap<(WinId, NodeId), usize> = HashMap::new();
+        let mut last: IdMap<(WinId, NodeId), usize> = IdMap::default();
         for (&(w, item), &node) in &self.node_of_item {
-            let Some(n) = nodes.get(&node) else {
-                continue;
-            };
-            // A stopped reply shows its time in its own "stopped" line.
-            if n.content.finished_at.is_some() && !crate::derive::was_cancelled(n) {
-                let e = last.entry((w, node)).or_insert(item);
-                *e = (*e).max(item);
-            }
+            let e = last.entry((w, node)).or_insert(item);
+            *e = (*e).max(item);
         }
         let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
         for ((w, node), item) in last {
-            let n = nodes[&node];
+            // A stopped reply shows its time in its own "stopped" line.
+            let n = (self.model.message(node)).filter(|n| !crate::derive::was_cancelled(n));
+            let Some(n) = n else {
+                continue;
+            };
             let (Some(ms), Some(ended_ms)) = (crate::derive::turn_ms(n), n.content.finished_at)
             else {
                 continue;
@@ -536,7 +533,8 @@ mod tests {
     fn a_turn_shows_the_daemons_finished_at_not_this_uis_clock() {
         let mut l = live_with_streaming_reply(1_000);
         // Running, or ended with no recorded end (a daemon restart): no time.
-        l.node_of_item = [((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)].into();
+        l.node_of_item
+            .extend([((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)]);
         assert!(turn_times(&l, 1).is_empty());
         // The daemon's node_updated carries `finished_at`; the Result event alone does not.
         l.model.apply(result(2));
@@ -593,7 +591,7 @@ mod tests {
     fn a_stopped_turn_shows_its_time_in_its_own_row_not_under_the_reply() {
         use clerse_protocol::EndReason;
         let mut l = live_with_streaming_reply(1_000);
-        l.node_of_item = [((1, 1), 2)].into();
+        l.node_of_item = [((1, 1), 2)].into_iter().collect();
         l.model.apply(Event::Error {
             node_id: Some(2),
             message: "cancelled".into(),

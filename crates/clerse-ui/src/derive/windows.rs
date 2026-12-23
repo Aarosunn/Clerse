@@ -39,7 +39,8 @@ pub(super) fn view_window(
 pub(super) struct Ctx<'a> {
     pub(super) model: &'a Model,
     /// Node id to its position in `model.nodes`.
-    pub(super) index: &'a HashMap<NodeId, usize>,
+    pub(super) index: &'a IdMap<NodeId, usize>,
+    pub(super) scope: &'a Scope,
     /// The attempts of each message (ADR 0024).
     pub(super) groups: &'a AttemptGroups,
     /// The branches docked on messages, and what each window shows (M20).
@@ -60,6 +61,15 @@ impl Ctx<'_> {
     fn said_model(&self, account: AccountId) -> Option<String> {
         let said = self.said_model.get_or_init(|| said_models(self.model));
         said.get(&account).map(|m| m.to_string())
+    }
+
+    /// Nothing changed the text of `n` since the last derive. What changes a message of an agent's own
+    /// chat does not name it ([`Model::touches`]): not known of those.
+    pub(super) fn untouched(&self, n: &Node) -> bool {
+        let Scope::Chats(touched) = self.scope else {
+            return false;
+        };
+        !touched.contains(&n.id) && self.index.contains_key(&n.id)
     }
 
     /// `/clear` cut chat `n` loose from a branch (true) or a chat (or what is gone by now).
@@ -141,7 +151,7 @@ pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
 /// preorder (a parent before its children). A branch starts a thread of its own
 /// ([`Node::is_branch`]). What it reads of a message is in [`Shape`].
 pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
-    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
     let first_of = |n: &Node| &nodes[index[&groups.origin(n.id)]];
@@ -158,7 +168,7 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
         let e = first.entry(p).or_insert(rank);
         *e = (*e).min(rank);
     }
-    let next: HashMap<NodeId, usize> = first
+    let next: IdMap<NodeId, usize> = first
         .into_iter()
         .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o])))
         .collect();
@@ -252,7 +262,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
 
 /// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
 /// are not shown.
-fn epoch_of(model: &Model, index: &HashMap<NodeId, usize>, head: NodeId) -> u32 {
+fn epoch_of(model: &Model, index: &IdMap<NodeId, usize>, head: NodeId) -> u32 {
     (index.get(&head))
         .and_then(|&i| model.nodes[i].content.window_session_epoch)
         .unwrap_or(0)
@@ -268,7 +278,7 @@ fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
 /// The nodes of thread `t` that are shown. M72: `/clear` starts a fresh session in the same
 /// window, and only what came after it is shown, so a freshly cleared chat displays the empty-chat
 /// welcome screen instead of the history behind a divider.
-pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
+pub(super) fn seen_of(model: &Model, index: &IdMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
     let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
     let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
     t.nodes.iter().copied().filter(seen).collect()
@@ -411,7 +421,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                     let (blocks, files) = match unsent {
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
-                            written_by_you(n.id, &n.content.text),
+                            written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                             // Not the cards linked to the chat: each shows its link itself.
                             (n.content.attachments.iter())
                                 .filter(|a| a.view_id.is_none())
@@ -665,10 +675,11 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         })
         .collect();
     let last = pieces.len() - 1;
+    let untouched = ctx.untouched(n);
     let said = (pieces.into_iter().enumerate())
         .map(|(k, (at, text))| {
             let it = Item::Assistant {
-                blocks: parsed(n.id, k, text, streaming && k == last),
+                blocks: parsed(n.id, k, text, streaming && k == last, untouched),
                 attachments: std::mem::take(&mut attachments),
                 streaming,
                 after: Default::default(),

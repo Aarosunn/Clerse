@@ -75,6 +75,38 @@ fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     }
 }
 
+/// However long the chat is, a word more of a reply reads that reply only: the other messages are
+/// neither parsed again nor compared with what was parsed of them.
+#[gpui::test]
+fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    for turns in [2, 200] {
+        let mut m = many(1);
+        let last = turns * 2;
+        let nodes: Vec<_> = (1..=last)
+            .map(|id| {
+                let role = [Role::Assistant, Role::User][(id % 2) as usize];
+                let mut n = node(id, (id > 1).then_some(id - 1), role);
+                n.content.text = "Some words of a message.\n".repeat(20);
+                n
+            })
+            .collect();
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m.nodes[last as usize - 1].status = NodeStatus::Streaming;
+        let said = m.nodes[last as usize - 1].content.text.len();
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        for _ in 0..3 {
+            draw(cx);
+        }
+        for word in ["more", " words"] {
+            let did = work(&wb, cx, delta(last, word));
+            assert_eq!(did.derives, 1);
+            assert!(did.read < said + 20, "{turns} turns: {did:?}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------- random events
 
 const CHATS: i64 = 4;

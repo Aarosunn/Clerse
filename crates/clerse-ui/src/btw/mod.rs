@@ -17,6 +17,7 @@
 //! has the focus the model stays in Normal mode, so `after_model` never pulls the focus to the
 //! composer, and `on_key` leaves its keys alone (`btw_focused`).
 
+use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -112,7 +113,7 @@ pub(crate) fn root_of(model: &crate::state::Model, id: NodeId) -> NodeId {
 /// whichever window that node is in. A btw asked in the parent after the fork stays out.
 pub(crate) fn window_asides<'a>(
     nodes: &[Node],
-    win_of_node: &HashMap<NodeId, WinId>,
+    win_of_node: &IdMap<NodeId, WinId>,
     asides: &'a [Aside],
     win: WinId,
 ) -> Vec<&'a Aside> {
@@ -158,7 +159,7 @@ pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
 /// that window, else the window's newest reply (its newest node if it has no reply yet).
 pub(crate) fn pick_node(
     nodes: &[Node],
-    win_of_node: &HashMap<NodeId, WinId>,
+    win_of_node: &IdMap<NodeId, WinId>,
     selected: Option<NodeId>,
     win: WinId,
 ) -> Option<NodeId> {
@@ -898,7 +899,7 @@ mod tests {
 
     /// Chat 1 (1 -> 2 -> 3 -> 4), a branch 10 (10 -> 11) forked from 2, a branch 20 (20 -> 21)
     /// forked from 11, and chat 30 (30 -> 31).
-    fn world() -> (Vec<Node>, HashMap<NodeId, WinId>) {
+    fn world() -> (Vec<Node>, IdMap<NodeId, WinId>) {
         let nodes = vec![
             node(1, None, Role::User),
             node(2, Some(1), Role::Assistant),
@@ -922,8 +923,8 @@ mod tests {
             (21, 20),
             (30, 30),
             (31, 30),
-        ]
-        .into();
+        ];
+        let win = win.into_iter().collect();
         (nodes, win)
     }
 
@@ -1006,7 +1007,7 @@ mod tests {
             node(4, Some(3), Role::Assistant),
             node(5, Some(4), Role::User),
         ];
-        let win: HashMap<NodeId, WinId> = (1..=5).map(|n| (n, 1)).collect();
+        let win: IdMap<NodeId, WinId> = (1..=5).map(|n| (n, 1)).collect();
         assert_eq!(pick_node(&nodes, &win, Some(2), 1), Some(2));
         // A selection in another window does not count: the newest reply, not the draft.
         assert_eq!(pick_node(&nodes, &win, Some(99), 1), Some(4));

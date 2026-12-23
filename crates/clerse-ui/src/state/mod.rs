@@ -26,6 +26,11 @@ use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
+/// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
+/// small whole numbers of our own, so the quick hash does.
+pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
+pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
+
 /// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
 /// taken for Claude.
 fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
@@ -300,7 +305,7 @@ pub struct Model {
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     /// Where messages were found in `nodes` ([`Model::index_of`]).
-    places: RefCell<HashMap<NodeId, usize>>,
+    places: RefCell<IdMap<NodeId, usize>>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
@@ -981,20 +986,26 @@ impl Model {
 
     /// Message `id`, of a chat or of an agent's own.
     pub fn message(&self, id: NodeId) -> Option<&Node> {
-        self.messages().find(|n| n.id == id)
+        // (The place looked up, not found: an agent's message is not searched for among the others.)
+        (self.kept_place(id).map(|i| &self.nodes[i]))
+            .or_else(|| self.agent_chats.nodes().find(|n| n.id == id))
+            .or_else(|| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
     /// Where message `id` is in `nodes`. Each window asks on each derive, so the places are kept; one
     /// counts only while that message still stands there.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
-        let kept = self.places.borrow().get(&id).copied().filter(stands);
-        kept.or_else(|| {
+        self.kept_place(id).or_else(|| {
             let at = self.nodes.iter().position(|n| n.id == id)?;
             let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
             *self.places.borrow_mut() = places.collect();
             Some(at)
         })
+    }
+
+    fn kept_place(&self, id: NodeId) -> Option<usize> {
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        self.places.borrow().get(&id).copied().filter(stands)
     }
 
     pub fn selected_index(&self) -> Option<usize> {
