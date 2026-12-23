@@ -1,16 +1,14 @@
 use super::command::{Launch, shown_version, version_doubt};
 use super::connection::{Connection, Error, Limits};
 use super::wire::{self, ASK_MODE, Settings};
+use crate::drivers::rpc::processes::{Login, Processes};
 use clerse_protocol::Model;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::watch;
 
 pub(super) const NAME: &str = "Antigravity";
-
-type Login = (PathBuf, Option<PathBuf>);
-type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Known {
@@ -27,7 +25,7 @@ impl Known {
 
 #[derive(Default)]
 pub(crate) struct Connections {
-    places: Mutex<HashMap<Login, Place>>,
+    processes: Processes<Connection>,
     known: watch::Sender<HashMap<Login, Known>>,
     limits: Limits,
     asked: Mutex<HashSet<Login>>,
@@ -63,22 +61,18 @@ impl Connections {
     }
 
     pub(super) async fn get(&self, launch: &Launch) -> Result<Arc<Connection>, Error> {
-        let place = {
-            let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
-            places.entry(login(launch)).or_default().clone()
+        let start = || async {
+            let connection = Connection::open(launch, self.limits.clone()).await?;
+            let version = connection.agent().version.clone();
+            if let Some(doubt) = version_doubt(&version) {
+                eprintln!("clerse-daemon: {doubt}");
+            }
+            self.learn(launch, |known| known.version = Some(version));
+            Ok(connection)
         };
-        let mut running = place.lock().await;
-        if let Some(connection) = running.upgrade().filter(|c| c.answers()) {
-            return Ok(connection);
-        }
-        let connection = Arc::new(Connection::open(launch, self.limits.clone()).await?);
-        let version = connection.agent().version.clone();
-        if let Some(doubt) = version_doubt(&version) {
-            eprintln!("clerse-daemon: {doubt}");
-        }
-        self.learn(launch, |known| known.version = Some(version));
-        *running = Arc::downgrade(&connection);
-        Ok(connection)
+        (self.processes)
+            .get(login(launch), Connection::answers, start)
+            .await
     }
 
     pub(super) fn heard(&self, launch: &Launch, settings: &Settings) {

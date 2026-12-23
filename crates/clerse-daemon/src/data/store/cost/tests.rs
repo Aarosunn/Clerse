@@ -703,3 +703,28 @@ fn internal_aside_cost_is_counted_and_hidden_from_aside_history() {
     assert_eq!(r.by_canvas.len(), 1);
     assert!((r.by_canvas[0].usd - 0.65).abs() < 1e-9);
 }
+
+#[test]
+fn the_read_of_a_cost_report_holds_up_no_save() {
+    let (_dir, store) = open_store();
+    let read = store.snapshot().unwrap();
+    std::thread::scope(|s| {
+        let (done, saved) = std::sync::mpsc::channel();
+        let store = &store;
+        s.spawn(move || {
+            done.send(store.add_project("/p", "p").map(|p| p.id))
+                .unwrap()
+        });
+        let saved = saved.recv_timeout(std::time::Duration::from_secs(5));
+        let id = saved.expect("a save while the report reads").unwrap();
+        let seen: i64 = (read.db)
+            .query_row("SELECT COUNT(*) FROM projects WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            seen, 0,
+            "the report reads the store as it was when it began"
+        );
+    });
+}

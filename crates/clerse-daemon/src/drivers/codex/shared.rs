@@ -1,21 +1,19 @@
 use super::command::{Launch, Version};
 use super::connection::{Connection, Error, Limits};
 use super::wire;
+use crate::drivers::rpc::processes::{Login, Processes};
 use clerse_protocol::Model;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
-type Login = (PathBuf, Option<PathBuf>);
-type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
-
 #[derive(Default)]
 pub struct Connections {
-    places: Mutex<HashMap<Login, Place>>,
+    processes: Processes<Connection>,
     versions: watch::Sender<HashMap<PathBuf, Version>>,
     models: watch::Sender<HashMap<Login, Vec<Model>>>,
 }
@@ -23,25 +21,19 @@ pub struct Connections {
 impl Connections {
     pub async fn get(&self, launch: &Launch, limits: Limits) -> Result<Arc<Connection>, Error> {
         let login = (launch.bin.clone(), launch.home.clone());
-        let place = {
-            let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
-            places.entry(login).or_default().clone()
+        let start = || async {
+            let (version, opened) = tokio::join!(
+                launch.version(VERSION_LIMIT),
+                Connection::open(launch, limits)
+            );
+            match version {
+                Ok(version) => self.found(&launch.bin, version),
+                Err(e) => eprintln!("clerse-daemon: the version of Codex is not known: {e}"),
+            }
+            opened
         };
-        let mut running = place.lock().await;
-        if let Some(connection) = running.upgrade().filter(|c| c.ended().is_none()) {
-            return Ok(connection);
-        }
-        let (version, opened) = tokio::join!(
-            launch.version(VERSION_LIMIT),
-            Connection::open(launch, limits)
-        );
-        match version {
-            Ok(version) => self.found(&launch.bin, version),
-            Err(e) => eprintln!("clerse-daemon: the version of Codex is not known: {e}"),
-        }
-        let connection = Arc::new(opened?);
-        *running = Arc::downgrade(&connection);
-        Ok(connection)
+        let alive = |c: &Connection| c.ended().is_none();
+        self.processes.get(login, alive, start).await
     }
 
     fn found(&self, bin: &Path, version: Version) {
