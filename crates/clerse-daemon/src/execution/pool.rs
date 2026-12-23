@@ -62,6 +62,8 @@ struct Idle {
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
     questions: mpsc::UnboundedSender<Question>,
     stop: Arc<Notify>,
+    /// Told to stop by the user, and not over yet: no turn gets it.
+    stopping: Arc<AtomicBool>,
 }
 
 impl Idle {
@@ -82,8 +84,9 @@ pub(crate) struct Pool {
     idle_for: tokio::sync::watch::Sender<Duration>,
     memory: Memory,
     next_id: AtomicU64,
-    /// Tips whose turn is over but still holds the session: a turn from there waits for it.
-    settling: Mutex<HashSet<NodeId>>,
+    /// Tips whose turn is over but still holds the session: a turn from there waits for it. `true`:
+    /// the user has stopped its agents meanwhile.
+    settling: Mutex<HashMap<NodeId, bool>>,
     changed: Notify,
 }
 
@@ -121,7 +124,7 @@ impl Pool {
             .settling
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(tip);
+            .insert(tip, false);
         Settling(app.clone(), tip)
     }
 
@@ -149,7 +152,7 @@ impl Pool {
                 .settling
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains(&tip);
+                .contains_key(&tip);
             if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
@@ -176,7 +179,7 @@ impl Pool {
         let entry = {
             let mut idle = app.live.idle();
             let i = idle.iter().position(|p| {
-                let may = own || p.rests();
+                let may = (own || p.rests()) && !p.stopping.load(Ordering::Relaxed);
                 p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
             })?;
             idle.remove(i)
@@ -200,19 +203,13 @@ impl Pool {
                 false
             }
         };
-        let settling: Vec<NodeId> = {
+        {
             let tips = app.live.settling.lock();
-            let tips = tips.unwrap_or_else(|e| e.into_inner());
-            tips.iter().copied().filter(|t| here(*t)).collect()
-        };
-        app.live.stop_in(here);
-        if !settling.is_empty() {
-            let app = app.clone();
-            app.clone().spawn(async move {
-                app.live.settled().await;
-                app.live.stop_in(|tip| settling.contains(&tip));
-            });
+            for (tip, stopped) in tips.unwrap_or_else(|e| e.into_inner()).iter_mut() {
+                *stopped |= here(*tip);
+            }
         }
+        app.live.stop_in(here);
         unread.into_inner().map_or(Ok(()), Err)
     }
 
@@ -220,6 +217,7 @@ impl Pool {
         // With the lock held under which a session is taken away: see `watch`.
         for p in self.idle().iter() {
             if p.agents.load(Ordering::Relaxed) && here(p.tip) {
+                p.stopping.store(true, Ordering::Relaxed);
                 p.stop.notify_one();
             }
         }
@@ -235,7 +233,7 @@ impl Pool {
     }
 
     pub(crate) fn is_settling(&self, tip: NodeId) -> bool {
-        (self.settling.lock().unwrap_or_else(|e| e.into_inner())).contains(&tip)
+        (self.settling.lock().unwrap_or_else(|e| e.into_inner())).contains_key(&tip)
     }
 
     pub(crate) async fn settled(&self) {
@@ -447,11 +445,18 @@ fn park_until(
     let (questions, to_ask) = mpsc::unbounded_channel();
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
     let stop = Arc::new(Notify::new());
-    if stopped {
-        stop.notify_one();
-    }
     {
         let mut idle = app.live.idle();
+        // Under the lock: a Stop has left its mark here by now, or finds the entry.
+        let settling = app.live.settling.lock();
+        let settling = settling.unwrap_or_else(|e| e.into_inner());
+        let stopped = stopped || settling.get(&whose.tip) == Some(&true);
+        drop(settling);
+        if stopped {
+            stop.notify_one();
+        }
+        let stopping = stopped && agents.load(Ordering::Relaxed);
+        let stopping = Arc::new(AtomicBool::new(stopping));
         idle.push(Idle {
             id,
             tip: whose.tip,
@@ -464,6 +469,7 @@ fn park_until(
             give_back,
             questions,
             stop: stop.clone(),
+            stopping: stopping.clone(),
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
         app.spawn(watch(
@@ -472,7 +478,7 @@ fn park_until(
             whose,
             live,
             (asked, to_ask, stop),
-            agents,
+            (agents, stopping),
             store_at,
         ));
         if !app.live.kept.swap(true, Ordering::Relaxed) {
@@ -511,7 +517,7 @@ async fn watch(
         mpsc::UnboundedReceiver<Question>,
         Arc<Notify>,
     ),
-    has_agents: Arc<AtomicBool>,
+    (has_agents, stopping): (Arc<AtomicBool>, Arc<AtomicBool>),
     store_at: Option<Instant>,
 ) {
     let mut limit = app.live.idle_for.subscribe();
@@ -560,6 +566,9 @@ async fn watch(
         agents_by = agents_by.filter(|_| agents_need(&live));
         (live.running).report_due(live.woken.is_some() || live.session.report_due());
         has_agents.store(agents_need(&live), Ordering::Relaxed);
+        if !agents_need(&live) && ends_by.is_none() {
+            stopping.store(false, Ordering::Relaxed);
+        }
         let works = busy.is() || has_agents.load(Ordering::Relaxed);
         if worked && !works {
             if app.live.is_retired(id) {

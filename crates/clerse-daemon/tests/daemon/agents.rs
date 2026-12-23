@@ -533,6 +533,30 @@ async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
 }
 
 #[tokio::test]
+async fn a_message_right_after_a_stop_is_answered_while_the_agents_end() {
+    let (env, mut c, reply) = in_background(&[]).await;
+    let sent = c
+        .burst(&[
+            ("turn.cancel", json!({"node_id": reply})),
+            ("turn.send", json!({"node_id": reply, "prompt": "next"})),
+        ])
+        .await;
+    let next = sent[1]["assistant_node"]["id"].as_i64().unwrap();
+    let ended = c.finished(next).await;
+    assert!(matches!(ended, Event::Result { .. }), "{ended:?}");
+    let mut agent = agents(&mut c, reply).await.remove(0);
+    for _ in 0..500 {
+        if agent.status != AgentStatus::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        agent = agents(&mut c, reply).await.remove(0);
+    }
+    assert_eq!(agent.status, AgentStatus::Stopped, "{}", env.log());
+    assert_eq!(env.log().matches(r#""subtype":"interrupt""#).count(), 1);
+}
+
+#[tokio::test]
 async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     let lines = recorded("agent_background");
     let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
