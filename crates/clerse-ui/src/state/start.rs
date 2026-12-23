@@ -77,11 +77,26 @@ impl Model {
     }
 
     pub(super) fn start_loaded(&mut self, id: ProjectId) {
-        if self.opening != Some(Opening::Canvas(id)) {
-            return;
+        let is_start = self.opening == Some(Opening::Canvas(id));
+        if is_start {
+            self.opening = None;
         }
-        self.opening = None;
-        if self.shown().is_empty() && self.view == View::Canvas {
+        let picked = self.writes_when_loaded.take() == Some(id);
+        if is_start || picked {
+            self.write_first();
+        }
+    }
+
+    pub(super) fn write_in_new(&mut self, id: ProjectId) {
+        if self.project == Some(id) && self.layout.is_some() {
+            self.write_first();
+        } else {
+            self.writes_when_loaded = Some(id);
+        }
+    }
+
+    fn write_first(&mut self) {
+        if self.shown().is_empty() && self.view == View::Canvas && self.mode == Mode::Normal {
             self.enter_mode(Mode::Insert);
         }
     }
