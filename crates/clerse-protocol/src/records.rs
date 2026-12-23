@@ -770,8 +770,8 @@ pub struct Agent {
     /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
-    /// The first line of the last it said, cut to a short one; absent while it runs, and when it
-    /// said nothing or its daemon ended before it did.
+    /// One short line. Of one that failed: why, when that is known. Else the first line of the last
+    /// it said. Absent while it runs, and when it said nothing or its daemon ended before it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
     pub started_at: i64,

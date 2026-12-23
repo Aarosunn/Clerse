@@ -210,8 +210,8 @@ fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
 }
 
 /// What agent `a` answered, once it is over: the last it said in its own chat, when that is known.
-/// What its call returned stands in only for one that has no chat, or that failed (the error): with
-/// a chat it is the CLI's words to the model ("launched", "delivered as a message"), no answer. The
+/// What its call returned stands in only for one that has no chat, or whose call failed (the error):
+/// else it is the CLI's words to the model ("launched", "delivered as a message"), no answer. The
 /// call of one that the daemon runs returned only its number.
 fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     if a.status == AgentStatus::Running {
@@ -221,12 +221,22 @@ fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
         .find(|n| n.role == Role::Assistant && !n.content.text.trim().is_empty())
         .map(|n| n.content.text.as_str());
     let returned = || {
-        let told = a.child_node_id.is_none() || a.status == AgentStatus::Failed;
+        let call = call_of(model, a)?;
+        let told = match a.status {
+            AgentStatus::Failed => call.is_error,
+            _ => a.child_node_id.is_none(),
+        };
         let told = told && a.account_id.is_none();
-        let result = call_of(model, a)?.result.as_deref();
-        result.filter(|r| told && !r.trim().is_empty())
+        (call.result.as_deref()).filter(|r| told && !r.trim().is_empty())
     };
     said.or_else(returned)
+}
+
+/// Why agent `a` failed, as its own chat says it, when that is known here.
+fn failure_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
+    let reply = (model.agent_chat(a.id).iter()).rfind(|n| n.role == Role::Assistant)?;
+    let failed = a.status == AgentStatus::Failed;
+    reply.content.error.as_deref().filter(|_| failed)
 }
 
 /// The text of message `item` in the window of agent `id`, as it is copied.
@@ -302,10 +312,10 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     // The daemon says it in the record: its chat is read only once its window shows. An older one
     // does not.
     let answer = || {
-        let said = a.answer.as_deref().filter(|_| mark == SideMark::Done);
-        said.or_else(|| answer_of(model, a))
-            .or(a.answer.as_deref())
-            .map(first_line)
+        let said = a.answer.as_deref().filter(|_| mark != SideMark::Stopped);
+        said.or_else(|| failure_of(model, a))
+            .or_else(|| answer_of(model, a))
+            .map(|said| first_line(&shown(said)))
     };
     let now = match mark {
         SideMark::Asks => (agent_requests(model, a).next())
@@ -314,16 +324,17 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
             .unwrap_or_default(),
         SideMark::Stuck => a.stuck.clone().unwrap_or_default(),
         SideMark::Running => (a.recent_tools.first().cloned()).unwrap_or_else(|| "Starting".into()),
-        SideMark::Failed => answer().unwrap_or_else(|| "Failed".into()),
+        SideMark::Failed => answer().unwrap_or_else(|| side::state_word(mark).into()),
         SideMark::Stopped => "Stopped".into(),
         SideMark::Done => answer().unwrap_or_else(|| "Done".into()),
     };
     let ran = a.ended_at.unwrap_or(ctx.clock.now_ms()) - a.started_at;
-    let mins = (ran / 60_000).max(1);
-    let nums = match side::unfinished(mark) {
-        true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
-        false => format!("{mins}m"),
-    };
+    let secs = ran / 1000;
+    let going = side::unfinished(mark);
+    let mut nums = side::ran_for(secs, going);
+    if going {
+        nums = format!("{} \u{b7} {nums}", tools(a.tool_call_count));
+    }
     let whose = runs_on(model, a);
     Entry {
         id: a.id,
@@ -336,7 +347,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         )),
         now,
         nums,
-        mins,
+        secs,
         since: None,
         unseen: false,
     }
@@ -434,7 +445,8 @@ fn agent_body(
             &ctx.clock,
         )));
     }
-    let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
+    let ran = side::ran_for(e.secs, going);
+    let mut nums = format!("{} \u{b7} {ran}", tools(a.tool_call_count));
     if let Some(m) = runs_on(model, a) {
         nums = format!("{nums} \u{b7} {m}");
     }
@@ -446,7 +458,9 @@ fn agent_body(
         mark: e.mark,
         steps: plan_steps(&a.steps),
         nums,
-        why: (e.mark.hot() && !e.now.is_empty()).then(|| e.now.clone()),
+        // Not known: its state, which stands above, is all there is to say.
+        why: (e.mark.hot() && !e.now.is_empty() && e.now != side::state_word(e.mark))
+            .then(|| e.now.clone()),
     };
     (
         Body::Thread {
@@ -492,7 +506,7 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
             None => word,
         },
         nums: String::new(),
-        mins: 0,
+        secs: 0,
         since: ran.is_none().then_some(s.started_at),
         // Its tab shows now: that is looking at it.
         unseen: ctx.model.shell_unseen(s)
@@ -558,6 +572,39 @@ mod tests {
         assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
         // What an agent starts in its own CLI runs there too.
         assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
+    }
+
+    /// One that its account refused after 3 seconds: how it stands, why and how long, each once.
+    #[test]
+    fn an_agent_that_failed_says_why_and_how_long_it_ran() {
+        let mut model = crate::fixtures::sides::any_model();
+        let mut a = model.agents_of(1)[0].clone();
+        a.status = AgentStatus::Failed;
+        a.ended_at = Some(a.started_at + 3_400);
+        let key = SideKey {
+            kind: SideKind::Agents,
+            owner: 1,
+        };
+        let mut ui = UiState::default();
+        ui.sides.open(key, a.id);
+        let mut said = |answer: Option<&str>| {
+            a.answer = answer.map(Into::into);
+            model.apply(Event::AgentUpdated { agent: a.clone() });
+            let d = derive(&model, &ui, a.started_at + 3_600_000);
+            let e = (d.sides[&key].iter().find(|e| e.id == a.id)).unwrap();
+            let mut heads = d.scene.windows.iter().filter_map(|w| w.side.head.as_ref());
+            let Facts::Agent(facts) = &heads.next().unwrap().facts else {
+                panic!("an agent's window")
+            };
+            assert!(facts.nums.contains(" \u{b7} 3s"), "{}", facts.nums);
+            (e.now.clone(), e.nums.clone(), facts.why.clone())
+        };
+        let limit = "You\u{2019}ve hit your usage limit.";
+        let (now, nums, why) = said(Some(limit));
+        assert_eq!((&now[..], &nums[..]), (limit, "3s"));
+        assert_eq!(why.as_deref(), Some(limit));
+        let (now, _, why) = said(None);
+        assert_eq!((&now[..], why), ("Failed", None), "its state says that");
     }
 
     /// Whose quota an agent uses shows in both directions, and before its first answer names a model.

@@ -419,6 +419,8 @@ fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
     assert_eq!(now.content.error.as_deref(), Some("it broke"));
     assert_eq!(now.content.text, "still here");
     let a_id = c.by_call["a"].agent.id;
+    let kept = app.store.agent(a_id).unwrap().unwrap();
+    assert_eq!(kept.answer.as_deref(), Some("it broke"), "why, not a word");
     c.settle(&app, AgentStatus::Stopped);
     let own = nodes(&app, b.id).unwrap().remove(1);
     assert_eq!(own.content.end, Some(EndReason::Cancelled), "it still ran");
