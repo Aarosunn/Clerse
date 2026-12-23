@@ -144,8 +144,8 @@ impl<M> Slot<M> {
         }
     }
 
-    /// Queues `message` from beside the reader, so it may wait: for `limit`.
-    /// `false`: nobody gets it, and the slot should be forgotten.
+    /// From beside the reader, so it may wait: for `limit`. `false`: nobody gets it, and the slot should be
+    /// forgotten.
     pub async fn queue(&self, message: M, limit: Duration) -> bool {
         self.waiting.send_modify(|n| *n += 1);
         let sent = (self.queue.send_timeout((message, None), limit).await).is_ok();

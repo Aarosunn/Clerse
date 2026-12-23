@@ -74,9 +74,7 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
-    /// its reply, whose turn starts: both or none. If it tells how a shell ended (`shell_id`), that one
-    /// waits for it no longer.
+    /// The message and its reply, whose turn starts: both or none.
     pub fn insert_turn(
         &self,
         account: AccountId,

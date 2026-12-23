@@ -98,6 +98,7 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         counts_from: Option<i64>,
     },
+    /// Answered by any client, timed out, or dropped.
     PermissionResolved {
         request_id: String,
         allowed: bool,

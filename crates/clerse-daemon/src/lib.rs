@@ -1,18 +1,9 @@
-//! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per window, ADR 0008),
-//! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
-//!
-//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
-//! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
-//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots,
-//! background shells, Views) · `errors` (a request's refusals) ·
-//! `lock` (one daemon per socket and per database) · `log` (its messages).
+//! The Clerse daemon: owns the conversation DAG in SQLite, drives the CLIs, bridges permission
+//! prompts, and serves the `clerse_protocol` API on a Unix socket.
 
 /// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
 /// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
 /// the line that says a save failed would end the turn's task before it says so to the user.
-///
-/// Defined before the modules, it is the `eprintln!` of all of them, those of the crate's binaries
-/// that import it included.
 #[macro_export]
 macro_rules! eprintln {
     ($($line:tt)*) => {
@@ -44,25 +35,19 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
-/// Removes from `cmd` the environment `claude` must never inherit (CLAUDE.md hard rule: the
-/// variables that carry or pick a login, and `CLERSE_*`, which would lead the agent to our
-/// socket). Every spawn of the daemon gets it. Not `CLAUDE_CONFIG_DIR`: the daemon sets or removes
-/// that per account. Public for the real tier's recorder (`tests/real/record.rs`), which spawns
-/// `claude` itself for flags the daemon cannot pass yet and keeps the login it was started with.
+/// Removes the login variables and `CLERSE_*` from `cmd` (CLAUDE.md, Hard rules). Not
+/// `CLAUDE_CONFIG_DIR`: each account sets or removes its own.
 pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::process::scrub_inherited_env(cmd);
 }
 
-/// `clerse-daemon agent-tools`, instead of a daemon.
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 
-/// The `codex` on this computer, for [`Config::codex_bin`].
 pub fn find_codex() -> Option<PathBuf> {
     drivers::codex::command::found()
 }
 
-/// The `agy` on this computer, for [`Config::agy_bin`]. Only looked for, never started.
 pub fn find_agy() -> Option<PathBuf> {
     drivers::acp::command::found()
 }
@@ -87,141 +72,91 @@ pub struct Config {
     pub agent_tools: Option<PathBuf>,
 }
 
-/// The tag of an event about no one workspace ([`App::emit_to_all`]): every connection gets it.
-/// Workspace ids start at 1.
+/// The tag of an event about no one workspace: every connection gets it.
 pub(crate) const NO_PROJECT: ProjectId = 0;
 
-/// How many events a client may be behind before it misses one and is disconnected. A power of two:
-/// the channel rounds up to one.
+/// How many events a client may be behind before it is disconnected.
 pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
 
-/// State shared by every connection and turn.
 pub(crate) struct App {
     pub store: data::store::Store,
-    /// The lock beside the database ([`lock::claim_data`]). After `store`: fields are dropped in
-    /// order, so the database is closed when another daemon gets it. `None` in tests.
+    /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
-    /// Every emitted event, tagged with its project (or [`NO_PROJECT`]); each connection filters
-    /// by subscription. Shared, not copied, into each: the channel's slots are all allocated up
-    /// front, so they hold a pointer and not an [`Event`].
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
-    /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
-    /// See [`App::view_changes`].
     view_changes: Mutex<()>,
-    /// See [`App::account_changes`].
     account_changes: Mutex<()>,
-    /// See [`App::commands_changes`].
     commands_changes: Mutex<()>,
-    /// See [`App::mode_changes`].
     mode_changes: Mutex<()>,
-    /// See [`App::clear_changes`].
     clear_changes: Mutex<()>,
-    /// How often each workspace's canvas was stored since the start: what a connection has seen of it
-    /// says whether another one stored it since. Held while a canvas is read or stored.
+    /// How often each workspace's canvas was stored since the start. Held while one is read or stored.
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
-    /// Held by `turn.restore`, `node.delete` and `node.restore`, which undo each other, also while
-    /// one waits for a turn to stop: they are done in the order they were asked for, so the last one
-    /// holds. Taken before `clear_changes`.
+    /// Held by `turn.restore`, `node.delete` and `node.restore`, also while one waits for a turn to stop, so
+    /// that the last one asked for holds. Taken before `clear_changes`.
     pub(crate) undo_order: tokio::sync::Mutex<()>,
-    /// The last `project_activity` value sent per workspace (absent: none sent, reads as
-    /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
+    /// The last `project_activity` value sent per workspace. Held while one is worked out and sent.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
-    /// Running turns (ADR 0008): at most one per window (a chat, or a branch of it), at most
-    /// `max_turns` in all; and beside them the agents chats started (ADR 0031), at most
-    /// `max_agents`.
+    /// At most one per window and `max_turns` in all (ADR 0008), and beside them `max_agents` agents
+    /// that chats started (ADR 0031).
     turns: Mutex<Vec<ActiveTurn>>,
-    /// Rings each time a turn slot is free again, for [`App::stop_turns`].
     turn_ended: Notify,
-    /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
+    /// Rung to end a running side question (ADR 0007).
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
-    /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
+    /// Chats with a running `chat.describe` (ADR 0014).
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
-    /// `daemon.stop`: wakes [`run`].
     pub(crate) stop: Notify,
-    /// Rings after an answer or an event: [`memory::give_back`] has something to look at.
     pub(crate) worked: Notify,
-    /// A stop was accepted: nothing new starts.
     stopping: AtomicBool,
-    /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
+    /// Idle CLI processes (ADR 0009); a running turn holds its own.
     pub(crate) live: execution::pool::Pool,
-    /// The commands running in the background, in idle processes and in those with a turn.
     pub(crate) shells: features::shells::Shells,
-    /// How many agents run, in the same processes. Counted there and not in the store: what could
-    /// not be written must neither end an agent nor keep one.
+    /// The CLIs' own agents, inside their processes; the agents of ADR 0031 are in `turns`.
     pub(crate) agents_running: Arc<AtomicU32>,
     /// The settings files of folders already read (ADR 0032).
     pub(crate) folder_files: features::folder::Known,
-    /// The folders that somebody looks into now, beside `folder_files`: where an edit leads, what a new
-    /// workspace is.
     pub(crate) looking: in_time::Late,
-    /// Rings at each answer about a folder: agents wait for it.
     pub(crate) folder_answered: Notify,
-    /// Who was asked for its limits, and when.
     pub(crate) limits_asked: features::usage::Asked,
-    /// The logins that are being asked for their models.
     pub(crate) models_asked: features::models::Asked,
-    /// The replies whose context is being asked for again.
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
-    /// How a CLI reaches the agent tools; `None`: no chat has them.
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
-    /// The keys of the CLI sessions that have the agent tools.
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub claude_bin: PathBuf,
-    /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
-    /// See [`Config::agy_bin`].
     pub agy_bin: Option<PathBuf>,
-    /// The running Codex processes, one per login.
     pub(crate) codex: drivers::codex::shared::Connections,
-    /// The running Antigravity processes, one per login.
     pub(crate) agy: drivers::acp::shared::Connections,
-    /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
-    /// The daemon's own folder: the database's.
     pub data_dir: PathBuf,
-    /// `DaemonVersion::started_at`.
     pub(crate) started_at: i64,
-    /// The file it was started from, if the system says.
     pub(crate) program: Option<program::Program>,
-    /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
 }
 
-/// State tracked per running turn in [`App::turns`].
 struct ActiveTurn {
-    /// Head of the window it runs in (`None` briefly in `begin_turn` while a brand-new window is
-    /// inserting its user node, before `NodeCreated` is emitted: it counts against the cap).
+    /// `None` while a new window's first node is being stored: the turn counts already.
     window_head: Option<NodeId>,
-    /// The reply it writes, once that is stored.
     reply: Option<NodeId>,
-    /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
     /// An agent's turn: the reply that started it.
     parent: Option<NodeId>,
     /// The reply it writes, if that one can start agents.
     starts: Option<NodeId>,
-    /// It was stopped, or its reply is over: it starts no agent any more. Set with this list locked, as
-    /// an agent's place is taken, so none starts behind a Stop.
+    /// It was stopped, or its reply is over: it starts no agent any more.
     closed: bool,
 }
 
-/// How long `turn.restore` and `node.delete` wait for the turn they stop. A kill takes a moment;
-/// this also leaves room for a CLI that is first asked to end the turn by itself.
 pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// A running turn's place among [`App::turns`], from [`App::claim_turn`]: free again when dropped
-/// (turn finished, failed, or aborted).
+/// A running turn's place among [`App::turns`]: free again when dropped.
 pub(crate) struct TurnSlot {
     app: Arc<App>,
     pub(crate) cancel: Arc<Notify>,
 }
 
 impl TurnSlot {
-    /// The turn's nodes are stored: it runs in the window its `reply` is in. That is also asked for one
-    /// that goes on in a window: a `node.restore` since the claim can have parted it from that. Under
-    /// [`App::clear_changes`], like the storing.
+    /// Its nodes are stored: it runs in the window of `reply`. Call with [`App::clear_changes`] held.
     pub(crate) fn writes(&self, reply: NodeId) {
         let head = self.app.window_of(reply);
         let mut turns = self.app.turns();
@@ -231,12 +166,10 @@ impl TurnSlot {
         }
     }
 
-    /// The head of the window the turn runs in.
     pub(crate) fn window(&self) -> Option<NodeId> {
         self.app.turns().iter().find(|t| self.is(t))?.window_head
     }
 
-    /// The turn writes `reply`, and that one can start agents.
     pub(crate) fn starts_agents(&self, reply: NodeId) {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
@@ -258,10 +191,8 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    /// Log the event ([`App::log_event`]), then fan it out to subscribers.
     pub fn emit(&self, project_id: ProjectId, event: Event) {
-        // Text deltas are not logged (ADR 0021): the node or aside row holds the whole text, and
-        // a row per token was one SQLite write per token.
+        // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
             Event::AssistantDelta { .. }
@@ -272,12 +203,10 @@ impl App {
             self.log_event(&event);
             self.worked.notify_one();
         }
-        // A node's change may start or end the workspace's running state: every Hub hears of it.
         let node_change = matches!(
             event,
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
-        // Err only means nobody is subscribed right now; the event is still in the DB.
         let goes_on = match &event {
             Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
                 Some(node.created_at)
@@ -290,13 +219,11 @@ impl App {
         }
     }
 
-    /// Append `event` to the `events` table. A failure is reported, never fatal.
     fn log_event(&self, event: &Event) {
         let mut v = serde_json::to_value(event).expect("events serialize");
         // The inbox reads its answered requests back from here.
         if !matches!(event, Event::ControlRequest(_)) {
             for (within, field) in STORED_ELSEWHERE {
-                // `pointer_mut`, not an index: that would insert the missing keys into every other event.
                 if let Some(o) = v.pointer_mut(within).and_then(|o| o.as_object_mut()) {
                     o.remove(field);
                 }
@@ -311,10 +238,7 @@ impl App {
         }
     }
 
-    /// Send `project_activity` for `project_id` if its running state differs from the last one
-    /// sent (none sent reads as `None`: a daemon starts with nothing streaming).
-    /// `goes_on`: the change is only a new version of a reply made then, which still runs. Beside one
-    /// as old, that says nothing new, and a turn sends many: the store is not asked.
+    /// `goes_on`: when the reply was made, if the change is only a new version of one that still runs.
     fn note_activity(&self, project_id: ProjectId, goes_on: Option<i64>) {
         let mut sent = self.activity.lock().unwrap_or_else(|e| e.into_inner());
         let known = sent.get(&project_id).copied().flatten();
@@ -337,23 +261,18 @@ impl App {
         }
     }
 
-    /// Persist and fan out an event that is about no one workspace (the collection list): tagged
-    /// [`NO_PROJECT`], which `communication::socket::next_event` sends to every connection, subscribed to
-    /// a workspace or not.
     pub fn emit_to_all(&self, event: Event) {
         self.emit(NO_PROJECT, event);
     }
 
-    /// Hold while changing workspaces or collections and emitting what changed, so those events
-    /// go out in the order the changes were stored: a `project_updated` snapshot can never
-    /// overtake a newer one. Taken before the store lock, never inside it.
+    /// Hold while changing workspaces or collections and emitting what changed: a `project_updated` never
+    /// overtakes a newer one. Taken before the store lock.
     pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.workspace_changes)
     }
 
-    /// Hold from reading a View to telling what it is now, so that no client hears of one after its
-    /// delete, and no change is written over another. Taken after [`App::clear_changes`], before the
-    /// store lock.
+    /// Hold from reading a View to telling what it is now, so that no client hears of one after its delete.
+    /// Taken after [`App::clear_changes`], before the store lock.
     pub(crate) fn view_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.view_changes)
     }
@@ -376,24 +295,19 @@ impl App {
         in_time::lock(&self.mode_changes)
     }
 
-    /// See the field.
     pub(crate) fn canvases_stored(
         &self,
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>> {
         in_time::lock(&self.canvases_stored)
     }
 
-    /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
-    /// it (`chat.clear`, `turn.restore`, `node.delete`), so none of them acts on what another is
-    /// just changing; and while changing a message and telling it, so that nobody hears of it after
-    /// its delete. Taken before `turns` and store locks, never inside them.
+    /// Hold while claiming or ending a turn, changing what a window holds while none runs in it, or changing
+    /// a message and telling it: nobody hears of one after its delete. Taken before `turns` and the store lock.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.clear_changes)
     }
 
-    /// Claim a turn slot for window `head` (`None`: a window whose first node does not exist yet,
-    /// see [`TurnSlot::in_window`]): `busy` if that window already runs a turn, or if `max` turns
-    /// run. The slot is free again once the returned guard drops.
+    /// `head` is `None` for a window whose first node does not exist yet.
     pub(crate) fn claim_turn(
         self: &Arc<Self>,
         head: Option<NodeId>,
@@ -415,8 +329,6 @@ impl App {
         Ok(self.add_turn(&mut turns, head, None))
     }
 
-    /// A slot for an agent that the reply `parent` starts, unless that reply is over or was stopped,
-    /// or `max` agents run.
     pub(crate) fn claim_agent(
         self: &Arc<Self>,
         parent: NodeId,
@@ -457,8 +369,6 @@ impl App {
         }
     }
 
-    /// The reply `parent` is over: stops the agents it started, and it starts no more. Their turns
-    /// end as after any Stop; nobody waits for that here.
     pub(crate) fn stop_agents(&self, parent: NodeId) {
         for t in self.turns().iter_mut() {
             t.closed |= t.starts == Some(parent);
@@ -468,13 +378,11 @@ impl App {
         }
     }
 
-    /// An agent that the reply `parent` started runs.
     pub(crate) fn runs_agents(&self, parent: NodeId) -> bool {
         self.turns().iter().any(|t| t.parent == Some(parent))
     }
 
-    /// `busy` once a stop was accepted ([`App::accept_stop`]). Asked with the lock held that counts
-    /// what is to start.
+    /// Ask with the lock held that counts what is to start.
     pub(crate) fn not_stopping(&self) -> Result<(), RpcError> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(RpcError::new(
@@ -485,10 +393,8 @@ impl App {
         Ok(())
     }
 
-    /// `daemon.stop`: from here on nothing new starts. Refused while something runs, unless `force`.
     pub(crate) fn accept_stop(&self, force: bool) -> Result<(), RpcError> {
-        let turns = self.turns(); // one stop at a time
-        // First closed, then counted: what starts at this moment is refused or counted.
+        let turns = self.turns();
         let was = self.stopping.swap(true, Ordering::SeqCst);
         if !force && !was && self.work_beside(&turns).any() {
             self.stopping.store(false, Ordering::SeqCst);
@@ -504,24 +410,19 @@ impl App {
         self.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// True while a turn is currently running in window `head`.
     pub(crate) fn is_window_busy(&self, head: NodeId) -> bool {
         self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
-    /// The reply that is written in the window `head`.
     pub(crate) fn reply_in(&self, head: NodeId) -> Option<NodeId> {
         let turns = self.turns();
         turns.iter().find(|t| t.window_head == Some(head))?.reply
     }
 
-    /// All that runs now. The one place that says what counts as busy: an update stops the daemon
-    /// only when this is nothing.
     pub(crate) fn work(&self) -> Work {
         self.work_beside(&self.turns())
     }
 
-    /// [`App::work`] for who holds the lock of the turns.
     fn work_beside(&self, turns: &[ActiveTurn]) -> Work {
         fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
             len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
@@ -536,15 +437,12 @@ impl App {
         }
     }
 
-    /// Stop the turn of window `head` and the agents it started, or every running turn when `None`.
-    /// Returns `true` if at least one turn slot was found and notified. Always succeeds; the turn task
-    /// does the cleanup. The slot stays taken until the turn drops its [`TurnSlot`].
+    /// `None`: every turn. `true`: at least one ran; its slot stays taken until its task has cleaned up.
     pub(crate) fn cancel_turns(&self, head: Option<NodeId>) -> bool {
         self.cancel(|t| head.is_none() || t.window_head == head)
     }
 
-    /// [`App::cancel_turns`] for the turn that writes the reply `id`, or runs in the window that begins
-    /// with it: found without the store and [`App::clear_changes`], which something slow can hold.
+    /// Needs neither the store nor [`App::clear_changes`], which something slow can hold.
     pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {
         self.cancel(|t| t.reply == Some(id) || t.window_head == Some(id))
     }
@@ -555,7 +453,7 @@ impl App {
         let mut stopped = vec![];
         for t in turns.iter_mut() {
             if which(t) {
-                t.cancel.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+                t.cancel.notify_one();
                 t.closed = true;
                 stopped.extend(t.starts);
                 notified = true;
@@ -579,7 +477,6 @@ impl App {
     ) -> Result<(), RpcError> {
         let idle = async {
             loop {
-                // Listening before the look: a turn that ends in between is not missed.
                 let mut ended = std::pin::pin!(self.turn_ended.notified());
                 ended.as_mut().enable();
                 let mut running = false;
@@ -600,9 +497,7 @@ impl App {
         })
     }
 
-    /// A deleted branch is back, and the message sent in its place meanwhile can be a window of its own
-    /// now: each running turn goes with its reply, so that a Stop finds it, and the window it was in is
-    /// free. Under [`App::clear_changes`], with the change.
+    /// Each running turn moves with its reply. Call with [`App::clear_changes`] held, after the change.
     pub(crate) fn windows_changed(&self) {
         let replies: Vec<_> = self.turns().iter().filter_map(|t| t.reply).collect();
         for reply in replies {
@@ -614,7 +509,6 @@ impl App {
         }
     }
 
-    /// The head of the window `reply` is in; `None`, and said so, if it cannot be read.
     fn window_of(&self, reply: NodeId) -> Option<NodeId> {
         self.store.window_head(reply).unwrap_or_else(|e| {
             eprintln!("clerse-daemon: could not read the window of node {reply}: {e}");
@@ -622,7 +516,6 @@ impl App {
         })
     }
 
-    /// The windows among `nodes` (their heads) that run a turn.
     pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
         let turns = self.turns();
         (turns.iter().filter_map(|t| t.window_head))
@@ -632,12 +525,10 @@ impl App {
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        // Reap finished tasks so a long-lived daemon doesn't accumulate them.
         while tasks.try_join_next().is_some() {}
         tasks.spawn(fut);
     }
 
-    /// An app over `store` with nothing running, no CLI and no folder of its own.
     fn idle(store: data::store::Store) -> Self {
         Self {
             store,
@@ -696,21 +587,17 @@ impl App {
 /// A running daemon. Dropping it does not stop it; call [`Handle::shutdown`].
 pub struct Handle {
     app: Arc<App>,
-    /// One per socket.
     accept: Vec<tokio::task::JoinHandle<()>>,
     sockets: Vec<PathBuf>,
-    /// Exclusive lock on `<socket>.lock`, held for the daemon's lifetime (released on drop).
     _lock: std::fs::File,
 }
 
 impl Handle {
-    /// Waits until a client asks the daemon to stop (`daemon.stop`).
     pub async fn stop_asked(&self) {
         self.app.stop.notified().await;
     }
 
-    /// Stop accepting, drop every connection, turn and parked session (which kills their processes),
-    /// remove the socket.
+    /// Stops connections, turns and parked sessions, which kills their processes.
     pub async fn shutdown(self) {
         for accept in self.accept {
             accept.abort();
@@ -719,7 +606,6 @@ impl Handle {
         let mut tasks =
             std::mem::take(&mut *self.app.tasks.lock().unwrap_or_else(|e| e.into_inner()));
         tasks.shutdown().await;
-        // A turn stopped mid-block: keep the text its clients were shown.
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
@@ -729,11 +615,7 @@ impl Handle {
     }
 }
 
-/// Claim the socket and the DB, open it, recover from a crash, and start serving in the background.
 pub async fn start(config: Config) -> io::Result<Handle> {
-    // Claimed first: a second daemon must fail here, before it can touch (and "recover") the DB
-    // of a running one. Listening last: a client that connects has a daemon with its data open,
-    // never one about to refuse it.
     let lock = communication::socket::claim(&config.socket).await?;
     for login in [
         drivers::claude::CONFIG_DIR_ENV,
@@ -772,7 +654,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
-    app.worked.notify_one(); // what the start needed
+    app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
     features::accounts::tell_news(&app);
@@ -801,7 +683,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
 }
 
 fn open_store(config: &Config) -> io::Result<data::store::Store> {
-    // Create the file ourselves so it is never world-readable, even briefly.
     let path = &config.db_path;
     #[cfg(unix)]
     {
@@ -855,7 +736,6 @@ pub(crate) fn create_private_dir(dir: &std::path::Path, mode: u32) -> io::Result
     private(dir, mode)
 }
 
-/// chmod. No-op off unix.
 pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -866,7 +746,6 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Run until SIGINT, SIGTERM or a client's `daemon.stop`.
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
     let handle = start(config).await?;
@@ -882,9 +761,6 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-/// What an event carries that has a row of its own: (the object, its field). Logged as well, every
-/// change of a reply would keep all of the reply so far once more, and every click on a View its
-/// picture or file.
 const STORED_ELSEWHERE: [(&str, &str); 8] = [
     ("/node", "content"),
     ("/aside", "content"),
@@ -937,7 +813,6 @@ mod tests {
         assert_eq!(kinds, ["node_deleted"]);
     }
 
-    /// Else each change of a reply would keep the whole reply once more.
     #[test]
     fn the_log_does_not_repeat_what_has_a_row_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
@@ -963,7 +838,6 @@ mod tests {
         assert!(logged.contains("t1"), "{logged}");
     }
 
-    /// Each change of what runs is told, and a new version of a reply that goes on is none.
     #[test]
     fn a_workspace_runs_since_its_oldest_running_reply() {
         use clerse_protocol::{NodeContent, Role};

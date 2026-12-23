@@ -180,7 +180,7 @@ pub struct PermissionRequest {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Inbox {
-    /// Still waiting, soonest deadline first, then those without one (the same list `events.subscribe` returns).
+    /// Soonest deadline first, then those without one.
     pub pending: Vec<PermissionRequest>,
     /// Newest first.
     pub decided: Vec<DecidedPermission>,
