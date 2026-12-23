@@ -124,14 +124,14 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
 pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Win {
     let t = uses[0];
     let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
-    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let lines = |s: &str| shown(s).lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
         WinKind::Diff => (
             edit_target_of(&file_name(&edit_path(t)), t.files.len()),
             diff_body(uses),
         ),
         WinKind::Terminal => {
-            let cmd = str_of(&t.input, "command");
+            let cmd = shown(&str_of(&t.input, "command")).into_owned();
             let mut out = vec![format!("$ {cmd}")];
             out.extend(t.result.as_deref().map(lines).unwrap_or_default());
             let footer = t
@@ -153,7 +153,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         }
         _ => {
             let path = str_of(&t.input, "file_path");
-            let (first, lines) = read_lines(t.result.as_deref().unwrap_or(""));
+            let (first, lines) = read_lines(&shown(t.result.as_deref().unwrap_or("")));
             (
                 file_name(&path),
                 Body::Code {

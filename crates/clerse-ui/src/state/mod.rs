@@ -23,6 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::chat::queue::Message;
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
+use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
 /// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
@@ -1011,7 +1012,7 @@ pub use clerse_protocol::is_task_tool;
 
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = shown(text).split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &flat[..i]),
         None => flat,
