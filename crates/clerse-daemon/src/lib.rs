@@ -54,6 +54,7 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
 
 /// `clerse-daemon agent-tools`, instead of a daemon.
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
+pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 
 /// The `codex` on this computer, for [`Config::codex_bin`].
 pub fn find_codex() -> Option<PathBuf> {

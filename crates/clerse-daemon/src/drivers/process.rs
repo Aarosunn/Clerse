@@ -1,6 +1,8 @@
 //! What every driver's child process shares: which inherited variables it never sees, how its lines
 //! are read, and that nothing of it outlives its owner.
 
+pub mod guard;
+
 use std::collections::{HashMap, HashSet};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::process::{Child, Command};
@@ -66,8 +68,8 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
 /// The child has to be the leader of its own group (`process_group(0)`). Where there is no `/proc`
 /// (macOS: `rows` and `row` below would ask libproc), only the group is killed.
 ///
-/// They are stopped before they are killed. If the daemon itself dies in between, a [`Helper`] sees to
-/// them.
+/// They are stopped before they are killed. If the daemon itself dies, then or at any other time, the
+/// [`guard`] sees to them.
 ///
 /// Keep it before the [`tokio::process::Child`] in a struct: that one kills the child when dropped, and
 /// this one must come first.
@@ -87,7 +89,7 @@ const LOOK_FACTOR: u32 = 4;
 const LAST_WAIT: Duration = Duration::from_secs(30);
 
 /// A process that cannot be mistaken for a later one with the same id.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Proc {
     pid: i32,
     /// In clock ticks since the start of the system. `None`: not known here.
@@ -111,9 +113,20 @@ impl KillTree {
             let pid = pid as i32;
             row(pid).map_or(Proc { pid, started: None }, |r| r.proc)
         });
-        Self {
+        let tree = Self {
             root,
             seen: vec![],
+            look: None,
+        };
+        tree.tell_guard(&[], false);
+        tree
+    }
+
+    /// For the guard, which was told of it.
+    fn of(root: Proc, seen: Vec<Proc>) -> Self {
+        Self {
+            root: Some(root),
+            seen,
             look: None,
         }
     }
@@ -130,7 +143,10 @@ impl KillTree {
         }
         known.extend(below);
         known.retain(|p| Some(*p) != self.root && p.lives());
-        self.seen = known;
+        if self.seen != known {
+            self.seen = known;
+            self.tell_guard(&[], false);
+        }
     }
 
     /// A command may start or end about now: [`Self::note`] is due a few times ([`Self::look_at`]).
@@ -160,31 +176,25 @@ impl KillTree {
     }
 
     pub(crate) fn kill(&self) {
-        let (tree, helper) = self.stop();
+        let tree = self.stop();
         self.signal_group(libc::SIGKILL);
         tree.iter().for_each(|p| p.signal(libc::SIGKILL));
-        if let Some(helper) = helper {
-            helper.done();
-        }
     }
 
     /// The whole tree, stopped, so that nobody in it starts another one, or ends and frees its id,
-    /// while the rest is looked up. Each is known to the helper before it is stopped; without a helper
-    /// none is stopped.
-    fn stop(&self) -> (Vec<Proc>, Option<Helper>) {
+    /// while the rest is looked up. The guard knows each before it is stopped; without a guard none is
+    /// stopped.
+    fn stop(&self) -> Vec<Proc> {
         let mut tree = self.known();
         if !tree.iter().any(Proc::runs) {
-            return (tree, None);
+            return tree;
         }
-        let mut helper = Helper::start()
-            .inspect_err(|e| eprintln!("clerse-daemon: warn: a CLI is ended without a stop: {e}"))
-            .ok();
-        let mut stop = |procs: &[Proc]| {
-            if helper.as_mut().is_some_and(|h| h.knows(procs)) {
-                procs.iter().for_each(|p| p.signal(libc::SIGSTOP));
+        let stop = |tree: &[Proc], new: &[Proc]| {
+            if self.tell_guard(tree, true) {
+                new.iter().for_each(|p| p.signal(libc::SIGSTOP));
             }
         };
-        stop(&tree);
+        stop(&tree, &tree);
         for _ in 0..LOOKS {
             let mut new = descendants(&tree, &rows());
             // More than before if the child has died since: see `note`.
@@ -196,18 +206,29 @@ impl KillTree {
             if new.is_empty() {
                 break;
             }
-            stop(&new);
-            tree.extend(new);
+            tree.extend(&new);
+            stop(&tree, &new);
         }
-        if let Some(helper) = &mut helper {
-            helper.has_all();
-        }
-        (tree, helper)
+        tree
+    }
+
+    /// What was noted and `more` are in this tree. False: nobody ends them if this process dies.
+    fn tell_guard(&self, more: &[Proc], ending: bool) -> bool {
+        let others = [&self.seen, more].concat();
+        (self.root).is_some_and(|root| guard::knows(root, &others, ending))
+    }
+
+    /// For the guard: whether the child may be there. Where that is not known: yes.
+    fn may_run(&self) -> bool {
+        (self.root).is_some_and(|root| root.started.is_none() || root.runs())
     }
 
     /// The child is reaped and its group killed: nothing is left to do.
     pub(crate) fn forget(&mut self) {
-        (self.root, self.seen, self.look) = (None, vec![], None);
+        if let Some(root) = self.root.take() {
+            guard::gone(root);
+        }
+        (self.seen, self.look) = (vec![], None);
     }
 
     /// To the child's group, which outlives it as long as somebody is in it. Not if the id went to
@@ -225,6 +246,7 @@ impl KillTree {
 impl Drop for KillTree {
     fn drop(&mut self) {
         self.kill();
+        self.forget();
     }
 }
 
@@ -243,75 +265,6 @@ impl Proc {
             // SAFETY: a plain system call; a process that has just ended gives ESRCH.
             unsafe { libc::kill(self.pid, signal) };
         }
-    }
-}
-
-/// Sees to what [`KillTree::kill`] has stopped if this process dies (SIGKILL, a crash) before it is
-/// done: a stopped process stays so for ever, with its memory. It is a process of its own, and notices
-/// by the end of its stdin. Dropped without [`Self::done`] is the same as that death.
-struct Helper(std::process::Child);
-
-/// Reads `id start` of each process, then `all`, then `done`. If the input ends before that: what it
-/// knows goes on, as if nobody had touched it (a CLI ends by itself when its stdin closes, and ends its
-/// commands), or is killed, if that was all. Never another process with the same id: the start is
-/// compared, the 20th after the name in `/proc/<id>/stat`.
-const HELPER: &str = r#"
-signal=CONT procs=
-while read -r id start; do
-    case $id in
-        all) signal=KILL ;;
-        done) exit ;;
-        *) procs="$procs $id:$start" ;;
-    esac
-done
-for p in $procs; do
-    read -r stat < "/proc/${p%:*}/stat" || continue
-    set -- ${stat##*") "}
-    [ "${20}" = "${p#*:}" ] && kill -s $signal "${p%:*}"
-done
-"#;
-
-impl Helper {
-    fn start() -> std::io::Result<Self> {
-        use std::os::unix::process::CommandExt;
-        use std::process::{Command, Stdio};
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", HELPER])
-            .env_clear()
-            .current_dir("/")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // What ends our group does not end it.
-            .process_group(0);
-        cmd.spawn().map(Self)
-    }
-
-    fn say(&mut self, text: &str) -> bool {
-        use std::io::Write;
-        let stdin = self.0.stdin.as_mut();
-        stdin.is_some_and(|to| to.write_all(text.as_bytes()).is_ok())
-    }
-
-    /// False: it does not, so they must not be stopped.
-    fn knows(&mut self, procs: &[Proc]) -> bool {
-        let line = |p: &Proc| Some(format!("{} {}\n", p.pid, p.started?));
-        self.say(&procs.iter().filter_map(line).collect::<String>())
-    }
-
-    /// Nothing more is looked up: from here on they are killed, whoever does it.
-    fn has_all(&mut self) {
-        self.say("all\n");
-    }
-
-    fn done(mut self) {
-        self.say("done\n");
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = self.0.wait(); // closes its stdin first
     }
 }
 
@@ -602,38 +555,55 @@ mod tests {
 
         /// The daemon dies: its end of the pipe closes, and nothing else happens.
         #[tokio::test]
-        async fn what_is_stopped_when_the_daemon_dies_goes_on_or_ends() {
-            let state = |p: &Proc| {
-                let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.pid)).unwrap();
-                stat.rsplit(") ").next().unwrap().chars().next()
+        async fn the_guard_ends_what_a_dead_daemon_left_and_nobody_else() {
+            let root = |child: &Child| row(child.id().unwrap() as i32).unwrap().proc;
+            let older = |p: &Proc| Proc {
+                pid: p.pid,
+                started: p.started.map(|t| t - 1),
             };
-            let (mut child, started) = child("wait").await;
-            let tree = KillTree::new(&child);
-            // While it still looks: it knows two of them, and one it does not know is as it was.
-            let older = Proc {
-                pid: started[2].pid,
-                started: started[2].started.map(|t| t - 1),
-            };
-            let mut helper = Helper::start().unwrap();
-            assert!(helper.knows(&[started[0], started[1], older]));
-            started.iter().for_each(|p| p.signal(libc::SIGSTOP));
-            let stopped = |p: &Proc| state(p) == Some('T');
-            while !started.iter().all(stopped) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            drop(helper);
-            while started[..2].iter().any(stopped) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            assert!(stopped(&started[2]), "another process with that id");
-            started[2].signal(libc::SIGCONT);
+            // Neither minds that its input closes. Of the second it knows ids that had another owner.
+            let (mut hangs, below) = child("wait").await;
+            let (mut other, others) = child("wait").await;
+            let mut guard = guard::Guard::new();
+            assert!(guard.knows(root(&hangs), &[], false));
+            let not_these: Vec<_> = others.iter().map(older).collect();
+            assert!(guard.knows(older(&root(&other)), &not_these, true));
+            drop(guard);
+            all_gone(&below).await;
+            assert!(!hangs.wait().await.unwrap().success());
+            assert!(other.try_wait().unwrap().is_none());
+            assert!(others.iter().all(Proc::lives));
+            drop(KillTree::new(&other));
+            all_gone(&others).await;
+        }
 
-            // Right before the first kill.
-            let (all, helper) = tree.stop();
-            assert_eq!(all.len(), 4);
-            drop(helper.expect("something runs"));
-            all_gone(&started).await;
-            assert!(!child.wait().await.unwrap().success());
+        /// It may have something to write; what it leaves running ends too.
+        #[tokio::test]
+        async fn a_cli_has_time_to_end_by_itself_after_the_daemon() {
+            let (mut ends, below) = child("sleep 0.5; exit 7").await;
+            let root = row(ends.id().unwrap() as i32).unwrap().proc;
+            let mut guard = guard::Guard::new();
+            assert!(guard.knows(root, &below, false));
+            drop(guard);
+            assert_eq!(ends.wait().await.unwrap().code(), Some(7));
+            all_gone(&below).await;
+        }
+
+        /// It was killed too, before the daemon: the next word about any tree starts another one.
+        #[tokio::test]
+        async fn a_new_guard_knows_what_the_last_one_did() {
+            let (mut one, below_one) = child("wait").await;
+            let (mut two, below_two) = child("wait").await;
+            let root = |child: &Child| row(child.id().unwrap() as i32).unwrap().proc;
+            let mut guard = guard::Guard::new();
+            assert!(guard.knows(root(&one), &[], false));
+            guard.dies();
+            assert!(guard.knows(root(&two), &[], false));
+            assert!(one.try_wait().unwrap().is_none());
+            drop(guard);
+            all_gone(&[below_one, below_two].concat()).await;
+            assert!(!one.wait().await.unwrap().success());
+            assert!(!two.wait().await.unwrap().success());
         }
 
         /// Their ids went to other processes meanwhile.

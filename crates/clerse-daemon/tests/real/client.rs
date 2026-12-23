@@ -22,6 +22,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 /// `global/model`.
 pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
+    clerse_daemon::guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
     let daemon = start(Config {
         socket: socket.clone(),
         db_path: run.dir().join("data/clerse.db"),
