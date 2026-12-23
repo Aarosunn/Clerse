@@ -1185,7 +1185,7 @@ pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
 pub use lacks::{Lack, lacks, not_with};
-use parse_cache::{parsed, sweep_parsed};
+use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
 pub(crate) use sides::agent_text;
