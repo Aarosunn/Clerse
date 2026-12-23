@@ -121,6 +121,8 @@ impl Model {
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
         self.permissions.clear();
+        self.reset_question();
+        self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();

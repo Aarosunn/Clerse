@@ -527,6 +527,7 @@ impl Model {
     }
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        self.front_moved();
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
             self.status.clear();
@@ -584,6 +585,7 @@ impl Model {
     /// another card or question stands there by now: the words were not meant for that.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
+        self.front_moved();
         let req = self.front().filter(|r| r.request_id == id).cloned();
         let Some(req) = req.filter(|_| !words.is_empty() && at == self.answers.len()) else {
             return vec![];

@@ -324,6 +324,9 @@ pub struct Model {
     /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
     pub own_words: bool,
     answers: Map<String, Value>,
+    /// The request those two are for, and those of cards that gave way to another one meanwhile.
+    answers_of: Option<String>,
+    answers_kept: HashMap<String, (usize, Map<String, Value>)>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
@@ -601,6 +604,8 @@ impl Model {
             option_cursor: 0,
             own_words: false,
             answers: Map::new(),
+            answers_of: None,
+            answers_kept: HashMap::new(),
             picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,

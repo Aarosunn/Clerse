@@ -204,9 +204,11 @@ impl Model {
         let was_front = self.front_request() == Some(request_id);
         let req = self.permissions.remove(i);
         self.lost_reasons.remove(request_id);
+        self.answers_kept.remove(request_id);
         if was_front {
             self.reset_question();
         }
+        self.front_moved();
         if self.front().is_none() {
             self.leave_modal();
         }
@@ -249,8 +251,8 @@ impl Model {
         if self.mode != Mode::Modal {
             self.prev_mode = self.mode;
             self.mode = Mode::Modal;
-            self.reset_question();
         }
+        self.front_moved();
     }
 
     pub(super) fn leave_modal(&mut self) {
@@ -262,6 +264,26 @@ impl Model {
     pub(super) fn reset_question(&mut self) {
         self.option_cursor = 0;
         self.answers.clear();
+        self.answers_of = None;
+    }
+
+    /// The answers so far are of one card. When another one comes to the front, they wait for
+    /// theirs to be there again.
+    pub(super) fn front_moved(&mut self) {
+        if self.answers_of.as_deref() == self.front_request() {
+            return;
+        }
+        let now = self.front_request().map(str::to_owned);
+        let (cursor, answers) = (now.as_ref())
+            .and_then(|id| self.answers_kept.remove(id))
+            .unwrap_or_default();
+        let cursor = std::mem::replace(&mut self.option_cursor, cursor);
+        let answers = std::mem::replace(&mut self.answers, answers);
+        if let Some(was) = std::mem::replace(&mut self.answers_of, now)
+            && self.permissions.iter().any(|p| p.request_id == was)
+        {
+            self.answers_kept.insert(was, (cursor, answers));
+        }
     }
 
     /// Node `id`, also of the own chat of an agent whose window is open.
@@ -303,6 +325,7 @@ impl Model {
     /// follows whether a card is drawn. A reopened chat's card takes the keys and comes on
     /// screen; when the drawn card's chat closes, the keys go back to the canvas.
     pub(super) fn sync_modal(&mut self) {
+        self.front_moved();
         match (self.front().is_some(), self.mode) {
             (true, Mode::Normal) => {
                 self.enter_modal();
