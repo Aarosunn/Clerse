@@ -1493,6 +1493,10 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
     (open, f32::from(sheet.size.width))
 }
 
+fn laid(cx: &mut gpui::VisualTestContext, o: &WaitOpen, sheet_w: f32) -> waiting::Laid {
+    cx.update(|w, _| waiting::Laid::new(o, sheet_w, w))
+}
+
 #[gpui::test]
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     let opened = std::time::Instant::now();
@@ -1545,12 +1549,12 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     };
     // One short command: no cap, no "show more".
     let (o, w) = open_row(&wb, cx);
-    assert!(!waiting::long(&o.code, waiting::code_w(w)));
+    assert!(!laid(cx, &o, w).long());
     assert!(
-        (h(cx) - waiting::open_h(&o, w, true)).abs() < 1.,
+        (h(cx) - waiting::open_h(&o, &laid(cx, &o, w), true)).abs() < 1.,
         "{} vs {}",
         h(cx),
-        waiting::open_h(&o, w, true)
+        waiting::open_h(&o, &laid(cx, &o, w), true)
     );
     // The script is capped at seven rows with its footer; e opens all twelve.
     // Wait out the 380 ms open-in-place animation before checking the settled height.
@@ -1561,21 +1565,46 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
         ));
     cx.update(|w, _| w.refresh());
     let (o, w) = open_row(&wb, cx);
-    assert!(waiting::long(&o.code, waiting::code_w(w)));
+    assert!(laid(cx, &o, w).long());
     let capped = h(cx);
     assert!(
-        (capped - waiting::open_h(&o, w, false)).abs() < 1.,
+        (capped - waiting::open_h(&o, &laid(cx, &o, w), false)).abs() < 1.,
         "{capped}"
     );
     cx.simulate_keystrokes("e");
     let (o, w) = open_row(&wb, cx);
     assert!(o.code.expanded);
     let all = h(cx);
-    assert!((all - waiting::open_h(&o, w, false)).abs() < 1., "{all}");
+    assert!(
+        (all - waiting::open_h(&o, &laid(cx, &o, w), false)).abs() < 1.,
+        "{all}"
+    );
     assert!(
         (all - capped - 5. * WAIT_CODE_LINE).abs() < 1.,
         "{all} vs {capped}"
     );
+}
+
+/// A row of a long command holds what fits by the text as it is drawn, whatever its letters.
+#[gpui::test]
+fn the_rows_of_a_long_command_go_by_its_drawn_width(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let command = "\u{e9}\u{43b}".repeat(120);
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+        ask.unwrap().input = json!({ "command": command });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("e");
+    cx.run_until_parked();
+    let (_, w) = open_row(&wb, cx);
+    // Each letter is 0.6 em wide in the tests' text system.
+    let holds = (waiting::code_w(w) / (TYPE_MONO_CODE * 0.6)).floor();
+    let rows = (command.chars().count() as f32 / holds).ceil();
+    let pre = cx.debug_bounds("wait-pre").expect("pre");
+    assert_eq!(f32::from(pre.size.height), rows * WAIT_CODE_LINE + 20.);
 }
 
 /// menu.css `.full.cap pre::after`: the fade covers the capped box's last 40 px, down to the
@@ -1757,7 +1786,10 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     let line = clerse_theme::tokens::WAIT_CODE_LINE;
     assert!(f32::from(drawn.size.height) >= 4. * line, "{drawn:?}");
     let h = f32::from(cx.debug_bounds("wait-open").expect("open row").size.height);
-    assert!((h - waiting::open_h(&o, w, true)).abs() < 1., "{h}");
+    assert!(
+        (h - waiting::open_h(&o, &laid(cx, &o, w), true)).abs() < 1.,
+        "{h}"
+    );
 }
 
 /// The name of a server's tool can be longer than the row: "open thread" stays in the sheet.

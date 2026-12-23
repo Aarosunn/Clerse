@@ -162,6 +162,42 @@ fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
     }
 }
 
+/// Let go partly below the screen, the chat stays there: also when the whole drag came between two
+/// frames.
+#[gpui::test]
+fn the_camera_does_not_follow_a_chat_that_was_let_go(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    // Whole on the screen, clear of the bars.
+    wb.update(cx, |t, _| t.camera.pan = point(200., 200.));
+    let title = bounds(cx, "section-title").center();
+    let chat = rect_of(&wb, cx, 1);
+    let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.target_camera().pan);
+    let before = pan(cx);
+    wb.update_in(cx, |t, w, cx| {
+        let id = t.live_ref().unwrap().sections[0].id;
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: title,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        t.section_event(
+            id,
+            clerse_theme::components::SectionHit::Title,
+            &down,
+            w,
+            cx,
+        );
+        t.hold_moved(title + point(px(0.), px(500.)), w, cx);
+        t.end_hold();
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(rect_of(&wb, cx, 1).y - chat.y, 1250.);
+    assert_eq!(pan(cx), before);
+}
+
 /// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
 #[gpui::test]
 fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppContext) {

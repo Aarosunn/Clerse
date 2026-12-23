@@ -113,6 +113,7 @@ fn a_file_that_cannot_be_read_is_left_alone() {
     .unwrap();
     let mut a = Store::new(dir.path().to_path_buf());
     assert!(a.look().is_empty());
+    assert!(a.unread[0].contains(&later.display().to_string()));
     keep(&mut a, &[], 1);
     assert!(later.join(TEXTS).exists());
 }
@@ -166,4 +167,72 @@ fn a_folder_that_could_not_be_removed_is_tried_again_and_not_handed_out() {
     assert_eq!(folders(dir.path()).len(), 1, "only its own");
     drop(b);
     assert_eq!(c.look(), [old]);
+}
+
+/// The disk is full and then not: it is said both times. At the end it is tried once more, at once.
+#[test]
+fn a_write_that_fails_is_said_and_tried_again_at_the_end() {
+    use futures::StreamExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    std::fs::write(&root, "in the way").unwrap();
+    let (keeper, mut said) = Keeper::start(root.clone());
+    keeper.keep(vec![draft("a", &[])], 0);
+    let mut next = || futures::executor::block_on(said.next()).unwrap();
+    let why = |said| match said {
+        Said::NotSaved(why) => why,
+        other => panic!("{other:?}"),
+    };
+    let first = why(next());
+    assert!(first.contains(&root.display().to_string()), "{first}");
+    let last = keeper.done().unwrap_err();
+    assert_eq!(why(next()), last);
+    std::fs::remove_file(&root).unwrap();
+    assert_eq!(keeper.done(), Ok(()));
+    assert_eq!(next(), Said::Saved);
+    assert_eq!(keeper.done(), Ok(()), "nothing is left to write");
+    drop(keeper);
+    let mut left = Store::new(root);
+    let until = Instant::now() + Duration::from_secs(10);
+    let all = loop {
+        // Its thread lets go of the lock a moment after the app.
+        let all = left.look();
+        if !all.is_empty() || Instant::now() > until {
+            break all;
+        }
+        std::thread::yield_now();
+    };
+    assert_eq!(all, [[draft("a", &[])]]);
+}
+
+#[test]
+fn an_attachment_whose_file_is_gone_is_said_and_its_text_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    keep(&mut new(), &[draft("a", &["file"])], 0);
+    let own = folders(dir.path()).remove(0);
+    std::fs::remove_file(own.join(file_name("file"))).unwrap();
+    let mut b = new();
+    assert_eq!(b.look(), [[draft("a", &[])]]);
+    let [why] = &b.unread[..] else {
+        panic!("{:?}", b.unread)
+    };
+    assert!(why.starts_with("notes.txt is no longer attached"), "{why}");
+}
+
+/// One that is there and cannot be read stays with its text: letting go of the folder would delete it.
+#[test]
+fn an_attachment_that_cannot_be_read_now_is_not_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    keep(&mut new(), &[draft("a", &["file"])], 0);
+    let own = folders(dir.path()).remove(0);
+    let file = own.join(file_name("file"));
+    std::fs::write(&file, [0xff]).unwrap();
+    let mut b = new();
+    assert!(b.look().is_empty() && b.look().is_empty());
+    keep(&mut b, &[], 1);
+    assert!(file.exists());
+    assert_eq!(b.unread.len(), 1, "said once");
+    assert!(b.unread[0].contains(&own.display().to_string()));
 }

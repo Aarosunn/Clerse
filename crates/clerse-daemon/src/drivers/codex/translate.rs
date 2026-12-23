@@ -115,6 +115,7 @@ impl Translator {
             Message::Ask(ask, request) => thread.ask(ask, request, out),
             Message::AskGone(ask) => thread.ask_gone(ask, out),
             Message::StillRunning(ids) => thread.still_running(ids, out),
+            Message::OthersEnded(n) => out.push_back(Event::OthersEnded(n)),
             Message::Event(event) => thread.event(event, out),
         }
         // A subagent's result is what it said last.
@@ -821,10 +822,12 @@ fn tool_end(open: OpenTool, item: Item, kind: ToolKind) -> ToolEnd {
         Status::Failed => ToolOutcome::Failed,
         Status::Declined => ToolOutcome::Declined,
         Status::Interrupted => ToolOutcome::Stopped,
-        // A finished item with a status we do not know: finished.
-        Status::Completed | Status::Pending | Status::InProgress | Status::Unknown => {
-            ToolOutcome::Done
-        }
+        Status::Completed | Status::Pending | Status::InProgress => ToolOutcome::Done,
+        Status::Unknown => match exit_code {
+            Some(0) => ToolOutcome::Done,
+            Some(_) => ToolOutcome::Failed,
+            None => ToolOutcome::Unknown,
+        },
     };
     let made = outcome == ToolOutcome::Done;
     ToolEnd {

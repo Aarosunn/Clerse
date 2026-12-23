@@ -4,6 +4,7 @@
 //! go back to the box the user came from, unsent.
 
 use super::*;
+use clerse_protocol::ViewId;
 
 /// Marks a stand-in among the lines, which are node ids.
 const COMING_TAG: u64 = 1 << 56;
@@ -17,12 +18,16 @@ pub struct Coming {
     call: Call,
     /// The message selected when it was asked for: its chat gets the words of a refused one.
     pub from: Option<NodeId>,
+    /// The head of that message's line then: with another workspace open its line is not known.
+    pub home: Option<NodeId>,
     /// The workspace it is made in: another one may be open by now.
     pub project: Option<ProjectId>,
     /// What its box starts with (a branch from a message: that message).
     pub starts_with: String,
     /// Enter was pressed on these: they go out when it is there.
     pub sent: Vec<Message>,
+    /// The note that was made for it, which is not on the canvas yet.
+    note: Option<ViewId>,
 }
 
 #[derive(Debug, Default)]
@@ -60,23 +65,39 @@ impl AllComing {
 
     /// The oldest one that `call` makes waits no more.
     fn take(&mut self, call: &Call) -> Option<Coming> {
-        let i = self.waits.iter().position(|c| c.call == *call)?;
+        let i = (self.waits.iter()).position(|c| c.note.is_none() && c.call == *call)?;
         Some(self.waits.remove(i))
     }
 
-    /// The oldest new note, whose card came in.
-    pub fn take_note(&mut self) -> Option<Coming> {
-        let i = self.waits.iter().position(Coming::is_note)?;
-        Some(self.waits.remove(i))
-    }
-
-    /// The same, unless the user is typing it.
-    pub fn take_left_note(&mut self) -> Option<Coming> {
-        let oldest = self.waits.iter().find(|c| c.is_note())?;
-        if self.typing == Some(oldest.line) {
-            return None;
+    /// `call` made note `view`: the words typed for it are that one's.
+    pub(super) fn note_is_there(&mut self, call: &Call, view: ViewId) {
+        let mut waits = self.waits.iter_mut();
+        if let Some(c) = waits.find(|c| c.note.is_none() && c.call == *call) {
+            c.note = Some(view);
         }
-        self.take_note()
+    }
+
+    /// The new note that the user is typing.
+    pub fn typed_note(&self) -> Option<ViewId> {
+        let typing = self.typing?;
+        self.waits.iter().find(|c| c.line == typing)?.note
+    }
+
+    /// What waited for new note `view`.
+    pub fn take_note(&mut self, view: ViewId) -> Option<Coming> {
+        let i = self.waits.iter().position(|c| c.note == Some(view))?;
+        Some(self.waits.remove(i))
+    }
+
+    /// What waited for the new notes among `views` that the user is not typing.
+    pub fn take_left_notes(&mut self, views: &[clerse_protocol::View]) -> Vec<(ViewId, Coming)> {
+        let typed = self.typed_note();
+        let made: Vec<ViewId> = (self.waits.iter().filter_map(|c| c.note))
+            .filter(|id| Some(*id) != typed && views.iter().any(|v| v.id == *id))
+            .collect();
+        (made.into_iter())
+            .filter_map(|id| Some((id, self.take_note(id)?)))
+            .collect()
     }
 
     /// The keys are on their way to a new note, where Enter is a line break.
@@ -108,13 +129,17 @@ impl Model {
         if !text.is_empty() {
             self.first_texts.push((line as NodeId, text.clone()));
         }
+        let from = self.live_selected();
+        let home = from.and_then(|n| self.own_line(n)).map(|l| l.head);
         self.coming.waits.push(Coming {
             line,
             call: call.clone(),
-            from: self.live_selected(),
+            from,
+            home,
             project: self.project,
             starts_with: text,
             sent: vec![],
+            note: None,
         });
         self.coming.typing = Some(line);
         self.status.clear();
@@ -186,14 +211,19 @@ impl Model {
         true
     }
 
-    /// The words typed for a refused window are back in the box: say so, after the reason.
-    pub(crate) fn say_words_back(&mut self) {
+    /// The words typed for a window of workspace `of` that was refused are back in a box there: say
+    /// so, after the reason.
+    pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
         let why = match self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),
             false => "it could not be made".into(),
         };
+        let place = match self.projects.iter().find(|p| Some(p.id) == of) {
+            Some(p) if of != self.project => format!("in workspace {}", p.name),
+            _ => "here".into(),
+        };
         self.notice(format!(
-            "{why}: what you typed for it is back here, not sent"
+            "{why}: what you typed for it is back {place}, not sent"
         ));
     }
 }

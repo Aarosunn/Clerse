@@ -45,9 +45,15 @@ by `dev/scripts/tools/perf-gate.sh`):
 
 - `src/layer.rs` (new): `AnyView::cached` keeps what the view painted as a layer that later frames
   only place again, at another position too. In 0.2.2 a cached view was drawn anew whenever it
-  moved. `Window::cached_view_offset` (new, public) says how far one has moved since.
+  moved. `Window::cached_view_place` (new, public) says where one stands since.
   A view notified while the frame is drawn, by a view around it, is drawn in that frame
   (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
+- `src/layer.rs` (`Placement`, `CachedView::scale_at`), `src/scene/layers.rs` (`ScenePlace`): while a zoom moves
+  (`with_glyph_zoom`), a cached view whose lengths only follow the rem size is placed larger or smaller, not rendered.
+  It is rendered when its glyph pictures are to be of another size, every 15%, when it changes, and at rest. Edges that
+  were on whole pixels stay on whole ones, and a line of 1 px keeps its width. Each zoom step rendered every window that
+  shows: 1,327 elements laid out for 12 of them, now 299 as a mean over a zoom by hand. A wheel that scrolls renders such
+  a view first: what it can be scrolled by is in px of its render.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
@@ -94,6 +100,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   its indent too, not before each ASCII sign (`Context<Self>` | `) {`) nor a no-break space, and
   one space hangs over.
   Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
+- `Cargo.toml` (`unicode-segmentation`, which cosmic-text has too), `src/text_system/line_layout.rs`
+  (`LineLayout::graphemes`): a line never breaks inside a character made of several (a family, a flag, a
+  letter with its accent). 0.2.2 broke before each of its parts.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.

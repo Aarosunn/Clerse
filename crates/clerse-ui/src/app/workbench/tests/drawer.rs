@@ -127,12 +127,14 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     click_on(cx, "views-win-add");
     click_on(cx, "popover-row-0");
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate {
-        linked_id: Some(1),
-        node_id: Some(2),
-        item,
-        ..
-    }) = calls.first()
+    let Some(
+        made @ Call::ViewCreate {
+            linked_id: Some(1),
+            node_id: Some(2),
+            item,
+            ..
+        },
+    ) = calls.first()
     else {
         panic!("{calls:?}")
     };
@@ -141,7 +143,7 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
         wb.read_with(cx, |t, _| t.views_menu.is_none()),
         "the menu shuts"
     );
-    view_answer(&wb, cx, a_view(3, item.clone()));
+    view_made(&wb, cx, made, a_view(3, item.clone()));
     // It tiles: the View gets no place, the section keeps it in its window.
     let calls = sent(&wb, cx);
     let kept = |c: &Call| matches!(c, Call::CanvasSet { layout, .. } if layout.sections[0].windows[0].cards == [3]);

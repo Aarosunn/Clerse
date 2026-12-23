@@ -265,14 +265,25 @@ async fn a_command_left_running_is_a_shell_through_the_next_turn() {
 async fn a_stop_ends_one_command_or_says_that_it_did_not() {
     let asked = || (TERMINATE, json!({ "result": { "terminated": true } }));
     let refusal = json!({ "error": { "code": -32601, "message": "?" } });
-    for (replies, says) in [
-        (vec![asked(), listed(&[])], None),
-        (vec![asked(), listed(&["c"])], Some("it still runs")),
+    let stopped = ShellStatus::Stopped;
+    for (replies, says, then) in [
+        (vec![asked(), listed(&[])], None, stopped),
+        (
+            vec![asked(), listed(&["c"])],
+            Some("it still runs"),
+            stopped,
+        ),
         (
             vec![(TERMINATE, refusal.clone())],
             Some("cannot end a single command"),
+            stopped,
         ),
-        (vec![asked(), (LIST, refusal)], Some("may still run")),
+        // This one has no list: nobody can see that the command has ended.
+        (
+            vec![asked(), (LIST, refusal)],
+            Some("may still run"),
+            ShellStatus::Unknown,
+        ),
     ] {
         let mut chat = chat(Limits::default()).await;
         chat.leaves_one().await;
@@ -284,7 +295,7 @@ async fn a_stop_ends_one_command_or_says_that_it_did_not() {
                 // It can be tried again.
                 chat.session.stop_task("c");
                 let sent = chat.hears(vec![asked(), listed(&[])]);
-                assert_eq!(sent.await, ended(ShellStatus::Stopped, None));
+                assert_eq!(sent.await, ended(then, None));
             }
             other => panic!("{other:?}"),
         }

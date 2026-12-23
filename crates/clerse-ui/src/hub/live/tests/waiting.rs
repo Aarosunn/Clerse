@@ -628,35 +628,51 @@ fn the_reply_box_leaves_with_its_request() {
     // Two waiting: a reason typed for a, then a times out.
     let mut l = asks();
     let mut st = opened(&l);
+    let leaves = |l: &mut Live, st: &mut MenuState, id: &str| {
+        let at = l.pending.iter().position(|r| r.request_id == id).unwrap();
+        request_left(st, &l.pending.remove(at), None);
+    };
     keys(&mut st, &l, &["N", "n", "o"]);
-    l.pending.retain(|r| r.request_id != "a");
+    leaves(&mut l, &mut st, "a");
     // b is open in a's row, without a's box.
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[open_row(&w).0].text, "make");
     assert_eq!(open_row(&w).1.reply, None);
-    // The next typed key is spent on the dead box: it never answers b.
+    // What is typed on goes with a's words: it never answers b.
     assert_eq!(key(&mut st, &l, "y"), None);
     assert!(st.held.is_empty());
+    key(&mut st, &l, "enter");
     assert_eq!(st.editing, Editing::None);
-    assert!(st.text.is_empty());
+    assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("noy"));
     // From then on keys act on Waiting as shown: b is pinned.
     assert_eq!(st.request.as_deref(), Some("b"));
     key(&mut st, &l, "y");
     assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
 
-    // The only request leaves while its box is open: Esc closes Waiting at once.
+    // The only request leaves while its box is open: Waiting is empty, and the words are kept.
     let mut l = asks();
     l.pending.retain(|r| r.request_id == "b");
     let mut st = opened(&l);
     keys(&mut st, &l, &["N", "x"]);
-    l.pending.clear();
+    leaves(&mut l, &mut st, "b");
     assert_eq!(
         waiting_of(&l, &st).empty.as_deref(),
         Some("Nothing waiting")
     );
-    key(&mut st, &l, "escape");
+    keys(&mut st, &l, &["escape", "escape"]);
     assert_eq!(st.layer, Layer::None);
-    assert!(st.text.is_empty());
+    assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("x"));
+}
+
+/// A click on another row closes the reply box: its words go to the chat that asked.
+#[test]
+fn selecting_another_request_keeps_what_was_typed() {
+    let l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "n", "o"]);
+    click(&mut st, &l, Click::Row(1));
+    assert_eq!((st.editing, st.text.as_str()), (Editing::None, ""));
+    assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("no"));
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
 use crate::features::spawned::{self, Calls};
-use clerse_protocol::{Account, AccountId, Driver, Model, ToolKind};
+use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -130,8 +130,8 @@ pub(crate) enum Caller {
 }
 
 /// Do the CLIs of chats get the tools now?
-pub(crate) fn offered(app: &App) -> bool {
-    app.agent_server.is_some() && max_agents(app) > 0
+pub(crate) fn offered(app: &App) -> Result<bool, RpcError> {
+    Ok(app.agent_server.is_some() && max_agents(app)? > 0)
 }
 
 /// The tools as one CLI session has them. It keeps this as long as it lives: with it goes the key.

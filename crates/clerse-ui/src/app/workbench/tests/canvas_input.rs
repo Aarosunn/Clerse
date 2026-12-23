@@ -1491,3 +1491,39 @@ fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// A zoom under the fingers draws a chat larger or smaller and lays it out again only now and then.
+/// When it rests, all that shows is within 4 px of where it was, also far down a table, whose
+/// lines are 1 px at every zoom.
+#[gpui::test]
+fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
+    let (wb, win, cx) = in_a_long_reply(cx);
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
+    for (to, most) in [(91, 0), (83, 1), (71, 2), (112, 2), (131, 4)] {
+        zoom_to(&wb, cx, 1.);
+        zoom_rests(cx);
+        let before = views(cx);
+        let mut at = 100;
+        while at != to {
+            at += if to > at { 1 } else { -1 };
+            zoom_to(&wb, cx, at as f32 / 100.);
+        }
+        let drawn = views(cx) - before;
+        assert!(drawn <= most, "{drawn} times on the way to {to}%");
+        let moving = boxes_in(&scroll, cx);
+        zoom_rests(cx);
+        let b = scroll.bounds();
+        // Not those at the edges of the list, which may have come in or gone out.
+        let inside = |y: f32| px(y / 2. - 8.) > b.top() && px(y / 2. + 8.) < b.bottom();
+        let rest = boxes_in(&scroll, cx);
+        let rest: Vec<_> = rest.iter().filter(|(_, y)| inside(*y)).collect();
+        assert!(rest.len() > 40, "tables show");
+        for (x, y) in rest {
+            // In device px, two to a px.
+            let stood =
+                (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 8.);
+            assert!(stood, "at {to}%: nothing was near {x} {y}");
+        }
+    }
+}

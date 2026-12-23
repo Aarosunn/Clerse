@@ -64,18 +64,6 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
     }
 }
 
-/// The window's click handler, gated: while `held` is set (a change plays out and the old
-/// thread is still drawn) an event naming an item index is dropped, because the workbench
-/// would resolve that index against the new thread. Everything else goes through.
-pub(super) fn gate(on: EventHandler, held: Rc<std::cell::Cell<bool>>) -> EventHandler {
-    Rc::new(move |e, w, cx| {
-        if held.get() && e.item().is_some() {
-            return;
-        }
-        on(e, w, cx)
-    })
-}
-
 /// A change being played out.
 pub(super) struct Hold {
     pub change: Change,
@@ -144,7 +132,9 @@ impl ThreadWindow {
                 wait: self.hold_length(c),
                 armed: false,
             });
-            self.held.set(true);
+            if c == Change::Clear {
+                self.hover.clear();
+            }
             // Every row is in its place: wrapped to leave, one that arrived here would play its
             // arrival again.
             if let Some(settled) = &mut self.settled {
@@ -235,11 +225,25 @@ impl ThreadWindow {
             return Some(row);
         };
         Some(motion::play(
-            div().child(row),
+            div().relative().child(row).children(self.cover_leaving()),
             gpui::ElementId::Name(format!("clear-about-{}-{}", self.win.id, h.serial).into()),
             motion::CLEAR_OUT,
             |d, e| d.opacity(1. - e),
         ))
+    }
+
+    /// Over what fades away on `/clear`: its buttons are none any more, so the pointer does not reach
+    /// them. A press there is one on the window.
+    pub(super) fn cover_leaving(&self) -> Option<gpui::Div> {
+        self.hold.as_ref().filter(|h| h.change == Change::Clear)?;
+        let press = self.emit_down(WinEvent::Select(self.win.id));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, press),
+        )
     }
 
     fn win_items(&self) -> &[Item] {
@@ -248,9 +252,16 @@ impl ThreadWindow {
 
     /// The held change has played: show the thread that was waiting.
     pub(super) fn end_hold(&mut self) {
-        self.held.set(false);
         if let Some(h) = self.hold.take() {
             self.swap_win(&h.pending);
+        }
+    }
+
+    /// Show the thread that waits at once.
+    pub fn land_change(&mut self, cx: &mut Context<Self>) {
+        if self.in_hold() {
+            self.end_hold();
+            cx.notify();
         }
     }
 
@@ -267,18 +278,25 @@ impl ThreadWindow {
             return;
         }
         h.armed = true;
+        let serial = h.serial;
+        let wait_of = move |t: &Self| {
+            let mine = t.hold.as_ref().filter(|h| h.serial == serial);
+            mine.map(|h| h.wait)
+        };
         cx.spawn(async move |this, cx| {
-            // It may have become longer meanwhile (`show_win`).
+            // It may have become longer meanwhile (`show_win`), or have ended before its time.
             let mut waited = Duration::ZERO;
-            while let Ok(Some(wait)) = this.read_with(cx, |t, _| t.hold.as_ref().map(|h| h.wait))
+            while let Ok(Some(wait)) = this.read_with(cx, |t, _| wait_of(t))
                 && wait > waited
             {
                 cx.background_executor().timer(wait - waited).await;
                 waited = wait;
             }
             this.update(cx, |t, cx| {
-                t.end_hold();
-                cx.notify();
+                if wait_of(t).is_some() {
+                    t.end_hold();
+                    cx.notify();
+                }
             })
             .ok();
         })

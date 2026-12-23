@@ -110,6 +110,10 @@ impl CodexSession {
             })),
             Event::Model(model) => DriverEvent::Model(model),
             Event::OtherRights(differs) => return self.other_rights(&differs),
+            Event::OthersEnded(n) => DriverEvent::Notice(format!(
+                "This version of Codex cannot end single commands: with the stopped turn it also \
+                 ended {n} that ran on from earlier turns of the chat. Update Codex to keep those."
+            )),
             Event::Warning(text) => DriverEvent::Warning(text),
             Event::Retrying(failure) => {
                 DriverEvent::Warning(format!("Codex tries again: {}", failure.message))

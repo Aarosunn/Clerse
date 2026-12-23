@@ -1,9 +1,11 @@
 use super::super::daemon::{READING, push_new};
 use super::*;
 
+/// Of two notes asked for alike, the second was refused: the first answer is the first one's.
 #[test]
-fn a_refused_view_create_is_counted_for_the_view_to_drop_its_spot() {
+fn a_note_goes_by_the_answer_to_its_own_call() {
     let mut m = Model::new("/w");
+    m.on_connected();
     let call = Call::ViewCreate {
         project_id: 1,
         node_id: None,
@@ -20,8 +22,19 @@ fn a_refused_view_create_is_counted_for_the_view_to_drop_its_spot() {
             data: None,
         },
     };
+    let note = json!({"id": 7, "project_id": 1, "state": "open", "created_at": 0, "updated_at": 0,
+        "item": {"kind": "note", "title": "n"}});
+    m.go_to_new(call.clone(), String::new());
+    let first = m.coming.typing().unwrap();
+    m.go_to_new(call.clone(), String::new());
+    let second = m.coming.typing().unwrap();
+    m.on_response(&call, Ok(note));
+    assert_eq!(m.coming.typed_note(), None, "the user is in the second");
     m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
-    assert_eq!(m.views_refused, 1);
+    let refused: Vec<u64> = m.coming.settled.iter().map(|(c, _)| c.line).collect();
+    assert_eq!(refused, [second]);
+    assert_eq!(m.coming.take_note(7).map(|c| c.line), Some(first));
+    assert_eq!(m.coming.all().count(), 0);
 }
 
 #[test]

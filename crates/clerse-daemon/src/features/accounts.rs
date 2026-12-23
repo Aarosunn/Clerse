@@ -29,7 +29,10 @@ pub(crate) struct Cli {
 pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     let a = row(app, id)?;
     let bin = match a.driver {
-        Driver::Claude => a.bin.map_or_else(|| claude::claude_bin(app), PathBuf::from),
+        Driver::Claude => match a.bin {
+            Some(bin) => bin.into(),
+            None => claude::claude_bin(app)?,
+        },
         Driver::Codex => codex_bin(app, &a),
         Driver::Antigravity => agy_bin(app, &a).ok_or_else(|| {
             bad_request(format!(
@@ -100,7 +103,7 @@ fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> Stri
 /// Claude model, so no other CLI gets it.
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
     Ok(match row(app, id)?.driver {
-        Driver::Claude => start::setting_str(app, "model"),
+        Driver::Claude => start::setting_str(app, "model")?,
         Driver::Codex | Driver::Antigravity | Driver::Unknown => None,
     })
 }

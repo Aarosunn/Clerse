@@ -116,9 +116,13 @@ impl Workbench {
         let Body::Thread { items, .. } = &w.body else {
             return None;
         };
-        let it = items.get(item)?;
-        std::iter::once(it)
-            .chain(it.minimised())
+        // Folded meanwhile, it is in another row of its reply.
+        let of = |i: usize| self.live_ref()?.node_of_item.get(&(win, i));
+        let reply = of(item);
+        let rows = (items.iter().enumerate())
+            .filter(|(i, _)| *i == item || reply.is_some() && of(*i) == reply)
+            .map(|(_, it)| it);
+        rows.flat_map(|it| std::iter::once(it).chain(it.minimised()))
             .find_map(|it| match it {
                 Item::ToolGroup(g) if g.rows.first().is_some_and(|r| r.index == first) => {
                     Some(g.clone())

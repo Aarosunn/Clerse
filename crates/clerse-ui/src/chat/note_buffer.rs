@@ -1,10 +1,10 @@
 //! The text, caret, selection and undo history of a note editor. Pure: no gpui, so every
 //! editing rule is unit-tested here (`note_editor` draws it and feeds it keys).
-//! Offsets are UTF-8 bytes on char boundaries.
+//! Offsets are UTF-8 bytes; the caret and the anchor stand between two characters (`text_pos`).
 
 use std::ops::Range;
 
-use super::text_pos::{next_boundary, prev_boundary};
+use super::text_pos::{ceil_boundary, fit, floor_boundary, next_boundary, prev_boundary};
 
 /// Undo steps kept per note.
 const HISTORY: usize = 200;
@@ -51,10 +51,9 @@ impl NoteBuffer {
 
     /// A buffer of at most `max` characters (`text` is cut to fit).
     pub fn limited(text: &str, max: usize) -> Self {
-        let text: String = text.chars().take(max).collect();
         Self {
             limit: Some(max),
-            ..Self::new(&text)
+            ..Self::new(fit(text, max))
         }
     }
 
@@ -104,7 +103,7 @@ impl NoteBuffer {
         self.cursor = self.text.len();
     }
 
-    /// Left: collapse a selection to its start, else one char back.
+    /// Left: collapse a selection to its start, else one character back.
     pub fn left(&mut self, select: bool) {
         let to = match (select, self.selection()) {
             (false, r) if !r.is_empty() => r.start,
@@ -112,7 +111,7 @@ impl NoteBuffer {
         };
         self.move_to(to, select);
     }
-    /// Right: collapse a selection to its end, else one char forward.
+    /// Right: collapse a selection to its end, else one character forward.
     pub fn right(&mut self, select: bool) {
         let to = match (select, self.selection()) {
             (false, r) if !r.is_empty() => r.end,
@@ -148,7 +147,7 @@ impl NoteBuffer {
             None => self.redo.clear(),
         }
         self.text.replace_range(range.clone(), text);
-        self.cursor = range.start + text.len();
+        self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
         self.typing_end = typed.then_some(self.cursor);
     }
@@ -182,7 +181,7 @@ impl NoteBuffer {
                 self.cursor = floor_boundary(&self.text, base + s.end.min(text.len()));
             }
             None => {
-                self.cursor = base + text.len();
+                self.cursor = ceil_boundary(&self.text, base + text.len());
                 self.anchor = self.cursor;
             }
         }
@@ -203,7 +202,7 @@ impl NoteBuffer {
         };
         let text = self.fit(&range, text);
         self.text.replace_range(range.clone(), text);
-        self.cursor = range.start + text.len();
+        self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
         self.typing_end = None;
         if self.text == c.before.text {
@@ -227,7 +226,7 @@ impl NoteBuffer {
         true
     }
 
-    /// Backspace: the selection, or the char before the caret. Returns whether anything changed.
+    /// Backspace: the selection, or the character before the caret. Returns whether anything changed.
     pub fn backspace(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
@@ -241,7 +240,7 @@ impl NoteBuffer {
         self.replace(Some(r), "");
         true
     }
-    /// Delete: the selection, or the char after the caret. Returns whether anything changed.
+    /// Delete: the selection, or the character after the caret. Returns whether anything changed.
     pub fn delete(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
@@ -282,10 +281,7 @@ impl NoteBuffer {
         let Some(max) = self.limit else { return text };
         let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
         let room = max.saturating_sub(kept);
-        match text.char_indices().nth(room) {
-            Some((end, _)) => &text[..end],
-            None => text,
-        }
+        fit(text, room)
     }
 
     /// Put back the text from before a composition in progress.
@@ -316,15 +312,6 @@ impl NoteBuffer {
         self.anchor = s.cursor;
         self.typing_end = None;
     }
-}
-
-/// The largest char boundary of `s` at or before `i` (and at most `s.len()`).
-fn floor_boundary(s: &str, i: usize) -> usize {
-    let mut i = i.min(s.len());
-    while !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
 }
 
 #[cfg(test)]
@@ -383,6 +370,52 @@ mod tests {
         b.right(true);
         b.right(false);
         assert_eq!(b.cursor(), 3, "collapsed to the end");
+    }
+
+    #[test]
+    fn a_character_of_several_parts_is_never_cut() {
+        for whole in [
+            "e\u{301}",
+            "👍🏽",
+            "🇩🇪",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        ] {
+            let end = 1 + whole.len();
+            let mut b = NoteBuffer::new(&format!("a{whole}b"));
+            b.left(false);
+            assert_eq!(b.cursor(), end);
+            b.left(true);
+            assert_eq!(b.selected_text(), whole);
+            b.left(false);
+            b.right(false);
+            assert_eq!(b.cursor(), end);
+            for inside in 2..end {
+                b.move_to(inside, false);
+                assert_eq!(b.cursor(), 1, "{whole} from {inside}");
+            }
+            assert!(b.delete());
+            assert_eq!(b.text(), "ab", "Delete of {whole}");
+            b.undo();
+            b.move_to(end, false);
+            assert!(b.backspace());
+            assert_eq!(b.text(), "ab", "Backspace of {whole}");
+            assert_eq!(NoteBuffer::limited(whole, 1).text(), "");
+        }
+    }
+
+    /// Two halves that come together are one character, and the caret is not inside it.
+    #[test]
+    fn the_caret_goes_behind_a_character_that_an_edit_makes() {
+        let mut b = NoteBuffer::new("🇩x🇪");
+        b.move_to(5, false);
+        b.backspace();
+        assert_eq!((b.text(), b.cursor()), ("🇩🇪", 8));
+        let mut b = NoteBuffer::new("🇪");
+        b.move_to(0, false);
+        b.commit(None, "🇩");
+        assert_eq!((b.text(), b.cursor()), ("🇩🇪", 8));
+        b.backspace();
+        assert_eq!(b.text(), "");
     }
 
     #[test]

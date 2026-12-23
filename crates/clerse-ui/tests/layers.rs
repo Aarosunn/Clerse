@@ -6,7 +6,7 @@ use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
     Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
     SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
-    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, size,
+    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, rems, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use crate::canvas::paint::ZoomScope;
 use crate::route_props_tests::Rng;
 
 actions!(layer_test, [Poke]);
@@ -1008,6 +1009,12 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let indented = broken("    SendMode::Continue =>", 18., cx);
     assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
     assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    // Nor inside a character made of several, also where it alone is wider than the line.
+    let accent = broken("abcde\u{301}fgh", 5., cx);
+    assert_eq!(accent, ["abcd", "e\u{301}fgh"]);
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let line = "ab\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}cd";
+    assert_eq!(broken(line, 5., cx), ["ab", family, "cd"]);
     // The room at the end of a piece of inline code stays with it.
     assert_eq!(
         broken("ab \u{202f}cdefg\u{202f}", 9., cx),
@@ -1611,4 +1618,214 @@ fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// A view all of whose lengths follow the zoom, but for a line of 1 px.
+struct Sheet {
+    renders: usize,
+    presses: Vec<Point<Pixels>>,
+    moves: Vec<Point<Pixels>>,
+    wheels: usize,
+    line: gpui::Hsla,
+}
+
+impl Render for Sheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let part = |left: f32, top: f32, w: f32, h: f32| {
+            (div().absolute().left(rems(left)).top(rems(top)))
+                .w(rems(w))
+                .h(rems(h))
+        };
+        (div().size_full().overflow_hidden().bg(gpui::white()))
+            .on_scroll_wheel(cx.listener(|t, _, _, _| t.wheels += 1))
+            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
+            .child("Some words")
+            .child(
+                (part(1., 2., 5., 3.).bg(gpui::blue()))
+                    .debug_selector(|| "sheet-button".into())
+                    .rounded(rems(0.5))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|t, e: &gpui::MouseDownEvent, _, _| t.presses.push(e.position)),
+                    ),
+            )
+            // It touches the box above.
+            .child(part(1., 5., 5., 1.).bg(gpui::green()))
+            .child(part(1., 6., 5., 1.).h(px(1.)).bg(self.line))
+            .child(part(7., 2., 2., 2.).child(
+                live(|bounds, window, _| window.paint_quad(fill(bounds, gpui::red()))).size_full(),
+            ))
+    }
+}
+
+/// The sheet on a canvas at `zoom`, its glyphs drawn from pictures for the zoom `pictures`.
+struct ZoomedSheet {
+    sheet: Entity<Sheet>,
+    at: Point<f32>,
+    size: f32,
+    zoom: f32,
+    pictures: f32,
+}
+
+impl Render for ZoomedSheet {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = StyleRefinement::default()
+            .absolute()
+            .left(rems(self.at.x))
+            .top(rems(self.at.y))
+            .w(rems(self.size))
+            .h(rems(self.size));
+        let sheet = AnyView::from(self.sheet.clone()).cached(place);
+        div().size_full().child(ZoomScope {
+            scale: self.zoom,
+            glyphs: Some(self.pictures / self.zoom),
+            child: Some(div().size_full().child(sheet).into_any_element()),
+        })
+    }
+}
+
+fn open_sheet(
+    cx: &mut TestAppContext,
+) -> (Entity<ZoomedSheet>, Entity<Sheet>, &mut VisualTestContext) {
+    let (desk, cx) = cx.add_window_view(|_, cx| ZoomedSheet {
+        sheet: cx.new(|_| Sheet {
+            renders: 0,
+            presses: Vec::new(),
+            moves: Vec::new(),
+            wheels: 0,
+            line: gpui::hsla(0.8, 1., 0.3, 1.),
+        }),
+        at: point(3.3, 2.7),
+        size: 20.,
+        zoom: 1.,
+        pictures: 1.,
+    });
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.simulate_scale(1.);
+    cx.run_until_parked();
+    let sheet = desk.read_with(cx, |d, _| d.sheet.clone());
+    (desk, sheet, cx)
+}
+
+fn zoom(desk: &Entity<ZoomedSheet>, cx: &mut VisualTestContext, zoom: f32, pictures: f32) {
+    desk.update(cx, |d, cx| {
+        (d.zoom, d.pictures) = (zoom, pictures);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// While a zoom moves a view is drawn larger or smaller as it is, everything within a pixel of
+/// where a render puts it; it is rendered for glyph pictures of another size, every 15%, and at rest.
+#[gpui::test]
+fn a_zoom_scales_a_view_without_rendering_it(cx: &mut TestAppContext) {
+    let (desk, sheet, cx) = open_sheet(cx);
+    let line = sheet.read_with(cx, |s, _| s.line);
+    let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
+    let look = |cx: &mut VisualTestContext| {
+        [
+            gpui::white(),
+            gpui::blue(),
+            gpui::green(),
+            gpui::red(),
+            line,
+        ]
+        .map(|c| {
+            let painted = painted(cx, c);
+            assert_eq!(painted.len(), 1);
+            painted[0]
+        })
+    };
+    // Rendered at `from`%, then at `percent`% with the same pictures.
+    for (from, percent) in (91..100)
+        .map(|to| (100, to))
+        .chain((61..67).map(|to| (60, to)))
+    {
+        zoom(&desk, cx, from as f32 / 100., 1.);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let before = renders(cx);
+        zoom(&desk, cx, percent as f32 / 100., 1.);
+        assert_eq!(renders(cx), before, "at {percent}%");
+        let scaled = look(cx);
+        let named = cx.debug_bounds("sheet-button").unwrap();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let fresh = look(cx);
+        for (scaled, fresh) in scaled.iter().zip(&fresh) {
+            let near = (scaled.iter().zip(fresh)).all(|(a, b)| (a - b).abs() <= 1.);
+            assert!(near, "at {percent}%: {scaled:?}, rendered {fresh:?}");
+            assert!(scaled.iter().all(|v| v.fract() == 0.), "{scaled:?}");
+        }
+        let [_, blue, green, _, line] = scaled;
+        assert_eq!(blue[1] + blue[3], green[1], "at {percent}%: they touch");
+        assert_eq!(line[3], 1., "at {percent}%");
+        assert!((f32::from(named.left()) - blue[0]).abs() <= 0.5);
+    }
+    zoom(&desk, cx, 1., 2.);
+    let before = renders(cx);
+    for percent in 101..200 {
+        zoom(&desk, cx, percent as f32 / 100., 2.);
+    }
+    assert_eq!(renders(cx), before + 4, "one every 15%");
+    zoom(&desk, cx, 0.85, 0.8);
+    let before = renders(cx);
+    zoom(&desk, cx, 0.79, 0.8);
+    assert_eq!(renders(cx), before);
+    zoom(&desk, cx, 0.78, 0.9);
+    assert_eq!(renders(cx), before + 1, "its pictures are of another size");
+    zoom(&desk, cx, 0.75, 0.9);
+    assert_eq!(renders(cx), before + 1);
+    zoom(&desk, cx, 0.75, 0.75);
+    assert_eq!(renders(cx), before + 2, "the zoom rests");
+    checked_scene(cx);
+}
+
+/// Only the zoom scales a view: one that gets another size meanwhile, or has changed, is rendered.
+#[gpui::test]
+fn a_view_that_changes_during_a_zoom_is_rendered(cx: &mut TestAppContext) {
+    let (desk, sheet, cx) = open_sheet(cx);
+    let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
+    let before = renders(cx);
+    desk.update(cx, |d, _| d.size = 20.1);
+    zoom(&desk, cx, 0.9, 1.);
+    assert_eq!(renders(cx), before + 1);
+    sheet.update(cx, |_, cx| cx.notify());
+    zoom(&desk, cx, 0.85, 1.);
+    assert_eq!(renders(cx), before + 2);
+    desk.update(cx, |d, _| d.at.x += 1.);
+    zoom(&desk, cx, 0.85, 1.);
+    assert_eq!(renders(cx), before + 2, "it only moves");
+}
+
+#[gpui::test]
+fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) {
+    let (desk, sheet, cx) = open_sheet(cx);
+    let button = cx.debug_bounds("sheet-button").unwrap();
+    zoom(&desk, cx, 0.92, 1.);
+    let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
+    let before = renders(cx);
+    let now = cx.debug_bounds("sheet-button").unwrap();
+    assert!((now.size.width - button.size.width * 0.92).abs() < px(0.01));
+    // Its listeners know it by the places it was rendered at.
+    let at = now.center();
+    cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
+    let told = sheet.read_with(cx, |s, _| s.moves[0]);
+    assert!((told - button.center()).magnitude() < 0.01, "{told:?}");
+    let wheel = |modifiers: Modifiers| ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
+        modifiers,
+        ..Default::default()
+    };
+    cx.simulate_event(wheel(Modifiers::control()));
+    assert_eq!(renders(cx), before, "a step of the zoom");
+    cx.simulate_event(wheel(Modifiers::default()));
+    assert_eq!(renders(cx), before + 1, "it scrolls by px of what it shows");
+    assert_eq!(sheet.read_with(cx, |s, _| s.wheels), 2);
+    zoom(&desk, cx, 0.9, 1.);
+    let at = cx.debug_bounds("sheet-button").unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    assert_eq!(sheet.read_with(cx, |s, _| s.presses.clone()), [at]);
 }

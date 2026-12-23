@@ -223,9 +223,6 @@ pub struct Workbench {
     pub(crate) box_fade: Option<(Rect, f64)>,
     /// Something pulled out of its window whose place waits for the daemon to make it.
     pub(crate) arriving: Option<crate::canvas::carrying::Arriving>,
-    /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
-    /// centre, one spot per file of a multi-file pick).
-    pub(crate) new_view_at: crate::views::PendingViews,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     pub(crate) mid_drag: Option<Point<Pixels>>,
     /// Space is held on the canvas: left-drag pans from anywhere, also over windows (C4).
@@ -269,7 +266,8 @@ pub struct Workbench {
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
-    /// The next selection does not move the camera: a card was let go in another section.
+    /// The next frame's selection does not move the camera: a card was let go in another section, or
+    /// a hold moved or resized what is selected.
     pub(crate) keep_camera: bool,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,
@@ -398,7 +396,7 @@ impl Workbench {
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
         ];
-        this.keep_unsent_in(super::unsent::dir(), cx);
+        this.keep_unsent_in(super::unsent::dir(), window, cx);
         this.show_splash(cx);
         this
     }
@@ -597,7 +595,6 @@ impl Workbench {
             tab_places: Default::default(),
             box_fade: None,
             arriving: None,
-            new_view_at: Default::default(),
             mid_drag: None,
             space_held: false,
             grabbed: false,
@@ -775,6 +772,10 @@ impl Render for Workbench {
         self.shown_edit_back(window, cx);
         self.names_back(window, cx);
         self.unsent_back(window, cx);
+        // Its editor can be there before the answer that says it is the new one.
+        if let Some(win) = self.focus_note {
+            self.note_made(win, window, cx);
+        }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);

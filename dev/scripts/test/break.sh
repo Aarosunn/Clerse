@@ -150,11 +150,31 @@ tab() { echo "chat-section-$(root_id)/section-title"; }
 look_for_tab() { TX= TY=; read -r TX TY < <(at "$(tab)" 2>/dev/null); [ -n "$TX" ]; }
 # drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s (a press straight after a hover is lost, see e2e.sh `grab`), press, glide, release.
 drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
-# tab_at X Y: the chat's folder tab is drawn at X,Y (to 2 px).
-tab_at() { look_for_tab; [ -n "$TX" ] && [ $((TX - $1)) -ge -2 ] && [ $((TX - $1)) -le 2 ] && [ $((TY - $2)) -ge -2 ] && [ $((TY - $2)) -le 2 ]; }
+# tab_corner: where the section title begins, also where the edge of the canvas cuts it off (its middle moves then).
+tab_corner() { ui_jq -r --arg path "$(tab)" '.marks[] | select(.path == $path) | .bounds[:2] | map(round) | @tsv'; }
+# whole_title: scroll the canvas until all of the section title shows (undo can leave it half above the edge): the app lets
+# nobody drag a title to there again, so a drag back would not end where it began.
+whole_title() {
+  local i
+  for i in $(seq 10); do
+    ui_is --arg path "$(tab)" '.marks[] | select(.path == $path) | .bounds[1] >= 20' && return 0
+    pointer_hover 250 500; pointer_wheel -15; wait_rest "$(tab)" || return
+  done
+  return 1
+}
+# tab_at X Y: the chat's section title begins at X,Y (to 2 px).
+tab_at() {
+  local x y
+  read -r x y < <(tab_corner) && [ $((x - $1)) -ge -2 ] && [ $((x - $1)) -le 2 ] && [ $((y - $2)) -ge -2 ] && [ $((y - $2)) -le 2 ]
+}
 # drag_seen X1 Y1 X2 Y2: a drag of the tab, then wait until the window is drawn where it was let go: the next press is aimed
 # at what is on screen, not at where a busy app has yet to draw it.
-drag_seen() { drag_slow "$@"; until_ok 8 tab_at "$3" "$4"; }
+drag_seen() {
+  local x y
+  read -r x y < <(tab_corner) || return
+  drag_slow "$@"
+  until_ok 8 tab_at $((x + $3 - $1)) $((y + $4 - $2))
+}
 # send_msg <text>: Enter focuses the composer, ctrl+a + BackSpace empties it (a stopped turn puts its text back there), then the text and Enter.
 # A text that could not be typed counts as sent all the same: lost_messages then fails the case.
 send_msg() {
@@ -184,12 +204,13 @@ ensure_window() { # a case that lost the window must not take the later ones wit
 pending_gt0() { [ "$(pending_n)" != 0 ]; }
 pending_n() { q events.subscribe '{"project_id":1}' | jq length; }
 claude_n() { python3 "$root/dev/scripts/lib/live-sampler.py" claude-count "$CLERSE_SOCKET"; }
-# quiesce <seconds>: answer waiting cards with y until no turn streams.
+# quiesce <seconds>: answer waiting cards with y until no turn streams. For 0.6 s after a card appears the app drops keys, Esc
+# in the text box too: y is pressed once the box is left, else it would be text.
 quiesce() {
   local i
   for i in $(seq $(($1 * 2))); do
     [ "$(streaming_count)" = 0 ] && return 0
-    [ "$(pending_n)" != 0 ] && keys -k Escape -s 300 y # Esc: in the text box y is text
+    [ "$(pending_n)" != 0 ] && sleep 0.7 && leave_composer 1 2>/dev/null && keys y
     sleep 0.5
   done
   return 1
@@ -308,6 +329,7 @@ c_drag_20x() {
   profile default
   local a b i x y
   ensure_window
+  whole_title || { fail "the section title does not come on the screen whole"; return 1; }
   find_tab || return 1
   x=$TX y=$TY
   drag_seen $x $y $((x + 200)) $((y + 103)) || { fail "the control drag did not move the window: this case proved nothing"; return 1; }
@@ -530,7 +552,7 @@ branch_heads() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.content.
 drawn_branches() { ui_jq -c '[.windows[] | select(.kind == "Branch") | .id] | sort'; }
 # agree: the app draws the branches the daemon has.
 agree() { [ "$(drawn_branches)" = "$(branch_heads)" ]; }
-leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }; }
+leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null' "${1:-}"; }; } # [seconds]
 select_window() { click_on "win-$1/composer-box" && wait_ui "any(.windows[]; .id == $1 and .selected)"; }
 streaming_is() { [ "$(streaming_count)" = "$1" ]; }
 no_stop_drawn() { [ -z "$(ui_names 'composer-stop$')" ]; }
@@ -638,8 +660,8 @@ c_fold_asking() { # [kill]
   w=win-$(root_id)
   send_msg "$(msg fold)"
   until_ok 15 pending_gt0 || { fail "no request came"; return 1; }
-  wait_for "$w/perm-card" || { fail "the card is not drawn"; return 1; }
-  leave_composer; wait_still
+  live_card_takes_keys "$w" || { fail "the card is not drawn, or Esc does not leave the text box"; return 1; }
+  wait_still
   click_on "$w/win-min-frame-$(root_id)" || { fail "no fold button"; return 1; }
   wait_gone "$w/perm-card" || { fail "the card is still drawn in the folded chat"; return 1; }
   wait_still

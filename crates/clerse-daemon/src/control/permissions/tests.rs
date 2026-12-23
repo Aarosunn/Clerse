@@ -4,11 +4,10 @@ use serde_json::json;
 #[test]
 fn timeout_is_clamped_and_defaults() {
     assert_eq!(timeout_secs(None), 60.0);
-    assert_eq!(timeout_secs(Some(json!("soon"))), 60.0);
-    assert_eq!(timeout_secs(Some(json!(0))), 1.0);
-    assert_eq!(timeout_secs(Some(json!(-5))), 1.0);
-    assert_eq!(timeout_secs(Some(json!(30))), 30.0);
-    assert_eq!(timeout_secs(Some(json!(1e12))), 86_400.0);
+    assert_eq!(timeout_secs(Some(0.0)), 1.0);
+    assert_eq!(timeout_secs(Some(-5.0)), 1.0);
+    assert_eq!(timeout_secs(Some(30.0)), 30.0);
+    assert_eq!(timeout_secs(Some(1e12)), 86_400.0);
 }
 
 #[test]
@@ -181,6 +180,30 @@ async fn a_flood_of_requests_is_refused_past_a_limit() {
     respond(&app, &first, Decision::Deny, None, None).unwrap();
     on_request(&app, pid, asst, tx, ask(10_001));
     assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
+}
+
+/// How long the user has cannot be read: nobody is asked, and the request is denied.
+#[tokio::test]
+async fn a_request_whose_time_cannot_be_read_is_denied() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, mut turn) = unbounded_channel();
+    let ask = || bash_ask("b", PermissionMode::Auto);
+    let mut refused = || {
+        on_request(&app, pid, asst, tx.clone(), ask());
+        assert!(app.perms.pending().is_empty());
+        turn.try_recv().unwrap().verdict.unwrap().into_say()
+    };
+    let key = "permission_timeout_secs";
+    app.store
+        .set_setting("global", key, &json!("soon"))
+        .unwrap();
+    assert_eq!(refused(), Say::Deny(No::Unasked));
+    app.store.set_setting("global", key, &json!(null)).unwrap();
+    app.store.hide_table("settings", true);
+    assert_eq!(refused(), Say::Deny(No::Unasked));
+    app.store.hide_table("settings", false);
+    on_request(&app, pid, asst, tx.clone(), ask());
+    assert_eq!(app.perms.pending().len(), 1);
 }
 
 /// In either mode a `control_request` the CLI sends goes through the permission bridge, never
@@ -401,7 +424,7 @@ fn only_to_decline(request_id: &str) -> Ask {
 fn set_wait(app: &Arc<App>, waits: bool) {
     let key = QUESTIONS_WAIT_KEY;
     app.store.set_setting("global", key, &json!(waits)).unwrap();
-    questions_wait_changed(app);
+    questions_wait_changed(app).unwrap();
 }
 
 /// A question waits unless the user said otherwise. Not one of an agent the daemon runs: nobody may
