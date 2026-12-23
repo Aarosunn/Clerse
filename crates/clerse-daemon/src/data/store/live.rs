@@ -298,6 +298,35 @@ mod tests {
         drop(s);
         let s = Store::open(&path).unwrap();
         assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
-        assert_eq!(s.agents(reply.id).unwrap(), [agent]);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);
+
+        // What was said of a running one before its end is not written over that.
+        agent.status = AgentStatus::Running;
+        for full_at_the_end in [false, true] {
+            s.save_agent(&agent, None).unwrap();
+            let full = "CREATE TEMP TRIGGER full BEFORE UPDATE ON agents
+                        BEGIN SELECT RAISE(ABORT, 'full'); END";
+            s.db().execute_batch(full).unwrap();
+            agent.tool_call_count += 1;
+            s.save_agent(&agent, None).unwrap();
+            let room = || s.db().execute_batch("DROP TRIGGER full").unwrap();
+            if !full_at_the_end {
+                room();
+            }
+            let ended = (s.end_agents(Some(reply.id), AgentStatus::Stopped, 5)).unwrap();
+            let over = Agent {
+                status: AgentStatus::Stopped,
+                ended_at: Some(5),
+                ..agent.clone()
+            };
+            assert_eq!(ended, [over.clone()]);
+            assert_eq!(s.agents(reply.id).unwrap(), [over.clone()]);
+            if full_at_the_end {
+                room();
+            }
+            s.save_node(&reply).unwrap();
+            assert!(s.late().agents.is_empty());
+            assert_eq!(s.agents(reply.id).unwrap(), [over]);
+        }
     }
 }
