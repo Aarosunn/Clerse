@@ -21,36 +21,24 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// How long an answer on its way may still take once the process is over.
 const LAST_WRITE: Duration = Duration::from_secs(1);
-/// How long what a process said may still take to get here once it has exited: something it started
-/// may hold its stdout open.
 const LAST_WORDS: Duration = Duration::from_secs(1);
 
 pub(crate) struct ClaudeSession {
     live: Live,
-    /// Unix ms.
     opened_at: i64,
     talk: Talk,
     commands: Commands,
-    /// Of a line with an id of its own. Not the line: a session that rests would keep its last
-    /// answer.
     last_line: Option<u64>,
-    /// It has exited: until when its last words are waited for.
     ends_by: Option<Instant>,
-    /// It has had a message.
     used: bool,
     killed: bool,
-    /// Each yes on its way to the process, with the number of its line.
     yeses: VecDeque<(AskId, u64)>,
-    /// Set once the process is reaped.
     gone: Option<Gone>,
     /// Until it says that it is open: whether the settings files are still the ones it was started
     /// for (ADR 0032).
     held: Option<Held>,
-    /// If not because somebody wanted its end.
     killed_for: Option<&'static str>,
-    /// Its key goes with it.
     agent_tools: Option<Given>,
 }
 
@@ -97,7 +85,6 @@ impl ClaudeSession {
         Ok(Self {
             live,
             opened_at,
-            // Only a chat shows how full its context is.
             talk: Talk::new(
                 matches!(setup.purpose, Purpose::Chat { .. }),
                 Instant::now(),
@@ -119,7 +106,6 @@ impl ClaudeSession {
         self.opened_at
     }
 
-    /// Each has an id of its own, so one that comes twice in a row is one.
     fn hear(&mut self, Printed(line, _room): Printed) {
         let has_id = line.contains(r#""uuid":"#) || line.contains(r#""request_id":"#);
         let hash = has_id.then(|| {
@@ -134,7 +120,6 @@ impl ClaudeSession {
         self.last_line = hash;
     }
 
-    /// Lines printed since anybody last looked. False: the process has ended.
     fn catch_up(&mut self) -> bool {
         loop {
             match self.live.lines.try_recv() {
@@ -154,12 +139,10 @@ impl ClaudeSession {
     }
 }
 
-/// The open calls that run a command, the agents' too.
 #[derive(Default)]
 struct Commands(HashSet<String>);
 
 impl Commands {
-    /// A command starts, or one is over and the next of its message may start.
     fn change(&mut self, event: &DriverEvent) -> bool {
         match event {
             DriverEvent::ToolStart(t) if t.kind == ToolKind::Command => self.0.insert(t.id.clone()),
@@ -173,8 +156,6 @@ impl Commands {
     }
 }
 
-/// The first of `yeses` that the process did not take, once those on their way have ended. `None`:
-/// it took them all. Cancel safe.
 async fn not_taken(
     yeses: &mut VecDeque<(AskId, u64)>,
     taken: &mut watch::Receiver<u64>,
@@ -199,7 +180,6 @@ fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
 
 impl Session for ClaudeSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
-        // Not its last lines once it is killed: something it started may still hold its stdout.
         while !self.killed {
             if let Some(event) = self.talk.events.pop_front() {
                 if matches!(event, DriverEvent::Opened { .. })
@@ -258,7 +238,6 @@ impl Session for ClaudeSession {
         if let Some(event) = self.talk.events.pop_front() {
             return Ok(event);
         }
-        // Something it started may still hold its stdin, full: then no more is taken either.
         let last =
             tokio::time::timeout(LAST_WRITE, not_taken(&mut self.yeses, &mut self.live.taken));
         if let Some(ask) = (last.await).unwrap_or_else(|_| Some(self.yeses.pop_front()?.0)) {
@@ -292,7 +271,6 @@ impl Session for ClaudeSession {
     }
 
     fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
-        // What a new process prints before it reads is about its first message ("no such session").
         if std::mem::replace(&mut self.used, true) && !self.catch_up() {
             return Err(NotSent);
         }
@@ -358,7 +336,6 @@ impl Session for ClaudeSession {
 
     fn kill(&mut self) {
         self.killed = true;
-        // Only this still has to be said.
         (self.talk.events).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.live.kill();
     }

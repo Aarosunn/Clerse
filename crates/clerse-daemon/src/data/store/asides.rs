@@ -45,7 +45,6 @@ impl Store {
         self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
     }
 
-    /// `fork_node_id`: the reply its branch will hang under.
     pub fn insert_aside_as(
         &self,
         account: Option<AccountId>,
@@ -141,7 +140,6 @@ impl Store {
         Ok(())
     }
 
-    /// `reply` ends a btw branch whose denied tool calls no live turn was told of yet.
     pub fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
         self.db().query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM asides a WHERE {DENY_NOTE_OWED})"),
@@ -150,7 +148,6 @@ impl Store {
         )
     }
 
-    /// `user`'s turn told it. False: nothing was owed.
     pub fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
             &format!(
@@ -195,7 +192,6 @@ impl Store {
             .unwrap_or(false))
     }
 
-    /// If this fails the btw is kept in memory and written with the next save that works.
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
         let db = self.db();
         let saved = save_aside_on(&db, a);
@@ -209,7 +205,6 @@ impl Store {
         saved
     }
 
-    /// Call with `conn` held.
     fn overlay_aside(&self, mut a: Aside) -> Aside {
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
@@ -313,8 +308,6 @@ fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<(
     Ok(())
 }
 
-/// The branch that begins with `node` asks the question of btw `id` again. What was denied in the btw is
-/// not in it, so it owes no note of that.
 pub(super) fn asked_again_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
     set_aside_branch_on(db, id, node)?;
     db.execute("UPDATE asides SET deny_note = 0 WHERE id = ?1", [id])?;

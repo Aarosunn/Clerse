@@ -1,5 +1,3 @@
-//! Codex reads images from files, so each lies in our data folder for one turn.
-
 use crate::App;
 use crate::data::store::now_ms;
 use base64::Engine;
@@ -15,7 +13,6 @@ pub(super) fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("tmp")
 }
 
-/// Removed when this is dropped.
 #[derive(Default)]
 pub(super) struct Images(Vec<PathBuf>);
 
@@ -36,7 +33,7 @@ impl Images {
             let name = format!("{PREFIX}{ms}-{pid}-{n}.{}", kind.unwrap_or("png"));
             let path = folder.join(name);
             let mut file = private_file(&path)?;
-            images.0.push(path); // before the write: half a file is removed too
+            images.0.push(path);
             file.write_all(&bytes)?;
         }
         Ok(images)
@@ -55,7 +52,6 @@ impl Drop for Images {
     }
 }
 
-/// Never one that is there already, nor through a link.
 pub(super) fn private_file(path: &Path) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -73,7 +69,6 @@ fn remove(path: &Path) {
     }
 }
 
-/// What a daemon that was killed left behind. At the start only: no turn runs yet.
 pub(crate) fn remove_old_files(app: &App) {
     let Ok(entries) = std::fs::read_dir(folder(&app.data_dir)) else {
         return;

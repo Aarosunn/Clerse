@@ -16,11 +16,9 @@ pub enum Event {
     TurnStart {
         turn_id: String,
     },
-    /// The text before it is complete.
     TextStart,
     Text(String),
     Thinking(String),
-    /// A message or a thought is whole.
     BlockEnd,
     ToolStart(ToolStart),
     ToolOutput {
@@ -28,16 +26,12 @@ pub enum Event {
         text: String,
     },
     ToolEnd(ToolEnd),
-    /// Commands of a stopped turn that could not be ended: they were reported as stopped, and may
-    /// run on.
     StillRunning {
         ids: Vec<String>,
     },
-    /// The command of this call goes on after its turn. Comes after the call's [`Event::ToolEnd`].
     LeftRunning {
         id: String,
         command: String,
-        /// The end of what it wrote so far.
         output: String,
     },
     LeftOutput {
@@ -48,49 +42,35 @@ pub enum Event {
         id: String,
         outcome: ToolOutcome,
         exit_code: Option<i64>,
-        /// All it wrote, if the agent says that at the end.
         output: String,
     },
     Ask(Ask),
-    /// Also follows our own answer.
     AskGone(AskNumber),
-    /// Always the whole list.
     Plan(Vec<PlanStep>),
     Context {
         used: u64,
         max: Option<u64>,
     },
-    /// From now on. Mostly nobody asked for it.
     Model(String),
-    /// In its own word. It can allow more than the mode that was asked for.
     Mode(String),
-    /// The agent may do something else from now on than was asked for; in words, what.
     OtherRights(Vec<String>),
     Commands(Vec<SlashCommand>),
-    /// The agent works although nobody sent a message. In place of a [`Event::TurnStart`], once
-    /// until the next turn.
     SelfTurn,
     Warning(String),
-    /// The agent could not end the commands of a stopped turn alone: it ended so many others too.
     OthersEnded(usize),
-    /// The agent tries the request again by itself.
     Retrying(Failure),
-    /// `child_id`: of its `agent` call; after a chat was reopened there may be no such call.
     Child {
         child_id: String,
         event: Box<Event>,
     },
-    /// The conversation can be forked after this turn.
     ResumeAt(String),
     TurnEnd {
         end: TurnEnd,
-        /// Of this turn alone; `None` if the agent sent no count.
         tokens: Option<Tokens>,
         duration_ms: Option<i64>,
     },
 }
 
-/// Without its `/`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SlashCommand {
     pub name: String,
@@ -103,7 +83,6 @@ pub struct ToolStart {
     pub id: String,
     pub kind: ToolKind,
     pub name: String,
-    /// Has what the kind promises (PROTOCOL.md, "ToolKind").
     pub input: Value,
 }
 
@@ -113,12 +92,10 @@ pub struct ToolEnd {
     pub outcome: ToolOutcome,
     pub output: String,
     pub exit_code: Option<i64>,
-    /// Empty if the edit was not made.
     pub files: Vec<FilePatch>,
 }
 
 impl ToolEnd {
-    /// The text a chat shows, and whether that is an error.
     pub fn result(&self) -> (String, bool) {
         let code = self.exit_code.filter(|code| *code != 0);
         let (says, is_error) = match self.outcome {
@@ -151,48 +128,35 @@ pub enum ToolOutcome {
     Done,
     Failed,
     Declined,
-    /// The agent said how in a word that we do not know.
     Unknown,
-    /// The turn ended first.
     Stopped,
-    /// The turn is over and the command still runs.
     Background,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub id: AskNumber,
-    /// One call can ask more than once.
     pub tool_id: Option<String>,
-    /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
-    /// show all that would be allowed.
     pub can_allow: bool,
     pub what: AskKind,
-    /// What the agent sent about it that `what` does not hold (`null`: nothing).
     pub details: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AskKind {
     Command {
-        /// Not a new command: input for one that is running.
         input: bool,
         command: Option<String>,
         cwd: Option<String>,
         reason: Option<String>,
-        /// `protocol://host` when it is about reaching a host.
         network: Option<String>,
-        /// As the agent wrote them (`null`: none).
         permissions: Value,
     },
     Edit {
-        /// Empty: the agent did not say what it wants to change.
         files: Vec<AskedPatch>,
         reason: Option<String>,
-        /// Allowing also opens this folder for writing until the session ends.
         grant_root: Option<String>,
     },
-    /// For the rest of the turn.
     Permissions {
         permissions: Value,
         cwd: Option<String>,
@@ -202,7 +166,6 @@ pub enum AskKind {
         server: String,
         message: String,
         url: Option<String>,
-        /// As the server or the agent wrote them, e.g. a tool's arguments (`null`: none).
         meta: Value,
     },
     Tool {
@@ -228,9 +191,7 @@ pub struct Failure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    /// A plan or spending limit is used up.
     UsageLimit,
-    /// Trying again later helps.
     Overloaded,
     ContextFull,
     SignedOut,
@@ -257,12 +218,10 @@ impl FailureKind {
     }
 }
 
-/// Not the protocol's [`FilePatch`]: that one cannot tell "no change" from a change we cannot show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskedPatch {
     pub path: String,
     pub kind: ChangeKind,
-    /// `None`: it could not be read or is too large, so it must not be shown as "no change".
     pub hunks: Option<Vec<PatchHunk>>,
 }
 
@@ -272,7 +231,6 @@ pub enum ChangeKind {
     Add,
     Delete,
     Update {
-        /// Not lenient: with a target we cannot read, the change is [`ChangeKind::Unknown`].
         #[serde(default)]
         move_path: Option<String>,
     },
@@ -285,7 +243,6 @@ pub enum ChangeKind {
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Pending,
-    /// ACP writes it with an underscore.
     #[serde(alias = "in_progress")]
     InProgress,
     Completed,
@@ -309,12 +266,10 @@ pub struct PlanStep {
 pub struct Tokens {
     #[serde(rename = "totalTokens", default, deserialize_with = "lenient")]
     pub total: u64,
-    /// Includes the cached ones.
     #[serde(rename = "inputTokens", default, deserialize_with = "lenient")]
     pub input: u64,
     #[serde(rename = "cachedInputTokens", default, deserialize_with = "lenient")]
     pub cached_input: u64,
-    /// Includes the thinking ones.
     #[serde(rename = "outputTokens", default, deserialize_with = "lenient")]
     pub output: u64,
     #[serde(
@@ -337,7 +292,6 @@ impl Tokens {
     }
 }
 
-/// In Claude's words: there the input is without its cached part.
 pub fn usage(tokens: Tokens) -> Value {
     json!({
         "input_tokens": tokens.input.saturating_sub(tokens.cached_input),
@@ -354,15 +308,12 @@ pub struct InputQuestion {
     pub header: String,
     #[serde(default, deserialize_with = "lenient")]
     pub question: String,
-    /// The user may also type an answer.
     #[serde(default, deserialize_with = "lenient")]
     pub is_other: bool,
-    /// The answer must not be kept. Also when we cannot read this.
     #[serde(default, deserialize_with = "unless_false")]
     pub is_secret: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub multiple: bool,
-    /// It can be left without an answer. Only Antigravity's forms say so.
     #[serde(skip)]
     pub optional: bool,
     #[serde(default, deserialize_with = "lenient")]
@@ -371,7 +322,6 @@ pub struct InputQuestion {
     pub rest: Map<String, Value>,
 }
 
-/// A flag that asks for more care: on, unless it says that it is off.
 fn unless_false<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(!matches!(
         Value::deserialize(d)?,
@@ -388,11 +338,9 @@ pub struct InputOption {
     pub rest: Map<String, Value>,
 }
 
-/// Always for this one request: `acceptForSession` and the like are never sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Allow,
     Deny,
-    /// Question id → chosen labels or typed text.
     Choices(BTreeMap<String, Vec<String>>),
 }

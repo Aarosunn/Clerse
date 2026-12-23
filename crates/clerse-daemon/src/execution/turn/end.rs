@@ -13,7 +13,6 @@ impl Turn {
             self.not_heard();
         }
         let (reason, api_status, error) = match turn.end {
-            // Not this turn's end: `run` asks once more, in a new session.
             End::SessionGone if self.retry.is_some() => {
                 self.resume_miss = true;
                 return Then::Leave;
@@ -77,7 +76,6 @@ impl Turn {
             _ => self.agents.turn_over(&self.app, AgentStatus::Failed),
         }
         if !is_error {
-            // Before the slot is free: the next turn from this node reads it.
             if let Some(at) = &self.resume_at
                 && let Err(e) = self.app.store.set_resume_point(id, at)
             {
@@ -118,7 +116,6 @@ impl Turn {
         if settles { Then::Settle } else { Then::Leave }
     }
 
-    /// `cost` with that of the CLI's own turns in this one, which counts once.
     fn with_own_cost(&mut self, cost: Option<f64>) -> Option<f64> {
         let own = Some(std::mem::take(&mut self.own_cost)).filter(|c| *c > 0.0);
         match (cost, own) {
@@ -127,13 +124,10 @@ impl Turn {
         }
     }
 
-    /// Without a session the next message brings the chat along.
     pub(super) fn not_heard(&mut self) {
         self.node.claude_session_id = None;
     }
 
-    /// For a turn that ended before the CLI had a session: off the message too, so that a retry
-    /// carries it once.
     fn return_plan_note(&mut self) {
         if self.node.claude_session_id.is_some() {
             return;
@@ -193,11 +187,8 @@ impl Turn {
 
     fn end_with(&mut self, ended: Event) {
         self.app.store.to_disk().notify_one();
-        // What waits for the slot goes on after these events: an update after `node_deleted` would
-        // bring the node back in the clients.
         let app = self.app.clone();
         let _order = app.clear_changes();
-        // Before the events: a client that reacts to them must not be told `busy`.
         self.slot = None;
         self.emit(ended);
         self.emit(Event::NodeUpdated {

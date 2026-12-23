@@ -2,7 +2,6 @@ use super::wire::{ChangeKind, FileChange, Shown};
 use crate::drivers::rpc::event::{AskedPatch, MAX_PATCH_BYTES};
 use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
 
-/// The files an edit has changed. Without hunks where we have none to show.
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
     (patches_within(MAX_PATCH_BYTES, changes).into_iter())
         .map(file_patch)
@@ -22,7 +21,6 @@ pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
     }
 }
 
-/// Whatever their size: the user decides on them.
 pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<AskedPatch> {
     patches_within(usize::MAX, changes)
 }
@@ -47,7 +45,6 @@ fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<AskedPatch> {
         .collect()
 }
 
-/// An update carries a unified diff; an added or deleted file its whole text.
 fn hunks(change: &FileChange) -> Option<Vec<PatchHunk>> {
     let Shown::Is(diff) = &change.diff else {
         return None;
@@ -72,9 +69,6 @@ fn whole_file(text: &str, sign: char) -> Vec<PatchHunk> {
     }]
 }
 
-/// The counts in each `@@` line say where a hunk ends, so a removed line `-- x` is never taken for
-/// a file header. All hunks or none: half a patch would hide a change. `moved`: the target, which
-/// Codex names once more as "Moved to: ...".
 fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
     let mut hunks = Vec::new();
     let mut lines = diff.split('\n');
@@ -105,7 +99,6 @@ fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
                 Some(b'\\') => continue, // "\ No newline at end of file"
                 _ => return None,
             }
-            // An empty context line that lost its leading space.
             kept.push(if line.is_empty() { " " } else { line }.to_owned());
         }
         hunks.push(PatchHunk {
@@ -119,7 +112,6 @@ fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
 
 type Range = (u32, u32);
 
-/// `@@ -1,3 +1,4 @@ context` → start and line count of both sides (a missing count is 1).
 fn header(line: &str) -> Option<(Range, Range)> {
     let mut words = line.strip_prefix("@@ ")?.split(' ');
     let mut range = |sign: char| {
@@ -156,7 +148,6 @@ mod tests {
                     \\ No newline at end of file\n\n\nMoved to: b.txt";
         let hunks = unified(diff, Some("b.txt")).unwrap();
         assert_eq!(starts(&hunks), [(1, 1, 3), (9, 9, 2)]);
-        // Lines that look like file headers are content here.
         assert_eq!(hunks[0].lines, [" a", "--- b", "+++ c"]);
         let only_moved = "\n\nMoved to: b.txt";
         assert_eq!(unified(only_moved, Some("b.txt")), Some(vec![]));

@@ -3,12 +3,10 @@ use clerse_protocol::{AccountId, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, params};
 
 impl Store {
-    /// (tasks, note) of the nearest node at or above `node` that has a plan.
     pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
         Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// [`Self::plan_at`], but only as far up as every reply is `account`'s.
     pub fn own_plan_at(
         &self,
         node: NodeId,
@@ -18,7 +16,6 @@ impl Store {
         Ok(plan.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// With the node whose plan it is ([`Self::take_plan_note`]).
     pub fn plan_note(
         &self,
         node: NodeId,
@@ -30,7 +27,6 @@ impl Store {
         })
     }
 
-    /// Removes `lines` from the note; what was noted since stays.
     pub fn take_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE plans SET note = NULLIF(substr(note, length(?2) + 1), '')
@@ -48,8 +44,6 @@ impl Store {
         Ok(())
     }
 
-    /// `f` says whether it changed the plan. `node` starts from the plan above it, without its note and
-    /// never from another account's.
     pub fn update_plan(
         &self,
         node: NodeId,
@@ -79,7 +73,6 @@ impl Store {
     }
 }
 
-/// The node of the row, tasks, note.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 pub(super) fn plan_at(

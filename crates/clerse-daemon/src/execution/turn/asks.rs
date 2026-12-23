@@ -35,11 +35,9 @@ impl Turn {
     pub(super) fn ask(&mut self, mut a: Ask) {
         let spawned = self.spawned.as_ref();
         if spawned.is_some_and(|agent| agent.other_cli) {
-            // What the user allowed the chat's CLI is not for this one to use.
             a.without_rules();
         }
         self.ask_of_start(&mut a);
-        // Before the bridge can answer, so that updates arrive in order.
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
             && !self.agents.ask_tool(&self.app, tid)
@@ -56,7 +54,6 @@ impl Turn {
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
-    /// The card about the start of an agent says all that starts.
     fn ask_of_start(&self, a: &mut Ask) {
         let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
         let shown = ours.then(|| a.input.clone());
@@ -77,7 +74,6 @@ impl Turn {
             }
         }
         if let Some(input) = start {
-            // A rule goes by the tool's name: it would cover every account.
             a.without_rules();
             (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
         }
@@ -95,7 +91,6 @@ impl Turn {
         }
     }
 
-    /// Answers that were sent land first; what is still pending becomes `cancelled`.
     pub(super) fn settle_permissions(&mut self, why: &str) {
         for update in self.asks.turn_over(why) {
             self.apply_permission(update);

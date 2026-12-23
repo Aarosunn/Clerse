@@ -111,7 +111,6 @@ fn every_kind_of_ask_has_its_offer_and_its_name() {
             "network access to https://a.example",
             json!({ "url": host }),
         ),
-        // Cyrillic: it reads as another host.
         (
             command(Some("https://\u{430}.example"), Value::Null),
             Once,
@@ -360,7 +359,6 @@ fn answers_go_back_by_question_id() {
     assert_eq!(choices(&questions, &Value::Null), None);
 }
 
-/// A label can hold the comma that would part two of them in a text.
 #[test]
 fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
     let options = json!([{ "label": "A" }, { "label": "B" }, { "label": "A, B" }]);

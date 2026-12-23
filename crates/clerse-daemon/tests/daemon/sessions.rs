@@ -259,7 +259,6 @@ pub fn fake_pids(env: &Env) -> Vec<u32> {
         .collect()
 }
 
-/// The process is gone (or a zombie waiting to be reaped).
 fn is_dead(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
 }
@@ -413,7 +412,6 @@ async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
-/// `claude` runs its commands in sessions of their own: no signal to its group reaches them.
 #[tokio::test]
 async fn a_process_that_is_killed_takes_its_commands_along() {
     for when in ["no reaction to Stop", "evicted", "idle", "shutdown"] {

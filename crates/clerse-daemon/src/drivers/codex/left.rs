@@ -8,19 +8,15 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A file that grows beyond this begins again with its last [`KEPT`] bytes.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 const KEPT: usize = 64 * 1024;
 
 pub(super) const PREFIX: &str = "codex-shell-";
 
 pub(super) struct Left {
-    /// The chat's thread, or a subagent's.
     pub thread: String,
-    /// `None`: it could not be written.
     file: Option<Output>,
     pub stop: Stop,
-    /// Codex did not list it the last time.
     pub missing: bool,
 }
 
@@ -51,7 +47,6 @@ impl Left {
         }
     }
 
-    /// Err: nothing more of it is kept.
     pub(super) fn wrote(&mut self, text: &str) -> io::Result<()> {
         let Some(file) = &mut self.file else {
             return Ok(());
@@ -77,7 +72,6 @@ struct Output {
     path: PathBuf,
     file: File,
     len: u64,
-    /// With the bytes that were cut off.
     told: u64,
 }
 
@@ -86,7 +80,6 @@ impl Output {
         crate::create_private_dir(folder, 0o700)?;
         static LAST: AtomicU64 = AtomicU64::new(0);
         let n = LAST.fetch_add(1, Ordering::Relaxed);
-        // The process too: tests of several processes share a folder.
         let (ms, pid) = (now_ms(), std::process::id());
         let path = folder.join(format!("{PREFIX}{ms}-{pid}-{n}.output"));
         let file = private_file(&path)?;
@@ -104,7 +97,6 @@ impl Output {
             let mut kept = std::fs::read_to_string(&self.path)?;
             kept.push_str(text);
             let from = kept.ceil_char_boundary(kept.len().saturating_sub(KEPT));
-            // A reader that was further on sees that there is less now, and begins again.
             return self.begin_again(&kept[from..]);
         }
         self.put(text)

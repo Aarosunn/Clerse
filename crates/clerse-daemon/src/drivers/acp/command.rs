@@ -6,9 +6,6 @@ use std::process::Stdio;
 use std::sync::Once;
 use tokio::process::Command;
 
-/// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` would send the user's
-/// turns elsewhere; `ANTIGRAVITY_*` and `AGY_*` are also what an agy that started this daemon left
-/// behind. The rest picks a Google Cloud login or project.
 const ENV: EnvRules = EnvRules {
     prefixes: &[
         "GEMINI_",
@@ -27,11 +24,8 @@ const ENV: EnvRules = EnvRules {
     ],
 };
 
-/// Names the agy of accounts that name none; a path without a file means none.
 const BIN_ENV: &str = "CLERSE_AGY_BIN";
 
-/// A debug daemon with a socket or a data folder of its own has to name its agy: a script that
-/// forgot to would spend the user's quota.
 pub(crate) fn found() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let apart = set("CLERSE_SOCKET").is_some() || set("CLERSE_DATA_DIR").is_some();
@@ -67,11 +61,8 @@ fn place(named: Option<OsString>, of_a_test: bool) -> Place {
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bin: PathBuf,
-    /// `None`: the CLI's default. We only pass the path on and never open the folder.
     pub home: Option<PathBuf>,
-    /// A neutral folder: it could read the settings of a project there.
     pub folder: PathBuf,
-    /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
 }
 
@@ -91,7 +82,6 @@ impl Launch {
         cmd
     }
 
-    /// Says the limits of the login, and ends.
     pub(super) fn usage(&self) -> Command {
         let mut cmd = self.command(&["usage", "--json"]);
         cmd.stderr(Stdio::null());
@@ -111,15 +101,12 @@ impl Launch {
     }
 }
 
-/// First and last tested `major.minor`.
 const TESTED: ((u32, u32), (u32, u32)) = ((1, 6), (1, 6));
 
-/// `None`: `version` has no numbers.
 pub fn tested(version: &str) -> Option<Tested> {
     version_in(version).map(|(numbers, _)| Tested::within(numbers, TESTED))
 }
 
-/// `1.6.0`, or `1.7.0, not tested with this Clerse`.
 pub(super) fn shown_version(version: &str) -> String {
     match tested(version) {
         Some(Tested::Yes) => version.to_owned(),
@@ -127,7 +114,6 @@ pub(super) fn shown_version(version: &str) -> String {
     }
 }
 
-/// `None`: this version is tested.
 pub(super) fn version_doubt(version: &str) -> Option<String> {
     let ((major, minor), _) = TESTED;
     (tested(version) != Some(Tested::Yes))

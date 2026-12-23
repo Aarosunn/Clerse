@@ -32,9 +32,6 @@ impl Session {
         self.messages.session_id()
     }
 
-    /// The only caller of [`Connection::answer`]: only the translator knows whether the user could
-    /// see all that `Allow` allows, and a tool call can change after its ask. Looks now, and once
-    /// more when the yes is written.
     pub fn answer(
         &mut self,
         connection: &Arc<Connection>,
@@ -52,7 +49,6 @@ impl Session {
         async move { connection.answer(&session, ask, &answer, may?).await }
     }
 
-    /// A change of what is asked about may still wait to be read.
     fn take_what_is_there(&mut self) {
         let mut now = Context::from_waker(Waker::noop());
         while let Poll::Ready(Ok(said)) = pin!(self.messages.next()).poll(&mut now) {
@@ -60,7 +56,6 @@ impl Session {
         }
     }
 
-    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Event, SessionEnd> {
         loop {
             if let Some(event) = self.ready.pop_front() {

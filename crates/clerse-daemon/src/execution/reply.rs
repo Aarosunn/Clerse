@@ -26,11 +26,8 @@ pub(crate) fn start_text(app: &App, node: &mut Node) {
     }
 }
 
-/// How long text that runs is in memory only, at most.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
-/// Saves the text of the replies and btws that run every [`SAVE_EVERY`]: a crash loses no more. Asleep
-/// while nothing comes.
 pub(crate) async fn save_running(app: Arc<App>) {
     loop {
         app.store.text_waits().notified().await;
@@ -44,8 +41,6 @@ pub(crate) async fn save_running(app: Arc<App>) {
     }
 }
 
-/// Syncs the log of the store when [`crate::data::store::Store::to_disk`] rings. Nobody waits for it,
-/// and what rings while it writes is one more round.
 pub(crate) async fn keep_on_disk(app: Arc<App>) {
     loop {
         app.store.to_disk().notified().await;
@@ -61,7 +56,6 @@ pub(crate) async fn keep_on_disk(app: Arc<App>) {
     }
 }
 
-/// The store keeps the piece in memory, for reads and for [`save_running`].
 pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
@@ -105,7 +99,6 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     );
 }
 
-/// The CLI summarises the chat where the reply stands now, or has.
 pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
     thought_over(node);
     let at = now_ms();
@@ -157,7 +150,6 @@ pub(crate) fn end_block(app: &App, node: &mut Node) {
     save(app, node);
 }
 
-/// The call whose input the model writes now, or that it is given up.
 pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
     if tool.is_none() && node.content.coming.is_none() {
         return;
@@ -190,13 +182,11 @@ pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
     );
 }
 
-/// The event that follows says it to the clients.
 pub(crate) fn none_comes(app: &App, node: &mut Node) {
     node.content.coming = None;
     app.store.set_coming(node.id, None);
 }
 
-/// `permission`: of a request that came before the call.
 pub(crate) fn start_tool(
     app: &App,
     node: &mut Node,
@@ -258,7 +248,6 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     );
 }
 
-/// False: the reply has no such call.
 pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
     let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool_id) else {
         return false;
@@ -273,7 +262,6 @@ pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
     true
 }
 
-/// False: the request is for none of the reply's calls.
 pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     let found = set_answer(node, u);
     if found {
@@ -305,7 +293,6 @@ pub(crate) fn answer_late(app: &App, node_id: NodeId, u: &PermUpdate) {
     change_late(app, node_id, |node| set_answer(node, u));
 }
 
-/// For a reply whose turn is over: nobody holds it any more. `change` says whether it did.
 pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut Node) -> bool) {
     let mut changed = false;
     let patched = app.store.patch_node(node_id, |node| {
@@ -319,7 +306,6 @@ pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut N
     }
 }
 
-/// Not for a node in a deleted branch: an update would bring it back in the clients.
 pub(crate) fn tell_late(app: &App, node: Node) {
     let _order = app.clear_changes();
     match app.store.is_hidden(node.id) {
@@ -329,7 +315,6 @@ pub(crate) fn tell_late(app: &App, node: Node) {
     }
 }
 
-/// Tells every client `text`, which is about no reply that still runs.
 pub(crate) fn notice(app: &App, project: ProjectId, text: String) {
     eprintln!("clerse-daemon: {text}");
     let error = Event::Error {
@@ -347,8 +332,6 @@ mod tests {
     use clerse_protocol::{NodeStatus, Role};
     use rusqlite::Connection;
 
-    /// 1200 pieces in a minute, then none: the row, which is what a crash leaves, is never more than
-    /// 5 s behind, and is written about every 5 s.
     #[tokio::test(start_paused = true)]
     async fn the_text_that_runs_is_in_the_row_soon_with_few_writes() {
         let dir = tempfile::tempdir().unwrap();

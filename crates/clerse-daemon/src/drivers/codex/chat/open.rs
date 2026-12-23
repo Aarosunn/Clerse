@@ -21,10 +21,8 @@ use tokio::time::Instant;
 impl CodexSession {
     pub(crate) async fn open(app: &Arc<App>, setup: &Setup, origin: &Origin) -> Result<Self, Gone> {
         let cli = &setup.cli;
-        // A neutral folder: Codex would read the settings of a project there.
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
-        // No list of Codex's own shows the thread of a side question.
         let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
         let open = match origin {
             Origin::New => Open::New { ephemeral },
@@ -72,27 +70,19 @@ impl CodexSession {
     ) -> Result<Self, Gone> {
         let cli = &setup.cli;
         let failed = |e: Error| not_open(app, cli, &e);
-        // It counts from here on: with idle chats only, the process could lose them to the budget.
         let _user = connection.users.clone();
         if let Origin::Fork { at: None, .. } = origin {
-            // The whole thread could hold turns that came after the one this chat goes on from.
             let why = "it is not known where in the Codex conversation this chat goes on";
             return Ok(Self::lost(app, setup, connection, why.into()));
         }
         let (opened, thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
-            // Whatever the reason, the history is ours.
             Err(e) if refused_fork(&e) => {
                 let why = app.codex.explain(&cli.bin, &e);
                 return Ok(Self::lost(app, setup, connection, why));
             }
             Err(e) => return Err(failed(e)),
         };
-        if opened.access != Some(options.access) {
-            return Err(failed(Error::OtherRights(vec![
-                "they are not known".into(),
-            ])));
-        }
         Ok(Self::new(
             app,
             setup,
@@ -102,7 +92,6 @@ impl CodexSession {
         ))
     }
 
-    /// The turn runner then sends the history as text to a new one, once.
     fn lost(app: &Arc<App>, setup: &Setup, connection: Arc<Connection>, why: String) -> Self {
         let mut session = Self::new(app, setup, connection, None, None);
         session.finish(End::SessionGone, why.clone());
@@ -129,6 +118,7 @@ impl CodexSession {
             thread,
             model,
             phase: Phase::Idle,
+            wait_for_turn_id: Vec::new(),
             sent: 0,
             begun: false,
             stop_wanted: false,
@@ -166,7 +156,6 @@ fn refused_fork(e: &Error) -> bool {
     matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
 
-/// Nothing was sent.
 fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     let reason = match e {
         Error::Spawn(_) => EndReason::SpawnFailed,
