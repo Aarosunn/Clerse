@@ -89,7 +89,13 @@ pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     Ok(())
 }
 
-type Progress = Arc<(Mutex<(usize, bool)>, Condvar)>;
+#[derive(Default)]
+struct Client {
+    requests_seen: usize,
+    gone: bool,
+}
+
+type Progress = Arc<(Mutex<Client>, Condvar)>;
 
 fn connection(mut plan: Plan, stream: UnixStream, speed: f32) -> io::Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -102,7 +108,7 @@ fn connection(mut plan: Plan, stream: UnixStream, speed: f32) -> io::Result<()> 
         });
     }
     let result = answer_requests(plan, stream, &writer, &progress);
-    progress.0.lock().unwrap().1 = true;
+    progress.0.lock().unwrap().gone = true;
     progress.1.notify_all();
     result
 }
@@ -125,7 +131,7 @@ fn answer_requests(
         if method == VERSION {
             continue;
         }
-        progress.0.lock().unwrap().0 += 1;
+        progress.0.lock().unwrap().requests_seen += 1;
         progress.1.notify_all();
     }
     Ok(())
@@ -170,11 +176,11 @@ fn release_events(
     let (state, cv) = &**progress;
     for ev in events {
         let guard = cv
-            .wait_while(state.lock().unwrap(), |(seen, gone)| {
-                *seen < ev.gate && !*gone
+            .wait_while(state.lock().unwrap(), |client| {
+                client.requests_seen < ev.gate && !client.gone
             })
             .unwrap();
-        if guard.1 {
+        if guard.gone {
             return Ok(());
         }
         drop(guard);
