@@ -7,16 +7,12 @@ use rusqlite::{Connection, OptionalExtension};
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Child {
     pub id: NodeId,
-    /// The highest node id when it was soft-deleted.
     pub deleted_seq: Option<NodeId>,
     pub candidate: bool,
     pub user: bool,
-    /// An unsent draft ranks after every sent message.
     pub draft: bool,
 }
 
-/// Rule 3 of [`is_window_boundary`]: an older candidate sibling was there when `id` was made.
-/// A deleted one counts if it was deleted after that (`deleted_seq`, never the clock).
 pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
     let draft = siblings.iter().any(|s| s.id == id && s.draft);
     (siblings.iter())
@@ -27,7 +23,6 @@ pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
         })
 }
 
-/// The child that goes on in its parent's window; `None`: the window ends at the parent.
 pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     let first = (children.iter())
         .filter(|c| c.candidate && c.deleted_seq.is_none())
@@ -36,8 +31,6 @@ pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     (!forked).then_some(first.id)
 }
 
-/// A message starts a window if it is 1. a root, 2. marked as a head (`window:<id>`), or
-/// 3. a user message that [`forked_off`].
 #[inline]
 pub(crate) fn is_window_boundary(
     parent_id: Option<NodeId>,
@@ -73,7 +66,6 @@ pub struct WindowPath {
     pub stands: bool,
 }
 
-/// One statement for the whole way: a turn walks its chat several times.
 pub(in crate::data::store) const WINDOW_UP: &str = concat!(
     "WITH RECURSIVE up(parent_id, first, replaced, user) AS (
          SELECT parent_id, COALESCE(resend_of, id), replaced, role = 'user'
@@ -135,7 +127,6 @@ impl Store {
         Ok(continuation(&self.window_children(parent_id)?))
     }
 
-    /// A new unmarked child of `parent_id` would fork off its window, not continue it.
     pub fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
         Ok((self.window_children(parent_id)?.iter())
             .any(|c| c.candidate && !c.draft && c.deleted_seq.is_none()))
@@ -169,7 +160,6 @@ impl Store {
         Ok(self.window_path(node_id)?.map(|p| p.head))
     }
 
-    /// The standing attempts from `head` down, along what continues the window.
     pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
         (self.window_line_ids(head)?.into_iter())
             .filter_map(|id| self.get_node(id).transpose())
@@ -191,7 +181,6 @@ impl Store {
         Ok(line)
     }
 
-    /// Replaced attempts and what follows them included.
     pub fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
         let mut nodes = Vec::new();
         let mut messages = vec![head];

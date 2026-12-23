@@ -34,13 +34,11 @@ pub struct ShellEnd {
     pub status: ShellStatus,
     pub exit_code: Option<i32>,
     pub at: i64,
-    /// The end of its output; `None`: it could not be read.
     pub tail: Option<String>,
     pub waited: bool,
 }
 
 impl Store {
-    /// The caller's `id` and `chat_id` are ignored.
     pub fn insert_shell(&self, s: &Shell, native_id: &str) -> DbResult<Shell> {
         let db = self.db();
         let chat = chat_of(&db, s.parent_node_id)?;
@@ -99,8 +97,6 @@ impl Store {
         Ok(())
     }
 
-    /// The CLI's output file, and the end of the output that was kept. No file: the shell has
-    /// ended, and its output could not be read ([`ShellEnd::tail`]).
     pub fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
         self.db().query_row(
             "SELECT CAST(output_file AS BLOB), tail FROM shells WHERE id = ?1",
@@ -135,13 +131,10 @@ impl Store {
             .optional()
     }
 
-    /// The model heard of its end in the turn that ran it; `None`: it was told before.
     pub fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.set_told(id, "told = 1", "told = 0")
     }
 
-    /// Only one that ended by itself, and only once. It waits in [`Self::shells_to_tell`] until the
-    /// message that tells it is stored ([`Self::insert_turn`]).
     pub fn tell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         let may = "told = 0 AND status IN ('done', 'failed')";
         self.set_told(id, "told = 1, tell_waits = 1", may)
@@ -157,14 +150,12 @@ impl Store {
         stmt.query_map([], |r| r.get(0))?.collect()
     }
 
-    /// None of [`Self::shells_to_tell`] is told: the user can ask again.
     pub fn untell_waiting(&self) -> DbResult<()> {
         let sql = "UPDATE shells SET told = 0, tell_waits = 0 WHERE tell_waits = 1";
         self.db().execute(sql, [])?;
         Ok(())
     }
 
-    /// `None`: there is none that `may`. One statement, so that of two clients only one gets it.
     fn set_told(&self, id: ShellId, set: &str, may: &str) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(

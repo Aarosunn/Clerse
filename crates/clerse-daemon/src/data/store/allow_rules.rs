@@ -63,7 +63,6 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// `None`: unknown. `Some(false)`: it was not removed, or a newer rule allows the same tool.
     pub fn restore_allow_rule(&self, id: AllowRuleId) -> DbResult<Option<bool>> {
         let db = self.db();
         let known: Option<i64> = db

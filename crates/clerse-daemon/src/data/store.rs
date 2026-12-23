@@ -54,23 +54,15 @@ pub(crate) fn is_full(e: &rusqlite::Error) -> bool {
     e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
 }
 
-/// One connection, for what is short: every turn saves through it. What reads much has one of its own
-/// ([`Store::snapshot`]).
 pub struct Store {
     path: PathBuf,
     conn: Mutex<Connection>,
-    /// What of a node is newer than its row; node reads overlay it, `save_node` drops it. Both hold `conn`
-    /// around that: else a read can see a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
-    /// The call each running reply still writes ([`Store::set_coming`]).
     coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
-    /// See [`Store::text_waits`].
     text_waits: Notify,
-    /// See [`Store::to_disk`].
     to_disk: Notify,
-    /// How each sync of the log went.
     #[cfg(test)]
     pub(crate) synced: Mutex<Vec<bool>>,
     put_aside: Mutex<Option<PathBuf>>,
@@ -139,7 +131,6 @@ impl Store {
         })
     }
 
-    /// Where [`Self::open`] moved an unreadable database to; `None` once it was told.
     pub fn put_aside(&self) -> Option<PathBuf> {
         (self.put_aside.lock())
             .unwrap_or_else(|e| e.into_inner())
@@ -164,13 +155,12 @@ impl Store {
         crate::in_time::lock(&self.conn)
     }
 
-    /// The store as it is now, for a read that takes long: nobody waits for it.
     fn snapshot(&self) -> DbResult<Snapshot> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let db = Connection::open_with_flags(&self.path, flags)?;
         db.set_db_config(SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         let _nothing_is_saved = self.db();
-        // A transaction sees what was there at its first read.
+        // A transaction sees what was there at its first read: https://sqlite.org/isolation.html
         db.execute_batch("BEGIN; SELECT 1 FROM sqlite_schema LIMIT 1")?;
         let live = self.live().clone();
         let coming = self.coming().clone();
@@ -193,7 +183,6 @@ impl Store {
     }
 }
 
-/// See [`Store::snapshot`].
 struct Snapshot {
     db: Connection,
     live: HashMap<NodeId, LiveText>,
