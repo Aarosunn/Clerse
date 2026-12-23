@@ -461,7 +461,7 @@ impl Workbench {
                 tip: words(kind).title.into(),
                 icon: match kind {
                     SideKind::Agents => Icon::Bot,
-                    SideKind::Shells => Icon::SquareTerminal,
+                    SideKind::Shells => Icon::ShellPrompt,
                 },
                 lit: self.side_list_owner() == Some(key),
                 badge: crate::chat::side::badge(kind, of).map(|(text, hot)| Badge {
