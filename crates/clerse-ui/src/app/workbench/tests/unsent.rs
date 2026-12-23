@@ -70,7 +70,7 @@ fn waits(text: &str, after_stop: bool) -> What {
     }
 }
 
-fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: NodeId) {
+pub(super) fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: NodeId) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| l.model.select(Some(node)))
     });
@@ -858,6 +858,12 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert_eq!(box_text(&wb, cx), "");
+    let (says, first) = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        (m.status.clone(), m.projects[0].name.clone())
+    });
+    let place = format!("back in workspace {first}, not sent");
+    assert!(says.contains(&place), "{says}");
     let kept = left(&wb, cx);
     assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [(Some(1), None)]);
     opens(&wb, cx, 1);

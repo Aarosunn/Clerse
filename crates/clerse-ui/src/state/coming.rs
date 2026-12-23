@@ -17,6 +17,8 @@ pub struct Coming {
     call: Call,
     /// The message selected when it was asked for: its chat gets the words of a refused one.
     pub from: Option<NodeId>,
+    /// The head of that message's line then: with another workspace open its line is not known.
+    pub home: Option<NodeId>,
     /// The workspace it is made in: another one may be open by now.
     pub project: Option<ProjectId>,
     /// What its box starts with (a branch from a message: that message).
@@ -108,10 +110,13 @@ impl Model {
         if !text.is_empty() {
             self.first_texts.push((line as NodeId, text.clone()));
         }
+        let from = self.live_selected();
+        let home = from.and_then(|n| self.own_line(n)).map(|l| l.head);
         self.coming.waits.push(Coming {
             line,
             call: call.clone(),
-            from: self.live_selected(),
+            from,
+            home,
             project: self.project,
             starts_with: text,
             sent: vec![],
@@ -186,14 +191,19 @@ impl Model {
         true
     }
 
-    /// The words typed for a refused window are back in the box: say so, after the reason.
-    pub(crate) fn say_words_back(&mut self) {
+    /// The words typed for a window of workspace `of` that was refused are back in a box there: say
+    /// so, after the reason.
+    pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
         let why = match self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),
             false => "it could not be made".into(),
         };
+        let place = match self.projects.iter().find(|p| Some(p.id) == of) {
+            Some(p) if of != self.project => format!("in workspace {}", p.name),
+            _ => "here".into(),
+        };
         self.notice(format!(
-            "{why}: what you typed for it is back here, not sent"
+            "{why}: what you typed for it is back {place}, not sent"
         ));
     }
 }
