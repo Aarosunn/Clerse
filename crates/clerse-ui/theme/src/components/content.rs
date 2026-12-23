@@ -1,5 +1,6 @@
 //! Window content: prose, user bubble, tool line, attachment buttons.
 
+use super::md_table::TextWidth;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -22,7 +23,6 @@ pub struct Prose {
     line: f32,
     weight: FontWeight,
     pad_right: bool,
-    truncate: bool,
     parts: Vec<Part>,
     trail: Option<Trail>,
 }
@@ -60,7 +60,6 @@ pub fn prose(size: f32) -> Prose {
         line: PROSE_LINE,
         weight: WEIGHT_REGULAR,
         pad_right: true,
-        truncate: false,
         parts: vec![],
         trail: None,
     }
@@ -126,21 +125,46 @@ impl Prose {
         self.pad_right = false;
         self
     }
-    /// One line, cut with an ellipsis at the right edge (table cells).
-    pub fn truncate(mut self) -> Self {
-        self.truncate = true;
-        self
-    }
     /// An element after the last word (see [`Trail`]): on the last line when it fits there,
     /// else at the start of a line of its own.
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
     }
-}
 
-impl RenderOnce for Prose {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    /// How wide its text is, in text sizes.
+    pub(super) fn width(&self, window: &Window) -> TextWidth {
+        let (text, runs) = self.styled();
+        // The size it is drawn at, so that what is shaped here is not shaped again.
+        let size = u(self.size).to_pixels(window.rem_size());
+        let system = window.text_system();
+        let lines = system.shape_text(text.into(), size, &runs, None, None);
+        let mut widest = TextWidth::default();
+        for line in lines.unwrap_or_default() {
+            let shaped = &line.unwrapped_layout;
+            let glyphs = shaped.runs.iter().flat_map(|run| &run.glyphs);
+            let (mut before, mut from, mut to) = ('\0', gpui::px(0.), gpui::px(0.));
+            for glyph in glyphs {
+                let x = glyph.position.x;
+                let c = line.text[glyph.index..].chars().next().unwrap_or_default();
+                // The space after a word hangs over the edge.
+                if before != ' ' {
+                    to = x;
+                }
+                if gpui::breaks_before(before, c) {
+                    widest.word = widest.word.max((to - from) / size);
+                    from = x;
+                }
+                before = c;
+            }
+            widest.word = widest.word.max((shaped.width - from) / size);
+            widest.line = widest.line.max(shaped.width / size);
+        }
+        widest
+    }
+
+    /// Its text and the runs that say how it looks.
+    fn styled(&self) -> (String, Vec<TextRun>) {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
@@ -183,13 +207,20 @@ impl RenderOnce for Prose {
                 }),
             });
         }
+        (whole, runs)
+    }
+}
+
+impl RenderOnce for Prose {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let (mut whole, runs) = self.styled();
         let mut runs = match self.fade {
             Some(f) => fade_runs(&whole, runs, f),
             None => runs,
         };
         let end = whole.len();
         // A trail's room: invisible mono characters after the text (see `trail::placeholder`).
-        let trail = self.trail.filter(|_| !self.truncate).map(|t| {
+        let trail = self.trail.map(|t| {
             let keep = placeholder(t.w, self.size);
             runs.push(TextRun {
                 len: keep.len(),
@@ -245,11 +276,6 @@ impl RenderOnce for Prose {
             .font_family(ui_font())
             .text_size(u(self.size))
             .line_height(gpui::relative(self.line));
-        let d = if self.truncate {
-            d.whitespace_nowrap().overflow_hidden().text_ellipsis()
-        } else {
-            d
-        };
         d.child(styled).children(caret).children(trail)
     }
 }

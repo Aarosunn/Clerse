@@ -1008,6 +1008,11 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let indented = broken("    SendMode::Continue =>", 18., cx);
     assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
     assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    // The room at the end of a piece of inline code stays with it.
+    assert_eq!(
+        broken("ab \u{202f}cdefg\u{202f}", 9., cx),
+        ["ab ", "\u{202f}cdefg\u{202f}"]
+    );
     assert_eq!(
         broken("src/views/input.rs", 12., cx),
         ["src/views/", "input.rs"]

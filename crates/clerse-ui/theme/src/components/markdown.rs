@@ -5,6 +5,7 @@
 //! Geist has no italic face bundled and gpui does not synthesize a slant, so italic text is drawn
 //! upright in `TEXT_SECONDARY`; links are underlined but not clickable.
 
+use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -132,6 +133,18 @@ struct Ctx {
     size: f32,
     color: u32,
     line: f32,
+    /// More text comes at the end of these blocks.
+    growing: bool,
+}
+
+impl Ctx {
+    /// That of a part of these blocks, which is the `last` or not.
+    fn at_end(self, last: bool) -> Self {
+        Ctx {
+            growing: self.growing && last,
+            ..self
+        }
+    }
 }
 
 /// Which of a long text's top-level blocks are built: `shown`; the blocks before it are one blank
@@ -202,6 +215,7 @@ pub fn markdown_arc(blocks: Arc<[Block]>, size: f32) -> Markdown {
             size,
             color: TEXT_PROSE,
             line: PROSE_LINE,
+            growing: false,
         },
         fade: None,
         id: "md".into(),
@@ -287,10 +301,14 @@ impl RenderOnce for Markdown {
             }
             el.into_any_element()
         };
+        let cx = Ctx {
+            growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
+            ..self.cx
+        };
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
                 &self.blocks,
-                self.cx,
+                cx,
                 self.fade,
                 &path,
                 MD_BLOCK_GAP,
@@ -300,7 +318,7 @@ impl RenderOnce for Markdown {
         } else {
             spanned(
                 &self.blocks,
-                self.cx,
+                cx,
                 self.fade,
                 &path,
                 self.span,
@@ -345,7 +363,7 @@ fn spanned(
     let mut build = |i: usize| {
         block(
             &bs[i],
-            cx,
+            cx.at_end(i == last),
             fade.filter(|_| i == last),
             i == 0,
             &format!("{path}.{i}"),
@@ -411,7 +429,7 @@ fn blocks_gap(
             place(i, true, &mut || {
                 block(
                     b,
-                    cx,
+                    cx.at_end(i == last),
                     fade.filter(|_| i == last),
                     i == 0,
                     &format!("{path}.{i}"),
@@ -509,7 +527,11 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .py(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table { header, rows } => table(header, rows, cx),
+        Block::Table { header, rows } => {
+            let id = SharedString::from(format!("table{path}"));
+            let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
+            md_table(id, header, rows, cx.size, cx.growing, prose).into_any_element()
+        }
     }
 }
 
@@ -569,6 +591,7 @@ fn list(
                         .bg(color(TEXT_HINT))
                 }
             };
+            let cx = cx.at_end(i + 1 == items.len());
             let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"));
             div()
                 .w_full()
@@ -626,52 +649,6 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
                 .w_full()
                 .overflow_x_scroll()
                 .child(body),
-        )
-        .into_any_element()
-}
-
-fn table(header: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>], cx: Ctx) -> AnyElement {
-    let n = header
-        .len()
-        .max(rows.iter().map(Vec::len).max().unwrap_or(0));
-    let size = cx.size * 0.93;
-    let row = |cells: &[Vec<Inline>], head: bool, last: bool| {
-        let r = div().w_full().flex().children((0..n).map(|c| {
-            let inl = cells.get(c).map(Vec::as_slice).unwrap_or(&[]);
-            let p = prose_of(inl, cx, size).truncate();
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .px(u(size * 0.75))
-                .py(u(size * 0.45))
-                .child(if head {
-                    p.weight(WEIGHT_SEMIBOLD).color(TEXT)
-                } else {
-                    p
-                })
-        }));
-        let r = if last {
-            r
-        } else {
-            r.border_b_1().border_color(color(WINDOW_HAIRLINE))
-        };
-        if head { r.bg(color(WINDOW_RAISED)) } else { r }
-    };
-    let count = rows.len();
-    div()
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .rounded(u(8.))
-        .border_1()
-        .border_color(color(WINDOW_HAIRLINE))
-        .child(row(header, true, count == 0))
-        .children(
-            rows.iter()
-                .enumerate()
-                .map(|(i, r)| row(r, false, i + 1 == count)),
         )
         .into_any_element()
 }
