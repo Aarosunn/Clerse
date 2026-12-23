@@ -1009,9 +1009,13 @@ fn canvas_get_set_and_layout_round_trip() {
 #[test]
 fn inbox_list_and_its_result_round_trip() {
     let r = parse(json!({"id": 1, "method": "inbox.list", "params": {"since": 5}}));
-    assert_eq!(r.call, Call::InboxList { since: 5 });
+    assert_eq!(
+        r.call,
+        Call::InboxList {},
+        "an older client's since is no error"
+    );
     let r = parse(json!({"id": 2, "method": "inbox.list", "params": {}}));
-    assert_eq!(r.call, Call::InboxList { since: 0 });
+    assert_eq!(r.call, Call::InboxList {});
     let req = PermissionRequest {
         driver: crate::Driver::Claude,
         request_id: "4:1".into(),
@@ -1033,18 +1037,10 @@ fn inbox_list_and_its_result_round_trip() {
         counts_from: None,
         mode: PermissionMode::Auto,
     };
-    let inbox = Inbox {
-        pending: vec![req.clone()],
-        decided: vec![DecidedPermission {
-            request: req,
-            outcome: PermissionOutcome::Denied,
-            reason: "denied".into(),
-            resolved_at: 8,
-        }],
-    };
+    let inbox = Inbox { pending: vec![req] };
     let v = serde_json::to_value(&inbox).unwrap();
-    assert_eq!(v["decided"][0]["outcome"], "denied");
-    assert_eq!(v["decided"][0]["request"]["tool_name"], "Write");
+    assert_eq!(v["pending"][0]["tool_name"], "Write");
+    assert!(v.get("decided").is_none(), "{v}");
     assert_eq!(serde_json::from_value::<Inbox>(v).unwrap(), inbox);
 }
 

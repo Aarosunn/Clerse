@@ -1233,7 +1233,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
-        Call::InboxList { since } => to_value(permissions::inbox(app, since)?),
+        Call::InboxList {} => to_value(permissions::inbox(app)),
         Call::PermissionRespond {
             request_id,
             decision,

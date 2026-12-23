@@ -13,7 +13,7 @@ fn menu_model() -> Model {
                 scope: "global".into(),
                 key: "permission_timeout_secs".into()
             },
-            Call::InboxList { since: 0 },
+            Call::InboxList {},
             Call::AllowRuleList {},
             Call::FolderList {},
             Call::ShellRunning {},

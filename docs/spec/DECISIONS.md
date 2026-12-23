@@ -241,7 +241,7 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 
 2026-12-23, power cuts: a commit is in the log file, and with `synchronous=NORMAL` SQLite syncs that only at a checkpoint, so a power cut could take all messages since then (a crash of the daemon takes none). `FULL` waits for the disk at each commit: 8 ms, four times per send. Instead the daemon syncs the log (`fdatasync` of `clerse.db-wal`, on another thread) after a send is stored and after a reply or a side question has ended; nothing waits for it, and two that come together are one. A power cut now loses what came after the last of these: at most the reply or side question that runs and small changes (a title, a moved window). A sync that fails is logged, and the next one tries again.
 
-2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full; the inbox reads it back.
+2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full: it is the record of what was asked.
 
 ## ADR 0022: No placeholder bodies at low zoom
 2026-12-20 · accepted (owner decision). Replaced the low-zoom part of ADR 0002 "Perf".

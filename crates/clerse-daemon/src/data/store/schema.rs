@@ -2,10 +2,7 @@ use super::{DbResult, backup};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub(super) const MIGRATIONS: &[&str] = &[
-    include_str!("../../../migrations/0001_v0.2.0.sql"),
-    include_str!("../../../migrations/0002_permission_requests.sql"),
-];
+pub(super) const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_v0.2.0.sql")];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
 
@@ -187,8 +184,7 @@ mod tests {
             let Err(err) = Store::open(&files[0]) else {
                 panic!("schema {version} must not open");
             };
-            let knows = MIGRATIONS.len();
-            let said = format!("newer Clerse (schema {version}, this version knows {knows})");
+            let said = format!("newer Clerse (schema {version}, this version knows 1)");
             assert!(err.to_string().contains(&said), "{err}");
             assert!(bytes() == before, "the files changed");
         }

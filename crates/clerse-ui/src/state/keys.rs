@@ -75,7 +75,7 @@ impl Model {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
             },
-            Call::InboxList { since: 0 },
+            Call::InboxList {},
             Call::AllowRuleList {},
             Call::FolderList {},
             Call::ShellRunning {},

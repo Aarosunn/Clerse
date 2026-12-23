@@ -10,9 +10,9 @@ use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use crate::in_time;
 use clerse_protocol::{
-    AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
-    RpcError, RuleSource, ToolKind,
+    AgentId, Allow, AllowRule, AllowRuleId, Decision, Driver, ErrorCode, Event, FilePatch, Inbox,
+    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, RuleSource,
+    ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -279,32 +279,27 @@ impl Permissions {
     }
 }
 
-pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
-    let rows = app
-        .store
-        .resolved_permissions(since, 200)
-        .map_err(internal)?;
-    let mut seen = HashSet::new();
-    let decided = rows
-        .into_iter()
-        .filter_map(|(request, outcome, reason, resolved_at)| {
-            let request: PermissionRequest = serde_json::from_str(&request).ok()?;
-            if !seen.insert(request.request_id.clone()) {
-                return None;
-            }
-            let outcome = serde_json::from_value(Value::String(outcome)).ok()?;
-            (outcome != PermissionOutcome::Cancelled).then_some(DecidedPermission {
-                request,
-                outcome,
-                reason,
-                resolved_at,
-            })
-        })
-        .collect();
-    Ok(Inbox {
+pub fn inbox(app: &App) -> Inbox {
+    Inbox {
         pending: app.perms.pending(),
-        decided,
-    })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn decided_in_log(app: &App) -> Vec<(String, PermissionOutcome)> {
+    let mut seen = HashSet::new();
+    let rows = app.store.logged("permission_resolved").unwrap();
+    let rows = rows.iter().filter_map(|r| match serde_json::from_str(r) {
+        Ok(Event::PermissionResolved {
+            request_id,
+            outcome: Some(outcome),
+            ..
+        }) => Some((request_id, outcome)),
+        _ => None,
+    });
+    let last = rows.filter(|(id, _)| seen.insert(id.clone()));
+    last.filter(|(_, o)| *o != PermissionOutcome::Cancelled)
+        .collect()
 }
 
 pub(crate) struct Ask {

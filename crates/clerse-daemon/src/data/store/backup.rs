@@ -143,7 +143,7 @@ mod tests {
     fn a_migration_copies_the_database_first_with_what_is_only_in_the_wal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
-        let old = Store::open_with(&path, &MIGRATIONS[..1]).unwrap();
+        let old = Store::open(&path).unwrap();
         old.add_project("/p", "p").unwrap();
         let wal = fs::metadata(beside(&path, "-wal")).unwrap().len();
         assert!(wal > 0, "the project is in the -wal");
@@ -174,7 +174,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         let add = |name: &str| {
-            let s = Store::open_with(&path, &MIGRATIONS[..1]).unwrap();
+            let s = Store::open(&path).unwrap();
             s.add_project(&format!("/{name}"), name).unwrap();
         };
         add("a");
@@ -199,7 +199,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap());
-        let refused = || match Store::open_with(&path, &MIGRATIONS[..1]) {
+        let refused = || match Store::open(&path) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("newer data was opened"),
         };
@@ -219,7 +219,7 @@ mod tests {
     fn a_copy_that_fails_stops_the_migration() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
-        drop(Store::open_with(&path, &MIGRATIONS[..1]).unwrap());
+        drop(Store::open(&path).unwrap());
         fs::create_dir(dir.path().join("canvas.db.v1.bak.tmp")).unwrap();
         let Err(err) = Store::open_with(&path, &[MIGRATIONS[0], NEXT]) else {
             panic!("must not migrate without a copy");

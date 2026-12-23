@@ -85,7 +85,7 @@ mod tests {
 
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
 
-    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None, None];
+    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
     fn checksum(text: &str) -> u64 {
@@ -164,7 +164,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         fs::write(&path, "").unwrap();
-        let store = Store::open_with(&path, &MIGRATIONS[..1]).unwrap();
+        let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
         store.add_project("/a", "a").unwrap();
         let looked = "CREATE INDEX mine ON nodes(status); CREATE TABLE notes (x); ANALYZE;";

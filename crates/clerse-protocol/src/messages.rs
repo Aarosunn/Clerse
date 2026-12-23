@@ -240,13 +240,9 @@ pub enum Call {
     /// place of those of an earlier one.
     #[serde(rename = "events.subscribe")]
     EventsSubscribe { project_id: ProjectId },
-    /// → [`Inbox`](crate::Inbox): pending requests of every project, and those decided at or after
-    /// `since`, newest first, at most 200.
+    /// → [`Inbox`](crate::Inbox): the requests of every project that wait for an answer.
     #[serde(rename = "inbox.list")]
-    InboxList {
-        #[serde(default)]
-        since: i64,
-    },
+    InboxList {},
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {

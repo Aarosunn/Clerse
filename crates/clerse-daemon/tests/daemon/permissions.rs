@@ -791,7 +791,7 @@ async fn deny_with_written_reason_reaches_the_cli() {
 }
 
 #[tokio::test]
-async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() {
+async fn the_inbox_lists_what_waits_and_the_log_keeps_the_decision_across_restarts() {
     let mut env = Env::new("deny").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
@@ -803,7 +803,7 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     let req = c.control_request().await;
     let inbox = c.call("inbox.list", json!({})).await;
     assert_eq!(inbox["pending"][0]["request_id"], req.request_id.as_str());
-    assert_eq!(inbox["decided"], json!([]));
+    assert_eq!(inbox.as_object().unwrap().len(), 1, "{inbox}");
     c.call(
         "permission.respond",
         json!({"request_id": req.request_id, "decision": "deny"}),
@@ -815,18 +815,25 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     env.restart().await;
     let mut c = env.client().await;
     let inbox = c.call("inbox.list", json!({"since": t0})).await;
-    assert_eq!(inbox["pending"], json!([]));
-    let d = &inbox["decided"][0];
-    assert_eq!(inbox["decided"].as_array().unwrap().len(), 1, "{inbox}");
-    assert_eq!(d["request"]["tool_name"], "Write");
-    assert_eq!(d["request"]["node_id"], aid);
+    assert_eq!(inbox, json!({"pending": []}));
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let logged = |kind: &str| -> Value {
+        let row = db.query_row(
+            "SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id DESC",
+            [kind],
+            |r| r.get::<_, String>(0),
+        );
+        serde_json::from_str(&row.unwrap()).unwrap()
+    };
+    let (asked, d) = (logged("control_request"), logged("permission_resolved"));
+    assert_eq!(asked["tool_name"], "Write");
+    assert_eq!(asked["node_id"], aid);
+    assert_eq!(d["request_id"], req.request_id.as_str());
     assert_eq!(
         (d["outcome"].as_str(), d["reason"].as_str()),
         (Some("denied"), Some("denied"))
     );
     assert!(d["resolved_at"].as_i64().unwrap() >= t0);
-    let later = c.call("inbox.list", json!({"since": i64::MAX})).await;
-    assert_eq!(later["decided"], json!([]));
 }
 
 #[tokio::test]
@@ -1252,9 +1259,21 @@ async fn control_requests_bridge_with_their_turns_mode_in_both_modes() {
         let inbox: clerse_protocol::Inbox =
             serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
         assert!(inbox.pending.is_empty());
+        let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+        let asked: String = db
+            .query_row(
+                "SELECT payload_json FROM events WHERE kind = 'control_request' ORDER BY id DESC",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let Event::ControlRequest(asked) = serde_json::from_str(&asked).unwrap() else {
+            panic!("{asked}")
+        };
         assert_eq!(
-            inbox.decided[0].request.mode, expected_mode,
-            "decided inbox entry keeps turn mode for {wire_mode}"
+            (asked.request_id, asked.mode),
+            (req.request_id, expected_mode),
+            "the logged request keeps the turn's mode for {wire_mode}"
         );
         tip = aid;
     }
