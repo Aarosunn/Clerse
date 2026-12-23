@@ -633,3 +633,34 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
     assert_eq!(after.0, before.0 - px(60.));
     assert_eq!(after.1, before.1, "the canvas stands still");
 }
+
+/// O4: a branch goes out of sight while one of its messages is edited: the user is told, and the
+/// changed text is in its editor again when the branch is back. Unchanged, it is only closed.
+#[gpui::test]
+fn a_changed_message_that_goes_out_of_sight_comes_back_changed(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let edited = |cx: &mut VisualTestContext| {
+        draw(cx);
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            (t.msg_edit.as_ref()).map(|e| e.editor.read(cx).text().to_string())
+        })
+    };
+    let status = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    for typed in ["", " and by hour"] {
+        let (win, item) = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            *l.node_of_item.iter().find(|(_, n)| **n == 5).unwrap().0
+        });
+        wb.update_in(cx, |t, w, cx| t.start_msg_edit(win, item, w, cx));
+        cx.simulate_input(typed);
+        docked(&wb, cx, true);
+        assert_eq!(edited(cx), None);
+        assert_eq!(status(cx).contains("is kept"), !typed.is_empty());
+        docked(&wb, cx, false);
+        let back = (!typed.is_empty()).then(|| format!("Try a table keyed by tool{typed}"));
+        assert_eq!(edited(cx), back);
+    }
+}

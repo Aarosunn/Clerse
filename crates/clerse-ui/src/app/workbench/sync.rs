@@ -477,31 +477,13 @@ impl Workbench {
         {
             self.about_edit = None;
         }
-        // The edited message's item in its window; the editor closes when the message is no longer
-        // drawn there (its chat went away, or the pill flipped to another attempt). Its bubble,
-        // not a `/clear` divider above it that belongs to the same node.
-        let edit_at = match (&self.msg_edit, &self.source) {
-            (Some(e), Source::Live(l)) => {
-                let items = (self.scene.windows.iter())
-                    .find(|w| w.id == e.win())
-                    .and_then(|w| match &w.body {
-                        Body::Thread { items, .. } => Some(items),
-                        _ => None,
-                    });
-                items.and_then(|items| {
-                    // A reply in pieces: its last, where its whole text goes while edited.
-                    (0..items.len()).rev().find(|&i| {
-                        matches!(items[i], Item::User { .. } | Item::Assistant { .. })
-                            && l.node_of_item.get(&(e.win(), i)) == Some(&e.node())
-                    })
-                })
-            }
-            _ => None,
-        };
+        // The editor closes when its message is no longer drawn there (its chat went away, or the pill
+        // flipped to another attempt).
+        let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
         // While its workspace loads nothing is drawn yet.
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
-            self.msg_edit = None;
+            self.put_edit_away(cx);
         }
         self.keep_steps(&ids, cx);
         self.windows.retain(|id, _| ids.contains(id));
