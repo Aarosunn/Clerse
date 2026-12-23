@@ -264,11 +264,14 @@ impl ThreadWindow {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
+                let retries =
+                    (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
+                let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
                 tool_view(
                     it,
                     if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
                     &format!("{id}-{i}"),
-                    Some(handler),
+                    handler,
                     true,
                     self.lit_line == Some(i),
                 )
