@@ -262,7 +262,7 @@ Switching back later can resume the old native session, but it lacks the turns m
 Use the **MCP server for all three**: one piece of code, and no experimental feature. It must know which chat calls it, so the daemon gives each session a random token. Points to settle before building:
 - **Getting the result back.** Either a second tool, `agent_result(id, wait)`, that the parent calls; or the daemon sends a message when the child ends, which starts a paid turn that nobody typed. Recommendation: the tool. Claude moves MCP calls over 2 minutes to the background [V], so keep waits shorter.
 - **Rights.** A child must never have more rights than its parent, and Bypass must not pass down silently.
-- **Limits.** `max_concurrent_turns` is 2 (ADR 0008). A parent and one child would fill it, so children need their own cap. Depth 1: children cannot spawn.
+- **Limits.** `max_concurrent_turns` counts what the user starts (ADR 0008). Children have their own cap, so they never take the place of a chat. Depth 1: children cannot spawn.
 - **Stop.** Stopping the parent stops its children.
 - **Decision:** ADR 0031 settles all of these; SPEC §4.7 names the exception.
 - **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet. Not yet for agy.

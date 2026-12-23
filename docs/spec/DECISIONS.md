@@ -77,11 +77,13 @@ Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame 
 ## ADR 0008: One turn per window, several windows at once
 2026-11-30 · accepted; the unit amended 2026-12-22. Replaced ADR 0001 #5.
 
-The unit is the window: a chat, or a branch of it, by its head (`Store::window_head`; every attempt at a message is in one window, ADR 0024). A second `turn.send`/`turn.resend` into a busy window gets `busy`. In all at most `global/max_concurrent_turns` run (1-12, default 2, the quota guard; a branch counts like a chat, also the one a send is just making), else `busy`; never queued. `turn.cancel {node_id?}` stops that window's turn only; without a node, every turn. "Deny and stop" at a permission timeout stops the turn whose process asked (2026-12-22; before, whatever ran in the window).
+The unit is the window: a chat, or a branch of it, by its head (`Store::window_head`; every attempt at a message is in one window, ADR 0024). A second `turn.send`/`turn.resend` into a busy window gets `busy`. In all at most `global/max_concurrent_turns` run (1-12, default 10, the quota guard; a branch counts like a chat, also the one a send is just making), else `busy`; never queued. `turn.cancel {node_id?}` stops that window's turn only; without a node, every turn. "Deny and stop" at a permission timeout stops the turn whose process asked (2026-12-22; before, whatever ran in the window).
 
 **Amendment 2026-12-22.** The unit was the chat, so two branches of one chat never ran at once. A branch is a full chat (owner, v0.2.0), and the CLI can fork a session while another process writes it, as long as the fork names the message it starts at (`--resume-session-at`; probed 3 of 3). What is shared stays per chat (`root_of`): the task list, the slash commands, the agents.
 
 **Amendment 2026-12-22 (b).** The setting went up to 8; it goes up to 12, for the ten windows at once that v0.2.0 aims for. The 8 was a number only: nothing in the daemon is sized by it. What bounds it in practice is the account's quota and the memory of one CLI process per turn; the default stays 2.
+
+**Amendment 2026-12-22 (c), owner.** The default is 10, not 2: two stopped the third chat with an error in ordinary work. Claude's own subagents run in their chat's process and count with it.
 
 Btws have their own cap, and so have the agents a chat starts with `spawn_agent` (`global/max_agents`, ADR 0031): they do not count here. The bridge publishes `request_id = "<node_id>:<n>"`, `n` being a number of ours, since two processes can send the same id. Risks: two processes may edit one directory (as for forks, SPEC §4.3); "allow always" is per (project, tool), so one given in chat A also covers chat B of the workspace.
 

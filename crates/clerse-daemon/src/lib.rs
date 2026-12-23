@@ -400,7 +400,7 @@ impl App {
         }
         if turns.iter().filter(|t| t.parent.is_none()).count() >= max {
             return Err(busy(format!(
-                "{max} turns are already running (setting global/max_concurrent_turns)"
+                "{max} chats reply already, the most that can at once: wait until one has ended"
             )));
         }
         Ok(self.add_turn(&mut turns, head, None))
