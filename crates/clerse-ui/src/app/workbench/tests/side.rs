@@ -711,18 +711,24 @@ fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) 
     let task = || "Count the lines".to_string();
     let running = "running in background".to_string();
     assert_eq!(line(cx), (task(), running, ToolState::Running));
-    let agent = Agent {
-        status: AgentStatus::Done,
-        ended_at: Some(runs.started_at + 42_000),
-        ..runs
+    let ends = |status, after, cx: &mut VisualTestContext| {
+        let agent = Agent {
+            status,
+            ended_at: Some(runs.started_at + after),
+            ..runs.clone()
+        };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.apply(Event::AgentUpdated { agent });
+            l.dirty = true;
+        });
+        settle(&wb, cx);
     };
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.apply(Event::AgentUpdated { agent });
-        l.dirty = true;
-    });
-    settle(&wb, cx);
+    ends(AgentStatus::Done, 42_000, cx);
     assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
+    // One that failed at once has no tick either.
+    ends(AgentStatus::Failed, 700, cx);
+    assert_eq!(line(cx).2, ToolState::Failed);
 }
 
 /// No turn runs, but an agent does: the send button stops it, unless there is something to send. So

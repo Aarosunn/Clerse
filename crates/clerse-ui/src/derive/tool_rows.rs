@@ -99,8 +99,10 @@ pub(super) fn agent_task(t: &ToolCall, a: Option<&Agent>) -> String {
 /// the agent in the background, so by itself the line would say it is done.
 pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     row.target = agent_task(t, Some(a));
-    // Of an agent the reply waits for, the call ends with it.
-    let goes_on = |end: i64| t.finished_at.is_some_and(|answered| end - answered >= 1000);
+    // Of an agent the reply waits for, the call ends with it, and says itself if it failed.
+    let goes_on = |end: i64| {
+        a.status != AgentStatus::Done || t.finished_at.is_some_and(|at| end - at >= 1000)
+    };
     let running = a.status == AgentStatus::Running;
     if t.result.is_none() || t.is_error || !(running || a.ended_at.is_some_and(goes_on)) {
         return;
