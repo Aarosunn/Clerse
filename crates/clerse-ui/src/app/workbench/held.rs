@@ -96,11 +96,23 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn queue_edit(&mut self, win: WinId, cx: &mut Context<Self>) {
+    pub(crate) fn queue_edit(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(message) = self.queue.take(win) {
             self.return_to_box(win, message, cx);
         }
+        self.take_from_folder(win, window, cx);
         self.redraw_queue(cx);
+    }
+
+    /// What waits in `line` for the answer about its folder goes back to the box.
+    fn take_from_folder(
+        &mut self,
+        line: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shown = self.live_ref().map(|l| l.win_of_line(line));
+        shown.is_some_and(|win| self.folder_not_now(win, window, cx))
     }
 
     pub(crate) fn queue_clear(&mut self, win: WinId, window: &Window, cx: &mut Context<Self>) {
@@ -253,18 +265,22 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
+    pub(crate) fn recall(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.input.read(cx).text().to_string();
         let key = self.history_key();
         if step < 0
             && current.is_empty()
             && !self.history.get(&key).is_some_and(|h| h.is_walking())
             && let Some(win) = self.composer_win
-            && let Some(message) = self.queue.pop_last(win)
         {
-            self.return_to_box(win, message, cx);
-            self.redraw_queue(cx);
-            return;
+            if let Some(message) = self.queue.pop_last(win) {
+                self.return_to_box(win, message, cx);
+                self.redraw_queue(cx);
+                return;
+            }
+            if self.take_from_folder(win, window, cx) {
+                return;
+            }
         }
         self.seed_history(key);
         let history = self.history.entry(key).or_default();
