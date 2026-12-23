@@ -62,6 +62,25 @@ impl Model {
         }
     }
 
+    pub(crate) fn note_text(&self, id: ViewId) -> Option<&str> {
+        let v = self.views.iter().find(|v| v.id == id)?;
+        let ours = self.unsaved.get(&id).filter(|u| u.at == v.created_at);
+        ours.map(|u| u.text.as_str()).or(v.item.text.as_deref())
+    }
+
+    pub(crate) fn wrote_over(&mut self, id: ViewId, base: &str, text: &str) -> Vec<Call> {
+        let other = (self.note_text(id))
+            .filter(|t| *t != base && *t != text)
+            .map(str::to_string);
+        self.wrote(id, text);
+        if let Some(other) = other
+            && let Some(v) = self.views.iter().find(|v| v.id == id).cloned()
+        {
+            self.keep_both(&v, other);
+        }
+        std::mem::take(&mut self.view_calls)
+    }
+
     pub(crate) fn saving(&mut self, id: ViewId, text: &str) {
         self.wrote(id, text);
         let here = self.views.iter().any(|v| v.id == id);

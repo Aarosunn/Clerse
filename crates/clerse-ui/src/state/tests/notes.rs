@@ -187,6 +187,25 @@ fn two_windows_that_write_one_note_keep_both_texts() {
 }
 
 #[test]
+fn a_text_written_over_one_that_was_not_shown_keeps_that_one_in_a_note_of_its_own() {
+    let mut m = with_note();
+    let calls = write(&mut m, "ours");
+    done(&mut m, &calls);
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::Note, "theirs", "theirs"),
+    });
+    let calls = m.wrote_over(5, "ours", "ours more");
+    let [Call::ViewCreate { item, .. }] = &calls[..] else {
+        panic!("one note for the other text: {calls:?}")
+    };
+    assert_eq!(item.text.as_deref(), Some("theirs"));
+    assert_eq!(m.note_text(5), Some("ours more"));
+    assert!(m.wrote_over(5, "ours more", "ours more!").is_empty());
+    let calls = write(&mut m, "ours more!");
+    assert_eq!(stored(&calls)[0].1, "ours more!");
+}
+
+#[test]
 fn a_text_refused_after_another_windows_goes_on_top_of_it_and_keeps_that_one_too() {
     let mut m = with_note();
     let ours = write(&mut m, "ours");

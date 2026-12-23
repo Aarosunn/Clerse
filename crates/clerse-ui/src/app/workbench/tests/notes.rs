@@ -344,3 +344,75 @@ fn a_note_at_rest_follows_another_window(cx: &mut TestAppContext) {
     });
     assert_eq!(text.as_deref(), Some("theirs"));
 }
+
+fn saved_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("ours");
+    wb.update(cx, Workbench::flush_note_saves);
+    draw(cx);
+    assert_eq!(saved_text(&sent(&wb, cx)).len(), 1);
+    (wb, cx)
+}
+
+fn note_shows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    wb.read_with(cx, |t, cx| {
+        let w = &t.windows[&crate::viewer::view_win(3)];
+        w.read(cx).note_text(cx).unwrap()
+    })
+}
+
+fn told(l: &mut crate::chat::live::Live, text: &str) {
+    l.model.apply(Event::ViewUpdated {
+        view: a_view(3, note_item(text)),
+    });
+}
+
+#[gpui::test]
+fn a_note_saved_while_its_window_is_not_drawn_follows_another_window(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("ours");
+    wb.update_in(cx, |t, w, cx| {
+        t.flush_note_saves(cx);
+        t.with_live(w, cx, |l| {
+            told(l, "ours");
+            told(l, "ours and theirs");
+        });
+    });
+    draw(cx);
+    assert_eq!(note_shows(&wb, cx), "ours and theirs");
+    assert_eq!(saved_text(&sent(&wb, cx)).len(), 1);
+
+    cx.simulate_input("!");
+    wb.update(cx, Workbench::flush_note_saves);
+    let saved = saved_text(&sent(&wb, cx));
+    let [(Some(text), _)] = &saved[..] else {
+        panic!("{saved:?}")
+    };
+    assert_eq!(text.replace('!', ""), "ours and theirs");
+}
+
+#[gpui::test]
+fn words_typed_before_another_windows_text_is_shown_keep_that_text_too(cx: &mut TestAppContext) {
+    let (wb, cx) = saved_note(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        told(l, "ours");
+        told(l, "ours and theirs");
+    });
+    cx.simulate_input(" more");
+    wb.update(cx, Workbench::flush_note_saves);
+    let calls = sent(&wb, cx);
+    let made: Vec<_> = (calls.iter())
+        .filter_map(|c| match c {
+            Call::ViewCreate { item, .. } => item.text.as_deref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, ["ours and theirs"], "{calls:?}");
+    assert_eq!(note_shows(&wb, cx), "ours more");
+    assert_eq!(
+        saved_text(&calls)[0].0.as_deref(),
+        Some("ours more"),
+        "{calls:?}"
+    );
+}
