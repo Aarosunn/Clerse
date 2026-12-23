@@ -34,22 +34,17 @@ pub struct FolderAsk {
 }
 
 impl Model {
-    /// `call` was refused with `folder_question`: keep it, and ask what the folder holds. None:
-    /// nothing of a loaded chat, so no window could show the card.
-    pub(super) fn keep_for_folder(&mut self, call: &Call) -> Option<Vec<Call>> {
+    /// `call` was refused with `folder_question`, about the files of `cli`: keep it, and ask what the
+    /// folder holds. None: no window could show the card, for nothing of a loaded chat, or about a CLI
+    /// that has no card here.
+    pub(super) fn keep_for_folder(
+        &mut self,
+        call: &Call,
+        cli: Option<Driver>,
+    ) -> Option<Vec<Call>> {
+        let driver = cli.filter(|cli| ASKED.contains(cli))?;
         let from = self.waits_at(call)?;
-        let n = self.any_node(from)?;
-        let (project_id, account) = (n.project_id, n.account_id);
-        // As the daemon does: the account picked for the message, new or asked again, else
-        // the one of the node it names.
-        let account = match call {
-            Call::TurnSend { options, .. } | Call::TurnResend { options, .. } => {
-                options.account_id.unwrap_or(account)
-            }
-            _ => account,
-        };
-        let on = self.accounts.iter().find(|a| a.id == account);
-        let driver = on.map_or(Driver::Claude, |a| a.driver);
+        let project_id = self.any_node(from)?.project_id;
         self.status.clear(); // the card says it
         let ask = self.folder_asks.entry((project_id, driver)).or_default();
         ask.keep(call.clone());

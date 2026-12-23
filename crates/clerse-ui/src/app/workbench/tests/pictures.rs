@@ -156,10 +156,7 @@ fn a_lost_picture_is_asked_for_again_a_refused_one_is_not(cx: &mut TestAppContex
     assert_eq!(asked(&wb, cx), [7]);
     let status = |t: &Workbench| t.live_ref().unwrap().model.status.clone();
     let before = wb.read_with(cx, |t, _| status(t));
-    let gone = RpcError {
-        code: ErrorCode::NotFound,
-        message: "no attachment 7".into(),
-    };
+    let gone = RpcError::new(ErrorCode::NotFound, "no attachment 7");
     answer(&wb, cx, 7, Err(gone));
     draw(cx);
     assert_eq!(asked(&wb, cx), [0i64; 0]);

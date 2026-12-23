@@ -76,6 +76,14 @@ impl Model {
         }
     }
 
+    /// The mode that the reply `tip` runs in and its account, while it runs: that of its start,
+    /// whatever was picked since. `None` from a daemon that does not say it.
+    pub fn runs_in(&self, tip: NodeId) -> Option<(PermissionMode, AccountId)> {
+        let reply = (self.message(tip)).filter(|n| n.status == NodeStatus::Streaming)?;
+        let asked = self.message(reply.parent_id?)?;
+        Some((asked.content.permission_mode?, reply.account_id))
+    }
+
     /// The user picked `mode` for the window of `node`, for the CLI of `account_id` (absent: of its
     /// last message). Its next turn waits for the answer.
     pub fn pick_mode(
