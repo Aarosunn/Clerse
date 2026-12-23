@@ -155,6 +155,7 @@ impl Model {
                     from: *node_id,
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
+                    request: 0,
                 });
             }
             let Some(from) = turn_from(c) else { continue };
@@ -164,6 +165,7 @@ impl Model {
                 from,
                 stood,
                 newest,
+                request: 0,
             });
         }
         let (tokens, left) = self.undo.tokens_for(calls);
@@ -202,7 +204,13 @@ impl Model {
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         self.undo.lost(req);
         match self.turn_answered(call) {
-            Some(out) => self.lost_sends.push((out, call.clone())),
+            Some(out) => (self.lost_sends).push((
+                TurnOut {
+                    request: req,
+                    ..out
+                },
+                call.clone(),
+            )),
             None => self.on_send_failed(call),
         }
     }

@@ -970,11 +970,18 @@ struct TurnOut {
     stood: Option<NodeId>,
     /// The newest node (or aside) there was then: a later one can be the message it made.
     newest: NodeId,
+    /// Once it is lost: the request it was.
+    request: u64,
 }
 
 impl TurnOut {
     /// Whether `n` is the message that `call`, which went from node `from`, made.
     fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
+        // An older daemon does not say which request sent it: then the same words from the same place
+        // are it.
+        if let Some(id) = n.content.send_id {
+            return id == self.request;
+        }
         let says = |prompt: &str| n.content.text.trim() == prompt.trim();
         let new = n.id > self.newest;
         n.role == Role::User

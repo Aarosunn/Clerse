@@ -497,7 +497,7 @@ fn handle_line(
         }
         Ok(req) => Some(Response {
             id: req.id,
-            outcome: outcome(dispatch(app, req.call, sub)),
+            outcome: outcome(dispatch(app, req.id, req.call, sub)),
         }),
         Err(e) => {
             // Echo the id back if the line got that far, so the client can match the error.
@@ -751,7 +751,7 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
     Ok(CanvasLayout::default())
 }
 
-fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
+fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
         match store.get_project(id).map_err(internal)? {
@@ -870,6 +870,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             prompt,
             options,
             attachments,
+            id,
         )?),
         Call::AsideAsk { node_id, prompt } => {
             to_value(crate::features::btw::ask(app, node_id, prompt)?)
@@ -930,7 +931,9 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
         },
-        Call::TurnResend { node_id, prompt } => to_value(start::resend_turn(app, node_id, prompt)?),
+        Call::TurnResend { node_id, prompt } => {
+            to_value(start::resend_turn(app, node_id, prompt, id)?)
+        }
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
