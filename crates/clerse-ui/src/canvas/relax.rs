@@ -152,7 +152,7 @@ pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionI
     relax_counted(sections, mover).0
 }
 
-/// With the number of pushes: [`MAX_PASSES`] means that it did not settle.
+/// With the number of pushes; fewer than [`MAX_PASSES`]: it settled.
 pub fn relax_counted(
     sections: &[ChatSection],
     mover: Option<Mover>,

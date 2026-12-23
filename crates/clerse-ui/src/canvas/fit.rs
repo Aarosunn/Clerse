@@ -20,7 +20,7 @@ pub fn canvas_rect(w: f32, h: f32) -> Rect {
 
 pub const FIT_MIN_ZOOM: f32 = 0.6;
 
-/// For fixtures: the mockup's composition, centred in `c`.
+/// The mockups' composition, centred in `c`.
 pub fn initial_camera(c: Rect) -> ((f32, f32), f32) {
     let d = canvas_rect(DESIGN_W, DESIGN_H);
     let zoom = (c.w / d.w).min(c.h / d.h).clamp(FIT_MIN_ZOOM, 1.);
