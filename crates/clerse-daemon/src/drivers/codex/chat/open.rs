@@ -133,6 +133,7 @@ impl CodexSession {
             model,
             phase: Phase::Idle,
             sent: 0,
+            begun: false,
             stop_wanted: false,
             stopping: false,
             deaf: false,

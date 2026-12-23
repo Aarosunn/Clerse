@@ -88,6 +88,7 @@ impl Chat {
         let session_id = "t".to_owned();
         assert_eq!(self.next().await, DriverEvent::Opened { session_id });
         assert_eq!(self.next().await, DriverEvent::Model("m".into()));
+        self.session.read_all(); // that the turn runs is told to nobody
     }
 
     async fn ask(&mut self) -> crate::drivers::event::Ask {
@@ -1096,8 +1097,10 @@ async fn a_stop_ends_the_turn_and_keeps_the_thread() {
     assert_eq!(chat.codex.connection.ended(), None, "others live there");
 }
 
+/// Codex names the turn in its reply, and refuses a Stop until it says that the turn runs: one that
+/// went out in between was lost, and the turn worked on (seen three times with the real one).
 #[tokio::test]
-async fn stop_before_the_turn_id_is_known() {
+async fn a_stop_waits_until_the_turn_runs() {
     let mut chat = chat(Limits::default()).await;
     chat.send("hi").unwrap();
     let sent = chat.codex.sent().await;
@@ -1106,10 +1109,11 @@ async fn stop_before_the_turn_id_is_known() {
     let reply = json!({ "id": sent["id"], "result": { "turn": { "id": "x" } } });
     chat.codex.says(reply).await;
     assert!(matches!(chat.next().await, DriverEvent::Opened { .. }));
+    chat.codex.is_quiet().await;
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    chat.session.read_all();
     let stopped = chat.codex.serves("turn/interrupt", done()).await;
     assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
-    // Said once: the turn's own start does not stop it again.
-    chat.codex.tells("turn/started", "t", turn("x", "")).await;
     let end = turn("x", "interrupted");
     chat.codex.tells("turn/completed", "t", end).await;
     loop {
