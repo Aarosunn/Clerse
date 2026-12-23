@@ -421,6 +421,22 @@ fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_pro
     draw(cx);
 }
 
+/// The daemon made `v` for `call`, and says so.
+fn view_made(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    v: clerse_protocol::View,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, Ok(json!(v)));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+}
+
 fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
     clerse_protocol::View {
         id,

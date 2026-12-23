@@ -3,10 +3,7 @@
 //! workbench.
 
 pub(crate) mod drag;
-mod pending;
 pub(crate) mod window;
-
-pub(crate) use pending::PendingViews;
 
 use clerse_protocol::{Call, NodeId, ViewId, ViewState};
 use gpui::{Context, Window};
@@ -206,7 +203,7 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    /// A window made its first note editor: if it is the new empty note, the keyboard goes there.
+    /// The editor of note window `win` is there: if it is the new empty note, the keyboard goes there.
     pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(note) = self
             .windows
@@ -220,7 +217,9 @@ impl Workbench {
         };
         self.focus_note = None;
         // What was typed since it was asked for is in the text box until now.
-        if let Some(c) = self.live_mut().and_then(|l| l.model.coming.take_note()) {
+        let view = viewer::view_of_win(win);
+        let waited = (self.live_mut()).and_then(|l| l.model.coming.take_note(view?));
+        if let Some(c) = waited {
             let words = self.take_words(&c, None, cx);
             if let Some(l) = self.live_mut() {
                 l.model.keys_moved(false);
@@ -305,10 +304,6 @@ impl Workbench {
         };
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
-                if calls.iter().any(|c| matches!(c, Call::ViewCreate { .. })) {
-                    let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                    self.new_view_at.push(newest);
-                }
                 // The user writes in a new note at once.
                 let is_note =
                     |c: &Call| matches!(c, Call::ViewCreate { item, .. } if empty_note(item));
@@ -328,8 +323,8 @@ impl Workbench {
 
     /// Before a derive: the Views asked for have arrived. One the daemon had already (a later edit
     /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
-    /// the keyboard (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its
-    /// editor is made (`note_made`).
+    /// the keyboard (artifact `vwNewNote`: focus when empty) as soon as it has an editor (`note_made`).
+    /// If the user went elsewhere since, it takes the words typed for it, not the keys.
     pub(crate) fn place_new_view(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -337,19 +332,11 @@ impl Workbench {
         for v in std::mem::take(&mut l.model.views_made) {
             window::reveal(l, v);
         }
-        self.new_view_at
-            .refused(std::mem::take(&mut l.model.views_refused));
-        let mut left = vec![];
-        for id in self.new_view_at.arrived(l.model.views.iter().map(|v| v.id)) {
-            if !(l.model.views.iter()).any(|v| v.id == id && empty_note(&v.item)) {
-                continue;
-            }
-            // The user went elsewhere since: it takes the words typed for it, not the keys.
-            match l.model.coming.take_left_note() {
-                Some(c) => left.push((id, c)),
-                None => self.focus_note = Some(viewer::view_win(id)),
-            }
-        }
+        let views = &l.model.views;
+        let left = l.model.coming.take_left_notes(views);
+        self.focus_note = (l.model.coming.typed_note())
+            .filter(|id| views.iter().any(|v| v.id == *id))
+            .map(viewer::view_win);
         for (id, c) in left {
             let words = self.take_words(&c, None, cx);
             if !words.text.is_empty() {

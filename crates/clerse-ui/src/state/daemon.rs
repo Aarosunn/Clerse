@@ -917,8 +917,6 @@ impl Model {
                         let tab = *tab_named == Some(true);
                         self.names_back.push((*node_id, tab, name.clone()));
                     }
-                    // The View that spot waits for will never exist.
-                    Call::ViewCreate { .. } => self.views_refused += 1,
                     _ => {}
                 }
                 return vec![];
@@ -1148,6 +1146,7 @@ impl Model {
                         self.reply_note_made(&v);
                         self.empty_view_made(item, &v);
                         self.views_made.push(v.id);
+                        self.coming.note_is_there(call, v.id);
                     }
                     self.upsert_view(v);
                 }

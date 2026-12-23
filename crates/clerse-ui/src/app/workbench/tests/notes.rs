@@ -92,11 +92,10 @@ fn a_new_empty_note_from_a_menu_takes_the_keyboard(cx: &mut TestAppContext) {
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     cx.update(|w, app| wb.update(app, |t, cx| t.add_view(w, cx, crate::viewer::note_view)));
     let calls = sent(&wb, cx);
-    let Some(Call::ViewCreate { item, .. }) = calls.first() else {
+    let Some(made @ Call::ViewCreate { item, .. }) = calls.first() else {
         panic!("{calls:?}")
     };
-    view_answer(&wb, cx, a_view(3, item.clone()));
-    draw(cx);
+    view_made(&wb, cx, made, a_view(3, item.clone()));
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
