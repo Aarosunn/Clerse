@@ -247,12 +247,6 @@ impl Workbench {
                     self.radial.kids.remove(&win);
                 }
             }
-            Local::Title { .. } => {
-                if let Some(l) = self.live_mut() {
-                    l.ui.apply_name(step);
-                    l.dirty = true;
-                }
-            }
             Local::Side { step, back } => self.apply_side(&step, back),
             Local::Queue { cleared, back } => self.apply_queue(&cleared, back, cx),
         }

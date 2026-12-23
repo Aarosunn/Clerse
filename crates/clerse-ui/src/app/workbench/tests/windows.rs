@@ -1,41 +1,6 @@
 use super::*;
 
 #[gpui::test]
-fn dragging_a_pinned_file_moves_it_and_the_zoom_reset_puts_it_back(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_viewer(cx);
-    let id = crate::derive::pinned_win(0);
-    let before = rect_of(&wb, cx, id);
-    let zoom = wb.read_with(cx, |t, _| t.drawn_camera().zoom);
-    let grab = cx
-        .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
-        .unwrap()
-        .origin
-        + point(px(20.), px(8.));
-    let m = Modifiers::default();
-    cx.simulate_mouse_move(grab, None, m);
-    cx.simulate_mouse_down(grab, MouseButton::Left, m);
-    cx.simulate_mouse_move(grab + point(px(60.), px(-40.)), Some(MouseButton::Left), m);
-    cx.simulate_mouse_up(grab + point(px(60.), px(-40.)), MouseButton::Left, m);
-    cx.run_until_parked();
-    let after = rect_of(&wb, cx, id);
-    assert!(
-        (after.x - (before.x + 60. / zoom)).abs() < 0.01,
-        "{before:?} {after:?}"
-    );
-    assert!((after.y - (before.y - 40. / zoom)).abs() < 0.01);
-    assert_eq!((after.w, after.h), (before.w, before.h));
-    click_on(cx, "bar-ZoomReset");
-    assert_eq!(
-        rect_of(&wb, cx, id),
-        before,
-        "the reset clears the override"
-    );
-    wb.read_with(cx, |t, _| {
-        assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
-    });
-}
-
-#[gpui::test]
 fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -274,12 +239,6 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
         (before.w, before.h),
         "its size stays"
     );
-    wb.read_with(cx, |t, _| {
-        assert!(
-            t.live_ref().unwrap().ui.win_pos.is_empty(),
-            "the View holds its place now"
-        )
-    });
     answer_updates(&wb, cx, &calls);
     let moved = rect_of(&wb, cx, id);
     assert_eq!((moved.x, moved.y), (p.x as f32, p.y as f32));
@@ -335,7 +294,7 @@ pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext,
                 unlink,
                 place,
                 tile,
-                ..
+                item,
             } = c
             else {
                 continue;
@@ -348,6 +307,7 @@ pub(super) fn answer_updates(wb: &Entity<Workbench>, cx: &mut VisualTestContext,
                 .unwrap()
                 .clone();
             v.state = state.unwrap_or(v.state);
+            v.item = item.clone().unwrap_or(v.item);
             if place.is_some() || *tile {
                 v.place = *place;
             }

@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use crate::state::side_windows::SideKind;
 
-/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`; pinned files:
-/// `derive::pinned_win`.
+/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
 pub type StackId = u32;

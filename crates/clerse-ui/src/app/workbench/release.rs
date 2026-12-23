@@ -9,7 +9,6 @@ impl Workbench {
         self.drag.is_some()
             || self.mid_drag.is_some()
             || self.win_hold.is_some()
-            || self.win_drag.is_some()
             || self.map_drag.is_some()
             || self.may_carry()
     }
@@ -32,9 +31,6 @@ impl Workbench {
             && e.dragging()
         {
             return self.minimap_to(e.position, proj, w, cx);
-        }
-        if self.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
-            return self.drag_window(e.position, cx);
         }
         if self.win_hold.is_some() {
             if !self.on_canvas() {
@@ -77,7 +73,6 @@ impl Workbench {
     pub(super) fn left_dropped(&mut self) {
         self.drag = None;
         self.suppress_head_click = false;
-        self.win_drag = None;
         self.carry_clicked();
         self.map_drag = None;
     }

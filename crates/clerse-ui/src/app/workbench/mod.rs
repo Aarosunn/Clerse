@@ -128,6 +128,8 @@ pub struct Workbench {
     /// When words came back from a window that was refused, while the user was typing them (ms).
     pub(crate) words_back_ms: Option<f64>,
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
+    /// The boxes that file pickers were opened in.
+    pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -140,7 +142,6 @@ pub struct Workbench {
     /// already, so its text stays where it is.
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
-    pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// Set by the release that ended a moved drag: the click gpui makes of that press and release
     /// is none.
@@ -438,6 +439,7 @@ impl Workbench {
             composer_win: None,
             words_back_ms: None,
             workspace: None,
+            pickers: vec![],
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -446,7 +448,6 @@ impl Workbench {
             cursor_shown: false,
             clicked: false,
             drag: None,
-            win_drag: None,
             win_hold: None,
             suppress_head_click: false,
             from_hub: false,
@@ -571,9 +572,16 @@ impl Workbench {
 
 #[derive(Default)]
 pub(crate) struct Left {
-    picks: crate::app::ui_state::Picks,
-    new_chat: crate::chat::queue::Message,
+    pub(crate) picks: crate::app::ui_state::Picks,
+    pub(crate) new_chat: crate::chat::queue::Message,
     edit: Option<attempts::MsgEdit>,
+}
+
+/// A text box: its line, and the workspace, because every workspace's "New chat" is the same line.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct BoxAt {
+    pub(crate) line: Option<WinId>,
+    pub(crate) project: Option<clerse_protocol::ProjectId>,
 }
 
 #[derive(Clone, Copy)]

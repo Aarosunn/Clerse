@@ -384,6 +384,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 23 Dec 06:32: all of the night is on main (85fe3dd0). The second measurement begins now, not at 07:15: `night.sh 38b7bce8 --again --end 08:00`, then `BENCH-S/run.sh --minutes 10 --only zoom,tiles-20,tiles-200-far`. Nothing else may run until both have ended. After that: `.runs/tmp/DAY.md` (order of the day, work orders in `.runs/briefs/DAY-*.md`).
 
+- 23 Dec 07:46: second measurement done (06:29 to 07:34, 12 rounds, no trouble; `BENCH/results/1223-0629-again/summary.md`): 11 of 31 goals met (was 9 and 2 unclear). CPU per frame zoom 1.71 to 0.72 ms, 20 windows 0.48, drag 0.63, reply 0.69; start 36.0 ms; 20 windows add 9.3 MB; daemon idle 10.1 MB (v0.1.0 6.9). Zoom gap p95 9.32 ms, unchanged. Zoom comparison (`BENCH-S/results/1223-0735`): the spread branch gives 9.33 to 8.83 ms for 19 % more CPU per frame (0.73 to 0.87) and four higher limits, still over 8.73: my advice is no, the owner decides. "No frame within 10 s": not in the release build (29 ms at most).
+- 07:46: at work: L14 app faults, L15 daemon faults, L13 speed of a frame, L5 check against excuse comments. 08:21 real Claude retests (RC).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

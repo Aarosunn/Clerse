@@ -515,9 +515,11 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     let (wb, cx) = open_both(cx);
     let picked = |cx: &mut VisualTestContext, names: &[&str], images_only| {
         let paths: Vec<_> = names.iter().map(|n| a_file(&dir, n)).collect();
-        wb.update_in(cx, |t, w, cx| {
-            t.attach_for(Some(1), &paths, images_only, w, cx)
-        });
+        let to = BoxAt {
+            line: Some(1),
+            project: Some(1),
+        };
+        wb.update_in(cx, |t, w, cx| t.attach_for(to, &paths, images_only, w, cx));
     };
     picked(cx, &["a.txt"], false);
     wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
@@ -530,6 +532,30 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"]);
     assert_eq!(files_of(&wb, cx, 4), [""; 0]);
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
+}
+
+/// A picker opened in the box of a branch on its way: its files are the branch's, or go where the
+/// words of a refused one go.
+#[gpui::test]
+fn files_picked_for_a_branch_on_its_way_follow_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for (there, win) in [(true, 5), (false, 1)] {
+        let (wb, cx) = open_said(cx);
+        let made = branch_asked(&wb, cx);
+        let to = wb.update(cx, |t, _| t.files_asked());
+        let says = if there {
+            Ok(json!(new_line(5, Some(1))))
+        } else {
+            no()
+        };
+        answer(&wb, cx, &made, says);
+        let paths = [a_file(&dir, "a.txt")];
+        wb.update_in(cx, |t, w, cx| {
+            let to = t.files_come(to);
+            t.attach_for(to, &paths, false, w, cx)
+        });
+        assert_eq!(files_of(&wb, cx, win), ["a.txt"]);
+    }
 }
 
 #[gpui::test]
