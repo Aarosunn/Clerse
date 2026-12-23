@@ -245,6 +245,18 @@ pub(crate) fn set_mode(
     })
 }
 
+/// The processes that idle in window `head`, by their id in the pool. Err: that of one cannot be told.
+pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, RpcError> {
+    let mut there = vec![];
+    // The pool's lock is free again before the store is asked.
+    for (id, tip, purpose) in app.live.list() {
+        if app.store.window_head(tip).map_err(internal)? == Some(head) {
+            there.push((id, purpose));
+        }
+    }
+    Ok(there)
+}
+
 /// Stores `mode` for window `head` (a `Bypass` with the CLI it is for), ends its idle processes of another one and says so. The caller
 /// holds [`App::mode_changes`].
 fn put(
@@ -256,6 +268,8 @@ fn put(
 ) -> Result<(), RpcError> {
     let prev = get_for_head(&app.store, head)?;
     let prev = (prev, bypass_cli(&app.store, head, prev));
+    // Those of another mode have to go (ADR 0009 / 0013): known before anything changes.
+    let idle = idle_in(app, head)?;
     // Before the mode: a `Bypass` never stands beside the CLI of an older pick.
     if let Some(cli) = cli {
         (app.store.set_setting(&scope(head), CLI_KEY, &json!(cli))).map_err(internal)?;
@@ -265,10 +279,8 @@ fn put(
         .set_setting(&scope(head), SETTING_KEY, &val)
         .map_err(internal)?;
 
-    // Evict any idle process parked for this window under a different mode (ADR 0009 / 0013).
-    // Snapshot first so the pool mutex and store mutex are never nested.
-    for (id, tip, purpose) in app.live.list() {
-        if purpose != (Purpose::Chat { mode }) && window_head(&app.store, tip).ok() == Some(head) {
+    for (id, purpose) in idle {
+        if purpose != (Purpose::Chat { mode }) {
             app.live.expire(id);
         }
     }
