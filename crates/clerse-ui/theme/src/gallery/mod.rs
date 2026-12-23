@@ -8,8 +8,6 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// `page`: 0 the canvas family, 1 the menu family, 2 markdown, 3 the shared canvas pieces, 4 every
-/// motion.
 pub struct Gallery {
     pub page: usize,
 }

@@ -6,8 +6,6 @@ use gpui::{
     SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
-/// A ring `w` wide, `gap` outside the box of the positioned element it is put in (design px). A
-/// border: gpui draws nothing for a shadow without blur.
 pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
     let out = gap + w;
     div()
@@ -111,7 +109,6 @@ pub fn dot(state: DotState) -> Div {
     dot_sized(state, core)
 }
 
-/// `core`: design px. A running dot's ring is twice as wide.
 pub fn dot_sized(state: DotState, core: f32) -> Div {
     let d = div().flex_none().size(u(core)).rounded_full();
     match state {
@@ -171,7 +168,6 @@ pub fn toggle(on: bool) -> Div {
     }
 }
 
-/// `fraction`: 0..1. `width`: design px.
 pub fn slider(fraction: f32, width: f32) -> Div {
     let f = fraction.clamp(0., 1.);
     let thumb = 16.;
@@ -210,11 +206,8 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 
 #[derive(IntoElement, Clone, Debug, Default, PartialEq)]
 pub struct ContextMeter {
-    /// 0..1. `None`: not known.
     pub share: Option<f32>,
-    /// What a branch had from its parent before its first message, 0..1.
     pub inherited: Option<f32>,
-    /// The CLI is about to compact.
     pub warn: bool,
     pub label: SharedString,
     pub open: bool,
@@ -295,7 +288,6 @@ pub fn drop_overlay() -> Div {
         )
 }
 
-/// Slides a new value up into place. The first draw is still: only a change plays.
 #[derive(IntoElement)]
 pub struct Swap {
     key: ElementId,

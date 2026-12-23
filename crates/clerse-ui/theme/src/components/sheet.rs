@@ -2,7 +2,6 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div};
 
-/// Fill the window with it.
 pub fn scrim() -> Div {
     div()
         .absolute()
@@ -63,7 +62,6 @@ pub fn palette_input_row(chip_icon: Icon, chip: &str, slot: impl IntoElement) ->
         .child(kbd("esc"))
 }
 
-/// (keycap, what it does) pairs, left to right.
 pub fn palette_footer(hints: &[(&str, &str)]) -> Div {
     div()
         .h(u(36.))

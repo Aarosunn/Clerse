@@ -1,6 +1,3 @@
-//! A list of rows that opens above its anchor, or [`below`](Popover::below) it, left edges aligned. A
-//! click outside closes it and reaches nothing else.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::{MENU_IN, MENU_OUT};
@@ -26,8 +23,6 @@ fn panel_h(n: usize) -> f32 {
     n as f32 * ROW_H + 12.
 }
 
-/// How far into its closing a just-closed popover is (0..1); `None` when it is open, was never
-/// open, or has finished closing. Asks for a frame while it runs: nothing else would redraw it.
 pub(super) fn close_fade(
     id: &ElementId,
     open: bool,
@@ -151,7 +146,6 @@ impl Popover {
         self.width = design_px;
         self
     }
-    /// `dx` to the right, `dy` up (design px).
     pub fn nudge(mut self, dx: f32, dy: f32) -> Self {
         self.nudge = (dx, dy);
         self
@@ -217,9 +211,6 @@ impl Popover {
     }
 }
 
-/// A panel `full` px high that unrolls downward from its top edge and rolls back up to close
-/// (`fade`: [`close_fade`]). The box keeps the full height meanwhile, so that the top edge stays
-/// put.
 pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> gpui::Div {
     let roll = move |d: gpui::Div, (shown, opacity, rise): (f32, f32, f32)| {
         if shown == 1. {
@@ -238,7 +229,6 @@ pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> g
     })
 }
 
-/// Over the whole window: a press outside what is open closes it and reaches nothing else.
 pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
     deferred(

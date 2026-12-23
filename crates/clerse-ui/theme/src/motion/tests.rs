@@ -5,7 +5,6 @@ use gpui::{Hsla, Rgba};
 enum Css {
     Bezier([f64; 4]),
     Linear,
-    /// `1 - (1 - k)^3`, and a cosine.
     Cubic,
     Cosine,
 }
@@ -42,7 +41,6 @@ impl Css {
         }
     }
 
-    /// Worked out another way than the product does: a fine walk along the curve.
     fn at(&self, t: f64) -> f64 {
         match *self {
             Css::Linear => t,
@@ -80,7 +78,6 @@ fn parts(s: &str) -> Vec<&str> {
     out
 }
 
-/// In ms.
 fn css_times(s: &str) -> Vec<u64> {
     s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
         .filter_map(|w| w.strip_suffix('s')?.parse::<f64>().ok())
@@ -88,7 +85,6 @@ fn css_times(s: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The numbers that follow one of the ways the scripts write a time.
 fn script_times(s: &str) -> Vec<u64> {
     let mut at: Vec<(usize, u64)> = Vec::new();
     for lead in [
@@ -111,8 +107,6 @@ fn script_times(s: &str) -> Vec<u64> {
     at.into_iter().map(|(_, n)| n).collect()
 }
 
-/// `(duration, delay)`. A transition list counts by its first timed part; a `transition-delay` list
-/// by its first that is not 0.
 fn times(source: &str) -> (u64, u64) {
     let mut v = Vec::new();
     for piece in source.split('…') {
@@ -211,7 +205,6 @@ const STEADY: Motion = Motion {
 };
 
 fn head<T: Mix>(t: &mut Tween<T>, to: T, now: f64, m: Motion) {
-    // Not `go`: these hold with `CLERSE_NO_MOTION=1` too.
     t.head_for(to, now, Duration::from_millis(m.ms), m.ease);
 }
 
@@ -228,7 +221,6 @@ fn a_tween_rests_until_retargeted_and_goes_on_from_where_it_is() {
     assert_eq!((t.value(1150.), t.running(1150.)), (0., false));
 }
 
-/// CSS Transitions, "faster reversing of interrupted transitions".
 #[test]
 fn a_tween_turned_round_takes_only_the_time_it_had_used() {
     let mut t = Tween::at_rest(0_f32);

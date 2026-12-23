@@ -6,19 +6,15 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 thread_local! {
-    /// The UI thread's own, so it never changes inside a frame.
     static DESKTOP: Cell<bool> = const { Cell::new(false) };
     static FORCED_ON: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Motion plays on this thread whatever `CLERSE_NO_MOTION` says, for tests of what only motion
-/// does.
 #[doc(hidden)]
 pub fn force_on() {
     FORCED_ON.set(true);
 }
 
-/// It can change at any moment: what plays must also end when motion goes off halfway.
 #[doc(hidden)]
 pub fn desktop_asks(less: bool) {
     DESKTOP.set(less);
@@ -30,7 +26,6 @@ pub fn disabled() -> bool {
     env && !FORCED_ON.get() || DESKTOP.get()
 }
 
-/// Zero when motion is off.
 pub fn dur(ms: u64) -> Duration {
     if disabled() {
         Duration::ZERO
@@ -39,7 +34,6 @@ pub fn dur(ms: u64) -> Duration {
     }
 }
 
-/// Follows the settings portal; without one, motion stays on. Call once at startup.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn follow_desktop(cx: &mut App) {
     cx.spawn(async move |cx| {

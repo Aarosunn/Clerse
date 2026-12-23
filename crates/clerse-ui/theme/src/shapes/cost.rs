@@ -1,17 +1,14 @@
 use crate::tokens::*;
 use gpui::{Bounds, BoxShadow, Corners, Pixels, Window, bounds, fill, point, px, size};
 
-/// Any consistent coordinate space.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CostBarGeom {
     pub col_w: f32,
     pub gap: f32,
-    /// `(left, block_height)` per day; the height is 0 for a day without cost.
     pub cols: Vec<(f32, f32)>,
 }
 
 impl CostBarGeom {
-    /// `min_h`: the least height of a day with any cost.
     pub fn layout(
         usd: &[f64],
         max_usd: f64,
@@ -46,7 +43,6 @@ impl CostBarGeom {
         Self { col_w, gap, cols }
     }
 
-    /// `rel_x`: from the plot's left.
     pub fn nearest(&self, rel_x: f32) -> Option<usize> {
         let mut best: Option<(usize, f32)> = None;
         for (i, &(left, _)) in self.cols.iter().enumerate() {
@@ -59,7 +55,6 @@ impl CostBarGeom {
     }
 }
 
-/// `(left, top)` of the tooltip of column `i` in design px, inside the plot (`plot_w` x `plot_h`).
 pub fn cost_tip_position(
     geom: &CostBarGeom,
     i: usize,
@@ -101,7 +96,6 @@ pub fn cost_tip_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-/// `cols_bounds`: the columns' region of the plot. `dims`: how far each column is dimmed, 0..1.
 pub fn paint_cost_chart(
     cols_bounds: Bounds<Pixels>,
     usd: &[f64],

@@ -13,7 +13,6 @@ pub(crate) const FONT_FILES: [&[u8]; 6] = [
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];
 
-/// Failure is not fatal: text falls back to a system font.
 pub fn register(cx: &mut App) {
     let fonts = FONT_FILES.iter().map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {

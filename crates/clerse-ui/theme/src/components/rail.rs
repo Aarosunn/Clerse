@@ -16,7 +16,6 @@ pub enum RailAction {
     New,
     Keys,
     Inbox,
-    /// The Hub.
     Clerse,
     Settings,
 }
@@ -59,13 +58,11 @@ pub fn rail(inbox: Option<u32>) -> Rail {
 }
 
 impl Rail {
-    /// The logo turns once into place each time this number changes; 0: it has not turned yet.
     pub fn logo_turn(mut self, n: u64) -> Self {
         self.logo_turn = n;
         self
     }
 
-    /// The daemon's socket is down.
     pub fn disconnected(mut self, off: bool) -> Self {
         self.disconnected = off;
         self
@@ -100,12 +97,10 @@ type DrawerDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct AddDrawer {
     rows: Vec<DrawerRow>,
-    /// `None`: the drawer is going back into the rail (drawn, not clickable).
     on: Option<(DrawerPick, DrawerDismiss)>,
 }
 
 impl Rail {
-    /// A click outside it calls `on_dismiss`.
     pub fn add_drawer(
         mut self,
         rows: Vec<DrawerRow>,
@@ -119,7 +114,6 @@ impl Rail {
         self
     }
 
-    /// The Add drawer just closed: it slides back into the rail.
     pub fn add_drawer_leaving(mut self, rows: Vec<DrawerRow>) -> Self {
         self.drawer = Some(AddDrawer { rows, on: None });
         self
@@ -368,7 +362,6 @@ pub fn brand_mark(size: f32, color: u32, turn: f32) -> BrandMark {
 }
 
 impl BrandMark {
-    /// The mark takes `color` while the pointer is over the hover group `group`.
     pub fn hover_in(mut self, group: &'static str, color: u32) -> Self {
         self.hover = Some((group, color));
         self
@@ -449,7 +442,6 @@ impl RenderOnce for RailMark {
     }
 }
 
-/// `None` for 0: no badge.
 pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
     inbox.filter(|&n| n > 0)
 }

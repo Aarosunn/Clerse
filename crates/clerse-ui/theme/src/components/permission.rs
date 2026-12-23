@@ -11,8 +11,6 @@ pub fn perm_timeout_soon(seconds_left: Option<u32>) -> bool {
     seconds_left.is_some_and(|left| left <= 10)
 }
 
-/// What answers the card, when that is no key, stands before the countdown. A card without a
-/// deadline (`None`) says only that.
 pub fn perm_timeout_label(seconds_left: Option<u32>, keys: CardKeys) -> String {
     let how = match keys {
         CardKeys::Work => None,
@@ -26,11 +24,8 @@ pub fn perm_timeout_label(seconds_left: Option<u32>, keys: CardKeys) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardKeys {
-    /// They answer it.
     Work,
-    /// They are text: the caret is in the chat's text box.
     InBox,
-    /// They answer another card, or none.
     Elsewhere,
 }
 
@@ -57,20 +52,15 @@ fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
         })
 }
 
-/// Padding of a card and its border, a side.
 const PERM_PAD_X: f32 = 13.;
 const PERM_BORDER: f32 = 1.;
-/// What an answer's button has beside its label: padding, keycap and gap.
 const PERM_KEY_BESIDE: f32 = 3. + 20. + 6. + 8.;
 
-/// Whether an answer named `label` stands on one line of a card in a text column `column` wide. By
-/// the count of its letters, half an em each: they differ in width.
 pub fn perm_key_fits(label: &str, column: f32) -> bool {
     let row = column - PERM_INDENT - 2. * (PERM_PAD_X + PERM_BORDER);
     PERM_KEY_BESIDE + label.chars().count() as f32 * TYPE_PERM_KEY * 0.5 <= row
 }
 
-/// `off`: its key does nothing now, only the click.
 pub fn perm_key_button(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
@@ -104,7 +94,6 @@ pub fn perm_key_button(
         )
 }
 
-/// `picked`: whether it is ticked, where several can be. `off`: as in [`perm_key_button`].
 pub fn question_option(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
@@ -272,7 +261,6 @@ fn perm_texts(texts: Vec<SharedString>) -> Div {
         .children(texts.into_iter().map(|t| div().child(t)))
 }
 
-/// `whole`: what it is about, if the head does not say it. `details`: what else the answer covers.
 pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files: Vec<Div>) -> Div {
     let line = |(i, d): (usize, SharedString)| {
         text(TYPE_PERM_KEY, PERM_MUTED)
@@ -322,7 +310,6 @@ pub fn perm_file(
     div().w_full().flex().flex_col().child(head).children(diff)
 }
 
-/// `time_left` is empty for a question nobody waits for.
 pub fn question_card(
     question: &str,
     several: Option<CardKeys>,
@@ -361,7 +348,6 @@ pub fn question_card(
     )
 }
 
-/// What a card asks about.
 pub struct PermAsk<'a> {
     pub title: &'a str,
     pub command: &'a str,
@@ -425,8 +411,6 @@ pub fn permission_card_reply(
     )
 }
 
-/// Asks about what a folder brings along for a CLI. Its answers have no keycaps: only a click gives
-/// one.
 pub fn folder_card(
     title: &'static str,
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
