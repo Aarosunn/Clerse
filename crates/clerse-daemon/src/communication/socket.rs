@@ -25,13 +25,10 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
-/// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
-/// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
-/// [`listen`].
+/// Returns the lock file: the caller keeps it for the daemon's lifetime. Nothing answers on the
+/// path until [`listen`].
 pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
-        // The socket is the whole API; only this user may reach it (the socket itself is 0600).
         crate::create_private_dir(dir, 0o700)?;
     }
     let in_use = || {
@@ -46,7 +43,6 @@ pub async fn claim(path: &Path) -> io::Result<File> {
     let Some(lock) = lock::take(path, || Some(path.to_owned())).await? else {
         return Err(in_use());
     };
-    // We are the only daemon starting now. Anything at `path` is stale or someone else's.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::new(
@@ -60,13 +56,11 @@ pub async fn claim(path: &Path) -> io::Result<File> {
         if UnixStream::connect(path).await.is_ok() {
             return Err(in_use());
         }
-        // Nobody answers: a stale file from a daemon that crashed.
         std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
     Ok(lock)
 }
 
-/// Bind the claimed path: from here on clients connect.
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path).map_err(|e| {
         io::Error::new(
@@ -78,7 +72,6 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Serves each connection to `listener` with `serve`, for as long as the daemon runs.
 pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     app: Arc<App>,
     listener: UnixListener,
@@ -92,7 +85,6 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
                 app.spawn(serve(app.clone(), stream));
             }
             Err(e) => {
-                // Once, not ten times a second for as long as it lasts (too many open files, say).
                 if said != Some(e.kind()) {
                     eprintln!("clerse-daemon: accept failed, trying on: {e}");
                     said = Some(e.kind());
@@ -103,14 +95,8 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
-/// One task per connection; one loop writes both responses and events. `biased` drains queued
-/// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request. Long-running or blocking async RPCs
-/// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
-/// `resp_tx` ([`Late`]) so events and other RPCs on the same connection never block.
-///
-/// A client that missed events is let go of: it connects again and reads everything anew, where one
-/// that is told nothing would show a chat without its permission card.
+/// `biased`: queued events go out before the next request is read, so a client sees an answer and
+/// the events it caused before anything about its next request.
 pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -131,7 +117,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                     say_missed(n);
                     break;
                 }
-                Next::Closed => { sub.rx = None; continue } // don't spin on it
+                Next::Closed => { sub.rx = None; continue }
             },
             Some(late) = resp_rx.recv() => late(),
             line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
@@ -141,7 +127,6 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                     None => continue,
                 },
                 Line::TooLong => {
-                    // Answer, then drop the connection: the rest of the line cannot be trusted.
                     let r = Response {
                         id: 0,
                         outcome: Outcome::Error(bad_request(format!(
@@ -159,7 +144,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                     .await;
                     break;
                 }
-                Line::Eof => break, // EOF or read error: client gone
+                Line::Eof => break,
             },
         };
         let written = write(&mut wr, &sub, &out).await;
@@ -174,7 +159,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-/// False: the client is gone, or reads so slowly that it missed events meanwhile.
+/// False: the client is gone, or missed events meanwhile.
 async fn write(wr: &mut OwnedWriteHalf, sub: &Sub, out: &str) -> bool {
     tokio::select! {
         biased;
@@ -190,7 +175,6 @@ fn say_missed(n: u64) {
     eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
 }
 
-/// Longest request line: 20 MB of images as base64 plus slack.
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
@@ -228,22 +212,14 @@ pub(super) async fn read_line(
     }
 }
 
-/// What one connection receives. It listens from the moment it connects, for the events about no
-/// one workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
-/// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
 struct Sub {
     project: Option<ProjectId>,
     /// Of `App::canvases_stored`, what it has read or stored itself.
     canvases_seen: HashMap<ProjectId, u64>,
-    /// `daemon.stop` was accepted: the daemon goes once the answer is written.
     stop: bool,
-    /// `None` once the channel closed (the daemon is going away).
     rx: Option<broadcast::Receiver<(ProjectId, Arc<Event>)>>,
 }
 
-/// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
-/// events go to every subscribed client: a user viewing project B must be able to approve a tool
-/// for a turn running in A.
 fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
     pid == NO_PROJECT
         || want.is_some_and(|want| {
@@ -257,13 +233,10 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 
 enum Next {
     Event(Arc<Event>),
-    /// So many events are gone that this connection has not read.
     Missed(u64),
-    /// The daemon is going away.
     Closed,
 }
 
-/// Next event this connection gets; pends forever once the channel closed.
 async fn next_event(sub: &mut Sub) -> Next {
     let Sub { project, rx, .. } = sub;
     let Some(rx) = rx else {
@@ -299,12 +272,6 @@ async fn missed(rx: Option<&broadcast::Receiver<(ProjectId, Arc<Event>)>>) -> u6
 /// that came after what the request did are written before it, so it says what is so by then.
 type Late = Box<dyn FnOnce() -> String + Send>;
 
-/// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
-/// `internal` error if the handler panics) so every request `id` is answered.
-///
-/// The handler runs directly in the daemon's task set (one task, no inner spawn), so
-/// `Handle::shutdown` waits until it is cancelled: a synchronous store write it was doing
-/// finishes first and nothing outlives the shutdown's final flush.
 fn spawn_async_response<F>(
     app: &Arc<App>,
     id: u64,
@@ -316,7 +283,7 @@ fn spawn_async_response<F>(
     spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
 }
 
-/// [`spawn_async_response`] whose answer is `now` of what `fut` gave.
+/// `now` makes the answer from what `fut` gave, when it is written.
 fn spawn_late<T: Send + 'static>(
     app: &Arc<App>,
     id: u64,
@@ -335,10 +302,8 @@ fn spawn_late<T: Send + 'static>(
     });
 }
 
-/// [`spawn_async_response`] for a request that only waits when a turn has to stop first, or for one
-/// before it that does ([`App::undo_order`]). Else it is done here and now, so the connection's next
-/// request finds it done, as with any other. `now`: the answer, from the nodes as they are when it is
-/// written.
+/// Only a request that has to wait ([`App::undo_order`], a turn to stop) is answered later: else the
+/// connection's next request finds it done. `now`: from the nodes as they are when it is written.
 fn answer_or_spawn(
     app: &Arc<App>,
     id: u64,
@@ -362,7 +327,6 @@ fn answer_or_spawn(
     }
 }
 
-/// `nodes` as the store has them now, without those deleted since.
 fn as_they_are(app: &App, nodes: Vec<Node>) -> Result<Vec<Node>, RpcError> {
     let mut now = vec![];
     for n in nodes {
@@ -380,8 +344,6 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
     }
 }
 
-/// Answers one async request exactly once: with the handler's result, or, when the handler
-/// unwinds or is cancelled without one, with an `internal` error.
 struct Answer {
     id: u64,
     tx: Option<tokio::sync::mpsc::UnboundedSender<Late>>,
@@ -391,7 +353,6 @@ impl Answer {
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
         let Some(tx) = self.tx.take() else { return };
         let id = self.id;
-        // Err only means the connection is gone.
         let _ = tx.send(Box::new(move || {
             encode(&Response {
                 id,
@@ -456,7 +417,6 @@ fn handle_line(
             });
             None
         }
-        // It waits until the shell is over.
         Ok(Request {
             id,
             call: Call::ShellStop { shell_id },
@@ -473,7 +433,6 @@ fn handle_line(
         }) => {
             let app_c = app.clone();
             let restore = async move { Ok(vec![start::restore_attempt(&app_c, node_id).await?]) };
-            // (`null`: it was deleted since.)
             answer_or_spawn(app, id, resp_tx, restore, |n| to_value(n.first()))
         }
         Ok(Request {
@@ -500,7 +459,6 @@ fn handle_line(
             outcome: outcome(dispatch(app, req.id, req.call, sub)),
         }),
         Err(e) => {
-            // Echo the id back if the line got that far, so the client can match the error.
             let id = serde_json::from_str::<Value>(line)
                 .ok()
                 .and_then(|v| v["id"].as_u64())
@@ -514,8 +472,6 @@ fn handle_line(
     resp.map(|r| encode(&r))
 }
 
-/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
-/// every section sound ([`check_section`]), and each View in one of them.
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 || l.sections.len() > 4096 {
@@ -549,19 +505,12 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Tiles one section tree or its memory of left tiles may hold; as many windows, own widths and
-/// tabs.
 const MAX_TILES: usize = 256;
-/// Views one Views window may own.
 const MAX_CARDS: usize = 4096;
 /// Ids of Views windows: the client packs one with its chat's id into a window id, 16 bits wide.
 const WINDOW_IDS: std::ops::RangeInclusive<i64> = 1..=0xFFFF;
-/// Longest name of a Views window (the rename field's limit).
 const MAX_VIEWS_NAME: usize = 80;
 
-/// One section of a `canvas.set`: a finite box with a size, the chat on top of the left column and
-/// nowhere else, shares inside their split, every tile, window and tab at most once. Ids of
-/// branches, Views and windows that do not exist are fine: the client drops them.
 fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
     let width = |n: f64| n.is_finite() && n > 0.0;
     if ![s.x, s.y].iter().all(|n| n.is_finite()) || ![s.w, s.h, s.chat_w].into_iter().all(width) {
@@ -661,8 +610,6 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
-/// The whole answer to `node.list`, one line. It is by far the longest the daemon gives, so it is
-/// written message by message: as a list and then as a `Value` it took ten times its own size.
 fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError> {
     let store = &app.store;
     if store.get_project(project).map_err(internal)?.is_none() {
@@ -682,7 +629,6 @@ fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError>
     String::from_utf8(line).map_err(internal)
 }
 
-/// `canvas.get`: the connection has seen the canvas as it is now.
 fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayout, RpcError> {
     let stored = app.canvases_stored();
     let layout = read_layout(app, project)?;
@@ -691,8 +637,6 @@ fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayo
     Ok(layout)
 }
 
-/// `canvas.set`: a layout is stored whole, so one made from an older one than is there would take
-/// back what another window did.
 fn canvas_set(
     app: &App,
     project: ProjectId,
@@ -709,7 +653,7 @@ fn canvas_set(
             ));
         }
         Some(_) => {}
-        None => drop(read_layout(app, project)?), // so one that does not read is not lost
+        None => drop(read_layout(app, project)?),
     }
     let layout = to_value(layout)?;
     (app.store
@@ -720,19 +664,13 @@ fn canvas_set(
     Ok(())
 }
 
-/// The setting a workspace's canvas is stored in.
-// ponytail: one row per project (`project:<id>/canvas_layout`), no table of its own: always read
-// and written whole.
 const CANVAS: &str = "canvas_layout";
 
-/// The stored canvas; an empty one when there is none, or when it does not read (`settings.set`
-/// can write the row, and an older version may have allowed more): that one is kept beside.
 fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
     let scope = format!("project:{project}");
     let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
     let layout = v
         .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
-        // One stored before that was refused may list a View in two sections.
         .map(|mut l| {
             l.one_place(&[]);
             l
@@ -944,7 +882,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
-            // No turn's window changes between the look and the Stop.
             let _order = app.clear_changes();
             let head = node_id
                 .map(|id| mode::window_head(&app.store, id))
@@ -958,8 +895,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::EventsSubscribe { project_id } => {
             project_exists(project_id)?;
-            // The connection has listened since it connected, so a request raised before the
-            // snapshot below is not lost.
             sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
@@ -1038,8 +973,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if folder::is_protected_setting(&key) {
                 return Err(bad_request("use folder.answer"));
             }
-            // `global/model` goes straight to `--model`: same check as a turn's own model.
-            // `null` or "" clears it (the settings sheet's "claude's default").
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
@@ -1048,7 +981,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }
-            // How many windows may run a turn at once (ADR 0008), or null for 2.
             if scope == "global" && key == "max_concurrent_turns" {
                 match value.as_u64() {
                     Some(1..=MAX_TURNS) => {}
@@ -1060,7 +992,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     }
                 }
             }
-            // What a timed-out request does besides being denied: "continue" or "stop" the turn.
             if scope == "global"
                 && key == permissions::ON_TIMEOUT_KEY
                 && !value.is_null()
@@ -1072,8 +1003,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
-            // chats start, at once (ADR 0031).
             let range = match (scope.as_str(), key.as_str()) {
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),

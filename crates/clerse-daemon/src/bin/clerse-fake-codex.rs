@@ -77,7 +77,6 @@ fn main() {
         if let Some(delay) = delay {
             std::thread::sleep(delay);
         }
-        // The daemon closed its end: nobody is left to play to.
         if writeln!(out, "{message}")
             .and_then(|()| out.flush())
             .is_err()
@@ -92,7 +91,7 @@ fn main() {
         let id = &message["id"];
         let Some(method) = message["method"].as_str() else {
             let Some(at) = steps.iter().position(|s| answers(&s.sent, id)) else {
-                continue; // an answer to nothing we asked
+                continue;
             };
             let step = steps.remove(at);
             if step.sent["result"] != message["result"] {
@@ -164,10 +163,9 @@ fn main() {
             }
         }
     }
-    log("exit"); // stdin closed: the daemon is done with this process
+    log("exit");
 }
 
-/// `thread/settings/updated` for a thread that was started with `start` and got `update`.
 fn settings(start: &Value, update: &Value) -> Value {
     let cwd = &start["cwd"];
     json!({ "method": "thread/settings/updated", "params": {
@@ -186,7 +184,6 @@ fn settings(start: &Value, update: &Value) -> Value {
     } })
 }
 
-/// Keeps the terminals that run, by name, from what the client is told.
 fn note_terminals(message: &Value, running: &mut BTreeMap<String, Value>) {
     let name = |v: &Value| v["processId"].as_str().map(str::to_owned);
     let item = &message["params"]["item"];
@@ -226,7 +223,6 @@ fn find(steps: &[Step], message: &Value) -> Option<usize> {
         .or_else(|| steps.iter().position(same_method))
 }
 
-/// Is `sent` the client's answer to Codex's request `id`?
 fn answers(sent: &Value, id: &Value) -> bool {
     sent.get("method").is_none() && sent["id"] == *id
 }

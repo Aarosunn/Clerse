@@ -56,13 +56,10 @@ mod damage;
 const INITIALIZE: &str = include_str!("fake/initialize.json");
 const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
 
-/// Stdin, read by a thread, so that an `interrupt` is seen while a turn is replayed.
 struct Input<L: Fn(&str)> {
     lines: Receiver<String>,
     shells: Shells,
-    /// The `control_request` lines that got no answer yet.
     asks: Vec<Value>,
-    /// Came during the replay and was no `interrupt`.
     later: VecDeque<String>,
     log: L,
     deaf: bool,
@@ -89,7 +86,6 @@ impl<L: Fn(&str)> Input<L> {
         }
     }
 
-    /// The next line; `None`: stdin is closed.
     fn next(&mut self) -> Option<String> {
         loop {
             match self.next_within(Duration::from_secs(3600)) {
@@ -114,13 +110,11 @@ impl<L: Fn(&str)> Input<L> {
         Ok(line)
     }
 
-    /// The id of the `interrupt` in `line`, if it is one that gets an answer.
     fn interrupt(&self, line: &str) -> Option<Value> {
         let v: Value = serde_json::from_str(line).unwrap_or_default();
         (v["request"]["subtype"] == "interrupt" && !self.deaf).then(|| v["request_id"].clone())
     }
 
-    /// Waits for `pause`, or less if an `interrupt` comes: its id.
     fn interrupted(&mut self, pause: Duration) -> Option<Value> {
         let until = Instant::now() + pause;
         loop {
@@ -143,8 +137,6 @@ impl<L: Fn(&str)> Input<L> {
     }
 }
 
-/// How a turn ends that got the `interrupt` `id`, with the requests `asks` open. The last line is its
-/// `result`.
 fn aborted(id: &Value, session_id: &str, input: &mut Input<impl Fn(&str)>) -> Vec<Value> {
     use serde_json::json;
     let mut lines = vec![];
@@ -206,7 +198,6 @@ fn main() {
                 .append(true)
                 .open(p)
                 .expect("open log");
-            // In one write: it may be killed at any time, and the next process goes on in this file.
             let line = format!("{line}\n");
             f.write_all(line.as_bytes()).expect("write log");
         }
@@ -214,14 +205,12 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     log(&format!("argv {}", argv.join(" ")));
     log(&format!("pid {}", std::process::id()));
-    // The task list the daemon chose (ADR 0010); empty when unset.
     log(&format!(
         "task_list {}",
         std::env::var("CLAUDE_CODE_TASK_LIST_ID").unwrap_or_default()
     ));
 
     let resumed = argv.iter().any(|a| a == "--resume");
-    // A side question (btw) is the one spawn with `--permission-prompts`: its own fixture.
     let aside = argv.iter().any(|a| a == "--permission-prompts");
     let var = if aside && resumed && std::env::var_os("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE").is_some()
     {
@@ -272,19 +261,17 @@ fn main() {
                 .iter()
                 .for_each(|v| say(&mut out, v)),
             Over::NoResult => {
-                // Exit like a crashed CLI would.
                 eprintln!("fake-claude: fixture ended without a result");
                 std::process::exit(2);
             }
         }
         if !next_message(&mut input, &mut out, &mut idle, &session_id) {
-            log("exit"); // stdin closed: the daemon is done with this process
+            log("exit");
             return;
         }
     }
 }
 
-/// What the variable `var` says; none if it is not set.
 fn millis(var: &str) -> Duration {
     (std::env::var(var).ok())
         .and_then(|s| s.parse().ok())
@@ -297,16 +284,12 @@ fn say(out: &mut impl Write, v: &Value) {
         .expect("stdout");
 }
 
-/// Why a turn is over.
 enum Over {
     Result,
-    /// By the `interrupt` with this id.
     Interrupted(Value),
-    /// The fixture has no `result`.
     NoResult,
 }
 
-/// One turn: the fixture, line by line.
 fn replay(
     fixture: &str,
     session_id: &str,
@@ -379,8 +362,6 @@ fn stopped_between_turns(id: &Value, input: &mut Input<impl Fn(&str)>, out: &mut
     say(out, &done);
 }
 
-/// The answer to `request` as the variable `var` says; `None`: none comes. `wrap` makes the whole
-/// answer from what the file holds.
 fn told(var: &str, request: &Value, wrap: impl Fn(Value) -> Value) -> Option<Value> {
     let path = std::env::var(var).unwrap_or_default();
     if path == "silent" {
@@ -395,7 +376,6 @@ fn told(var: &str, request: &Value, wrap: impl Fn(Value) -> Value) -> Option<Val
     Some(answer)
 }
 
-/// Outside of turns: answers requests until the next message. False: stdin is closed.
 fn next_message(
     input: &mut Input<impl Fn(&str)>,
     out: &mut impl Write,
@@ -419,7 +399,6 @@ fn next_message(
         if r["type"] == "user" {
             return true;
         }
-        // Without an agent: not recorded, so it says nothing.
         if input.shells.has_agents()
             && let Some(id) = input.interrupt(&line)
         {
@@ -456,7 +435,7 @@ fn next_message(
             continue;
         }
         let Some(answer) = told("FAKE_CLAUDE_CONTEXT", &r, |whole| whole) else {
-            wake(idle, input, out); // while the daemon still waits for the answer
+            wake(idle, input, out);
             continue;
         };
         say(out, &answer);
@@ -467,11 +446,9 @@ fn next_message(
     }
 }
 
-/// The tasks in the background (`FAKE_CLAUDE_SHELLS`).
 #[derive(Default)]
 struct Shells {
     running: Vec<Value>,
-    /// The turns of the CLI's own that are due.
     owed: VecDeque<Due>,
 }
 
@@ -506,7 +483,6 @@ impl Shells {
         agents.map(|t| id_of(&t)).collect()
     }
 
-    /// How long nobody has to look for an end.
     fn wait(&self) -> Duration {
         if self.running.is_empty() {
             Duration::from_secs(3600)
@@ -515,7 +491,6 @@ impl Shells {
         }
     }
 
-    /// Tells the ends of those that have ended.
     fn look(&mut self, out: &mut impl Write) {
         let Some(dir) = std::env::var_os("FAKE_CLAUDE_SHELLS") else {
             return;
@@ -571,7 +546,6 @@ fn id_of(task: &Value) -> String {
     task["task_id"].as_str().expect("a task id").to_owned()
 }
 
-/// A turn of the CLI's own: it tells the model what has ended.
 fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: &str, due: Due) {
     use serde_json::json;
     let Due { origin, empty } = due;
@@ -632,7 +606,6 @@ fn own_turn(input: &mut Input<impl Fn(&str)>, out: &mut impl Write, session_id: 
     }
 }
 
-/// Writes the idle fixture, once: a turn nobody sent for.
 fn wake(
     idle: &mut Option<std::ffi::OsString>,
     input: &mut Input<impl Fn(&str)>,

@@ -1,5 +1,3 @@
-//! The answers a request can fail with.
-
 use clerse_protocol::{ErrorCode, RpcError};
 
 pub(crate) fn bad_request(msg: impl Into<String>) -> RpcError {
@@ -12,7 +10,6 @@ pub(crate) fn not_found(msg: impl Into<String>) -> RpcError {
 
 pub fn internal(e: impl std::fmt::Display) -> RpcError {
     let mut why = e.to_string();
-    // SQLite's words for SQLITE_FULL say neither which of the two it is nor what to do.
     if why == "database or disk is full" {
         why = "the disk is full. Free some space, then try again.".into();
     }

@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// The file this program was started from.
 pub(crate) struct Program {
     path: PathBuf,
     id: Id,
@@ -37,7 +36,6 @@ impl Program {
         Some(Program { path, id })
     }
 
-    /// Another file is at its place. None there: it was removed, so nothing can take over.
     pub(crate) fn replaced(&self) -> bool {
         id(&self.path).is_ok_and(|now| now != self.id)
     }
@@ -54,7 +52,6 @@ mod tests {
         std::fs::write(&path, "one").unwrap();
         let program = Program::at(path.clone()).unwrap();
         assert!(!program.replaced());
-        // The same bytes, renamed into place, as a package manager does.
         std::fs::write(&new, "one").unwrap();
         std::fs::rename(&new, &path).unwrap();
         assert!(program.replaced());
