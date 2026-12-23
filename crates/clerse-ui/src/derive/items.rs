@@ -30,8 +30,36 @@ pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
     n.content.finished_at.map(|f| (f - n.created_at).max(0))
 }
 
+/// The failed row of `n`. Out of its limit it says until when, whatever words its CLI has for that,
+/// and the words are its tip; else see [`failure_text`].
+pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> Item {
+    let said = n.content.error.as_deref().unwrap_or_default().trim();
+    let limited = match n.content.end {
+        Some(EndReason::RateLimited) => true,
+        // agy says it in words only.
+        Some(EndReason::CliError) => {
+            let lower = said.to_lowercase();
+            lower.contains("limit") || lower.contains("quota")
+        }
+        _ => false,
+    };
+    let at = n.content.finished_at.unwrap_or(n.created_at);
+    let until = limited.then(|| limit::until(said, at, tz)).flatten();
+    let more = last_words(said);
+    match until {
+        Some(until) => Item::Failed {
+            why: format!("Rate limited until {until}"),
+            more: more.or_else(|| Some(tip_line(said))),
+        },
+        None => Item::Failed {
+            why: failure_text(n, driver),
+            more,
+        },
+    }
+}
+
 /// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
-pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
+fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
     let detail = plain_line(detail.trim().lines().next().unwrap_or(detail));
     let agent = agent_name(driver);
@@ -65,10 +93,12 @@ pub(super) fn last_words(said: &str) -> Option<String> {
         .filter(|l| !l.is_empty())
         .collect();
     let from = lines.len().saturating_sub(TIP_LINES);
-    let last: Vec<String> = (lines[from..].iter())
-        .map(|l| l.chars().take(TIP_LINE_CHARS).collect())
-        .collect();
-    (lines.len() > 1).then(|| plain_text(&last.join("\n")))
+    let last: Vec<String> = lines[from..].iter().map(|l| tip_line(l)).collect();
+    (lines.len() > 1).then(|| last.join("\n"))
+}
+
+fn tip_line(line: &str) -> String {
+    plain_text(&line.chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
 /// What the user calls the agent of a chat.
@@ -650,6 +680,49 @@ mod tests {
         assert_eq!(restarted, "Daemon restarted mid-turn");
         let overloaded = text("overloaded", "try again later");
         assert_eq!(overloaded, "Overloaded \u{b7} try again later");
+    }
+
+    #[test]
+    fn a_reply_out_of_its_limit_says_until_when_and_its_tip_the_rest() {
+        use jiff::tz::{Offset, TimeZone};
+        let berlin = TimeZone::fixed(Offset::constant(1));
+        // 2026-12-22 19:00 there.
+        let at = "2026-12-22T18:00:00Z".parse::<jiff::Timestamp>().unwrap();
+        let row = |end: &str, error: &str| {
+            let n = serde_json::json!({
+                "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "error",
+                "content": {"text": "", "end": end, "error": error,
+                    "finished_at": at.as_millisecond()}, "account_id": 1,
+                "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+            });
+            match failed_item(&serde_json::from_value(n).unwrap(), Driver::Codex, &berlin) {
+                Item::Failed { why, more } => (why, more),
+                it => panic!("{it:?}"),
+            }
+        };
+        let until = |s: &str| format!("Rate limited until {s}");
+        let codex = "You\u{2019}ve hit your usage limit. Upgrade to Pro \
+                     (https://chatgpt.com/explore/pro) or try again at 11:41 PM.";
+        let claude = "You've hit your session limit \u{b7} resets 3am (Europe/Berlin)";
+        let agy = "Individual quota reached. Please upgrade. Resets in 80h23m11s.";
+        for (end, said, says) in [
+            ("rate_limited", codex, "23:41"),
+            ("rate_limited", claude, "Dec 23, 3:00"),
+            ("cli_error", agy, "Dec 26, 3:23"),
+        ] {
+            assert_eq!(row(end, said), (until(says), Some(said.into())));
+        }
+        // No time in it, or no limit: the words themselves.
+        for (end, said, says) in [
+            ("rate_limited", "slow down", "Rate limited \u{b7} slow down"),
+            (
+                "cli_error",
+                "try again at 11:41 PM",
+                "try again at 11:41 PM",
+            ),
+        ] {
+            assert_eq!(row(end, said), (says.into(), None));
+        }
     }
 
     #[test]

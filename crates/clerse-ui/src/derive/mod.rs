@@ -1163,6 +1163,7 @@ mod folder;
 mod format;
 mod items;
 mod lacks;
+mod limit;
 #[cfg(test)]
 mod moved_tests;
 mod parse_cache;
