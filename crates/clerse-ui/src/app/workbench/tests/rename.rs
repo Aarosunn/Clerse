@@ -433,19 +433,74 @@ fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
     answer(&wb, cx, call, Err(no));
     draw(cx);
     assert!(!tab_named(&wb, cx));
-    cx.simulate_keystrokes("u");
+    // The name is in its field again.
+    let typed = wb.read_with(cx, |t, cx| {
+        let f = t.renaming.as_ref()?;
+        Some(f.input.read(cx).content.to_string())
+    });
+    assert_eq!(typed.as_deref(), Some("Planner"));
+    cx.simulate_keystrokes("escape u");
     assert!(sent(&wb, cx).is_empty(), "nothing to undo");
 }
 
-/// The daemon went away while a name was typed: Enter keeps the field and the text, and saves it
-/// once the daemon is back. Esc still cancels.
+/// A chat's name typed without a daemon shows at once, and goes out when there is one.
 #[gpui::test]
-fn a_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
+fn a_chats_name_typed_offline_goes_out_later(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sent(&wb, cx);
     draw(cx);
     let tab = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, tab);
+    cx.simulate_input("Planner");
+    let model = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                f(&mut l.model);
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+    };
+    model(cx, &|m| m.on_disconnected("gone"));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+    assert_eq!(title_of(&wb, cx, 1), "Planner");
+    assert!(sent(&wb, cx).is_empty());
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(
+        status,
+        "not connected — it goes out when the daemon is back"
+    );
+
+    let nodes = json!([node(1, None, Role::User), node(2, Some(1), Role::Assistant)]);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_connected();
+            let list = Call::NodeList { project_id: 1 };
+            let next = l.model.on_response(&list, Ok(nodes));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+    assert_eq!(title_of(&wb, cx, 1), "Planner");
+    let mut names = names_sent(&wb, cx);
+    names.dedup();
+    assert_eq!(names, [(1, "Planner".to_string())]);
+}
+
+/// The daemon went away while the name of a card was typed: Enter keeps the field and the text, and
+/// saves it once the daemon is back. Esc still cancels.
+#[gpui::test]
+fn a_cards_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    sent(&wb, cx);
+    let card = crate::viewer::view_win(1);
+    let open = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| t.start_rename(card, w, cx));
+        draw(cx);
+    };
+    open(cx);
     cx.simulate_input("Planner");
     let online = |cx: &mut VisualTestContext, on| {
         wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = on)
@@ -466,9 +521,13 @@ fn a_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
     online(cx, true);
     cx.simulate_keystrokes("enter");
     assert_eq!(typed(cx), None);
-    assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 1, item: Some(i), .. }] if i.title == "Planner"),
+        "{calls:?}"
+    );
 
-    double_click(cx, tab);
+    open(cx);
     cx.simulate_input("Other");
     online(cx, false);
     cx.simulate_keystrokes("enter escape");

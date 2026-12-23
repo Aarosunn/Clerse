@@ -387,8 +387,17 @@ pub struct Model {
     /// The `view.create`s of texts by another window that ours went over, until each is made;
     /// whether it is on its way.
     other_texts: Vec<(Call, bool)>,
-    /// What has to go out for those two.
+    /// What has to go out for those two, and for `again`.
     pub(crate) view_calls: Vec<Call>,
+    /// Values the user set that did not get to the daemon, or nobody knows (`state::lost`).
+    again: Vec<lost::Again>,
+    /// Other calls that got no answer, until a list tells whether they were done.
+    lost_clicks: Vec<lost::LostClick>,
+    /// Those that were not since the connection broke, and whether that is sure.
+    lost_said: Vec<(&'static str, bool)>,
+    /// Names of chats and branches the daemon refused, for their fields; whether it was the one in
+    /// the tab.
+    pub(crate) names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
     abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
@@ -655,6 +664,10 @@ impl Model {
             sent_words: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
+            again: vec![],
+            lost_clicks: vec![],
+            lost_said: vec![],
+            names_back: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -1097,6 +1110,7 @@ mod folder;
 mod heard;
 mod keys;
 pub mod looks;
+mod lost;
 mod nav;
 pub mod no_daemon;
 mod notes;

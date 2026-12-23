@@ -89,6 +89,13 @@ impl Entry {
     pub fn id(&self) -> u64 {
         self.id
     }
+
+    /// The step is calls to the daemon alone, and each `is` such a one.
+    pub fn only_calls(&self, is: impl Fn(&Call) -> bool) -> bool {
+        self.local.is_none()
+            && self.placements.is_none()
+            && self.undo.iter().chain(&self.redo).all(is)
+    }
 }
 
 /// What a canvas step does in the UI; the workbench applies it ([`Entry::local`]).
@@ -573,6 +580,32 @@ impl Undo {
         self.refused.take()
     }
 
+    /// The entry the call in flight as request `req` carries.
+    pub fn entry_of(&self, req: u64) -> Option<u64> {
+        self.in_flight.get(&req).map(|k| k.entry)
+    }
+
+    /// The entry the handed-out call of `token` carries.
+    pub fn entry_waiting(&self, token: Token) -> Option<u64> {
+        let mut unsent = self.unsent.iter();
+        unsent.find(|(t, ..)| *t == token).map(|(.., k)| k.entry)
+    }
+
+    pub fn entry(&self, id: u64) -> Option<&Entry> {
+        let mut all = (self.stacks.values()).flat_map(|st| st.done.iter().chain(&st.undone));
+        all.find(|e| e.id == id)
+    }
+
+    /// Request `req` got no answer, but it goes out again: its entry stays where it is.
+    pub fn goes_again(&mut self, req: u64) {
+        self.in_flight.remove(&req);
+    }
+
+    /// The same for a call that was not written.
+    pub fn waits_again(&mut self, token: Token) {
+        self.take_unsent(token);
+    }
+
     /// Request `req` will never be answered (the socket closed with it in flight).
     pub fn lost(&mut self, req: u64) {
         if let Some(k) = self.in_flight.remove(&req) {
@@ -665,7 +698,8 @@ impl Undo {
         }
     }
 
-    fn drop_entry(&mut self, id: u64) {
+    /// Entry `id` is no step any more.
+    pub fn drop_entry(&mut self, id: u64) {
         for st in self.stacks.values_mut() {
             st.done.retain(|e| e.id != id);
             st.undone.retain(|e| e.id != id);

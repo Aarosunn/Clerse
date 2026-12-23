@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use lost::Of;
 use std::path::Path;
 
 /// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
@@ -116,6 +117,7 @@ impl Model {
     /// The accounts are `accounts` now: every project's agents are read again.
     pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
         self.accounts = accounts;
+        self.heard_of(|of| matches!(of, Of::Account(_)));
         let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
             .chain(self.project)
             .collect();

@@ -743,6 +743,7 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.shown_edit_back(window, cx);
+        self.names_back(window, cx);
         self.unsent_back(window, cx);
         self.sync_views_popup(cx);
         self.sync_side_list(cx);

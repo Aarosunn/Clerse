@@ -10,6 +10,7 @@ mod chats;
 mod daemon;
 mod folder;
 mod keys;
+mod lost;
 mod menu;
 mod moved_shell;
 mod notes;
