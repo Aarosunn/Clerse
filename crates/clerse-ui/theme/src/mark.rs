@@ -899,11 +899,11 @@ mod tests {
         let c = point(px(823.), px(386.));
         let area = |path: Path<Pixels>| -> f32 {
             let corners: Vec<_> = path.corners().collect();
-            let twice = |[a, b, c]: [Point<Pixels>; 3]| {
+            let twice = |&[a, b, c]: &[Point<Pixels>; 3]| {
                 let ([ab, ac], f) = ([b - a, c - a], |v: Pixels| f32::from(v));
                 f(ab.x) * f(ac.y) - f(ab.y) * f(ac.x)
             };
-            let areas = (corners.chunks_exact(3)).map(|t| twice([t[0], t[1], t[2]]).abs());
+            let areas = corners.as_chunks().0.iter().map(|t| twice(t).abs());
             areas.sum::<f32>() / 2.
         };
         let back = |t| back_pose(t, &WorkEnd::rest());
