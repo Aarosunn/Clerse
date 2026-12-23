@@ -108,6 +108,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
+    /// See [`App::view_changes`].
+    view_changes: Mutex<()>,
     /// See [`App::account_changes`].
     account_changes: Mutex<()>,
     /// See [`App::commands_changes`].
@@ -347,6 +349,13 @@ impl App {
     /// overtake a newer one. Taken before the store lock, never inside it.
     pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         in_time::lock(&self.workspace_changes)
+    }
+
+    /// Hold from reading a View to telling what it is now, so that no client hears of one after its
+    /// delete, and no change is written over another. Taken after [`App::clear_changes`], before the
+    /// store lock.
+    pub(crate) fn view_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        in_time::lock(&self.view_changes)
     }
 
     /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
@@ -638,6 +647,7 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
+            view_changes: Mutex::new(()),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
