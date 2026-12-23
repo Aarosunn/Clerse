@@ -279,10 +279,9 @@ impl Pool {
     /// Something became idle, or a setting changed. With no budget all idle ones end here; else
     /// [`keep`] looks what they use. Another time limit counts for those that are idle already.
     pub(crate) fn trim(&self, app: &App) {
-        self.idle_for.send_if_modified(|now| {
-            let set = idle_for(app);
-            std::mem::replace(now, set) != set
-        });
+        if let Some(set) = idle_for(app) {
+            (self.idle_for).send_if_modified(|now| std::mem::replace(now, set) != set);
+        }
         if budget(app) == 0 {
             let evicted = over_budget(&mut self.idle(), 0, &HashMap::new());
             drop(evicted);
@@ -424,27 +423,22 @@ async fn keep(app: Arc<App>) {
     }
 }
 
-fn setting_u64(app: &App, key: &str) -> Option<u64> {
-    app.store
-        .get_setting("global", key)
-        .ok()
-        .flatten()?
-        .as_u64()
+/// `global/<key>`, or `default` if it is not set. `None`: it cannot be read.
+fn setting(app: &App, key: &str, default: u64) -> Option<u64> {
+    let set = app.store.global(key);
+    let set = set.inspect_err(|e| eprintln!("clerse-daemon: {e}")).ok()?;
+    Some(set.unwrap_or(default))
 }
 
-/// In bytes.
+/// In bytes. While the setting cannot be read, no process ends for its memory.
 fn budget(app: &App) -> u64 {
-    setting_u64(app, "live_memory_mb")
-        .unwrap_or(DEFAULT_MEMORY_MB)
-        .min(MAX_MEMORY_MB)
-        * 1024
-        * 1024
+    let set = setting(app, "live_memory_mb", DEFAULT_MEMORY_MB);
+    set.map_or(u64::MAX, |mb| mb.min(MAX_MEMORY_MB) * 1024 * 1024)
 }
 
-fn idle_for(app: &App) -> Duration {
-    Duration::from_secs(
-        setting_u64(app, "live_idle_secs").map_or(DEFAULT_IDLE_SECS, |n| n.clamp(1, 86_400)),
-    )
+fn idle_for(app: &App) -> Option<Duration> {
+    let set = setting(app, "live_idle_secs", DEFAULT_IDLE_SECS)?;
+    Some(Duration::from_secs(set.clamp(1, 86_400)))
 }
 
 /// Whose session is parked: where what it says while idle belongs.

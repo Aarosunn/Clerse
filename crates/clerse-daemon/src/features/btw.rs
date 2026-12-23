@@ -83,6 +83,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     // That of the forked session: another agent may have gone on since.
     let forked = fork.resume_node.unwrap_or(node_id);
     let task_list = task_list_id(app, forked, epoch, fork.account)?;
+    let agent_tools = agent_tools::offered(app)?;
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -122,7 +123,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         purpose: Purpose::Aside,
         chat_key: task_list,
         // As its chat: another list of tools loses the prompt cache. Its key opens none of them.
-        agent_tools: agent_tools::offered(app),
+        agent_tools,
         own_settings,
     };
     let run = Run {

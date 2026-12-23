@@ -319,6 +319,27 @@ async fn a_budget_of_nothing_keeps_none() {
     until(|| !app.live.kept.load(Ordering::Relaxed)).await;
 }
 
+/// The user allowed more than the default: that is not forgotten while the settings cannot be read.
+#[tokio::test(start_paused = true)]
+async fn settings_that_cannot_be_read_end_no_session() {
+    let mb = |bytes: u64| bytes / 1024 / 1024;
+    let size = (DEFAULT_MEMORY_MB + 1) * 1024 * 1024;
+    let set = [("live_memory_mb", mb(size) + 1), ("live_idle_secs", 86_400)];
+    let (_dir, app, _sizes) = sized(&set, &[(10, size)]);
+    let script = parked(&app, 1, 10);
+    a_look_later().await;
+    app.store.hide_table("settings", true);
+    app.live.trim(&app);
+    tokio::time::sleep(Duration::from_secs(2 * DEFAULT_IDLE_SECS)).await;
+    assert!(script.open());
+    app.store.hide_table("settings", false);
+    (app.store
+        .set_setting("global", "live_memory_mb", &mb(size - 1).into()))
+    .unwrap();
+    a_look_later().await;
+    until(|| !script.open()).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_idle_session_ends_after_an_hour() {
     let (_dir, app) = app(&[]);

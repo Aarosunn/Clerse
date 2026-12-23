@@ -212,7 +212,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         .ok_or_else(|| not_found("the workspace is gone"))?;
     // `None`: the question is asked at the reply that starts it, and only its CLI waits for that.
     let own_settings = folder::for_agent(app, &project, cli.driver)?;
-    let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
+    let slot = app.claim_agent(parent.id, max_agents(app)?)?; // any early return frees it
 
     let agent = Agent {
         id: 0, // the store gives it, and the chat

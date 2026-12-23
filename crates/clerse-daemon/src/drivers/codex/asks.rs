@@ -409,7 +409,7 @@ pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
         No::Away if by_agent => Some(format!("One of your agents asked something. {AWAY}")),
         No::Away => Some(AWAY.into()),
         // Of a deadline Codex would hear that the user said something.
-        No::Plain | No::Unanswered | No::TimedOut | No::TooMany => None,
+        No::Plain | No::Unanswered | No::TimedOut | No::TooMany | No::NoDeadline => None,
     }
 }
 
