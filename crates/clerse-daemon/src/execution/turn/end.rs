@@ -2,7 +2,7 @@ use super::{Then, Turn, per_turn_cost};
 use crate::data::store::now_ms;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
-use crate::features::{accounts, context};
+use crate::features::{accounts, changed, context};
 use clerse_protocol::{AgentStatus, EndReason, Event, NodeStatus, RpcError, TurnUsage};
 use tokio::time::Instant;
 
@@ -186,6 +186,10 @@ impl Turn {
     }
 
     fn end_with(&mut self, ended: Event) {
+        if let Some(watch) = self.changes.take() {
+            let tools = self.node.content.tools.iter().chain(self.agents.tools());
+            self.found = Some(watch.end(changed::edited(tools, &self.setup.cwd)));
+        }
         self.app.store.to_disk().notify_one();
         let app = self.app.clone();
         let _order = app.clear_changes();

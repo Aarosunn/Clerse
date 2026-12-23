@@ -50,6 +50,80 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
     (wb, cx)
 }
 
+#[gpui::test]
+fn a_file_that_only_a_command_changed_in_one_window_is_warned_about_on_both_sides(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let mut r2 = said(2, Some(1), Role::Assistant, "A clamped field");
+    r2.content.tools = vec![edit("src/views/input.rs", 1)];
+    let mut r4 = said(4, Some(3), Role::Assistant, "Bash 30 s");
+    r4.content.changed_files = Some(clerse_protocol::ChangedFiles {
+        paths: vec!["/w/notes.txt".into(), "/w/src/views/input.rs".into()],
+        shared: false,
+    });
+    let nodes = vec![
+        said(1, None, Role::User, "Make the timeout configurable"),
+        r2,
+        heads_branch(said(3, Some(2), Role::User, "Try a table keyed by tool")),
+        r4,
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(json!(CanvasLayout::default())),
+    );
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let (edit_row, changed) = wb.read_with(cx, |t, _| {
+        let items = |id: WinId| {
+            let w = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!()
+            };
+            items.clone()
+        };
+        let (chat, branch) = (items(1), items(3));
+        let edit_row = chat.iter().find_map(|i| match i {
+            Item::Tool(r) => Some(r.clone()),
+            _ => None,
+        });
+        let changed = branch.iter().enumerate().find_map(|(at, i)| match i {
+            Item::Changed(c) => Some((at, c.clone())),
+            _ => None,
+        });
+        (
+            edit_row.unwrap(),
+            changed.expect("the branch shows what its commands changed"),
+        )
+    });
+    let (at, changed) = changed;
+    assert_eq!(changed.row.verb, crate::derive::CHANGED_BY_COMMANDS);
+    assert_eq!(changed.row.target, "notes.txt, input.rs");
+    assert_eq!(changed.paths, ["notes.txt", "src/views/input.rs"]);
+    assert_eq!(
+        changed.row.also.as_ref().map(|a| a.win),
+        Some(1),
+        "the branch names the chat"
+    );
+    assert_eq!(
+        edit_row.also.as_ref().map(|a| a.win),
+        Some(3),
+        "and the chat's edit row names the branch"
+    );
+    seen_from_300(&wb, cx);
+    land_rows(&wb, cx);
+    cx.next_frame();
+    let row = cx.debug_bounds("reply-changed").expect("drawn");
+    let also = cx
+        .debug_bounds(Box::leak(format!("also-3-{at}-0").into_boxed_str()))
+        .expect("with its mark");
+    assert!(row.intersects(&also), "{row:?} {also:?}");
+}
+
 fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<usize> {
     wb.read_with(cx, |t, cx| t.windows[&win].read(cx).flash)
 }

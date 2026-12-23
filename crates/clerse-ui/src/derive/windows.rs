@@ -453,6 +453,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
                 }
+                let folder = model.current_project().map_or("", |p| &p.path);
+                if let Some(c) = changed_row(n, folder) {
+                    push(&mut items, Item::Changed(c));
+                }
                 if let Left::Open(q) = left {
                     // The label goes out as the user's own words: nothing in it stays unseen.
                     let options = q.options.iter().map(|(label, _)| plain_line(label));

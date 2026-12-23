@@ -486,6 +486,7 @@ It reads the prompt line (requests before it are answered, as the real CLI does)
 - `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
 - `FAKE_CODEX_REFUSE`: those that are always refused.
 - `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.
+- `FAKE_CODEX_WRITES`: the files each `turn/start` on a thread of `thread/start` writes (a fork's, a side question's, writes nothing), as a command of that turn would: turns apart by `;`, files by `,`, relative to the thread's `cwd` (`a.txt;;b.txt,c.txt`: the first turn writes `a.txt`, the second nothing). It writes them 30 ms after the `turn/start` came, and each says which turn it was.
 - `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
 
 A recording is cut into steps: one line the client sent, and all that Codex wrote until the client's next line. A line on stdin plays the first unplayed step with the same method (one for the same thread first), under the request's own id. So a client may leave out steps or mix two threads, but it gets a turn's rest only by doing what the recording did (answer the ask, interrupt, steer).
