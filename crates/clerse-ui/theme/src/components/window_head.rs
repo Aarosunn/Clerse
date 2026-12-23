@@ -319,30 +319,10 @@ impl Head {
                 self.pill,
                 self.clay,
             ))
-            .children(age.map(|m| {
-                let age = mono(if full_tab { TYPE_TAB_META } else { TYPE_META }, TAB_AGE)
-                    .when(self.clay, |d| d.text_color(color(CLAY_INK)))
-                    .flex_none()
-                    .opacity(TAB_AGE_OPACITY)
-                    .line_height(u(AGE_LINE))
-                    .whitespace_nowrap()
-                    .debug_selector(|| "tab-age".into())
-                    .child(m);
-                // Whole or not at all: with too little room it wraps to a second line, which is
-                // out of sight. (An item wraps only after another one: the empty one, a line high.)
-                div()
-                    .debug_selector(|| "tab-age-room".into())
-                    .min_w_0()
-                    .h(u(AGE_LINE))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_wrap()
-                    .map(|mut d| {
-                        d.style().flex_shrink = Some(META_SHRINK);
-                        d
-                    })
-                    .child(div().flex_none().h_full())
-                    .child(age)
+            .children(age.map(|text| super::whole_text::WholeText {
+                text,
+                size: if full_tab { TYPE_TAB_META } else { TYPE_META },
+                ink: color(if self.clay { CLAY_INK } else { TAB_AGE }).opacity(TAB_AGE_OPACITY),
             }))
             .children(self.time.as_ref().map(|t| {
                 let t = tab_time(big, t);
@@ -407,9 +387,6 @@ impl Head {
         }
     }
 }
-
-/// The line a chat's age stands on in its tab.
-const AGE_LINE: f32 = 18.;
 
 /// The buttons at the right end of a head.
 #[derive(Clone, PartialEq)]

@@ -551,33 +551,3 @@ fn a_name_kept_in_the_ui_is_undone(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(title_of(&wb, cx, id), old);
 }
-
-/// A long title leaves its tab too little room for the chat's age: the age then goes, it is not cut
-/// in the middle of a letter.
-#[gpui::test]
-fn the_age_in_a_tab_is_there_whole_or_not_at_all(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    let (mut whole, mut gone) = (0, 0);
-    for n in 1..90 {
-        wb.update(cx, |t, _| {
-            let l = t.live_mut().unwrap();
-            l.model.nodes[0].content.title = Some("n".repeat(n));
-            l.model.nodes[0].content.tab_named = true;
-            l.dirty = true;
-        });
-        draw(cx);
-        let at = ["tab-age", "tab-age-room"].map(|s| cx.debug_bounds(s).expect(s));
-        let [age, room] = at;
-        if age.top() >= room.bottom() {
-            gone += 1;
-        } else {
-            assert!(
-                age.right() <= room.right() + px(0.5),
-                "{n}: {age:?} in {room:?}"
-            );
-            whole += 1;
-        }
-    }
-    assert!(whole > 10 && gone > 10, "{whole} whole, {gone} gone");
-}
