@@ -472,7 +472,12 @@ async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart(
 
     let before: Vec<clerse_protocol::SlashCommand> =
         serde_json::from_value(c.call("chat.commands", json!({"node_id": root})).await).unwrap();
-    assert!(before.is_empty());
+    let terminal =
+        clerse_protocol::CLAUDE_TERMINAL_ONLY.map(clerse_protocol::SlashCommand::terminal_only);
+    assert_eq!(
+        before, terminal,
+        "before any process: what needs Claude's terminal"
+    );
 
     let started = c
         .call("turn.send", json!({"node_id": root, "prompt": "hi"}))

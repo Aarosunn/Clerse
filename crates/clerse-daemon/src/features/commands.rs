@@ -6,7 +6,9 @@ use crate::drivers::event::{CommandMeta, CommandsLine};
 use crate::errors::{internal, not_found};
 use crate::execution::start::root_of;
 use crate::features::accounts;
-use clerse_protocol::{AccountId, Event, NodeId, ProjectId, RpcError, SlashCommand};
+use clerse_protocol::{
+    AccountId, CLAUDE_TERMINAL_ONLY, Driver, Event, NodeId, ProjectId, RpcError, SlashCommand,
+};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy)]
@@ -63,7 +65,17 @@ pub(crate) fn from_init(
             terminal_only: term_set.contains(name),
         });
     }
-    out
+    out.retain(|c| c.terminal_only || !CLAUDE_TERMINAL_ONLY.contains(&c.name.as_str()));
+    with_terminal_only(out)
+}
+
+fn with_terminal_only(mut commands: Vec<SlashCommand>) -> Vec<SlashCommand> {
+    for name in CLAUDE_TERMINAL_ONLY {
+        if !commands.iter().any(|c| c.name == name) {
+            commands.push(SlashCommand::terminal_only(name));
+        }
+    }
+    commands
 }
 
 pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<SlashCommand> {
@@ -177,7 +189,12 @@ pub(crate) fn list(
         Some(id) => accounts::cli(app, id)?.account,
         None => own.account_id,
     };
-    load(app, Whose { chat_root, account }).map_err(internal)
+    let stored = load(app, Whose { chat_root, account }).map_err(internal)?;
+    let claude = accounts::cli(app, account).is_ok_and(|c| c.driver == Driver::Claude);
+    Ok(match stored.is_empty() && claude {
+        true => with_terminal_only(stored),
+        false => stored,
+    })
 }
 
 #[cfg(test)]
@@ -203,9 +220,14 @@ mod tests {
             &[s("doctor")],
             &prev,
         );
+        let rest: Vec<_> = (CLAUDE_TERMINAL_ONLY.into_iter())
+            .filter(|&n| n != "doctor")
+            .map(SlashCommand::terminal_only)
+            .collect();
+        assert_eq!(out[4..], rest, "the ones the CLI leaves out, marked");
         assert_eq!(
-            out,
-            vec![
+            out[..4],
+            [
                 SlashCommand {
                     name: "compact".into(),
                     description: Some("Free up context".into()),
@@ -239,8 +261,18 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_needs_the_terminal_is_marked_though_the_cli_did_not() {
+        let out = from_init(&[s("config"), s("verify")], &[], &[], &[]);
+        let names: Vec<_> = out.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names[0], "verify");
+        assert_eq!(names[1..], CLAUDE_TERMINAL_ONLY);
+        assert!(out[1..].iter().all(|c| c.terminal_only));
+    }
+
+    #[test]
     fn apply_changed_enriches_existing_adds_new_and_is_idempotent() {
         let init = from_init(&[s("compact"), s("verify")], &[s("verify")], &[], &[]);
+        let init: Vec<_> = init.into_iter().filter(|c| !c.terminal_only).collect();
         let meta = vec![
             CommandMeta {
                 name: "verify".into(),

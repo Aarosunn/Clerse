@@ -200,6 +200,10 @@ impl Workbench {
             ),
             _ => (&[][..], "Claude"),
         };
+        let commands = match (commands.is_empty(), key.driver) {
+            (true, Driver::Claude) => &slash::BEFORE_ANY_PROCESS[..],
+            _ => commands,
+        };
         let rows: std::sync::Arc<[slash::Row]> =
             slash::slash_rows(commands, key.driver, who).into();
         let rev = self

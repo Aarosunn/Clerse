@@ -688,6 +688,37 @@ pub struct SlashCommand {
     pub terminal_only: bool,
 }
 
+/// Claude's commands that need its terminal UI. The CLI's own `init.terminal_slash_commands`
+/// leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`); the daemon marks these.
+pub const CLAUDE_TERMINAL_ONLY: [&str; 14] = [
+    "login",
+    "logout",
+    "memory",
+    "config",
+    "doctor",
+    "mcp",
+    "permissions",
+    "plan",
+    "resume",
+    "hooks",
+    "ide",
+    "terminal-setup",
+    "vim",
+    "exit",
+];
+
+impl SlashCommand {
+    pub fn terminal_only(name: &str) -> Self {
+        SlashCommand {
+            name: name.into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatus {
