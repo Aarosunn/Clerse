@@ -1116,6 +1116,7 @@ impl Model {
             self.status = "select a message to ask about".into();
         } else {
             self.set_mode(Mode::Insert);
+            self.keys_to_box = true;
             self.btw_armed = true;
             self.status = "side question: type it, Enter asks, Esc cancels".into();
         }
@@ -1155,6 +1156,7 @@ impl Model {
             .and_then(|n| n.content.description.clone())
             .unwrap_or_default();
         self.set_mode(Mode::Insert);
+        self.keys_to_box = true;
         self.prompt.set(&current);
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();

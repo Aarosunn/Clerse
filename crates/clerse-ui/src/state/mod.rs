@@ -451,6 +451,9 @@ pub struct Model {
     /// Turns and side questions whose answer died with the connection: the next `node.list` or
     /// `aside.list` tells whether the daemon has them.
     lost_sends: Vec<(TurnOut, Call)>,
+    /// The user did something whose next words go in the text box: it takes the keys from any other
+    /// field.
+    pub(crate) keys_to_box: bool,
     /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
     /// ([`Model::shown_edit_back`]).
     shown_edits_out: Vec<(NodeId, String)>,
@@ -643,6 +646,7 @@ impl Model {
             turns_out: Vec::new(),
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
+            keys_to_box: false,
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),

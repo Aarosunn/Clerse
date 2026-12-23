@@ -158,6 +158,7 @@ impl Model {
     pub(super) fn focus_composer_over_card(&mut self) {
         self.leave_modal();
         self.enter_mode(Mode::Insert);
+        self.keys_to_box = true;
     }
 
     /// The text box got the keys (`typing`) or the canvas did, by a click: the mode follows, so the

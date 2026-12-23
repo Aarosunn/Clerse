@@ -21,6 +21,10 @@ pub(crate) struct MsgEdit {
 }
 
 impl MsgEdit {
+    pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.editor.read(cx).focus.is_focused(window)
+    }
+
     pub(crate) fn win(&self) -> WinId {
         self.win
     }
@@ -327,7 +331,7 @@ impl Workbench {
     pub(crate) fn msg_edit_focused(&self, window: &Window, cx: &App) -> bool {
         self.msg_edit
             .as_ref()
-            .is_some_and(|e| e.editor.read(cx).focus.is_focused(window))
+            .is_some_and(|e| e.focused(window, cx))
     }
 
     /// An arrow of counter `k` beside message `item` of `win`: show the version beside the shown one,

@@ -206,10 +206,21 @@ impl Workbench {
             self.path_input.clone(),
             self.focus.clone(),
         );
-        // An open popover or field keeps the keys (Enter there must not send the composer's text).
-        let popover =
-            self.controls.open.is_some() || self.renaming.is_some() || self.about_edit.is_some();
+        // Whatever else has the focus (an editor, a rename, the btw box) keeps it: this runs with
+        // each piece of a reply, and what is typed there must not go to the composer.
+        let ours = [&input.read(cx).focus, &path_input.read(cx).focus, &canvas];
+        let mut elsewhere = window.focused(cx).is_some_and(|f| !ours.contains(&&f));
+        // Not an editor that stayed behind in another workspace.
+        let mut away = self.left.values().filter_map(|l| l.edit.as_ref());
+        if away.any(|e| e.focused(window, cx)) {
+            window.focus(&canvas);
+            elsewhere = false;
+        }
+        // An open popover's keys are the canvas's.
+        let popover = self.controls.open.is_some();
         let Some(l) = self.live_mut() else { return };
+        // The user asked for the box (a new chat, a branch).
+        elsewhere &= !std::mem::take(&mut l.model.keys_to_box);
         l.dirty = true;
         // Waiting's `c` (a view action, like the folder picker).
         if let Some(text) = l.model.clipboard.take() {
@@ -233,7 +244,7 @@ impl Workbench {
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
         match l.model.mode {
-            _ if popover => {}
+            _ if popover || elsewhere => {}
             Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone()),
             Mode::AddProject if !in_path => {
                 let text = l.model.path_input.text.clone();
