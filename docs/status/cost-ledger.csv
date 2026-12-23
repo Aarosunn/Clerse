@@ -64,3 +64,5 @@ date,test,model,total_cost_usd
 2026-12-23T08:28:00,v0.2.0 RC R46 three processes without a last result at their cap,haiku,1.500000
 2026-12-23T08:28:00,v0.2.0 RC R45 retest auto and bypass,haiku,0.015862
 2026-12-23T08:28:00,v0.2.0 RC stop with two agents and the note once,haiku,0.019737
+2026-12-23T08:43:00,v0.2.0 RC R46 stopped agents before the change of mode,haiku,0.500683
+2026-12-23T08:43:00,v0.2.0 RC R46 named notice two runs,haiku,1.002799
