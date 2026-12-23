@@ -439,12 +439,16 @@ impl Workbench {
         if moving {
             window.request_animation_frame();
         }
-        let pose = self.splash.as_ref().and_then(|s| {
-            let at = s.frozen().or(moving.then(|| s.seconds(now)));
-            at.map(mark::launch_pose)
-        });
-        let m = mark(u(190.)).pose(pose);
-        let skippable = self.splash.as_ref().is_some_and(|s| s.skippable(now));
+        let late = match splash.until_late(now) {
+            Some(left) if !moving => {
+                self.splash_redraw.after(left, window, cx);
+                false
+            }
+            left => left.is_none(),
+        };
+        let m = mark(u(190.)).pose(splash.pose(now));
+        let skippable = splash.skippable(now);
+        let says = ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon");
         let el = div()
             .id("splash")
             .debug_selector(|| if skippable { "splash" } else { "splash-busy" }.into())
@@ -466,11 +470,14 @@ impl Workbench {
             .justify_center()
             .gap(u(10.))
             .child(m)
-            .child(
-                div()
-                    .h(u(18.))
-                    .child(ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")),
-            );
+            .child(div().h(u(18.)).when(late, |line| {
+                line.child(motion::play(
+                    says.debug_selector(|| "splash-says".into()),
+                    "splash-says",
+                    motion::TURN_TIME,
+                    gpui::Styled::opacity,
+                ))
+            }));
         Some(match phase {
             SplashPhase::Leaving => motion::play(el, "splash-out", motion::SPLASH_OUT, |d, e| {
                 d.opacity(1. - e)

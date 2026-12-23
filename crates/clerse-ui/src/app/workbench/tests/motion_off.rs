@@ -20,12 +20,8 @@ fn a_splash_under_way_ends_when_motion_goes_off(cx: &mut TestAppContext) {
     let shows = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.splash.is_some());
     for loaded in [true, false] {
         desktop_asks(false);
-        wb.update(cx, |t, cx| {
-            t.live_mut().unwrap().model.loaded = loaded;
-            t.show_splash(cx);
-        });
-        draw(cx);
-        cx.next_frame();
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.loaded = loaded);
+        show_splash(&wb, cx);
         assert_eq!(shows(cx), !clerse_theme::motion::disabled() || !loaded);
         desktop_asks(true);
         draw(cx);

@@ -8,7 +8,7 @@ fn start(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     let mut m = Model::new(FOLDER);
     m.start_in_folder(FOLDER.into());
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
-    wb.update(cx, super::super::Workbench::show_splash);
+    show_splash(&wb, cx);
     draw(cx);
     (wb, cx)
 }

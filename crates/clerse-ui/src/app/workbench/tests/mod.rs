@@ -232,6 +232,16 @@ fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     sent(wb, cx);
 }
 
+fn show_splash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        t.show_splash(cx);
+        cx.notify();
+    });
+    draw(cx);
+    cx.next_frame();
+    cx.next_frame();
+}
+
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

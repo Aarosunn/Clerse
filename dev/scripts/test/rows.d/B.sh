@@ -479,14 +479,14 @@ row_S6() {
 row_S5() {
   b_ew || return 1
   b_launch_splash || { fail "no window"; return 1; }
-  sleep 1.2
+  sleep 0.5
   local a b
-  a=$(snap sp-a); sleep 1.2; b=$(snap sp-b)
-  [ "$(ae "$a" "$b")" -gt 100 ] || { fail "the splash did not animate between 1.2 s and 2.4 s ($(ae "$a" "$b") px)"; return 1; }
-  hub_up && { fail "the Hub showed during the splash"; return 1; }
-  pointer_click 800 500; sleep 0.5
+  a=$(snap sp-a); sleep 0.6; b=$(snap sp-b)
+  pointer_click 800 500
+  [ "$(ae "$a" "$b")" -gt 100 ] || { fail "the splash did not animate between 0.5 s and 1.1 s ($(ae "$a" "$b") px)"; return 1; }
+  ocr "$b" "$H_SIDE" | grep -qi Collections && { fail "the Hub showed during the splash"; return 1; }
   wait_text 6 Collections "$H_SIDE" || { fail "a click did not skip the splash: $(screen_text)"; return 1; }
-  row_msg="the splash animated for at least 2.4 s with no Hub behind it; a click skipped it and the Hub came up"
+  row_msg="the splash animated for at least 1.1 s with no Hub behind it; a click skipped it and the Hub came up"
 }
 
 b_register S9 S11 S12 S17 S18 S20 S21 S22 S23 S24

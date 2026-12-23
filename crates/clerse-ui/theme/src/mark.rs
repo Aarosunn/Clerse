@@ -44,7 +44,7 @@ impl MarkPose {
     }
 }
 
-// The launch: appear, a pause, rotate away, appear again, settle. Angles are degrees, clockwise
+// The launch: appear, a pause in which the eye turns, rotate away, and again. Angles are degrees, clockwise
 // from +x (y is down); lengths are mark units (SVG units / 218).
 
 const SVG: f32 = 218.;
@@ -57,24 +57,23 @@ const TIP_SWELL_DEG: f32 = 26.;
 const HEAD: (f32, f32) = (44., 350.);
 const TAIL: (f32, f32) = (10., 336.);
 const APPEAR: f32 = 1.4;
-const HOLD: f32 = 0.75;
+const HOLD: f32 = 1.4;
 const VANISH: f32 = 1.15;
-pub const LAUNCH_SECS: f32 = APPEAR + HOLD + VANISH + APPEAR + 0.9;
+const SPIN: f32 = VANISH + APPEAR + HOLD;
 const WAVE_HEIGHT_SHARE: f32 = 0.04;
 const WAVE_SECS: f32 = 2.6;
 const WAVE_CYCLES_BETWEEN_BUDS: f32 = 0.17;
-const DIP: f32 = 9. / SVG;
-const TURN: f32 = 2.6;
-const BUD_BOOST: f32 = 3.;
 const HOVER_HALF: f32 = 1.5;
 const BOB: f32 = 0.054;
 const TILT: f32 = 1.9;
 const EYE_BOB: f32 = 0.008;
 const EYE_TILT: f32 = 5.;
 const EYE_C: Pt = [(320.1 - 256.) / SVG, (251.2 - 256.) / SVG];
-const SETTLED: f32 = LAUNCH_SECS - 0.5;
+const EYE_FIRST: f32 = APPEAR + 0.05;
 const EYE_PER: f32 = 1.5;
 const EYE_MOVE: f32 = 1.25;
+pub const ONE_SPIN: f32 = EYE_FIRST + EYE_MOVE;
+pub const NEXT_SPIN: f32 = APPEAR + HOLD;
 const WIND_UP_DEG: f32 = 22.;
 const WIND_UP_SHARE: f32 = 0.30;
 
@@ -197,31 +196,38 @@ fn appear(t: f32, from: f32, to: f32, small: f32) -> Frame {
 }
 
 fn frame(t: f32) -> Frame {
-    if t < APPEAR + HOLD {
+    if t < NEXT_SPIN {
         return appear(t, -180., 0., 0.6);
     }
-    if t < APPEAR + HOLD + VANISH {
-        let e = clamp01((t - APPEAR - HOLD) / VANISH).powi(2);
-        let tail = TAIL.0 + (TAIL.1 - TAIL.0) * e;
-        return Frame {
-            head: 1000.,
-            tail,
-            rot: 170. * e,
-            scale: 1. - 0.15 * e,
-            grow: BUD_CENTRES_DEG.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
-            alpha: 1. - smooth(clamp01((e - 0.8) / 0.2)),
-        };
+    let into = (t - NEXT_SPIN) % SPIN;
+    if into >= VANISH {
+        return appear(into - VANISH, 170., 360., 0.85);
     }
-    appear(t - APPEAR - HOLD - VANISH, 170., 360., 0.85)
+    let e = (into / VANISH).powi(2);
+    let tail = TAIL.0 + (TAIL.1 - TAIL.0) * e;
+    Frame {
+        head: 1000.,
+        tail,
+        rot: 170. * e,
+        scale: 1. - 0.15 * e,
+        grow: BUD_CENTRES_DEG.map(|u| 1. - smooth(clamp01((tail - (u - 46.)) / 24.))),
+        alpha: 1. - smooth(clamp01((e - 0.8) / 0.2)),
+    }
 }
 
-fn lively(t: f32) -> f32 {
-    let x = (t - APPEAR + 0.1) / (HOLD + 0.1);
-    if x <= 0. || x >= 1. {
-        0.
-    } else {
-        (PI * x).sin().powi(2)
+pub fn rest_after(seconds: f32) -> f32 {
+    if seconds <= ONE_SPIN {
+        return ONE_SPIN;
     }
+    let into = (seconds - ONE_SPIN) % SPIN;
+    let away = NEXT_SPIN - ONE_SPIN;
+    let spun = away + VANISH + APPEAR;
+    let wait = match into {
+        _ if into <= away => 0.,
+        _ if into <= spun => spun - into,
+        _ => SPIN - into,
+    };
+    seconds + wait
 }
 
 fn quarter(x: f32) -> (f32, f32) {
@@ -239,12 +245,12 @@ fn quarter(x: f32) -> (f32, f32) {
     }
 }
 
-fn eye_spin(t: f32) -> (f32, f32) {
+fn eye_spin(t: f32, per: f32) -> (f32, f32) {
     if t <= 0. {
         return (0., 1.);
     }
-    let n = (t / EYE_PER).floor();
-    let (d, s) = quarter(((t - n * EYE_PER) / EYE_MOVE).min(1.));
+    let n = (t / per).floor();
+    let (d, s) = quarter(((t - n * per) / EYE_MOVE).min(1.));
     (n * 90. + d, s)
 }
 
@@ -281,31 +287,24 @@ fn body_points(k: &Frame, grow: &[f32; 5], then: impl Fn(Pt) -> Pt) -> Vec<Pt> {
         .collect()
 }
 
-fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
-    let t = seconds.max(0.);
-    let k = frame(t.min(LAUNCH_SECS));
-    let e = lively(t);
-    let boost = 1. + BUD_BOOST * e;
+fn hover(seconds: f32) -> f32 {
+    (PI * seconds / HOVER_HALF).cos()
+}
+
+fn posed(k: &Frame, t: f32, (deg, size): (f32, f32), hover: f32) -> MarkPose {
     let grow: [f32; 5] = std::array::from_fn(|b| {
         let v = k.grow[b];
         let phase = 2. * PI * (t / WAVE_SECS - b as f32 * WAVE_CYCLES_BETWEEN_BUDS);
-        v * (1. + WAVE_HEIGHT_SHARE * boost * phase.sin() * v.min(1.).powi(2))
+        v * (1. + WAVE_HEIGHT_SHARE * phase.sin() * v.min(1.).powi(2))
     });
-    let c = if hover {
-        (PI * t / HOVER_HALF).cos()
-    } else {
-        0.
-    };
-    let body = body_points(&k, &grow, |p| {
-        let p = place(p, RING, TURN * e, 1., [0., DIP * e]);
-        place(p, RING, -TILT * c, 1., [0., -BOB * c])
+    let body = body_points(k, &grow, |p| {
+        place(p, RING, -TILT * hover, 1., [0., -BOB * hover])
     });
-    let (deg, size) = eye_spin(t - SETTLED);
     let pane = PANE
         .iter()
         .map(|&p| {
             let p = place(p, EYE_C, deg, size, [0., 0.]);
-            place(p, EYE_C, EYE_TILT * c, 1., [0., EYE_BOB * c])
+            place(p, EYE_C, EYE_TILT * hover, 1., [0., EYE_BOB * hover])
         })
         .collect();
     MarkPose {
@@ -317,12 +316,18 @@ fn launch_frame(seconds: f32, hover: bool) -> MarkPose {
     }
 }
 
-pub fn launch_pose(seconds: f32) -> MarkPose {
-    launch_frame(seconds, true)
+fn launch(seconds: f32, hover: f32) -> MarkPose {
+    let t = seconds.max(0.);
+    posed(&frame(t), t, eye_spin(t - EYE_FIRST, SPIN), hover)
+}
+
+pub fn launch_pose(seconds: f32, hovering: f32) -> MarkPose {
+    launch(seconds, hover(hovering))
 }
 
 pub fn idle_pose(seconds: f32) -> MarkPose {
-    launch_frame(SETTLED + 2. * EYE_PER + seconds.max(0.), true)
+    let t = seconds.max(0.);
+    posed(&frame(ONE_SPIN), t, eye_spin(t, EYE_PER), hover(t))
 }
 
 const W_STILL: f32 = 0.6;
@@ -862,7 +867,7 @@ mod tests {
         let back = |t| back_pose(t, &WorkEnd::rest());
         let poses: [(&dyn Fn(f32) -> MarkPose, f32); 4] = [
             (&idle_pose, 10.),
-            (&launch_pose, LAUNCH_SECS),
+            (&|t| launch_pose(t, t), NEXT_SPIN + SPIN),
             (&work_pose, 2.),
             (&back, BACK_SECS),
         ];
@@ -923,31 +928,57 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_settles_on_the_resting_mark() {
-        let end = launch_frame(LAUNCH_SECS, false);
+    fn a_launch_is_one_spin_and_one_turn_of_the_eye_as_on_the_page() {
+        assert!((ONE_SPIN - 2.7).abs() < 1e-5 && (NEXT_SPIN - 2.8).abs() < 1e-5);
+        assert_eq!(launch(0., 0.).body_alpha, 0.);
+        assert_eq!((frame(0.).rot, frame(1.3).rot), (-180., 0.));
+        assert!(farthest(&launch(EYE_FIRST, 0.).pane, &PANE) < 1e-4);
+        assert!((eye_spin(ONE_SPIN - EYE_FIRST, SPIN).0 - 90.).abs() < 1e-2);
+        let end = launch(ONE_SPIN, 0.);
         assert!(farthest(&end.body, &BODY) < 0.02);
         assert_eq!(end.body_alpha, 1.);
-        assert!(farthest(&launch_frame(SETTLED, false).pane, &PANE) < 1e-4);
-        let turned = launch_frame(SETTLED + EYE_PER, false);
-        let off = turned
-            .pane
-            .iter()
-            .map(|p| {
-                PANE.iter()
-                    .map(|q| (p[0] - q[0]).hypot(p[1] - q[1]))
-                    .fold(f32::MAX, f32::min)
-            })
-            .fold(0., f32::max);
-        assert!(off < 0.03, "a whole quarter lands square: {off}");
+        assert!(off(&end.pane, &PANE) < 0.03, "a quarter lands square");
     }
 
     #[test]
-    fn the_launch_starts_hidden_and_stays_in_the_box() {
-        let first = launch_pose(0.);
-        assert_eq!(first.body_alpha, 0.);
-        assert!(farthest(&launch_frame(2.9, false).body, &BODY) > 0.3);
+    fn a_longer_launch_spins_on_without_a_jump() {
+        for spin in 0..3 {
+            let t = NEXT_SPIN + spin as f32 * SPIN;
+            let (before, after) = (launch(t - 1e-3, 0.), launch(t + 1e-3, 0.));
+            let most = farthest(&before.body, &after.body);
+            assert!(most < 0.02, "{most}");
+            assert!(farthest(&before.pane, &after.pane) < 1e-3);
+            assert_eq!((before.body_alpha, after.body_alpha), (1., 1.));
+            let hidden = [t + VANISH - 1e-3, t + VANISH + 1e-3];
+            assert!(hidden.iter().all(|&t| launch(t, 0.).body_alpha < 0.02));
+            assert!(farthest(&launch(t + VANISH - 0.1, 0.).body, &BODY) > 0.3);
+        }
+    }
+
+    #[test]
+    fn a_launch_ends_only_at_a_rest() {
+        let near = |t: f32, rest: f32| {
+            let got = rest_after(t);
+            assert!((got - rest).abs() < 1e-3, "{t}: {got}, not {rest}");
+        };
+        near(0., 2.7);
+        for (t, rest) in [(2.6, 2.7), (2.75, 2.75), (2.85, 5.35), (5.3, 5.35)] {
+            near(t, rest);
+            near(t + SPIN, rest + SPIN);
+        }
+        for i in 0..2000 {
+            let t = i as f32 * 0.01;
+            let rest = rest_after(t);
+            assert!(rest >= t && rest - t <= ONE_SPIN, "{t}: {rest}");
+            assert!(farthest(&launch(rest, 0.).body, &BODY) < 0.03, "{t}");
+            assert!(off(&launch(rest, 0.).pane, &PANE) < 0.03, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_launch_stays_in_the_box() {
         for i in 0..100 {
-            let p = launch_pose(i as f32 * 0.1);
+            let p = launch_pose(i as f32 * 0.1, i as f32 * 0.1);
             for q in p.body.iter().chain(&p.pane) {
                 assert!(
                     q[0].is_finite() && q[0].abs() < 1.5 && q[1].abs() < 1.5,

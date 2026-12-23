@@ -604,11 +604,7 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         })
     };
     let show = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| {
-            t.show_splash(cx);
-            cx.notify();
-        });
-        cx.run_until_parked();
+        show_splash(&wb, cx);
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(60));
     };
@@ -674,31 +670,47 @@ fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_splash_leaves_when_there_is_no_daemon(cx: &mut TestAppContext) {
-    use crate::chat::splash::SplashPhase;
+fn the_splash_says_it_connects_only_after_a_whole_spin(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let phase = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        wb.update(cx, |t, cx| {
-            let now = cx.background_executor().now();
-            (t.splash.as_mut()).map(|s| s.phase(now, false))
-        })
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.loaded = false);
+    show_splash(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.next_frame();
+        draw(cx);
+        let says = cx.debug_bounds("splash-says").is_some();
+        (wb.read_with(cx, |t, _| t.splash.is_some()), says)
     };
-    wb.update(cx, |t, cx| {
-        t.live_mut().unwrap().model.loaded = false;
-        t.show_splash(cx);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(10));
-    assert_eq!(phase(cx), Some(SplashPhase::Waiting));
+    assert_eq!(shows(cx, 2600), (true, false));
+    assert_eq!(shows(cx, 150), (true, false));
+    shows(cx, 100);
+    assert_eq!(shows(cx, 100), (true, true), "it has begun to fade in");
+    assert_eq!(shows(cx, 60_000), (true, true));
+}
+
+#[gpui::test]
+fn the_splash_leaves_at_the_end_of_a_spin_when_there_is_no_daemon(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.loaded = false);
+    show_splash(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, ms: u64| {
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(ms / 2));
+            draw(cx);
+        }
+        wb.read_with(cx, |t, _| t.splash.is_some())
+    };
+    assert!(shows(cx, 4000));
     wb.update(cx, |t, cx| {
         let why = crate::state::NoDaemon::Down("newer data".into());
         t.live_mut().unwrap().model.on_unreachable(why);
         cx.notify();
     });
-    assert!(matches!(phase(cx), None | Some(SplashPhase::Leaving)));
+    assert!(shows(cx, 1200), "the spin goes to its end");
+    assert!(!shows(cx, 1600));
 }
 
 #[gpui::test]

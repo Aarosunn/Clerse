@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 use clerse_protocol::NodeId;
 use clerse_theme::{
     Icon, components as ui,
-    mark::{self, mark},
+    mark::mark,
     motion,
     tokens::{KEYS_CANVAS_BOTTOM, SPLASH_BG, TEXT_HINT, TYPE_LABEL, color, u},
 };
@@ -168,6 +168,7 @@ pub struct Workbench {
     pub(crate) frozen_ms: Option<f64>,
     pub(crate) splash: Option<Splash>,
     splash_first: bool,
+    splash_redraw: motion::Redraw,
     splash_keys: Option<gpui::Subscription>,
     _tasks: Vec<Task<()>>,
     pub(crate) note_saves: crate::viewer::NoteSaves,
@@ -266,7 +267,7 @@ impl Workbench {
     }
 
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
-        self.splash = Some(Splash::new(cx.background_executor().now()));
+        self.splash = Some(Splash::default());
         self.splash_first = true;
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
@@ -473,6 +474,7 @@ impl Workbench {
             frozen_ms: None,
             splash: None,
             splash_first: false,
+            splash_redraw: motion::Redraw::default(),
             splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
@@ -681,6 +683,9 @@ impl Render for Workbench {
             cx.on_next_frame(window, |_, window, cx| {
                 cx.on_next_frame(window, |t, _, cx| {
                     t.splash_first = false;
+                    if let Some(s) = t.splash.as_mut() {
+                        s.start(cx.background_executor().now());
+                    }
                     cx.notify();
                 });
             });
