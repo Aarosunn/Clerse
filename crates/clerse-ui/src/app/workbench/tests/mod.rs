@@ -14,6 +14,7 @@ use serde_json::json;
 mod abroad;
 mod antigravity;
 mod attempts;
+mod bystanders;
 mod canvas_input;
 mod clear;
 mod composer;
