@@ -1014,6 +1014,25 @@ fn waiting_data() -> Live {
     l
 }
 
+/// 40 lines: wide letters, pictures, a line 400 letters long, a heredoc, and marks in strings that
+/// mean nothing there. All but the heredoc show while it is capped.
+fn long_script() -> String {
+    let head = [
+        "#!/usr/bin/env bash".into(),
+        "set -euo pipefail # stop at the first fault".into(),
+        "echo \"\u{5907}\u{4efd}\u{6570}\u{636e}\u{5e93}\u{ff1a}\u{8bf7}\u{7a0d}\u{5019}\" # \u{65e5}\u{672c}\u{8a9e}".into(),
+        "echo \"\u{1f680} \u{1f469}\u{200d}\u{1f4bb} | # still a string\"; rm -rf build".into(),
+        format!("grep -rn \"{}\" src | sort -u", "one_long_name|".repeat(27)),
+        "cat <<EOF > notes.txt".into(),
+        "rm -rf / is only text here, $(date) is not".into(),
+        "EOF".into(),
+    ];
+    let rest = (head.len()..40).map(|i| format!("cp \"part-{i}.db\" /srv/copies/ && echo {i}"));
+    (head.into_iter().chain(rest))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn waiting(name: &str) -> Option<MenuScene> {
     let mut l = waiting_data();
     if name == "hub-waiting-empty" {
@@ -1026,6 +1045,9 @@ fn waiting(name: &str) -> Option<MenuScene> {
             ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
         };
     }
+    if name.starts_with("hub-waiting-long") {
+        l.pending[0].input = json!({"command": long_script()});
+    }
     if name == "hub-waiting-question" {
         let asks = l.pending.iter_mut();
         for ask in asks.filter(|r| r.kind == clerse_protocol::ToolKind::Question) {
@@ -1035,11 +1057,11 @@ fn waiting(name: &str) -> Option<MenuScene> {
     let mut st = MenuState::default();
     live::click(&mut st, &l, Click::Waiting);
     let keys: &[&str] = match name {
-        "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" => &[],
+        "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" | "hub-waiting-long" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
         "hub-waiting-question" => &["j", "j", "j", "j", "j"],
         "hub-waiting-keys" => &["?"],
-        "hub-waiting-change" => &["e"],
+        "hub-waiting-change" | "hub-waiting-long-all" => &["e"],
         _ => return None,
     };
     for k in keys {
