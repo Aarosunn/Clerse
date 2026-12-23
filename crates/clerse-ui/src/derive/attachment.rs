@@ -164,7 +164,7 @@ fn read_lines(result: &str) -> (u32, Vec<String>) {
         let rest = l.trim_start();
         let digits = rest.find(|c: char| !c.is_ascii_digit())?;
         let n = rest[..digits].parse().ok()?;
-        let body = rest[digits..].strip_prefix(['\t', '\u{2192}'])?;
+        let body = rest[digits..].strip_prefix('\t')?;
         Some((n, body.to_string()))
     };
     let first = result.lines().find(|l| !l.trim().is_empty());
