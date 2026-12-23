@@ -10,7 +10,7 @@
 # each per 100 rounds, over its second half, beside what the same rounds stored. Compare slopes, not end values: a chat
 # that is kept costs what its text costs, for ever. What has to be flat: files, threads, children, queues, and how far
 # the app is behind the events; memory and the database have a most per 100 rounds (soak.py, MOST; a phase of 140
-# rounds and more is judged, growth.md names the others: 60 s are too few for shells and clears, 90 s are not). Exits 1 when one of those is not, when a turn ended in an error, when the app or the daemon
+# rounds and more is judged, growth.md names the others: on a busy machine 60 s can be too few). Exits 1 when one of those is not, when a turn ended in an error, when the app or the daemon
 # died, or when a process was left after the session.
 # --chats: the workspace has that many chats of 20 replies from the start: what a long run comes to, in minutes. Compare
 # app_cpu_ms and daemon_cpu_ms (per 100 rounds) and round_ms with a run without.
