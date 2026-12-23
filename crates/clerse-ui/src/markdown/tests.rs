@@ -460,13 +460,13 @@ proptest! {
     ) {
         let whole = pieces.concat();
         let mut ends = whole.char_indices().map(|(i, _)| i).skip(1).chain([whole.len()]);
-        let mut known: Option<(Vec<Block>, Cut)> = None;
+        let mut known: Option<(Blocks, Cut)> = None;
         for step in steps.iter().cycle() {
             let Some(end) = ends.nth(step - 1).or(known.is_none().then_some(whole.len())) else {
                 break;
             };
             let text = &whole[..end];
-            let next = parse_on(text, known.as_ref().map(|(b, c)| (&b[..], *c)));
+            let next = parse_on(text, known.as_ref().map(|(b, c)| (b, *c)));
             prop_assert_eq!(&next.0, &parse(text, true), "{:?} on from {:?}", text, known);
             known = Some(next);
         }

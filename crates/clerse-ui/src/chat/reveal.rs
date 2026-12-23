@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
 use clerse_theme::components::{
-    Block, FADE_PIECES, Fade, Inline, ListItem, block_bytes, inlines_bytes, text_bytes,
+    Block, Blocks, FADE_PIECES, Fade, Inline, ListItem, block_bytes, inlines_bytes, text_bytes,
 };
 use clerse_theme::motion::WORD_IN;
 
@@ -50,10 +50,18 @@ fn floor(s: &str, n: usize) -> usize {
 
 /// `blocks` with only their first `n` bytes of text (see [`text_bytes`]): what is shown of a
 /// reply while it is revealed. A block is left out until a byte of it is due, and so is a table's
-/// row; its later cells are empty until then. A rule comes whole once reached.
-pub fn take_text(blocks: &[Block], n: usize) -> Vec<Block> {
+/// row; its later cells are empty until then. A rule comes whole once reached. The blocks before the
+/// one that is cut are those of `blocks`, not copies: a long reply is taken again in each frame.
+pub fn take_text(blocks: &Blocks, n: usize) -> Blocks {
     let mut left = n;
-    take_blocks(blocks, &mut left)
+    let whole = blocks.iter().take_while(|b| {
+        let bytes = block_bytes(b);
+        let whole = bytes < left;
+        left -= if whole { bytes } else { 0 };
+        whole
+    });
+    let whole = whole.count();
+    blocks.cut_after(whole, |after| take_blocks(after, &mut left))
 }
 
 fn take_blocks(blocks: &[Block], left: &mut usize) -> Vec<Block> {
@@ -174,7 +182,7 @@ pub struct Word {
 /// The word that byte `at` of the text of `blocks` is in: up to the next space, with it, or to the
 /// end of the block, the list item or the cell. The last word of a text that still grows is not
 /// known to be whole. Reads the block that `at` is in and only sums up the ones before it.
-pub fn word_at(blocks: &[Block], at: usize) -> Word {
+pub fn word_at<'a>(blocks: impl IntoIterator<Item = &'a Block>, at: usize) -> Word {
     let mut f = Finder {
         at,
         pos: 0,
@@ -240,7 +248,7 @@ impl Finder {
         }
     }
 
-    fn blocks(&mut self, blocks: &[Block]) {
+    fn blocks<'a>(&mut self, blocks: impl IntoIterator<Item = &'a Block>) {
         for b in blocks {
             let bytes = block_bytes(b);
             if bytes == 0 {
@@ -314,7 +322,10 @@ impl Reveal {
     }
 
     /// Move on to `now` seconds with `blocks` received; `streaming`: more of it may come.
-    pub fn step(&mut self, blocks: &[Block], streaming: bool, now: f64) {
+    pub fn step<'a, B>(&mut self, blocks: B, streaming: bool, now: f64)
+    where
+        B: Copy + IntoIterator<Item = &'a Block>,
+    {
         let total = text_bytes(blocks);
         let mut dt = ((now - self.at) as f32).clamp(0., MAX_STEP);
         if self.resting && total > self.shown {
@@ -350,7 +361,7 @@ impl Reveal {
     }
 
     /// How much may show: up to the end of the word the pace is in.
-    fn due(&mut self, blocks: &[Block], streaming: bool) -> usize {
+    fn due<'a>(&mut self, blocks: impl IntoIterator<Item = &'a Block>, streaming: bool) -> usize {
         let word = word_at(blocks, self.paced.ceil() as usize - 1);
         // A word of which some shows goes on as it comes.
         if word.whole || !streaming || self.shown > word.start {
@@ -420,7 +431,10 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
     /// received, still streaming). A reply first seen streaming starts with what it already has;
     /// one first seen finished is never paced. A reveal ends once a finished reply shows
     /// everything and has faded in. Returns what to show of each paced reply.
-    pub fn step(&mut self, replies: &[(K, &[Block], bool)], now: f64) -> HashMap<K, Shown> {
+    pub fn step<'a, B>(&mut self, replies: &[(K, B, bool)], now: f64) -> HashMap<K, Shown>
+    where
+        B: Copy + IntoIterator<Item = &'a Block>,
+    {
         let mut out = HashMap::new();
         let mut keep = HashMap::new();
         for &(key, blocks, streaming) in replies {
@@ -454,6 +468,10 @@ mod tests {
         Block::Paragraph(vec![Inline::plain(t)])
     }
 
+    fn shared(blocks: &[Block]) -> Blocks {
+        blocks.to_vec().into()
+    }
+
     #[test]
     fn take_text_cuts_on_a_char_boundary_and_leaves_out_blocks_not_reached() {
         let blocks = vec![
@@ -469,10 +487,10 @@ mod tests {
         ];
         assert_eq!(text_bytes(&blocks), 7 + 4 + 10);
         // "h" + "é" is 3 bytes; 2 would split the é.
-        assert_eq!(take_text(&blocks, 2), vec![para("h")]);
-        assert_eq!(take_text(&blocks, 3), vec![para("hé")]);
+        assert_eq!(take_text(&shared(&blocks), 2), vec![para("h")]);
+        assert_eq!(take_text(&shared(&blocks), 3), vec![para("hé")]);
         assert_eq!(
-            take_text(&blocks, 9),
+            take_text(&shared(&blocks), 9),
             vec![
                 para("héllo "),
                 Block::Heading {
@@ -482,7 +500,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            take_text(&blocks, 14),
+            take_text(&shared(&blocks), 14),
             vec![
                 blocks[0].clone(),
                 blocks[1].clone(),
@@ -492,8 +510,17 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(take_text(&blocks, 100), blocks);
-        assert_eq!(take_text(&blocks, 0), vec![]);
+        assert_eq!(take_text(&shared(&blocks), 100), blocks);
+        assert_eq!(take_text(&shared(&blocks), 0), vec![]);
+    }
+
+    /// A long reply is taken in every frame.
+    #[test]
+    fn take_text_copies_only_the_block_that_is_cut() {
+        let blocks = shared(&[para("one "), para("two "), para("three")]);
+        let taken = take_text(&blocks, 10);
+        assert_eq!(taken, [para("one "), para("two "), para("th")]);
+        assert!((0..2).all(|i| std::ptr::eq(&taken[i], &blocks[i])));
     }
 
     #[test]
@@ -515,7 +542,8 @@ mod tests {
                 },
             ],
         };
-        let Block::List { items, .. } = &take_text(std::slice::from_ref(&list), 4)[0] else {
+        let Block::List { items, .. } = &take_text(&shared(std::slice::from_ref(&list)), 4)[0]
+        else {
             panic!("a list")
         };
         assert_eq!(items.len(), 2);
@@ -536,12 +564,16 @@ mod tests {
             header: row("Key", "Does"),
             rows: vec![row("j", "down"), row("k", "up")],
         };
-        let Block::Table { header, rows } = &take_text(std::slice::from_ref(&table), 8)[0] else {
+        let Block::Table { header, rows } = &take_text(&shared(std::slice::from_ref(&table)), 8)[0]
+        else {
             panic!("a table")
         };
         assert_eq!(header, &row("Key", "Does"));
         assert_eq!(rows, &[vec![vec![Inline::plain("j")], vec![]]]);
-        assert_eq!(take_text(std::slice::from_ref(&table), 100), vec![table]);
+        assert_eq!(
+            take_text(&shared(std::slice::from_ref(&table)), 100),
+            vec![table]
+        );
     }
 
     #[test]
@@ -760,7 +792,7 @@ mod tests {
     fn a_reply_that_says_nothing_new_rests_and_goes_on_from_where_it_was() {
         let text = |n: usize| [para(&"abc ".repeat(n / 4))];
         let mut rs: Reveals<u8> = Reveals::default();
-        rs.step(&[(1, &[], true)], 0.);
+        rs.step(&[(1, &vec![], true)], 0.);
         assert!(!rs.moving(), "nothing to show yet");
         let mut t = 0.;
         while t < 1. {
@@ -780,10 +812,13 @@ mod tests {
 
     #[test]
     fn reveals_pace_only_replies_seen_streaming_and_end_once_shown_and_faded() {
-        let (done, blocks) = ([para(&"x ".repeat(250))], [para(&"abc ".repeat(50))]);
+        let (done, blocks) = (
+            vec![para(&"x ".repeat(250))],
+            vec![para(&"abc ".repeat(50))],
+        );
         let mut rs: Reveals<u8> = Reveals::default();
         // Reply 1 is already finished when first seen: never paced. Reply 2 streams.
-        let out = rs.step(&[(1, &done, false), (2, &[], true)], 0.);
+        let out = rs.step(&[(1, &done, false), (2, &vec![], true)], 0.);
         assert!(!out.contains_key(&1));
         assert_eq!(out[&2].shown, 0);
         let out = rs.step(&[(1, &done, false), (2, &blocks, true)], 0.1);
