@@ -259,19 +259,34 @@ live_shot() {
   capture "$p"
 }
 
-# ui_responsive [seconds]: the strip of canvas under the pointer changes after a wiggle within the time (default 10); on the
-# canvas only, and with the motion on.
+# ui_responsive [seconds]: the app draws the pointer's arrival on the rail's `?` or its leaving within the time (default 10):
+# the button is lit for as long as the pointer rests on it, so a late picture shows it too. ui_waited: ms from the first
+# move to the first picture that differs; ui_slowest: the longest of all calls since it was set to 0.
+ui_slowest=0
 ui_responsive() {
-  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x x0 y rest
-  read -r x0 y < <(live_bare_canvas) || { echo "live: no bare canvas for the pointer" >&2; return 1; }
-  end=$(($(date +%s) + t))
+  local t=${1:-10} x0 y0 x y w h start turn=0 rest seen now shot=$live_work/resp
+  ui_waited=
+  read -r x0 y0 < <(live_bare_canvas) || { echo "live: no bare canvas for the pointer" >&2; return 1; }
+  read -r x y w h < <(ui_box rail-Keys) || return 1
+  button() {
+    capture "$shot.png" && magick "$shot.png" -crop "${w%.*}x${h%.*}+${x%.*}+${y%.*}" +repage -depth 8 "rgb:$shot.rgb" && sha256sum <"$shot.rgb"
+  }
   pointer_start >/dev/null 2>&1 || true
-  strip() { magick "$1" -crop "140x20+$((x0 - 5))+$((y - 10))" +repage -depth 8 rgb:- | sha256sum; }
-  capture "$a" && rest=$(strip "$a") || return 1
-  while [ "$(date +%s)" -lt "$end" ]; do
-    for x in 0 40 80 120; do pointer_move $((x0 + x)) "$y" || true; done
-    capture "$b" || return 1
-    [ "$(strip "$b")" = "$rest" ] || return 0
+  pointer_hover "$x0" "$y0" && rest=$(button) || return 1
+  start=$(date +%s%3N)
+  while now=$(($(date +%s%3N) - start)) && [ "$now" -lt $((t * 1000)) ]; do
+    # On it, away, on it, two seconds each: a picture at rest that was still lit differs from the second.
+    if [ $((now / 2000)) -ge "$turn" ]; then
+      if [ $((turn % 2)) = 0 ]; then pointer_hover $((${x%.*} + ${w%.*} / 2)) $((${y%.*} + ${h%.*} / 2)); else pointer_hover "$x0" "$y0"; fi || return 1
+      turn=$((now / 2000 + 1))
+    fi
+    seen=$(button) || return 1
+    if [ "$seen" != "$rest" ]; then
+      ui_waited=$(($(date +%s%3N) - start))
+      [ "$ui_waited" -le "$ui_slowest" ] || ui_slowest=$ui_waited
+      pointer_hover "$x0" "$y0"
+      return
+    fi
   done
   return 1
 }
