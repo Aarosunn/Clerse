@@ -1148,6 +1148,29 @@ fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn an_answers_single_line_breaks_take_a_line_each(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _};
+    let cx = cx.add_empty_window();
+    let mut height = |text: &str, streaming| {
+        let said = crate::markdown::parse(text, streaming);
+        let [b] = drawn_at(cx, 800., ["said"], || {
+            let md = gpui::div().child(ui::markdown(&said, 15.));
+            md.debug_selector(|| "said".into()).into_any_element()
+        });
+        f32::from(b.size.height)
+    };
+    for streaming in [false, true] {
+        let (soft, hard) = (
+            height("1\n2\n3", streaming),
+            height("1  \n2  \n3", streaming),
+        );
+        assert_eq!(soft, hard);
+        assert!((soft - 3. * height("1", streaming)).abs() < 2., "{soft}");
+    }
+}
+
+#[gpui::test]
 fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components as ui;
     use gpui::{IntoElement, ParentElement as _, Styled as _};
