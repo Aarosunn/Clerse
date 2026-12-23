@@ -224,20 +224,28 @@ impl Entry {
     fn write(&mut self, app: &App, mut agent: Agent) -> DbResult<Agent> {
         let said = self.chat.as_ref().map(|chat| &chat.reply.content);
         agent.answer = in_short(agent.status, said, self.error.as_deref());
-        if agent.id != 0 && self.filed_under != agent.parent_node_id {
-            app.store.refile_agent(agent.id, agent.parent_node_id)?;
+        if agent.id == 0 {
+            self.filed_under = agent.parent_node_id;
+        } else if self.filed_under != agent.parent_node_id {
+            match app.store.refile_agent(agent.id, agent.parent_node_id) {
+                Ok(()) => self.filed_under = agent.parent_node_id,
+                Err(e) => eprintln!("clerse-daemon: could not file agent {}: {e}", agent.id),
+            }
         }
-        self.filed_under = agent.parent_node_id;
         let native = self.native_id.as_deref();
         let mut agent = app.store.save_agent(&agent, native)?;
         self.agent.id = agent.id;
         let task = self.prompt.as_deref().unwrap_or(&agent.description);
         if self.chat.is_none() {
-            let chat = Chat::open(app, &agent, task)?;
-            agent.child_node_id = Some(chat.task.id);
-            self.agent.child_node_id = agent.child_node_id;
-            self.chat = Some(chat);
-            agent = app.store.save_agent(&agent, native)?;
+            match Chat::open(app, &agent, task) {
+                Ok(chat) => {
+                    agent.child_node_id = Some(chat.task.id);
+                    self.agent.child_node_id = agent.child_node_id;
+                    self.chat = Some(chat);
+                    agent = app.store.save_agent(&agent, native)?;
+                }
+                Err(e) => eprintln!("clerse-daemon: agent {} has no chat yet: {e}", agent.id),
+            }
         }
         let task = self.prompt.as_deref().unwrap_or(&agent.description);
         if let Some(chat) = &mut self.chat {

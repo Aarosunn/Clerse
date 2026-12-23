@@ -157,7 +157,7 @@ impl Store {
     /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
     /// turn runs), and [`Store::clear_window`] moves it. `native_id`: what its CLI calls
     /// it. A change that cannot be written is kept in memory for the next save that works, like a
-    /// node's.
+    /// node's: only a new one can fail.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
@@ -171,7 +171,8 @@ impl Store {
                 eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
                 self.late().agents.insert(a.id, a.clone());
                 let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
-                Ok(filed(a, &db.query_row(&row, [a.id], from_row)?))
+                let row = db.query_row(&row, [a.id], from_row);
+                Ok(row.map_or_else(|_| a.clone(), |row| filed(a, &row)))
             }
             Err(e) => Err(e),
         }
