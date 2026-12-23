@@ -1,6 +1,3 @@
-//! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
-//! commands a process reports.
-
 use crate::harness::{
     Client, Env, command_gone, give_command, last_stdin, setting, sid_of, spawns, wire_code,
 };
@@ -259,7 +256,6 @@ pub fn fake_pids(env: &Env) -> Vec<u32> {
         .collect()
 }
 
-/// The process is gone (or a zombie waiting to be reaped).
 fn is_dead(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
 }

@@ -104,7 +104,6 @@ pub fn end(env: &Env, task: &str) {
     end_as(env, task, "0");
 }
 
-/// `how`: an exit code, `stopped`, or `no report`.
 pub fn end_as(env: &Env, task: &str, how: &str) {
     let dir = env.dir.path();
     std::fs::write(dir.join("tmp"), how).unwrap();
@@ -354,7 +353,6 @@ async fn a_stop_where_only_agents_work_ends_them() {
     }
 }
 
-/// The reply before waits up to 3 s for what fills its context, and the message waits for its session.
 #[tokio::test]
 async fn a_stop_of_a_message_that_waits_for_a_reply_to_settle_ends_the_agents_of_that() {
     let silent = "FAKE_CLAUDE_CONTEXT=silent";
@@ -390,7 +388,7 @@ async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     )
     .await;
     let two = c.start(first, "the second one").await.unwrap();
-    std::fs::write(&begins, "").unwrap(); // the report begins behind the message, never before it
+    std::fs::write(&begins, "").unwrap();
     let two = two["assistant_node"]["id"].as_i64().unwrap();
     let card = c.control_request().await;
     assert_eq!(card.node_id, two);
@@ -453,8 +451,6 @@ async fn a_turn_that_may_not_go_on_is_interrupted() {
     }
 }
 
-/// What an agent found is not lost with the turn that would have told it: the next message has it, and
-/// only that one. Whether that turn had no right to run, or its process ended before it began.
 #[tokio::test]
 async fn a_report_that_was_not_told_goes_with_the_next_message() {
     for dies in [false, true] {
@@ -506,7 +502,6 @@ async fn a_report_that_was_not_told_goes_with_the_next_message() {
     }
 }
 
-/// The CLI dies in the turn that tells what an agent found: the next message has it.
 #[tokio::test]
 async fn a_report_whose_turn_crashed_goes_with_the_next_message() {
     let env = env(&[init_line(), says("It has")], &short("Yours.")).await;

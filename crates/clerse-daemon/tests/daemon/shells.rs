@@ -1,5 +1,3 @@
-//! Commands left running in the background (ADR 0026): the fake CLI's run until a test ends them.
-
 use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
     tool_result_line,
@@ -8,7 +6,6 @@ use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-/// A turn that leaves the shells `tasks` running; what comes later replays `later`.
 pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![init_line()];
@@ -46,7 +43,6 @@ pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
 }
 
 fn end(env: &Env, task: &str, code: i32) {
-    // Whole at once: the fake may look at any time.
     let (tmp, file) = (format!("{task}.tmp"), format!("{task}.end"));
     std::fs::write(env.dir.path().join(&tmp), code.to_string()).unwrap();
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
@@ -330,7 +326,6 @@ async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
-/// The Stop had succeeded, and then a reply began by itself.
 #[tokio::test]
 async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
     let env = env(&["b1"], "deny", "").await;
@@ -341,7 +336,6 @@ async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
     let id = shells(&mut c, a1).await[0].id;
     end(&env, "b1", 3);
     becomes(&mut c, id, ShellStatus::Failed).await;
-    // Another chat has the only place.
     let other = c.new_chat(pid).await;
     let other = c.turn(other, "start").await;
     let runs = c.start(other, "write").await.unwrap();
@@ -362,11 +356,9 @@ async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
     let deny = json!({"request_id": ask.request_id, "decision": "deny"});
     c.call("permission.respond", deny).await;
     c.finished(runs).await;
-    // Longer than a shell that waits would take to be told.
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(c.nodes(pid).await.len(), nodes);
 
-    // A Stop elsewhere leaves it alone, and it can be asked for again.
     c.burst(&[tell, ("turn.cancel", elsewhere)]).await;
     let ask = c.control_request().await;
     assert_eq!(c.nodes(pid).await.len(), nodes + 2);
@@ -375,7 +367,6 @@ async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
     c.finished(ask.node_id).await;
 }
 
-/// Sent behind a message that is not on its way yet, a Stop is for that message.
 #[tokio::test]
 async fn a_stop_right_behind_a_message_ends_its_reply() {
     let env = env(&["b1"], "deny", "").await;

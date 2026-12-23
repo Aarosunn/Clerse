@@ -1,5 +1,3 @@
-//! The names and descriptions a chat gets by itself.
-
 use crate::harness::{Env, wire_code};
 use clerse_protocol::{ErrorCode, Event};
 use serde_json::json;

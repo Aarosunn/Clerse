@@ -1,6 +1,3 @@
-//! The real tier's daemon and socket client. A wait returns instead of a panic, so that a test can record
-//! its run first, and it denies every permission request.
-
 use crate::run::RealRun;
 use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{Aside, Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
@@ -13,7 +10,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-/// Refuses a `global/claude_bin`, which would run `claude` without the run's cap.
 pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
     clerse_daemon::guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
@@ -24,7 +20,7 @@ pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: run.dir().join("transcripts"),
-        agent_tools: None, // a chat that starts others spends more than its test counts on
+        agent_tools: None,
     })
     .await
     .expect("the daemon starts");
@@ -122,7 +118,6 @@ impl Client {
         }
     }
 
-    /// Returns (project id, root draft node id).
     pub async fn new_chat(&mut self, proj: &Path) -> (i64, i64) {
         let pid = self.call("project.add", json!({"path": proj})).await["id"]
             .as_i64()
@@ -135,7 +130,6 @@ impl Client {
         (pid, root)
     }
 
-    /// Returns the reply's id.
     pub async fn send(&mut self, node_id: i64, prompt: &str) -> i64 {
         self.send_with(node_id, prompt, json!({})).await
     }
@@ -150,7 +144,6 @@ impl Client {
         started["assistant_node"]["id"].as_i64().unwrap()
     }
 
-    /// Returns the aside's id.
     pub async fn aside(&mut self, node_id: i64, prompt: &str) -> i64 {
         let aside = self
             .call("aside.ask", json!({"node_id": node_id, "prompt": prompt}))
@@ -158,7 +151,6 @@ impl Client {
         aside["id"].as_i64().unwrap()
     }
 
-    /// `None`: not within `wait`, or the connection has closed.
     pub async fn ended(&mut self, id: i64, wait: Duration) -> Option<Node> {
         self.wait_for(wait, |e| match e {
             Event::NodeUpdated { node }

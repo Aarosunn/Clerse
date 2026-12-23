@@ -1,5 +1,3 @@
-//! Usage: what a turn costs, and the rate limits.
-
 use crate::harness::{
     Client, Env, assistant_text_line, init_line, last_stdin, spawns, two_turns, wire_code,
 };

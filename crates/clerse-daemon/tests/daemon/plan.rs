@@ -1,5 +1,3 @@
-//! The chat's task list: the plan built from the CLI's Task tools (ADR 0010).
-
 use crate::harness::{Env, last_stdin};
 use clerse_protocol::Event;
 use serde_json::json;

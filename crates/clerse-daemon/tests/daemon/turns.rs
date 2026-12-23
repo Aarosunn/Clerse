@@ -1,6 +1,3 @@
-//! Turns: send, stream, errors, model and effort, context usage, concurrent turns, streaming
-//! writes.
-
 use crate::harness::{
     Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
     setting, text_start_line, tool_result_line, tool_use_line, wire_code,
@@ -142,8 +139,6 @@ async fn bad_input_is_rejected() {
     ));
 }
 
-/// The CLIs would call their own program missing, or say nothing of it. Also in a folder whose settings the
-/// user has said yes to.
 #[tokio::test]
 async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
     let mut env = Env::new("allow").await;
@@ -1012,8 +1007,6 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     assert_eq!(c.start(last, "12").await.unwrap_err().0, "busy");
 }
 
-/// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
-/// an answer to its permission request (`deny`): it runs until it gets one. (project, reply, branch)
 pub async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
@@ -1062,7 +1055,6 @@ async fn a_chat_and_its_branch_stream_at_once() {
         assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
     }
     let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
-    // Read once both have asked: before that the second process may not have logged its argv.
     assert!(
         env.argv(1).contains("--resume-session-at"),
         "{}",
@@ -1245,7 +1237,6 @@ async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
             |r| r.get(0),
         )
         .unwrap();
-    // The row is written at the end of a block, a tool call and the turn: 23 times with this fixture.
     assert!(deltas >= 30, "fixture streams many deltas: {deltas}");
     assert!(
         (writes as usize) < deltas,
@@ -1286,7 +1277,6 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
 
-/// What a crash leaves is the row: the text of a block that is still open gets there by itself.
 #[tokio::test]
 async fn the_text_of_an_open_block_is_stored_within_seconds() {
     let lines = [

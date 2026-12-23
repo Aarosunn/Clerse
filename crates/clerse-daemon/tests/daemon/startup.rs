@@ -1,6 +1,3 @@
-//! The daemon itself: socket, lock against a second daemon, restart, private files; and projects
-//! basics.
-
 use crate::harness::{Env, perm_of, wire_code};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
@@ -32,7 +29,6 @@ async fn projects_start_empty_and_add_is_idempotent() {
     assert_eq!(missing.unwrap_err().0, "bad_request");
 }
 
-/// The CLIs are told their folder as text: one whose name is none would become another folder.
 #[tokio::test]
 async fn a_folder_whose_name_is_no_text_is_refused() {
     let env = Env::new("allow").await;

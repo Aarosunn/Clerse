@@ -1,6 +1,3 @@
-//! Codex chats end to end: real socket, real SQLite, `clerse-fake-codex` replaying what the real one
-//! said.
-
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
@@ -12,7 +9,6 @@ use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Lines of a recording (from 0).
 fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../dev/fixtures/codex/{name}.jsonl"));
@@ -39,7 +35,6 @@ pub fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
         .collect()
 }
 
-/// A fork of the first turn of `approvals-edit` and a turn in it, opened with these rights.
 fn fork(sandbox: &str, approval: &str) -> Vec<Value> {
     let mut fork = recorded("fork", 3..=33);
     let rights = &mut fork[1]["msg"]["result"];
@@ -56,7 +51,6 @@ struct Chat {
     root: i64,
 }
 
-/// A `codex` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
 pub fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
@@ -1065,7 +1059,6 @@ async fn a_branch_of_a_side_question_goes_on_with_its_text() {
     }
 }
 
-/// Runs itself again with keys in the environment, which a test cannot set for itself.
 #[tokio::test]
 async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     let keys = [

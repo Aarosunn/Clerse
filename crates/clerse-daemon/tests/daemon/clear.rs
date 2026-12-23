@@ -1,5 +1,3 @@
-//! `/clear` (ADR 0015) and a restore after it.
-
 use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{Event, NodeStatus};
