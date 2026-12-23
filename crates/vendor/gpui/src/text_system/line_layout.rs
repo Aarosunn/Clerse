@@ -463,7 +463,8 @@ impl TakenLines {
 #[derive(Default)]
 struct FrameCache {
     lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
-    wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
+    /// Each at all the widths it is wrapped to.
+    wrapped_lines: FxHashMap<Arc<CacheKey>, SmallVec<[Arc<WrappedLineLayout>; 1]>>,
     /// The font sizes of all these lines.
     sizes: SmallVec<[Pixels; 8]>,
     /// The lines by their text and fonts, of whatever size. Made in a frame that draws text at a
@@ -479,7 +480,7 @@ impl FrameCache {
 
     fn insert_wrapped(&mut self, key: Arc<CacheKey>, layout: Arc<WrappedLineLayout>) {
         self.add_size(key.font_size);
-        self.wrapped_lines.insert(key, layout);
+        self.wrapped_lines.entry(key).or_default().push(layout);
     }
 
     fn add_size(&mut self, size: Pixels) {
@@ -506,7 +507,7 @@ impl FrameCache {
             return None;
         }
         let any_size = self.any_size.get_or_insert_with(|| {
-            let wrapped = (self.wrapped_lines.iter()).map(|(k, l)| (k, &l.unwrapped_layout));
+            let wrapped = (self.wrapped_lines.iter()).map(|(k, l)| (k, &l[0].unwrapped_layout));
             (self.lines.iter().chain(wrapped))
                 // A forced width moved the glyphs.
                 .filter(|(key, line)| key.force_width.is_none() && line.font_size > px(0.))
@@ -572,17 +573,10 @@ impl WindowTextSystem {
         let noted: FxHashSet<_> = noted.iter().map(Arc::as_ptr).collect();
         let current = self.line_layout_cache.current_frame.read();
         let mut taken = self.line_layout_cache.taken.lock();
-        for (key, line) in &current.wrapped_lines {
-            if noted.contains(&Arc::as_ptr(line)) {
+        for (key, lines) in &current.wrapped_lines {
+            for line in lines.iter().filter(|l| noted.contains(&Arc::as_ptr(l))) {
                 layouts.current.insert_wrapped(key.clone(), line.clone());
-                // For another width.
-                let unwrapped = CacheKey {
-                    wrap_width: None,
-                    ..CacheKey::clone(key)
-                };
-                let unwrapped = Arc::new(unwrapped);
-                taken.insert(unwrapped.clone(), &line.unwrapped_layout);
-                (layouts.current).insert_line(unwrapped, line.unwrapped_layout.clone());
+                taken.insert(key.clone(), &line.unwrapped_layout);
             }
         }
     }
@@ -595,8 +589,10 @@ impl WindowTextSystem {
         for (key, line) in from.lines {
             previous.insert_line(key, line);
         }
-        for (key, line) in from.wrapped_lines {
-            previous.insert_wrapped(key, line);
+        for (key, lines) in from.wrapped_lines {
+            for line in lines {
+                previous.insert_wrapped(key.clone(), line);
+            }
         }
     }
 }
@@ -646,47 +642,58 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
-            wrap_width,
             force_width: None,
         } as &dyn AsCacheKeyRef;
 
+        let as_wide = |lines: &[Arc<WrappedLineLayout>]| {
+            lines.iter().find(|l| l.wrap_width == wrap_width).cloned()
+        };
+
         let current_frame = self.current_frame.upgradable_read();
-        if let Some(layout) = current_frame.wrapped_lines.get(key) {
-            return layout.clone();
+        let mut at_another_width = None;
+        if let Some(lines) = current_frame.wrapped_lines.get(key) {
+            if let Some(layout) = as_wide(lines) {
+                return layout;
+            }
+            at_another_width = Some(lines[0].unwrapped_layout.clone());
         }
 
-        let previous_frame_entry = self.previous_frame.lock().wrapped_lines.remove_entry(key);
-        if let Some((key, layout)) = previous_frame_entry {
-            let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
-            current_frame.insert_wrapped(key, layout.clone());
-            layout
+        let previous_frame = self.previous_frame.lock();
+        if let Some((key, lines)) = previous_frame.wrapped_lines.get_key_value(key) {
+            if let Some(layout) = as_wide(lines) {
+                let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
+                current_frame.insert_wrapped(key.clone(), layout.clone());
+                return layout;
+            }
+            at_another_width.get_or_insert_with(|| lines[0].unwrapped_layout.clone());
+        }
+        drop(previous_frame);
+        drop(current_frame);
+
+        let text = SharedString::from(text);
+        let unwrapped_layout = at_another_width
+            .unwrap_or_else(|| self.layout_line::<&SharedString>(&text, font_size, runs, None));
+        let wrap_boundaries = if let Some(wrap_width) = wrap_width {
+            unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
         } else {
-            drop(current_frame);
-            let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
-            } else {
-                SmallVec::new()
-            };
-            let layout = Arc::new(WrappedLineLayout {
-                unwrapped_layout,
-                wrap_boundaries,
-                wrap_width,
-            });
-            let key = Arc::new(CacheKey {
-                text,
-                font_size,
-                runs: SmallVec::from(runs),
-                wrap_width,
-                force_width: None,
-            });
+            SmallVec::new()
+        };
+        let layout = Arc::new(WrappedLineLayout {
+            unwrapped_layout,
+            wrap_boundaries,
+            wrap_width,
+        });
+        let key = Arc::new(CacheKey {
+            text,
+            font_size,
+            runs: SmallVec::from(runs),
+            force_width: None,
+        });
 
-            let mut current_frame = self.current_frame.write();
-            current_frame.insert_wrapped(key, layout.clone());
+        let mut current_frame = self.current_frame.write();
+        current_frame.insert_wrapped(key, layout.clone());
 
-            layout
-        }
+        layout
     }
 
     pub fn layout_line<Text>(
@@ -704,7 +711,6 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
-            wrap_width: None,
             force_width,
         } as &dyn AsCacheKeyRef;
 
@@ -756,7 +762,6 @@ impl LineLayoutCache {
                 text,
                 font_size,
                 runs: SmallVec::from(runs),
-                wrap_width: None,
                 force_width,
             });
             let layout = Arc::new(layout);
@@ -782,7 +787,6 @@ struct CacheKey {
     text: SharedString,
     font_size: Pixels,
     runs: SmallVec<[FontRun; 1]>,
-    wrap_width: Option<Pixels>,
     force_width: Option<Pixels>,
 }
 
@@ -791,7 +795,6 @@ struct CacheKeyRef<'a> {
     text: &'a str,
     font_size: Pixels,
     runs: &'a [FontRun],
-    wrap_width: Option<Pixels>,
     force_width: Option<Pixels>,
 }
 
@@ -815,7 +818,6 @@ impl AsCacheKeyRef for CacheKey {
             text: &self.text,
             font_size: self.font_size,
             runs: self.runs.as_slice(),
-            wrap_width: self.wrap_width,
             force_width: self.force_width,
         }
     }
@@ -851,6 +853,28 @@ mod tests {
     use crate::platform::CosmicTextSystem;
 
     /// A zoom step takes the lines of the frame before, scaled: the same as shaping them anew.
+    #[test]
+    fn a_line_at_another_width_is_wrapped_not_shaped() {
+        let platform = Arc::new(CosmicTextSystem::new());
+        let font = include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf");
+        platform.add_fonts(vec![font.as_slice().into()]).unwrap();
+        let text = SharedString::from("Token batch 792 updates, one more.");
+        let runs = [FontRun {
+            len: text.len(),
+            font_id: platform.font_id(&crate::font("Geist")).unwrap(),
+        }];
+        let cache = LineLayoutCache::new(platform);
+        for width in [90., 60., 200., 90.] {
+            cache.finish_frame();
+            let wrapped = |w| cache.layout_wrapped_line(&text, px(14.), &runs, Some(px(w)), None);
+            let (line, narrow) = (wrapped(width), wrapped(40.));
+            assert_eq!(line.wrap_width, Some(px(width)));
+            assert!(narrow.wrap_boundaries.len() > line.wrap_boundaries.len());
+            assert!(Arc::ptr_eq(&line, &wrapped(width)));
+        }
+        assert_eq!(cache.lines_shaped(), 1);
+    }
+
     #[test]
     fn a_line_at_another_size_is_scaled_not_shaped() {
         let platform = Arc::new(CosmicTextSystem::new());

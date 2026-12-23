@@ -1,8 +1,8 @@
 [workspace]
 members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme"]
 resolver = "3"
-# Vendored dependency, not a member (its own lints and tests stay out of the workspace checks).
-exclude = ["crates/vendor/gpui"]
+# Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
+exclude = ["crates/vendor/gpui", "crates/vendor/taffy"]
 
 [workspace.package]
 version = "0.2.0"
@@ -49,3 +49,5 @@ ignore.opt-level = "s"
 # says what changed; drop this patch once a released gpui delivers pinch on Wayland.
 [patch.crates-io]
 gpui = { path = "crates/vendor/gpui" }
+# gpui's layout engine, without measurements nothing used (crates/vendor/taffy/CLERSE.md).
+taffy = { path = "crates/vendor/taffy" }

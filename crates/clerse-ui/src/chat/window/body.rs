@@ -172,7 +172,7 @@ impl ThreadWindow {
         let el = div()
             .flex()
             .justify_center()
-            .child(div().w(u(composer_w)).child(composer));
+            .child(div().w(u(composer_w)).min_w_0().child(composer));
         Some(self.glide(el, new_chat))
     }
 

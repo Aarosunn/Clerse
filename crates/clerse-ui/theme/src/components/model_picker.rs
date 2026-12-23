@@ -257,12 +257,10 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
             .child(label(name.clone()))
             .child(div().flex_none().w(u(MARK)))
     });
-    let rule = div()
-        .h(u(RULE_H))
-        .flex_none()
-        .py(u(5.))
-        .px(u(4.))
-        .child(div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)));
+    let rule = div().h(u(RULE_H)).flex_none().py(u(5.)).px(u(4.)).child(
+        (div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)))
+            .debug_selector(|| "picker-rule".into()),
+    );
     column(MODELS_W)
         .child(listed(
             "picker-models",
