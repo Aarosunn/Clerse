@@ -138,7 +138,10 @@ pub(crate) struct CodexSession {
     phase: Phase,
     /// How many messages were sent: an old reply must not pass for the last one's.
     sent: u64,
-    /// The user stopped a turn whose id is not known yet: it is stopped once it is.
+    /// Codex said that the turn runs. Before that it refuses a Stop ("no active turn to interrupt"),
+    /// although its reply to the message has named the turn already (recorded).
+    begun: bool,
+    /// The user stopped a turn that cannot be stopped yet: it is once it can.
     stop_wanted: bool,
     /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
     /// Codex could act on an answer before it hears of the Stop.
@@ -229,7 +232,7 @@ impl CodexSession {
         }
     }
 
-    /// The turn runs. Said by the reply and by the turn itself, whichever is first.
+    /// The message became a turn. Said by the reply and by the turn itself, whichever is first.
     fn started(&mut self, id: String) {
         match &mut self.phase {
             Phase::Starting => {
@@ -247,10 +250,10 @@ impl CodexSession {
         }
     }
 
-    /// Asks Codex to end the running turn, as soon as that can be named.
+    /// Asks Codex to end the running turn, as soon as it can be: it has begun, and has a name.
     fn stop(&mut self) {
         let turn = match &self.phase {
-            Phase::Running { turn_id } if !turn_id.is_empty() => turn_id.clone(),
+            Phase::Running { turn_id } if self.begun && !turn_id.is_empty() => turn_id.clone(),
             Phase::Starting | Phase::Running { .. } => {
                 self.stop_wanted = true;
                 return;
@@ -380,7 +383,7 @@ impl Session for CodexSession {
             )
         });
         self.said.clear();
-        (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
+        (self.begun, self.stop_wanted, self.stopping, self.deaf) = (false, false, false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
             Ok(images) => self.images = images,
             Err(e) => {
