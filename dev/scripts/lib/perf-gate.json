@@ -9,7 +9,8 @@
     "primitives": 12839,
     "batches": 1764,
     "path_batches": 692,
-    "allocs": 75512
+    "allocs": 75512,
+    "most_views": 1
   },
   "idle": {
     "draws": 0,
@@ -21,7 +22,8 @@
     "primitives": 0,
     "batches": 0,
     "path_batches": 0,
-    "allocs": 0
+    "allocs": 0,
+    "most_views": 0
   },
   "large-ask": {
     "draws": 120,
@@ -33,7 +35,8 @@
     "primitives": 6071,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 393081
+    "allocs": 393081,
+    "most_views": 1
   },
   "large-views": {
     "draws": 120,
@@ -45,7 +48,8 @@
     "primitives": 8355,
     "batches": 1242,
     "path_batches": 360,
-    "allocs": 252168
+    "allocs": 252168,
+    "most_views": 1
   },
   "long-chat": {
     "draws": 120,
@@ -57,7 +61,8 @@
     "primitives": 5522,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 291772
+    "allocs": 291772,
+    "most_views": 1
   },
   "stream": {
     "draws": 120,
@@ -69,7 +74,8 @@
     "primitives": 5727,
     "batches": 1290,
     "path_batches": 525,
-    "allocs": 161836
+    "allocs": 161836,
+    "most_views": 1
   },
   "tiles-20": {
     "draws": 120,
@@ -81,7 +87,8 @@
     "primitives": 15919,
     "batches": 1920,
     "path_batches": 600,
-    "allocs": 48423
+    "allocs": 48423,
+    "most_views": 2
   },
   "waiting": {
     "draws": 120,
@@ -89,7 +96,8 @@
     "reused_views": 0,
     "layouts": 0,
     "shapes": 0,
-    "glyphs": 0
+    "glyphs": 0,
+    "most_views": 0
   },
   "working": {
     "draws": 120,
@@ -97,7 +105,8 @@
     "reused_views": 0,
     "layouts": 0,
     "shapes": 0,
-    "glyphs": 0
+    "glyphs": 0,
+    "most_views": 0
   },
   "zoom": {
     "draws": 120,
@@ -109,7 +118,8 @@
     "primitives": 4317,
     "batches": 972,
     "path_batches": 367,
-    "allocs": 93803
+    "allocs": 93803,
+    "most_views": 1
   },
   "zoom-tiles": {
     "draws": 120,
@@ -121,6 +131,7 @@
     "primitives": 29859,
     "batches": 2342,
     "path_batches": 773,
-    "allocs": 539879
+    "allocs": 540119,
+    "most_views": 18
   }
 }
