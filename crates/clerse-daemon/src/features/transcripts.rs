@@ -28,12 +28,8 @@ fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
         return PathBuf::from(p);
     }
     directories::BaseDirs::new()
-        .map(|d| d.home_dir().join(".claude").join("projects"))
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".claude").join("projects"))
-                .unwrap_or_else(|| PathBuf::from(".claude").join("projects"))
-        })
+        .map_or_else(PathBuf::new, |d| d.home_dir().to_owned())
+        .join(".claude/projects")
 }
 
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
