@@ -137,14 +137,14 @@ impl BlockHeights {
             }
         };
         let (mut first, mut end) = (None, 0);
-        let mut top = 0.;
+        let (mut top, lo, hi) = (0., f64::from(lo), f64::from(hi));
         // Past a block of unknown height nothing has a known place: all of it is built.
         let mut lost = false;
         for k in 0..hashes.len() {
             let build = match known(k) {
                 Some(h) if !lost => {
-                    let near = top + h >= lo && top <= hi;
-                    top += h + gap;
+                    let near = top + f64::from(h) >= lo && top <= hi;
+                    top += f64::from(h) + f64::from(gap);
                     near
                 }
                 _ => {
@@ -165,10 +165,10 @@ impl BlockHeights {
         }
         // A blank stands for its blocks and the gaps between them (the column puts one more gap
         // between it and the first built block).
-        let sum = |ks: std::ops::Range<usize>| -> f32 {
+        let sum = |ks: std::ops::Range<usize>| -> f64 {
             let n = ks.len();
-            let hs: f32 = ks.filter_map(known).sum();
-            hs + n.saturating_sub(1) as f32 * gap
+            let hs: f64 = ks.filter_map(known).map(f64::from).sum();
+            hs + n.saturating_sub(1) as f64 * f64::from(gap)
         };
         Some(BlockSpan {
             shown: first..end,

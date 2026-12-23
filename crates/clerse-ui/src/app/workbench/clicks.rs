@@ -859,6 +859,18 @@ impl Workbench {
             self.start_perm_reply(Some(win), window, cx);
             return;
         }
+        // Where several answers go, the words in the open field are one of them.
+        if key != "n"
+            && self.live_ref().is_some_and(|l| l.model.takes_several())
+            && let Some(r) = self.perm_reply.take()
+        {
+            let text = r.input.read(cx).content.to_string();
+            if let (Some(at), Some(l)) = (r.question, self.live_mut()) {
+                l.model.answer_in_words(&r.request_id, at, &text);
+                l.dirty = true;
+            }
+            window.focus(&self.focus);
+        }
         self.model_key(key, false, window, cx);
     }
 
@@ -978,8 +990,10 @@ impl Workbench {
         };
         // One that did not reach the daemon is there again.
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
+        let several = self.live_ref().is_some_and(|l| l.model.takes_several());
         let input = cx.new(|cx| {
             let hint = match question {
+                Some(_) if several => "Your answer (Enter adds it, Esc goes back)".into(),
                 Some(_) => "Your answer (Enter sends it, Esc goes back)".into(),
                 None => format!("Tell {who} why"),
             };

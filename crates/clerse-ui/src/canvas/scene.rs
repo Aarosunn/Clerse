@@ -989,6 +989,11 @@ impl PermissionCard {
     pub fn is_question(&self) -> bool {
         self.options.first().is_some_and(|o| o.key == "1")
     }
+
+    /// It takes several answers.
+    pub fn takes_several(&self) -> bool {
+        self.options.iter().any(|o| o.picked.is_some())
+    }
 }
 
 /// One choice on a permission card.
@@ -998,6 +1003,8 @@ pub struct PermOption {
     pub label: String,
     /// The highlighted default.
     pub primary: bool,
+    /// Whether it is ticked, where several can be.
+    pub picked: Option<bool>,
 }
 
 /// Reply box.

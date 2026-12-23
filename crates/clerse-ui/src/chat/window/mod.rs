@@ -797,6 +797,12 @@ impl ThreadWindow {
 
     /// Screen px per design px inside this window at its last draw (canvas zoom times the
     /// window's own scale, each rem quantised as drawn).
+    /// The first message, out of view, was laid out `h` px tall.
+    #[cfg(test)]
+    pub(crate) fn first_row_is(&self, h: f32) {
+        self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
+    }
+
     #[cfg(test)]
     pub(crate) fn drawn_scale(&self) -> f32 {
         crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.

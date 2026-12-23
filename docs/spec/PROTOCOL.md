@@ -260,7 +260,7 @@ A question is a tool call of `kind` `question`; `input.questions` is `[{question
     {"id": 9, "method": "permission.respond", "params": {"request_id": "r1", "decision": "allow",
       "updated_input": {"questions": [...], "answers": {"Which DB?": "SQLite"}}}}
 
-A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is the user's own words, as they are, in the place of a label: Claude takes one for every question, another CLI for one with `typed`. To any other question the CLI is told no.
+A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is the user's own words, as they are, in the place of a label, or in a list beside them where several answers go: Claude takes one for every question, another CLI for one with `typed`. To any other question the CLI is told no.
 
 A CLI may also ask and end its turn (Codex, outside plan mode): then the call has no request and no `permission`, and the answer is the next `turn.send`.
 

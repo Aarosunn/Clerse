@@ -262,6 +262,7 @@ impl Model {
 
     pub(super) fn reset_question(&mut self) {
         self.option_cursor = 0;
+        self.ticked = Ticks::default();
         self.answers.clear();
         self.answers_of = None;
     }
@@ -273,15 +274,16 @@ impl Model {
             return;
         }
         let now = self.front_request().map(str::to_owned);
-        let (cursor, answers) = (now.as_ref())
+        let (cursor, answers, ticked) = (now.as_ref())
             .and_then(|id| self.answers_kept.remove(id))
             .unwrap_or_default();
         let cursor = std::mem::replace(&mut self.option_cursor, cursor);
         let answers = std::mem::replace(&mut self.answers, answers);
+        let ticked = std::mem::replace(&mut self.ticked, ticked);
         if let Some(was) = std::mem::replace(&mut self.answers_of, now)
             && self.permissions.iter().any(|p| p.request_id == was)
         {
-            self.answers_kept.insert(was, (cursor, answers));
+            self.answers_kept.insert(was, (cursor, answers, ticked));
         }
     }
 

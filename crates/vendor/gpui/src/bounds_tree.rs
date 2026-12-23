@@ -1,35 +1,43 @@
-use crate::{Bounds, Half};
+use crate::Bounds;
 use std::{
-    cmp,
     fmt::Debug,
     ops::{Add, Sub},
 };
 
+/// The boxes painted so far, to find the highest drawing order of those that overlap a new one.
+///
+/// They stay in the order they came in. Every [`FANOUT`] in a row are under one node, every so many
+/// of these under the next, and so on. What is painted one after the other mostly lies side by side,
+/// so a node covers a small part of the window. How deep the tree is depends on nothing but how many
+/// boxes there are: lines painted from top to bottom do not make a chain of it.
 #[derive(Debug)]
 pub(crate) struct BoundsTree<U>
 where
     U: Clone + Debug + Default + PartialEq,
 {
-    root: Option<usize>,
-    nodes: Vec<Node<U>>,
-    stack: Vec<usize>,
+    /// The boxes, then the nodes over them, level by level; the last has one node at most.
+    levels: Vec<Vec<Node<U>>>,
 }
+
+/// A box with its order, or what is under a node: a box around it, and the highest order in it.
+#[derive(Debug, Clone)]
+struct Node<U>
+where
+    U: Clone + Debug + Default + PartialEq,
+{
+    bounds: Bounds<U>,
+    max_order: u32,
+}
+
+const FANOUT: usize = 4;
 
 impl<U> BoundsTree<U>
 where
-    U: Clone
-        + Debug
-        + PartialEq
-        + PartialOrd
-        + Add<U, Output = U>
-        + Sub<Output = U>
-        + Half
-        + Default,
+    U: Clone + Debug + PartialEq + PartialOrd + Add<U, Output = U> + Sub<Output = U> + Default,
 {
     pub fn clear(&mut self) {
-        self.root = None;
-        self.nodes.clear();
-        self.stack.clear();
+        // The levels keep their room for the next frame.
+        self.levels.iter_mut().for_each(Vec::clear);
     }
 
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
@@ -38,12 +46,14 @@ where
 
     /// The highest order in the tree, 0 when it is empty.
     pub fn max_order(&self) -> u32 {
-        self.root.map_or(0, |root| self.nodes[root].max_ordering())
+        let top = self.levels.iter().rfind(|level| !level.is_empty());
+        top.map_or(0, |level| level[0].max_order)
     }
 
     /// The highest order of what overlaps `bounds`, 0 if nothing does.
     pub fn max_order_in(&self, bounds: &Bounds<U>) -> u32 {
-        (self.root).map_or(0, |root| self.find_max_ordering(root, bounds, 0))
+        let top = self.levels.iter().rposition(|level| !level.is_empty());
+        top.map_or(0, |top| self.max_order_under(top, 0, bounds, 0))
     }
 
     /// Inserts something that takes `span` orders in a row, and returns the first of them.
@@ -56,130 +66,53 @@ where
 
     /// Inserts something whose order is known: what comes later and overlaps it is above `ordering`.
     pub fn insert_at(&mut self, new_bounds: Bounds<U>, ordering: u32) {
-        // If the tree is empty, make the root the new leaf.
-        if self.root.is_none() {
-            let new_node = self.push_leaf(new_bounds, ordering);
-            self.root = Some(new_node);
-            return;
-        }
-
-        // Search for the best place to add the new leaf based on heuristics.
-        let mut index = self.root.unwrap();
-        while let Node::Internal {
-            left,
-            right,
-            bounds: node_bounds,
-            ..
-        } = &mut self.nodes[index]
-        {
-            let left = *left;
-            let right = *right;
-            *node_bounds = node_bounds.union(&new_bounds);
-            self.stack.push(index);
-
-            // Descend to the best-fit child, based on which one would increase
-            // the surface area the least. This attempts to keep the tree balanced
-            // in terms of surface area.
-            let left_cost = new_bounds.union(self.nodes[left].bounds()).half_perimeter();
-            let right_cost = new_bounds
-                .union(self.nodes[right].bounds())
-                .half_perimeter();
-            if left_cost < right_cost {
-                index = left;
-            } else {
-                index = right;
-            }
-        }
-
-        // We've found a leaf ('index' now refers to a leaf node).
-        // We'll insert a new parent node above the leaf and attach our new leaf to it.
-        let sibling = index;
-
-        let new_node = self.push_leaf(new_bounds, ordering);
-        let new_parent = self.push_internal(sibling, new_node);
-
-        // If there was an old parent, we need to update its children indices.
-        if let Some(old_parent) = self.stack.last().copied() {
-            let Node::Internal { left, right, .. } = &mut self.nodes[old_parent] else {
-                unreachable!();
-            };
-
-            if *left == sibling {
-                *left = new_parent;
-            } else {
-                *right = new_parent;
-            }
-        } else {
-            // If the old parent was the root, the new parent is the new root.
-            self.root = Some(new_parent);
-        }
-
-        for node_index in self.stack.drain(..).rev() {
-            let Node::Internal {
-                max_order: max_ordering,
-                ..
-            } = &mut self.nodes[node_index]
-            else {
-                unreachable!()
-            };
-            if *max_ordering >= ordering {
-                break;
-            }
-            *max_ordering = ordering;
-        }
-    }
-
-    fn find_max_ordering(&self, index: usize, bounds: &Bounds<U>, mut max_ordering: u32) -> u32 {
-        match &self.nodes[index] {
-            Node::Leaf {
-                bounds: node_bounds,
-                order: ordering,
-                ..
-            } => {
-                if bounds.intersects(node_bounds) {
-                    max_ordering = cmp::max(*ordering, max_ordering);
-                }
-            }
-            Node::Internal {
-                left,
-                right,
-                bounds: node_bounds,
-                max_order: node_max_ordering,
-                ..
-            } => {
-                if bounds.intersects(node_bounds) && max_ordering < *node_max_ordering {
-                    let left_max_ordering = self.nodes[*left].max_ordering();
-                    let right_max_ordering = self.nodes[*right].max_ordering();
-                    if left_max_ordering > right_max_ordering {
-                        max_ordering = self.find_max_ordering(*left, bounds, max_ordering);
-                        max_ordering = self.find_max_ordering(*right, bounds, max_ordering);
-                    } else {
-                        max_ordering = self.find_max_ordering(*right, bounds, max_ordering);
-                        max_ordering = self.find_max_ordering(*left, bounds, max_ordering);
-                    }
-                }
-            }
-        }
-        max_ordering
-    }
-
-    fn push_leaf(&mut self, bounds: Bounds<U>, order: u32) -> usize {
-        self.nodes.push(Node::Leaf { bounds, order });
-        self.nodes.len() - 1
-    }
-
-    fn push_internal(&mut self, left: usize, right: usize) -> usize {
-        let left_node = &self.nodes[left];
-        let right_node = &self.nodes[right];
-        let new_bounds = left_node.bounds().union(right_node.bounds());
-        let max_ordering = cmp::max(left_node.max_ordering(), right_node.max_ordering());
-        self.nodes.push(Node::Internal {
+        let leaf = Node {
             bounds: new_bounds,
-            left,
-            right,
-            max_order: max_ordering,
-        });
-        self.nodes.len() - 1
+            max_order: ordering,
+        };
+        let (mut level, mut at) = (0, self.levels.first().map_or(0, Vec::len));
+        loop {
+            if level == self.levels.len() {
+                self.levels.push(Vec::new());
+            }
+            match self.levels[level].get_mut(at) {
+                Some(node) => {
+                    node.bounds = node.bounds.union(&leaf.bounds);
+                    node.max_order = node.max_order.max(ordering);
+                }
+                // The first of a level that begins has all of the level below under it.
+                None if at == 0 && level > 0 => {
+                    let under = self.levels[level - 1].iter().cloned();
+                    let node = under.reduce(|a, b| Node {
+                        bounds: a.bounds.union(&b.bounds),
+                        max_order: a.max_order.max(b.max_order),
+                    });
+                    self.levels[level].extend(node);
+                }
+                None => self.levels[level].push(leaf.clone()),
+            }
+            if self.levels[level].len() == 1 {
+                return;
+            }
+            (level, at) = (level + 1, at / FANOUT);
+        }
+    }
+
+    /// The highest order of what overlaps `bounds` under node `at` of a level, or `known` if that is
+    /// higher.
+    fn max_order_under(&self, level: usize, at: usize, bounds: &Bounds<U>, known: u32) -> u32 {
+        let node = &self.levels[level][at];
+        if node.max_order <= known || !bounds.intersects(&node.bounds) {
+            return known;
+        }
+        let Some(below) = level.checked_sub(1) else {
+            return node.max_order;
+        };
+        let end = ((at + 1) * FANOUT).min(self.levels[below].len());
+        // What came last is most often the highest.
+        (at * FANOUT..end).rev().fold(known, |known, at| {
+            self.max_order_under(below, at, bounds, known)
+        })
     }
 }
 
@@ -188,52 +121,7 @@ where
     U: Clone + Debug + Default + PartialEq,
 {
     fn default() -> Self {
-        BoundsTree {
-            root: None,
-            nodes: Vec::new(),
-            stack: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Node<U>
-where
-    U: Clone + Debug + Default + PartialEq,
-{
-    Leaf {
-        bounds: Bounds<U>,
-        order: u32,
-    },
-    Internal {
-        left: usize,
-        right: usize,
-        bounds: Bounds<U>,
-        max_order: u32,
-    },
-}
-
-impl<U> Node<U>
-where
-    U: Clone + Debug + Default + PartialEq,
-{
-    fn bounds(&self) -> &Bounds<U> {
-        match self {
-            Node::Leaf { bounds, .. } => bounds,
-            Node::Internal { bounds, .. } => bounds,
-        }
-    }
-
-    fn max_ordering(&self) -> u32 {
-        match self {
-            Node::Leaf {
-                order: ordering, ..
-            } => *ordering,
-            Node::Internal {
-                max_order: max_ordering,
-                ..
-            } => *max_ordering,
-        }
+        BoundsTree { levels: Vec::new() }
     }
 }
 
@@ -353,5 +241,89 @@ mod tests {
                 assert_eq!(actual_ordering, expected_ordering);
             }
         }
+    }
+
+    /// Boxes as a window paints them, in rows and columns, sorted either way, over each other and at
+    /// random: each query and each insertion gives what comparing with every box before gives.
+    #[test]
+    fn orders_are_those_of_a_comparison_with_all() {
+        for seed in 0..600 {
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let mut tree = BoundsTree::<f32>::default();
+            // A tree that was in use before is as good as a new one.
+            for round in 0..2 {
+                tree.clear();
+                assert_eq!(tree.max_order(), 0);
+                let mut before: Vec<(Bounds<f32>, u32)> = Vec::new();
+                for i in 0..rng.random_range(1..300) {
+                    let mut any = |range: std::ops::Range<f32>| rng.random_range(range);
+                    let (w, h) = (any(0.0..50.0), any(0.0..50.0));
+                    let along = i as f32 * 10.0;
+                    let (x, y) = match seed % 5 {
+                        0 => (any(-100.0..100.0), any(-100.0..100.0)),
+                        1 => (0.0, along),
+                        2 => (0.0, -along),
+                        3 => (along, any(-100.0..100.0)),
+                        // Lines painted in two passes.
+                        _ => (0.0, (i % 70) as f32 * 25.0),
+                    };
+                    let bounds = Bounds {
+                        origin: Point { x, y },
+                        size: Size {
+                            width: w,
+                            height: h,
+                        },
+                    };
+                    let under = (before.iter())
+                        .filter(|(other, _)| other.intersects(&bounds))
+                        .map(|(_, order)| *order)
+                        .max()
+                        .unwrap_or(0);
+                    let of = format!("seed {seed}, round {round}, box {i}");
+                    assert_eq!(tree.max_order_in(&bounds), under, "{of}");
+                    let order = match rng.random_range(0..4) {
+                        0 => {
+                            let span = rng.random_range(1..9);
+                            assert_eq!(tree.insert_span(bounds, span), under + 1, "{of}");
+                            under + span
+                        }
+                        1 => {
+                            let order = rng.random_range(0..40);
+                            tree.insert_at(bounds, order);
+                            order
+                        }
+                        _ => {
+                            assert_eq!(tree.insert(bounds), under + 1, "{of}");
+                            under + 1
+                        }
+                    };
+                    before.push((bounds, order));
+                    let highest = before.iter().map(|(_, order)| *order).max();
+                    assert_eq!(Some(tree.max_order()), highest, "{of}");
+                }
+            }
+        }
+    }
+
+    /// Lines from top to bottom made a chain of the tree: 5,000 of them were 5,000 deep, and each new
+    /// one went through all.
+    #[test]
+    fn sorted_boxes_make_no_chain() {
+        let mut tree = BoundsTree::<f32>::default();
+        for i in 0..5000 {
+            tree.insert(Bounds {
+                origin: Point {
+                    x: 0.0,
+                    y: i as f32 * 20.0,
+                },
+                size: Size {
+                    width: 300.0,
+                    height: 20.0,
+                },
+            });
+        }
+        assert_eq!(tree.levels.len(), 8, "4 to the 7th is over 5000");
+        let nodes: usize = tree.levels.iter().map(Vec::len).sum();
+        assert!(nodes < 6700, "{nodes}");
     }
 }
