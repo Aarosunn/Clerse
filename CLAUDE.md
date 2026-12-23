@@ -1,6 +1,6 @@
 # Clerse — agent rules
 
-Clerse is a canvas for coding agents (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official CLIs, `claude -p`, `codex app-server` and `agy acp` (Antigravity, basics only); a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Drivers (what each CLI can do): `docs/spec/DRIVERS.md`; how to add one: `crates/clerse-daemon/src/drivers/mod.rs`. Decisions/deviations (ADRs): `docs/spec/DECISIONS.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a canvas for coding agents (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official CLIs, `claude -p`, `codex app-server` and `agy acp` (Antigravity, basics only); a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Drivers (what each CLI can do, how to add one): `docs/spec/DRIVERS.md`. Decisions/deviations (ADRs): `docs/spec/DECISIONS.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `index.html` + `switcher.js` are only the shell: the screen bar, one frame per screen.
@@ -47,6 +47,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Ids are SQLite integers; timestamps are unix-ms UTC.
 - No hard-coded paths or separators: use `clerse_protocol::{socket_path, data_dir}` and the `directories` crate.
 - Parse CLI output defensively: unknown message types are ignored, never fatal.
+- Comments say what the code cannot, in 3 lines at most, and never excuse it: `crates/clerse-protocol/tests/comments.rs` checks this and says what to do instead.
 
 ## Hard rules (reasoning: SPEC §10)
 - Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude`, `codex` or `agy` (Antigravity) binary.
