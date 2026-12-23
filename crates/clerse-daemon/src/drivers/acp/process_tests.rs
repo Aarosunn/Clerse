@@ -3,7 +3,7 @@ use super::connection::{Connection, Error, Limits, SessionEnd};
 use super::session::Session;
 use super::shared::Connections;
 use super::translate::{Event, TurnEnd};
-use super::wire::{Access, Answer, Input, Open, SessionOptions};
+use super::wire::{Access, Answer, Open, SessionOptions};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,6 +11,10 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 const LIMIT: Duration = Duration::from_secs(20);
+const STARTUP: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../dev/fixtures/agy/startup.jsonl"
+);
 const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
 /// Cargo names it only to the integration tests of this package.
@@ -52,11 +56,7 @@ fn ended(id: i64, reason: &str) -> Value {
 impl Fake {
     fn new(more: &[Value], env: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let recording = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../dev/fixtures/agy/startup.jsonl"
-        );
-        let mut script = std::fs::read_to_string(recording).unwrap();
+        let mut script = std::fs::read_to_string(STARTUP).unwrap();
         script.extend(more.iter().map(|entry| format!("{entry}\n")));
         let path = dir.path().join("script.jsonl");
         std::fs::write(&path, script).unwrap();
@@ -96,8 +96,7 @@ async fn start(connection: &Connection, open: Open) -> Session {
 }
 
 async fn say(connection: &Connection, session: &Session) {
-    let hi = [Input::Text("hi".into())];
-    connection.prompt(session.session_id(), &hi).await.unwrap();
+    connection.prompt(session.session_id(), "hi").await.unwrap();
 }
 
 async fn next(session: &mut Session) -> Event {
@@ -191,11 +190,17 @@ async fn a_stopped_turn_and_the_next_one() {
 
 #[tokio::test]
 async fn two_sessions_share_a_process() {
-    let fork = json!({ "sessionId": ONE });
+    let recording = std::fs::read_to_string(STARTUP).unwrap();
+    let mut opened = (recording.lines())
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["msg"].take())
+        .find(|msg| msg["result"]["sessionId"] == ONE)
+        .unwrap();
+    opened["result"]["sessionId"] = json!("two");
+    opened["id"] = json!(3);
     let fake = Fake::new(
         &[
-            send(json!({ "method": "session/fork", "params": fork, "id": 3 })),
-            recv(json!({ "result": { "sessionId": "two" }, "id": 3 })),
+            send(json!({ "method": "session/new", "params": {}, "id": 3 })),
+            recv(opened),
             prompt(ONE, 4),
             text(ONE, "one"),
             ended(4, "end_turn"),
@@ -207,11 +212,7 @@ async fn two_sessions_share_a_process() {
     );
     let connection = fake.open(Limits::default()).await;
     let mut one = start(&connection, Open::New).await;
-    let fork = Open::Fork {
-        session_id: ONE.into(),
-        message_id: None,
-    };
-    let mut two = start(&connection, fork).await;
+    let mut two = start(&connection, Open::New).await;
     assert_eq!(two.session_id(), "two");
     say(&connection, &two).await;
     say(&connection, &one).await;
@@ -234,8 +235,7 @@ async fn a_process_that_dies_says_why() {
         panic!("{end:?}");
     };
     assert!(exit.stderr_tail.contains("told to exit"), "{exit:?}");
-    let hi = [Input::Text("hi".into())];
-    let sent = connection.prompt(ONE, &hi).await;
+    let sent = connection.prompt(ONE, "hi").await;
     assert!(matches!(sent, Err(Error::Closed(_))), "{sent:?}");
 }
 

@@ -1,21 +1,5 @@
-//! Replay stand-in for `agy acp` (tests and dev; never spends quota).
-//!
-//! Env: `FAKE_ACP_FIXTURE` (a recording from `dev/fixtures/agy/`, or a script in its format),
-//! `FAKE_ACP_LOG` (append argv, the names of `GEMINI_*` / `GOOGLE_*` / `ANTIGRAVITY_*` / `AGY_*` /
-//! `CLERSE_*` variables, and every stdin line), `FAKE_ACP_SILENT` (comma-separated methods that get
-//! no answer), `FAKE_ACP_EXIT_ON` (a method that makes it write to stderr and exit 7),
-//! `FAKE_ACP_USAGE` (a file with the answer to `usage --json`; without it that fails).
-//!
-//! It plays as `clerse-fake-codex` does: a line on stdin plays the first unplayed step with the same
-//! method (one for the same session first), or the step that answers the same ask. One thing
-//! differs. In ACP the reply to a prompt comes after the answers to its asks, so in a later step:
-//! a reply gets the id that the client really used for the request, whichever step it is in.
-//!
-//! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Two methods are answered
-//! without a step because no recording has them: `session/close`, and
-//! `session/set_config_option`, which changes the setting in what the session was opened with and
-//! returns all of them. A copy whose recorded reply names no settings has those of its original.
+//! Replay stand-in for `agy acp` (tests and dev; never spends quota). What it plays and its variables:
+//! docs/spec/DRIVERS.md §10.
 
 use clerse_daemon::eprintln;
 use serde_json::{Value, json};

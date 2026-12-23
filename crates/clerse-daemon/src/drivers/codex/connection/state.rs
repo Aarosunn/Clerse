@@ -1,6 +1,6 @@
 use super::super::wire::{
     Answer, FileChange, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, Turn,
-    same_turn,
+    goes_on,
 };
 use super::Routed;
 use crate::drivers::rpc::AskNumber;
@@ -145,13 +145,12 @@ impl State {
         }
     }
 
-    /// Returns the asks that a new turn leaves without an answer. The translator goes by the same
-    /// rules (`turn_start`).
+    /// Returns the asks that a new turn leaves without an answer.
     pub(super) fn note(&mut self, thread_id: &str, event: &ThreadEvent) -> Vec<RequestId> {
         match event {
             ThreadEvent::TurnStarted { turn_id } => {
                 let turn = self.turns.entry(thread_id.to_owned()).or_default();
-                if !same_turn(&turn.id, turn_id) {
+                if !goes_on(&mut turn.id, turn_id) {
                     // The end of the turn before was lost. Its commands are not this one's.
                     let new = RunningTurn {
                         id: turn_id.clone(),
@@ -160,9 +159,6 @@ impl State {
                     let old = std::mem::replace(turn, new);
                     self.leave_running(thread_id, old.commands);
                     return self.take_asks(|ask| ask.from == thread_id);
-                }
-                if !turn_id.is_empty() {
-                    turn.id = turn_id.clone();
                 }
             }
             ThreadEvent::ItemStarted(Item::CommandExecution { id, process_id, .. }) => {

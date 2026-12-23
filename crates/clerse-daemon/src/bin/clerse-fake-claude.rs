@@ -1,48 +1,5 @@
-//! Replay stand-in for `claude -p` (tests and dev; never spends quota).
-//!
-//! Env: `FAKE_CLAUDE_FIXTURE` (ndjson to replay; default: the embedded deny fixture),
-//! `FAKE_CLAUDE_DELAY_MS` (pause between lines), `FAKE_CLAUDE_LOG` (append argv + every stdin line).
-//! `FAKE_CLAUDE_RESUMED_FIXTURE` (ndjson used instead when argv has `--resume`: a resume miss).
-//! `FAKE_CLAUDE_CONTEXT` (answer to the daemon's `get_context_usage` request, which arrives after
-//! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
-//! request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
-//! `FAKE_CLAUDE_USAGE` (what it says to `get_usage`): a path to the JSON that stands in the answer's
-//! `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
-//! `FAKE_CLAUDE_MODELS` (what it says to `initialize`): as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`,
-//! whose account is made up.
-//! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
-//! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
-//! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
-//! `FAKE_CLAUDE_HOLD` (set: a fixture that ends without `result` keeps the process up until stdin
-//! closes, as a CLI still thinking; unset, it exits 2 like a crashed one).
-//! `FAKE_CLAUDE_DEAF` (set: never answer an `interrupt`).
-//! `FAKE_CLAUDE_IDLE_FIXTURE` (ndjson written once, 400 ms after the first context answer, with no
-//! user message pending: output of an idle process, e.g. `bg_idle.ndjson`; with
-//! `FAKE_CLAUDE_CONTEXT=silent`: at once, instead of that answer).
-//! `FAKE_CLAUDE_LATER_FIXTURE` (ndjson used instead from a process's second turn on).
-//! `FAKE_CLAUDE_SHELLS` (a folder): a background task the fixture starts (`task_started` with
-//! `is_backgrounded`) runs until the file `<task>.end` is there, which holds its exit code. Its end
-//! is told as the real CLI does (recorded 2026-12-22, CLI 2.1.355): at once, and with a turn of the
-//! CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too,
-//! without a turn. What runs is listed at every change (`background_tasks_changed`), and an
-//! `interrupt` ends every agent among it (recorded: `interrupt_agents.ndjson`).
-//! `FAKE_CLAUDE_OWN_FIXTURE` (ndjson replayed as such a turn of the CLI's own, from its `init` on).
-//! `FAKE_CLAUDE_HANDBACK` (set: an agent that ends hands its report over: that turn's origin is a `peer`,
-//! and an empty one follows; recorded 2026-12-22, CLI 2.1.356).
-//! `FAKE_CLAUDE_OWN_DELAY_MS` (pause before each turn of the CLI's own).
-//! `FAKE_CLAUDE_OWN_SIGN` (a file: no turn of the CLI's own begins before it is there).
-//! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
-//! Protocol: read the prompt line (requests before it are answered, as the real CLI does), replay the fixture; after each `control_request` block until
-//! the matching `control_response` arrives; after `result` answer context requests and, like the
-//! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
-//! line on stdin, in the same session (same `session_id`) until stdin EOF, then exit 0.
-//! An `interrupt` during a turn ends it as the real CLI does (recorded 2026-12-22, CLI 2.1.354): its
-//! `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is
-//! `aborted_streaming`; the process then takes the next message. While it waits for an answer
-//! (recorded: `interrupt_ask.ndjson`, `interrupt_agent_ask.ndjson`): it takes the request back first
-//! and fails the call, or ends the agent that asked. Between turns it ends the agents, and no turn follows.
-//! Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI
-//! always writes one; a fork resumes at it with `--resume-session-at`).
+//! Replay stand-in for `claude -p` (tests and dev; never spends quota). What it plays and its variables:
+//! docs/spec/DRIVERS.md §10.
 
 use clerse_daemon::eprintln;
 use serde_json::Value;

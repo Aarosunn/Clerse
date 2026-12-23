@@ -1,20 +1,6 @@
 //! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
-//! the daemon holds it as [`AnySession`] and knows no CLI beyond that.
-//!
-//! What the compiler does not check:
-//! - The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own
-//!   `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
-//! - The mode comes from [`Purpose::Chat`] and from nowhere else. A side question has none: what it
-//!   asks for is refused, and its session gets no flag that allows a tool.
-//! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
-//!   for that one call: never tell a CLI "always".
-//! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
-//! - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the
-//!   CLI started by itself, and keep what runs in the background, does so and says
-//!   [`DriverEvent::OwnTurn`]; [`DriverEvent::SelfTurn`] costs the session.
-//! - All a CLI leaves running is told as [`DriverEvent::Background`]: a session with something
-//!   running is not idle.
-//! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that. What a driver has to hold that
+//! the compiler does not check, and how to add a CLI: docs/spec/DRIVERS.md §8.
 
 use crate::App;
 use crate::control::permissions::Verdict;

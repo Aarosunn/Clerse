@@ -939,10 +939,9 @@ fn about(
     }
 }
 
-/// Walking back from `tip`: the head the daemon's answer named for the nearest node
-/// ([`DaemonWindow`]). With nothing named, a guess: the first attempt of the chain's first message.
-/// Only the daemon knows its boundaries (an old branch or fork can sit inside a thread), so no call
-/// is ever named by the guess.
+/// Walking back from `tip`: the head the daemon named for the nearest node ([`DaemonWindow`]), else a
+/// guess: the first attempt of the chain's first message. Never name a call by the guess: a branch
+/// inside a thread can be a window of its own in the daemon.
 fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
     for n in chain.iter().rev() {
         if let Some(head) = model.daemon_window(n.id) {
