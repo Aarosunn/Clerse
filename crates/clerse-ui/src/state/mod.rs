@@ -173,6 +173,29 @@ pub struct Question {
     pub optional: bool,
     /// It may be answered in the user's own words.
     pub typed: bool,
+    /// It takes several answers: its rows are ticked, and "Done" sends them.
+    pub several: bool,
+}
+
+/// What is ticked for a question that takes several answers, until it is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ticks {
+    /// By place in [`Question::options`].
+    pub options: std::collections::BTreeSet<usize>,
+    /// The user's own words, "Other\u{2026}".
+    pub words: Option<String>,
+}
+
+/// An entry of `answers` as one reads it: the label or words, or all of them.
+pub fn said_text(answer: &Value) -> Option<String> {
+    match answer {
+        Value::String(said) => Some(said.clone()),
+        Value::Array(all) => {
+            let all: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+            (!all.is_empty()).then(|| all.join(", "))
+        }
+        _ => None,
+    }
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -206,6 +229,7 @@ fn questions_in(input: &Value) -> Vec<Question> {
                 options,
                 optional,
                 typed: q.get("typed").and_then(Value::as_bool) == Some(true),
+                several: q.get("multiSelect").and_then(Value::as_bool) == Some(true),
             }
         })
         .collect()
@@ -326,6 +350,8 @@ pub struct Model {
     pub option_cursor: usize,
     /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
     pub own_words: bool,
+    /// The ticks of the front request's question, when it takes several answers.
+    pub ticked: Ticks,
     answers: Map<String, Value>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
@@ -597,6 +623,7 @@ impl Model {
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
+            ticked: Ticks::default(),
             answers: Map::new(),
             picks: None,
             status: "connecting to daemon…".into(),

@@ -261,6 +261,7 @@ impl Model {
 
     pub(super) fn reset_question(&mut self) {
         self.option_cursor = 0;
+        self.ticked = Ticks::default();
         self.answers.clear();
     }
 

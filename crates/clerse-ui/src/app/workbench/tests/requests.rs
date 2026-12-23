@@ -633,6 +633,85 @@ fn a_question_is_answered_in_own_words(cx: &mut TestAppContext) {
     assert!(!open(cx).0);
 }
 
+/// A question that takes several answers, by clicks: each ticks its row, the words in the open field
+/// are ticked too, and only "done" sends.
+#[gpui::test]
+fn several_answers_are_ticked_and_sent_with_done(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("q1", 1);
+    ask.tool_name = "AskUserQuestion".into();
+    ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+    ask.input = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}]}]});
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    land_rows(&wb, cx);
+    sent(&wb, cx);
+    let pick = |cx: &mut VisualTestContext, key: &str| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        draw(cx);
+        let row = decision_of(&wb, cx, "q1", key);
+        click_on(cx, row);
+    };
+    let ticks = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let items = t.scene.windows.iter().flat_map(|w| match &w.body {
+                Body::Thread { items, .. } => &items[..],
+                _ => &[],
+            });
+            let card = items.filter_map(|i| match i {
+                Item::Permission(p) => Some(p),
+                _ => None,
+            });
+            let rows = card
+                .flat_map(|p| &p.options)
+                .map(|o| (o.label.clone(), o.picked));
+            rows.collect::<Vec<_>>()
+        })
+    };
+    let rows = |a, b, c, (other, own): (&str, bool)| {
+        let row = |l: &str, on| (l.to_string(), on);
+        vec![
+            row("A", Some(a)),
+            row("B", Some(b)),
+            row("C", Some(c)),
+            row(other, Some(own)),
+            row("done", None),
+            row("decline", None),
+        ]
+    };
+    assert_eq!(
+        ticks(cx),
+        rows(false, false, false, ("Other\u{2026}", false))
+    );
+    pick(cx, "1");
+    pick(cx, "2");
+    pick(cx, "1");
+    pick(cx, "4");
+    cx.simulate_input("my own");
+    pick(cx, "3");
+    assert_eq!(ticks(cx), rows(false, true, true, ("my own", true)));
+    assert_eq!(responses(&sent(&wb, cx)), vec![], "nothing before done");
+    pick(cx, "enter");
+    let calls = sent(&wb, cx);
+    let answers = calls.iter().find_map(|c| match c {
+        Call::PermissionRespond { updated_input, .. } => {
+            Some(updated_input.clone()?["answers"].clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        answers,
+        Some(json!({"Which?": ["B", "C", "my own"]})),
+        "{calls:?}"
+    );
+}
+
 /// A card that goes away while its field is typed in: the words are in the chat's box, in front of
 /// what is there, and what is typed on goes on in them. Nothing is sent, no other card answered.
 #[gpui::test]
