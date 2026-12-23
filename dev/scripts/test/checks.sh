@@ -15,6 +15,7 @@
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
 #   budget     lib/realrun.py budget, the one owner of the $50 rule: what is left, a reserve that could pass it, a full or
 #              broken ledger
+#   ocr        lib/names.sh ocr_text, the one OCR recipe: it reads the crop it is given, and only that
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -149,4 +150,9 @@ printf 'date,test,model,total_cost_usd\nd,t,haiku,50\n' >"$ledger"
 is "budget: nothing left" "$(budget)" " 1"
 printf 'date,test,model,total_cost_usd\nd,t,haiku,1' >"$ledger"
 is "budget: a cut ledger" "$(budget)" " 1"
+picture=$top/ocr.png
+magick -size 400x120 xc:'#1c1c1c' -font "$root/crates/clerse-ui/theme/assets/fonts/Geist-Bold.ttf" -fill '#e8e8e8' \
+  -pointsize 28 -annotate +12+50 'Views 2 done' -annotate +12+95 'Read 2 files' "$picture"
+is "ocr: the crop" "$(OCR_TONE='-level 20%,80%' ocr_text "$picture" 400x60+0+60)" "Read 2 files"
+is "ocr: not a missing picture" "$(ocr_text "$top/none.png" 2>/dev/null; echo $?)" 2
 exit "$failed"
