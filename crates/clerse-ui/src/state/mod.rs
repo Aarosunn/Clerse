@@ -887,13 +887,13 @@ impl Model {
     }
 
     /// The model picker opened: the accounts whose CLI says its models only when asked. Antigravity's
-    /// once; Claude's change with its version, and the daemon knows whether it has to ask.
+    /// and Codex's once; Claude's change with its version, and the daemon knows whether it has to ask.
     /// `accounts_updated` brings them.
     pub fn ask_models(&self) -> Vec<Call> {
         let asked = |a: &&Account| match a.driver {
-            Driver::Antigravity => a.models.is_empty(),
+            Driver::Antigravity | Driver::Codex => a.models.is_empty(),
             Driver::Claude => true,
-            Driver::Codex | Driver::Unknown => false,
+            Driver::Unknown => false,
         };
         let ask = |a: &Account| Call::AccountModels { account_id: a.id };
         match self.connected {

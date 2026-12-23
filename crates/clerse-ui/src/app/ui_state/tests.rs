@@ -228,6 +228,45 @@ fn an_account_whose_models_are_not_known_can_be_picked() {
     assert_eq!(c.model_label(1, own("Opus 5.5")), "Codex");
 }
 
+/// The box said the model and the tick stood at "Default".
+#[test]
+fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
+    let mut list = accounts();
+    list[3].models.clear();
+    let mut c = Controls::default();
+    c.set_accounts(&list);
+    let on_codex = |label: &str| Own {
+        account: list[3].id,
+        label: label.into(),
+    };
+    let row = |c: &mut Controls, own: Own| {
+        c.apply(c.hit(Hit::Model, 1, own));
+        let rows = c.picker().unwrap().rows;
+        assert_eq!((rows.account, rows.model), (Some(3), Some(0)));
+        let names = rows.accounts[3].models.clone();
+        key(c, "escape");
+        names
+    };
+    assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.2-sol"]);
+    let unknown = on_codex(&list[3].name);
+    assert_eq!(row(&mut c, unknown), ["Default"], "a new chat");
+    // One picked before the daemon started again stays picked.
+    c.seed(1, picked(4, "gpt-6.3-astra", None));
+    assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.3-astra"]);
+    c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol")));
+    c.apply(UiAction::PickRow(Mod(0)));
+    assert_eq!(c.options(1), picked(4, "gpt-6.3-astra", None));
+    // The list comes while it is open: the cursor goes to the chat's model in it.
+    let full = accounts();
+    let last = full[3].models.len() - 1;
+    c.seed(2, picked(4, &full[3].models[last].id, None));
+    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
+    c.set_accounts(&full);
+    let view = c.picker().unwrap();
+    assert!(last > 0 && view.rows.model == Some(last));
+    assert_eq!(view.cursor, Mod(last));
+}
+
 #[test]
 fn the_keys_go_round_a_column_and_step_between_the_three() {
     let mut c = controls();

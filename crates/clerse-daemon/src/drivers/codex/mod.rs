@@ -119,6 +119,20 @@ pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>>
     Some(windows.into_iter().map(translate::usage_window).collect())
 }
 
+/// Asks Codex for the models of `cli`'s login, unless they are known: its running process, else one
+/// that ends with the answer. No thread is opened.
+pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
+    if !(app.codex.models(&cli.bin, cli.config_dir.as_deref())).is_empty() {
+        return;
+    }
+    let mut launch = command::Launch::new(&cli.bin, &app.data_dir);
+    launch.home = cli.config_dir.clone();
+    match app.codex.get(&launch, Default::default()).await {
+        Ok(connection) => app.codex.learn_models(&launch, &connection).await,
+        Err(e) => eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, &e)),
+    }
+}
+
 /// What Clerse gets out of Codex.
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {

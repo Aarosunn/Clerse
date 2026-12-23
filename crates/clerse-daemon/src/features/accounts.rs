@@ -162,20 +162,20 @@ pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
 }
 
-/// `account.models`: asks an Antigravity that has not said its models, and a Claude whose models are
-/// due. Codex says them with a chat.
+/// `account.models`: asks an Antigravity or a Codex that has not said its models, and a Claude whose
+/// models are due.
 pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> {
     let driver = row(app, id)?.driver;
-    if !matches!(driver, Driver::Antigravity | Driver::Claude) {
+    if driver == Driver::Unknown {
         return Ok(());
     }
     app.not_stopping()?;
     let cli = cli(app, id)?;
-    if driver == Driver::Claude {
-        models::ask(app, &cli);
-    } else {
-        let app_c = app.clone();
-        app.spawn(async move { acp::learn_models(&app_c, &cli).await });
+    let app_c = app.clone();
+    match driver {
+        Driver::Claude => models::ask(app, &cli),
+        Driver::Codex => app.spawn(async move { codex::learn_models(&app_c, &cli).await }),
+        _ => app.spawn(async move { acp::learn_models(&app_c, &cli).await }),
     }
     Ok(())
 }
