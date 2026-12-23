@@ -41,8 +41,6 @@ require_python() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required for sampling and report generation"
 }
 
-# Locate the app's own window geometry ("X,Y WxH" in logical coordinates).
-# Never returns a full-screen fallback; returns non-zero if the app window cannot be found.
 window_geom() {
   local pid=${1:-0} geom=""
   [[ "$pid" =~ ^[0-9]+$ ]] || pid=0
@@ -375,7 +373,6 @@ def parse_frames_log(path):
     if not raw:
         return "empty", None
 
-    # 1. Try single JSON summary object (CLERSE_FRAME_STATS format from crates/clerse-ui/src/app/stats.rs).
     try:
         obj = json.loads(raw)
         if isinstance(obj, dict) and ("frames" in obj or "render_ms" in obj or "gap_ms" in obj):
@@ -383,7 +380,6 @@ def parse_frames_log(path):
     except ValueError:
         pass
 
-    # 2. Try per-frame lines: NDJSON or CSV/whitespace (`<ts> <ms>` or `<ms>`).
     rows = []
     for idx, line in enumerate(raw.splitlines()):
         s = line.strip()
@@ -576,7 +572,6 @@ elif frames_kind == "summary":
         )
     lines.append("")
 
-    # Extract timestamped stall jumps from the 2s snapshot timeline.
     stalls = []
     prev_gap_max = 0.0
     prev_ren_max = 0.0

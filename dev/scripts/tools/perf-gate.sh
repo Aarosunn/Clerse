@@ -31,7 +31,7 @@ tests=(cargo nextest run "${packages[@]}" --run-ignored only)
 in_work='test(/^app::workbench::tests::work::/)'
 moving='test(/::(working|waiting)$/)'
 $cap_build "${tests[@]}" -E "$in_work" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
-count() { # motion on (0) or off (1), then which tests
+count() {
   ${cap_run:+$cap_run "perf-gate-$$" 120} env CLERSE_NO_MOTION="$1" "${tests[@]}" -E "$2" \
     >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
 }
@@ -57,7 +57,6 @@ if missing := now.keys() - before.keys():
 worse = better = 0
 for scenario, counts in now.items():
     for name, count in counts.items():
-        # A view that is reused instead of rendered is the point of it all.
         if name == "reused_views":
             continue
         was = before[scenario][name]
