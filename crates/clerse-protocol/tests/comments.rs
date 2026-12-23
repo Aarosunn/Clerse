@@ -23,7 +23,7 @@ const MAX_BLOCK: usize = 3;
 const MAX_MODULE_DOC: usize = 8;
 
 const LIMITS: [(&str, usize); 11] = [
-    ("crates/clerse-protocol/src", 565),
+    ("crates/clerse-protocol/src", 436),
     ("crates/clerse-protocol/tests", 2),
     ("crates/clerse-daemon/src", 667),
     ("crates/clerse-daemon/tests", 80),
