@@ -1,16 +1,12 @@
-//! What a request would do beside what its card shows at once: every file an edit changes with all of
-//! its rows, and a line for each part of the request that nothing else shows. The cards decide how many
-//! rows show until they are opened.
+//! What a request would do beside what its card shows at once: every file an edit changes with all
+//! of its rows, and a line for each part of the request that nothing else shows.
 
 use super::*;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-/// Rows of an edit's change a request card shows until it is opened (UX page `askEdit`).
 pub(crate) const PREVIEW_ROWS: usize = 9;
 
-/// Requests whose rows are kept: more never wait at once in practice, and one that is not kept is
-/// only read again.
 const KEPT: usize = 16;
 
 struct Kept {
@@ -25,14 +21,12 @@ thread_local! {
     static READ: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The files edit request `req` would change, as rows.
 pub(crate) fn ask_files(req: &PermissionRequest) -> Arc<[AskFile]> {
     kept(req).0
 }
 
-/// What else an answer to `req` covers, a line each: what the daemon says, and for Claude, whose input
-/// comes as it is, what that says beside the command, the question or the rows of an edit. The card
-/// of any other tool has its whole input.
+/// What the daemon says and, for Claude, whose input comes as it is, what that says beside the
+/// command, the question or the rows of an edit. The card of any other tool has its whole input.
 pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     let mut lines = match (req.driver, req.kind) {
         (_, ToolKind::Edit) => kept(req).1.to_vec(),
@@ -76,8 +70,7 @@ fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
     format!("asks because: {rule} wants this asked every time, even if {tool} is always allowed")
 }
 
-/// The texts of `req` that say what an answer opens: its command, address or paths, and the lines
-/// the daemon adds.
+/// Its command, address or paths, and the lines the daemon adds.
 fn named(req: &PermissionRequest) -> Vec<String> {
     let mut texts = match req.kind {
         ToolKind::Command => vec![str_of(&req.input, "command")],
@@ -89,8 +82,8 @@ fn named(req: &PermissionRequest) -> Vec<String> {
     texts
 }
 
-/// The first word of `text` that has Latin letters and ones of a script with letters that look the
-/// same (Greek, Cyrillic, Armenian, Cherokee, and the wide and mathematical forms).
+/// The first word of `text` that mixes Latin letters with ones of a script that has look-alikes
+/// (Greek, Cyrillic, Armenian, Cherokee, and the wide and mathematical forms).
 fn look_alike(text: &str) -> Option<&str> {
     let latin = |c: char| c.is_ascii_alphabetic() || matches!(c, '\u{c0}'..='\u{24f}');
     let other = |c: char| {
@@ -102,11 +95,11 @@ fn look_alike(text: &str) -> Option<&str> {
         .find(|word| word.contains(latin) && word.contains(other))
 }
 
-/// What the `input` of Claude's Bash says beside its command: first what changes how that runs.
+/// First what changes how the command runs.
 fn beside_command(input: &Value) -> Vec<String> {
     let text = |key: &str| input.get(key).is_some_and(Value::is_string);
     if !text("command") {
-        return vec![]; // the card shows all of the input
+        return vec![];
     }
     let said = |key: &str| {
         let value = (input.get(key)).filter(|v| !matches!(v, Value::Null | Value::Bool(false)))?;
@@ -128,7 +121,6 @@ fn beside_command(input: &Value) -> Vec<String> {
             _ => format!("{key} = {value}"),
         })
     };
-    // The names and what they do: from the tool's description in Claude Code 2.1.355.
     let how = [
         "dangerouslyDisableSandbox",
         "wantsUnfiltered",
@@ -140,13 +132,12 @@ fn beside_command(input: &Value) -> Vec<String> {
     let mut lines: Vec<_> = how.into_iter().filter_map(said).collect();
     let mut shown = [&["command"], &how[..]].concat();
     if text("description") {
-        shown.push("description"); // the cards say whose words it is
+        shown.push("description");
     }
     lines.extend(input_beside(input, &shown));
     lines.iter().map(|line| plain_line(line)).collect()
 }
 
-/// What the `input` of a question says beside the questions and their options.
 fn beside_question(input: &Value) -> Vec<String> {
     let list = |of: &Value, key: &str| of.get(key).and_then(Value::as_array).cloned();
     let mut lines = vec![];
@@ -179,8 +170,6 @@ pub(crate) fn input_beside(input: &Value, shown: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The rows of edit request `req` and the lines beside them. Remembered: a card is derived again
-/// each second it waits, and a change can be thousands of rows.
 fn kept(req: &PermissionRequest) -> (Arc<[AskFile]>, Arc<[String]>) {
     if req.kind != ToolKind::Edit {
         return (Arc::new([]), Arc::new([]));
@@ -212,8 +201,8 @@ fn kept(req: &PermissionRequest) -> (Arc<[AskFile]>, Arc<[String]>) {
     })
 }
 
-/// How many rows of each file a card draws: all once it is `open`, before that the first
-/// [`PREVIEW_ROWS`] of them all together.
+/// All of each file once the card is `open`, before that the first [`PREVIEW_ROWS`] of them all
+/// together.
 pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = usize> {
     let mut room = if open { usize::MAX } else { PREVIEW_ROWS };
     files.iter().map(move |f| {
@@ -223,8 +212,7 @@ pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = 
     })
 }
 
-/// The files of an edit, and a line for each whose rows look the same before and after: one that
-/// only changes white space has no rows then, else the line names the characters.
+/// The files of an edit, and a line for each whose rows look the same before and after.
 fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
     let mut lines = vec![];
     if !req.files.is_empty() {
@@ -283,13 +271,11 @@ fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
     (vec![file], lines)
 }
 
-/// The rows of `kind` in one place of an edit, each as `as_seen` has it.
 fn side(place: &[DiffLine], kind: DiffKind, as_seen: fn(&str) -> String) -> Vec<String> {
     let rows = place.iter().filter(|r| r.kind == kind);
     rows.map(|r| as_seen(&r.text)).collect()
 }
 
-/// Is each of `places` the same before and after, `as_seen`?
 fn same<'a>(
     mut places: impl Iterator<Item = &'a [DiffLine]> + Clone,
     as_seen: fn(&str) -> String,
@@ -299,14 +285,14 @@ fn same<'a>(
         && places.all(|p| of(p, DiffKind::Removed) == of(p, DiffKind::Added))
 }
 
-/// A line without the white space that does not show: what is at its end, and which one a tab is.
+/// What does not show: the white space at its end, and which one a tab is.
 fn without_space(line: &str) -> String {
     line.trim_end_matches([' ', '\t', '\r'])
         .replace('\t', "    ")
 }
 
-/// What an edit changes if all of that is white space nobody sees. By the characters themselves, not
-/// by how they are drawn: one that hides can change what the text does.
+/// By the characters themselves, not by how they are drawn: one that hides can change what the text
+/// does.
 fn unseen<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<&'static str> {
     if same(places.clone(), |line| {
         line.trim_end_matches('\r').to_owned()
@@ -319,10 +305,8 @@ fn unseen<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<&'
     }
 }
 
-/// How many characters [`hidden_change`] names.
 const NAMED: usize = 8;
 
-/// For an edit whose rows look the same before and after, and are not: which characters change.
 fn hidden_change<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<String> {
     if !same(places.clone(), |line| plain_line(&without_space(line))) {
         return None;
@@ -353,8 +337,8 @@ fn only(what: &str, file: &AskFile) -> String {
     format!("changes only {what}, in {n} line{s}")
 }
 
-/// What Claude's edit `input` says that neither its rows nor its path do; `empty`: it has no rows.
-/// A part we do not know, or one in a shape we do not, comes as it is: nothing is left out unsaid.
+/// `empty`: the edit has no rows. A part we do not know, or one in a shape we do not, comes as it
+/// is: nothing is left out unsaid.
 fn beside(input: &Value, empty: bool) -> Vec<String> {
     let text = |key: &str| input.get(key).and_then(Value::as_str);
     let mut lines = vec![];
@@ -388,7 +372,6 @@ fn beside(input: &Value, empty: bool) -> Vec<String> {
     lines.iter().map(|line| plain_line(line)).collect()
 }
 
-/// A line for each part of `value` that is not `shown` by its text, or one by one, each after `place`.
 fn rest(value: &Value, shown: &[&str], place: &str, lines: &mut Vec<String>) {
     let Some(parts) = value.as_object() else {
         lines.push(format!("{place}{value}"));
@@ -400,7 +383,6 @@ fn rest(value: &Value, shown: &[&str], place: &str, lines: &mut Vec<String>) {
         match (key.as_str(), value) {
             _ if known || value.is_null() => {}
             ("replace_all" | "multiSelect", Value::Bool(false)) => {}
-            // The card has rows for it.
             ("optional" | "multiSelect", Value::Bool(true)) => {}
             ("replace_all", Value::Bool(true)) => {
                 lines.push(format!(
@@ -466,7 +448,6 @@ mod tests {
         assert_eq!(shown(true), [7, 5, 0, 3]);
     }
 
-    /// Equal rows with a minus and a plus would say that something changes, and not what.
     #[test]
     fn a_change_that_does_not_show_is_said_in_words() {
         let of = |old: &str, new: &str| {
@@ -481,9 +462,7 @@ mod tests {
         assert_eq!(of("\ta", "    a  "), (0, vec![space.to_owned()]));
         let nothing = "changes nothing: the new text is the old one";
         assert_eq!(of("a", "a"), (0, vec![nothing.to_owned()]));
-        // How far a line is indented shows, and can change what it does.
         assert_eq!(of("a", "  a"), (2, vec![]));
-        // These draw alike, and the second turns the line around: no white space.
         let named = |said: &str| {
             let what = "changes characters that do not show, or that look the same: ";
             vec![format!("{what}{said}")]
@@ -515,7 +494,6 @@ mod tests {
             driver: Driver::Codex,
             files: vec![
                 patch("/a", &["-x\r", "+x", " y", "-z\r", "+z"]),
-                // The line moves: it goes at one place and comes at another.
                 patch("/b", &["-x", " y", "+x"]),
             ],
             ..edit("m", Value::Null)
@@ -531,7 +509,6 @@ mod tests {
             ("/home/p\u{430}ypal/x", Some("p\u{430}ypal")),
             ("cat \u{3bf}ne", Some("\u{3bf}ne")),
             ("https://g\u{ff4f}od.example", Some("g\u{ff4f}od")),
-            // A name in one script is what it seems.
             ("/home/\u{434}\u{43e}\u{43c}/file.rs", None),
             ("/home/caf\u{e9}/\u{65e5}\u{672c}", None),
             ("ls", None),
@@ -559,7 +536,6 @@ mod tests {
         assert_eq!(texts, ["a", "b", "c", "d"], "each beside what it replaces");
     }
 
-    /// What decides how a command runs comes first and in words; a part we do not know as it is.
     #[test]
     fn what_a_command_says_beside_itself_is_a_line() {
         let lines = |input: Value| {
@@ -588,12 +564,10 @@ mod tests {
         let no = json!({ "command": "ls", "run_in_background": false,
             "dangerouslyDisableSandbox": false, "timeout": null });
         assert_eq!(lines(no), [""; 0]);
-        // In a shape we do not know it is still said.
         let odd = json!({ "command": "ls", "dangerouslyDisableSandbox": "yes" });
         assert_eq!(lines(odd), ["dangerouslyDisableSandbox = \"yes\""]);
         let odd = json!({ "command": "", "description": ["x"] });
         assert_eq!(lines(odd), ["description = [\"x\"]"]);
-        // The card has the whole input then.
         assert_eq!(lines(json!({ "command": ["ls"], "timeout": 1 })), [""; 0]);
     }
 
@@ -619,10 +593,8 @@ mod tests {
         assert_eq!(said, [why, "question 2: option 1: preview = \"p\""]);
     }
 
-    /// The model writes the input: a part that no row shows must not go by unsaid.
     #[test]
     fn what_no_row_shows_is_a_line() {
-        // The keys of an input have no order.
         let lines = |input: Value| {
             let mut lines = ask_details(&edit("d", input));
             lines.sort();
@@ -640,12 +612,10 @@ mod tests {
         let everywhere = "in every place of the file that has this text";
         assert_eq!(with("replace_all", json!(true)), [everywhere]);
         assert_eq!(with("mode", json!("0755")), ["mode = \"0755\""]);
-        // The card shows `content` then: the rest is told.
         assert_eq!(
             with("content", json!("harmless")),
             ["new_string = \"b\"", "old_string = \"a\""]
         );
-        // Not a text: it hides neither the edit nor itself.
         assert_eq!(with("content", json!(["x"])), ["content = [\"x\"]"]);
         assert_eq!(with("notebook_path", json!("/other")).len(), 2);
 

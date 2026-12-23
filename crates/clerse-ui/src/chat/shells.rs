@@ -1,7 +1,5 @@
-//! What the app knows of the background shells: each chat's list (`shell.list`, kept fresh by
-//! `shell_updated`), the output of those whose tab is open (`shell.output`, asked for again while
-//! it shows: no event carries it), and what only this app knows, such as whether a failure was
-//! looked at. How a window shows them: `derive::shells`, `derive::sides`.
+//! What the app knows of the background shells: each chat's list (`shell.list`, `shell_updated`),
+//! and the output of those whose tab is open (`shell.output`: no event carries it).
 
 use crate::terminal_text::shown;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -9,36 +7,25 @@ use std::sync::Arc;
 
 use clerse_protocol::{Call, NodeId, Shell, ShellId, ShellOutput, ShellStatus};
 
-/// The most lines of a shell's output that are kept.
 pub const KEPT_LINES: usize = 600;
-/// The most characters of one line that are drawn.
 const LINE_CHARS: usize = 2_000;
-/// The most bytes kept of a line that has not ended yet.
 const OPEN_BYTES: usize = 4 * LINE_CHARS;
-/// Stands for output that was left out.
 const LEFT_OUT: &str = "\u{2026}";
 
-/// Every chat's shells, by chat root.
 #[derive(Default)]
 pub struct Book {
-    /// Oldest first.
     chats: HashMap<NodeId, Vec<Shell>>,
-    /// Roots whose list this connection has asked for.
     asked: BTreeSet<NodeId>,
-    /// Their tab was shown after they ended.
     seen: BTreeSet<ShellId>,
-    /// "Tell Claude" was pressed here.
     told_here: BTreeSet<ShellId>,
     output: HashMap<ShellId, Output>,
 }
 
 impl Book {
-    /// The read of `root`'s list, once per chat and connection.
     pub fn request(&mut self, root: NodeId, connected: bool) -> Option<Call> {
         (connected && self.asked.insert(root)).then_some(Call::ShellList { node_id: root })
     }
 
-    /// The shells of chat `root`, oldest first.
     pub fn of(&self, root: NodeId) -> &[Shell] {
         self.chats.get(&root).map_or(&[], Vec::as_slice)
     }
@@ -51,21 +38,20 @@ impl Book {
         self.all().find(|s| s.id == id)
     }
 
-    /// A lost socket: every shown chat is read again, and so is the output that was on its way.
     pub fn forget_asked(&mut self) {
         self.asked.clear();
         self.output.values_mut().for_each(|o| o.asked = None);
     }
 
-    /// Another project opened. What was looked at or told stays so: ids are never used again.
+    /// What was looked at or told stays: ids are never used again.
     pub fn clear(&mut self) {
         self.chats.clear();
         self.asked.clear();
         self.output.clear();
     }
 
-    /// `root`'s whole list, as the daemon answered it. One that an event already ended stays ended.
-    /// A shell is in one list: a `/clear` moves those of a branch it cuts loose to that one's chat.
+    /// One that an event already ended stays ended. A shell is in one list: a `/clear` moves those
+    /// of a branch it cuts loose to that one's chat.
     pub fn replace(&mut self, root: NodeId, list: Vec<Shell>) {
         let mut was = self.chats.remove(&root).unwrap_or_default();
         for other in self.chats.values_mut() {
@@ -102,7 +88,6 @@ impl Book {
         }
     }
 
-    /// The tab of shell `id` shows.
     pub fn look(&mut self, id: ShellId) {
         if (self.find(id)).is_some_and(|s| s.status != ShellStatus::Running) {
             self.seen.insert(id);
@@ -121,20 +106,16 @@ impl Book {
         self.told_here.contains(&id)
     }
 
-    /// Only the shells in `open` have a tab: the output of the others is dropped.
     pub fn keep_output(&mut self, open: &[ShellId]) {
         self.output.retain(|id, _| open.contains(id));
     }
 
-    /// It runs and its output was read: what it writes next is asked for once a second, not each
-    /// time something changes on screen (an answer is such a change).
     pub fn follows(&self, id: ShellId) -> bool {
         self.output.contains_key(&id)
             && (self.find(id)).is_some_and(|s| s.status == ShellStatus::Running)
     }
 
-    /// The next read of shell `id`'s output; `None` while one is on its way, and once it is over
-    /// and all was read.
+    /// `None` while one is on its way, and once it is over and all was read.
     pub fn output_request(&mut self, id: ShellId, connected: bool) -> Option<Call> {
         let over = self.find(id)?.status != ShellStatus::Running;
         let out = self.output.entry(id).or_default();
@@ -148,9 +129,8 @@ impl Book {
         })
     }
 
-    /// The answer to it (`None`: refused). True: there may be more at once.
+    /// `None`: refused. True: there may be more at once.
     pub fn output_answer(&mut self, id: ShellId, piece: Option<ShellOutput>) -> bool {
-        // Its tab may have closed meanwhile.
         self.output.get_mut(&id).is_some_and(|o| o.answer(piece))
     }
 
@@ -159,7 +139,6 @@ impl Book {
     }
 }
 
-/// The last lines of what a shell wrote.
 #[derive(Default)]
 pub struct Output {
     lines: VecDeque<Arc<str>>,
@@ -167,7 +146,6 @@ pub struct Output {
     first: u64,
     /// What came after the last line end, as it was written.
     open: String,
-    /// Where to read on, in bytes.
     next: u64,
     /// A read is on its way; whether the shell was over when it was asked.
     asked: Option<bool>,
@@ -176,10 +154,9 @@ pub struct Output {
 }
 
 impl Output {
-    /// The lines with their numbers, oldest first; the last may not have ended yet.
+    /// With their numbers, oldest first; the last may not have ended yet.
     pub fn lines(&self) -> impl Iterator<Item = (u64, Arc<str>)> + '_ {
         let open = (!self.open.is_empty()).then(|| clean(&self.open).into());
-        // Together with it there are never more than are kept.
         let skip = usize::from(open.is_some() && self.lines.len() == KEPT_LINES);
         (self.lines.iter().skip(skip).cloned().chain(open))
             .zip(self.first + skip as u64..)
@@ -193,7 +170,6 @@ impl Output {
             return false;
         };
         if piece.from < self.next {
-            // There is less now than before: this is all of it.
             self.first += self.lines.len() as u64 + 1;
             self.lines.clear();
             self.open.clear();
@@ -229,8 +205,7 @@ impl Output {
         self.lines.push_back(line.into());
     }
 
-    /// `text` goes on where the last line stands. A progress bar writes its line again and again:
-    /// only the last writing is kept.
+    /// A progress bar writes its line again and again: only the last writing is kept.
     fn add_open(&mut self, text: &str) {
         let again = text.trim_end_matches('\r').rfind('\r');
         if let Some(at) = again {
@@ -247,7 +222,6 @@ impl Output {
     }
 }
 
-/// A line as it is drawn: without the codes for a terminal, tabs as spaces.
 fn clean(line: &str) -> String {
     let mut line = shown(line).replace('\t', "    ");
     if let Some((at, _)) = line.char_indices().nth(LINE_CHARS) {
@@ -325,7 +299,6 @@ pub(crate) mod tests {
         assert_eq!(lines.len(), KEPT_LINES);
         assert_eq!(lines[0], at(100, "line 100"));
         assert_eq!(lines[599], at(699, "line 699"));
-        // One more that has not ended yet takes the place of the oldest.
         o.answer(piece(text.len() as u64, "half"));
         let lines = said(&o);
         assert_eq!((lines.len(), &lines[0].0), (KEPT_LINES, &101));
@@ -356,7 +329,6 @@ pub(crate) mod tests {
             clean(&"x".repeat(LINE_CHARS + 5)).chars().count(),
             LINE_CHARS + 1
         );
-        // A progress bar is one line, also when it comes in pieces.
         let mut o = Output::default();
         o.answer(piece(0, "10%\r20%\r"));
         assert_eq!(said(&o), [at(0, "20%")]);
@@ -374,7 +346,6 @@ pub(crate) mod tests {
         assert_eq!(b.output_request(3, true), None, "one at a time");
         assert!(!b.output_answer(3, piece(0, "ab")), "it runs: later");
         assert_eq!(b.output_request(3, true), ask(2));
-        // It ends while that read is on its way: what it wrote last may not be in the answer.
         b.update(shell(3, ShellStatus::Done));
         assert!(!b.output_answer(3, piece(2, "")));
         assert_eq!(b.output_request(3, true), ask(2));

@@ -1,28 +1,23 @@
-//! A chat's subagents, read only: the daemon's list per chat root (`agent.list`, kept fresh by
-//! `agent_updated`). How a window shows them: `chat::side`, `derive::sides`.
+//! A chat's subagents, read only: the daemon's list per chat root (`agent.list`, `agent_updated`).
 
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId, ProjectId};
 
-/// How far a subagent has got: it only moves forward (over after running, more tool calls), so
-/// of two copies of one agent the further one is the newer.
+/// It only moves forward, so of two copies of one agent the further one is the newer.
 fn progress(a: &Agent) -> (bool, u32) {
     (a.status != AgentStatus::Running, a.tool_call_count)
 }
 
-/// Every chat's subagents, by chat root.
 #[derive(Default)]
 pub struct Book {
-    /// Oldest first.
     chats: HashMap<NodeId, Vec<Agent>>,
-    /// Roots whose list this connection has asked for (once; forgotten on a lost socket).
     asked: BTreeSet<NodeId>,
 }
 
 impl Book {
-    /// The read of `root`'s list, once per chat and connection; `agent_updated` keeps it fresh
-    /// after that. A list stored from before a lost socket shows until the new read answers.
+    /// Once per chat and connection. A list from before a lost socket shows until the new read
+    /// answers.
     pub fn request(&mut self, root: NodeId, connected: bool) -> Option<Call> {
         if !connected || !self.asked.insert(root) {
             return None;
@@ -30,7 +25,6 @@ impl Book {
         Some(Call::AgentList { node_id: root })
     }
 
-    /// The agents of chat `root`, oldest first.
     pub fn of(&self, root: NodeId) -> &[Agent] {
         self.chats.get(&root).map_or(&[], Vec::as_slice)
     }
@@ -43,7 +37,6 @@ impl Book {
         self.all().find(|a| a.id == id)
     }
 
-    /// The agents that wait for the user's answer about the folder of `project`.
     pub fn ask_folder(&self, project: ProjectId) -> impl Iterator<Item = &Agent> {
         let waits = move |a: &&Agent| {
             a.asks_folder && a.status == AgentStatus::Running && a.project_id == project
@@ -51,7 +44,6 @@ impl Book {
         self.chats.values().flatten().filter(waits)
     }
 
-    /// The user has answered: their own word comes a moment later.
     pub fn folder_answered(&mut self, project: ProjectId) {
         let all = self.chats.values_mut().flatten();
         for a in all.filter(|a| a.project_id == project) {
@@ -59,23 +51,20 @@ impl Book {
         }
     }
 
-    /// The agent that the call `call` of the reply `node` started.
     pub fn of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
         (self.chats.values().flatten()).find(|a| a.parent_node_id == node && a.tool_call_id == call)
     }
 
-    /// A lost socket: every shown chat is read again.
     pub fn forget_asked(&mut self) {
         self.asked.clear();
     }
 
-    /// Another project opened: its chats are not these, and these are read again on return.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// `root`'s whole list, as the daemon answered it. An agent an event already took further
-    /// than the answer (the answer was read before the event) keeps the event's copy.
+    /// The answer may have been read before an event: an agent that event took further keeps the
+    /// event's copy.
     pub fn replace(&mut self, root: NodeId, list: Vec<Agent>) {
         self.asked.insert(root);
         let chat = self.chats.entry(root).or_default();
@@ -92,8 +81,6 @@ impl Book {
         chat.sort_by_key(|a| a.started_at);
     }
 
-    /// An agent started, progressed or ended: it replaces the one with its
-    /// id, else it is new.
     pub fn update(&mut self, agent: Agent) {
         let chat = self.chats.entry(agent.chat_id).or_default();
         match chat.iter_mut().find(|a| a.id == agent.id) {
@@ -105,13 +92,11 @@ impl Book {
         }
     }
 
-    /// An agent that the reply `node` started runs.
     pub fn any_running_of(&self, node: NodeId) -> bool {
         (self.chats.values().flatten())
             .any(|a| a.parent_node_id == node && a.status == AgentStatus::Running)
     }
 
-    /// Some agent runs: its clock counts.
     pub fn any_running(&self) -> bool {
         (self.chats.values())
             .flatten()
@@ -149,7 +134,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A book with one running (`a`, started second) and one done (`b`, started first) agent.
     fn book() -> Book {
         let mut b = Book::default();
         b.replace(
@@ -174,7 +158,6 @@ pub(crate) mod tests {
         assert_eq!(b.request(1, true), Some(ask));
     }
 
-    /// Each agent of chat 1 with its tool calls, and whether it runs.
     fn seen(b: &Book) -> Vec<(AgentId, u32, bool)> {
         let runs = |a: &Agent| a.status == AgentStatus::Running;
         (b.of(1).iter())
@@ -198,7 +181,6 @@ pub(crate) mod tests {
     fn a_stale_list_answer_never_takes_an_agent_back() {
         let mut b = Book::default();
         assert!(b.request(1, true).is_some());
-        // An event overtakes the read's answer.
         let mut ended = agent("a", AgentStatus::Done, 20);
         ended.tool_call_count = 6;
         b.update(ended.clone());
@@ -213,7 +195,6 @@ pub(crate) mod tests {
             [(ia, 6, false), (ib, 2, true)],
             "a kept its end; b came from the list"
         );
-        // A list that moved on wins.
         let mut on = agent("b", AgentStatus::Running, 30);
         on.tool_call_count = 3;
         b.replace(1, vec![ended, on]);

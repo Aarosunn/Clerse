@@ -3,9 +3,8 @@
 
 use super::*;
 
-/// Commands that only work in Claude's terminal UI (the artifact's `SLASH_NA`). The CLI's own
-/// `terminal_only` flags add to these; a name here is never a pass-through row even when the CLI
-/// lists it as an ordinary command (it lists `config` and `mcp`, which need its TUI).
+/// Commands that need Claude's terminal UI, beside the CLI's own `terminal_slash_commands`: that
+/// leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`).
 pub const TERMINAL_ONLY: [&str; 14] = [
     "login",
     "logout",
@@ -23,17 +22,12 @@ pub const TERMINAL_ONLY: [&str; 14] = [
     "exit",
 ];
 
-/// Sent to Claude as typed, but never listed (owner: no cost page yet).
 const UNLISTED: &str = "cost";
 
-/// Listed right after `/clear` whether or not the chat has reported its commands yet.
 const COMPACT: &str = "compact";
 
-/// The note of a terminal-only row.
 const NOT_HERE: &str = "not supported in Clerse";
 
-/// A Clerse shortcut: typed in full or picked, it opens something in Clerse instead of reaching
-/// Claude (`SLASH_NATIVE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {
     Clear,
@@ -44,7 +38,6 @@ pub enum Native {
 }
 
 impl Native {
-    /// The shortcuts listed after the chat's own commands (`/clear` is listed first).
     const AFTER: [Native; 4] = [
         Native::Model,
         Native::Effort,
@@ -62,7 +55,6 @@ impl Native {
         }
     }
 
-    /// What it opens, the row's note.
     pub fn note(self) -> &'static str {
         match self {
             Native::Clear => "clears this chat, fresh session",
@@ -81,33 +73,25 @@ impl Native {
     }
 }
 
-/// What a row is, which decides what picking it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Native(Native),
-    /// Sent to Claude: picking fills `/<name> ` for the user to finish and send.
     Pass,
-    /// Only works in the terminal: drawn dimmed; picking it shows why, nothing is sent.
     TerminalOnly,
-    /// Not with the chat's CLI: never listed. Typed, with words after it too, it shows why, nothing
-    /// is sent.
+    /// Not with the chat's CLI: never listed, but typed it shows why.
     Missing(Driver),
-    /// A workspace file (`@` list): picking it writes `@<path> `.
     File,
 }
 
-/// One row of the `/` list, before filtering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    /// Without the leading `/`.
     pub name: String,
     pub note: String,
     pub kind: RowKind,
 }
 
-/// The `/` list for a chat whose CLI reported `commands` (empty before any process ran), in the
-/// owner's order; each name once. `who` is what the user calls the agent the chat runs on, by
-/// `driver`.
+/// `commands`: empty before any process ran. `who` is what the user calls the agent the chat runs
+/// on.
 pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
     let terminal = |c: &SlashCommand| c.terminal_only || TERMINAL_ONLY.contains(&c.name.as_str());
     let native = |n: Native| Row {
@@ -121,7 +105,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         kind: RowKind::Pass,
     };
     let compact = match driver {
-        // The daemon refuses it (ADR 0035).
+        // ADR 0035.
         Driver::Antigravity => Row {
             name: COMPACT.into(),
             note: String::new(),
@@ -161,33 +145,24 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
     rows
 }
 
-/// Which list is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// `/word` at the start of the text: commands.
     Slash,
-    /// `@word` after whitespace: workspace files.
     File,
 }
 
-/// What the list completes (`sugQuery`): the leading `/word`, or the `@word`, just before the
-/// caret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub kind: Kind,
-    /// Byte offset where the completed text starts (the `/` or `@`).
+    /// Byte offset of the `/` or `@`.
     pub from: usize,
-    /// The typed letters after it.
     pub q: String,
 }
 
-/// The letters a command name is made of (the artifact's `[\w:-]`; JS `\w` is ASCII).
 fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')
 }
 
-/// The query at `caret` in `text`: the whole text before the caret is `/` and name letters, or
-/// it ends in an `@word` (`mention::query`).
 pub fn query(text: &str, caret: usize) -> Option<Query> {
     let before = text.get(..caret)?;
     if let Some(q) = before.strip_prefix('/')
@@ -207,17 +182,15 @@ pub fn query(text: &str, caret: usize) -> Option<Query> {
     })
 }
 
-/// A row that matches the query, as drawn: its label (`/name`) and the part of it that matched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub row: Row,
     pub label: String,
-    /// Byte range of `label` that matched the query (empty for an empty query).
+    /// Byte range of `label`.
     pub matched: Range<usize>,
 }
 
-/// The rows matching `q`, ranked like `sugUpdate`: names starting with it first, then names
-/// containing it, each group in list order (a stable sort). Case-insensitive.
+/// Names starting with `q` first, then names containing it, each group in list order.
 pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
     let lq = q.to_ascii_lowercase();
     let mut hits: Vec<(usize, Shown)> = rows
@@ -226,7 +199,6 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .filter_map(|r| {
             let at = r.name.to_ascii_lowercase().find(&lq)?;
             let tier = usize::from(at != 0);
-            // The label's `/` comes first; an empty query lights nothing.
             let matched = if lq.is_empty() {
                 0..0
             } else {
@@ -247,36 +219,27 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
     hits.into_iter().map(|(_, s)| s).collect()
 }
 
-/// The message a terminal-only command shows in the list box.
 pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
-/// The message of a command that the chat's CLI does not have here.
 fn missing(name: &str, driver: Driver) -> String {
     format!("/{name} is not available with {}", agent_name(driver))
 }
 
-/// What the list box says for `/clear` on an empty project's "New chat": the chat (its window and
-/// session) starts with its first message.
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
-/// What the list box says when the daemon refused `/clear` because a turn is running.
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 
-/// What Enter on a whole `/command` does (`slashRun`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run {
-    /// A Clerse shortcut: run it here, nothing is sent.
     Native(Native),
-    /// A command that does not work here: this message shows, nothing is sent.
     Explain(String),
-    /// Anything else (a pass-through, an unknown command, plain text): sent to Claude as typed.
     Send,
 }
 
-/// Enter on `text` (`slashRun`): only a lone `/name` (surrounding spaces ignored) is ever kept
-/// from the CLI, and one it does not have, whatever follows.
+/// Only a lone `/name` (surrounding spaces ignored) is ever kept from the CLI, and one it does not
+/// have, whatever follows.
 pub fn run(text: &str, rows: &[Row]) -> Run {
     let Some(name) = text.trim().strip_prefix('/') else {
         return Run::Send;

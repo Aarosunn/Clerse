@@ -1,5 +1,3 @@
-//! What the user writes on a card stays until the daemon has it, whatever else happens to the card.
-
 use super::*;
 use crate::viewer;
 use clerse_protocol::{View, ViewItem, ViewKind, ViewState};
@@ -28,7 +26,6 @@ fn card(id: i64, kind: ViewKind, title: &str, text: &str) -> View {
     }
 }
 
-/// A workspace with note 5 "A".
 fn with_note() -> Model {
     let mut m = model();
     lists(&mut m, vec![card(5, ViewKind::Note, "note", "A")]);
@@ -37,7 +34,6 @@ fn with_note() -> Model {
 
 const LIST: Call = Call::ViewList { project_id: 1 };
 
-/// The daemon has these Views.
 fn lists(m: &mut Model, views: Vec<View>) -> Vec<Call> {
     m.on_response(&LIST, Ok(json!(views)))
 }
@@ -46,7 +42,6 @@ fn write(m: &mut Model, text: &str) -> Vec<Call> {
     viewer::apply_note_edits(m, vec![(5, text.into())])
 }
 
-/// (title, text) of each View update in `calls`.
 fn stored(calls: &[Call]) -> Vec<(String, String)> {
     calls
         .iter()
@@ -59,7 +54,6 @@ fn stored(calls: &[Call]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The daemon does what `calls` ask for and answers.
 fn done(m: &mut Model, calls: &[Call]) {
     for c in calls {
         let Call::ViewUpdate {
@@ -144,7 +138,6 @@ fn a_refused_text_stays_and_is_not_sent_over_and_over() {
     assert_eq!(stored(&calls), pair("too much", "too much"));
 }
 
-/// The workspace was left while the text was on its way.
 #[test]
 fn a_text_that_is_lost_while_another_workspace_is_open_waits_for_its_own() {
     let mut m = with_note();
@@ -156,7 +149,6 @@ fn a_text_that_is_lost_while_another_workspace_is_open_waits_for_its_own() {
     assert_eq!(stored(&calls), pair("A and more", "A and more"));
 }
 
-/// An older text of our own comes back while a newer one is written: nobody else's.
 #[test]
 fn our_own_older_text_is_not_taken_for_another_windows() {
     let mut m = with_note();
@@ -186,7 +178,6 @@ fn two_windows_that_write_one_note_keep_both_texts() {
     assert_eq!(item.text.as_deref(), Some("theirs"));
     done(&mut m, &ours);
 
-    // It was not made: it is asked for again, once, until it is there.
     m.on_unwritten(call, None);
     let ours = card(5, ViewKind::Note, "ours", "ours");
     assert_eq!(lists(&mut m, vec![ours.clone()]), calls);
@@ -210,7 +201,6 @@ fn two_windows_that_change_one_list_make_one_list() {
         pair("l", both),
         "and the daemon gets it"
     );
-    // The other window made one list too, in its order: that is enough.
     let theirs = "- [x] one\n- [ ] theirs\n- [ ] ours\n";
     m.apply(Event::ViewUpdated {
         view: card(5, ViewKind::List, "l", theirs),

@@ -45,11 +45,11 @@ fn modal_guard_blocks_only_briefly_after_the_front_changes() {
     g.sync(Some(("a", 0)), 1000);
     assert!(g.blocks(1100));
     assert!(!g.blocks(1000 + MODAL_GRACE_MS));
-    g.sync(Some(("a", 0)), 5000); // same front: clock not restarted
+    g.sync(Some(("a", 0)), 5000);
     assert!(!g.blocks(5000));
-    g.sync(Some(("b", 0)), 6000); // queue advanced
+    g.sync(Some(("b", 0)), 6000);
     assert!(g.blocks(6100));
-    g.sync(Some(("b", 1)), 6900); // its next question
+    g.sync(Some(("b", 1)), 6900);
     assert!(g.blocks(6950));
     g.sync(None, 7000);
     assert!(!g.blocks(7001));
@@ -58,7 +58,7 @@ fn modal_guard_blocks_only_briefly_after_the_front_changes() {
 #[test]
 fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
     let mut m = model();
-    m.select(Some(2)); // the chat the message is in
+    m.select(Some(2));
     assert_eq!(
         m.resend_edited(1, "edited"),
         vec![Call::TurnResend {
@@ -67,10 +67,8 @@ fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
             options: Default::default(),
         }]
     );
-    // Only a sent user message: not a reply, not an unknown node.
     assert_eq!(m.resend_edited(2, "x"), vec![]);
     assert_eq!(m.resend_edited(999, "x"), vec![]);
-    // Refused by the daemon, the text comes back in the box as an armed edit (no lost words).
     m.on_response(
         &Call::TurnResend {
             node_id: 1,
@@ -88,7 +86,6 @@ fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
 #[test]
 fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     let mut m = model();
-    // Retry: the same message again, no text of ours.
     assert_eq!(
         m.retry(1),
         vec![Call::TurnResend {
@@ -97,7 +94,6 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
             options: Default::default(),
         }]
     );
-    // An armed edit (a refused bubble edit): the next Enter resends with the edited text.
     armed_edit(&mut m, 1, "edited");
     assert_eq!(
         m.submit("edited"),
@@ -108,14 +104,11 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
         }]
     );
     assert!(m.resend.is_none() && m.mode == Mode::Normal);
-    // Esc drops the edit: the next send is an ordinary one again.
     armed_edit(&mut m, 1, "edited");
     press(&mut m, &["escape"]);
     assert!(m.resend.is_none());
-    // Only a sent user message can be edited.
     assert!(m.resend_edited(2, "x").is_empty());
     assert!(m.resend.is_none());
-    // A resend that never reached the daemon gives the text back.
     m.prompt.take();
     m.on_send_failed(&Call::TurnResend {
         node_id: 1,
@@ -123,7 +116,6 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
         options: Default::default(),
     });
     assert_eq!(m.prompt.text, "x");
-    // Its reply lands like any turn's.
     m.select(Some(3));
     let mut again = node(5, Some(2), Role::User);
     again.content.resend_of = Some(3);
@@ -142,9 +134,6 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
 
 #[test]
 fn a_retried_first_message_is_followed_from_its_chat() {
-    // R-A7: the retry of root 1 is a new root (5, `resend_of` 1), so its parent cannot say where
-    // it was sent from; the message it re-asks does. Selected on reply 2, the reply is followed
-    // even when the answer comes before `node_created`.
     let mut m = model();
     m.select(Some(2));
     let mut user = node(5, None, Role::User);
@@ -172,8 +161,6 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
     assert_eq!(m.menu_live(0).unreachable, None);
 }
 
-/// "Restart now" is pressed once: it goes at once, and stays away while the try under way still
-/// finds the old daemon busy.
 #[test]
 fn restart_now_is_taken_by_the_next_try() {
     let old = NoDaemon::Old {
@@ -196,7 +183,6 @@ fn restart_now_is_taken_by_the_next_try() {
     assert_eq!(m.pressed, None);
 }
 
-/// "Try again": the reason gives way to the start it asks for, then to the next reason.
 #[test]
 fn try_again_shows_the_start_it_asks_for() {
     let mut m = Model::new("/w");
@@ -207,13 +193,11 @@ fn try_again_shows_the_start_it_asks_for() {
     assert_eq!(m.pressed, Some(Press::TryAgain));
     assert_eq!(shown(&m), NoDaemon::Starting(None));
     assert_eq!(shown(&m).button(), None);
-    m.pressed = None; // the loop took it
+    m.pressed = None;
     m.on_unreachable(NoDaemon::Down("still no room".into()));
     assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
 }
 
-/// "Try again" was pressed while a try was under way that finds an old daemon at work: that press
-/// is no "Restart now", which would end the work.
 #[test]
 fn a_press_does_not_answer_for_a_reason_that_came_after_it() {
     let old = NoDaemon::Old {
@@ -233,7 +217,6 @@ fn a_press_does_not_answer_for_a_reason_that_came_after_it() {
     }
 }
 
-/// The Hub was opened while there was no daemon: the workspace behind it is subscribed to again.
 #[test]
 fn the_hub_opened_without_a_daemon_does_not_keep_the_workspace_from_loading() {
     let mut m = model();
@@ -248,7 +231,6 @@ fn the_hub_opened_without_a_daemon_does_not_keep_the_workspace_from_loading() {
         m.on_connected();
         assert!(list(&mut m).contains(&subscribe), "opened: {opened}");
     }
-    // Opened with one, the Hub only reads the others.
     m.menu_refresh();
     assert!(!list(&mut m).contains(&subscribe));
 }
@@ -264,7 +246,6 @@ fn send_when_disconnected_keeps_the_prompt() {
     assert!(m.status.contains("not connected — prompt kept"));
 }
 
-/// REV2 D3: whatever chat is selected by now, and whatever is typed there.
 #[test]
 fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
     let mut m = model();
@@ -280,7 +261,6 @@ fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
     assert_eq!(m.returned, [(2, "old".into())]);
     assert_eq!(m.prompt.text, "newer");
     assert!(m.status_is_error());
-    // So does an edit, which is only armed again in its own chat.
     m.prompt.take();
     let edit = Call::TurnResend {
         node_id: 1,
@@ -292,7 +272,6 @@ fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
     assert!(m.resend.is_none() && m.prompt.text.is_empty());
 }
 
-/// REV2 D3: the first message of an empty project whose chat could not be made.
 #[test]
 fn a_first_message_that_failed_waits_for_its_own_workspace() {
     let mut m = Model::new("/");
@@ -363,8 +342,6 @@ fn an_account_with_another_folder_loses_the_limits_of_its_old_login() {
     assert_eq!(shown(&accounts), [1]);
 }
 
-/// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
-/// socket: a daemon that has connected but not answered yet is still being waited for.
 #[test]
 fn loaded_means_the_first_project_list_is_in_not_that_the_socket_is_up() {
     let mut m = Model::new("/");
@@ -391,16 +368,13 @@ fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     m.on_disconnected("gone");
     assert_eq!(m.prompt.text, "hi");
     m.on_connected();
-    m.key("escape"); // out of the text box, which kept the keys
+    m.key("escape");
     let calls = m.key("b");
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
     assert!(next.is_empty(), "stale prompt must not send: {next:?}");
     assert_eq!(m.prompt.text, "hi");
 }
 
-/// Rewritten (F verify4 t2): the branch reply used to wait for the modal to close, which drew a
-/// composer whose keys still answered the card. Now the new branch's composer takes the keys
-/// (typing is text, the safe failure); leaving it gives them back to the card.
 #[test]
 fn branch_reply_during_modal_takes_the_keys_for_its_composer() {
     let mut m = model();
@@ -432,13 +406,10 @@ fn permissions_from_other_projects_are_queued() {
     let mut req = permission("r1", "Bash", json!({}));
     req.project_id = 7;
     m.apply(Event::ControlRequest(req));
-    // Queued for the inbox badge, but it does not take the keys here.
     assert_eq!(m.permissions.len(), 1);
     assert_eq!(m.mode, Mode::Normal);
     assert_eq!(m.front_request(), None);
     assert!(m.key("y").is_empty());
-    // Switching to its project puts it in front once its node is loaded (its card drawn);
-    // before that no key answers it (review-p4 high 1).
     m.projects.push(project(7, "b"));
     m.open_project(7);
     assert_ne!(m.mode, Mode::Modal);
@@ -452,7 +423,6 @@ fn permissions_from_other_projects_are_queued() {
     assert_eq!(m.key("y").len(), 1);
 }
 
-/// Verify A 49: one workspace's status does not show in the next one's composer.
 #[test]
 fn switching_workspace_clears_the_status() {
     let mut m = model();
@@ -462,8 +432,6 @@ fn switching_workspace_clears_the_status() {
     assert_eq!(m.status, "");
 }
 
-/// H verify4 new 1: back in a workspace, the selection is where it was left (with the camera),
-/// not the newest chat off screen, so "branch from the selected message" acts on what shows.
 #[test]
 fn returning_to_a_workspace_restores_its_selection() {
     let mut m = model();
@@ -482,22 +450,19 @@ fn returning_to_a_workspace_restores_its_selection() {
     };
     m.projects.push(project(7, "b"));
     load(&mut m, 1, &p1);
-    m.select(Some(2)); // the older chat
+    m.select(Some(2));
     m.open_project(7);
     load(&mut m, 7, &[node(9, None, Role::User)]);
     assert_eq!(m.selected, Some(9));
     m.open_project(1);
     load(&mut m, 1, &p1);
     assert_eq!(m.selected, Some(2), "not the newest chat (4)");
-    // A selection whose node is gone falls back to the newest.
     m.open_project(7);
     m.open_project(1);
     load(&mut m, 1, &p1[2..]);
     assert_eq!(m.selected, Some(4));
 }
 
-/// W verify4 new 2: a turn started over the socket (not from this UI) is followed and its
-/// status forgets what was said before it.
 #[test]
 fn a_turn_started_elsewhere_is_followed_and_ends_the_last_words() {
     let mut m = model();
@@ -509,8 +474,6 @@ fn a_turn_started_elsewhere_is_followed_and_ends_the_last_words() {
     assert_eq!(m.status, "", "the chat shows that it runs");
 }
 
-/// F verify4 t2 (safety): a new chat made while a request waits gets the keys, so typed text
-/// is text and never answers the card; leaving its composer gives the keys back to the card.
 #[test]
 fn a_new_chat_takes_the_keys_from_a_waiting_request() {
     for parent in [None, Some(2)] {
@@ -527,7 +490,6 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
         draft.status = NodeStatus::Draft;
         m.on_response(&call, Ok(json!(draft)));
         assert_eq!(m.mode, Mode::Insert, "{parent:?}");
-        // The view sends typed text to the input; the model only sees named keys here.
         assert!(m.key("a").is_empty(), "no answer while typing");
         assert_eq!(m.permissions.len(), 1);
         m.key("escape");
@@ -542,7 +504,6 @@ fn a_request_selects_its_thread_unless_typing() {
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     assert_eq!(m.selected, Some(2), "the owning node is selected");
     assert_eq!(m.mode, Mode::Modal);
-    // Esc then resolve: back to normal, not insert.
     let mut m = model();
     press(&mut m, &["enter"]);
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
@@ -568,7 +529,6 @@ fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
     let calls = press(&mut m, &["b"]);
     let mut draft = heads_branch(node(9, Some(4), Role::User));
     draft.status = NodeStatus::Draft;
-    // Nothing about it is stored by this client: the node says that it heads a branch.
     assert_eq!(m.on_response(&calls[0], Ok(json!(draft))), []);
     assert_eq!((m.selected, m.status.as_str()), (Some(9), ""));
     let made = Call::BranchCreate {
@@ -579,7 +539,6 @@ fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
     };
     m.on_response(&made, Ok(json!(node(20, None, Role::User))));
     assert_eq!((m.selected, m.status.as_str()), (Some(20), ""));
-    // Made at the chat's first message, a branch has nothing above it either.
     let mut beside = heads_branch(node(21, None, Role::User));
     beside.content.branch_of = Some(1);
     m.on_response(&made, Ok(json!(beside)));
@@ -604,7 +563,6 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
             }]
         ));
     }
-    // With real questions, n declines (even with zero options), and Esc does not.
     let input = json!({"questions": [{"question": "q?", "options": []}]});
     let mut m = model();
     m.apply(Event::ControlRequest(permission(
@@ -622,7 +580,6 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
     ));
 }
 
-/// Call ids are the CLI's own: two chats, or a chat and an agent, can have the same one.
 #[test]
 fn an_answer_marks_the_call_that_asked_and_no_other_with_its_id() {
     use clerse_protocol::PermissionOutcome;
@@ -631,7 +588,6 @@ fn an_answer_marks_the_call_that_asked_and_no_other_with_its_id() {
         id: "call_1".into(),
         ..Default::default()
     };
-    // Who asks: (the reply the request names, the agent), and which message has the call.
     for (asks, agent, has) in [(4, None, 4), (4, Some(AGENT), 6)] {
         let mut m = model();
         let mut nodes = vec![
@@ -653,7 +609,6 @@ fn an_answer_marks_the_call_that_asked_and_no_other_with_its_id() {
         let mut req = permission("r1", "Bash", json!({}));
         (req.node_id, req.agent_id) = (asks, agent);
         m.apply(Event::ControlRequest(req));
-        // The second one: the CLI never heard the yes. The request is forgotten by then.
         for outcome in [PermissionOutcome::Allowed, PermissionOutcome::Cancelled] {
             m.apply(Event::PermissionResolved {
                 request_id: "r1".into(),
@@ -687,7 +642,6 @@ fn permission_respond_reply_removes_the_request() {
         m.on_response(&respond_call("r2"), Ok(json!(null)));
         assert_eq!(m.mode, Mode::Normal);
     }
-    // Other errors keep the modal answerable.
     let mut m = model();
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     m.on_response(&respond_call("r1"), Err(rpc(ErrorCode::Internal)));
@@ -744,16 +698,13 @@ fn b_on_a_draft_or_its_parent_reuses_the_empty_draft() {
     let mut draft = node(9, Some(3), Role::User);
     draft.status = NodeStatus::Draft;
     m.apply(Event::NodeCreated { node: draft });
-    // On the draft itself.
     m.select(Some(9));
     assert!(m.key("b").is_empty());
     assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
-    // On its parent.
     m.key("escape");
     m.select(Some(3));
     assert!(m.key("b").is_empty());
     assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
-    // Elsewhere still forks.
     m.key("escape");
     m.select(Some(4));
     assert_eq!(m.key("b").len(), 1);
@@ -765,7 +716,7 @@ fn multi_codepoint_text_is_inserted() {
     i.edit("e\u{301}");
     i.edit("👍🏽");
     assert_eq!(i.text, "e\u{301}👍🏽");
-    i.edit("tab"); // a key name, not text
+    i.edit("tab");
     assert_eq!(i.text, "e\u{301}👍🏽");
 }
 
@@ -787,13 +738,11 @@ fn status_error_flag_and_turn_outcomes() {
     });
     assert_eq!(m.status, "turn failed: it broke");
     assert!(m.status_is_error());
-    // The typed reason decides, not the text: a bare "cancelled" with no reason is an error.
     m.apply(Event::Error {
         node_id: Some(2),
         message: "cancelled".into(),
         reason: None,
     });
-    // The status line draws its own red "error" before it (`status_words`).
     assert_eq!(m.status, "cancelled");
     assert!(m.status_is_error());
     m.apply(Event::Error {
@@ -820,7 +769,6 @@ fn c_tab_switch_the_view_and_keep_the_rest() {
     assert_eq!(m.view, View::Menu);
     press(&mut m, &["tab"]);
     assert_eq!(m.view, View::Canvas, "tab goes back where it came from");
-    // The modal brought its card on screen (node 2 owns it); nothing else moved.
     assert_eq!(m.selected, Some(2));
     assert_eq!((m.permissions.len(), m.prompt.clone()), before);
     assert_eq!(m.mode, Mode::Modal);
@@ -859,7 +807,6 @@ fn request_keys_only_answer_the_card_on_screen() {
     m.select(Some(4));
     press(&mut m, &["i"]);
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
-    // A click left the composer without a key: the model is in request mode, typed in 4.
     m.mode = Mode::Modal;
     assert!(
         press(&mut m, &["y"]).is_empty(),
@@ -874,15 +821,12 @@ fn esc_in_request_mode_brings_the_card_on_screen() {
     let mut m = model();
     m.select(Some(4));
     press(&mut m, &["i"]);
-    // Arrives while typing on node 4: the selection stays under the cursor.
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     assert_eq!(m.selected, Some(4));
     press(&mut m, &["escape"]);
     assert_eq!(m.selected, Some(2), "the card's thread is selected");
 }
 
-/// Only a turn's start marks its reply followed (the view then follows its stream); the user
-/// moving onto a streaming reply just selects it.
 #[test]
 fn only_a_turn_start_marks_its_reply_followed() {
     let mut m = model();
@@ -910,7 +854,6 @@ fn only_a_turn_start_marks_its_reply_followed() {
         (Some(7), None),
         "moved back: selected only"
     );
-    // A turn started elsewhere (another client, the socket) is followed too.
     let mut other = node(9, Some(8), Role::Assistant);
     other.status = NodeStatus::Streaming;
     m.apply(Event::NodeCreated {
@@ -920,8 +863,6 @@ fn only_a_turn_start_marks_its_reply_followed() {
     assert_eq!((m.selected, m.followed), (Some(9), Some(9)));
 }
 
-/// A chat and its branches run turns side by side: one that starts in another window than the
-/// selected one streams there, and the user stays where they are.
 #[test]
 fn a_reply_in_another_window_does_not_take_the_selection() {
     let mut m = model();
@@ -935,9 +876,6 @@ fn a_reply_in_another_window_does_not_take_the_selection() {
     assert_eq!(m.status, "here");
 }
 
-/// H1 review: migration 0017 turned old trashed projects into archived ones, and `project.list`
-/// now returns them too. Launch opens the first workspace not archived, and only falls back to an
-/// archived one when every workspace is archived.
 #[test]
 fn launch_opens_the_first_unarchived_workspace_and_falls_back_to_an_archived_one() {
     let archived = |id, name| Project {
@@ -960,8 +898,6 @@ fn launch_opens_the_first_unarchived_workspace_and_falls_back_to_an_archived_one
 
 #[test]
 fn a_clear_answer_that_overtakes_its_event_still_says_so_once() {
-    // R-B4: the answer moved the epoch first, so the event found nothing to move and the
-    // "chat cleared" status never showed (seen live in the e2e /clear shot).
     use clerse_protocol::ChatCleared;
     let mut m = model();
     m.on_response(
@@ -982,8 +918,6 @@ fn a_clear_answer_that_overtakes_its_event_still_says_so_once() {
 
 #[test]
 fn a_no_op_clear_of_a_window_made_after_a_clear_moves_nothing() {
-    // R-B4 nit: a branch made in epoch 1 carries `session_epoch = 1` and no window epoch; a
-    // clear with nothing to clear answers 1, which is not a move (and says nothing).
     use clerse_protocol::ChatCleared;
     let mut m = model();
     let i = m.nodes.iter().position(|n| n.id == 3).unwrap();
@@ -1013,7 +947,6 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
             .window_session_epoch
     };
     assert_eq!(epoch(&m), None);
-    // The event comes first and says so; the answer repeating it moves nothing and says nothing.
     m.apply(Event::ChatCleared {
         node_id: 1,
         session_epoch: 1,
@@ -1029,7 +962,6 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
         })),
     );
     assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
-    // A clear of a window with nothing to clear answers with the epoch it already had.
     m.on_response(
         &Call::ChatClear { node_id: 3 },
         Ok(json!(ChatCleared {
@@ -1046,7 +978,6 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
             .window_session_epoch,
         None
     );
-    // A turn is running: the refusal is kept for the composer, no toast, nothing moves.
     m.on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
     assert!(m.take_clear_busy());
     assert!(!m.take_clear_busy(), "told once");
@@ -1093,7 +1024,6 @@ fn switching_projects_clears_per_project_node_maps() {
         clerse_protocol::PermissionMode::Bypass
     );
 
-    // Switch to project 2 via the Hub.
     m.open_project(2);
     assert_eq!(m.project, Some(2));
     assert!(m.context.is_empty());
@@ -1104,9 +1034,6 @@ fn switching_projects_clears_per_project_node_maps() {
     );
 }
 
-/// The daemon goes between an undo and its answer. What it lists once it is back says whether the
-/// branch or View came back: then it is `u` or `ctrl-r` that takes the step, and neither is lost.
-/// What the workspace had when it was last left says nothing of it.
 #[test]
 fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
     let node_list = Call::NodeList { project_id: 1 };
@@ -1150,8 +1077,6 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
     }
 }
 
-/// REV2 D10: the socket closed after the daemon stored a message and before it answered. Whether it
-/// has it is known with the next list.
 #[test]
 fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
     let list = Call::NodeList { project_id: 1 };
@@ -1185,11 +1110,9 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     let mut stored = node(5, Some(2), Role::User);
     stored.content.text = "go".into();
     assert_eq!(lost(Some(stored)), []);
-    // The same words sent there before are not this message.
     assert_eq!(lost(None), [(2, "go".into())]);
 }
 
-/// Two windows send the same words from the same reply, and only the other one's message arrived.
 #[test]
 fn another_windows_message_is_not_taken_for_the_lost_one() {
     let list = Call::NodeList { project_id: 1 };
@@ -1225,8 +1148,6 @@ fn another_windows_message_is_not_taken_for_the_lost_one() {
     }
 }
 
-/// What this window reads of a chat before it is told of changes would stay as it was: another
-/// window's Bypass, an agent or a shell that ended.
 #[test]
 fn a_chat_is_read_again_only_after_its_events_are_asked_for() {
     let mut m = model();
@@ -1251,8 +1172,6 @@ fn a_chat_is_read_again_only_after_its_events_are_asked_for() {
     assert_eq!(reads(&mut m), 0, "once");
 }
 
-/// The daemon answers a restore late when a turn had to stop first. By then another attempt may
-/// stand there again.
 #[test]
 fn a_late_restore_does_not_put_its_attempt_back_over_a_newer_one() {
     let mut m = model();
@@ -1267,8 +1186,6 @@ fn a_late_restore_does_not_put_its_attempt_back_over_a_newer_one() {
     assert_eq!(m.standing(3), 5);
 }
 
-/// As with a send: the daemon has taken the edit and lets go of the app before it answers. The edit
-/// is no draft any more, a second Enter would ask it a second time.
 #[test]
 fn an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
     let list = Call::NodeList { project_id: 1 };
@@ -1301,7 +1218,6 @@ fn an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it(
             nodes.push(node(6, Some(5), Role::Assistant));
         }
         m.on_response(&list, Ok(json!(nodes)));
-        // Once: a later list changes nothing.
         let told = (m.prompt.text.clone(), m.resend, m.returned.len());
         m.on_response(&list, Ok(json!(m.nodes)));
         assert_eq!(
@@ -1320,7 +1236,6 @@ fn an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it(
     assert_eq!(lost(true), (String::new(), None, 0));
 }
 
-/// An edit of a message that is itself an edit is another attempt at the first one.
 #[test]
 fn an_edit_of_an_edit_whose_answer_was_lost_is_found() {
     let list = Call::NodeList { project_id: 1 };
@@ -1351,7 +1266,6 @@ fn an_edit_of_an_edit_whose_answer_was_lost_is_found() {
     assert_eq!(m.undo(), [Call::TurnRestore { node_id: 5 }]);
 }
 
-/// The model after `call` was lost with its connection, connected again.
 fn lost_and_back(mut m: Model, call: &Call) -> Model {
     m.batch_tokens(std::slice::from_ref(call));
     lose(m, call)
@@ -1395,13 +1309,10 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     };
     let both = json!([asked(5), asked(4)]);
     assert_eq!(back(both.clone(), false), []);
-    // The daemon tells of the aside before it answers.
     assert_eq!(back(both, true), []);
-    // The same words asked there before are not this question.
     assert_eq!(back(json!([asked(4)]), false), [(2, "why?".into())]);
 }
 
-/// Nothing of these goes back to a box: the lists say whether they can be done again.
 #[test]
 fn a_btw_made_a_branch_whose_answer_was_lost_is_not_made_one_twice() {
     let list = Call::AsideList { project_id: 1 };
@@ -1446,8 +1357,6 @@ fn a_shell_told_whose_answer_was_lost_is_told_only_if_the_daemon_says_so() {
     }
 }
 
-/// The card of a request whose answer was lost: gone if the daemon has it, else it asks again. All
-/// its questions had an answer, so no key did anything on it any more.
 #[test]
 fn an_answer_to_a_card_that_was_lost_is_given_again_only_if_the_daemon_does_not_have_it() {
     let question = |q: &str| {
@@ -1578,7 +1487,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
 }
 
-/// The meter kept the number of the reply before it: the event that says it is stored was missed.
 #[test]
 fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     let list = Call::NodeList { project_id: 1 };
@@ -1599,7 +1507,6 @@ fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     assert_eq!(m.on_response(&list, Ok(json!(nodes))), [usage]);
 }
 
-/// The meters were empty until one was clicked, although the daemon knows the numbers.
 #[test]
 fn the_context_of_every_window_is_read_when_a_workspace_opens() {
     let mut m = Model::new("/p");
@@ -1626,8 +1533,6 @@ fn the_context_of_every_window_is_read_when_a_workspace_opens() {
         };
         calls.iter().filter_map(of).collect::<Vec<_>>()
     };
-    // Of the chat its failed reply and the whole one before it, which the branch goes on from too;
-    // the reply that runs says its own when it ends.
     assert_eq!(asked(m.on_response(&list, Ok(json!(nodes)))), [2, 4, 6]);
     assert!(
         asked(m.on_response(&list, Ok(json!(nodes)))).is_empty(),
@@ -1635,7 +1540,6 @@ fn the_context_of_every_window_is_read_when_a_workspace_opens() {
     );
 }
 
-/// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
 #[test]
 fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
     let mut m = model();
@@ -1651,13 +1555,11 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
     assert_eq!(m.on_response(&list, refused), [list]);
 }
 
-/// The answers up to the open workspace's nodes, from a daemon in which `waiting` wait.
 fn read_again(m: &mut Model, waiting: Value) {
     connect_again(m);
     m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(waiting));
 }
 
-/// The daemon lets go of an app that missed events; it is back at once, and nothing tells of it.
 #[test]
 fn a_card_stays_while_a_lost_connection_is_made_again_at_once() {
     let mut m = model();
@@ -1668,7 +1570,6 @@ fn a_card_stays_while_a_lost_connection_is_made_again_at_once() {
     m.on_unreachable(NoDaemon::Down("no room".into()));
     assert_eq!((m.permissions.len(), m.mode), (2, Mode::Modal));
     assert_eq!((m.status.as_str(), m.is_away()), ("as it was", false));
-    // One was answered while nobody listened, and one is new.
     let there = json!([
         permission("r2", "Bash", json!({})),
         permission("r3", "Bash", json!({}))
@@ -1685,7 +1586,6 @@ fn a_card_stays_while_a_lost_connection_is_made_again_at_once() {
 #[test]
 fn a_reload_that_takes_longer_than_a_second_is_told() {
     let list = Call::NodeList { project_id: 1 };
-    // No daemon.
     let mut m = model();
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     m.on_closed("socket closed");
@@ -1694,7 +1594,6 @@ fn a_reload_that_takes_longer_than_a_second_is_told() {
     assert!(m.status.contains("reconnecting"), "{}", m.status);
     m.on_unreachable(NoDaemon::Down("no room".into()));
     assert_eq!(m.status, "no room");
-    // One, and a workspace that takes long to read.
     let mut m = model();
     let nodes = json!(m.nodes);
     m.on_closed("socket closed");
@@ -1705,7 +1604,6 @@ fn a_reload_that_takes_longer_than_a_second_is_told() {
     assert_eq!(m.status, "");
 }
 
-/// A project's running state from before the gap goes with its list, which has the newer one.
 #[test]
 fn what_ran_before_a_gap_shows_until_the_project_is_read_again() {
     let mut m = model();
@@ -1745,7 +1643,6 @@ fn a_piece_that_came_after_a_gap_waits_for_the_list() {
     assert_eq!(thinking(&m)[0].text, "early");
 }
 
-/// Every other end of a request is the user's answer, and the tool's line shows that.
 #[test]
 fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
     use PermissionOutcome::{Allowed, Cancelled, Deferred, Denied, TimedOut};
@@ -1777,7 +1674,6 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
         assert_eq!(after(outcome, reason, message), as_it_was, "{reason}");
     }
     for (outcome, reason) in [(TimedOut, "timed out"), (Cancelled, "no longer asked")] {
-        // The request of `permission` is node 2's.
         let said = (format!("denied: {reason}"), Some(2));
         assert_eq!(after(outcome, reason, None), said);
     }
@@ -1811,8 +1707,6 @@ fn a_question_nobody_answered_says_who_decides() {
     }
 }
 
-/// A new note from a menu is a step: `u` took back the one before it instead. A View made with
-/// something in it is none: the daemon may have handed back one that stood already.
 #[test]
 fn u_takes_back_a_new_note() {
     let mut m = model();

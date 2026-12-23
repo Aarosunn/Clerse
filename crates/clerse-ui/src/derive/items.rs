@@ -1,11 +1,10 @@
-//! A thread's rows: a reply cut into its pieces among its tool uses, the plan and permission
-//! cards, minimised tool lines, shared-edit marks and titles.
+//! A thread's rows: a reply cut into its pieces among its tool uses, the plan and permission cards,
+//! minimised tool lines, shared-edit marks and titles.
 
 use super::*;
 use crate::state::sentence;
 use clerse_protocol::{Agent, Shell};
 
-/// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
     tasks
         .iter()
@@ -20,23 +19,21 @@ pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
         .collect()
 }
 
-/// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
 pub(crate) fn was_cancelled(n: &Node) -> bool {
     n.status == NodeStatus::Error && n.content.end == Some(EndReason::Cancelled)
 }
 
-/// How long a finished turn took (daemon clock), when the daemon recorded its end.
+/// Daemon clock.
 pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
     n.content.finished_at.map(|f| (f - n.created_at).max(0))
 }
 
-/// The failed row of `n`. Out of its limit it says until when, whatever words its CLI has for that,
-/// and the words are its tip; else see [`failure_text`].
+/// Out of its limit it says until when, whatever words its CLI has for that, and the words are its
+/// tip.
 pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> Item {
     let said = n.content.error.as_deref().unwrap_or_default().trim();
     let limited = match n.content.end {
         Some(EndReason::RateLimited) => true,
-        // agy says it in words only.
         Some(EndReason::CliError) => {
             let lower = said.to_lowercase();
             lower.contains("limit") || lower.contains("quota")
@@ -58,7 +55,6 @@ pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> 
     }
 }
 
-/// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
 fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
     let detail = shown(detail.trim().lines().next().unwrap_or(detail));
@@ -73,22 +69,18 @@ fn failure_text(n: &Node, driver: Driver) -> String {
         Some(EndReason::Crashed) => &format!("{agent} exited early"),
         Some(EndReason::DaemonRestarted) => "Daemon restarted",
         Some(EndReason::Internal) => "Internal error",
-        // cli_error, unknown, completed, cancelled and rows with no reason: the text alone.
         _ => return detail,
     };
-    // "daemon restarted mid-turn" says it all.
     if detail.to_lowercase().starts_with(&label.to_lowercase()) {
         return sentence(&detail);
     }
     format!("{label} \u{b7} {detail}")
 }
 
-/// How much of a CLI's last words a tip shows: lines, and characters of each.
 const TIP_LINES: usize = 12;
 const TIP_LINE_CHARS: usize = 300;
 
-/// The last lines of what a CLI said, when it is more than the one line that shows: the real cause
-/// often stands last.
+/// When it is more than the one line that shows: the real cause often stands last.
 pub(super) fn last_words(said: &str) -> Option<String> {
     let lines: Vec<&str> = (said.lines().map(str::trim_end))
         .filter(|l| !l.is_empty())
@@ -102,7 +94,6 @@ fn tip_line(line: &str) -> String {
     plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
-/// What the user calls the agent of a chat.
 pub(crate) fn agent_name(driver: Driver) -> &'static str {
     match driver {
         Driver::Claude => "Claude",
@@ -113,8 +104,8 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
 }
 
 /// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing, turn the line around or look like a plain space and are none (control, bidi,
-/// zero-width and tag ones, fillers, variation selectors, the other spaces) are made visible.
+/// that draw nothing, turn the line around or look like a plain space and are none are made
+/// visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
@@ -123,7 +114,7 @@ pub(crate) fn plain_line(s: &str) -> String {
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
-    // One for one: what tells two of them apart counts on it (`derive/ask.rs`, `hidden_change`).
+    // One for one: `derive/ask.rs`, `hidden_change`, tells two of them apart by it.
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
         .collect()
@@ -138,7 +129,6 @@ pub(crate) fn plain_text(s: &str) -> String {
     lines.join("\n")
 }
 
-/// Who asks when it is not the chat itself but one of its agents, by its `name` if that is known.
 pub(crate) fn by_agent(name: Option<&str>) -> String {
     match name {
         Some(name) => plain_line(&format!("asked by its agent \u{201c}{name}\u{201d}")),
@@ -186,7 +176,6 @@ pub(crate) fn always_covers(req: &PermissionRequest) -> Option<String> {
     ))
 }
 
-/// An option of a question with what picking it means, if that is said.
 pub(crate) fn option_text((label, means): &(String, String)) -> String {
     match means.trim() {
         "" => plain_line(label),
@@ -194,12 +183,11 @@ pub(crate) fn option_text((label, means): &(String, String)) -> String {
     }
 }
 
-/// "1 file", "3 files".
 pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// The card of request `req`. `front`: the keys answer this one; `open`: it shows all of its change.
+/// `front`: the keys answer this one; `open`: it shows all of its change.
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -233,13 +221,11 @@ pub(super) fn card(
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
     }
     if is_question(req) {
-        // One question at a time, each card at its own; only the one with the keys has a cursor.
         let qs = questions(req);
         let (cursor, answers, ticks) = model.half_given(&req.request_id);
         let q = &qs[answers.len().min(qs.len() - 1)];
         let decline = opt("n", "decline", false);
         if q.options.is_empty() && !q.typed || !req.allow.takes(clerse_protocol::Decision::Allow) {
-            // Nothing to pick: the whole of it, with the reason, only to be declined.
             let texts: Vec<_> = qs.iter().map(|q| plain_text(&q.question)).collect();
             return PermissionCard {
                 request_id: req.request_id.clone(),
@@ -275,7 +261,6 @@ pub(super) fn card(
             opt(&(other + 1).to_string(), &label, at_cursor)
         }));
         if q.several {
-            // "leave it empty" is no answer among others.
             let ticked = |i: usize| ticks.options.contains(&i);
             for (i, o) in options.iter_mut().enumerate() {
                 o.picked = match i {
@@ -315,7 +300,6 @@ pub(super) fn card(
         ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
         ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
         _ if whole => (format!("{who} wants to use"), other_ask(req)),
-        // The files are named one by one below.
         ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
         ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
         _ => (
@@ -381,13 +365,10 @@ pub(super) fn card(
     }
 }
 
-/// What a reply says, cut where its tool calls fell: each piece and the index in `content.tools`
-/// of the call it stands before (`tools.len()`: after the last). Never empty: a reply with no
-/// words yet has one empty piece where its next words will land. A call that does not say where it
-/// fell (a row older than `ToolCall::text_offset`) comes after the text.
-///
-/// `instead` is one text shown for the whole reply (your edit of it, the editor, a hidden
-/// reply's line): it stands where the reply's last piece does.
+/// What a reply says, cut where its tool calls fell: each piece and the index in `content.tools` of
+/// the call it stands before (`tools.len()`: after the last). Never empty: a reply with no words
+/// yet has one empty piece where its next words will land. `instead` is one text shown for the
+/// whole reply.
 pub(super) fn reply_pieces<'a>(
     c: &'a clerse_protocol::NodeContent,
     instead: Option<&'a str>,
@@ -419,11 +400,8 @@ pub(super) fn reply_pieces<'a>(
     }
 }
 
-/// A reply as thread items, in the order it happened: `said` (its text, from [`reply_pieces`],
-/// each with the index of the tool call it stands before) among its tool uses, their files as seen
-/// from `folder`, the workspace's. Reads and searches that follow each other
-/// fold into one summary line, and so do file edits (a lone one stays a plain line); every
-/// other tool is its own line.
+/// A reply as thread items, in the order it happened. `said` is from [`reply_pieces`]; files are
+/// seen from `folder`, the workspace's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_items<'a>(
     n: &Node,
@@ -439,7 +417,6 @@ pub(super) fn reply_items<'a>(
     shells: &[&Shell],
     clock: &Clock,
 ) -> Vec<Item> {
-    // 1: reads and searches, 2: file edits.
     let class = |kind: ToolKind| match kind {
         ToolKind::Read | ToolKind::Search => 1,
         ToolKind::Edit => 2,
@@ -483,7 +460,6 @@ pub(super) fn reply_items<'a>(
             items.push(it);
         }
         if is_task_tool(&t.name) {
-            // The card takes the place of the reply's last Task tool line; the others draw nothing.
             if let Some(steps) = plan
                 && Some(i) == last_task
             {
@@ -492,7 +468,6 @@ pub(super) fn reply_items<'a>(
             }
             continue;
         }
-        // M38: a pending question is shown as its inline card; once answered it becomes "You chose: X".
         if t.kind == ToolKind::Question {
             let is_pending = pending
                 .iter()
@@ -509,8 +484,6 @@ pub(super) fn reply_items<'a>(
                 items.push(about_question(i, "You chose:", chosen));
                 continue;
             }
-            // One nobody waits for: its card stands under the reply, then one row says what was
-            // picked, for all the reply left.
             if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
                 let row = match left {
                     Left::Chose(c) if Some(i) == first_left => ("You chose:", c.clone()),
@@ -549,9 +522,7 @@ pub(super) fn reply_items<'a>(
     if ui.tools_min { minimise(items) } else { items }
 }
 
-/// The quiet Progress note of `steps` at the end of `items`: after the sentence before it when
-/// there is one (UX page `planNote`: `.tplan-in`), else a line of its own. `card`: the steps, when
-/// their card floats over the chat.
+/// `card`: the steps, when their card floats over the chat.
 fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanStep>>) {
     let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
     let total = steps.len();
@@ -564,11 +535,8 @@ fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanSte
     }
 }
 
-/// A reply's items with its finished tool lines minimised (UX page `setMin`): each becomes a
-/// wrench after the sentence before it, or, with no sentence there (a tool line still running,
-/// a card, the reply's start, a reply with no words), on a line of wrenches of its own that the
-/// next ones join. What
-/// still runs stays a line.
+/// A finished tool line becomes a wrench after the sentence before it, or, with no sentence there,
+/// on a line of wrenches of its own that the next ones join. What still runs stays a line.
 pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
         Item::Tool(r) => r.over() && r.verb != "You chose:",
@@ -592,10 +560,8 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     out
 }
 
-/// What the row of a question without an answer begins with.
 pub(super) use clerse_theme::components::ASKED;
 
-/// The questions of a `question` call, one after the other.
 pub(super) fn asked(input: &Value) -> String {
     let all = input.get("questions").and_then(Value::as_array);
     let all = all.into_iter().flatten();
@@ -605,7 +571,6 @@ pub(super) fn asked(input: &Value) -> String {
     plain_line(&words.collect::<Vec<_>>().join(" "))
 }
 
-/// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
     let said = chosen(map, &questions_in(input));
@@ -622,7 +587,6 @@ pub(crate) fn title_of(prompt: &str) -> String {
     }
 }
 
-/// The first other window that edited `path`.
 fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
     win: WinId,
@@ -637,15 +601,13 @@ fn also_edited_by(
     })
 }
 
-/// The chip's tooltip on a branch window's tab (UX `.bw-turn` title).
 pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 
-/// The tooltip of the label that stands there once that message was cleared (UX `detachBranches`).
 pub const CUT_TIP: &str =
     "The message this branch forked from was cleared. The branch keeps its own session.";
 
-/// The message a branch window forks, by the branch line drawn to it: (window, item) and the
-/// chip's tooltip. `None` for a window nothing branches from.
+/// The message a branch window forks: (window, item) and the chip's tooltip. `None` for a window
+/// nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
     let link = links
         .iter()
@@ -657,15 +619,12 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
     Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
-/// A row that edits the file it names.
 fn edits_file(r: &ToolRow) -> bool {
     matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
-/// M55: mark every edit row whose file another thread window also edited with that window's name,
-/// and the group holding it with a warning. Reads the rows already built, so it sees what each
-/// window shows (a branch holds its own edits only; the chat holds the ones before the fork too).
-/// A warning only: nothing is blocked.
+/// Mark every edit row whose file another thread window also edited. Reads the rows already built,
+/// so a branch holds its own edits only; the chat holds the ones before the fork too.
 pub(super) fn mark_shared_edits(windows: &mut [Win]) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
         .iter()
@@ -721,7 +680,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
     }
 }
 
-/// Branch name from a title: lowercase words joined by dashes, at most three words.
+/// At most three lowercase words, joined by dashes.
 pub(super) fn slug(title: &str) -> String {
     let words: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
@@ -732,7 +691,6 @@ pub(super) fn slug(title: &str) -> String {
     if words.is_empty() {
         return "branch".into();
     }
-    // Capped so the crumb and the composer tab stay short.
     let s = words.join("-");
     match s.char_indices().nth(SLUG_MAX) {
         Some((cut, _)) => s[..cut].trim_end_matches('-').to_string(),
@@ -766,7 +724,6 @@ mod tests {
     fn a_reply_out_of_its_limit_says_until_when_and_its_tip_the_rest() {
         use jiff::tz::{Offset, TimeZone};
         let berlin = TimeZone::fixed(Offset::constant(1));
-        // 2026-12-22 19:00 there.
         let at = "2026-12-22T18:00:00Z".parse::<jiff::Timestamp>().unwrap();
         let row = |end: &str, error: &str| {
             let n = serde_json::json!({
@@ -792,7 +749,6 @@ mod tests {
         ] {
             assert_eq!(row(end, said), (until(says), Some(said.into())));
         }
-        // No time in it, or no limit: the words themselves.
         for (end, said, says) in [
             ("rate_limited", "slow down", "Rate limited \u{b7} slow down"),
             (
@@ -844,8 +800,6 @@ mod tests {
                 },
             }
         };
-        // After a sentence: its wrench; a running line stays, and the next finished one after
-        // it starts a line of wrenches the one after joins.
         assert_eq!(
             minimise(vec![
                 words(),
@@ -860,12 +814,10 @@ mod tests {
                 Item::ToolsFolded(vec![done.clone(), done.clone()])
             ]
         );
-        // A reply with no words hosts nothing: its wrench goes on a line of its own.
         assert_eq!(
             minimise(vec![silent(), done.clone()]),
             vec![silent(), Item::ToolsFolded(vec![done])]
         );
-        // The Progress note follows the sentence the same way.
         let steps = [PlanState::Done, PlanState::Doing, PlanState::Todo].map(|state| PlanStep {
             text: "step".into(),
             state,
@@ -874,7 +826,6 @@ mod tests {
         plan_note(&mut items, &steps, None);
         assert_eq!(items[0].plan_note(), Some((1, 3)));
         assert_eq!(items[0].plan_card(), None);
-        // While its card shows too.
         plan_note(&mut items, &steps, Some(steps.to_vec()));
         assert_eq!((items.len(), items[0].plan_note()), (1, Some((1, 3))));
         assert_eq!(items[0].plan_card(), Some(&steps[..]));
@@ -883,7 +834,6 @@ mod tests {
         assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
     }
 
-    /// The user decides by these words, so none is left out and none of them hides.
     #[test]
     fn another_clis_request_is_shown_whole_with_what_would_hide() {
         let ask = |driver, kind, input| PermissionRequest {
@@ -1007,7 +957,6 @@ mod tests {
         };
         assert_eq!(ask_files(&edit)[0].rows[0].text, "    x \u{fffd}y");
 
-        // Another CLI's rule says how far it reaches; one of an agent says whose it is.
         let by_agent = PermissionRequest {
             agent_id: Some(7),
             ..edit
@@ -1142,20 +1091,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let s = String::from;
-        // Text, tool, text; and a tool first.
         assert_eq!(
             cut("Hello\n\nWorld", &[Some(5)]),
             [(0, s("Hello")), (1, s("World"))]
         );
         assert_eq!(cut("Done.", &[Some(0), Some(0)]), [(2, s("Done."))]);
-        // Rows older than the field: the text, then every tool.
         assert_eq!(cut("Done.", &[None, None]), [(0, s("Done."))]);
-        // No words yet: they will land after the calls that say where they fell.
         assert_eq!(cut("", &[]), [(0, s(""))]);
         assert_eq!(cut("", &[Some(0)]), [(1, s(""))]);
         assert_eq!(cut("", &[None]), [(0, s(""))]);
-        // Offsets no daemon sends (past the end, inside a character, going down) never panic and
-        // lose no text.
         assert_eq!(cut("ab", &[Some(99)]), [(0, s("ab"))]);
         assert_eq!(
             cut("a\u{e9}b", &[Some(2)]),
@@ -1165,7 +1109,6 @@ mod tests {
             cut("abcd", &[Some(3), Some(1)]),
             [(0, s("abc")), (2, s("d"))]
         );
-        // One text for the whole reply stands where its last words do.
         let r = reply("Hello\n\nWorld", &[Some(5)]);
         assert_eq!(reply_pieces(&r, Some("Mine")), [(1, "Mine")]);
     }

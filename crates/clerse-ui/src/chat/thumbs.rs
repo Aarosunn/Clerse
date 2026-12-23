@@ -1,7 +1,5 @@
-//! The thumbnails of the composer's picture chips (artifact `.cchip.img`). The bytes live in the
-//! model's attachment; here is only the small picture the chip draws. It is made once, off the UI
-//! thread, when the chip appears ([`AT_ONCE`] of them at a time), and freed (memory and GPU) when
-//! the chip goes.
+//! The thumbnails of the composer's picture chips. Each is made once, off the UI thread, and freed
+//! (memory and GPU) when the chip goes.
 
 use std::sync::Arc;
 
@@ -12,7 +10,6 @@ use gpui::{Context, RenderImage, Task};
 use super::attach;
 use crate::app::workbench::{Source, Workbench};
 
-/// Pictures decoded at the same time: a big photo takes a core and some 100 MB while it is.
 pub(crate) const AT_ONCE: usize = 2;
 
 pub(crate) struct Thumb {
@@ -20,9 +17,8 @@ pub(crate) struct Thumb {
     size: usize,
     /// `None` until it is made, and for a picture that cannot be read.
     pub(crate) picture: Option<Arc<RenderImage>>,
-    /// It has been tried.
     made: bool,
-    /// Makes it, once its turn has come; dropped with the chip, which cancels it.
+    /// Dropped with the chip, which cancels it.
     pub(crate) making: Option<Task<()>>,
 }
 
@@ -44,8 +40,7 @@ impl Thumb {
 }
 
 impl Workbench {
-    /// The chips follow the model's attachments: a new picture's thumbnail is started, a removed
-    /// (or sent) one's is freed. A fixture's chips are its own.
+    /// A fixture's chips are its own.
     pub(crate) fn sync_chips(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &self.source else {
             return;
@@ -56,7 +51,7 @@ impl Workbench {
             .extract_if(.., |t| !list.iter().any(|a| t.is_of(a)))
         {
             if let Some(p) = gone.picture {
-                // Later: gpui only reaches a window's textures while nothing is updating it.
+                // `App::drop_image` misses a window that is being updated.
                 cx.defer(move |cx| cx.drop_image(p, None));
             }
         }
@@ -88,8 +83,6 @@ impl Workbench {
             .collect();
     }
 
-    /// `--fixture canvas-chips`: the composer carries a file, two pictures and one that cannot be
-    /// read.
     pub fn show_chips(&mut self, cx: &mut Context<Self>) {
         let picture = |w, h| attach::thumbnail(&crate::fixtures::picture(w, h)).map(Arc::new);
         let chip = |name: &'static str, mark| FileChip {
@@ -106,7 +99,6 @@ impl Workbench {
     }
 }
 
-/// Make the thumbnail of `a`; then the next picture's turn comes (`sync_chips`).
 fn make(a: &AttachmentInput, cx: &mut Context<Workbench>) -> Task<()> {
     let (name, size) = attach::key(a);
     let (name, data) = (name.to_string(), a.data.clone());

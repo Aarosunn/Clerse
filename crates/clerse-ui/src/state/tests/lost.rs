@@ -1,6 +1,3 @@
-//! What the user did when the connection broke, or while there was no daemon: a value goes out again
-//! once, anything else is said, and nothing is done twice.
-
 use super::*;
 use crate::hub::live::Click;
 use crate::undo::Surface;
@@ -8,7 +5,6 @@ use clerse_protocol::{Collection, Decision, ItemState};
 
 const NODES: Call = Call::NodeList { project_id: 1 };
 
-/// `calls` go out on the connection, as requests from `first` on.
 fn go_out(m: &mut Model, first: u64, calls: &[Call]) {
     let tokens = m.batch_tokens(calls);
     for (i, t) in tokens.into_iter().enumerate() {
@@ -16,7 +12,6 @@ fn go_out(m: &mut Model, first: u64, calls: &[Call]) {
     }
 }
 
-/// The connection breaks with `calls` on it.
 fn breaks(m: &mut Model, first: u64, calls: &[Call]) {
     for (i, c) in calls.iter().enumerate() {
         m.on_lost(first + i as u64, c);
@@ -44,7 +39,6 @@ fn title(m: &Model) -> Option<&str> {
     m.any_node(1)?.content.title.as_deref()
 }
 
-/// The daemon's messages, chat 1 having the title `name`.
 fn nodes(m: &Model, name: Option<&str>) -> Value {
     let mut all = m.nodes.clone();
     let c = &mut all.iter_mut().find(|n| n.id == 1).unwrap().content;
@@ -53,7 +47,6 @@ fn nodes(m: &Model, name: Option<&str>) -> Value {
     json!(all)
 }
 
-/// The changes among `calls`.
 fn changes(calls: Vec<Call>) -> Vec<Call> {
     let read = |c: &Call| {
         let m = method_name(c);
@@ -62,7 +55,6 @@ fn changes(calls: Vec<Call>) -> Vec<Call> {
     calls.into_iter().filter(|c| !read(c)).collect()
 }
 
-/// Connected again, the daemon's messages are `nodes`: what is sent for that.
 fn back(m: &mut Model, nodes: Value) -> Vec<Call> {
     connect_again(m);
     changes(m.on_response(&NODES, Ok(nodes)))
@@ -78,17 +70,14 @@ fn a_name_that_did_not_arrive_goes_out_again_once() {
     assert_eq!(title(&m), Some("Planner"), "the screen does not go back");
     assert_eq!(back(&mut m, old.clone()), calls);
     assert_eq!(title(&m), Some("Planner"));
-    // The list once more before the answer: it is on its way already.
     assert_eq!(changes(m.on_response(&NODES, Ok(old))), []);
     let named = nodes(&m, Some("Planner"))[0].clone();
     m.on_response(&calls[0], Ok(named));
     assert!(m.again.is_empty());
-    // One step, which takes it back.
     assert_eq!(m.undo().len(), 1);
     assert_eq!(m.undo(), []);
 }
 
-/// Only the answer was lost: nothing is sent, and there is one undo step.
 #[test]
 fn a_name_that_arrived_is_not_sent_again() {
     let mut m = model();
@@ -116,7 +105,6 @@ fn another_windows_newer_name_stays_and_is_said() {
     assert!(!m.undo.can_undo(Surface::Canvas(1)), "it did not happen");
 }
 
-/// The daemon was only behind: it has the first of two names, or one an agent gave.
 #[test]
 fn the_newest_name_wins_over_our_older_one_and_an_agents() {
     let mut m = model();
@@ -172,8 +160,6 @@ fn a_name_waits_for_its_own_workspace() {
     assert_eq!(title(&m), Some("Planner"));
 }
 
-/// Refused the second time: what the daemon has shows, there is no step, and the name is for its
-/// field.
 #[test]
 fn a_name_refused_when_it_goes_again_is_back_in_its_field() {
     let mut m = model();
@@ -188,9 +174,6 @@ fn a_name_refused_when_it_goes_again_is_back_in_its_field() {
     assert_eq!(m.names_back, [(1, false, "Planner".to_string())]);
 }
 
-// ---------- the Hub ----------
-
-/// The Hub with canvases 1 and 2.
 fn hub() -> Model {
     let mut m = model();
     m.projects.push(project(2, "b"));
@@ -232,7 +215,6 @@ fn read_timeout() -> Call {
 fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
     let mut m = hub();
     m.on_disconnected("gone");
-    // Archive canvas 2, the first row or the second.
     let archive = |state| Call::ProjectUpdateMany {
         updates: vec![clerse_protocol::ProjectPatch {
             project_id: 2,
@@ -251,7 +233,6 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
         "not connected — it goes out when the daemon is back"
     );
     assert_eq!(m.projects[1].state, ItemState::Archived);
-    // Two values of one setting: the newest goes.
     for secs in [70, 80] {
         let set = m.perform(Action::Send(timeout(secs)));
         assert_eq!(not_sent(&mut m, &set), [true]);
@@ -261,7 +242,7 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
     let add = press(&mut m, &["R", "enter"]);
     assert_eq!(not_sent(&mut m, &add), [true]);
 
-    m.view = View::Canvas; // the Hub was left: its lists are read all the same
+    m.view = View::Canvas;
     let asked = m.on_connected();
     assert!(asked.contains(&read_timeout()) && asked.contains(&Call::CollectionList {}));
     let list = json!([project(1, "a"), project(2, "b")]);
@@ -282,7 +263,6 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
     );
 }
 
-/// `collection.add` was done and only its answer lost: there is no second one.
 #[test]
 fn a_collection_that_was_made_is_not_made_again() {
     let mut m = hub();
@@ -315,8 +295,6 @@ fn another_windows_newer_setting_stays() {
     );
 }
 
-/// The daemon's reason is the toast, and the name is in its field again; also when the list here had
-/// it already, and when the Hub opens later.
 #[test]
 fn a_refused_name_of_a_collection_is_in_its_field_again() {
     let mut m = hub();
@@ -347,9 +325,6 @@ fn a_refused_name_of_a_collection_is_in_its_field_again() {
     assert_eq!(field(&m), (Editing::Collection, "R".into()));
 }
 
-// ---------- never again ----------
-
-/// What a CLI may do is never sent by itself, whatever became of the first time.
 #[test]
 fn nothing_a_cli_may_do_is_sent_again() {
     let deny_and_stop = Call::SettingsSet {
@@ -407,7 +382,6 @@ fn nothing_a_cli_may_do_is_sent_again() {
     }
 }
 
-/// A list tells whether it was done; if it was, nothing is said.
 #[test]
 fn a_lost_click_is_said_only_if_it_was_not_done() {
     for done in [false, true] {
@@ -421,7 +395,6 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
         let not = m.status == "connection lost — not done: delete a branch";
         assert_eq!(not, !done, "{}", m.status);
     }
-    // A request that waits no more may have ended with the daemon, unanswered.
     let mut m = model();
     let answer = [Call::PermissionRespond {
         request_id: "r".into(),
@@ -451,7 +424,6 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
         let not = m.status == "connection lost — not done: change a setting";
         assert_eq!(not, stored.is_null(), "{}", m.status);
     }
-    // No list tells about these; they are said in one line.
     let mut m = model();
     let calls = [
         Call::ChatClear { node_id: 1 },
@@ -464,7 +436,6 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
     assert_eq!(m.status, said);
 }
 
-/// Hiding a reply that went into a note: without the note it would be gone from the chat.
 #[test]
 fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
     let mut m = model();
@@ -480,8 +451,6 @@ fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
     assert!(m.again.is_empty());
 }
 
-/// A window that was moved when the connection broke stands there afterwards, on top of what the
-/// daemon has.
 #[test]
 fn a_move_on_its_way_is_saved_again() {
     use clerse_protocol::CanvasLayout;
@@ -504,7 +473,6 @@ fn a_move_on_its_way_is_saved_again() {
     assert_eq!(m.undo(), []);
 }
 
-/// The path of a folder is in its field again.
 #[test]
 fn a_typed_path_that_got_lost_is_in_its_field() {
     let mut m = model();
@@ -520,8 +488,6 @@ fn a_typed_path_that_got_lost_is_in_its_field() {
     );
 }
 
-/// The daemon stood still and went away with these still waiting in the app: it is known that none
-/// of them arrived.
 #[test]
 fn what_was_never_written_is_as_if_it_was_not_sent() {
     let mut m = model();
@@ -556,7 +522,6 @@ fn what_was_never_written_is_as_if_it_was_not_sent() {
     assert_eq!(m.status, said);
 }
 
-/// Said while it lasts.
 #[test]
 fn a_daemon_that_does_not_read_is_said_until_it_does() {
     let mut m = model();

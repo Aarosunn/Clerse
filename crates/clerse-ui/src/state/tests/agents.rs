@@ -1,5 +1,3 @@
-//! A chat's subagents in the model: one read per chat, and events.
-
 use super::*;
 use clerse_protocol::{Agent, AgentStatus};
 
@@ -46,7 +44,6 @@ fn the_list_is_asked_by_the_chat_root_and_events_keep_it() {
         agent: agent("a", AgentStatus::Done),
     });
     assert_eq!(m.agents_of(1)[0].status, AgentStatus::Done);
-    // A lost socket: the stored list shows until the new socket's read answers.
     m.on_disconnected("gone");
     assert_eq!(m.agents_request(3), None, "not while disconnected");
     connect_again(&mut m);
@@ -85,7 +82,6 @@ fn another_project_forgets_the_agents_and_reads_them_again_on_return() {
         !m.ticks(t, t),
         "the left project's running agent no longer ticks"
     );
-    // A late event of the project left behind is not kept.
     m.apply(Event::AgentUpdated {
         agent: agent("a", AgentStatus::Running),
     });
@@ -95,8 +91,6 @@ fn another_project_forgets_the_agents_and_reads_them_again_on_return() {
     assert_eq!(m.agents_request(2), Some(ask), "read again on return");
 }
 
-/// R-F2ab: a list answer that arrives after a project switch is for a chat of the project
-/// left behind, like a late event: kept, its running agent would tick for good.
 #[test]
 fn a_late_list_answer_of_the_project_left_behind_is_not_kept() {
     let mut m = model();
@@ -110,7 +104,6 @@ fn a_late_list_answer_of_the_project_left_behind_is_not_kept() {
     assert!(m.agents_of(1).is_empty());
 }
 
-/// What an agent does is kept only while its window is open, and never becomes a chat.
 #[test]
 fn an_agents_own_chat_is_kept_while_its_window_is_open() {
     let mut m = model();
@@ -161,7 +154,6 @@ fn an_agents_own_chat_is_kept_while_its_window_is_open() {
     m.apply(Event::NodeUpdated { node: run });
     assert_eq!(m.agent_chat(9)[1].status, NodeStatus::Done);
 
-    // A lost socket: it shows until it is read again.
     m.on_disconnected("gone");
     assert_eq!(m.agent_chat_open(9), None);
     connect_again(&mut m);

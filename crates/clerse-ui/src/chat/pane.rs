@@ -1,38 +1,24 @@
 //! The window engine's kinds. A chat, a branch, a subagent and a background shell are one window
-//! (`chat::window::ThreadWindow`): one list of rows, one body, one scroll and one cursor each.
-//! What tells them apart is this table and nothing else; the engine never asks which kind it
-//! draws (artifact: `mkPane`, `bwShell`, `agMake`, `shMake`).
-//!
-//! A new agent or shell window needs: a scene `Win` with `pane` set to its kind, its rows in
-//! `Body::Thread`, and its values below. Several of them behind one row of tabs are several
-//! windows of which one is drawn, so each keeps its own scroll and cursor while hidden.
-//!
-//! The btw panel is not one of them: it has no rows, turns, head or place of its own (a question
-//! box and a list of past answers hanging from another window), so here it would only be
-//! exceptions. Pure: no gpui.
+//! (`chat::window::ThreadWindow`); what tells them apart is this table, and the engine never asks
+//! which kind it draws.
 
 use clerse_theme::Icon;
 use clerse_theme::components::{MessageMark, MsgAction, ReplyAction};
 use clerse_theme::motion::Entry;
 use clerse_theme::tokens::{BRANCH_WINDOW, WINDOW};
 
-/// Which window of the engine it is. (`clerse_protocol::WindowKind` is another thing: whose
-/// place the daemon stores.)
+/// `clerse_protocol::WindowKind` is another thing: whose place the daemon stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowKind {
-    /// A chat's own window: its main chain, or the empty project's "New chat".
+    /// Its main chain, or the empty project's "New chat".
     Chat,
-    /// A thread forked from another window's message.
     Branch,
     /// A branch whose message `/clear` took: a chat of its own that stands where the branch did.
     Detached,
-    /// A subagent's run, read only.
     Agent,
-    /// A background command and its output.
     Shell,
 }
 
-/// The text box at the window's foot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextBox {
     On,
@@ -41,59 +27,40 @@ pub enum TextBox {
     Absent,
 }
 
-/// What the arrows in the head do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrows {
-    /// Full screen, and back.
     FullScreen,
-    /// Centre the window on the canvas.
     Focus,
 }
 
-/// How the rows stand in the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rows {
-    /// Messages in a reading column, the mark after the last one.
     Messages,
-    /// Lines of output, edge to edge, no space between them.
     Output,
 }
 
-/// What a kind has. Everything not here is the same for all four.
 #[derive(Debug, PartialEq)]
 pub struct Look {
-    /// How it comes onto the canvas.
     pub entry: Entry,
-    /// The word on its low tab while it is a tile of its chat's section.
     pub tile_name: &'static str,
-    /// The glyph that takes it off the canvas. A branch has none: it is minimised.
+    /// A branch has none: it is minimised.
     pub close: Option<Icon>,
-    /// Its head has a dash: there is something to minimise it to.
     pub minimises: bool,
     /// It may close only while another chat is open.
     pub close_needs_another: bool,
     pub arrows: Arrows,
-    /// Its head shows the permission mode, when it has one stored.
     pub mode_pill: bool,
-    /// A double click on its title renames it.
     pub renames: bool,
-    /// Its folder tab moves it within its section (the rest of the head moves the window).
     pub tab_moves: bool,
-    /// The body's colour.
     pub fill: u32,
     pub rows: Rows,
     pub text_box: TextBox,
-    /// Empty, it asks what to work on, with its text box in the middle. Without: the box stands at
-    /// the foot from the start.
+    /// Empty, it asks what to work on, with its text box in the middle.
     pub asks_first: bool,
-    /// The buttons under a message of yours.
     pub message_actions: &'static [MsgAction],
-    /// The buttons under a reply.
     pub reply_actions: &'static [ReplyAction],
-    /// The mark of a picked message of yours, and of a picked reply.
     pub message_mark: Option<MessageMark>,
     pub reply_mark: Option<MessageMark>,
-    /// Messages can be pulled out of it, and versions out of their switcher.
     pub gives_messages: bool,
 }
 
@@ -139,7 +106,6 @@ const BRANCH: Look = Look {
     gives_messages: true,
 };
 
-/// A branch still, but it closes as the chat it is: there is no message to put it behind.
 static DETACHED: Look = Look {
     close: Some(Icon::X),
     minimises: false,
@@ -147,8 +113,6 @@ static DETACHED: Look = Look {
     ..BRANCH
 };
 
-/// Artifact `agMake`: a branch's window without a name to change, a mode, retry / edit / branch
-/// on its task, or anyone typing.
 static AGENT: Look = Look {
     entry: Entry::Fade,
     tile_name: "Agent",
@@ -170,7 +134,6 @@ static AGENT: Look = Look {
     gives_messages: false,
 };
 
-/// Artifact `shMake`: an agent's frame with a command's output where the messages stand.
 static SHELL: Look = Look {
     tile_name: "Shell",
     fill: BRANCH_WINDOW,
@@ -205,7 +168,6 @@ impl WindowKind {
 }
 
 impl Look {
-    /// The user can type in it (and so drop files on it).
     pub fn typable(&self) -> bool {
         self.text_box == TextBox::On
     }

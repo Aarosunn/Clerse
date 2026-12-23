@@ -1,5 +1,3 @@
-//! A chat that goes on with another account: the line that says so, and who its texts name.
-
 use clerse_protocol::{Call, Replayed};
 use serde_json::json;
 
@@ -34,7 +32,6 @@ fn window(m: &Model, id: WinId) -> Win {
     windows.find(|w| w.id == id).unwrap().clone()
 }
 
-/// Of window `id`: each line, with how many messages and replies stand above it.
 fn lines(m: &Model, id: WinId) -> Vec<(usize, String)> {
     let Body::Thread { items, .. } = &window(m, id).body else {
         panic!("a chat");
@@ -60,7 +57,6 @@ fn a_change_of_account_draws_one_line() {
     assert_eq!(lines(&chat([1, 4, 1]), 1), back);
     let mut m = chat([1, 1, 9]);
     assert_eq!(lines(&m, 1), [on(4, "another agent")]);
-    // Another model of the same account is not another agent, and a draft runs on none yet.
     m.nodes[4].status = NodeStatus::Draft;
     m.nodes[2].content.model = Some("haiku".into());
     assert_eq!(lines(&m, 1), []);
@@ -79,7 +75,6 @@ fn the_line_says_how_much_was_left_out() {
     }
 }
 
-/// The session was lost, and the same account goes on without the oldest messages.
 #[test]
 fn what_a_new_session_of_the_same_account_was_not_told_is_said_too() {
     let mut m = chat([1, 1, 1]);
@@ -90,7 +85,6 @@ fn what_a_new_session_of_the_same_account_was_not_told_is_said_too() {
     assert_eq!(lines(&m, 1), [(4, says)]);
 }
 
-/// The text box of a window that is not selected has its words from here (R10).
 #[test]
 fn a_box_names_what_its_thread_was_sent_with() {
     let boxed = |m: &Model, id| match window(m, id).body {
@@ -107,7 +101,6 @@ fn a_box_names_what_its_thread_was_sent_with() {
     m.nodes[2].content.model = Some("sonnet".into());
     m.nodes[2].content.effort = Some("low".into());
     assert_eq!(boxed(&m, 1), says("Sonnet 5.5", "Low"));
-    // A branch goes on with what it was made from, until its own messages say otherwise.
     let mut head = heads_branch(node(7, Some(4), Role::User));
     head.content.text = "another way".into();
     m.nodes.push(head);
@@ -115,14 +108,11 @@ fn a_box_names_what_its_thread_was_sent_with() {
     m.nodes[6].content.model = Some("opus".into());
     assert_eq!(boxed(&m, 7), says("Opus 5.5", "Low"));
     assert_eq!(boxed(&m, 1), says("Sonnet 5.5", "Low"));
-    // Another account knows nothing of that model.
     m.nodes[4].account_id = 4;
     m.nodes[5].account_id = 4;
     assert_eq!(boxed(&m, 1).1, "");
 }
 
-/// Its first message, sent late or asked again, went with what it was made from. That is no message
-/// above it any more.
 #[test]
 fn a_branch_cut_loose_by_clear_says_what_was_left_out_at_its_first_message() {
     let mut m = chat([1, 1, 1]);
@@ -162,13 +152,10 @@ fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     };
     let mut m = chat([1, 1, 4]);
     assert_eq!(texts(&m), (Driver::Codex, "Codex".to_string()));
-    // A description is asked of the last finished reply's session.
     m.nodes[5].status = NodeStatus::Error;
     assert_eq!(texts(&m), (Driver::Codex, "Claude".to_string()));
 }
 
-/// The line of a failed reply shows what its CLI said first; the tip has its last lines, where the
-/// cause often is.
 #[test]
 fn the_last_words_of_a_cli_are_in_the_tip_of_the_failed_line() {
     let mut m = chat([1; 3]);
@@ -191,7 +178,6 @@ fn the_last_words_of_a_cli_are_in_the_tip_of_the_failed_line() {
     assert!(more.starts_with("warning 29\n") && more.ends_with("Error:    no space left"));
 }
 
-/// A reply that failed names the agent of its chat, and why, also when that starts with an empty line.
 #[test]
 fn a_failed_reply_says_whose_cli_failed() {
     use clerse_protocol::EndReason::{CliError, Crashed, SpawnFailed};
@@ -208,7 +194,6 @@ fn a_failed_reply_says_whose_cli_failed() {
             format!("Could not start Antigravity \u{b7} {quota}"),
         ),
         (4, Crashed, format!("Codex exited early \u{b7} {quota}")),
-        // An hour of the reader's clock says more than agy's words, which are in the tip.
         (3, CliError, "Rate limited until Jan 4, 8:00".to_string()),
     ] {
         let mut m = chat([account; 3]);

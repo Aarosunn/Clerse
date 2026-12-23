@@ -1,5 +1,4 @@
-//! What a window draws of agents and background shells (`chat::side`): the chips in a chat's or
-//! branch's head, and the head and facts of the window that shows them.
+//! What a window draws of agents and background shells (`chat::side`).
 
 use super::*;
 use crate::chat::live::unix_ms;
@@ -21,7 +20,6 @@ impl ThreadWindow {
         (chip, Rc::new(on))
     }
 
-    /// A tab for each thing the window has instead of a title, and its own controls.
     pub(super) fn side_head(&self, frame: ui::WindowFrame, h: &Head) -> ui::WindowFrame {
         let (w, id) = (words(h.key.kind), self.win.id);
         let tone = match (h.lit, self.win.clay) {
@@ -58,7 +56,6 @@ impl ThreadWindow {
             .on_close(Icon::X, hit(SideHit::Close))
     }
 
-    /// The facts under the head.
     pub(super) fn side_facts(&self) -> Option<gpui::Div> {
         let f = match &self.win.side.head.as_ref()?.facts {
             Facts::Agent(f) => f,
@@ -97,7 +94,6 @@ impl ThreadWindow {
         }))
     }
 
-    /// The number of the newest line of output, in a window that has any.
     fn newest_line(&self) -> Option<u64> {
         let Body::Thread { items, .. } = &self.win.body else {
             return None;
@@ -108,14 +104,13 @@ impl ThreadWindow {
         }
     }
 
-    /// The output follows what is written: all of it is read.
     pub(super) fn read_output(&mut self) {
         if self.follow_tail {
             self.read_to = self.newest_line();
         }
     }
 
-    /// What the button back to the output's end says; `None`: it is not there.
+    /// `None`: it is not there.
     pub(crate) fn to_end_label(&self) -> Option<String> {
         let newest = self.newest_line().filter(|_| !self.follow_tail)?;
         let fresh = newest.saturating_sub(self.read_to.unwrap_or(newest));
@@ -140,7 +135,6 @@ impl ThreadWindow {
         Some(ui::to_end_button(label).on_click(go).into_any_element())
     }
 
-    /// How near its end a list follows it.
     pub(super) fn follow_slack(&self) -> Pixels {
         px(match self.rows_are(Rows::Output) {
             true => SHELL_FOLLOW_SLACK,

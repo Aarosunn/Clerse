@@ -1,5 +1,5 @@
 //! A chat whose first message was retried (ADR 0024): the retry is a root of its own in the DAG,
-//! but the chat is still one, named by its first attempt (as `derive` names its window).
+//! the chat is still one.
 
 use super::*;
 
@@ -27,13 +27,11 @@ fn a_retried_first_message_is_one_chat_named_by_its_first_attempt() {
     assert_eq!(crate::btw::root_of(&m, 4), 1);
     let roots: Vec<NodeId> = m.chat_roots().iter().map(|n| n.id).collect();
     assert_eq!(roots, [1, 5]);
-    // `[` / `]` land on a chat's newest node, the retry's reply included.
     m.select(Some(6));
     m.cycle_chat(1);
     assert_eq!(m.selected, Some(4));
     m.cycle_chat(-1);
     assert_eq!(m.selected, Some(6));
-    // Closing chat 1 (its first attempt carries `off_canvas`) closes what the retry shows.
     m.select(Some(4));
     let mut closed = m.nodes[m.index_of(1).unwrap()].clone();
     closed.content.off_canvas = true;
@@ -50,7 +48,6 @@ fn a_retried_first_message_is_one_chat_named_by_its_first_attempt() {
     assert_eq!(roots, [5]);
 }
 
-/// The daemon's answer to `call` (a `turn.resend`): attempt `user` at message 1, and its reply.
 fn asked_again(m: &mut Model, call: &Call, user: NodeId) {
     m.batch_tokens(std::slice::from_ref(call));
     let mut new = node(user, None, Role::User);
@@ -61,7 +58,6 @@ fn asked_again(m: &mut Model, call: &Call, user: NodeId) {
     m.set_standing(user);
 }
 
-/// `calls` is one `turn.restore` of `id`; the daemon does it.
 fn restored(m: &mut Model, calls: &[Call], id: NodeId) {
     assert_eq!(calls, [Call::TurnRestore { node_id: id }]);
     m.batch_tokens(calls);
@@ -78,12 +74,9 @@ fn retry_is_one_undo_step() {
     let calls = m.retry(1);
     asked_again(&mut m, &calls[0], 5);
     assert_eq!(m.selected, Some(6));
-    // An edit of the retry: what stood before it is the retry, not the first attempt.
     let calls = m.resend_edited(5, "better");
     asked_again(&mut m, &calls[0], 7);
 
-    // Undo brings the old turn back, and the next message goes on from it: the daemon takes
-    // none from the attempt that left.
     let calls = m.undo();
     assert_eq!(m.status, "undid edit a message");
     restored(&mut m, &calls, 5);
@@ -92,7 +85,6 @@ fn retry_is_one_undo_step() {
     assert_eq!(m.status, "undid retry a message");
     restored(&mut m, &calls, 1);
     assert_eq!(m.selected, Some(2));
-    // Redo: the new turns, as they were. Nothing is asked again.
     let calls = m.redo();
     restored(&mut m, &calls, 5);
     let calls = m.redo();

@@ -1,12 +1,9 @@
-//! A chat that its CLI summarised: the line that says so, the tab's word, the meter.
-
 use clerse_protocol::{Call, Compaction, ContextCategory, ContextUsage, ToolCall};
 use serde_json::json;
 
 use super::*;
 use crate::state::tests::{model, node};
 
-/// Chat 1 with one reply, 2, of account 1.
 fn chat(status: NodeStatus, text: &str, compactions: Vec<Compaction>) -> Model {
     let mut m = model();
     m.on_response(
@@ -30,7 +27,6 @@ fn window(m: &Model) -> Win {
     windows.find(|w| w.id == 1).unwrap().clone()
 }
 
-/// What stands under the user's message: the lines, "text" and "tool".
 fn reply(m: &Model) -> Vec<String> {
     let Body::Thread { items, .. } = &window(m).body else {
         panic!("a chat");
@@ -84,11 +80,9 @@ fn it_says_that_it_runs_and_only_while_it_does() {
     let m = chat(NodeStatus::Streaming, "", vec![runs.clone()]);
     assert_eq!(reply(&m)[0], "compacting\u{2026}");
     assert_eq!(window(&m).status, TabStatus::Compacting);
-    // A CLI that does not say how it ended goes on all the same.
     let on = chat(NodeStatus::Streaming, "Hi.", vec![runs.clone()]);
     assert_eq!(reply(&on), ["text"]);
     assert_eq!(window(&on).status, TabStatus::Writing);
-    // The turn was stopped meanwhile, or it did not work: nothing happened to the chat.
     let cut = chat(NodeStatus::Done, "Hi.", vec![runs.clone()]);
     assert_eq!(reply(&cut), ["text"]);
     runs.finished_at = Some(3);
@@ -125,7 +119,6 @@ fn the_line_stands_where_it_happened() {
     );
 }
 
-/// The CLI's sizes are of the chat alone; the system prompt and the tools stay in the window.
 #[test]
 fn the_meter_is_right_before_the_next_full_answer() {
     let row = |id: &str, tokens, kind| ContextCategory {
@@ -155,15 +148,12 @@ fn the_meter_is_right_before_the_next_full_answer() {
     next.content.compactions = vec![done(0, 0)];
     m.nodes.extend([node(3, Some(2), Role::User), next]);
     assert_eq!(meter(&m), "36k");
-    // The next call to the model says it exactly.
     m.nodes[3].content.context_tokens = Some(37_500);
     assert_eq!(meter(&m), "37.5k");
-    // Its own answer has come: that one counts.
     m.context.insert(4, answer(4));
     assert_eq!(meter(&m), "46k");
 }
 
-/// R36: the first reply has no full answer before it, and can take many minutes.
 #[test]
 fn the_meter_runs_in_the_first_reply() {
     let mut m = chat(NodeStatus::Streaming, "Hi.", vec![]);
@@ -173,7 +163,6 @@ fn the_meter_runs_in_the_first_reply() {
         tokens: 38_900,
     });
     assert_eq!(meter(&m), "38.9k");
-    // It was summarised: until the next call nothing says how much is left.
     m.apply(clerse_protocol::Event::Compaction {
         node_id: 2,
         index: 0,

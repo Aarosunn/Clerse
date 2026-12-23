@@ -1,11 +1,10 @@
-//! The body of a View card: a diff, code, output, a picture, a checklist or a note.
+//! The body of a View card.
 
 use super::*;
 use crate::canvas::scene::CodeLang;
 use crate::viewer::highlight;
 use std::sync::Arc;
 
-/// gpui's format for a View image's `image/*` type (the four the attachment rules allow).
 pub(super) fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     use gpui::ImageFormat as F;
     match media_type {
@@ -17,10 +16,8 @@ pub(super) fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     }
 }
 
-/// Where Shift + wheel takes a body scrolled to `offset` (0 at the origin, negative once scrolled):
-/// the wheel's vertical travel moves it sideways, within `max` (the furthest it can scroll).
-/// `None` when the wheel is not a plain vertical one (a sideways delta, or no Shift): the body's
-/// own scrolling handles those.
+/// Where Shift + wheel takes a body scrolled to `offset`, within `max`. `None` when the wheel is
+/// not a plain vertical one.
 fn shift_wheel_offset(
     offset: gpui::Point<Pixels>,
     delta: gpui::Point<Pixels>,
@@ -34,10 +31,9 @@ fn shift_wheel_offset(
     Some(point(x, offset.y))
 }
 
-/// An invisible element filling its parent that makes Shift + wheel scroll `scroll` sideways, as a
-/// browser does for the page's `overflow: auto` Views (gpui turns a vertical wheel into a
-/// horizontal one only for a body that cannot scroll vertically). Runs in the capture phase and
-/// takes the event, so the body does not also scroll down.
+/// Makes Shift + wheel scroll `scroll` sideways: gpui turns a vertical wheel into a horizontal one
+/// only for a body that cannot scroll vertically (`div.rs`, `paint_scroll_listener`). In the
+/// capture phase, so the body does not also scroll down.
 fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let seen = bounds.clone();
@@ -71,7 +67,6 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
     .size_full()
 }
 
-/// The rows of an edit in the colours of its file's language.
 struct EditRows {
     rows: Arc<[crate::canvas::scene::DiffLine]>,
     lang: CodeLang,
@@ -89,7 +84,6 @@ impl ui::Lines for EditRows {
         syntax_runs(runs, CODE_TEXT)
     }
     fn same(&self, was: &Self) -> bool {
-        // The same `Arc` is equal at once.
         self.lang == was.lang && self.rows == was.rows
     }
 }
@@ -103,7 +97,6 @@ impl ui::DiffLines for EditRows {
     }
 }
 
-/// What the lines of a text are coloured as.
 #[derive(Clone, Copy, PartialEq)]
 enum Colours {
     Code(CodeLang),
@@ -135,7 +128,6 @@ impl ui::Lines for TextRows {
 }
 
 impl ThreadWindow {
-    /// What a View card shows.
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
             Body::Diff { before, after } => {
@@ -173,7 +165,6 @@ impl ThreadWindow {
                 } else {
                     ui::diff_split("rows", rows).pad_top(6.).into_any_element()
                 });
-                // The head stays put; the rows scroll under it.
                 div()
                     .size_full()
                     .flex()
@@ -209,8 +200,6 @@ impl ThreadWindow {
                         .mt(u(6.))
                         .child(SharedString::from(f.clone()))
                 });
-                // Long lines are not wrapped (the page's `white-space: pre`): the card scrolls
-                // sideways, by two-finger swipe or Shift + wheel.
                 div()
                     .size_full()
                     .relative()
@@ -220,14 +209,9 @@ impl ThreadWindow {
                             .size_full()
                             .overflow_scroll()
                             .track_scroll(&self.scroll)
-                            // A row, so the column inside takes its own width (a block parent
-                            // would stretch it to the card's), and its own height: stretched to
-                            // the card's, it could not be scrolled down.
                             .flex()
                             .items_start()
                             .child(
-                                // As wide as its longest line, at least as wide as the card
-                                // (rows stretch to this, so the scroll range is the line's).
                                 div()
                                     .flex()
                                     .flex_col()
@@ -309,7 +293,6 @@ impl ThreadWindow {
                     .pt(u(12.))
                     .pb(u(12.))
                     .gap(u(10.))
-                    // Board cards: plain mono for code, secondary text (canvas-3).
                     .child(
                         div().flex_1().min_h_0().overflow_hidden().child(
                             prose(TYPE_LABEL, spans, *streaming)
@@ -375,8 +358,6 @@ impl ThreadWindow {
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
                 let natural = crate::viewer::image_dimensions(&bytes.0);
                 let content = match self.picture() {
-                    // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
-                    // A small picture stays its own size.
                     Some(p) => gpui::img(p)
                         .size_full()
                         .when_some(natural, |i, (w, h)| i.max_w(u(w as f32)).max_h(u(h as f32)))
@@ -403,9 +384,6 @@ impl ThreadWindow {
     }
 }
 
-/// A diff card narrower than 480 px stacks its rows (old line, then new line); from 480 px it
-/// shows old and new side by side (V22). A file that is new or gone has no other side: one column
-/// at any width.
 fn diff_stacked(width: f32, rows: &[crate::canvas::scene::DiffLine]) -> bool {
     let no = |kind| rows.iter().all(|r| r.kind != kind);
     let one_side = no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added));
@@ -439,7 +417,6 @@ mod tests {
     #[test]
     fn shift_and_a_vertical_wheel_scroll_a_body_sideways_within_its_range() {
         let max = gpui::size(px(300.), px(900.));
-        // Wheel down (negative y) scrolls right: the offset goes more negative.
         assert_eq!(
             shift_wheel_offset(at(0., -40.), at(0., -50.), true, max),
             Some(at(-50., -40.)),

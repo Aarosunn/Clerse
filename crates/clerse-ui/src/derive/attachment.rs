@@ -2,8 +2,7 @@
 
 use super::*;
 
-/// An edit as diff rows: the old lines removed, then the new lines added, each numbered from 1
-/// in its own text (the file is not read, so these are relative to the edit, not the file).
+/// Each line is numbered from 1 in its own text: relative to the edit, not the file.
 pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     let rows = |s: &str, kind| {
         s.lines()
@@ -21,9 +20,8 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     v
 }
 
-/// An edit's rows from the CLI's patch: each hunk's lines under their numbers in the file, with
-/// the unchanged stretch before it counted (UX page `renderDiff`). `next`: the first line of the
-/// file not yet shown or counted (`None`: not known), before this edit and then after it.
+/// The CLI's patch: each hunk's lines under their numbers in the file. `next`: the first line of
+/// the file not yet shown or counted (`None`: not known), before this edit and then after it.
 pub(super) fn patch_rows(
     patch: &[clerse_protocol::PatchHunk],
     next: &mut Option<u32>,
@@ -67,21 +65,18 @@ pub(super) fn patch_rows(
     rows
 }
 
-/// One file's `edits` as one diff, in the order they were made (artifact `editLines`). One that
-/// did not apply comes alone, under a banner that says why.
+/// In the order they were made. One that did not apply comes alone, under a banner that says why.
 fn diff_body(edits: &[&ToolCall]) -> Body {
     let first = edits[0];
     let mut next = Some(1);
     let rows = |t: &&ToolCall| {
         if patched(t) == 0 {
-            // Numbered from 1 in its own text: where it stands in the file is not known.
             next = None;
             let (old, new) = edit_strings(t);
             return unified(&old, &new);
         }
         let mut rows = vec![];
         for f in &t.files {
-            // An edit of several files comes alone: each is counted from its own first line.
             if t.files.len() > 1 {
                 next = Some(1);
             }
@@ -89,7 +84,6 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
         }
         rows
     };
-    // The CLI's patch when it gave one, else what the call asked for.
     let hunks = |t: &&ToolCall| match patched(t) {
         0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
         n => n,
@@ -119,8 +113,8 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
     }
 }
 
-/// What `uses` open as: one tool use, or the edits of one file that show as one diff
-/// (`NodeContent::diff_of`). Never empty.
+/// One tool use, or the edits of one file that show as one diff (`NodeContent::diff_of`). Never
+/// empty.
 pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Win {
     let t = uses[0];
     let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
@@ -171,10 +165,8 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
     }
 }
 
-/// The lines of a Read's result and the number the first one has. Claude numbers them itself
-/// (`cat -n`: a right-aligned number, then a tab or an arrow); that prefix is taken off so the
-/// card draws its own gutter. A line without one stays as it is: the mark where the daemon cut a long
-/// result, a note of the CLI at the end.
+/// The lines of a Read's result and the number the first one has. Claude numbers them itself (a
+/// number, then a tab: `dev/fixtures/claude`); a line without one stays as it is.
 fn read_lines(result: &str) -> (u32, Vec<String>) {
     let split = |l: &str| -> Option<(u32, String)> {
         let rest = l.trim_start();
@@ -204,25 +196,23 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// How many hunks the CLI gave for edit `t`: 0 when it gave no patch.
+/// 0 when the CLI gave no patch.
 pub(super) fn patched(t: &ToolCall) -> usize {
     t.files.iter().map(|f| f.hunks.len()).sum()
 }
 
-/// (old, new) text of an edit tool: see [`edit_pair`].
+/// (old, new), see [`edit_pair`].
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
     edit_pair(&t.input)
 }
 
-/// (old, new) text of an edit's input: its [`edit_pairs`], joined.
+/// (old, new): its [`edit_pairs`], joined.
 pub(crate) fn edit_pair(input: &Value) -> (String, String) {
     let (old, new): (Vec<_>, Vec<_>) = edit_pairs(input).0.into_iter().unzip();
     (old.join("\n"), new.join("\n"))
 }
 
-/// The texts an edit's input takes out and puts in, in order, and the keys it says them by: a whole
-/// file's `content` (all new), a notebook cell's `new_source` (all new: what it replaces is not
-/// said), a list of `edits`, or one `old_string` and `new_string`.
+/// The (old, new) texts of an edit's input, in order, and the keys it says them by.
 pub(crate) fn edit_pairs(input: &Value) -> (Vec<(&str, &str)>, &'static [&'static str]) {
     fn pair(edit: &Value) -> (&str, &str) {
         let text = |key| edit.get(key).and_then(Value::as_str).unwrap_or("");
@@ -239,13 +229,11 @@ pub(crate) fn edit_pairs(input: &Value) -> (Vec<(&str, &str)>, &'static [&'stati
     }
 }
 
-/// The edit made a file, or replaced all of one.
 pub(super) fn writes_whole_file(t: &ToolCall) -> bool {
     t.input.get("content").is_some()
         || (t.files.first()).is_some_and(|f| f.change == FileChange::Added)
 }
 
-/// The first file an edit names: the one it changed, else the one it asked for.
 fn edit_path(t: &ToolCall) -> String {
     (t.files.first()).map_or_else(|| target(&t.input), |f| f.path.clone())
 }
@@ -254,7 +242,6 @@ pub(super) fn edit_target(t: &ToolCall) -> String {
     edit_target_of(&edit_path(t), t.files.len())
 }
 
-/// "a.rs", or "a.rs +2" when the edit changed two more files.
 fn edit_target_of(first: &str, files: usize) -> String {
     match files {
         0 | 1 => first.to_string(),
@@ -302,8 +289,6 @@ mod tests {
         assert_eq!(next, Some(21), "the next edit counts in the new file");
     }
 
-    /// A file edited twice is one diff: the second edit's unchanged stretch is counted from where
-    /// the first one ended, in the file the first one made.
     #[test]
     fn two_edits_of_a_file_are_one_diff() {
         let edit = |old_start, new_start, lines: &[&str]| ToolCall {
@@ -355,7 +340,6 @@ mod tests {
             lines,
             ["fn a() {", "", "}", clerse_protocol::CUT_MARK.trim()]
         );
-        // No numbers at its start: the text as it is.
         let plain = "File is empty\n1\tx";
         assert_eq!(
             read_lines(plain),
