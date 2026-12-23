@@ -1,11 +1,6 @@
-//! Yazi-style marking on the list (H4a, menu.js 256-292 and 1041-1094): `space`,
-//! `v`, `x`, `p`, `d d` over the marked set, Esc's three steps, the toasts and the status bar.
-
 use super::*;
 use clerse_protocol::ProjectPatch;
 
-/// Five canvases, newest first: a, b (running), c (waiting), d, e. c and e are in Work, the
-/// rest in the Inbox.
 fn busy_five() -> Live {
     let mut l = five();
     l.activity.insert(2, Some(NOW - MIN));
@@ -14,7 +9,6 @@ fn busy_five() -> Live {
     l
 }
 
-/// The rows drawn marked, and the ones drawn cut.
 fn looks(l: &Live, st: &MenuState) -> (Vec<String>, Vec<String>) {
     let h = home_of(l, st);
     let pick = |f: fn(&WsRow) -> bool| -> Vec<String> {
@@ -31,7 +25,6 @@ fn cursor(l: &Live, st: &MenuState) -> String {
     scene(l, st).cursors()[0].clone()
 }
 
-/// The patches of a lone `project.update_many`.
 fn updates(calls: &[Call]) -> &[ProjectPatch] {
     match calls {
         [Call::ProjectUpdateMany { updates }] => updates,
@@ -39,7 +32,6 @@ fn updates(calls: &[Call]) -> &[ProjectPatch] {
     }
 }
 
-/// An undoable `project.update_many`: its label, and the patches of its redo and its undo.
 fn many(a: &Action) -> (&str, &[ProjectPatch], &[ProjectPatch]) {
     match a {
         Action::Do { label, undo, redo } => (label, updates(redo), updates(undo)),
@@ -55,8 +47,6 @@ fn state(project_id: ProjectId, s: ItemState) -> ProjectPatch {
     }
 }
 
-/// `space` marks (or unmarks) the cursor row, then the cursor moves down; at the last row it
-/// stays.
 #[test]
 fn space_toggles_the_cursor_rows_mark_and_moves_down_clamped() {
     let l = busy_five();
@@ -70,8 +60,6 @@ fn space_toggles_the_cursor_rows_mark_and_moves_down_clamped() {
     assert_eq!(extra(&l, &st), "1 marked");
 }
 
-/// `v` starts a range at the cursor; it picks every row between there and the cursor as the
-/// cursor moves, besides the marks. A second `v`, or Esc, keeps its rows as marks.
 #[test]
 fn v_picks_a_live_range_and_a_second_v_or_esc_keeps_it() {
     let l = busy_five();
@@ -96,8 +84,6 @@ fn v_picks_a_live_range_and_a_second_v_or_esc_keeps_it() {
     assert_eq!(st.range, None);
 }
 
-/// Esc takes back one thing at a time: the range (its rows stay marked), then the marks and the
-/// cut together, then the filter; then nothing, and it never leaves the Hub.
 #[test]
 fn esc_ends_the_range_then_clears_marks_and_cut_then_closes_the_filter() {
     let l = busy_five();
@@ -115,8 +101,6 @@ fn esc_ends_the_range_then_clears_marks_and_cut_then_closes_the_filter() {
     assert_eq!(st, before);
 }
 
-/// `x` cuts the picked canvases (marks and a live range), else the cursor row; marks and range
-/// end, and the cut rows fade until a paste.
 #[test]
 fn x_cuts_the_picked_canvases_else_the_cursor_row() {
     let l = busy_five();
@@ -139,10 +123,6 @@ fn x_cuts_the_picked_canvases_else_the_cursor_row() {
     assert_eq!((st.range, extra(&l, &st)), (None, s("3 cut")));
 }
 
-/// `p` pastes the cut into the collection on screen: the ones already there stay out of the
-/// move, which is one undoable `project.update_many` (its undo puts each back where it was).
-/// The cut was made in Recent: it lasts across the change of location. Recent says where a
-/// paste goes; an empty cut and a cut already there say so.
 #[test]
 fn p_pastes_the_cut_into_the_collection_on_screen() {
     let l = busy_five();
@@ -184,9 +164,6 @@ fn p_pastes_the_cut_into_the_collection_on_screen() {
     assert_eq!(extra(&l, &st), "1 cut", "the cut stays");
 }
 
-/// `d d` archives the targets but a running or waiting one (the status the pills read). All
-/// of them busy: nothing changes and the marks stay. Otherwise one undoable call archives the
-/// rest; marks end and the archived leave the cut. Any key between the two d's cancels.
 #[test]
 fn dd_archives_the_targets_and_keeps_the_running_ones() {
     let l = busy_five();
@@ -197,7 +174,6 @@ fn dd_archives_the_targets_and_keeps_the_running_ones() {
     assert_eq!(st.toast_text(), Some("Chat is running, can't archive"));
     assert_eq!(extra(&l, &st), "2 marked · 2 cut");
     assert!(keys(&mut st, &l, &["d", " ", "d"]).is_empty());
-    // That last d starts a new pair: one more d archives (d was marked by the space).
     let a = keys(&mut st, &l, &["d"]);
     assert_eq!(
         many(&a[0]),
@@ -211,9 +187,6 @@ fn dd_archives_the_targets_and_keeps_the_running_ones() {
     assert_eq!(looks(&l, &st), (vec![], vec![s("e")]));
 }
 
-/// The cursor on a row `d d` archives goes to the next row that stays, else the one before.
-/// (menu.js keeps the cursor's row number instead, so its cursor jumps to another canvas unless
-/// its own row was archived; Rust keeps the canvas.)
 #[test]
 fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
     let mut l = busy_five();
@@ -234,7 +207,6 @@ fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
     assert_eq!(cursor(&l, &st), "c");
 }
 
-/// Archive takes no marking or moving: space, v, x, p and d d do nothing there.
 #[test]
 fn archive_takes_no_marks_cut_paste_or_archive() {
     let mut l = busy_five();
@@ -250,8 +222,6 @@ fn archive_takes_no_marks_cut_paste_or_archive() {
     assert_eq!(st, before);
 }
 
-/// Marks hold canvases: one the filter hides stays marked and counted, and shows marked again
-/// when the filter closes.
 #[test]
 fn marks_outlive_a_filter() {
     let l = busy_five();
@@ -263,8 +233,6 @@ fn marks_outlive_a_filter() {
     assert_eq!(looks(&l, &st).0, ["a", "b"]);
 }
 
-/// `x` acts on every picked canvas, the ones a filter hides too (they are targets, as for the
-/// count the status bar shows).
 #[test]
 fn x_cuts_marked_canvases_a_filter_hides() {
     let l = busy_five();
@@ -278,8 +246,6 @@ fn x_cuts_marked_canvases_a_filter_hides() {
     );
 }
 
-/// A range belongs to the list it was started in: going to another location keeps its rows as
-/// marks (builder call; menu.js keeps the range's row numbers over the new list).
 #[test]
 fn a_new_location_keeps_the_range_as_marks() {
     let l = busy_five();
@@ -291,8 +257,6 @@ fn a_new_location_keeps_the_range_as_marks() {
     assert_eq!(looks(&l, &st).0, ["a", "b"]);
 }
 
-/// `p` with the sidebar's keys on a collection pastes there; on any other row it says where a
-/// paste goes.
 #[test]
 fn p_on_a_sidebar_collection_pastes_there() {
     let l = busy_five();

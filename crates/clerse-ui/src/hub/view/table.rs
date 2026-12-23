@@ -1,5 +1,3 @@
-//! Home's canvas list (menu.js `tableHead` / `wsRow`): column names, day group
-//! headers, rows, and the empty state under the names.
 use super::{RowDrag, Tx};
 use crate::canvas::fit::{ColFit, hub_columns};
 use crate::chat::items::dot_state;
@@ -14,20 +12,14 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// The room left beyond the cursor row when the list scrolls to it (menu.js `render`).
 const REVEAL_MARGIN: f32 = 12.;
 
-/// The canvas list's scroll, and the cursor row (its canvas) it last brought into view: the list
-/// moves when the cursor goes to another canvas, and otherwise stays where the wheel left it, also
-/// when that canvas gets another place in the list.
 #[derive(Clone, Default)]
 pub struct Follow {
     pub scroll: ScrollHandle,
     seen: Rc<RefCell<Option<String>>>,
 }
 
-/// How far to move the list's offset (negative: further down) so a row spanning `row` sits inside
-/// `view`, with [`REVEAL_MARGIN`] to spare; 0 when it already does. Both are (top, bottom).
 fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
     if row.1 > view.1 {
         view.1 - row.1 - REVEAL_MARGIN
@@ -39,13 +31,10 @@ fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
 }
 
 impl Follow {
-    /// Laid over the cursor row, which is of `what`: when the cursor comes to where the list cannot
-    /// show it, the list scrolls there.
     pub(super) fn mark(&self, what: String) -> impl IntoElement + use<> {
         self.reveals(what, false)
     }
 
-    /// [`Self::mark`] over a form that is typed in: also brought back when the window's size changes.
     pub(super) fn hold(&self, shows: String) -> impl IntoElement + use<> {
         self.reveals(shows, true)
     }
@@ -78,7 +67,6 @@ impl Follow {
     }
 }
 
-/// The row's look: the cursor (quiet while the sidebar has the keys), marked, cut.
 fn look(r: &WsRow, quiet: bool) -> RowLook {
     RowLook {
         cursor: r.cursor,
@@ -98,8 +86,6 @@ fn cell(c: &Cell) -> ui::Cell {
     }
 }
 
-/// What the ghost of a drag from row `r` says: the canvas's name, or how many canvases go when
-/// `r` is one of several picked.
 fn ghost_label(r: &WsRow, picked: usize) -> String {
     if r.marked && picked > 1 {
         format!("{picked} canvases")
@@ -108,7 +94,6 @@ fn ghost_label(r: &WsRow, picked: usize) -> String {
     }
 }
 
-/// The button of an empty list or of the notice above a full one.
 pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
     let (label, icon, id, click) = match (&e.new_canvas, &e.restart) {
         (Some(label), _) => (label, Icon::Plus, "hub-new-canvas", Click::New),
@@ -126,9 +111,6 @@ pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
     Some(named.into_any_element())
 }
 
-/// The list for a table `w` wide: columns shrink, then hide, so cells never overlap
-/// (`fit::hub_columns`). With `tx`, a row click moves the cursor there or, on the cursor row,
-/// opens it; the empty state's button starts a new canvas.
 pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> AnyElement {
     let fits = hub_columns(w, t.collection);
     let shown = |i: usize| fits.get(i).is_some_and(|f| *f != ColFit::Hidden);
@@ -180,7 +162,6 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
             out = match tx {
                 Some(tx) => {
                     let hit = ui::hit(("ws-row", index)).on_click(tx.on(Click::Row(index)));
-                    // A press that moves starts a drag instead of the click (gpui's threshold).
                     let hit = if t.draggable {
                         let from = tx.clone();
                         let label = ghost_label(r, t.picked).into();
@@ -242,8 +223,6 @@ mod tests {
         assert_eq!(ghost_label(&row(true, true), 3), "3 canvases");
     }
 
-    /// menu.css `.sbfoc .cm-tr.cur`: while the sidebar has the keyboard the list's cursor row
-    /// turns the grey pill (cursor text kept), not the accent; other rows keep their look.
     #[test]
     fn the_cursor_row_goes_quiet_while_the_sidebar_has_the_keys() {
         assert!(!look(&row(true, false), false).quiet);

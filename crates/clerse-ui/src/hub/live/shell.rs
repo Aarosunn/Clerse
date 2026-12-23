@@ -1,26 +1,15 @@
-//! Waiting's shell colouring (docs/artifact/menu.js `wtHl`, 371-394): comments, strings, `$vars`,
-//! operators, flags, keywords and the command word (the first word of each step). Not a
-//! parser, like the artifact's: heredoc bodies are coloured as shell too.
-// ponytail: a hand port of the artifact's one regex; swap for a real tokenizer (tree-sitter-bash)
-// if these colours mislead.
-
 use crate::hub::model::{Tok, Tone};
 
-/// menu.js `WT_KW`.
 const KEYWORDS: [&str; 16] = [
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case",
     "esac", "function", "return", "exit",
 ];
 
-/// Operators, longest first where one starts another (menu.js `WT_TOK` group 4).
 const OPS: [&str; 10] = ["&&", "||", "2>&1", ">>", "<<-", "<<", "|", ";", ">", "<"];
 
-/// One shell line as coloured runs. `lead`: the line starts a step, so its first word is a
-/// command.
 pub(super) fn line(text: &str, lead: bool) -> Vec<Tok> {
     let mut out: Vec<Tok> = vec![];
     let mut push = |text: &str, tone: Tone| {
-        // Runs of one tone join, so a plain stretch is one run.
         if let Some(last) = out.last_mut()
             && last.tone == tone
         {
@@ -42,7 +31,6 @@ pub(super) fn line(text: &str, lead: bool) -> Vec<Tok> {
             i += c.len_utf8();
             continue;
         }
-        // A comment starts at a `#` that begins the line or follows a space.
         if c == '#'
             && text[..i]
                 .chars()
@@ -85,8 +73,6 @@ pub(super) fn line(text: &str, lead: bool) -> Vec<Tok> {
     out
 }
 
-/// A quoted string from its opening `q` to its closing one, or the line's end (`"` takes
-/// backslash escapes, `'` does not).
 fn quoted(rest: &str, q: char) -> usize {
     let mut esc = false;
     for (j, c) in rest.char_indices().skip(1) {
@@ -101,7 +87,6 @@ fn quoted(rest: &str, q: char) -> usize {
     rest.len()
 }
 
-/// `${...}`, `$(` or `$name` at the start of `rest`.
 fn var(rest: &str) -> Option<usize> {
     let after = rest.strip_prefix('$')?;
     if after.starts_with('{') {
@@ -116,8 +101,6 @@ fn var(rest: &str) -> Option<usize> {
     (n > 0).then_some(n + 1)
 }
 
-/// A word: up to a space, the end, or where an operator, quote or `$(` / `${` starts (at least
-/// one character).
 fn word(rest: &str) -> usize {
     let mut chars = rest.char_indices();
     let first = chars.next().map_or(0, |(_, c)| c.len_utf8());
@@ -162,7 +145,6 @@ mod tests {
                 ("$LOG".into(), Var),
                 (";".into(), Op),
                 ("echo".into(), Command),
-                // A `$` inside a word stays in it (menu.js: only `$(` and `${` end a word).
                 ("exit=$?".into(), Plain),
                 ("# done".into(), Comment),
             ]
@@ -190,7 +172,6 @@ mod tests {
                 ("done".into(), Keyword),
             ]
         );
-        // The text comes back whole, spaces and all.
         let s = "  a=1 b  'x y' #c";
         let back: String = line(s, false).into_iter().map(|t| t.text).collect();
         assert_eq!(back, s);

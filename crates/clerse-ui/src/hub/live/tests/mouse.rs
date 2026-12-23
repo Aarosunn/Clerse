@@ -1,10 +1,5 @@
 use super::*;
 
-// ---- mouse and UI-only controls ---------------------------------------------------------------
-
-// (H3: the column sort went, with its test `clicking_a_column_sorts_and_the_same_column_again_
-// reverses`: menu.js keeps the list newest first and its column names are labels.)
-
 #[test]
 fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
     let l = three();
@@ -20,9 +15,6 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
     );
 }
 
-/// Tour v3: Waiting's Allow / Always / Deny buttons are clickable, through exactly the key's
-/// path: the same held answer (same request id, decision, undo window) and the same toast. H6:
-/// "deny, say why" is a button too (menu.js: every `[data-k]` button runs its key).
 #[test]
 fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
     assert_eq!(KeyBtn::of("y"), Some(KeyBtn::Allow));
@@ -49,11 +41,9 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
         assert_eq!(by_click.held.len(), 1);
         assert_eq!(by_click.held, by_key.held, "{k}");
         assert_eq!(by_click.toast, by_key.toast);
-        // `u` takes a clicked answer back like a typed one.
         key(&mut by_click, &l, "u");
         assert!(by_click.held.is_empty());
     }
-    // Off Waiting (on the list, or under the settings sheet) a decision click does nothing.
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Always)), None);
     assert!(st.held.is_empty());
@@ -62,7 +52,6 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
     st.layer = Layer::Settings;
     click(&mut st, &l, Click::Key(KeyBtn::Allow));
     assert!(st.held.is_empty());
-    // Other clicks over Waiting still never answer.
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);
     for c in [Click::Row(0), Click::List, Click::Search] {
@@ -94,8 +83,6 @@ fn slider_and_sheet_state() {
     assert_eq!(ui.drag, None);
 }
 
-/// Rewritten (H2b): the sidebar lists collections, not workspaces, so no row opens a workspace;
-/// `Nav` past Recent and Archive is nothing. The Canvas row needs a canvas to go back to.
 #[test]
 fn sidebar_rows_route_home_waiting_and_canvas() {
     let mut l = three();
@@ -103,13 +90,10 @@ fn sidebar_rows_route_home_waiting_and_canvas() {
     l.pending
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
     let mut st = MenuState::default();
-    // Waiting is pinned under the list, with its count as the badge.
     let sb = scene(&l, &st).screen.unwrap().shell.sidebar;
     assert_eq!(sb.nav.len(), 2, "Recent, Archive");
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert_eq!(sb.canvas_label, "Canvas");
-    // H6: Waiting is a sheet over the list; under it the sidebar takes no click, and the scrim
-    // closes it.
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
     assert_eq!(st.layer, Layer::Waiting);
     assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
@@ -117,7 +101,6 @@ fn sidebar_rows_route_home_waiting_and_canvas() {
     click(&mut st, &l, Click::Dismiss);
     assert_eq!(click(&mut st, &l, Click::Nav(2)), None);
     assert_eq!(st.home_view, HomeView::Recent, "no third nav row");
-    // Archive is a Home view.
     assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
     assert_eq!((st.layer, st.home_view), (Layer::None, HomeView::Archive));
     click(&mut st, &l, Click::Nav(0));
@@ -125,7 +108,6 @@ fn sidebar_rows_route_home_waiting_and_canvas() {
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
 }
 
-/// Rewritten (H2b): the toggle key is `[` (menu.js), not `b`.
 #[test]
 fn bracket_and_the_chevron_collapse_the_sidebar() {
     let l = three();
@@ -136,21 +118,14 @@ fn bracket_and_the_chevron_collapse_the_sidebar() {
     assert!(collapsed(&st));
     assert_eq!(click(&mut st, &l, Click::Sidebar), None);
     assert!(!collapsed(&st));
-    // Typing `[` into the filter is text, not the toggle.
     keys(&mut st, &l, &["/", "["]);
     assert!(!collapsed(&st) && st.filter.as_deref() == Some("["));
-    // H2b review: over Waiting `[` does nothing (menu.js: only with no overlay, and Waiting is
-    // one), like ctrl-h.
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);
     assert_eq!(key(&mut st, &l, "["), None);
     assert!(!st.sidebar_collapsed);
 }
 
-// ---- archive (`dd`; H1 cut star and trash) ----------------------------------------------------
-
-/// `project.update_many` setting the state of one workspace (H4a: `d d` archives the marked
-/// canvases, else the cursor's, in one call).
 fn set_state(project_id: ProjectId, state: ItemState) -> Call {
     Call::ProjectUpdateMany {
         updates: vec![clerse_protocol::ProjectPatch {
@@ -161,7 +136,6 @@ fn set_state(project_id: ProjectId, state: ItemState) -> Call {
     }
 }
 
-/// The redo calls of an [`Action::Do`].
 fn redo_of(a: &Action) -> &[Call] {
     match a {
         Action::Do { redo, .. } => redo,
@@ -169,7 +143,6 @@ fn redo_of(a: &Action) -> &[Call] {
     }
 }
 
-/// The undo calls of an [`Action::Do`].
 fn undo_of(a: &Action) -> &[Call] {
     match a {
         Action::Do { undo, .. } => undo,
@@ -184,16 +157,11 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
         (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
     ]);
     let mut st = MenuState::default();
-    // The star and old-archive keys are gone (H1). (`v`, H1's view cycle, marks a range since
-    // H4a.)
     for k in ["*", "z"] {
         let before = st.clone();
         assert_eq!(key(&mut st, &l, k), None, "{k}");
         assert_eq!(st, before, "{k}");
     }
-    // One `d` alone does nothing; `dd` archives the cursor workspace, and its undo makes it
-    // active again. Rewritten (H4a): one `project.update_many` for the marked set or the cursor
-    // row, labelled and toasted with its count (menu.js `archiveMany`).
     assert!(keys(&mut st, &l, &["d", "j"]).is_empty());
     keys(&mut st, &l, &["k"]);
     let a = keys(&mut st, &l, &["d", "d"]);
@@ -201,14 +169,11 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
     assert!(matches!(&a[0], Action::Do { label, .. } if label == "archive 1 canvas"));
     assert_eq!(st.toast_text(), Some("Archived 1 canvas"));
     assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
-    // The daemon's answer: alpha is archived. Recent hides it; Archive lists it.
     l.projects[0].state = ItemState::Archived;
     assert_eq!(names(&home_of(&l, &st)), ["beta"]);
     click(&mut st, &l, Click::Nav(1));
     assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
-    // (H2b: the sidebar click gave the sidebar the keys; a press on the list takes them back.)
     click(&mut st, &l, Click::List);
-    // In Archive `dd` does nothing (no key restores), and Enter only opens it.
     assert!(keys(&mut st, &l, &["d", "d"]).is_empty());
     assert_eq!(
         keys(&mut st, &l, &["enter"]),
@@ -237,10 +202,7 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
         .iter()
         .map(|r| (r.label.as_str(), r.count, r.current))
         .collect();
-    // Recent has no count; Archive counts the archived.
     assert_eq!(nav, [("Recent", None, true), ("Archive", Some(2), false)]);
-    // Rewritten (H2b): the sidebar lists collections, not workspaces; a collection counts only
-    // its active workspaces.
     assert_eq!(sc.shell.sidebar.collections[0].count, Some(1));
     assert_eq!(names(&home_of(&l, &st)), ["a"]);
     assert_eq!(home_of(&l, &st).title, "Recent");
@@ -250,15 +212,12 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
     assert!(sc.shell.sidebar.nav[1].current);
     assert_eq!(names(&home_of(&l, &st)), ["b", "c"]);
     assert_eq!(home_of(&l, &st).title, "Archive");
-    // No archived workspace: no count.
     l.projects[1].state = ItemState::Active;
     l.projects[2].state = ItemState::Active;
     let sc = screen_of(&l, &MenuState::default());
     assert_eq!(sc.shell.sidebar.nav[1].count, None);
 }
 
-/// H1 review: a state this client does not know (a newer daemon's) reads as `Unknown`, which
-/// lists like Active (records.rs): Recent and the sidebar's workspace rows show it, Archive not.
 #[test]
 fn an_unknown_workspace_state_lists_under_recent_like_active() {
     let mut l = live(vec![
@@ -268,20 +227,16 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
     l.projects[1].state = ItemState::Unknown;
     let mut st = MenuState::default();
     assert_eq!(names(&home_of(&l, &st)), ["a", "b"]);
-    // Rewritten (H2b): the Inbox's count, not a workspace row, takes it in.
     assert_eq!(
         screen_of(&l, &st).shell.sidebar.collections[0].count,
         Some(2)
     );
     assert_eq!(screen_of(&l, &st).shell.sidebar.nav[1].count, None);
     click(&mut st, &l, Click::Nav(1));
-    // (An empty table has no cursor, so `home_of`'s one-cursor check does not apply here.)
     let h = scene(&l, &st).screen.unwrap().main;
     assert!(names(&h).is_empty());
 }
 
-/// Hfix (menu.css 369: the keys sheet covers the list and the icon sidebar): while the list's
-/// `?` sheet is up, no click under it does anything; only its dim's click closes it.
 #[test]
 fn clicks_under_the_lists_keys_sheet_do_nothing() {
     let l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
@@ -323,9 +278,7 @@ fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     l.projects[0].collection_id = 7;
     let mut st = MenuState::default();
     let a = keys(&mut st, &l, &["d", "d"]);
-    // (Rewritten, H4a: the undo is one `project.update_many`.)
     assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
-    // u / ctrl-r outside a text field go to the Hub's stack; inside one they are text.
     assert_eq!(
         keys(&mut st, &l, &["u", "ctrl-r"]),
         [Action::Undo, Action::Redo]
@@ -365,8 +318,6 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
 
 #[test]
 fn new_workspace_is_the_folder_picker() {
-    // The New button (and the Workspaces "+") flag the folder picker, which the view opens.
-    // New keeps the Hub open, like ctrl-o pressed in the Hub.
     let l = live(vec![]);
     let mut st = MenuState::default();
     let a = click(&mut st, &l, Click::New).unwrap();
@@ -388,13 +339,11 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);
     key(&mut st, &l, "y");
-    // Decided at once in the Hub: off Waiting's list.
     let Some(Overlay::Waiting(w)) = scene(&l, &st).overlay else {
         panic!()
     };
     assert_eq!(w.rows.len(), 1);
     assert_eq!(st.toast_text(), Some("Allowed once: Bash a · u undoes"));
-    // u takes it back (nothing sent), ctrl-r holds it again, u again drops it.
     assert_eq!(key(&mut st, &l, "u"), None);
     assert!(st.held.is_empty());
     assert_eq!(
@@ -405,7 +354,6 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     assert_eq!(st.toast_text(), Some("undid allowed once: Bash a"));
     assert_eq!(key(&mut st, &l, "ctrl-r"), None);
     assert_eq!(st.held.len(), 1);
-    // Four ticks hold it, the fifth sends it.
     let now = NOW;
     for _ in 0..4 {
         assert!(due(&mut st, &l.pending, now).is_empty());
@@ -415,10 +363,8 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
         matches!(&sent[..], [Call::PermissionRespond { request_id, decision: Decision::Allow, .. }] if request_id == "r1")
     );
     assert!(st.held.is_empty());
-    // With nothing held, u / ctrl-r over Waiting say so: they never reach the Hub's stack.
     assert!(keys(&mut st, &l, &["u", "ctrl-r"]).is_empty());
     assert_eq!(st.toast_text(), Some("Nothing to redo"));
-    // A request near its deadline goes at once; one resolved elsewhere is dropped.
     st.request = Some("r2".into());
     key(&mut st, &l, "n");
     assert_eq!(due(&mut st, &l.pending, NOW + 58_500).len(), 1);
@@ -428,10 +374,6 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     assert!(st.held.is_empty());
 }
 
-/// Rewritten (H3): the box names the location ("Search Recent", "Search Archive") until the
-/// filter opens; then it is the filter's field, with the caret while it has the keys; Enter
-/// hands the keys back to the list with the text kept. (Which canvases a filter keeps:
-/// `the_filter_keeps_canvases_whose_name_holds_its_text`.)
 #[test]
 fn the_search_box_names_the_location_until_the_filter_opens() {
     let l = three();
@@ -478,7 +420,6 @@ fn after_dd_the_cursor_goes_to_the_next_row_not_the_first() {
     keys(&mut st, &l, &["j"]);
     let next = cursor(&l, &st);
     keys(&mut st, &l, &["k", "d", "d"]);
-    // The daemon's answer: the middle workspace is archived and leaves the list.
     let p = l.projects.iter_mut().find(|p| p.name == middle).unwrap();
     p.state = ItemState::Archived;
     assert_eq!(cursor(&l, &st), next);

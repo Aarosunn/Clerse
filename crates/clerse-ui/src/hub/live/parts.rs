@@ -1,5 +1,3 @@
-//! Small builders shared by the screens.
-
 use super::*;
 
 pub(super) fn s(x: &str) -> String {
@@ -41,8 +39,6 @@ pub(super) fn secs_left(r: &PermissionRequest, now: i64) -> u64 {
     secs_until(r.deadline_ms, now)
 }
 
-/// Whole seconds left until `deadline_ms`, rounded up (1 ms left reads 1 s), never below 0:
-/// every countdown in the Hub (the inbox, the list's waiting pill) reads this.
 pub(super) fn secs_until(deadline_ms: i64, now: i64) -> u64 {
     ((deadline_ms - now).max(0) as u64).div_ceil(1000)
 }

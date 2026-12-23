@@ -68,7 +68,6 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         decision_reason: None,
         files: vec![],
         details: vec![],
-        // Asked 19 s ago with the default 60 s timeout: 41 s left.
         requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
@@ -76,7 +75,6 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
     }
 }
 
-/// Projects with their nodes (project ids filled in), and the collection list a fresh daemon has.
 fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
@@ -99,7 +97,6 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     l
 }
 
-/// One turn: user `id`, reply `id + 1`.
 fn turn(id: NodeId, parent: Option<NodeId>, prompt: &str, at: i64) -> Vec<Node> {
     vec![
         user(id, parent, prompt, at),
@@ -117,7 +114,6 @@ fn home_of(l: &Live, st: &MenuState) -> Home {
     screen_of(l, st).main
 }
 
-/// The Waiting sheet as the scene shows it (checked by `validate`).
 fn waiting_of(l: &Live, st: &MenuState) -> Waiting {
     let sc = scene(l, st);
     assert_eq!(sc.validate(), Ok(()));
@@ -151,11 +147,8 @@ fn set(key: &str, value: Value) -> Action {
     })
 }
 
-/// The collection "Work" of [`five`].
 const WORK: CollectionId = 2;
 
-/// Five canvases, newest first: a, b, c, d, e (ids 1 to 5). c and e are in Work, the rest in
-/// the Inbox. The sidebar lists Inbox (0) and Work (1).
 fn five() -> Live {
     let mut l = live(
         ["a", "b", "c", "d", "e"]
@@ -187,7 +180,6 @@ fn to(project_id: ProjectId, collection_id: CollectionId) -> ProjectPatch {
     }
 }
 
-/// The status bar's extras: "Range · 4 marked · 2 cut".
 fn extra(l: &Live, st: &MenuState) -> String {
     screen_of(l, st).shell.status.extra
 }
