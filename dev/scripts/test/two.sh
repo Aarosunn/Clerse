@@ -20,6 +20,7 @@ out=${1:?usage: two.sh <out-dir> [case...]}
 shift
 [ $# -gt 0 ] || set -- message drafts card crossed both rename move clear newchat close
 source "$root/dev/scripts/lib/live.sh"
+export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"

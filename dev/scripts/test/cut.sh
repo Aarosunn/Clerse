@@ -26,6 +26,7 @@ if [ $# -gt 1 ]; then
 fi
 case=$1
 source "$root/dev/scripts/lib/live.sh"
+export CLERSE_AGY_BIN=none
 live_init "$out/$case" || exit 1
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"

@@ -12,23 +12,45 @@ out_json=${3:?usage: perf-run.sh <scenario> <bin_dir> <out_run_json>}
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 perf_py="$root/dev/scripts/lib/perf.py"
+clerse_bin="$bin_dir/clerse"
+daemon_bin="$bin_dir/clerse-daemon"
+fake_claude="$bin_dir/clerse-fake-claude"
 
-source "$root/dev/scripts/lib/live.sh"
-CARGO_TARGET_DIR=${bin_dir%/*} LIVE_PROFILE=${bin_dir##*/} live_init "$(mktemp -d)/out" || exit 1
-work=$live_work
-unset CLERSE_UI_MAP CLERSE_NO_MOTION
-export CLERSE_FRAME_STATS=$work/stats.json
+work=$(mktemp -d)
+mkdir -p "$work/project" "$work/data" "$work/transcripts"
+printf '# Perf Project\n\nSmall deterministic workspace for dev/scripts/tools/perf.sh.\n' > "$work/project/README.md"
 
+export CLERSE_SOCKET="$work/clerse.sock"
+export CLERSE_DATA_DIR="$work/data"
+export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
+export CLERSE_CLAUDE_BIN="$fake_claude"
+export CLERSE_CODEX_BIN=none
+export CLERSE_AGY_BIN=none
+unset CLERSE_NO_MOTION || true
+
+daemon_pid=
+sway_pid=
+
+source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
-  [ -z "${live_sway_pid:-}" ] || { kill "$live_sway_pid" 2>/dev/null || true; wait "$live_sway_pid" 2>/dev/null || true; }
-  [ -z "${live_daemon_pid:-}" ] || live_stop_daemon term
-  stop_daemon_at "$CLERSE_SOCKET"
-  rm -rf "$work" "${live_out%/out}"
+  if [ -n "${sway_pid:-}" ]; then
+    kill "$sway_pid" 2>/dev/null || true
+    wait "$sway_pid" 2>/dev/null || true
+  fi
+  if [ -n "${daemon_pid:-}" ]; then
+    kill "$daemon_pid" 2>/dev/null || true
+    wait "$daemon_pid" 2>/dev/null || true
+  fi
+  stop_daemon_at "$work/clerse.sock"
+  rm -rf "$work"
 }
 trap cleanup EXIT
 
 sway_start "$work" 1600 1000 1 perf-run || exit 1
-live_sway_pid=$sway_pid
+
+# shellcheck source=dev/scripts/lib/drive.sh
+source "$root/dev/scripts/lib/drive.sh"
+drive_init "$work"
 
 read_proc_mem() {
   local pid=$1 field=$2
@@ -36,19 +58,68 @@ read_proc_mem() {
     { echo "perf-run: no $field of process $pid ($scenario)" >&2; return 1; }
 }
 
-status_of() { q node.list '{"project_id":1}' | jq -r --argjson n "$1" '.[] | select(.id == $n) | .status'; }
-reply_is_done() { [ "$(status_of "$1")" = done ]; }
+q() {
+  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
+    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+}
+
 reply_done() {
-  until_ok 30 reply_is_done "$1" 2>/dev/null && return 0
-  echo "perf-run: reply $1 is $(status_of "$1" || echo 'not to be read'), not done ($scenario)" >&2
+  local i status=
+  for i in $(seq 150); do
+    status=$(q node.list '{"project_id":1}' | jq -r --argjson n "$1" '.[] | select(.id == $n) | .status') || status="not to be read"
+    [ "$status" != done ] || return 0
+    sleep 0.2
+  done
+  echo "perf-run: reply $1 is ${status:-not there}, not done ($scenario)" >&2
   return 1
 }
-wait_projects_1() { until_ok 10 projects_are 1 || { echo "perf-run: project was not added" >&2; return 1; }; }
-start_daemon() { live_start_daemon || exit 1; }
+
+wait_projects_1() {
+  local i
+  for i in $(seq 40); do
+    if [ "$(q project.list '{}' 2>/dev/null | jq 'length' 2>/dev/null || echo 0)" = "1" ]; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "perf-run: project was not added" >&2
+  return 1
+}
+
+start_daemon() {
+  "$daemon_bin" >"$work/daemon.log" 2>&1 &
+  daemon_pid=$!
+  local i
+  for i in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
+  [ -S "$CLERSE_SOCKET" ] || { echo "perf-run: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
+}
 
 launch_ui() {
-  LIVE_ARGS=$1 live_open_ui || exit 1
-  until_ok 10 test -s "$CLERSE_FRAME_STATS" || { echo "perf-run: missing frame stats ($scenario)" >&2; cat "$work/ui.log" >&2; exit 1; }
+  local extra_args=$1
+  local stats_file="$work/stats.json"
+  cat > "$work/launch-ui.sh" <<EOF
+#!/usr/bin/env bash
+cd "$work/project"
+printf '%s\n' "\$\$" > "$work/ui.pid"
+export CLERSE_SOCKET="$CLERSE_SOCKET"
+export CLERSE_DATA_DIR="$CLERSE_DATA_DIR"
+export CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
+export CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_CODEX_BIN=none
+export CLERSE_AGY_BIN=none
+export CLERSE_FRAME_STATS="$stats_file"
+unset CLERSE_NO_MOTION || true
+exec "$clerse_bin" $extra_args
+EOF
+  swaymsg -q exec "bash $work/launch-ui.sh >$work/ui.log 2>&1"
+  local i
+  for i in $(seq 100); do
+    swaymsg -t get_tree | grep -q '"app_id": "clerse"' && [ -s "$work/ui.pid" ] && [ -s "$stats_file" ] && break
+    sleep 0.1
+  done
+  swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "perf-run: no clerse window ($scenario)" >&2; cat "$work/ui.log" >&2; exit 1; }
+  [ -s "$work/ui.pid" ] || { echo "perf-run: missing ui.pid ($scenario)" >&2; exit 1; }
+  [ -s "$stats_file" ] || { echo "perf-run: missing frame stats ($scenario)" >&2; cat "$work/ui.log" >&2; exit 1; }
 }
 
 t0=$(date +%s.%N)
@@ -166,16 +237,16 @@ esac
 
 sleep 1.1
 
-ui_pid=$live_ui_pid
+ui_pid=$(<"$work/ui.pid")
 [ -r "/proc/$ui_pid/status" ] || { echo "perf-run: ui process $ui_pid exited early ($scenario)" >&2; cat "$work/ui.log" >&2; exit 1; }
 ui_rss=$(read_proc_mem "$ui_pid" VmRSS)
 ui_hwm=$(read_proc_mem "$ui_pid" VmHWM)
 
 daemon_rss=none
 daemon_hwm=none
-if [ -n "${live_daemon_pid:-}" ] && [ -r "/proc/$live_daemon_pid/status" ]; then
-  daemon_rss=$(read_proc_mem "$live_daemon_pid" VmRSS)
-  daemon_hwm=$(read_proc_mem "$live_daemon_pid" VmHWM)
+if [ -n "${daemon_pid:-}" ] && [ -r "/proc/$daemon_pid/status" ]; then
+  daemon_rss=$(read_proc_mem "$daemon_pid" VmRSS)
+  daemon_hwm=$(read_proc_mem "$daemon_pid" VmHWM)
 fi
 
 t1=$(date +%s.%N)

@@ -18,6 +18,7 @@ if [ -z "${CLERSE_FULL_NS:-}" ]; then
   CLERSE_FULL_NS=1 exec unshare -rm bash "$0" "$out"
 fi
 source "$root/dev/scripts/lib/live.sh"
+export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
 end() { local rc=$?; live_stop_ui; live_stop_daemon term; umount "$live_work/data"; (exit "$rc"); live_end; }
 trap end EXIT

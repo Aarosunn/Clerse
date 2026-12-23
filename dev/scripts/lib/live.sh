@@ -116,24 +116,15 @@ live_frames() {
 
 live_launch_ui() {
   pointer_start || return
-  rm -f "$CLERSE_UI_MAP"
-  live_open_ui || return
-  local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
-  wait_ui "$splash or ($gone)" 15 || return
-  [ -n "${LIVE_NO_MOTION:-}" ] || ! ui_is "$splash" || keys -k space
-  wait_ui "$gone" || return
-}
-
-live_open_ui() {
   : >"$live_work/ui.pid"
+  rm -f "$CLERSE_UI_MAP"
   cat >"$live_work/launch-ui.sh" <<EOF
 #!/usr/bin/env bash
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none
-export LIVE_SESSION="$live_work"
-${CLERSE_UI_MAP:+export CLERSE_UI_MAP="$CLERSE_UI_MAP"}
+export CLERSE_UI_MAP="$CLERSE_UI_MAP" LIVE_SESSION="$live_work"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
@@ -147,6 +138,10 @@ EOF
   done
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
+  local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
+  wait_ui "$splash or ($gone)" 15 || return
+  [ -n "${LIVE_NO_MOTION:-}" ] || ! ui_is "$splash" || keys -k space
+  wait_ui "$gone" || return
 }
 
 live_stop_ui() {

@@ -20,6 +20,7 @@ new=$(realpath "${2:?the folder of a newer build}")
 shift 2
 [ $# -gt 0 ] || set -- idle reply restart window same dev
 source "$root/dev/scripts/lib/live.sh"
+export CLERSE_AGY_BIN=none
 failed=0
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
