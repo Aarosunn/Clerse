@@ -302,6 +302,21 @@ impl SlashMenu {
         self.kind
     }
 
+    /// Command `lit` is the lit row again, wherever it stands by now: Enter picks what was lit
+    /// before the rows changed.
+    fn light(&mut self, lit: Option<String>) {
+        let at = lit.and_then(|lit| self.shown.iter().position(|s| s.label == lit));
+        if let Some(at) = at.filter(|_| self.is_open()) {
+            self.cursor = at;
+            self.follow();
+            self.bump();
+        }
+    }
+
+    fn lit(&self) -> Option<String> {
+        self.shown.get(self.cursor).map(|s| s.label.clone())
+    }
+
     /// The rows changed (the chat's commands arrived): an open `/` list re-filters the same text.
     pub fn refresh(&mut self, rows: &[Row]) {
         self.query_cache.clear();
@@ -309,7 +324,9 @@ impl SlashMenu {
         if self.kind == Some(Kind::Slash)
             && let Some((text, caret)) = self.seen.take()
         {
+            let lit = self.lit();
             self.update(&text, caret, rows);
+            self.light(lit);
         }
     }
 
@@ -324,7 +341,9 @@ impl SlashMenu {
         if self.kind == Some(Kind::Slash)
             && let Some((text, caret)) = self.seen.take()
         {
+            let lit = self.lit();
             self.update_cached(&text, caret, rows, rows_rev);
+            self.light(lit);
             return true;
         }
         false
