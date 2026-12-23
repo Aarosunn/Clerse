@@ -229,6 +229,8 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
         8 => Event::ControlRequest(asks(k > 6)),
         9 => Event::PermissionResolved {
             request_id: format!("r{}", k % 3),
+            node_id: None,
+            agent_id: None,
             allowed: k > 4,
             reason: String::new(),
             tool_use_id: Some(call),
@@ -382,6 +384,8 @@ fn what_an_agent_does_touches_its_chat() {
     m.apply(asked);
     let answered = Event::PermissionResolved {
         request_id: "r".into(),
+        node_id: None,
+        agent_id: None,
         allowed: true,
         reason: String::new(),
         tool_use_id: None,

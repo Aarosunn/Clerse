@@ -106,7 +106,9 @@ fn settings_that_are_used_are_held_as_they_were_at_the_start() {
     assert_eq!(args[0], "--settings");
     let settings: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
     let change = &settings["hooks"]["ConfigChange"][0];
-    assert_eq!(change["matcher"], "project_settings|local_settings|skills");
+    // Every source: a change that is let through makes the CLI read all of its settings again, the
+    // held ones too (seen with 2.1.356, where the user's own file was touched).
+    assert_eq!(change["matcher"], "*");
     assert_eq!(change["hooks"][0]["command"], "exit 2");
     assert_eq!(
         settings.as_object().unwrap().len(),
