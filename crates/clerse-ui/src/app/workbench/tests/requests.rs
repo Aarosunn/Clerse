@@ -158,13 +158,18 @@ fn enter_reaches_the_text_box_during_the_grace_period(cx: &mut TestAppContext) {
 }
 
 /// Click decision `key` on the canvas card that shows request `id`.
-fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+pub(super) fn click_decision_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    key: &str,
+) {
     let sel = decision_of(wb, cx, id, key);
     click_on(cx, sel);
 }
 
 /// The name of request `id`'s button for `key`, once it is drawn.
-fn decision_of(
+pub(super) fn decision_of(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     id: &str,
@@ -177,6 +182,23 @@ fn decision_of(
         *at.expect("the request has a card on the canvas").0
     });
     Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str())
+}
+
+/// The requests whose cards are drawn as the ones the keys answer.
+pub(super) fn active(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    use crate::canvas::scene::{Body, Item};
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let cards = t.scene.windows.iter().flat_map(|w| match &w.body {
+            Body::Thread { items, .. } => (items.iter().enumerate())
+                .filter(|(_, i)| matches!(i, Item::Permission(p) if p.active))
+                .map(|(i, _)| l.request_of_item[&(w.id, i)].clone())
+                .collect(),
+            _ => vec![],
+        });
+        cards.collect()
+    })
 }
 
 /// The rows a card leaves out show in place after a click, stay as long as it waits, and answer
@@ -346,27 +368,33 @@ fn a_decision_click_waits_for_the_grace_period_then_sends_what_its_key_sends(
     }
 }
 
+/// Several cards in one chat: the keys are the oldest one's, a click answers the card it is on, and
+/// the card that was clicked keeps the keys until it is gone.
 #[gpui::test]
-fn a_decision_click_on_a_queued_card_does_nothing(cx: &mut TestAppContext) {
+fn a_decision_click_on_a_queued_card_answers_that_card(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sent(&wb, cx);
     set_guard_clock(&wb, cx, -3600);
     incoming(&wb, cx, request("r1", 1));
     incoming(&wb, cx, request("r2", 1));
     set_guard_clock(&wb, cx, 10);
-    // r2 waits behind r1: its card is drawn, but the keys (and so the clicks) are r1's.
-    for key in ["y", "a", "n", "d"] {
+    draw(cx);
+    cx.simulate_keystrokes("y");
+    let to = |id: &str, d| vec![(id.to_string(), d)];
+    assert_eq!(responses(&sent(&wb, cx)), to("r1", Decision::Allow));
+    for (key, decision) in [
+        ("y", Decision::Allow),
+        ("a", Decision::AllowAlways),
+        ("n", Decision::Deny),
+        ("d", Decision::Defer),
+    ] {
         click_decision_of(&wb, cx, "r2", key);
+        assert_eq!(responses(&sent(&wb, cx)), to("r2", decision));
     }
-    assert!(
-        responses(&sent(&wb, cx)).is_empty(),
-        "only the front request answers"
-    );
+    assert_eq!(active(&wb, cx), ["r2"]);
     click_decision_of(&wb, cx, "r1", "n");
-    assert_eq!(
-        responses(&sent(&wb, cx)),
-        vec![("r1".to_string(), Decision::Deny)]
-    );
+    assert_eq!(responses(&sent(&wb, cx)), to("r1", Decision::Deny));
+    assert_eq!(active(&wb, cx), ["r1"]);
 }
 
 #[gpui::test]
@@ -796,9 +824,12 @@ fn typing_answers_no_permission_card_and_the_card_says_so(cx: &mut TestAppContex
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(!in_box(cx));
-    let says = clerse_theme::components::perm_timeout_label;
-    assert_eq!(says(9, true), "Esc for keys \u{b7} times out in 9s");
-    assert_eq!(says(9, false), "times out in 9s");
+    use clerse_theme::components::{CardKeys, perm_timeout_label as says};
+    assert_eq!(
+        says(9, CardKeys::InBox),
+        "Esc for keys \u{b7} times out in 9s"
+    );
+    assert_eq!(says(9, CardKeys::Work), "times out in 9s");
 }
 
 /// A card that goes away while its field is typed in: the words are in the chat's box, in front of
@@ -870,4 +901,47 @@ fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) 
         cx.simulate_keystrokes("ctrl-a backspace escape");
         assert_eq!(box_text(&wb, cx), "");
     }
+}
+
+/// The same while a request of another chat waits: the words go on in the chat of their own card, and
+/// the other chat, which is next, gets none of them.
+#[gpui::test]
+fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for (id, parent, role) in [(4, None, Role::User), (5, Some(4), Role::Assistant)] {
+        let node = node(id, parent, role);
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+        );
+    }
+    incoming(&wb, cx, request("q1", 1));
+    draw(cx);
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(grace);
+    cx.simulate_keystrokes("r");
+    assert!(wb.read_with(cx, |t, _| t.perm_reply.is_some()));
+    cx.simulate_input("my long ");
+    let mut other = permission("r2", 1);
+    other.node_id = 5;
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(other))),
+    );
+    let win = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.composer_win);
+    assert_eq!(
+        win(cx),
+        Some(1),
+        "a card that is being written on keeps the view"
+    );
+    resolved(&wb, cx, "q1", false);
+    cx.simulate_input("answer");
+    assert_eq!(box_text(&wb, cx), "my long answer");
+    assert_eq!(win(cx), Some(1));
+    let other = wb.read_with(cx, |t, _| t.drafts.get(&4).cloned());
+    assert_eq!(other, None);
+    assert!(responses(&sent(&wb, cx)).is_empty());
 }

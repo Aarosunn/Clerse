@@ -219,9 +219,10 @@ impl Element for NoteText {
         self.0.update(cx, |e, _| {
             e.view = Some(view);
             // A field that scrolls itself is only where its box shows (a press below the box, on
-            // its bar, is not in the field).
-            e.bounds = match (&e.scroll, e.field.and_then(|f| f.max_h)) {
-                (Some(s), Some(_)) if s.bounds().size.height > px(0.) => {
+            // its bar, is not in the field). A page is all of what it scrolls in.
+            e.bounds = match (&e.scroll, e.field.map(|f| f.max_h)) {
+                (Some(s), None) if s.bounds().size.height > px(0.) => s.bounds(),
+                (Some(s), Some(Some(_))) if s.bounds().size.height > px(0.) => {
                     bounds.intersect(&s.bounds())
                 }
                 _ => bounds,

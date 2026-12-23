@@ -274,14 +274,18 @@ pub enum Call {
     /// an edit with `prompt`. A new user node, a sibling with `content.resend_of`, stands in the
     /// message's place; the old attempt and everything after it leave the window's line
     /// (`node_updated` with `content.replaced`) but stay stored: `turn.restore` brings them back
-    /// (ADR 0024). Same account, model, effort and attachments as the message, and the window's
-    /// permission mode. Errors: `not_found`, `bad_request` (not a sent user message, empty prompt,
+    /// (ADR 0024). Same attachments as the message, the window's permission mode, and, when `options`
+    /// name none of them, the message's account, model and effort. With one named they are as in
+    /// `turn.send` (no account: the message's), also for the move to another account. Errors:
+    /// `not_found`, `bad_request` (not a sent user message, empty prompt,
     /// a message from before the window's last `/clear`, or one after a replaced message), `busy`.
     #[serde(rename = "turn.resend")]
     TurnResend {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        #[serde(flatten)]
+        options: TurnOptions,
     },
     /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
     /// with the old attempt, redo with the new one (ADR 0024). A turn running in that window is

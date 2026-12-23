@@ -340,6 +340,44 @@ fn pick_model(wb: &Entity<Workbench>, cx: &mut VisualTestContext, account: usize
     });
 }
 
+/// The box of a chat that is left goes on naming what its next message runs on (F49).
+#[gpui::test]
+fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.push(node(5, None, Role::User));
+        l.model.nodes.push(node(6, Some(5), Role::Assistant));
+        l.dirty = true;
+    });
+    draw(cx);
+    let select = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id| {
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(id), w, cx));
+        draw(cx);
+    };
+    select(&wb, cx, 1);
+    assert!(cx.debug_bounds("composer-effort").is_none());
+    wb.update(cx, |t, cx| {
+        let picked = clerse_protocol::TurnOptions {
+            account_id: Some(1),
+            model: Some("haiku".into()),
+            effort: Some("low".into()),
+        };
+        t.controls.pick_again(1, picked);
+        cx.notify();
+    });
+    select(&wb, cx, 5);
+    // Nobody picked a level in chat 5: the one that is drawn is chat 1's.
+    assert!(cx.debug_bounds("composer-effort").is_some());
+    let picked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).picked.clone())
+    };
+    let names = ("Haiku 5.5".to_string(), "Low".to_string());
+    assert_eq!(picked(&wb, cx), Some(names));
+    select(&wb, cx, 1);
+    assert_eq!(picked(&wb, cx), None, "its own box says it");
+}
+
 /// The next message reads the whole chat again only when what it runs on changed.
 #[gpui::test]
 fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestAppContext) {

@@ -121,6 +121,7 @@ pub(super) fn canvas_l3b() -> Scene {
             ..tool_row("You chose:", "Update the test", None)
         }),
         Item::Permission(PermissionCard {
+            active: true,
             seconds_left: 9,
             ..request(
                 "Claude wants to run",

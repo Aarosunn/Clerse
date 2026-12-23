@@ -10,25 +10,7 @@ impl Model {
     /// a chat nobody chose for sends nothing. Never the permission mode: that is the chat's own
     /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
-        let mut out = TurnOptions::default();
-        let mut account = None;
-        let mut cur = Some(from);
-        while let Some(id) = cur {
-            let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
-                break;
-            };
-            if n.role == Role::User {
-                if *account.get_or_insert(n.account_id) != n.account_id {
-                    break;
-                }
-                let c = &n.content;
-                out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or_else(|| c.effort.clone());
-            }
-            cur = n.parent_id;
-        }
-        out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
-        out
+        inherited_options(from, |id| self.nodes.iter().find(|n| n.id == id))
     }
 
     /// Put one more chip above the text box; the next turn carries it. A copy of one already
@@ -92,6 +74,9 @@ impl Model {
             self.status = "not connected — prompt kept".into();
             return vec![];
         }
+        if !self.prompt.text.trim().is_empty() && self.send_when_there() {
+            return vec![];
+        }
         // A description: the composer text, possibly empty (clears it), saved as the owner's.
         if let Some(node_id) = self.desc_armed.take() {
             if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
@@ -131,7 +116,7 @@ impl Model {
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
-            return self.turn(Call::TurnResend { node_id, prompt });
+            return self.ask_again(node_id, prompt);
         }
         let target = self.live_selected().map(|id| self.send_target(id));
         if let Some(None) = target {
@@ -233,7 +218,25 @@ impl Model {
         (self.undo).push_doing(Surface::Canvas(new.project_id), entry, &[]);
     }
 
-    /// Retry: ask the sent user message `user_node` again, unchanged; the new turn takes its place.
+    /// Message `node_id` once more, on what the text box of its window shows (`turn_options`). That does
+    /// not name the account of the window's last message: it is named here for a message that ran on
+    /// another, whose own the daemon would take.
+    fn ask_again(&mut self, node_id: NodeId, prompt: Option<String>) -> Vec<Call> {
+        let mut options = self.turn_options.clone();
+        if options.account_id.is_none() {
+            let on = |id| self.index_of(id).map(|i| self.nodes[i].account_id);
+            let now = self.line_of(node_id).and_then(|l| on(l.tip));
+            options.account_id = now.filter(|_| now != on(node_id));
+        }
+        self.turn(Call::TurnResend {
+            node_id,
+            prompt,
+            options,
+        })
+    }
+
+    /// Retry: ask the sent user message `user_node` again, its text unchanged; the new turn takes its
+    /// place.
     pub fn retry(&mut self, user_node: NodeId) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -245,10 +248,7 @@ impl Model {
             return vec![];
         }
         self.status.clear();
-        self.turn(Call::TurnResend {
-            node_id: user_node,
-            prompt: None,
-        })
+        self.ask_again(user_node, None)
     }
 
     /// Edit-and-resend from the bubble's own editor (C18): `text` goes in the place of the
@@ -263,10 +263,7 @@ impl Model {
             return vec![];
         }
         self.status.clear();
-        self.turn(Call::TurnResend {
-            node_id: id,
-            prompt: Some(text.into()),
-        })
+        self.ask_again(id, Some(text.into()))
     }
 
     pub(crate) fn is_sent_message(&self, id: NodeId) -> bool {
@@ -285,13 +282,16 @@ impl Model {
         let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
             return vec![];
         };
-        self.status.clear();
-        vec![Call::BranchCreate {
+        let text = self
+            .index_of(id)
+            .map(|i| self.nodes[i].content.text.clone());
+        let call = Call::BranchCreate {
             project_id,
             parent_id: None,
             message_id: Some(id),
             options,
-        }]
+        };
+        self.go_to_new(call, text.unwrap_or_default())
     }
 
     /// The daemon made branch `head`: one undo step of its canvas, wherever the user is by now.
@@ -312,12 +312,13 @@ impl Model {
             self.status = "add a project first: ctrl-n".into();
             return vec![];
         };
-        vec![Call::BranchCreate {
+        let call = Call::BranchCreate {
             project_id,
             parent_id: None,
             message_id: None,
             options: Default::default(),
-        }]
+        };
+        self.go_to_new(call, String::new())
     }
 
     /// `b`: a new branch from the selected message (or back into an empty draft there).
@@ -340,11 +341,38 @@ impl Model {
             self.focus_composer_over_card();
             return vec![];
         }
-        vec![Call::BranchCreate {
+        let call = Call::BranchCreate {
             project_id,
             parent_id: sel,
             message_id: None,
             options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
-        }]
+        };
+        self.go_to_new(call, String::new())
     }
+}
+
+/// [`Model::inherited_options`] with the caller's way to a message.
+pub(crate) fn inherited_options<'a>(
+    from: NodeId,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+) -> TurnOptions {
+    let mut out = TurnOptions::default();
+    let mut account = None;
+    let mut cur = node(from);
+    while let Some(n) = cur {
+        if n.role == Role::User {
+            if *account.get_or_insert(n.account_id) != n.account_id {
+                break;
+            }
+            let c = &n.content;
+            out.model = out.model.or_else(|| c.model.clone());
+            out.effort = out.effort.or_else(|| c.effort.clone());
+            if out.model.is_some() && out.effort.is_some() {
+                break;
+            }
+        }
+        cur = n.parent_id.and_then(&node);
+    }
+    out.account_id = account.filter(|&a| a != clerse_protocol::FIRST_ACCOUNT);
+    out
 }

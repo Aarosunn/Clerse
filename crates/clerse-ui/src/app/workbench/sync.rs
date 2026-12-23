@@ -114,7 +114,8 @@ impl Workbench {
             self.cancel_hold();
             self.drop_carry(cx);
         }
-        self.place_new_view();
+        self.settle_coming(cx);
+        self.place_new_view(cx);
         self.place_arrived();
         self.return_refused_asks(cx);
         self.say_clear_refused(cx);
@@ -275,6 +276,9 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.note_cards();
+        // The selection may have gone to another chat: its card has just become the one with keys.
+        l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
         l.docks = d.docks;
@@ -339,6 +343,10 @@ impl Workbench {
         if followed {
             l.model.followed = None;
         }
+        // Another window than before: it stands where it was left, unless a message in it was asked for.
+        let named = l.model.named.take();
+        let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
+            && (named.is_none() || named != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
@@ -384,7 +392,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else if !clicked {
+            } else if !clicked && !came {
                 self.scroll_to(w, i, cx);
             }
         }
@@ -539,10 +547,15 @@ impl Workbench {
             self.drafts
                 .extend(texts.map(|(n, t)| (n as WinId, t.as_str().into())));
         }
-        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
-        self.move_draft(box_at.map(line), cx);
-        self.new_chat_back(cx);
-        self.input_win = box_at;
+        let coming = self.live_ref().and_then(|l| l.model.coming.typing());
+        if coming.is_some() {
+            self.move_draft(coming, cx);
+        } else {
+            let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
+            self.move_draft(box_at.map(line), cx);
+            self.new_chat_back(cx);
+        }
+        self.input_win = box_at.filter(|_| coming.is_none());
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
@@ -590,7 +603,8 @@ impl Workbench {
                 .cursor
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
-            let input = full.then(|| self.input.clone());
+            let has_box = self.input_win == Some(id);
+            let input = has_box.then(|| self.input.clone());
             // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
@@ -614,7 +628,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
-            let in_box = full && self.in_box;
+            let in_box = has_box && self.in_box;
             let perm_reply = self
                 .perm_reply
                 .as_ref()
@@ -644,6 +658,16 @@ impl Workbench {
                 }
                 _ => None,
             };
+            // A box that is left keeps naming what was picked in it.
+            let picked = match &v.win.body {
+                Body::Thread {
+                    composer: Composer::Full { model, .. },
+                    ..
+                } if !full && self.controls.chosen(line) => {
+                    Some(self.controls.names(line, self.own(id, model)))
+                }
+                _ => None,
+            };
             let can_close_chat = match v.win.is_chat() {
                 true => chats >= 2,
                 false => own_chats >= 2,
@@ -665,7 +689,7 @@ impl Workbench {
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
             // A box that is left keeps showing its words, as each window's own field does on the page.
-            let draft = (self.drafts.get(&line).filter(|_| !full))
+            let draft = (self.drafts.get(&line).filter(|_| !has_box))
                 .map(|d| d.text.as_str())
                 .filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
@@ -778,6 +802,10 @@ impl Workbench {
                 changed |= t.set_msg_edit(msg_edit);
                 if t.status != status {
                     t.status = status;
+                    changed = true;
+                }
+                if t.picked != picked {
+                    t.picked = picked;
                     changed = true;
                 }
                 if t.composer_ui != composer_ui {

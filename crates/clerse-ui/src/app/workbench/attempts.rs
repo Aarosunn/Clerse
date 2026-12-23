@@ -1,7 +1,8 @@
 //! C18: retry / edit / branch / copy under a message of yours, and its `‹ n/N ›` pill (ADR 0024).
 //! Retry and a saved edit are `turn.resend` of the message, which replaces the turn (the daemon
-//! keeps the old one); branch is `branch.create` beside it; the pill flips between the chat's own
-//! line and the branches docked on the message (UI state, `UiState::flip_version`).
+//! keeps the old one) and runs on what the text box of the window shows; branch is `branch.create`
+//! beside it; the pill flips between the chat's own line and the branches docked on the message (UI
+//! state, `UiState::flip_version`).
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
@@ -85,17 +86,33 @@ impl Workbench {
         }
     }
 
-    /// Ask message `node` of `win` again, unchanged.
+    /// Asks message `node` of `win` again (`ask`), on what the text box of `win` shows. What that says
+    /// of its next message goes with it, as with one that is sent.
+    fn ask_again(
+        &mut self,
+        win: WinId,
+        node: NodeId,
+        ask: impl FnOnce(&mut crate::state::Model) -> Vec<clerse_protocol::Call>,
+    ) {
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let options = self.controls.options(line);
+        let Some(l) = self.live_mut() else { return };
+        l.model.turn_options = options;
+        let calls = ask(&mut l.model);
+        let out = !calls.is_empty() || l.model.turn_waits(node);
+        l.send_all(calls);
+        l.dirty = true;
+        if out {
+            self.controls.sent(line);
+        }
+    }
+
+    /// Ask message `node` of `win` again, its text unchanged.
     pub(super) fn retry_node(&mut self, win: WinId, node: NodeId, cx: &mut Context<Self>) {
         if self.one_turn_at_a_time(win, "retry", cx) {
             return;
         }
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let calls = l.model.retry(node);
-        l.send_all(calls);
-        l.dirty = true;
+        self.ask_again(win, node, |m| m.retry(node));
         cx.notify();
     }
 
@@ -260,15 +277,12 @@ impl Workbench {
         let Some(edit) = self.msg_edit.take() else {
             return;
         };
-        if let Some(l) = self.live_mut() {
+        if changed && mode == EditMode::Ask {
+            self.ask_again(win, edit.node, |m| m.resend_edited(edit.node, &typed));
+        } else if let Some(l) = self.live_mut() {
             match edit.mode {
                 EditMode::Ask => {
-                    if changed {
-                        let calls = l.model.resend_edited(edit.node, &typed);
-                        l.send_all(calls);
-                    } else {
-                        l.model.status = "edit cancelled".into();
-                    }
+                    l.model.status = "edit cancelled".into();
                 }
                 EditMode::ReplyEdit => {
                     if changed {

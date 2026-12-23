@@ -286,6 +286,16 @@ impl Client {
         (started["user_node"]["id"].as_i64().unwrap(), aid)
     }
 
+    /// `turn.resend` with these params, until its reply is there: (message, reply).
+    pub async fn resent(&mut self, params: Value) -> (i64, i64) {
+        let started = self.call("turn.resend", params).await;
+        let [user, reply] =
+            ["user_node", "assistant_node"].map(|n| started[n]["id"].as_i64().unwrap());
+        self.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
+            .await;
+        (user, reply)
+    }
+
     pub async fn nodes(&mut self, pid: i64) -> Vec<Node> {
         serde_json::from_value(self.call("node.list", json!({"project_id": pid})).await).unwrap()
     }

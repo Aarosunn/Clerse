@@ -384,6 +384,15 @@ impl Controls {
         }
     }
 
+    /// The model and the effort of thread `win`'s next message, as its box names them.
+    pub fn names(&self, win: WinId, own: Own) -> (String, String) {
+        let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
+        (
+            self.model_label(win, own),
+            effort.map(effort_label).unwrap_or_default(),
+        )
+    }
+
     /// Thread `win`'s composer.
     pub fn composer(&self, win: WinId, own: Own) -> ComposerView {
         let menu = self.menu(win, &own);

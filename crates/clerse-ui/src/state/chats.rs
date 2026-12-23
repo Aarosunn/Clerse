@@ -903,7 +903,7 @@ impl Model {
                 self.select(Some(id));
                 vec![]
             }
-            None => vec![Call::AsideBranch { aside_id }],
+            None => self.go_to_new(Call::AsideBranch { aside_id }, String::new()),
         }
     }
 

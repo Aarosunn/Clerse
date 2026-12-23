@@ -22,9 +22,9 @@ use crate::canvas::paint::Camera;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
-use crate::canvas::views_window::{self, Selected, Symbol, ViewsWin};
+use crate::canvas::views_window::{self, Symbol, ViewsWin};
 use crate::chat::live::Live;
-use crate::derive::TitleKey;
+use crate::derive::{LitOn, TitleKey};
 
 /// What a press on a Views window's tab does.
 pub type ViewsPress = Rc<dyn Fn(WinKey, ViewsWinHit, &mut Window, &mut App)>;
@@ -410,9 +410,7 @@ impl Workbench {
         {
             l.model.select(Some(n));
         }
-        let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
-        l.ui.views_sel = Some(Selected { chat, id, over });
-        l.ui.side_sel = None;
+        l.light(LitOn::Views(chat, id));
         let used = |s: &mut SectionLayout| {
             change(s);
             views_window::touch(s, id);
@@ -429,7 +427,7 @@ impl Workbench {
     /// The selected chat's or branch's window has the colour again.
     pub(crate) fn unselect_views(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
-            && (l.ui.views_sel.take().is_some() | l.ui.side_sel.take().is_some())
+            && l.ui.lit.take().is_some()
         {
             l.dirty = true;
             cx.notify();
@@ -607,10 +605,7 @@ impl Workbench {
     /// Window `key`, just changed and used last already, takes the colour.
     pub(crate) fn light_views(&mut self, (chat, id): WinKey) {
         if let Some(l) = self.live_mut() {
-            let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
-            l.ui.views_sel = Some(Selected { chat, id, over });
-            l.ui.side_sel = None;
-            l.dirty = true;
+            l.light(LitOn::Views(chat, id));
         }
     }
 }

@@ -283,6 +283,14 @@ pub struct NodeContent {
     /// Assistant node: what the model thought, in the order it did (`capabilities.thinking`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<Thinking>,
+    /// Assistant node: where in the reply the CLI summarised the chat to make room, in order. From
+    /// there on the model knows only the summary of what was before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compactions: Vec<Compaction>,
+    /// Assistant node: what filled the context window after its last call to the model so far, in
+    /// tokens, if the CLI says so while it works. Its full answer ([`ContextUsage`]) comes later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
     /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
     /// session inherits its source's total) minus the total last seen for the source session.
     /// Rows written before the per-turn fix hold the cumulative total here.
@@ -571,6 +579,33 @@ pub struct Thinking {
     pub finished_at: Option<i64>,
 }
 
+/// The CLI summarised the chat so far, by itself or because the user sent `/compact`, and where in
+/// the reply that falls: as in [`Thinking`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Compaction {
+    #[serde(default)]
+    pub text_offset: u32,
+    #[serde(default)]
+    pub tools_before: u32,
+    /// Unix ms (daemon clock).
+    #[serde(default)]
+    pub started_at: i64,
+    /// Unix ms (daemon clock). Absent while it runs; on a reply that is over: it was cut off, and
+    /// nothing was summarised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+    /// It did not work: the model still has the whole chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// What filled the context window before, in tokens, if the CLI says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_tokens: Option<u64>,
+    /// What the chat takes of it from here on (the summary and what was kept beside it, without the
+    /// system prompt and the tools), if the CLI says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_tokens: Option<u64>,
+}
+
 /// Whether Claude uses the settings a folder brings along.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -770,8 +805,8 @@ pub struct Agent {
     /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
-    /// The first line of the last it said, cut to a short one; absent while it runs, and when it
-    /// said nothing or its daemon ended before it did.
+    /// One short line. Of one that failed: why, when that is known. Else the first line of the last
+    /// it said. Absent while it runs, and when it said nothing or its daemon ended before it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
     pub started_at: i64,

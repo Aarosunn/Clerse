@@ -384,16 +384,6 @@ fn number(s: &mut SectionLayout, open: &Open) {
 
 // ---------------------------------------------------------------- as drawn
 
-/// The Views window with the colour (`C.selW`): its tab is brick, and the selected chat's or
-/// branch's is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Selected {
-    pub chat: NodeId,
-    pub id: ViewsWindowId,
-    /// The canvas window that was selected then: once another one is, this is over.
-    pub over: Option<WinId>,
-}
-
 /// A tab of a stack as drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
@@ -441,7 +431,7 @@ pub struct ViewsWin {
     /// The windows that share its place, itself among them, in the order of the row; none when it
     /// stands alone.
     pub tabs: Vec<Tab>,
-    /// It has the colour ([`Selected`]).
+    /// It has the colour (`derive::Lit`).
     pub sel: bool,
 }
 
