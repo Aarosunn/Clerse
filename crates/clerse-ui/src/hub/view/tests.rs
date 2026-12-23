@@ -1177,6 +1177,12 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
             Click::RemoveRule(2),
         ]
     );
+    // In a small window the text makes room for the buttons.
+    cx.simulate_resize(size(px(900.), px(700.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("settings-row-questions").expect("the row");
+    let last = cx.debug_bounds("settings-questions-1").expect("its button");
+    assert!(last.right() < row.right(), "{last:?} in {row:?}");
 }
 
 /// The open choice: a press on an option picks it and nothing under the menu hears it; a press
@@ -1843,7 +1849,7 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let (o, w) = open_row(&wb, cx);
-    assert_eq!(o.details.len(), 2);
+    assert_eq!(o.details.len(), 3, "and what an always covers");
     let drawn = cx.debug_bounds("wait-details").expect("details drawn");
     let line = clerse_theme::tokens::WAIT_CODE_LINE;
     assert!(f32::from(drawn.size.height) >= 4. * line, "{drawn:?}");
@@ -1880,7 +1886,13 @@ fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     assert!(always.right() <= deny.left() && thread.right() <= row.right());
     cx.simulate_mouse_move(always.center(), None, gpui::Modifiers::none());
     settle(cx);
-    let tip = format!("text-tip: always allow {tool} in this project");
+    let tip = wb.update(cx, |t, _| {
+        let asks = &t.live_mut().unwrap().model.permissions;
+        let ask = asks.iter().find(|r| r.request_id == "r1").unwrap();
+        crate::derive::always_covers(ask).unwrap()
+    });
+    assert!(tip.starts_with(&format!("always allow {tool} in this project: ")));
+    let tip = format!("text-tip: {tip}");
     assert!(
         cx.debug_bounds(Box::leak(tip.into_boxed_str())).is_some(),
         "the whole"

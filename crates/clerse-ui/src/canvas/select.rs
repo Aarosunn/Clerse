@@ -317,6 +317,7 @@ mod tests {
             key: key.into(),
             label: String::new(),
             short: None,
+            tip: None,
             primary,
             picked: None,
         };

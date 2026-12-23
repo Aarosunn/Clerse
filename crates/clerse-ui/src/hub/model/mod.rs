@@ -64,6 +64,8 @@ pub enum BtnStyle {
 pub struct Btn {
     pub key: String,
     pub label: String,
+    /// What its tooltip says; without it the label, which can be cut.
+    pub tip: Option<String>,
     pub style: BtnStyle,
 }
 

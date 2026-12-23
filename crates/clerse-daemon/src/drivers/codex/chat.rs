@@ -452,6 +452,7 @@ impl Session for CodexSession {
     fn answer(&mut self, verdict: Verdict) {
         let ask = verdict.ask();
         let open = self.asks.get(&ask).filter(|_| !self.stopping);
+        let is_yes = verdict.is_yes();
         let (answer, words) = match (verdict.into_say(), open) {
             (Say::Allow { .. }, None) => {
                 let stopped = "the turn was being stopped";
@@ -479,13 +480,13 @@ impl Session for CodexSession {
                 }
             }
         };
-        self.reply(ask, answer, words);
+        self.reply(ask, answer, words, is_yes);
     }
 
     fn refuse(&mut self, ask: AskId, _why: &str) {
         if !self.stopping {
             // Codex has no field for a reason, and an aside gets no message but its question.
-            self.reply(ask, Answer::Deny, None);
+            self.reply(ask, Answer::Deny, None, false);
         }
     }
 

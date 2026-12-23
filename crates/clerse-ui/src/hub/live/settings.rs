@@ -46,7 +46,7 @@ const ON_TIMEOUT: &str = "permission_on_timeout";
 pub const QUESTIONS: [(&str, &str, bool); 2] = [
     (
         "Wait until I answer",
-        "A question stays open however long it takes.",
+        "A question stays open however long it takes. Those of agents a chat started still time out.",
         true,
     ),
     (
@@ -56,14 +56,13 @@ pub const QUESTIONS: [(&str, &str, bool); 2] = [
     ),
 ];
 
-/// A click on one of [`QUESTIONS`].
-pub(super) fn set_questions_wait(live: &Live, waits: bool) -> Option<Action> {
-    (live.questions_wait.unwrap_or(true) != waits).then(|| {
-        Action::Send(Call::SettingsSet {
-            scope: s("global"),
-            key: s("questions_wait"),
-            value: json!(waits),
-        })
+/// A click on one of [`QUESTIONS`]. Sent also if it is the one shown: another window can have changed
+/// the setting since this one read it, and the daemon tells nobody.
+pub(super) fn set_questions_wait(waits: bool) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s("questions_wait"),
+        value: json!(waits),
     })
 }
 
@@ -91,17 +90,16 @@ pub(super) fn timeout_set(v: u64) -> Action {
     })
 }
 
-/// Pick option `i` of the open choice: it closes, and the setting is sent only when it changes.
-pub(super) fn pick_when(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
+/// Pick option `i` of the open choice: it closes, and the setting is sent, as for
+/// [`set_questions_wait`].
+pub(super) fn pick_when(st: &mut MenuState, i: usize) -> Option<Action> {
     st.sheet.when = None;
     let (_, _, value) = WHEN.get(i)?;
-    (i != when_index(live)).then(|| {
-        Action::Send(Call::SettingsSet {
-            scope: s("global"),
-            key: s(ON_TIMEOUT),
-            value: json!(value),
-        })
-    })
+    Some(Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s(ON_TIMEOUT),
+        value: json!(value),
+    }))
 }
 
 /// Remove the always-allowed tool at `i` of the daemon's list (menu.js `remove`): an undoable
@@ -1108,7 +1106,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
         match key {
             "j" | "down" => st.sheet.when = Some((cur + 1).min(WHEN.len() - 1)),
             "k" | "up" => st.sheet.when = Some(cur.saturating_sub(1)),
-            "enter" => return pick_when(st, live, cur),
+            "enter" => return pick_when(st, cur),
             "escape" => st.sheet.when = None,
             _ => {}
         }

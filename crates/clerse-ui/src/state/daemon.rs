@@ -1700,7 +1700,7 @@ impl Model {
                     || outcome == Some(PermissionOutcome::Deferred)
                     || matches!(&reason[..], "" | "denied");
                 if !answered {
-                    let away = is_question(&req) && outcome == Some(PermissionOutcome::TimedOut);
+                    let away = req.is_choice() && outcome == Some(PermissionOutcome::TimedOut);
                     self.status = match away {
                         true => "no answer in time: the agent decides".into(),
                         false => format!("denied: {reason}"),

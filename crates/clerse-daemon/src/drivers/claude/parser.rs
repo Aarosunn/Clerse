@@ -196,8 +196,12 @@ pub(crate) struct AskLine {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
-    /// The request comes from an `ask` rule: whose.
+    /// An `ask` rule raised the request, or may have: whose.
     pub ask_rule: Option<RuleSource>,
+    /// A hook asked, alone or beside a rule or a check of the CLI's.
+    pub hook_asked: bool,
+    /// The CLI's own safety check wants a person's yes, as for a dangerous rm.
+    pub safety_check: bool,
     pub requires_user_interaction: bool,
     /// The CLI's id of the agent that asks; `None` for the reply itself.
     pub agent_id: Option<String>,
@@ -219,12 +223,31 @@ const ASK_PARTS: &[&str] = &[
     "decision_reason",
     "decision_reason_type",
     "decision_reason_rule_source",
+    "ask_rule_source",
+    "matched_ask_rule",
+    "hook_asked",
+    "classifier_approvable",
     "server_policy_ask_only",
     "permission_suggestions",
     "auto_mode_offered",
     "requires_user_interaction",
     "agent_id",
 ];
+
+/// Whose `ask` rule raised `request`, if one did or may have. By the CLI's text for `ask_rule_source`, an
+/// ask rule asks wherever that part is; for `matched_ask_rule` it has a name and no text (2.1.356).
+fn ask_rule(request: &Value) -> Option<RuleSource> {
+    let says = |part: &str| !matches!(request[part], Value::Null | Value::Bool(false));
+    let kind = &request["decision_reason_type"];
+    if kind == "rule" {
+        Some(rule_source(&request["decision_reason_rule_source"]))
+    } else if says("ask_rule_source") || says("matched_ask_rule") {
+        Some(rule_source(&request["ask_rule_source"]))
+    } else {
+        // A command of several parts: with an `ask` rule for one of them it names none (recorded: `ask_rule`).
+        (kind == "subcommandResults").then_some(RuleSource::Unnamed)
+    }
+}
 
 /// Whose settings the CLI's word for them means (the words: CLI 2.1.356; recorded: `projectSettings`).
 fn rule_source(word: &Value) -> RuleSource {
@@ -709,8 +732,9 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     input: r["input"].clone(),
                     description: s(&r["description"]),
                     decision_reason: s(&r["decision_reason"]),
-                    ask_rule: (r["decision_reason_type"] == "rule")
-                        .then(|| rule_source(&r["decision_reason_rule_source"])),
+                    ask_rule: ask_rule(r),
+                    hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
+                    safety_check: r["classifier_approvable"] == false,
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),

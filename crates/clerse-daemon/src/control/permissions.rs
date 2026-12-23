@@ -87,7 +87,8 @@ pub(crate) enum No {
 }
 
 /// What a CLI reads when the user did not answer its question in time (ADR 0037).
-pub(crate) const AWAY: &str = "The user is away. Decide yourself and say what you assumed.";
+pub(crate) const AWAY: &str = "The user is away. Decide yourself and say what you assumed. \
+    This is not a yes to anything that needs their permission.";
 
 impl Verdict {
     pub(crate) fn ask(&self) -> AskId {
@@ -438,6 +439,9 @@ enum OnTimeout {
     Stop,
 }
 
+/// How long a request waits, in seconds; its type is checked by `settings.set`.
+pub const TIMEOUT_KEY: &str = "permission_timeout_secs";
+
 /// `global/questions_wait`: whether a question of the CLI waits until the user answers. A boolean,
 /// checked by `settings.set`; missing: yes.
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
@@ -448,7 +452,7 @@ fn questions_wait(app: &App) -> Result<bool, String> {
 
 /// The time a request has, in ms.
 fn timeout_ms(app: &App) -> Result<i64, String> {
-    let setting = app.store.global("permission_timeout_secs")?;
+    let setting = app.store.global(TIMEOUT_KEY)?;
     Ok((timeout_secs(setting) * 1000.0) as i64)
 }
 
@@ -536,9 +540,11 @@ pub(crate) fn on_request(
         return refuse(app, project_id, node_id, &turn, ask, No::TooMany, why);
     }
 
-    // The chat of an agent that the daemon runs is in no window, and the reply that started it waits
-    // for it: such a question always has a deadline.
-    let can_wait = ask.kind == ToolKind::Question && ask.started_by.is_none();
+    // Two sorts of questions always have a deadline. One that can only be declined asks for a permission
+    // ([`PermissionRequest::is_choice`]). And the chat of an agent that the daemon runs is in no window,
+    // while the reply that started it waits for it.
+    let is_choice = ask.kind == ToolKind::Question && ask.allow != Allow::No;
+    let can_wait = is_choice && ask.started_by.is_none();
     let _order = app.perms.deadline_changes();
     let asked = now_ms();
     let deadline_ms = match deadline(app, can_wait, asked) {
@@ -598,13 +604,18 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     });
 }
 
-/// `global/questions_wait` was set: the questions that are open follow it. One that waited gets its
-/// whole time from now on, one that counted loses its deadline.
-pub fn questions_wait_changed(app: &Arc<App>) -> Result<(), RpcError> {
+/// Sets `global/questions_wait` to `value`, a boolean or null, and the questions that are open follow it.
+/// One that waited gets its whole time from now on, one that counted loses its deadline. An error if that
+/// time cannot be read: then nothing is set.
+pub fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
     let now = now_ms();
-    let deadline_ms = deadline(app, true, now).map_err(internal)?;
-    let waits = deadline_ms.is_none();
+    let waits = value.as_bool().unwrap_or(true);
+    let deadline_ms = match waits {
+        true => None,
+        false => Some(now + timeout_ms(app).map_err(internal)?),
+    };
+    (app.store.set_setting("global", QUESTIONS_WAIT_KEY, value)).map_err(internal)?;
     let counts_from = deadline_ms.map(|_| now);
     let mut changed = vec![];
     for p in app.perms.lock().pending.values_mut() {
@@ -706,7 +717,7 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
         },
         on_timeout,
     );
-    let stop = p.req.kind != ToolKind::Question && set == OnTimeout::Stop;
+    let stop = !p.req.is_choice() && set == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
     // Only an "always" can fail.
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
@@ -779,7 +790,7 @@ fn resolve(
             input: updated_input,
         },
         Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
-            (_, ToolKind::Question) if outcome == PermissionOutcome::TimedOut => No::Away,
+            _ if outcome == PermissionOutcome::TimedOut && p.req.is_choice() => No::Away,
             _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
             (Some(words), _) => No::Because(words.clone()),
             (None, ToolKind::Question) => No::Unanswered,

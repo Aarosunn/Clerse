@@ -302,9 +302,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = ROW_TIMEOUT;
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
         }
-        Click::QuestionsWait(waits) => on_permissions(st)
-            .then(|| set_questions_wait(live, waits))
-            .flatten(),
+        Click::QuestionsWait(waits) => on_permissions(st).then(|| set_questions_wait(waits)),
         Click::When(open) => {
             if !on_permissions(st) {
                 return None;
@@ -318,7 +316,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             if !on_permissions(st) {
                 return None;
             }
-            pick_when(st, live, i)
+            pick_when(st, i)
         }
         Click::RemoveRule(id) => {
             let i = live.allow_rules.iter().position(|r| r.id == id)?;

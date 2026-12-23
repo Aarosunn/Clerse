@@ -182,6 +182,30 @@ async fn a_flood_of_requests_is_refused_past_a_limit() {
     assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
 }
 
+/// How long the user has then cannot be read: the setting stays as it was, and so does the question.
+#[tokio::test]
+async fn a_setting_that_cannot_reach_the_open_questions_is_not_stored() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    let (tx, _turn) = unbounded_channel();
+    on_request(&app, pid, asst, tx, question("q"));
+    let mut events = app.events.subscribe();
+    let deadline = || app.perms.pending()[0].deadline_ms;
+    let stored = || app.store.get_setting("global", QUESTIONS_WAIT_KEY).unwrap();
+    app.store
+        .set_setting("global", TIMEOUT_KEY, &json!("60"))
+        .unwrap();
+    let refused = set_questions_wait(&app, &json!(false)).unwrap_err();
+    assert!(refused.message.contains(TIMEOUT_KEY), "{refused:?}");
+    assert_eq!((stored(), deadline()), (None, None));
+    assert!(events.try_recv().is_err());
+    app.store
+        .set_setting("global", TIMEOUT_KEY, &json!(60))
+        .unwrap();
+    set_questions_wait(&app, &json!(false)).unwrap();
+    assert_eq!(stored(), Some(json!(false)));
+    assert!(deadline().is_some());
+}
+
 /// How long the user has cannot be read: nobody is asked, and the request is denied.
 #[tokio::test]
 async fn a_request_whose_time_cannot_be_read_is_denied() {
@@ -193,7 +217,7 @@ async fn a_request_whose_time_cannot_be_read_is_denied() {
         assert!(app.perms.pending().is_empty());
         turn.try_recv().unwrap().verdict.unwrap().into_say()
     };
-    let key = "permission_timeout_secs";
+    let key = TIMEOUT_KEY;
     app.store
         .set_setting("global", key, &json!("soon"))
         .unwrap();
@@ -351,7 +375,8 @@ fn a_verdict_is_one_line_for_one_request() {
         (No::TimedOut, "Timed out waiting for approval in Clerse"),
         (
             No::Away,
-            "The user is away. Decide yourself and say what you assumed.",
+            "The user is away. Decide yourself and say what you assumed. This is not a yes to anything \
+             that needs their permission.",
         ),
     ] {
         assert_eq!(
@@ -412,10 +437,16 @@ fn question(request_id: &str) -> Ask {
     }
 }
 
+/// One that hides an approval, or asks for a secret.
+fn only_to_decline(request_id: &str) -> Ask {
+    Ask {
+        allow: Allow::No,
+        ..question(request_id)
+    }
+}
+
 fn set_wait(app: &Arc<App>, waits: bool) {
-    let key = QUESTIONS_WAIT_KEY;
-    app.store.set_setting("global", key, &json!(waits)).unwrap();
-    questions_wait_changed(app).unwrap();
+    set_questions_wait(app, &json!(waits)).unwrap();
 }
 
 /// A question waits unless the user said otherwise. Not one of an agent the daemon runs: nobody may
@@ -437,6 +468,7 @@ async fn only_a_question_of_a_chat_waits() {
     assert!(!has_deadline(question("q")));
     assert!(has_deadline(of_an_agent()));
     assert!(has_deadline(bash_ask("b", PermissionMode::Auto)));
+    assert!(has_deadline(only_to_decline("d")));
     set_wait(&app, false);
     assert!(has_deadline(question("q")));
     set_wait(&app, true);
@@ -508,6 +540,26 @@ async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
     assert!(!decided.stop);
     assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
     assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::Away));
+}
+
+/// It asks for a permission, so it ends as one: a plain no that leaves nothing to the CLI, and the
+/// setting for a timeout holds.
+#[tokio::test]
+async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
+    let (_dir, app, pid, _root, asst) = test_app();
+    for stop in [false, true] {
+        let value = json!(if stop { "stop" } else { "continue" });
+        app.store
+            .set_setting("global", ON_TIMEOUT_KEY, &value)
+            .unwrap();
+        let (tx, mut turn) = unbounded_channel();
+        on_request(&app, pid, asst, tx, only_to_decline("d"));
+        let id = app.perms.pending()[0].request_id.clone();
+        on_timeout_expired(&app, &id, i64::MAX);
+        let decided = turn.try_recv().expect("it has a deadline");
+        assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::TimedOut));
+        assert_eq!(decided.stop, stop);
+    }
 }
 
 /// The user believed it was set, and was asked again.

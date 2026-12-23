@@ -519,7 +519,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         cap.child(sh(&b.key))
     };
     let key = KeyBtn::of(&b.key);
-    // What an "always" covers can be too long for the row: its end is cut, and the tooltip has all.
+    // What an "always" names can be too long for the row: its end is cut, and the tooltip has all.
     let long = b.key == "a";
     let el = div()
         .id(SharedString::from(format!("wait-btn-{}", b.key)))
@@ -546,7 +546,9 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
                 .text_ellipsis()
                 .child(sh(&b.label)),
         )
-        .when(long, |d| d.tooltip(text_tip(sh(&b.label))));
+        .when(long, |d| {
+            d.tooltip(text_tip(sh(b.tip.as_ref().unwrap_or(&b.label))))
+        });
     // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
     // spacer before it, see `open_body`).
     let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };

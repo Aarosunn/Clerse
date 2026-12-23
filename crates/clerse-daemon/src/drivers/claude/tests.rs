@@ -827,7 +827,13 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 43] = [
+const TOLD: [(&str, &str); 44] = [
+    (
+        "ask_rule",
+        "opened model Bash ask done start text end completed opened model Bash ask done start text end \
+         completed opened model Bash done start text end completed opened model Bash ask done start \
+         text end completed opened model thinking end Bash done start text end completed",
+    ),
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -1169,6 +1175,8 @@ fn an_ask_says_what_may_be_answered() {
             description: None,
             decision_reason: None,
             ask_rule,
+            hook_asked: false,
+            safety_check: false,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
             unknown: vec![
@@ -1200,6 +1208,58 @@ fn an_ask_says_what_may_be_answered() {
     assert_eq!(allow(ToolKind::Question, false, None), Allow::Once);
     let rule = Some(RuleSource::Project);
     assert_eq!(allow(ToolKind::Command, false, rule), Allow::Once);
+}
+
+/// By the CLI's own texts for these fields (2.1.356), what the host allowed before answers neither.
+#[test]
+fn a_hook_or_the_safety_check_asks_though_the_tool_is_always_allowed() {
+    let ask = |why: &Value| {
+        let mut request = json!({"subtype": "can_use_tool", "tool_name": "Bash",
+            "tool_use_id": "t", "input": {"command": "rm -rf x"}});
+        let parts = why.as_object().unwrap().clone();
+        request.as_object_mut().unwrap().extend(parts);
+        let line = json!({"type": "control_request", "request_id": "r", "request": request});
+        let mut t = chat();
+        t.begin();
+        match told(&mut t, parse_line(&line.to_string()))
+            .events
+            .pop_front()
+        {
+            Some(DriverEvent::Ask(a)) => (a.allow, a.details),
+            other => panic!("{other:?}"),
+        }
+    };
+    let hook = "Asks because a hook wants it, even if Bash is always allowed";
+    let check = "Asks because of Claude's own safety check, even if Bash is always allowed";
+    for (why, says) in [
+        (json!({"decision_reason_type": "hook"}), vec![hook]),
+        (
+            json!({"decision_reason_type": "other", "hook_asked": true}),
+            vec![hook],
+        ),
+        (
+            json!({"decision_reason_type": "safetyCheck", "classifier_approvable": false}),
+            vec![check],
+        ),
+        (
+            json!({"decision_reason_type": "hook", "classifier_approvable": false}),
+            vec![hook, check],
+        ),
+    ] {
+        assert_eq!(
+            ask(&why),
+            (Allow::Once, says.into_iter().map(String::from).collect()),
+            "{why}"
+        );
+    }
+    for why in [
+        json!({}),
+        json!({"decision_reason_type": "safetyCheck", "classifier_approvable": true}),
+        json!({"decision_reason_type": "mode"}),
+        json!({"decision_reason_type": "someday"}),
+    ] {
+        assert_eq!(ask(&why), (Allow::Always, vec![]), "{why}");
+    }
 }
 
 /// The `request_id` of the one line in `out`, which must be a `request`.

@@ -218,11 +218,14 @@ fn enter_opens_the_timeout_choice_which_takes_the_keys_until_a_pick_or_esc() {
         Some(set("permission_on_timeout", json!("stop")))
     );
     assert_eq!(perms(&l, &st).when_passes.open, None);
-    // It opens on the stored choice; picking it again sends nothing.
+    // It opens on the stored choice; picking it again sends it again.
     l.on_timeout = Some("stop".into());
     key(&mut st, &l, "enter");
     assert_eq!(perms(&l, &st).when_passes.open, Some(1));
-    assert_eq!(key(&mut st, &l, "enter"), None);
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(set("permission_on_timeout", json!("stop")))
+    );
     // Esc closes the list, not the page; ctrl-h closes it with the page.
     keys(&mut st, &l, &["enter", "k", "escape"]);
     assert_eq!(
@@ -292,13 +295,29 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     assert_eq!(scene(&one, &st).cursors(), ["When the timeout passes"]);
 }
 
-/// "Questions": a click on the other one is the setting, a click on the present one is nothing.
+/// Another window can have changed a setting since this one read it, and nobody tells: a click is always
+/// sent, also on what is shown as set.
+#[test]
+fn a_click_on_a_choice_is_sent_whatever_is_shown() {
+    let l = with_rules();
+    let mut st = opened(Section::Permissions);
+    assert!(perms(&l, &st).questions_wait, "the daemon's default");
+    assert_eq!(
+        click(&mut st, &l, Click::QuestionsWait(true)),
+        Some(set("questions_wait", json!(true)))
+    );
+    assert_eq!(perms(&l, &st).when_passes.selected, 0);
+    click(&mut st, &l, Click::When(true));
+    assert_eq!(
+        click(&mut st, &l, Click::WhenPick(0)),
+        Some(set("permission_on_timeout", json!("continue")))
+    );
+}
+
 #[test]
 fn one_click_says_whether_questions_wait() {
     let mut l = with_rules();
     let mut st = opened(Section::Permissions);
-    assert!(perms(&l, &st).questions_wait, "the daemon's default");
-    assert_eq!(click(&mut st, &l, Click::QuestionsWait(true)), None);
     assert_eq!(
         click(&mut st, &l, Click::QuestionsWait(false)),
         Some(set("questions_wait", json!(false)))
@@ -312,6 +331,16 @@ fn one_click_says_whether_questions_wait() {
     let mut elsewhere = opened(Section::Usage);
     let there = click(&mut elsewhere, &l, Click::QuestionsWait(true));
     assert_eq!(there, None);
+}
+
+/// Questions of agents that a chat started never wait (ADR 0037), and nobody would guess that.
+#[test]
+fn the_questions_row_says_which_ones_time_out_all_the_same() {
+    let waits = QUESTIONS.iter().find(|(_, _, waits)| *waits).unwrap();
+    assert_eq!(
+        waits.1,
+        "A question stays open however long it takes. Those of agents a chat started still time out."
+    );
 }
 
 /// menu.js 714-722: a click on the choice opens it (the keys go to the page, on its row), an

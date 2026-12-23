@@ -10,6 +10,7 @@ pub(super) fn btn(key: &str, label: &str, style: BtnStyle) -> Btn {
     Btn {
         key: s(key),
         label: s(label),
+        tip: None,
         style,
     }
 }

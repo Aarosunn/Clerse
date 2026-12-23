@@ -89,6 +89,19 @@ lines are kept as they are. Rules:
 
 Cost is the CLI's own `total_cost_usd` (cumulative per session) from the file's `result` lines.
 
+### CLI 2.1.356 (2026-12-23, Haiku)
+
+Recorded by a probe of the v0.2.0 run with the daemon's flags (`--permission-mode auto`), five messages in
+one process, in a project whose `.claude/settings.json` had `"ask": ["Bash(python3 *)"]`. The file is that
+process's stdout after `sanitize`.
+
+| fixture | cost | shows |
+|---|---|---|
+| `ask_rule` | 0.009145 | sent: a yes to each request. `python3 -c 'print(1)'` alone asks with the type `rule` and `projectSettings`. `touch a.txt && python3 -c 'print(1)'` and `echo hi \| python3 -c 'print(2)'` ask with the type `subcommandResults` and name no rule, no part and no source. `ls` and `ls; touch b.txt` ask nothing |
+
+The same probe ran the last two commands with python3 in a project without the rule: no request for either
+(not kept as a fixture, nothing in it asks).
+
 ### CLI 2.1.355 (2026-12-22, Haiku)
 
 Recorded by the same probe as the 2.1.354 ones below, one process per file. "Sent" names what was

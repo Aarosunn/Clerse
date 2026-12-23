@@ -95,6 +95,12 @@ pub enum Allow {
 }
 
 impl PermissionRequest {
+    /// The user is to choose, and can: a question that can only be declined hides an approval or asks for
+    /// a secret, so it is a request for a permission.
+    pub fn is_choice(&self) -> bool {
+        self.kind == ToolKind::Question && self.allow != Allow::No
+    }
+
     /// From when to when its time runs, for a client's countdown. `None`: it has no deadline, or its
     /// begin is not known.
     pub fn span(&self) -> Option<(i64, i64)> {
@@ -125,6 +131,8 @@ pub enum RuleSource {
     User,
     /// The organization's.
     Managed,
+    /// The CLI names no rule: a part of a command is on an ask list, or needs a yes of its own.
+    Unnamed,
     /// None of these. Also how a value this build does not know reads.
     #[serde(other)]
     Other,
@@ -167,8 +175,8 @@ pub struct PermissionRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_reason: Option<String>,
-    /// An `ask` rule of the CLI's settings wants this asked every time: no [`AllowRule`] answers it,
-    /// and `allow` is never `always`.
+    /// An `ask` rule of the CLI's settings wants this asked every time, or may ([`RuleSource::Unnamed`]):
+    /// no [`AllowRule`] answers it, and `allow` is never `always`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_rule: Option<RuleSource>,
     /// Unix ms (daemon clock): when the CLI asked. `None` in rows stored before the field.

@@ -1811,6 +1811,7 @@ fn a_request_says_whose_rule_asks() {
         ("local", RuleSource::Local),
         ("user", RuleSource::User),
         ("managed", RuleSource::Managed),
+        ("unnamed", RuleSource::Unnamed),
         ("other", RuleSource::Other),
     ] {
         let req = read(json!(word));
