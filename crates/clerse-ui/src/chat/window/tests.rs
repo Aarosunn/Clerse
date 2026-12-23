@@ -712,6 +712,52 @@ impl gpui::Render for Ask {
     }
 }
 
+/// An "always" says how far it reaches where a line of the card has room for that, else its tooltip does.
+#[gpui::test]
+fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::TestAppContext) {
+    use crate::canvas::scene::{PermOption, PermissionCard};
+    let label = "always allow mcp__docs__search in this project";
+    let mut drawn = |w: f32| {
+        let mut win = one_turn(WindowKind::Chat);
+        win.rect.w = w;
+        let Body::Thread { items, .. } = &mut win.body else {
+            panic!("a chat");
+        };
+        let always = PermOption {
+            key: "a".into(),
+            label: label.into(),
+            short: Some("always allow mcp__docs__search".into()),
+            primary: false,
+            picked: None,
+        };
+        items.push(Item::Permission(PermissionCard {
+            request_id: "r".into(),
+            title: "Claude wants to use mcp__docs__search".into(),
+            command: "{}".into(),
+            active: true,
+            whole: false,
+            seconds_left: Some(41),
+            options: vec![always],
+            files: Default::default(),
+            open: false,
+            details: vec![],
+        }));
+        let (_, _, cx) = draw_alone(win, cx);
+        let button = found(cx, "decide-1-2-a".into()).expect("the button");
+        cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        let tip = found(cx, format!("text-tip: {label}")).is_some();
+        (f32::from(button.size.width), tip)
+    };
+    let (narrow, tip) = drawn(390.);
+    assert!(tip, "the tooltip has the whole");
+    let (wide, tip) = drawn(860.);
+    assert!(!tip, "the button has it");
+    assert!(narrow < wide, "{narrow} {wide}");
+}
+
 /// However long a command is, and without a place to break it, all of it is in the card.
 #[gpui::test]
 fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {

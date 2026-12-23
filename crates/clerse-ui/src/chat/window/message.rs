@@ -418,6 +418,7 @@ impl ThreadWindow {
                 let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
                 let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
+                let room = self.row_width(big, column);
                 // A click on a decision is its key (`WinEvent::Decide`), for this card whichever one
                 // the keyboard answers.
                 let buttons = p
@@ -437,17 +438,23 @@ impl ThreadWindow {
                             )
                             .into_any_element();
                         };
+                        let short = o.short.as_ref();
+                        let short = short.filter(|_| !ui::perm_key_fits(&o.label, room));
+                        let button = ui::perm_key_button(
+                            ("decide", k),
+                            o.key.clone(),
+                            short.unwrap_or(&o.label).clone(),
+                            primary,
+                            !p.active,
+                            self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
+                        )
+                        .when(short.is_some(), |b| {
+                            b.tooltip(ui::text_tip(o.label.clone()))
+                        });
                         div()
                             .debug_selector(move || format!("decide-{id}-{i}-{key}"))
                             .max_w_full()
-                            .child(ui::perm_key_button(
-                                ("decide", k),
-                                o.key.clone(),
-                                o.label.clone(),
-                                primary,
-                                !p.active,
-                                self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
-                            ))
+                            .child(button)
                             .into_any_element()
                     })
                     .collect();

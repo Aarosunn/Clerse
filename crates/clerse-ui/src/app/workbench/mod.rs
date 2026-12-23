@@ -266,7 +266,8 @@ pub struct Workbench {
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
-    /// The next selection does not move the camera: a card was let go in another section.
+    /// The next frame's selection does not move the camera: a card was let go in another section, or
+    /// a hold moved or resized what is selected.
     pub(crate) keep_camera: bool,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,

@@ -123,6 +123,7 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
             details: vec![],
             description: None,
             reason: None,
+            ask_rule: None,
             allow: Allow::Always,
         }));
         id
@@ -189,6 +190,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     }));
     assert!(
@@ -217,6 +219,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     }));
     turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
@@ -306,6 +309,7 @@ fn bash_ask() -> DriverEvent {
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     })
 }
@@ -510,6 +514,19 @@ async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
         assert_eq!(turn.node.status, NodeStatus::Done);
         assert_eq!(app.live.list().is_empty(), answered);
     }
+}
+
+/// The user deletes the branch while the CLI is still asked about the context of its last reply.
+#[tokio::test]
+async fn the_session_of_a_branch_deleted_before_it_was_idle_ends() {
+    let (_dir, app, mut turn) = new_turn();
+    let (session, script) = script::session(1);
+    script.says.send(completed(false)).unwrap();
+    app.store.soft_delete_node(turn.node.id).unwrap();
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    assert!(app.live.list().is_empty());
 }
 
 /// The user deletes the branch between the look for a place and the storing.

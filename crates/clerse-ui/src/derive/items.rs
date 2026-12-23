@@ -152,6 +152,20 @@ pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
+/// What an "always" on `req` covers, the tool by the name that its rule has and how far that reaches;
+/// and the same without the reach, where the tool's name alone is no less clear.
+pub(crate) fn always_label(req: &PermissionRequest) -> (String, Option<String>) {
+    let tool = plain_line(&req.tool_name);
+    match req.driver {
+        Driver::Claude => {
+            let short = format!("always allow {tool}");
+            (format!("{short} in this project"), Some(short))
+        }
+        // Another CLI's rule is named by what it covers, which can name a place itself (ADR 0029).
+        _ => (format!("always, in this project: {tool}"), None),
+    }
+}
+
 /// An option of a question with what picking it means, if that is said.
 pub(crate) fn option_text((label, means): &(String, String)) -> String {
     match means.trim() {
@@ -176,6 +190,7 @@ pub(super) fn card(
     let opt = |key: &str, label: &str, primary| PermOption {
         key: key.into(),
         label: label.into(),
+        short: None,
         primary,
         picked: None,
     };
@@ -291,32 +306,31 @@ pub(super) fn card(
         command
     };
     let command = plain_text(&command);
-    // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
-    // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    // Another CLI's rule is named by what it covers, edits too, and says where.
-    let always = match (req.driver, req.kind) {
-        (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
-        (Driver::Claude, _) => format!("always allow {}", plain_line(&req.tool_name)),
-        _ => format!("always, in this project: {}", plain_line(&req.tool_name)),
+    // The page's lower-case wording (UX page `.tperm-keys`): an edit is "reject", a command "deny" and
+    // "deny and tell Claude why".
+    let (always, short) = always_label(req);
+    let always = PermOption {
+        short,
+        ..opt("a", &always, false)
     };
     let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
         ToolKind::Command => vec![
             opt("y", "allow once", front),
-            opt("a", &always, false),
+            always,
             opt("n", "deny", false),
             opt("d", "defer", false),
             opt("r", &deny_why, false),
         ],
         ToolKind::Edit => vec![
             opt("y", "allow once", front),
-            opt("a", &always, false),
+            always,
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
         _ => vec![
             opt("y", "allow once", front),
-            opt("a", &always, false),
+            always,
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
@@ -860,6 +874,7 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            ask_rule: None,
             requested_at: None,
             deadline_ms: Some(0),
             counts_from: None,

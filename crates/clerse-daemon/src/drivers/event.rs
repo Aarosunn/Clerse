@@ -5,7 +5,8 @@
 //! [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
 
 use clerse_protocol::{
-    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, ToolStop, UsageWindow,
+    Allow, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind, ToolStop,
+    UsageWindow,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -191,6 +192,8 @@ pub(crate) struct Ask {
     pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
+    /// As in [`clerse_protocol::PermissionRequest`].
+    pub ask_rule: Option<RuleSource>,
     /// What the CLI takes for an answer.
     pub allow: Allow,
 }

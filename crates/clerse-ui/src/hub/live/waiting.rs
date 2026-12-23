@@ -55,9 +55,9 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// What "always allow" covers, as the button and the toast say it: the exact tool, as the
-/// rule `allow_always` adds is the whole tool in that canvas. (menu.js `wtWhat` says "edits"
-/// for a file edit; Rust names the tool, so the words match the rule: `Edit` allows no `Write`.)
+/// What "always allow" covers, as the toast says it: the exact tool, as the rule `allow_always` adds
+/// is the whole tool in that project. (menu.js `wtWhat` says "edits" for a file edit; Rust names the
+/// tool, so the words match the rule: `Edit` allows no `Write`.)
 fn what(r: &PermissionRequest) -> String {
     plain_line(&r.tool_name)
 }
@@ -393,13 +393,7 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
         v.push(btn("y", "allow once", BtnStyle::Raised));
     }
     if !limited(r) && r.allow.takes(Decision::AllowAlways) {
-        // Another CLI's rule is named by what it covers, which can name a place itself (as the
-        // canvas card says it).
-        let always = match r.driver {
-            Driver::Claude => format!("always allow {} here", what(r)),
-            _ => format!("always, in this project: {}", what(r)),
-        };
-        v.push(btn("a", &always, BtnStyle::Ghost));
+        v.push(btn("a", &always_label(r).0, BtnStyle::Ghost));
     }
     v.push(btn("n", "deny", BtnStyle::Ghost));
     v.push(btn("N", "deny, say why", BtnStyle::Ghost));
@@ -413,7 +407,7 @@ pub(super) fn waiting_keys() -> KeysSheet {
     let rows = [
         ("j k", "Move between requests"),
         ("y", "Allow once"),
-        ("a", "Always allow that tool in this canvas"),
+        ("a", "Always allow that tool in this project"),
         ("n", "Deny"),
         ("N", "Deny and say why"),
         ("e", "Show a change, or all of a long request"),

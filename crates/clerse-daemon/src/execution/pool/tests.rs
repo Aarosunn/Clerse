@@ -399,6 +399,7 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     };
     script.says.send(DriverEvent::Ask(ask)).unwrap();
@@ -490,6 +491,18 @@ async fn a_process_with_something_running_is_neither_idle_nor_evicted() {
     );
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert!(!busy.open() && tips(&app).is_empty());
+}
+
+#[tokio::test]
+async fn of_deleted_replies_only_the_sessions_that_rest_end() {
+    let (_dir, app) = app(&[]);
+    let [other, rests, busy] = [1, 2, 3].map(|tip| parked(&app, tip, tip as u32 * 10));
+    busy.says.send(started("a")).unwrap();
+    until(|| app.live.any_busy()).await;
+    app.live.end_resting(|tip| tip != 1);
+    until(|| !rests.open()).await;
+    assert_eq!(tips(&app), [1, 3]);
+    assert!(other.open() && busy.open());
 }
 
 #[tokio::test(start_paused = true)]

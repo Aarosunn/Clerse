@@ -137,7 +137,7 @@ fn j_and_k_move_the_open_row_and_stop_at_the_ends() {
             .collect::<Vec<_>>(),
         [
             ("y", "allow once"),
-            ("a", "always allow Bash here"),
+            ("a", "always allow Bash in this project"),
             ("n", "deny"),
             ("N", "deny, say why"),
             ("↵", "open thread"),
@@ -173,7 +173,7 @@ fn y_holds_an_allow_once_and_the_next_request_slides_in() {
 }
 
 #[test]
-fn a_holds_allow_always_and_names_the_tool_and_canvas() {
+fn a_holds_allow_always_and_names_the_tool_and_project() {
     let l = asks();
     let mut st = opened(&l);
     // The rule is per tool, so the button and the toast name the exact tool (never "edits").
@@ -186,7 +186,7 @@ fn a_holds_allow_always_and_names_the_tool_and_canvas() {
         .cloned();
     assert_eq!(
         a.map(|b| b.label),
-        Some("always allow Edit here".to_string())
+        Some("always allow Edit in this project".to_string())
     );
     key(&mut st, &l, "a");
     assert_eq!(
@@ -738,6 +738,26 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
         ["ma\u{fffd}il", "{", "  \"message\": \"Send?\"", "}"]
     );
     assert_eq!(always, "always, in this project: ma\u{fffd}il");
+}
+
+/// As the card on the canvas says it.
+#[test]
+fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
+    let mut l = asks();
+    let mut r = req("f", 1, 2, "Bash", json!({ "command": "python3 x.py" }));
+    r.deadline_ms = Some(NOW + 1_000);
+    r.allow = clerse_protocol::Allow::Once;
+    r.ask_rule = Some(clerse_protocol::RuleSource::Project);
+    l.pending = vec![r];
+    let mut st = opened(&l);
+    let (_, o) = open_row(&waiting_of(&l, &st));
+    let [why] = &o.details[..] else {
+        panic!("{:?}", o.details)
+    };
+    assert!(why.contains("the project's settings"), "{why}");
+    assert!(o.buttons.iter().all(|b| b.key != "a"));
+    key(&mut st, &l, "a");
+    assert_eq!(sent(&mut st, &l), []);
 }
 
 #[test]

@@ -1018,6 +1018,8 @@ impl PermissionCard {
 pub struct PermOption {
     pub key: String,
     pub label: String,
+    /// Stands for `label` on a card too narrow for it, whose tooltip then has the whole.
+    pub short: Option<String>,
     /// The highlighted default.
     pub primary: bool,
     /// Whether it is ticked, where several can be.

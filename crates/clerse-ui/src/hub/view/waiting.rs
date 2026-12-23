@@ -9,7 +9,7 @@ use super::shell::icon_of;
 use super::{Tx, sh};
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{kbd, mono, text, text_w, thin_scroll};
+use clerse_theme::components::{kbd, mono, text, text_tip, text_w, thin_scroll};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
@@ -445,6 +445,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
     };
     let cap = mono(TYPE_KEYCAP, cap_c)
         .font_weight(WEIGHT_SEMIBOLD)
+        .flex_none()
         .min_w(u(20.))
         .h(u(20.))
         .px(u(5.))
@@ -460,6 +461,8 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         cap.child(sh(&b.key))
     };
     let key = KeyBtn::of(&b.key);
+    // What an "always" covers can be too long for the row: its end is cut, and the tooltip has all.
+    let long = b.key == "a";
     let el = div()
         .id(SharedString::from(format!("wait-btn-{}", b.key)))
         .debug_selector({
@@ -470,7 +473,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .pl(u(4.))
         .pr(u(10.))
         .flex()
-        .flex_none()
+        .map(|d| if long { d.min_w_0() } else { d.flex_none() })
         .items_center()
         .rounded(u(7.))
         .text_color(color(WAIT_MUTED))
@@ -478,7 +481,14 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .hover(|d| d.bg(color_a(WAIT_TRACK_A)).text_color(color(CREAM)))
         .child(cap)
         // The label takes the button's colour, so it lights with the hover (menu.css 294).
-        .child(text_inherit(TYPE_MONO_CODE).child(sh(&b.label)));
+        .child(
+            text_inherit(TYPE_MONO_CODE)
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(sh(&b.label)),
+        )
+        .when(long, |d| d.tooltip(text_tip(sh(&b.label))));
     // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
     // spacer before it, see `open_body`).
     let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
