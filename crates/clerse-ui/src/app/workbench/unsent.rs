@@ -122,6 +122,7 @@ impl Workbench {
     }
 
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_camera_at_end(cx);
         self.keep_now(cx);
         let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);
         let Err(why) = saved else {

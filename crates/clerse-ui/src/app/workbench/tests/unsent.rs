@@ -392,6 +392,37 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_camera_that_rests_is_saved_when_the_window_closes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| {
+        t.keep_unsent_in(dir.path().join("unsent"), w, cx)
+    });
+    camera_saved(&wb, cx);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera.zoom = 0.3;
+        t.camera.pan = point(60., 120.);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        sent(&wb, cx).is_empty(),
+        "the save waits for the camera to rest"
+    );
+    assert!(cx.simulate_close());
+    let saved = sent(&wb, cx).into_iter().find_map(|c| match c {
+        Call::CanvasSet { layout, .. } => layout.camera,
+        _ => None,
+    });
+    let camera = saved.expect("the camera was saved");
+    assert_eq!(
+        camera,
+        crate::canvas::placement::camera_out((60., 120.), 0.3)
+    );
+}
+
+#[gpui::test]
 fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");

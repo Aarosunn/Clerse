@@ -112,6 +112,12 @@ impl Workbench {
         .detach();
     }
 
+    pub(crate) fn save_camera_at_end(&mut self, cx: &mut Context<Self>) {
+        if let Some(at) = self.cam_pending {
+            self.save_camera_now(at, cx);
+        }
+    }
+
     fn save_camera_now(&mut self, at: (f32, f32, f32), cx: &mut Context<Self>) {
         if self.cam_pending != Some(at) {
             return;
