@@ -958,6 +958,8 @@ pub struct FolderCard {
     pub parts: Vec<FolderPart>,
     /// "Use them? 2 hooks, 1 MCP server. …"
     pub question: gpui::SharedString,
+    /// What was read of the folder ([`clerse_protocol::FolderSettings::seen`]): the answer is about that.
+    pub seen: gpui::SharedString,
 }
 
 /// What they hold of one kind: what and where it is, and each text, whole.
@@ -972,6 +974,8 @@ pub struct FolderPart {
 pub struct PermissionCard {
     /// Which request a click on it answers.
     pub request_id: String,
+    /// Which of its questions it shows.
+    pub question: usize,
     pub title: String,
     pub command: String,
     /// The keys answer this one ([`crate::state::Model::front`]); the others wait for a click.

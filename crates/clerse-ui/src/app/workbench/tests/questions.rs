@@ -1,6 +1,6 @@
 //! A question card is answered on purpose: what a stray key, a second click or a held key does.
 
-use super::requests::{click_decision_of, decision_of};
+use super::requests::{click_decision_of, decision_of, let_go_on, press_on};
 use super::*;
 use std::time::Duration;
 
@@ -49,6 +49,20 @@ fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
         is_held: held,
     });
     draw(cx);
+}
+
+/// Pressed on an answer while a key answers the question: the next one, in its place, has no answer.
+#[gpui::test]
+fn a_press_on_an_answer_never_ends_on_the_next_question(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx, 2);
+    let first = decision_of(&wb, cx, "q", "1");
+    press_on(cx, first);
+    press_key(cx, "2", false);
+    assert_eq!(given(&wb, cx), 1);
+    pause(&wb, cx);
+    let next = decision_of(&wb, cx, "q", "1");
+    let_go_on(cx, next);
+    assert_eq!((given(&wb, cx), responses(&sent(&wb, cx))), (1, vec![]));
 }
 
 /// `i` leads to the text box and is no answer.

@@ -14,7 +14,7 @@ use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
     prelude::FluentBuilder,
 };
 use std::rc::Rc;
@@ -556,7 +556,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
 
 /// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
 /// the reply box.
-fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
+fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Stateful<Div> {
     let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
         let fraction = c.fraction;
@@ -607,7 +607,9 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .child("Enter sends and denies · Esc goes back"),
             )
     });
-    div().flex().flex_col().children(bar).child(
+    // A press on a button is for the request it was pressed on.
+    let body = div().id(SharedString::from(o.request.clone()));
+    body.flex().flex_col().children(bar).child(
         div()
             .pt(u(16.))
             .px(u(20.))

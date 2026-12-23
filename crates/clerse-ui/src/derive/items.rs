@@ -220,6 +220,7 @@ pub(super) fn card(
             let texts: Vec<_> = qs.iter().map(|q| plain_text(&q.question)).collect();
             return PermissionCard {
                 request_id: req.request_id.clone(),
+                question: answers.len(),
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
                 active: front,
@@ -270,6 +271,7 @@ pub(super) fn card(
         options.push(decline);
         return PermissionCard {
             request_id: req.request_id.clone(),
+            question: answers.len(),
             title: plain_text(&q.question),
             command: plain_line(&q.header),
             active: front,
@@ -342,6 +344,7 @@ pub(super) fn card(
     });
     PermissionCard {
         request_id: req.request_id.clone(),
+        question: 0,
         title,
         command,
         active: front,

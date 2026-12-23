@@ -86,6 +86,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
         driver: f.driver,
         parts,
         question: question.into(),
+        seen: f.seen.clone().into(),
     }
 }
 
