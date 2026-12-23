@@ -81,6 +81,8 @@ pub enum Event {
     /// as in any turn, or not at all: the driver says which.
     SelfTurn,
     Warning(String),
+    /// The agent could not end the commands of a stopped turn alone: it ended so many others too.
+    OthersEnded(usize),
     /// The turn goes on: the agent tries the request again by itself.
     Retrying(Failure),
     /// What a subagent does. `child_id` is the id of its `agent` call; after a chat was reopened
@@ -137,6 +139,7 @@ impl ToolEnd {
             }
             ToolOutcome::Failed => (None, true),
             ToolOutcome::Declined => (Some("declined"), true),
+            ToolOutcome::Unknown => (Some("ended; not known whether it worked"), false),
             ToolOutcome::Stopped => (None, true), // [`Self::stopped`] says so
             ToolOutcome::Background => (Some("still running in the background"), false),
         };
@@ -160,6 +163,8 @@ pub enum ToolOutcome {
     Failed,
     /// The user said no.
     Declined,
+    /// It is over, and the agent said how in a word that we do not know.
+    Unknown,
     /// The turn ended first.
     Stopped,
     /// The turn is over and the command still runs.

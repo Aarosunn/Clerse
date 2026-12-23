@@ -89,6 +89,7 @@ impl CodexSession {
         let (status, code) = match (outcome, code) {
             _ if stopped => (ShellStatus::Stopped, None),
             (ToolOutcome::Done, None) | (_, Some(0)) => (ShellStatus::Done, code),
+            (ToolOutcome::Unknown, None) => (ShellStatus::Unknown, None),
             _ => (ShellStatus::Failed, code),
         };
         self.over_with(id, status, code.and_then(|c| i32::try_from(c).ok()));
@@ -118,8 +119,8 @@ impl CodexSession {
                 left.stop = Ending::Asked;
                 self.look_at = Instant::now() + LOOK_AFTER_STOP;
             }
-            // There is nothing to look at: Codex's word must do.
-            Ok(()) => self.over_with(&id, ShellStatus::Stopped, None),
+            // This Codex has no list to look at: nobody saw it end.
+            Ok(()) => self.over_with(&id, ShellStatus::Unknown, None),
             Err(Error::Closed(_)) => {} // it ends with its process, which the thread says next
             Err(e) => {
                 let why = match e.not_served() {

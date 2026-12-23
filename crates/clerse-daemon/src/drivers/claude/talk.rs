@@ -124,6 +124,7 @@ impl Talk {
                     | DriverEvent::AskGone(_)
                     | DriverEvent::Agent(_)
                     | DriverEvent::Warning(_)
+                    | DriverEvent::Notice(_)
             );
             of_none || own && !matches!(e, DriverEvent::Context(_))
         });
@@ -181,6 +182,11 @@ impl Talk {
     pub(super) fn report_due(&self) -> bool {
         let woken = |e: &DriverEvent| matches!(e, DriverEvent::Woken(_));
         self.translator.report_comes() || self.events.iter().any(woken)
+    }
+
+    /// See [`Translator::untold`].
+    pub(super) fn untold(&self) -> Vec<String> {
+        self.translator.untold()
     }
 
     /// Between turns it ends the agents that work, and the CLI says that at once, without a turn (recorded

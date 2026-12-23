@@ -488,6 +488,19 @@ impl ThreadWindow {
                 }
             }
         };
+        // A press on an answer is for what it was pressed on: a card that comes into the place of
+        // another one has other buttons.
+        let content = match it {
+            Item::Permission(p) => {
+                let asked = ElementId::NamedInteger(p.request_id.clone().into(), p.question as u64);
+                div().id(asked).child(content).into_any_element()
+            }
+            Item::Folder(f, _) => {
+                let asked = ElementId::Name(format!("{:?} {}", f.driver, f.seen).into());
+                div().id(asked).child(content).into_any_element()
+            }
+            _ => content,
+        };
         let mut main = div().relative().child(content);
         if matches!(it, Item::Permission(_)) {
             main = main.child(self.card_probe(i));

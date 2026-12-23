@@ -24,7 +24,7 @@ use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::undo::{Entry, Placements, Surface, Token, Undo};
+use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
 /// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
 /// small whole numbers of our own, so the quick hash does.
@@ -588,9 +588,6 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
-    /// `view.create` calls the daemon refused since the view last took this count: each one's
-    /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
-    pub views_refused: usize,
     /// The Views that answered `view.create` calls since the view last took them. The daemon may
     /// have handed back one that stood already, out of sight (`views::window::reveal`).
     pub views_made: Vec<clerse_protocol::ViewId>,
@@ -775,7 +772,6 @@ impl Model {
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
-            views_refused: 0,
             views_made: vec![],
             first_texts: vec![],
             reply_notes: Vec::new(),

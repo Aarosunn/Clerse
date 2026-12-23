@@ -449,7 +449,7 @@ fn stands(app: &App, a: &Agent) -> rusqlite::Result<Value> {
     Ok(said)
 }
 
-fn cut(answer: &str) -> String {
+pub(crate) fn cut(answer: &str) -> String {
     if answer.len() <= MAX_ANSWER {
         return answer.to_owned();
     }
@@ -624,6 +624,54 @@ mod tests {
             agent_tools: true,
             own_settings: true,
         }
+    }
+
+    /// Its end can be neither stored nor read back: the clients hear of it.
+    #[tokio::test]
+    async fn an_end_that_cannot_be_saved_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let content = clerse_protocol::NodeContent::default;
+        let done = NodeStatus::Done;
+        let parent = store.insert_node(project, None, Role::Assistant, done, content());
+        let agent = Agent {
+            id: 0,
+            project_id: project,
+            chat_id: 0,
+            parent_node_id: parent.unwrap().id,
+            parent_agent_id: None,
+            tool_call_id: "a".into(),
+            child_node_id: None,
+            description: "count".into(),
+            agent_type: None,
+            model: None,
+            account_id: Some(1),
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at: 1,
+            ended_at: None,
+        };
+        let (agent, _, mut reply) = store.insert_agent(&agent, content(), content()).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        app.store.hide_table("agents", true);
+        reply.status = done;
+        Spawned::new(agent.clone(), false).follow(&app, &reply, Path::new("/p"));
+        let (_, event) = events.try_recv().expect("it is told");
+        let Event::AgentUpdated { agent: told } = &*event else {
+            panic!("{event:?}");
+        };
+        assert_eq!((told.id, told.status), (agent.id, AgentStatus::Done));
+        app.store.hide_table("agents", false);
+        let kept = app.store.agent(agent.id).unwrap().unwrap();
+        assert_eq!(kept.status, AgentStatus::Done);
     }
 
     /// A call only counts if the running reply made it, once, and with what the reply said.

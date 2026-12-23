@@ -113,6 +113,16 @@ pub(crate) trait Session {
     fn report_due(&self) -> bool {
         false
     }
+    /// Its process has ended, though what that said last may still be unread. False also where the
+    /// driver cannot tell.
+    fn has_exited(&mut self) -> bool {
+        false
+    }
+    /// The agents that have ended and whose report the model has not had, by the CLI's ids for them.
+    /// Not those the user stopped.
+    fn untold(&self) -> Vec<String> {
+        vec![]
+    }
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
@@ -419,6 +429,14 @@ impl AnySession {
 
     pub(crate) fn report_due(&self) -> bool {
         each!(self, s => s.report_due())
+    }
+
+    pub(crate) fn has_exited(&mut self) -> bool {
+        each!(self, s => s.has_exited())
+    }
+
+    pub(crate) fn untold(&self) -> Vec<String> {
+        each!(self, s => s.untold())
     }
 
     pub(crate) fn stop_task(&mut self, task: &str) {
