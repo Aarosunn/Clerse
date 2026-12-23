@@ -13,7 +13,6 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 target=$(realpath -m "${CARGO_TARGET_DIR:-$root/.target}")
 copy=$target/gpui-tests/crates/vendor/gpui
 mkdir -p "$copy"
-# A test reads a font of the app, by a path from its own file.
 ln -sfn "$root/crates/clerse-ui" "$target/gpui-tests/crates/clerse-ui"
 # By content, and with the time of the copy: with the file's own, cargo would miss a change older than its last build.
 rsync -rlpc --delete --exclude=/Cargo.toml --exclude=/Cargo.lock --exclude=/Cargo.lock.app "$root/crates/vendor/gpui/" "$copy/"

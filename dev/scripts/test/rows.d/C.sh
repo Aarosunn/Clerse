@@ -1,11 +1,6 @@
-# Batch ROWS-C of the row-by-row pass (dev/scripts/test/rows.sh sources every dev/scripts/test/rows.d/*.sh):
-# widens the live pass across the remaining S (Hub, rail, Waiting), C (canvas, sections, tiles,
-# gutters, scrollbars) and V (Views window, cards, drags, list) rows.
-#
-# Reuses B.sh's world/OCR/socket helpers (b_world, b_turn, b_settle_turns, ocr, screen_has, etc.).
-# Registers its row ids into B_IDS as well so rowhook_B does not bounce back to `main` between
-# consecutive C.sh rows, and selective runs (`rows.sh out C21 C27`) skip the unused main-world
-# setup.
+# Batch C of the row-by-row pass (dev/scripts/test/rows.sh sources every dev/scripts/test/rows.d/*.sh): the S (Hub, rail,
+# Waiting), C (canvas, sections, tiles, gutters, scrollbars) and V (Views window, cards, drags, list) rows that A.sh and B.sh
+# leave. It uses B.sh's worlds and helpers and puts its row ids into B_IDS too, so that rowhook_B leaves its worlds alone.
 
 C_IDS=" "
 c_register() {
@@ -35,43 +30,33 @@ c_undoes() {
 # c_grab X Y: hover, settle, press left button.
 c_grab() { pointer_hover "$1" "$2"; sleep 0.35; pointer_down; }
 
-# c_canvas_up: the canvas is on screen with a chat on it. Not looked for by the brick of the selected chat's head: a saved
-# camera is kept on opening, also when the selected chat is out of its view.
+# c_canvas_up: the canvas is on screen with a chat on it.
 c_canvas_up() { live_canvas_ready; }
 
-# c_canvas_settled: until the canvas is drawn and stable.
 c_canvas_settled() { until_ok 10 c_canvas_up || not_ready "the canvas is not on the screen" || return; c_settle; }
 
-# c_open_canvas: from the Hub, the first canvas.
 c_open_canvas() { hub_open && c_settle; }
 
-# c_hw: Hub world (reuses b_hw; ensures clean Recent view with 3 canvases).
 c_hw() {
   b_hw || return 1
 }
 
-# ================================================================ S lane (remaining Hub / rail / Waiting rows)
 c_register S1 S7 S10 S13 S14 S15 S16 S25 S28
 
 row_S1() { # Rail 64 px: logo (Hub), "clerse", Add, ? keys, Waiting, house, gear
   b_cw fresh || return 1
   capture "$live_work/s1-rail.png"
-  # "clerse" is drawn rotated 90 deg clockwise on the 64 px rail: rotate -90 (270) for OCR
   magick "$live_work/s1-rail.png" -crop 64x100+0+60 +repage -rotate 270 -resize 300% -colorspace Gray -negate -normalize "$live_work/s1-clerse.png"
   local rail_txt
   rail_txt=$(tesseract "$live_work/s1-clerse.png" - --psm 6 2>/dev/null | tr -s ' \n' ' ')
   grep -qiE "clerse|c1erse" <<<"$rail_txt" || { fail "rail lacks vertical 'clerse' label: $rail_txt"; return 1; }
-  # Check rail Add drawer opens and closes
   OC_MIN=120
   opens_and_closes pc 32 160 || { OC_MIN=300; fail "rail Add button (32,160) did not open drawer"; return 1; }
   OC_MIN=300
-  # Check rail gear opens Settings
   opens_and_closes pc 32 958 || { fail "rail gear button (32,958) did not open Settings"; return 1; }
-  # Check rail logo opens Hub
   pc 32 40 1.2
   c_settle
   wait_text 5 Collections "$H_SIDE" || { fail "rail logo (32,40) did not open Hub: $(screen_text "$H_SIDE")"; return 1; }
-  # Return to canvas so cw stays on canvas
   pc 77 929 1.2
   c_canvas_settled || return 1
   row_msg="64 px rail shows vertical 'clerse', Add (32,160) opens drawer, gear (32,958) opens Settings, logo (32,40) opens Hub"
@@ -79,16 +64,12 @@ row_S1() { # Rail 64 px: logo (Hub), "clerse", Add, ? keys, Waiting, house, gear
 
 row_S7() { # Hub/sheets return via logo or Canvas row (cross-fade disabled under LIVE_NO_MOTION=1)
   c_hw || return 1
-  # Open canvas from Hub first
   c_open_canvas || { fail "canvas did not open from Hub"; return 1; }
-  # Logo on canvas rail opens Hub
   pc 32 40 1.2
   c_settle
   wait_text 5 Collections "$H_SIDE" || { fail "rail logo did not return to Hub: $(screen_text "$H_SIDE")"; return 1; }
-  # Sidebar Canvas row returns to canvas
   pc 77 929 1.2
   c_canvas_settled || { fail "Hub Canvas row (77,929) did not return to canvas"; return 1; }
-  # Rail logo again -> Hub, then Hub logo (40,36) returns to canvas
   pc 32 40 1.2
   c_settle
   wait_text 5 Collections "$H_SIDE" || { fail "second rail logo press did not open Hub"; return 1; }
@@ -101,11 +82,9 @@ row_S10() { # "New collection" inline field adds a collection
   c_hw || return 1
   local before after
   before=$(q collection.list '{}' | jq length)
-  # Focus sidebar via ctrl+h, move to "New collection" (Recent -> Archive -> Inbox -> New collection)
-  # Or click "New collection" directly; keyboard navigation is deterministic regardless of collection count.
+  # The sidebar from Recent on: Archive, Inbox, the collections, "New collection".
   local ncoll steps i
   ncoll=$(q collection.list '{}' | jq length)
-  # Sidebar items from Recent (index 1): Archive (+1), each collection (+ncoll), New collection (+1)
   steps=$((1 + ncoll + 1))
   keys -M ctrl h -m ctrl -s 300
   for i in $(seq "$steps"); do keys j -s 180; done
@@ -116,7 +95,6 @@ row_S10() { # "New collection" inline field adds a collection
     return 1
   }
   after=$(q collection.list '{}' | jq length)
-  # Clean up so later Hub rows see the expected collections
   local cid
   cid=$(q collection.list '{}' | jq '.[] | select(.name == "SprintBox") | .id')
   [ -n "$cid" ] && q collection.delete "{\"collection_id\":$cid}" >/dev/null
@@ -168,7 +146,6 @@ row_S15() { # Row status pill waiting / writing with timers
 row_S16() { # Agent mark leads each row
   c_hw || return 1
   capture "$live_work/s16.png"
-  # Check that leading icon column (x 268..296) on the first row (y 252..276) has non-background pixels
   local px
   px=$(python3 -I - "$live_work/s16.png" <<'PY'
 import sys
@@ -192,11 +169,9 @@ row_S25() { # Toast and status line "loc · n of m · marked/cut"
     fail "status line does not show 'Recent · n of m': $f0"
     return 1
   }
-  # Mark a row and verify '1 marked' in status line
   keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.6; b_wiggle; sleep 0.3
   f1=$(screen_text "$H_FOOT")
   grep -qi "marked" <<<"$f1" || { fail "status line did not show 'marked' after space: $f1"; return 1; }
-  # Archive with d d and check toast appears (pixel diff + OCR in bottom-center toast slot), then u restores
   capture "$live_work/s25-before.png"
   magick "$live_work/s25-before.png" -crop 520x70+540+885 +repage "$live_work/s25-tb.png"
   keys d -s 200 d; sleep 0.35; b_wiggle; sleep 0.2
@@ -232,7 +207,6 @@ s28_check() {
   row_msg="the request's path is shown; c said Copied and the clipboard holds it"
 }
 
-# ================================================================ C lane (canvas, sections, tiles, gutters, scrollbars)
 # World-to-screen conversion from saved camera: screen = (world - cam) * zoom.
 c_w2s() {
   local wx=$1 wy=$2
@@ -245,8 +219,7 @@ c_sec_now() {
   cvs | jq -c --argjson r "$1" '[.sections[]? | select(.root == $r)][0]'
 }
 
-# c_sec_place <root_id>: that section's size and trees, the shares to 2 digits: the app stores them as fitted to
-# whole px, so a layout written by hand (0.66) comes back as 0.6597.
+# c_sec_place <root_id>: that section's size and trees, the shares to 2 digits.
 c_sec_place() {
   c_sec_now "$1" | jq -c '{w, h, chat_w, col, tree} | walk(if type == "number" then (. * 100 | round) / 100 else . end)'
 }
@@ -268,9 +241,7 @@ c_world_sec() {
     local u1
     u1=$(b_turn "$C_CHAT" "hello section") || { fail "csec: turn 1 did not settle"; return 1; }
     C_REPLY=$(b_reply_of "$u1")
-    # Second turn in main chat (first child of C_REPLY stays on main line)
     b_turn "$C_REPLY" "main follow-up" >/dev/null || { fail "csec: turn 2 did not settle"; return 1; }
-    # Now two sibling branches under C_REPLY
     C_BR1=$(q branch.create "{\"project_id\":1,\"parent_id\":$C_REPLY}" | jq .id)
     b_turn "$C_BR1" "branch alpha" >/dev/null || { fail "csec: branch 1 did not settle"; return 1; }
     C_BR2=$(q branch.create "{\"project_id\":1,\"parent_id\":$C_REPLY}" | jq .id)
@@ -290,8 +261,7 @@ c_world_sec() {
   fi
 }
 
-# c_sec_reset: put csec's 4-tile section into a known saved layout and camera (zoom 0.60, which
-# restore_camera keeps without raising) so world-to-screen geometry is exact.
+# c_sec_reset: csec's 4-tile section with a known saved layout and camera (zoom 0.60).
 c_sec_reset() {
   c_world_sec || return 1
   local lay
@@ -299,7 +269,7 @@ c_sec_reset() {
 {"camera":{"x":-60,"y":-120,"zoom":0.6},"windows":[],"sections":[{"root":$C_CHAT,"x":80,"y":120,"w":2400,"h":760,"chat_w":760,"tree":{"split":{"dir":"row","share":0.66,"a":{"split":{"dir":"row","share":0.5,"a":{"leaf":{"branch":$C_BR1}},"b":{"leaf":{"branch":$C_BR2}}}},"b":{"leaf":{"views":1}}}},"windows":[{"id":1,"empty":true,"tree":{"leaf":$C_VIEW}}]}]}
 EOF
   )
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -317,7 +287,6 @@ row_C21() { # Section: chat + branches + Views form one section with folder tab 
     fail "section does not hold chat + 2 branches + Views: $sec"
     return 1
   }
-  # Verify visually that the section outline spans the full width (w * zoom px) on screen
   capture "$live_work/c21.png"
   local sx sy ex ey
   read -r sx sy < <(c_w2s 80 500)
@@ -362,7 +331,6 @@ PY
   capture "$live_work/c22-idle.png"
   local idle_b wait_b done_b
   idle_b=$(c22_brick "$live_work/c22-idle.png")
-  # Trigger a pending permission card in C_BR1 (existing branch, so no new tile is added)
   local i br1_last
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
   br1_last=$(b_reply_of "$C_BR1")
@@ -389,7 +357,6 @@ row_C23() { # Split-tree tiling: main chat left, branches in order, Views last
   local leaves
   leaves=$(c_sec_leaves "$C_CHAT")
   b_eq "4-tile section leaf order" "$leaves" "[{\"branch\":$C_BR1},{\"branch\":$C_BR2},{\"views\":1}]" || return 1 # {"views": <window id>}: PROTOCOL SectionLayout
-  # Verify chat_w >= 390 and total width covers chat + branches + views
   local cw
   cw=$(c_sec_now "$C_CHAT" | jq '.chat_w')
   awk -v w="$cw" 'BEGIN { exit !(w >= 390) }' || { fail "chat_w $cw < 390"; return 1; }
@@ -445,7 +412,6 @@ row_C28() { # Section right/bottom/corner edges resize the section; u undoes
 
 row_C29() { # Double-click a gutter restores the default layout; u undoes
   c_sec_reset || return 1
-  # First drag the main-tile gutter so chat_w is non-default
   local gx gy w0 w_custom
   w0=$(c_sec_now "$C_CHAT" | jq '.chat_w')
   read -r gx gy < <(c_w2s 861 500)
@@ -521,7 +487,6 @@ row_C25() { # A tile that leaves (docked) and returns (u) gets its old place and
   c_sec_reset || return 1
   local sec0
   sec0=$(c_sec_place "$C_CHAT")
-  # Dock branch 1 via socket (or branch header `-`), wait for UI to settle, then undock and check section matches
   q branch.dock "{\"node_id\":$C_BR1,\"docked\":true}" >/dev/null
   sleep 1.2; c_settle
   q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
@@ -534,17 +499,16 @@ row_C25() { # A tile that leaves (docked) and returns (u) gets its old place and
 
 row_C24() { # the first tile beside a chat widens its section and the camera fits it; a further one takes room in the same width
   c_world_sec || return 1
-  # The chat alone, at 100 %: both branches docked, the View closed.
   local id
   for id in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$id,\"docked\":true}" >/dev/null; done
   q view.update "{\"view_id\":$C_VIEW,\"state\":\"closed\"}" >/dev/null
   sleep 1.2; c_settle
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"windows":[],"sections":[]}}' >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   c24_check; local rc=$? b
-  for b in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$b,\"docked\":false}" >/dev/null; done # also after a failure
+  for b in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$b,\"docked\":false}" >/dev/null; done
   q view.update "{\"view_id\":$C_VIEW,\"state\":\"open\"}" >/dev/null # as the next rows expect it
   return $rc
 }
@@ -563,7 +527,6 @@ c24_check() {
   # become those of a tiled one, 14
   local grown=$((w1 - w0 + 2 * 14 - tile - 14))
   [ "$grown" -ge -4 ] && [ "$grown" -le 4 ] || { fail "the first tile ($tile wide) took the section from $w0 to $w1 world px"; return 1; }
-  # the camera moved and the whole section is on the page (at the old zoom and place its right end would be outside)
   [ "$z1 $c1" != "$z0 $c0" ] && ui_is "[.marks[] | select(.name == \"chat-section-$C_CHAT\")][0] | .x == .bounds[0] and .w == .bounds[2] and .y == .bounds[1] and .h == .bounds[3]" ||
     { fail "the camera did not fit the wider section ($w0 -> $w1 world px, zoom $z0 -> $z1, camera $c0 -> $c1): $(ui_jq -c --arg s "chat-section-$C_CHAT" '[.marks[] | select(.name == $s)][0]')"; return 1; }
   q branch.dock "{\"node_id\":$C_BR2,\"docked\":false}" >/dev/null
@@ -580,9 +543,10 @@ row_C8() { # Camera fit: zoom clamped 0.4-1.0, keeps zoom if >= 0.7
   awk -v z="$c8_zoom" 'BEGIN { exit !(z >= 0.4 && z <= 1) }' || { fail "from 0.3 the fit went to $c8_zoom, outside 0.4 to 1"; return 1; }
   row_msg="picked in the switcher the chat came back into view: 0.8 was kept, 0.3 went to $c8_zoom"
 }
-# c8_fit <zoom>: the canvas at that zoom with the chat out of view; picked in the switcher it is whole on the page. c8_zoom: the zoom then.
+# c8_fit <zoom>: the canvas at that zoom with the chat out of view; picked in the switcher it is whole on the page. c8_zoom: the
+# zoom it has there.
 c8_fit() {
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   # A canvas opens with the camera it was left with only when that is further out than the fit.
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":9000,"y":9000,"zoom":0.3},"windows":[],"sections":[]}}' >/dev/null
   live_launch_ui || return 1
@@ -619,8 +583,7 @@ c_world_two() {
   fi
 }
 
-# c_select_chat_one: opening the canvas frames the newest chat (Chat two); a press in Chat one's empty body
-# (world 400,500, under its tool row) selects it, so that the camera follows Chat one.
+# c_select_chat_one: a press in Chat one's empty body (world 400,500, under its tool row) selects it.
 c_select_chat_one() {
   local x y
   read -r x y < <(c_w2s 400 500)
@@ -635,7 +598,7 @@ c_two_reset() {
 {"camera":{"x":-500,"y":0,"zoom":0.55},"windows":[],"sections":[{"root":$C_CH1,"x":100,"y":100,"w":888,"h":626,"chat_w":860,"windows":[]},{"root":$C_CH2,"x":100,"y":846,"w":888,"h":626,"chat_w":860,"windows":[]}]}
 EOF
   )
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -644,8 +607,7 @@ EOF
 }
 
 # c9_text <shot.png> <before.png>: how far the letters of each text stand above their ground, in levels: the other chat's message,
-# file name and answer, then the selected chat's message. The letters are the pixels at 0.9 or more of the brightest one's height in
-# <before.png>, and their median counts: a dot of the canvas grid that shines through the dimmed window lies under a few of them only.
+# file name and answer, then the selected chat's message. The letters: the pixels at 0.9 or more of the brightest one in <before.png>.
 c9_text() {
   local name box out= crop
   for name in "win-$C_CH2/msg-$C_CH2-0" "win-$C_CH2/tool-target" "win-$C_CH2/reply-$C_CH2-2" "win-$C_CH1/msg-$C_CH1-0"; do
@@ -667,8 +629,7 @@ row_C9() { # Focus button dims all other windows to 0.18 of what they were
   a=$(snap c9-before); one=$(c9_text "$a" "$a") || return 1
   click_on bar-Focus; c_settle; wait_still
   b=$(snap c9-focus); two=$(c9_text "$b" "$a") || return 1
-  # The window is drawn at 0.18 over the ground: its text stands out about 0.18 of what it did (0.15 to 0.22: levels are whole and
-  # the edges of small letters are drawn a little stronger on the darker ground)
+  # 0.18 with the rounding of whole levels and of the edges of small letters.
   awk -v a="$one" -v b="$two" 'BEGIN { n = split(a, x, " "); split(b, y, " "); if (n != 4) exit 1
       for (i = 1; i <= 3; i++) { if (x[i] < 60 || y[i] < 0.15 * x[i] || y[i] > 0.22 * x[i]) exit 1 }
       exit !(x[4] == y[4]) }' ||
@@ -688,18 +649,14 @@ row_C9() { # Focus button dims all other windows to 0.18 of what they were
 
 row_C15() { # A new chat is placed 120 below the previous chat's whole tree
   c_world_two || return 1
-  # Save chat 1 only, leave chat 2 derived (not in sections), then drag chat 2's title +20px horizontally and undo ->
-  # undo saves chat 2's derived spot, so we read its exact derived y - (chat1.y + chat1.h)!
   local lay
-  # chat 1 stands where the first chat of a canvas does (y 112): the places of chats that have none run down from there
   lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"windows\":[],\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":112,\"w\":888,\"h\":626,\"chat_w\":860,\"windows\":[]}]}"
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   sleep 1.2; c_settle
   c_select_chat_one
-  # The camera's glide to the selected chat has landed once the canvas stands still
   wait_still
   c15_drag() { drag_to "chat-section-$C_CH2/section-title" 60,0; c_settle; }
   c15_saved() { [ "$(c_sec_now "$C_CH2")" != null ]; }
@@ -732,12 +689,10 @@ for dy in range(-20, 21, 2):
 sys.exit(1)
 PY
   }
-  # Click chat 2 -> chat 2 head brick, chat 1 head dimmed
   pc "$x2" "$y2" 0.8; c_settle
   capture "$live_work/c16-2.png"
   c16_is_brick "$live_work/c16-2.png" "$x2" "$y2" || { fail "clicking chat 2 at ($x2,$y2) did not light its head brick"; return 1; }
   c16_is_brick "$live_work/c16-2.png" "$x1" "$y1" && { fail "chat 1 head stayed brick when chat 2 was selected"; return 1; }
-  # Click chat 1 -> chat 1 head brick, chat 2 head dimmed
   pc "$x1" "$y1" 0.8; c_settle
   capture "$live_work/c16-1.png"
   c16_is_brick "$live_work/c16-1.png" "$x1" "$y1" || { fail "clicking chat 1 at ($x1,$y1) did not light its head brick"; return 1; }
@@ -754,7 +709,6 @@ row_C17() { # Chats never overlap (gap 80): dragged one stays, other pushed, u u
   c_two_reset || return 1
   local s1_before
   s1_before=$(c_sec_now "$C_CH1")
-  # Drag chat 2's title straight up onto chat 1
   c17_drag() { hold "chat-section-$C_CH2/section-title" && hold_to "win-$C_CH1" 0.2 0.4 && sleep 0.4 && pointer_up; c_settle; }
   c17_pushed() {
     cvs | jq -e --argjson c1 "$C_CH1" --argjson c2 "$C_CH2" --argjson b1 "$s1_before" "$C_APART"'
@@ -770,7 +724,6 @@ row_C17() { # Chats never overlap (gap 80): dragged one stays, other pushed, u u
 }
 
 row_C31() { # Sections push each other as whole boxes (gap 80)
-  # Same push check as C17, plus verifying the pushed section's w/h stayed intact as a whole box
   c_two_reset || return 1
   local s1_before
   s1_before=$(c_sec_now "$C_CH1")
@@ -795,7 +748,6 @@ row_C37() { # The dash folds a chat in place to its head and a strip; the square
   # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 134.
   local fx fy bx by a b c d
   read -r fx fy < <(c_w2s 890 134)
-  # Its body, well under the strip.
   read -r bx by < <(c_w2s 400 500)
   a=$(snap c37-open)
   pc "$fx" "$fy" 1.0; c_settle
@@ -833,7 +785,6 @@ row_C38() { # Scrollbars: wheel scroll moves a tall chat and shows floating scro
   local w y0 y1
   w=$(cw)
   is_gone "$w/cwsb-v-$(chat)-thumb" || { fail "the scrollbar shows before anything was scrolled"; return 1; }
-  # The names of messages far off are not drawn: the same one before and after says how far it went.
   c38_y() { ui_jq --arg w "$w/$1" '[.marks[] | select(.path == $w)][0].bounds[1]'; }
   local seen
   seen=$(ui_jq -r --arg w "$w/" '[.marks[] | select(.path | startswith($w)) | select(.h > 0 and (.name | test("^(msg|reply)-"))) | .name] | first')
@@ -841,7 +792,6 @@ row_C38() { # Scrollbars: wheel scroll moves a tall chat and shows floating scro
   hover_on "$w" 0.5 0.4 || return 1
   pointer_wheel -15 2
   wait_for "$w/cwsb-v-$(chat)-thumb" 2 || { fail "a turn of the wheel drew no scrollbar"; return 1; }
-  # outside the window's right edge
   awk -v bar="$(ui_box "$w/cwsb-v-$(chat)-thumb")" -v edge="$(at "$w" 1 0.5 | cut -d' ' -f1)" 'BEGIN { split(bar, b, " "); exit !(b[1] >= edge - 2) }' ||
     { fail "the scrollbar ($(ui_box "$w/cwsb-v-$(chat)-thumb")) is not outside the window ($(ui_box "$w"))"; return 1; }
   y1=$(c38_y "$seen")
@@ -850,7 +800,6 @@ row_C38() { # Scrollbars: wheel scroll moves a tall chat and shows floating scro
   row_msg="two notches of the wheel moved $seen from y $y0 to $y1; the bar stood outside the right edge and went again (drag and track clicks: gpui tests)"
 }
 
-# ================================================================ V lane (Views window, cards, drags, list)
 c_world_views() {
   b_world cviews || return 1
   pointer_start >/dev/null 2>&1 || true
@@ -892,7 +841,7 @@ c_views_reset() {
 {"camera":{"x":-20,"y":-40,"zoom":0.85},"windows":[],"sections":[{"root":$CV_CHAT,"x":80,"y":100,"w":1500,"h":760,"chat_w":760,"tree":{"leaf":{"views":1}},"windows":[{"id":1,"empty":true,"tree":$vt}]}]}
 EOF
   )
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -924,7 +873,6 @@ row_V2() { # One Views window per chat, section column, header "name · n" with 
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"Alpha\",\"text\":\"one\"}}" | jq .id)
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"Beta\",\"text\":\"two\"}}" | jq .id)
   c_views_reset "{\"split\":{\"dir\":\"column\",\"share\":0.5,\"a\":{\"leaf\":$v1},\"b\":{\"leaf\":$v2}}}" || return 1
-  # Threshold bright white text on brick-red Views header for clean OCR
   capture "$live_work/v2.png"
   magick "$live_work/v2.png" -crop 160x32+755+124 +repage -resize 400% -colorspace Gray -threshold 55% -negate "$live_work/v2-hdr.png"
   local hdr
@@ -1051,7 +999,7 @@ c_loose_card() {
   loose=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"$1\",\"text\":\"hi\"}}" | jq .id)
   q view.update "{\"view_id\":$loose,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
   lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
@@ -1061,13 +1009,11 @@ c_loose_card() {
 row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just moves
   c_loose_card LooseOne || return 1
   local v1=$loose
-  # First move loose card slightly down on bare canvas (stay loose)
   local fx fy tx ty
   read -r fx fy < <(c_w2s 1760 174)
   v10_move() { c_grab "$fx" "$fy"; pointer_glide "$fx" $((fy + 60)); sleep 0.3; pointer_up; c_settle; }
   v10_moved() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null and .place.y > 190" >/dev/null; }
   gesture v10_moved -- v10_move || { fail "moving loose card on canvas did not update place.y: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
-  # Now drag loose card onto the Views window (world 1200, 400) -> tiles again (place == null)
   local ny
   ny=$(q view.list '{"project_id":1}' | jq ".[] | select(.id == $v1) | .place.y + 14")
   read -r fx fy < <(c_w2s 1760 "$ny")
@@ -1123,7 +1069,6 @@ row_V15() { # Close a View is undoable with u and stays listed as closed
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  # Press o to open the reply's Write tool View, then o again to close it (undoable "close view"), then u reopens
   keys -k Escape -s 200 o; sleep 1.0; c_settle
   until_ok 6 views_n_gt 0 || { fail "o did not open tool View"; return 1; }
   local v1
@@ -1150,7 +1095,6 @@ row_V16() { # Minimise leaves window; Views list (a) shows minimised and u resto
   v16_min() { pc "$mx" "$my" 0.8; c_settle; }
   v16_is_min() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"minimised\"" >/dev/null; }
   gesture v16_is_min -- v16_min || { fail "card minimise '-' at ($mx,$my) did not mark View minimised"; return 1; }
-  # The Views list (`a`) at the chat's edge names it
   keys -k Escape -s 200 a
   wait_rest views-panel && until_ok 5 reads views-panel "MinCard" || { keys -k Escape -s 200; fail "the Views list does not name the minimised MinCard: ${ui_read:-}"; return 1; }
   keys -k Escape -s 200
@@ -1180,7 +1124,6 @@ row_V18() { # Image card: checker backdrop, caption w x h, Replace
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"image\",\"title\":\"dot.png\",\"media_type\":\"image/png\",\"data\":\"$png\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  # The bar under the picture: its name and size left of the Replace button.
   local x y w h bx txt
   wait_rest "img-replace-$(c_card "$v1")" || { fail "the image card has no Replace button"; return 1; }
   read -r x y w h < <(ui_box "img-replace-$(c_card "$v1")"); read -r bx _ < <(ui_box "win-$(c_card "$v1")")
@@ -1212,7 +1155,6 @@ row_V21() { # Diff card: path header, new-file badge, +a -d, "hunk 1 of 1"
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  # Press o on the reply to open its Write tool call as a Diff card
   keys -k Escape -s 200 o; sleep 1.2; c_settle
   until_ok 6 views_n_gt 0 || { fail "o did not open Diff card from Write tool row"; return 1; }
   local head reads_level=5%,45% # the badge is light on green
@@ -1237,11 +1179,9 @@ row_V24() { # Note card: editable, name = first line, saved
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  # Open + menu via ctrl+u, pick New note (j j Return)
   keys -k Escape -s 200 -M ctrl u -m ctrl -s 600 j -s 200 j -s 200 -k Return
   until_ok 8 views_n_gt 0 || { fail "ctrl+u New note did not create a note View"; return 1; }
   sleep 0.6
-  # Type into the focused note editor and wait for debounced save
   keys "'First line title'" -k Return "'second body line'"
   v24_saved() { q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note" and (.item.text | contains("First line title")) and (.item.title | contains("First line title")))' >/dev/null; }
   until_ok 5 v24_saved || {
@@ -1259,7 +1199,6 @@ row_V25() { # Progress card shows the live plan items
   c_views_reset "{\"leaf\":$v1}" || return 1
   local txt
   txt=$(screen_text "$V_CROP")
-  # the finished step is struck through, which OCR drops from its second word: "Build" stands for it
   grep -qiE "Build" <<<"$txt" && grep -qiE "Run.?tests" <<<"$txt" || { fail "Progress card missing plan steps: $txt"; return 1; }
   row_msg="Progress card rendered plan steps 'Build parser' and 'Run tests' (OCR)"
 }
@@ -1284,7 +1223,6 @@ row_V27() { # Double-click header of a tiled card maximises it inside Views wind
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"MaxOne\",\"text\":\"top card\"}}" | jq .id)
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"MaxTwo\",\"text\":\"bottom card\"}}" | jq .id)
   c_views_reset "{\"split\":{\"dir\":\"column\",\"share\":0.5,\"a\":{\"leaf\":$v1},\"b\":{\"leaf\":$v2}}}" || return 1
-  # Where the two cards stand, by their heads (the selection's colour and the status line change too).
   local h1 h2 a b c
   h1=win-head-frame-$(c_card "$v1") h2=win-head-frame-$(c_card "$v2")
   v27_boxes() { ui_box "$h1"; ui_box "$h2" || echo gone; }

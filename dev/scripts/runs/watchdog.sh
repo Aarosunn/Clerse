@@ -19,10 +19,9 @@ dir=$root/.runs/run3 logs=$root/.runs/logs
 state=$root/docs/status/overnight-run-state.md
 mkdir -p "$dir"
 say() { echo "$(date '+%F %T') $*" >> "$dir/watchdog.log"; }
-if [ -f "$state" ]; then  # before the lock: a resume holds it for hours, and the guard must go on
+if [ -f "$state" ]; then
   free() { df --output=avail -BG "$root" | tail -1 | tr -dc 0-9; }
   disk=$(free)
-  # Old build caches go before builds have to pause (the run's own script; it skips folders where cargo works).
   if [ "$disk" -lt 30 ] && [ -x "$dir/clean-caches" ]; then
     timeout 120 "$dir/clean-caches" > /dev/null 2>&1; say "disk ${disk}G: old caches deleted, now $(free)G"; disk=$(free)
   fi
@@ -58,7 +57,6 @@ alive=0; : > "$dir/stuck"
 for p in "$logs"/*.pid; do
   [ -s "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null || continue
   name=$(basename "$p" .pid)
-  # a retry wrapper counts only while it waits for a reset; while its job runs, the job's own log decides
   [ "$name" != "${name%.retry}" ] && [ -s "$logs/${name%.retry}.pid" ] && continue
   newest=$(stat -c %Y "$logs/$name".*ndjson "$logs/$name".log 2>/dev/null | sort -rn | head -1)
   if [ -n "$newest" ] && [ $(( $(date +%s) - newest )) -gt 2700 ]; then echo "$name" >> "$dir/stuck"

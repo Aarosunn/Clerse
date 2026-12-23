@@ -16,9 +16,8 @@
 
 declare -gA A_IDS=() A_ENV=() A_RAN=() A_NA_REASON=() A_GROUP_OF=()
 
-# row_<ID> is the step convention of rows.sh (return 0 / 1, row() records and shoots). A group's row_<ID> runs
-# the group's session once, then hands back the result its session stored for that row: the message in row_msg, the
-# shot it took in row_shot (row() files it as the row's shot), pass or fail as the return value.
+# row_<ID> is the step convention of rows.sh: a group's runs the group's session once, then hands back what it stored for that
+# row: the message in row_msg, the shot in row_shot, pass or fail as the return value.
 a_define() {
   local g=$1 id
   A_IDS[$g]=$2
@@ -33,7 +32,6 @@ a_na() {
 }
 rowgate_a() {
   if [ -n "${A_NA_REASON[$1]:-}" ]; then echo "${A_NA_REASON[$1]}"; return 0; fi
-  # --real: a group's rows replay a captured fixture through the fake claude, which the real one cannot be made to repeat
   [ -n "$real" ] && [ -n "${A_GROUP_OF[$1]:-}" ] && echo "needs the replay of fixture group ${A_GROUP_OF[$1]} (a card for a command, a plan, a subagent, tool rows, an API error) through the fake claude; the real claude cannot be made to repeat it"
 }
 
@@ -71,7 +69,6 @@ a_run_group() {
   ( a_session "$g" )
 }
 
-# a_step <id>: one row of a group inside its session; the outcome goes to the results dir for a_row.
 a_step() {
   local id=$1 r st
   want "$id" || return 0
@@ -92,7 +89,6 @@ a_step() {
   keys -k Escape -s 200 2>/dev/null
 }
 
-# a_session <group>: its own sway, daemon and app under <out>/sess-<group>.
 a_session() {
   local g=$1 main_out=$live_out kv id
   pointer_live=
@@ -125,10 +121,8 @@ a_session() {
   trap - EXIT
 }
 
-# ---------------------------------------------------------------- helpers
-# a_ocr <WxH+X+Y>: sets OCR_TEXT to the text in a crop of a fresh capture (UI text is light on dark: negated and
-# enlarged for tesseract). Runs in the calling shell: the virtual pointer must never be used from a subshell (a
-# pipeline or $( ) closes bash's coprocess descriptors there and the failed write kills the pointer for good).
+# a_ocr <WxH+X+Y>: sets OCR_TEXT to the text in a crop of a fresh capture. Not in a subshell: bash closes a coprocess's
+# descriptors there, and the virtual pointer is one.
 OCR_TEXT=
 a_ocr() {
   local png=$live_work/ocr.png
@@ -162,7 +156,6 @@ a_named() {
   return 1
 }
 
-# ---------------------------------------------------------------- group cards: the deny replay (a Write card, then "denied")
 a_define cards "M8 M4 M5 M1 M6 M40 M3 M63 M57" ""
 a_boot_cards() { first_chat && pointer_start; }
 chat_title() { q node.list '{"project_id":1}' | jq -r --argjson c "$(chat)" '.[] | select(.id == $c) | .content.title // ""'; }
@@ -175,8 +168,7 @@ a_M8() { # an empty chat: the mark, "What are we working on?", the composer's pl
   a_reads 10 "$win/composer-box" 'How can .? ?help you today' || return 1
   row_msg="empty chat reads \"What are we working on?\" and the placeholder"
 }
-# a_word_xy <WxH+X+Y> <word>: sets A_XY to the middle of the first line word of that crop that reads <word> (tesseract,
-# light text on dark). The crumb is centred, so where its words sit depends on the chat's own title.
+# a_word_xy <WxH+X+Y> <word>: sets A_XY to the middle of the first line word of that crop that reads <word> (tesseract).
 a_word_xy() {
   local png=$live_work/wx.png xy=${1#*+} x0 y0
   x0=${xy%%+*} y0=${xy#*+}
@@ -208,7 +200,7 @@ a_M4() { # the crumb's title opens the chat switcher, Esc closes it; the workspa
 a_M5() { # a double click on the chat's tab renames it (Enter saves)
   a_hello || return 1
   dblclick_on "$(cw)/win-title" || return 1
-  wait_for "$(cw)/rename-$(chat)" || { fail "a double click on the tab opened no field for its name"; return 1; } # else the canvas would take the name as keys
+  wait_for "$(cw)/rename-$(chat)" || { fail "a double click on the tab opened no field for its name"; return 1; }
   keys -M ctrl a -m ctrl -s 200 Renamed -s 200 -k Return
   until_ok 6 a_title_is Renamed || { fail "the chat's title is \"$(chat_title)\", not Renamed"; return 1; }
   row_msg="double click on the tab, typed Renamed + Enter: the node's title is Renamed"
@@ -221,8 +213,7 @@ a_hello() {
   until_ok 15 pending_is 1 || { fail "no card after hello"; return 1; }
   sleep 1
 }
-a_M6() { # the description row: click, type, Enter; stored as the owner's. The page draws the row only once the chat has a
-  # description (owner 2026-12-20), so Claude's first one comes over the socket; the click and the typing are the window's.
+a_M6() { # the description row: click, type, Enter; stored as the owner's
   a_hello || return 1
   q chat.update "{\"node_id\":$(chat),\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || { fail "chat.update could not seed a description"; return 1; }
   until_ok 8 a_word_xy 1000x120+200+120 Seeded || { fail "the description row does not show Claude's text under the head"; return 1; }
@@ -251,8 +242,7 @@ PY
 }
 a_colour_has() { a_colour_count "$1" "$2" "${4:-10}" && [ "${A_COUNT:-0}" -ge "$3" ]; }
 a_waiting_dot() { a_colour_has "$(a_box "$(csec)/section-title")" d8a657 6; }
-a_M1() { # a card waits: a tiled chat shows it as the section tab's orange dot and the window's frame (the page hides the
-  # pill words of a chat inside a section: `.insec .ctab > span { display: none }`)
+a_M1() { # a card waits: a tiled chat shows it as the section tab's orange dot and the window's frame
   a_card || return 1
   until_ok 10 a_waiting_dot || { fail "the section tab has no waiting dot (d8a657 pixels: ${A_COUNT:-0})"; return 1; }
   a_colour_has 1500x900+70+90 c27a4e 250 6 || { fail "the waiting chat's frame is not drawn in the waiting colour (c27a4e pixels: ${A_COUNT:-0})"; return 1; }
@@ -263,8 +253,7 @@ crop_ae() { # crop_ae <a.png> <b.png> <WxH+X+Y>: pixels that differ inside the c
   magick "$2" -crop "$3" +repage "$live_work/cb.png"
   ae "$live_work/ca.png" "$live_work/cb.png"
 }
-# The app draws a frame when it gets input, not when a daemon event arrives (under the headless sway nothing else
-# asks for one): a_wake moves the pointer over bare canvas so the window shows what the daemon already holds.
+# a_wake: moves the pointer over bare canvas so that the window draws what the daemon already holds.
 a_wake() {
   local y
   for y in 270 330 390 450; do pointer_move 760 "$y" 2>/dev/null || { a_pointer_restart; break; }; done
@@ -272,18 +261,17 @@ a_wake() {
   pointer_move 300 800 2>/dev/null
   sleep 0.5
 }
-# a_pointer_restart: the virtual pointer stopped answering (a slow sway): a new one takes its place.
+# a_pointer_restart: a new virtual pointer in place of one that stopped answering.
 a_pointer_restart() {
   [ -z "${POINTER_PID:-}" ] || kill "$POINTER_PID" 2>/dev/null || true
   unset POINTER POINTER_PID
   pointer_live=
   pointer_start && pointer_move 300 800
 }
-# a_settle [seconds]: the window has stopped changing: two captures after a wake agree inside the chat window.
+# a_settle [seconds (15)]: until two captures after a wake agree inside the chat window (a_still).
 a_still() { local a b; a_wake; a=$(snap st-a); a_wake; b=$(snap st-b); [ "$(crop_ae "$a" "$b" 780x760+440+150)" -lt 12 ]; }
 a_settle() { until_ok "${1:-15}" a_still; }
 
-# ---------------------------------------------------------------- group tools: one reply with reads, edits, commands (no card)
 a_define tools "M29 M30 M31 M32" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_tools() {
   first_chat || return 1
@@ -326,8 +314,6 @@ a_M31() { # the dash of a finished tool line minimises every tool to one chip; t
   until_ok 20 tools_folded || { fail "the tool rows were still listed after the dash, or no wrench stands for them: $(ui_names '/(tools?-[0-9]|wrench-)' | tr '\n' ' ')"; return 1; }
   a_settle 20
   live_shot rows/M31-min.png
-  # The folded tools are wrenches after the last word of the sentence before them, with their time, mark and a "+" at
-  # that sentence's right end: the "+" shows while the pointer is on the sentence, and lists every line again.
   local said
   said=$(ui_names '/wrench-' | sed -n 1p); said=${said%/wrench-*}
   hover_on "$said" 0.95 0.5 && wait_for "$said/tools-unfold-${said##*/reply-}" && click_on "$said/tools-unfold-${said##*/reply-}" || { fail "no + on the sentence before the folded tools"; return 1; }
@@ -338,15 +324,12 @@ a_M31() { # the dash of a finished tool line minimises every tool to one chip; t
 }
 a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes and the chat is as it was
   local w=win-$(chat) row before
-  # everything named in the chat, from its corner: the camera may move while the panel is open (not the scrollbar and
-  # the composer's line of news, which come and go by themselves)
   m32_chat() { ui_jq -c --arg w "$w" '([.marks[] | select(.name == $w)][0].bounds) as $o | [.marks[] | select(.path | startswith($w + "/"))
     | select(.name | startswith("cwsb-") or . == "composer-status" | not) | [.path, .bounds[0] - $o[0], .bounds[1] - $o[1], .bounds[2], .bounds[3]] | map(if type == "number" then round else . end)]'; }
   row=$(ui_names "^$w/tools-[0-9]+-[0-9]+\$" | sed -n 1p)
   [ -n "$row" ] && reads "$row" 'Read 2 files' || { fail "the first group of the reply is not \"Read 2 files\": ${ui_read:-}"; return 1; }
   live_park; wait_still; before=$(m32_chat)
   click_on "$row" 0.2 0.5 && wait_rest tools-panel || { fail "a click on the group row opened no panel"; return 1; }
-  # its right side is at the chat's left edge
   awk -v p="$(at tools-panel 1 0.5 | cut -d' ' -f1)" -v c="$(at "$w" 0 0.5 | cut -d' ' -f1)" 'BEGIN { d = p - c; exit !(d > -30 && d < 30) }' ||
     { fail "the panel is not at the chat's left edge: $(ui_box tools-panel) beside $(ui_box "$w")"; return 1; }
   keys -k Escape
@@ -358,7 +341,6 @@ a_M32() { # a group of several items opens a panel on the chat's left edge; Esc 
 view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
 views_are() { [ "$(view_kinds)" = "$1" ]; }
 
-# ---------------------------------------------------------------- group plan: a turn that builds a plan; a btw on the side
 a_define plan "M41 M42 M45 M46 M49 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.ndjson FAKE_CLAUDE_ASIDE_FIXTURE=@repo/btw_tasks.ndjson"
 a_boot_plan() {
   first_chat || return 1
@@ -370,7 +352,6 @@ a_plan_open() { ui_box plan-dismiss >/dev/null || { click_on plan-pill && wait_r
 a_M41() { # the progress chip opens the card: title, "All done", the steps with their marks
   a_plan_open || return 1
   a_reads 15 "$(cw)/plan-float" 'All? ?done' || return 1
-  # the finished steps are struck through, which garbles their OCR: a word of two steps stands for them
   a_reads 1 "$(cw)/plan-float" 'hoose|xplain' || return 1
   q plan.get "{\"node_id\":$(q node.list '{"project_id":1}' | jq '[.[]|select(.role=="assistant")]|last|.id')}" | jq -e 'length == 3 and all(.[]; .status == "completed")' >/dev/null ||
     { fail "plan.get does not hold three completed steps"; return 1; }
@@ -380,7 +361,7 @@ a_M42() { # Dismiss closes the card and leaves a "Progress · 3/3" line; the lin
   a_plan_open || return 1
   a_reads 6 plan-dismiss 'Dismiss' || return 1
   click_on plan-dismiss && wait_gone plan-float || { fail "Dismiss did not close the card and its chip"; return 1; }
-  a_reads 12 "$(cw)/plan-note" 'Progress.*3/3' || return 1 # the line stands where the plan was made, above the reply's text
+  a_reads 12 "$(cw)/plan-note" 'Progress.*3/3' || return 1
   click_on "$(cw)/plan-note" 0.1 0.5
   live_shot rows/M42-line.png
   wait_rest plan-dismiss || { fail "the Progress line did not open the card"; return 1; }
@@ -446,11 +427,10 @@ a_M40() { # Stop marks the tool it cut short "not run" (the turn waits on its ca
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() { # a model change says the next message re-reads the chat
-  keys -M ctrl m -m ctrl -s 800 k -s 300 -k Return # the picker opens on the chat's model (Haiku, last in the list): k is the one above
+  keys -M ctrl m -m ctrl -s 800 k -s 300 -k Return
   a_reads 15 "$(cw)/composer-box" 'cache|re-read' || return 1
 }
 
-# ---------------------------------------------------------------- group slow: one command that runs for 5 s
 a_define slow "M28" "FAKE_CLAUDE_FIXTURE=@fx/slow.ndjson FAKE_CLAUDE_DELAY_MS=2500"
 a_boot_slow() { first_chat && pointer_start; }
 a_M28() { # a running tool row ticks: its seconds change between two captures
@@ -464,7 +444,6 @@ a_M28() { # a running tool row ticks: its seconds change between two captures
   row_msg="the running Bash row changed by $d px in 1.6 s (ticking seconds)"
 }
 
-# ---------------------------------------------------------------- group cmd: a card for a Bash command
 a_define cmd "M36 M37" "FAKE_CLAUDE_FIXTURE=@fx/bashcard.ndjson"
 a_boot_cmd() { first_chat && pointer_start; }
 a_M36() { # r = deny and tell Claude why: Enter sends the text as the reason
@@ -486,7 +465,6 @@ a_M37() { # after the decision the row says "denied with a reply" and your words
   row_msg="the row says denied with a reply, and the words given stand under it"
 }
 
-# ---------------------------------------------------------------- group ask: a question card
 a_define ask "M38" "FAKE_CLAUDE_FIXTURE=@repo/ask.ndjson"
 a_boot_ask() { first_chat && pointer_start; }
 a_M38() { # 1-9 answers; the card becomes "You chose: X"
@@ -500,7 +478,6 @@ a_M38() { # 1-9 answers; the card becomes "You chose: X"
   row_msg="2 answered the question; the card became \"You chose: Blue\""
 }
 
-# ---------------------------------------------------------------- group apierr: a failed turn
 a_define apierr "M39" "FAKE_CLAUDE_FIXTURE=@repo/api_error.ndjson"
 a_boot_apierr() { first_chat && pointer_start; }
 a_M39() { # a failed turn is a quiet row with its reason and Retry
@@ -510,7 +487,6 @@ a_M39() { # a failed turn is a quiet row with its reason and Retry
   a_ocr_has 760x160+440+230 'Retry' || { fail "no Retry on the failed row: $OCR_TEXT"; return 1; }
 }
 
-# ---------------------------------------------------------------- group bigdiff: a Write of 20 lines behind a card
 a_define bigdiff "M35" "FAKE_CLAUDE_FIXTURE=@fx/bigdiff.ndjson"
 a_boot_bigdiff() { first_chat && pointer_start; }
 a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines"
@@ -525,7 +501,6 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
   row_msg="20-line Write: the card ends in \"... more lines\" and holds no tenth line"
 }
 
-# ---------------------------------------------------------------- group agents: a subagent strip
 a_define agents "M43 M44" "FAKE_CLAUDE_FIXTURE=@repo/subagent.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=@repo/subagent.ndjson"
 a_boot_agents() { first_chat && pointer_start; }
 agents_done() { q agent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
@@ -565,22 +540,17 @@ a_M44() { # the chip opens the list, its row the agent's window (read only); Esc
   row_msg="the list and the agent's window opened with its conversation, and closed again; the canvas is as before"
 }
 
-# ---------------------------------------------------------------- hover rows
-# The hover rows are painted a moment after the pointer arrives and only in part under the headless sway; a hover
-# drew 6-22 px of them and the presses on their buttons did not land in 3 of 3 runs, so a pass or a fail from them
-# would say nothing about the app. (rows.sh already records M14 and M17 as NOT-AUTOMATED for the same reason.)
 a_na M24 "step written and run three times: the reply's hover row drew 6 px (the row is painted a moment after the pointer and only partly under the headless sway), so a pass or a fail would say nothing about the app"
 a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of 3 runs (the row was not drawn when the press came)"
 
 a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in the thread
-  a_reads 15 "$(cw)" 'stopped.{1,4}[0-9lI]+ ?s' || return 1 # the tab says "stopped" without a time
+  a_reads 15 "$(cw)" 'stopped.{1,4}[0-9lI]+ ?s' || return 1
   row_msg="the thread shows the stopped turn's own row (\"stopped\" with its time)"
 }
 # a_tag_fill: the fill colour of the composer's mode tag square (N / I / R), read from a fresh capture.
 a_tag_fill() {
   a_wake
   capture "$live_work/tag.png" || return 1
-  # the tag's square ends 8 screen px (at 90 %) left of the `+`; a spot inside its right edge, off the letter
   local xy
   xy=$(at "$(cw)/composer-attach" 0 0.5) || return 1
   magick "$live_work/tag.png" -crop "1x1+$((${xy% *} - 11))+${xy#* }" -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6 | tr 'A-F' 'a-f'

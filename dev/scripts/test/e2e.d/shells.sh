@@ -37,7 +37,6 @@ live_start new_chat
 open_canvas || fail "the canvas did not open from the Hub"
 w0=win-$chat0
 
-# The turn ends and both commands run on: the line of each says so, and the fan's Shells button counts two.
 send "start two"
 two_run() { shells | jq -e 'length == 2 and all(.[]; .status == "running")' >/dev/null; }
 until_ok 15 two_run || fail "the turn did not leave two shells running: $(shells)"
@@ -45,7 +44,7 @@ until_ok 15 last_reply_done || fail "the turn did not end while its shells run"
 s1=$(shells | jq '.[0].id') s2=$(shells | jq '.[1].id')
 keys -k Escape
 wait_ui '.typing == null' || fail "Esc did not leave the composer"
-park  # else the pointer may rest on the line, and its tooltip covers the words read below
+park
 wait_still
 line=$(ui_names "/tool-$chat0-[0-9]+-0\$" | head -1)
 [ -n "$line" ] || fail "no line of the first command: $(ui_names "^$w0/")"
@@ -61,7 +60,6 @@ wait_still
 until_ok $patience reads side-panel '2 running' || fail "the list does not say \"2 running\""
 shot list
 
-# A row opens the shell's window: what it wrote, then what it writes. Stop ends it; nothing else is stopped.
 click_on side-row-0
 shell_win() { ui_jq -r '.windows[] | select(.kind == "Shell") | .mark'; }
 one_shell_win() { [ "$(shell_win | wc -l)" = 1 ]; }
@@ -85,7 +83,6 @@ no_shell_win() { [ -z "$(shell_win)" ]; }
 until_ok $patience no_shell_win || fail "the x did not close the shell's window"
 wait_still
 
-# The other one ends by itself: a quiet line offers to tell Claude. Once: the answer comes, the message is not drawn.
 echo 0 >"$live_work/tasks/b2.tmp" && mv "$live_work/tasks/b2.tmp" "$live_work/tasks/b2.end"
 until_ok $patience shell_is "$s2" done || fail "the second shell did not end by itself: $(shells)"
 wait_for "tell-$s2" 10 || fail "no \"Tell Claude\" for the shell that ended by itself"
@@ -102,10 +99,6 @@ wait_still
 [ "$(bubbles)" = "$bubbles_before" ] || fail "the message that told Claude is drawn as one of yours"
 shot told
 
-# A branch whose command still runs is deleted by `u`: it asks first. Esc keeps the branch; "leave" deletes it and the
-# command runs on, listed under Settings, Daemon, with a Stop.
-# From the first reply: a branch of the newest one goes on in the same process, this one gets its own. One `k` goes there,
-# past the message that told Claude, which is not drawn.
 reply1=$(last_reply)
 keys k -s 300 b
 wait_ui '[.windows[] | select(.kind == "Branch")] | length == 1' || fail "b opened no draft tile"

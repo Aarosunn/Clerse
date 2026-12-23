@@ -1,39 +1,16 @@
 #!/usr/bin/env bash
-# Headless performance measurement harness for Clerse (release build, median of 3 runs).
+# Performance of the release build in a private headless sway with the fake claude, motion on: the median of some runs.
 #
-# Usage:
-#   dev/scripts/tools/perf.sh <out.json> [scenario...]
+#   dev/scripts/tools/perf.sh <out.json> [scenario...]      default: all six
+#     idle       a small project, no input            stream   a reply of ~4000 tokens
+#     long-chat  400 messages, k/j end -> top -> end   drag     one of three long chats dragged across the canvas
+#     tiles-20   20 chats, 10 Views, a pan             zoom     two long replies, zoom keys to 200 % and back, twice
 #
-# Scenarios (default: all 6):
-#   idle       Live app + daemon on a small project, no input (~10 s).
-#   long-chat  One chat with 400 messages, tool rows and code blocks; k/j scroll end -> top -> end.
-#   tiles-20   20 chat tiles with 10 open Views; middle-button pan across the canvas.
-#   stream     Live app + daemon streaming ~4000 tokens from clerse-fake-claude.
-#   drag       Live app + daemon, three chats with long replies; one is dragged across the canvas (~10 s).
-#   zoom       Live app + daemon, one chat of two 800-chunk replies; zoom keys to 200%, back to 100%, twice.
-#
-# Output:
-#   - Writes <out.json> with per-scenario medians across PERF_RUNS (default 3) runs:
-#       ui_rss_kb.{end,peak}     (VmRSS at end and VmHWM peak of clerse, kB)
-#       daemon_rss_kb.{end,peak} (same for clerse-daemon, or null for fixture-only scenarios)
-#       frame_ms.{p50,p95,max,count} (render_ms spread + frame count from CLERSE_FRAME_STATS)
-#       startup_ms               (process start to first rendered frame, ms)
-#       gap_ms, cpu_ms_per_frame (additional FrameStats diagnostics)
-#       counts_per_frame         (views rendered, layouts, text shapes, primitives, allocations:
-#                                 unlike the times, they do not depend on the machine or its load)
-#   - Prints two tables to stdout, one line per scenario: times, then counts.
-#   dev/scripts/tools/perf-gate.sh compares such counts with a baseline, without a GPU or a daemon.
-#
-# Environment:
-#   PERF_RUNS       Runs per scenario for the median (default: 3).
-#   PERF_NO_BUILD   Set to 1 to skip `cargo build --release` when binaries already exist (they
-#                   report 0 allocations unless built with `--features clerse-ui/perf-counters`).
-#   PERF_BUILD      Set to 1 to force `cargo build --release` even if binaries exist.
-#   PERF_CAP_RUN    Path to cap-run wrapper (auto-detected under .runs/bin/cap-run).
-#   CARGO_TARGET_DIR Target directory for release binaries (default: <repo>/.target).
-#
-# Motion is kept ON (CLERSE_NO_MOTION is never set). Every scenario runs in a private headless
-# sway with private CLERSE_SOCKET / CLERSE_DATA_DIR / CLERSE_TRANSCRIPTS_DIR and fake claude only.
+# <out.json>, for each scenario: ui_rss_kb and daemon_rss_kb {end, peak} (the daemon's null for a fixture), frame_ms {p50, p95,
+# max, count}, startup_ms (process start to first frame), gap_ms, cpu_ms_per_frame, counts_per_frame. Two tables on stdout.
+# Env: PERF_RUNS (3); PERF_NO_BUILD=1 uses the binaries there are (0 allocations unless they were built with
+# --features clerse-ui/perf-counters); PERF_BUILD=1 builds in any case; PERF_CAP_RUN, the wrapper to run through
+# (.runs/bin/cap-run); CARGO_TARGET_DIR (<repo>/.target).
 set -euo pipefail
 
 if [ $# -lt 1 ]; then

@@ -40,6 +40,7 @@ None open.
 - The `refs/port-safe/*` refs (`git for-each-ref refs/port-safe | wc -l`) and 4 `archive/*` tags: delete or keep? (tour: old-refs)
 - Nine older previews: remove the ones already built? `docs/artifact/preview/previews.html` (tour: old-previews)
 - `ux-check.js` 104/107 at 1600x1000: Views tab tail gap 42 px (wanted about 16); message actions and version switcher time out, maybe a stale check. (tour: ux-checks)
+- Before the repo is published: the git history of the claude fixtures (commits before 2026-12-08's batch B4 of `api_error`, `aside_A`, `aside_deny`, `attach`, `bg_idle`, `btw_fork_notasks`, `btw_tasks`, `fork_at`, `multiturn`, `plan`, `plan_tasks`) still holds a `credential_expires_at`, a socket path, real rate-limit values and hook lines; the files themselves do not. Rewrite the history, or publish without it?
 
 ## To build
 Not questions, so not in the Tour.

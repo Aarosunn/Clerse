@@ -1,5 +1,4 @@
 # Builds Clerse from this checkout (no download): `cd dev/packaging && makepkg -f`.
-# The version comes from the workspace Cargo.toml, the only place it lives.
 
 _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -23,7 +22,6 @@ install=clerse.install
 
 build() {
   cd "$_root"
-  # Only the app and the daemon; never the fake CLIs or the tape tool.
   cargo build --release --locked --bin clerse --bin clerse-daemon
 }
 

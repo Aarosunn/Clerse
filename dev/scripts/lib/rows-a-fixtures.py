@@ -71,7 +71,7 @@ def tool_result(tid, content, patch=None, error=False, stdout=None, path=None):
     o["message"]["content"] = [block]
     o["tool_result_meta"] = [{"id": tid}]
     if patch is not None:
-        o["tool_use_result"] = {"filePath": path, "structuredPatch": patch}  # the daemon takes the edited file from here
+        o["tool_use_result"] = {"filePath": path, "structuredPatch": patch}
     elif stdout is not None:
         o["tool_use_result"] = {"stdout": stdout, "stderr": "", "interrupted": False}
     else:

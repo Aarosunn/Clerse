@@ -97,8 +97,7 @@ at() {
     '{ printf "%d %d\n", $1 + $3 * fx + dx, $2 + $4 * fy + dy }' <<<"$box"
 }
 
-# wait_rest NAME [seconds (DRIVE_STILL, 10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
-# An app that is behind (a loaded machine) also looks at rest: after a gesture or a key, wait for what it must change.
+# wait_rest NAME [seconds (10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
 wait_rest() {
   local i was='' now same=0
   wait_for "${1:?wait_rest NAME [seconds]}" || return
@@ -144,8 +143,8 @@ hold_to() {
 # drag_to NAME <NAME | DX,DY>: press on the first, glide to the second (or by DX,DY px), let go.
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
 
-# reads NAME REGEX: what is drawn in NAME's box, read by tesseract, matches REGEX (any case). UI text is light on dark:
-# negated and enlarged for it (reads_level: the greys to spread, for text that is dim). 1: ui_read holds what it reads instead; 2: it could not be read, and ui_read is empty.
+# reads NAME REGEX: what is drawn in NAME's box, read by tesseract, matches REGEX (any case); ui_read is what was read.
+# 1: it reads something else; 2: it could not be read, and ui_read is empty. reads_level: the greys to spread, for dim text.
 reads() {
   local box
   ui_read=

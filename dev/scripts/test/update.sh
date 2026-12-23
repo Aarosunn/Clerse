@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# The program is updated while it works: what a user sees of it.
+# The program is updated while it works: what a user sees of it. Exits 1 when a case fails.
 #
-#   dev/scripts/test/update.sh <out-dir> <folder of a newer build> [case...]
+#   dev/scripts/test/update.sh <out-dir> <folder of a newer build> [case...]      <out>/<case>/*.png
 #
-# Both builds are debug builds; the older one is the usual (lib/live.sh). The newer one is the same source (another first
-# migration would put the data aside) with a higher `version` in Cargo.toml: raise it, build, copy clerse, clerse-daemon
-# and clerse-fake-claude into a folder, put it back.
-# Each case installs the old build into a folder of its own, starts the app, puts the new files over the old ones
-# (renamed into place, as a package manager does) and starts the app again. Cases:
+# Both are debug builds; the older one is the usual (lib/live.sh). The newer one is the same source with a higher `version`
+# in Cargo.toml: raise it, build, copy clerse, clerse-daemon and clerse-fake-claude into a folder, put it back.
+# Each case starts the app from the old build, puts the new files over it (renamed into place, as a package manager
+# does) and starts the app again. Cases:
 #   idle       nothing runs: the new daemon takes over, nothing is said
-#   reply      a reply is on its way: the app says so and waits; the reply ends whole, then the new daemon starts by itself
+#   reply      a reply is on its way: the app says so and waits; it ends whole, then the new daemon starts by itself
 #   restart    the same, and "Restart now": the reply ends there, its text so far is kept
 #   window     the old window is still open when a new one starts: it says so
 #   same       the same version, built again: its daemon takes over too
-#   dev        the data is a database of a development build: put aside, said once, an empty canvas, the old file whole
-# <out>/<case>/*.png: what was on the screen. Exits 1 when a case fails.
+#   dev        the data is a development build's: put aside, said once, an empty canvas, the old file whole
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 top=${1:?usage: update.sh <out-dir> <folder of a newer build> [case...]}
@@ -33,7 +31,7 @@ put_in() { # <folder of a build>: its files over the installed ones
 version() { q daemon.version '{}' | jq -r .version; }
 version_is() { [ "$(version)" = "$1" ]; }
 daemons() { local p; for p in $(pgrep -u "$(id -u)" -x clerse-daemon); do tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "CLERSE_SOCKET=$CLERSE_SOCKET" && echo "$p"; done; }
-start() { # sway and the app, which starts the daemon itself
+start() {
   sway_start "$live_work" 1600 1000 1 live || return
   live_sway_pid=$sway_pid
   LIVE_ARGS=$live_work/project live_launch_ui || return
@@ -89,7 +87,7 @@ run_window() {
   LIVE_ARGS=$live_work/project live_launch_ui || return
   until_ok 8 version_is "$newer" || bad "daemon $(version)"
   until_ok 8 live_canvas_ready || bad "no canvas in the new window"
-  CLERSE_UI_MAP=$map # the old one, on the left
+  CLERSE_UI_MAP=$map
   until_ok 8 reads composer-status "newer version is running" || bad "the old window does not say what it is"
   live_shot both.png
   kill -0 "$old" && kill "$old" || bad "the old window died"

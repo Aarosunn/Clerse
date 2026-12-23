@@ -70,7 +70,6 @@ live_shot after.png
 [ "$(last | jq -r .status)" = done ] || bad "the last reply: $(last)"
 
 fill; live_stop_daemon term
-# It may refuse, with the reason; it may not break what is there.
 "$live_bin/clerse-daemon" >"$live_out/start-full.log" 2>&1 & pid=$!
 sleep 3; if kill -0 $pid 2>/dev/null; then echo "it starts on a full disk"; kill $pid; wait $pid; else echo "it does not start: $(tail -2 "$live_out/start-full.log")"; fi
 live_shot start-full.png
