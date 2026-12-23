@@ -65,14 +65,16 @@ Safety rules:
 
 ## Speed and memory
 
-<!-- v0.2.0: fill in every ____ below from the release measurement (dev/scripts/tools/perf.sh and measured memory), with machine and date. -->
-Measured on ____ on ____:
+Measured on 23 December 2026 on a laptop with an Intel i9-13900H, integrated graphics, 120 Hz output without a screen:
 
-| What | v0.2.0 |
-|---|---|
-| Start to first frame | ____ ms |
-| Time per frame while a reply streams (median / 95th percentile) | ____ / ____ ms |
-| Memory of the app / the daemon | ____ / ____ MB |
+| What | v0.1.0 | v0.2.0 |
+|---|---|---|
+| Start to first frame | 63 ms | 40 ms |
+| Work per frame while a reply streams | 2.2 ms | 0.75 ms |
+| Work per frame with 20 windows open | 4.4 ms | 0.53 ms |
+| Time between frames while a reply streams (median / 95th percentile) | 8.1 / 11.8 ms | 8.0 / 11.9 ms |
+| Memory of the app, idle / with 100 chats | 46 / 149 MB | 46 / 93 MB |
+| Memory of the daemon, idle, after 30 quiet seconds | 7.1 MB | 4.2 MB |
 
 A CLI process stays open after its reply, so that the next message starts sooner. Idle ones may use 4 GB together (the longest unused is closed first) and are closed after 1 hour. Both limits are daemon settings (`global/live_memory_mb`, `global/live_idle_secs`, see [`PROTOCOL.md`](docs/spec/PROTOCOL.md)); there is no control for them in the app yet.
 
