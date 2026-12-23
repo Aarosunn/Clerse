@@ -933,14 +933,15 @@ impl RenderOnce for Composer {
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
             .clone();
-        let moved = window.cached_view_offset(window.current_view());
-        let box_at = geo.boxed.get() + moved;
+        let place = window.cached_view_place(window.current_view());
+        let box_at = place.bounds(geo.boxed.get());
         let rem = window.rem_size();
         let grown = self.empty.unwrap_or(0.);
         let way = |from: f32, to: f32| from + (to - from) * grown;
         let pad_x = way(COMPOSER_PAD_X, EMPTY_PAD_X);
         // The row of controls ends where the box's padding starts.
-        let meter_right = box_at.right() - u(pad_x).to_pixels(rem).round() - geo.meter.get();
+        let meter_right =
+            box_at.right() - u(pad_x).to_pixels(rem).round() - geo.meter.get() * place.scale;
         let ctx_at = gpui::point(
             meter_right + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),

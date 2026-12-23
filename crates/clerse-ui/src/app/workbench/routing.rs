@@ -174,7 +174,7 @@ impl Workbench {
             else {
                 return false;
             };
-            let seen = seen + window.cached_view_offset(view.entity_id());
+            let seen = window.cached_view_place(view.entity_id()).bounds(seen);
             let (x, y) = (f32::from(seen.origin.x), f32::from(seen.origin.y));
             let (w, h) = crate::canvas::paint::size_f(seen.size);
             let within = |a: f32, len: f32, lo: f32, room: f32, spare: f32| {
@@ -250,7 +250,7 @@ impl Workbench {
                 return None;
             }
             let at = view.read(cx).card_shows(*self.rows_of(win).get(item)?)?;
-            Some(at + window.cached_view_offset(view.entity_id()))
+            Some(window.cached_view_place(view.entity_id()).bounds(at))
         });
         if let Some(at) = card.filter(|_| !fits) {
             let drawn = self.drawn_camera();

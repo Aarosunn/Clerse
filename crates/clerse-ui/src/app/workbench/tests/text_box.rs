@@ -415,6 +415,38 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     }
 }
 
+/// Other Views come while a new note is on its way, before its answer and before its own event: the
+/// keys and the words go to the note that was made for the click.
+#[gpui::test]
+fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
+    for own_first in [false, true] {
+        let (wb, cx) = open_said(cx);
+        let row = crate::app::ui_state::AttachRow::Note;
+        wb.update_in(cx, |t, w, cx| t.attach_row(row, w, cx));
+        draw(cx);
+        let made = asks(&wb, cx);
+        let Call::ViewCreate { item, .. } = &made else {
+            panic!("{made:?}")
+        };
+        cx.simulate_input("on");
+        // One another window made, as empty as this one.
+        view_answer(&wb, cx, a_view(3, item.clone()));
+        cx.simulate_input("e ");
+        if own_first {
+            view_answer(&wb, cx, a_view(4, item.clone()));
+        }
+        cx.simulate_input("t");
+        answer(&wb, cx, &made, Ok(json!(a_view(4, item.clone()))));
+        cx.simulate_input("wo");
+        let text = |cx: &mut VisualTestContext, view| {
+            let win = crate::viewer::view_win(view);
+            wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx))
+        };
+        assert_eq!(text(cx, 4).as_deref(), Some("one two"), "{own_first}");
+        assert_eq!(text(cx, 3).as_deref(), Some(""), "{own_first}");
+    }
+}
+
 /// Chats 1 and 4, with 1 selected.
 fn open_both(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_said(cx);

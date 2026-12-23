@@ -326,8 +326,8 @@ impl NoteEditor {
 
     /// Where the text is in the window now.
     pub fn on_screen(&self, window: &Window) -> Bounds<Pixels> {
-        let moved = self.view.map(|view| window.cached_view_offset(view));
-        self.bounds + moved.unwrap_or_default()
+        let place = self.view.map(|view| window.cached_view_place(view));
+        place.unwrap_or_default().bounds(self.bounds)
     }
 
     /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
