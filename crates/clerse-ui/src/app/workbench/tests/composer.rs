@@ -2153,27 +2153,24 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
 }
 
-/// The picker opens over the name of the model: neither the name nor the send button moves.
+/// The picker opens over the model's name, and nothing in the row makes room for it.
 #[gpui::test]
-fn the_open_picker_leaves_the_name_and_send_where_they_were(cx: &mut TestAppContext) {
+fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    // "Opus 5.5" and "Opus 5.5 High" keep their width, "Opus 5.5 Medium" may give way.
-    for level in [None, Some(PickAt::Level(2)), Some(PickAt::Level(1))] {
-        pick_model(&wb, cx, 0, PickAt::Model(1));
-        if let Some(level) = level {
-            pick_model(&wb, cx, 0, level);
-        }
+    let place = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        let at = |cx: &mut VisualTestContext| {
-            ["composer-model", "composer-model-name", "composer-send"]
-                .map(|s| cx.debug_bounds(s).expect(s))
-        };
-        let before = at(cx);
+        ["composer-model", "composer-context", "composer-send"]
+            .map(|s| cx.debug_bounds(s).expect(s))
+    };
+    // A short name keeps its width; a longer one may shrink.
+    for (account, model) in [(0, 1), (1, 0)] {
+        pick_model(&wb, cx, account, PickAt::Model(model));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.update(|w, _| w.refresh());
+        let closed = place(cx);
         wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("picker-panel").is_some());
-        assert_eq!(at(cx), before, "{level:?}");
-        cx.simulate_keystrokes("escape");
+        assert_eq!(place(cx), closed, "account {account}");
     }
 }

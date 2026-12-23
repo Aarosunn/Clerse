@@ -346,6 +346,11 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 19:40, owner: "one process may use up to 10$ also ok on the touch test if its safe". Long real Claude sessions go through `.runs/bin/real-claude-long` ($10 for one process, never more than what is left of the run's $50; `--left` prints it). Touch test: `~/.claude-2/settings.json` is a regular file; only its time is set, contents neither read nor changed, and the old time is put back.
 - 19:30: CX2 parts 2 and 3 on main (`f36428b5`, 3,032 tests): 15 of the first 16 candidates fixed, two typing faults of the app sessions fixed.
 
+- 19:50, owner: feel first now ("could we focus more on that for now then purely on speed and reliability afterwards"): FEEL1 (chat, L5, `v020-FEEL1`) and FEEL2 (Hub, pages, last animations, L13, `v020-FEEL2`) run, feel expected done about 21:30; CX4 moves to L4 (about 20:20), then only reliability and speed.
+- **Owner, 19:52, to do before the end (23 Dec evening, after the last feature change; phase 5):** go through the feature map (`docs/artifact/map/map-data.js`) thoroughly: every feature against the app and the parity list (`.runs/tmp/E/data/parity.toml`), `in`, `ver`, text, missing features, planned ones that are done, outdated pictures and demos (`pictures/capture.cjs`, `map-demos.js`); then `docs/README.md`, republish with the Clerse Artifact.
+
+- 20:00 review (owner): reliability is furthest behind for its weight (about 90 %), speed 87, cleanup 70, feel 97 with the new findings of real use. Running: FEEL1 (L5), FEEL2 (L13; part 1 in the check), H4 (L15: allocation counts rose 8 and 11 %, not merged; by 20:35 or tomorrow), F22 (L7: coloured output freezes the app, must-fix, by 20:40), CX sessions with the fakes. Start at about 20:20: CX4 (L4, typed text kept over a close), CX3 (L12, Codex driver and approvals); at 21:10 on claude2: CX5 (L7 after F22, hung CLI), long real Claude workflows; C2's last files and more reliability after 21:30.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

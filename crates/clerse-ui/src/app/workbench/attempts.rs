@@ -125,7 +125,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let text = back.as_ref().unwrap_or(&old);
-        let editor = cx.new(|cx| NoteEditor::field(text, message_field(), window, cx));
+        let editor = cx.new(|cx| NoteEditor::field(text, message_field(mode), window, cx));
         let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
             NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
             NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),

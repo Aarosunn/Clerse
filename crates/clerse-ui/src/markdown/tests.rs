@@ -468,3 +468,12 @@ fn a_cut_leaves_open_what_may_still_change() {
         "a definition holds for all"
     );
 }
+
+#[test]
+fn a_message_of_yours_stands_as_written() {
+    let text = "Fix **this**:\n- a\n    b\n\n# log\n`x` <br>";
+    assert_eq!(written(text), vec![p(vec![t(text)])]);
+    let ends = "\r\n  a\r\n\tb\n\n";
+    assert_eq!(written(ends), vec![p(vec![t("  a\n    b")])]);
+    assert_eq!(written(" \n"), vec![]);
+}

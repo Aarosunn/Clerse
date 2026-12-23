@@ -12,6 +12,9 @@ const PARSED_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type ParseKey = (NodeId, usize);
 
+/// The piece that is a message of yours: shown as written.
+const WRITTEN: usize = usize::MAX;
+
 struct ParseEntry {
     streaming: bool,
     /// Of the source, not the source: that is in the model, and most of it once more in `blocks`. In
@@ -78,7 +81,11 @@ impl ParseCache {
         let (blocks, cut) = if streaming {
             markdown::parse_on(text, known.as_ref().map(|(b, c, _)| (&b[..], *c)))
         } else {
-            (markdown::parse(text, false), Cut::default())
+            let read = match piece {
+                WRITTEN => markdown::written(text),
+                _ => markdown::parse(text, false),
+            };
+            (read, Cut::default())
         };
         let blocks = Blocks::from(blocks);
         let entry = ParseEntry {
@@ -137,7 +144,12 @@ thread_local! {
     static PARSED: std::cell::RefCell<ParseCache> = Default::default();
 }
 
-/// `markdown::parse`, remembered per node and piece (`reply_pieces`; 0 for a message of yours)
+/// `markdown::written` of message `id` of yours, remembered like [`parsed`].
+pub(super) fn written_by_you(id: NodeId, text: &str) -> Blocks {
+    parsed(id, WRITTEN, text, false)
+}
+
+/// `markdown::parse`, remembered per node and piece (`reply_pieces`)
 /// while its text and streaming flag are unchanged: a streaming reply parses only the end of its last
 /// piece on each delta ([`Cut`]) and overwrites its streaming entry in place when finished. Swept at the
 /// end of each [`derive`] so cleared/closed/deleted messages are dropped immediately, and LRU

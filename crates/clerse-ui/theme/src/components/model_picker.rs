@@ -182,6 +182,8 @@ impl RenderOnce for ModelPicker {
             )
             .with_priority(2),
         );
+        // No flex box: one measures a name that may shrink as if it had none, and the row then gives
+        // it no room.
         (div().relative().min_w_0())
             .child(self.anchor)
             .children(backdrop)
