@@ -367,6 +367,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 00:16 on the 23rd: main c78a37f8 (Codex review 4 findings 5 to 8, 3110 tests; last feel part, 2092 tests). Still building until 01:10: findings 1 to 4 (L12, `v020-REV4A`) and F57, the old model after a chat moved in another window (L4, `v020-F57`). Decided by the owner at 00:13: both changes to "Always allow" (item 12 of `.runs/tmp/MORNING.md`), built from 04:00. No question to the owner is open.
 
+- **Rule from the owner, 00:36 on the 23rd:** when this account's week reaches 95 %, claude2 takes over most of the running of the speed measurements and the builds (`.runs/run3/launch`, Opus 5.6; `.runs/tmp/BENCH/README.md` has every command). This session then only merges to main, decides and answers the owner. Real Claude, Codex and compile limits stay the same.
+- 00:36: main db942057 has all eight findings of Codex review 4 and F57. Behaviour pass 164 of 165, the one failure (C9) was its measurement, corrected in dev/scripts. **The 02:00 comparison measures `db94205761918cb55c952c189608f4d283d2a376` if its build is in `.runs/tmp/BENCH/new/INFO`**, else ede16ac5 (copy in `BENCH/new-ede16ac5`). Until 01:36 free tests: soak, two windows, break.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
