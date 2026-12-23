@@ -254,7 +254,7 @@ After a daemon crash mid-turn, `streaming` nodes become `error` (`daemon_restart
 3. `node.list` to load the tree; keep order after events by the same preorder rule (siblings and roots by id; a node with a missing parent is a root, `clerse_protocol::preorder`).
 4. `branch.create {project_id, parent_id}` returns a draft (skip to 5 to add a child to an answered node).
 5. `turn.send {node_id, prompt}` returns `TurnStarted`; `node_created` / `node_updated` follow.
-6. `assistant_delta` streams text, `thinking_delta` thinking; `tool_use` / `tool_result` report tool calls. Both streams are kept in memory and saved at each block end, tool call and turn end, not per delta (a clean shutdown saves it; a crash loses what came since the last save); a `node.list` has them up to now.
+6. `assistant_delta` streams text, `thinking_delta` thinking; `tool_use` / `tool_result` report tool calls. Both streams are kept in memory and saved every 5 s while they come, at each block end, tool call and turn end, not per delta (a clean shutdown saves it; a crash loses at most the last 5 s); a `node.list` has them up to now.
 7. A tool needing approval raises a `control_request` and the turn pauses; any client answers with `permission.respond`; every subscribed client gets `permission_resolved`; the turn continues.
 8. `result` arrives with final text, cost, `session_id`; then `node_updated` carries the finished assistant node (`done` or `error`): treat it as authoritative over locally accumulated deltas.
 

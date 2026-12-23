@@ -39,7 +39,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui`.
 
-**Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A request for approval (`can_use_tool` from Claude, an approval request from Codex or Antigravity) becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
+**Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved every 5 s while it comes, at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A request for approval (`can_use_tool` from Claude, an approval request from Codex or Antigravity) becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
 **Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 10) in all, branches counted; over either, `busy`, never queued (ADR 0008). Agents a chat starts have their own cap, `global/max_agents` (default 3, ADR 0031). Idle processes are parked while they use at most `global/live_memory_mb` together (default 4096, longest unused killed first), each for `global/live_idle_secs` (default 3600; ADR 0009). One that runs a command or an agent in the background is not idle. The app has no control for the two limits.
 
@@ -112,6 +112,6 @@ Not allowed:
 
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" holds for the workspace, so it also covers its other chats.
 - Background commands keep their CLI process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
-- A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
+- A crash loses at most the last 5 s of streaming text; soft-deleted branches and btws are never purged.
 - A multi-select question takes one answer; Cost in dollars is Claude only (Codex and Antigravity tell tokens at most).
 - Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

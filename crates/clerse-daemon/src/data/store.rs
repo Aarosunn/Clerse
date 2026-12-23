@@ -46,6 +46,7 @@ use schema::schema_version;
 use schema::{MIGRATIONS, migrate, refuse_foreign, refuse_newer};
 use settings::mark_head_on;
 pub use shells::ShellEnd;
+use tokio::sync::Notify;
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -54,14 +55,16 @@ pub type DbResult<T> = rusqlite::Result<T>;
 // log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
 pub struct Store {
     conn: Mutex<Connection>,
-    /// What of a node is newer than its row: the text of a streaming one (deltas since the last
-    /// save; backend item 11), all of one whose save failed. Node reads overlay it, `save_node`
+    /// What of a node is newer than its row: the text of a streaming one since its last save, all of
+    /// one whose save failed. Node reads overlay it, `save_node`
     /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     /// As `live_text`, the text of a running btw since its last save; `save_aside` drops it.
     live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
+    /// See [`Store::text_waits`].
+    text_waits: Notify,
     /// See [`Store::put_aside`].
     put_aside: Mutex<Option<PathBuf>>,
 }
@@ -116,6 +119,7 @@ impl Store {
             live_text: Mutex::default(),
             live_asides: Mutex::default(),
             late: Mutex::default(),
+            text_waits: Notify::default(),
             put_aside: Mutex::default(),
         })
     }

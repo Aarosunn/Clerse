@@ -11,6 +11,8 @@ use clerse_protocol::{
     Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
     ToolPermission,
 };
+use std::sync::Arc;
+use std::time::Duration;
 
 pub(crate) fn save(app: &App, node: &Node) {
     if let Err(e) = app.store.save_node(node) {
@@ -31,11 +33,28 @@ pub(crate) fn start_text(app: &App, node: &mut Node) {
     }
 }
 
+/// How long text that runs is in memory only, at most.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// Saves the text of the replies and btws that run every [`SAVE_EVERY`]: a crash loses no more. Asleep
+/// while nothing comes.
+pub(crate) async fn save_running(app: Arc<App>) {
+    loop {
+        app.store.text_waits().notified().await;
+        loop {
+            tokio::time::sleep(SAVE_EVERY).await;
+            match app.store.save_live_text() {
+                Ok(()) => break,
+                Err(e) => eprintln!("clerse-daemon: could not save the text that runs: {e}"),
+            }
+        }
+    }
+}
+
+/// The store keeps the piece in memory, for reads and for [`save_running`].
 pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
-    // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
-    // the row is written at block end, on tools and when the reply ends.
     app.store.append_live_text(node.id, &t, &node.content.text);
     app.emit(
         node.project_id,
@@ -268,4 +287,53 @@ pub(crate) fn notice(app: &App, project: ProjectId, text: String) {
         reason: None,
     };
     app.emit(project, error);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::store::Store;
+    use clerse_protocol::{NodeStatus, Role};
+    use rusqlite::Connection;
+
+    /// 1200 pieces in a minute, then none: the row, which is what a crash leaves, is never more than
+    /// 5 s behind, and is written about every 5 s.
+    #[tokio::test(start_paused = true)]
+    async fn the_text_that_runs_is_in_the_row_soon_with_few_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let store = Store::open(&path).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let running = NodeStatus::Streaming;
+        let node = store.insert_node(project, None, Role::Assistant, running, Default::default());
+        let mut node = node.unwrap();
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE writes (id INTEGER);
+             CREATE TRIGGER count AFTER UPDATE ON nodes
+             BEGIN INSERT INTO writes VALUES (NEW.id); END",
+        )
+        .unwrap();
+        let number = |sql: &str| raw.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        let writes = || number("SELECT count(*) FROM writes");
+        let stored =
+            || number("SELECT length(json_extract(content_json, '$.text')) FROM nodes") as usize;
+        let app = App::for_test(store);
+        app.spawn(save_running(app.clone()));
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(writes(), 0);
+        for n in 1..=1200_usize {
+            push_text(&app, &mut node, "x".into());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if n > 101 {
+                assert!(n - stored() <= 101, "{n}: {}", stored());
+            }
+        }
+        tokio::time::sleep(SAVE_EVERY).await;
+        assert_eq!(stored(), 1200, "the last pieces too");
+        assert!((11..=13).contains(&writes()), "{}", writes());
+        let before = writes();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(writes(), before);
+    }
 }
