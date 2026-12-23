@@ -6,7 +6,7 @@ use crate::chat::note_editor::{NoteEditor, NoteEvent};
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
-    unsaved: bool,
+    agreed: String,
     _sub: Subscription,
 }
 
@@ -15,13 +15,29 @@ impl ThreadWindow {
         Some(self.note.as_ref()?.editor.read(cx).text().to_string())
     }
 
+    pub(crate) fn note_edit(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let s = self.note.as_ref()?;
+        Some((s.agreed.clone(), s.editor.read(cx).text().to_string()))
+    }
+
+    pub(crate) fn follow_note(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        let shown = s.editor.read(cx).text();
+        if s.agreed == text || (shown != text && shown != s.agreed) {
+            return;
+        }
+        s.agreed = text.into();
+        s.editor.update(cx, |e, cx| e.set_text(text, cx));
+    }
+
     pub fn note_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
         Some(self.note.as_ref()?.editor.read(cx).focus.clone())
     }
 
     pub fn fill_note(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.note {
-            s.unsaved = true;
             s.editor.update(cx, |e, cx| {
                 e.fill(text);
                 cx.notify();
@@ -64,16 +80,11 @@ impl ThreadWindow {
             window.defer(cx, move |w, cx| on(WinEvent::NoteMade(win), w, cx));
         }
         let scroll = self.scroll.clone();
-        let slot = self.note.get_or_insert_with(|| {
+        self.note.get_or_insert_with(|| {
             let editor = cx.new(|cx| NoteEditor::new(&text, Some(scroll), window, cx));
-            let _sub = cx.subscribe_in(&editor, window, move |t, _, ev, w, cx| {
+            let _sub = cx.subscribe_in(&editor, window, move |_, _, ev, w, cx| {
                 let event = match ev {
-                    NoteEvent::Edited => {
-                        if let Some(s) = t.note.as_mut() {
-                            s.unsaved = true;
-                        }
-                        WinEvent::NoteEdited(win)
-                    }
+                    NoteEvent::Edited => WinEvent::NoteEdited(win),
                     NoteEvent::Blurred => WinEvent::NoteBlurred(win),
                     NoteEvent::Submitted | NoteEvent::Cancelled => return,
                 };
@@ -82,16 +93,10 @@ impl ThreadWindow {
             });
             NoteSlot {
                 editor,
-                unsaved: false,
+                agreed: text,
                 _sub,
             }
         });
-        if slot.unsaved && slot.editor.read(cx).text() == text {
-            slot.unsaved = false;
-        }
-        if !slot.unsaved {
-            slot.editor.update(cx, |e, cx| e.set_text(&text, cx));
-        }
     }
 
     pub(super) fn note_body(&self) -> AnyElement {

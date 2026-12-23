@@ -798,6 +798,7 @@ impl Workbench {
                 }
             });
         }
+        self.follow_notes(cx);
         cx.notify();
     }
 }
