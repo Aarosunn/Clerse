@@ -1,0 +1,262 @@
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::Path;
+use std::process::Stdio;
+use tokio::process::Command;
+
+const NAMES_PROGRAMS: &str = r"^(filter|lfs\.extension)\.";
+
+pub(super) async fn status(root: &Path) -> Option<Vec<u8>> {
+    let config = git(root)
+        .args(["config", "--show-scope", "-z", "--get-regexp"])
+        .arg(NAMES_PROGRAMS)
+        .output()
+        .await
+        .ok()?;
+    if !matches!(config.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    let out = git(root)
+        .args(folder_filters_off(&config.stdout)?)
+        .args(["status", "--porcelain=v1", "-z"])
+        .args(["--untracked-files=all", "--no-renames"])
+        .arg("--ignore-submodules=dirty")
+        .output()
+        .await
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn git(root: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(root);
+    git.args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
+    git.env("GIT_NO_LAZY_FETCH", "1");
+    git.stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    git
+}
+
+fn folder_filters_off(config: &[u8]) -> Option<Vec<OsString>> {
+    let mut users: HashMap<&[u8], &[u8]> = HashMap::new();
+    let mut folders: BTreeSet<&[u8]> = BTreeSet::new();
+    let mut fields = config.split(|b| *b == 0);
+    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+        let end = entry.iter().position(|b| *b == b'\n');
+        let (key, value) = entry.split_at(end.unwrap_or(entry.len()));
+        if matches!(scope, b"system" | b"global" | b"command") {
+            users.insert(key, value);
+        } else if key.starts_with(b"lfs.") || key.contains(&b'=') {
+            return None;
+        } else {
+            folders.insert(key);
+        }
+    }
+    let set = folders.into_iter().flat_map(|key| {
+        let value = match users.get(key) {
+            Some([_, value @ ..]) => [b"=", value].concat(),
+            Some([]) => vec![],
+            None => b"=".to_vec(),
+        };
+        ["-c".into(), OsString::from_vec([key, &value].concat())]
+    });
+    Some(set.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+    use tempfile::TempDir;
+
+    struct Repo {
+        dir: TempDir,
+        root: PathBuf,
+        mark: PathBuf,
+    }
+
+    impl Repo {
+        fn new() -> Repo {
+            let dir = tempfile::tempdir().unwrap();
+            let (root, mark) = (dir.path().join("repo"), dir.path().join("mark"));
+            let repo = Repo { dir, root, mark };
+            repo.init(&repo.root);
+            repo
+        }
+
+        fn init(&self, at: &Path) {
+            std::fs::create_dir(at).unwrap();
+            self.git(at, &["init", "-q"]);
+            std::fs::write(at.join(".gitattributes"), "* filter=x\n").unwrap();
+            std::fs::write(at.join("kept"), "kept\n").unwrap();
+            self.commit(at);
+        }
+
+        fn commit(&self, at: &Path) {
+            self.git(at, &["add", "."]);
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            self.git(at, &[&who[..], &["commit", "-qm", "a"]].concat());
+        }
+
+        fn git(&self, at: &Path, args: &[&str]) -> String {
+            let out = std::process::Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", self.dir.path().join("none"))
+                .arg("-C")
+                .arg(at)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        }
+
+        fn marks(&self) -> String {
+            format!("touch '{}'; cat", self.mark.display())
+        }
+
+        fn age(&self, file: &str, secs: u64) {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(self.root.join(file));
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+            file.unwrap().set_modified(at).unwrap();
+        }
+
+        async fn runs_only_with_plain_git(&self, file: &str) -> Option<Vec<u8>> {
+            self.age(file, 1000);
+            let plain = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&self.root)
+                .arg("status")
+                .stdin(Stdio::null())
+                .output();
+            plain.unwrap();
+            assert!(self.mark.exists(), "the trap does not work");
+            std::fs::remove_file(&self.mark).unwrap();
+            self.age(file, 2000);
+            let listed = status(&self.root).await;
+            assert!(!self.mark.exists(), "the folder's program ran");
+            listed
+        }
+    }
+
+    #[tokio::test]
+    async fn a_filter_of_the_folder_does_not_run_and_the_list_is_still_there() {
+        for (key, included) in [("clean", false), ("process", false), ("clean", true)] {
+            let repo = Repo::new();
+            let key = format!("filter.x.{key}");
+            if included {
+                repo.git(&repo.root, &["config", "include.path", "more"]);
+                let set = ["config", "-f", ".git/more", &key, &repo.marks()];
+                repo.git(&repo.root, &set);
+            } else {
+                repo.git(&repo.root, &["config", &key, &repo.marks()]);
+            }
+            repo.git(&repo.root, &["config", "filter.x.required", "true"]);
+            std::fs::write(repo.root.join("new"), "new").unwrap();
+            let listed = repo.runs_only_with_plain_git("kept").await;
+            assert_eq!(listed.unwrap(), b"?? new\0", "{key} {included}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_filter_of_a_worktree_does_not_run() {
+        let repo = Repo::new();
+        let on = ["config", "extensions.worktreeConfig", "true"];
+        repo.git(&repo.root, &on);
+        let set = ["config", "--worktree", "filter.x.clean", &repo.marks()];
+        repo.git(&repo.root, &set);
+        let listed = repo.runs_only_with_plain_git("kept").await;
+        assert_eq!(listed.unwrap(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_filter_of_a_submodule_does_not_run() {
+        let repo = Repo::new();
+        let sub = repo.root.join("sub");
+        repo.init(&sub);
+        repo.commit(&repo.root);
+        repo.git(&sub, &["config", "filter.x.clean", &repo.marks()]);
+        let listed = repo.runs_only_with_plain_git("sub/kept").await;
+        assert_eq!(listed.unwrap(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_hook_of_the_folder_does_not_run() {
+        let repo = Repo::new();
+        let hook = repo.root.join(".git/hooks/post-index-change");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{}\n", repo.marks())).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let listed = repo.runs_only_with_plain_git("kept").await;
+        assert_eq!(listed.unwrap(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_missing_object_is_not_fetched_with_a_program_of_the_folder() {
+        let repo = Repo::new();
+        let tree = repo.git(&repo.root, &["rev-parse", "HEAD^{tree}"]);
+        let (dir, name) = tree.trim().split_at(2);
+        let object = repo.root.join(".git/objects").join(dir).join(name);
+        std::fs::remove_file(object).unwrap();
+        for (key, value) in [
+            ("url", "/"),
+            ("promisor", "true"),
+            ("uploadpack", &repo.marks()),
+        ] {
+            let key = format!("remote.origin.{key}");
+            repo.git(&repo.root, &["config", &key, value]);
+        }
+        assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_filter_whose_name_cannot_be_switched_off_means_no_list() {
+        let repo = Repo::new();
+        std::fs::write(repo.root.join(".gitattributes"), "* filter=a=b\n").unwrap();
+        repo.git(&repo.root, &["config", "filter.a=b.clean", &repo.marks()]);
+        assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
+    }
+
+    #[tokio::test]
+    async fn changed_new_and_deleted_files_are_listed() {
+        let repo = Repo::new();
+        std::fs::write(repo.root.join("gone"), "gone").unwrap();
+        repo.commit(&repo.root);
+        std::fs::remove_file(repo.root.join("gone")).unwrap();
+        std::fs::write(repo.root.join("kept"), "changed").unwrap();
+        std::fs::create_dir(repo.root.join("dir")).unwrap();
+        std::fs::write(repo.root.join("dir/new"), "new").unwrap();
+        let listed = status(&repo.root).await.unwrap();
+        assert_eq!(listed, b" D gone\0 M kept\0?? dir/new\0");
+    }
+
+    #[test]
+    fn the_users_own_filters_stay_also_where_the_folder_names_the_same_one() {
+        let off = |config: &str| folder_filters_off(config.as_bytes());
+        let users = "global\0filter.lfs.clean\ngit-lfs clean -- %f\0\
+             system\0filter.lfs.required\0global\0lfs.extension.a.clean\nmine\0";
+        assert_eq!(off(users).unwrap(), Vec::<OsString>::new());
+        let folders = "local\0filter.lfs.clean\nother\0local\0filter.lfs.required\nfalse\0\
+             worktree\0filter.it's \"x\".process\nother\0";
+        let want = [
+            "-c",
+            "filter.it's \"x\".process=",
+            "-c",
+            "filter.lfs.clean=git-lfs clean -- %f",
+            "-c",
+            "filter.lfs.required",
+        ];
+        assert_eq!(off(&format!("{users}{folders}")).unwrap(), want);
+    }
+
+    #[test]
+    fn a_program_the_folder_names_for_git_lfs_means_no_list() {
+        let config = b"local\0lfs.extension.a.clean\nother\0";
+        assert_eq!(folder_filters_off(config), None);
+    }
+}
