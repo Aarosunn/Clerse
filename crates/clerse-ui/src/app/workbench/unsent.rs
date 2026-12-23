@@ -1,4 +1,5 @@
-//! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left goes back.
+//! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left
+//! goes back.
 
 use std::path::PathBuf;
 use std::time::Duration;

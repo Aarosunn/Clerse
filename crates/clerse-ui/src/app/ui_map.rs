@@ -1,6 +1,6 @@
 //! `CLERSE_UI_MAP=<path>`: a map of the last drawn frame, by which scripts find what they click
-//! (`dev/scripts/lib/drive.sh`). In window px; of a mark `x`, `y`, `w`, `h` are the part that shows (0: scrolled
-//! or clipped away), `bounds` the whole box.
+//! (`dev/scripts/lib/drive.sh`). In window px; of a mark `x`, `y`, `w`, `h` are the part that shows
+//! (0: scrolled or clipped away), `bounds` the whole box.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

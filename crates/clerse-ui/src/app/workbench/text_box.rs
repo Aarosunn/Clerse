@@ -1,4 +1,5 @@
-//! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they are for.
+//! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
+//! are for.
 
 use super::*;
 use crate::chat::queue::Message;

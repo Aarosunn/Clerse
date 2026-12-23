@@ -52,7 +52,8 @@ impl Workbench {
         }
     }
 
-    /// No Esc ([`Self::focus_canvas`]), which answers what waits: it declines a question, drops a new name.
+    /// No Esc ([`Self::focus_canvas`]), which answers what waits: it declines a question, drops a
+    /// new name.
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         if let Some(l) = self.live_mut() {

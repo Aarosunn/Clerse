@@ -297,7 +297,8 @@ impl Workbench {
         l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
-        // The selection followed a turn that just started onto its reply: the window follows the stream.
+        // The selection followed a turn that just started onto its reply: the window follows the
+        // stream.
         let followed =
             moved && l.model.followed.is_some() && now.and_then(|(_, n)| n) == l.model.followed;
         if followed {

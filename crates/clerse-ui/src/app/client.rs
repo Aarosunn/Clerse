@@ -1,4 +1,5 @@
-//! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR 0036.
+//! The socket to the daemon. Which daemon it goes on with: ADR 0027; one that stands still: ADR
+//! 0036.
 
 mod writer;
 
@@ -493,7 +494,8 @@ fn read_loop(
                     return "window closed".into();
                 }
             }
-            // Its size only: it can hold the values of a folder's variables, which stand in no log (ADR 0032).
+            // Its size only: it can hold the values of a folder's variables, which stand in no log
+            // (ADR 0032).
             Err(e) => eprintln!(
                 "clerse: a daemon line of {} bytes does not read: {e}",
                 line.len()

@@ -1,4 +1,5 @@
-//! What a chat's composer has open and picked (ADR 0006 section 1; a pick without a text: ADR 0036).
+//! What a chat's composer has open and picked (ADR 0006 section 1; a pick without a text: ADR
+//! 0036).
 
 use std::collections::{HashMap, HashSet};
 

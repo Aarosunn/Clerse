@@ -97,7 +97,8 @@ impl Workbench {
                 return;
             }
         }
-        // gpui: what changes while a frame is drawn is not drawn before the next input (`invalidate_view`).
+        // gpui: what changes while a frame is drawn is not drawn before the next input
+        // (`invalidate_view`).
         cx.defer_in(window, |t, w, cx| t.follow_keys(w, cx));
     }
 

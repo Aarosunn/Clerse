@@ -1,5 +1,5 @@
-//! The window runs on the Vulkan driver of the display's GPU alone: by itself the loader maps every installed
-//! one (`VK_LOADER_DRIVERS_SELECT`,
+//! The window runs on the Vulkan driver of the display's GPU alone: by itself the loader maps every
+//! installed one (`VK_LOADER_DRIVERS_SELECT`,
 //! <https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderInterfaceArchitecture.md>).
 //! `CLERSE_GPU`: `any` keeps them all; `intel`, `amd`, `nvidia` or `nouveau` picks one.
 

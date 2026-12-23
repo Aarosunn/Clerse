@@ -1,6 +1,6 @@
-//! Boxy connection lines. *Bands* are columns of windows (overlapping x-ranges), *gutters* the free strips
-//! between them: a line runs down a *lane* of a gutter and crosses a band on a *track* between its windows.
-//! Two lines whose ends swap their order within one gutter have to cross.
+//! Boxy connection lines. *Bands* are columns of windows (overlapping x-ranges), *gutters* the free
+//! strips between them: a line runs down a *lane* of a gutter and crosses a band on a *track*
+//! between its windows. Two lines whose ends swap their order within one gutter have to cross.
 
 use crate::canvas::scene::Rect;
 

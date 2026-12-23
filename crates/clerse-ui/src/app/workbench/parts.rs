@@ -1,5 +1,5 @@
-//! gpui renders the workbench in every frame: what stands still is a cached view of its own, drawn from what it
-//! shows and nothing else.
+//! gpui renders the workbench in every frame: what stands still is a cached view of its own, drawn
+//! from what it shows and nothing else.
 
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, IntoElement, Render, StyleRefinement, WeakEntity,

@@ -1,6 +1,6 @@
-//! gpui's element listeners fire only over the element with nothing that occludes it in between, and Wayland keeps
-//! the pointer on its window while a button is down: a drag let go outside sends its release to a point no element
-//! is under. So [`anywhere`] listens on the window itself.
+//! gpui's element listeners fire only over the element with nothing that occludes it in between,
+//! and Wayland keeps the pointer on its window while a button is down: a drag let go outside sends
+//! its release to a point no element is under. So [`anywhere`] listens on the window itself.
 
 use super::*;
 

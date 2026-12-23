@@ -1,5 +1,6 @@
-//! `CLERSE_FRAME_STATS=<path>`: frame times and counts as one JSON object, for `dev/scripts/tools/perf.sh`.
-//! `gap_ms` has only frames less than 250 ms apart; `counts` leaves the first frame out.
+//! `CLERSE_FRAME_STATS=<path>`: frame times and counts as one JSON object, for
+//! `dev/scripts/tools/perf.sh`. `gap_ms` has only frames less than 250 ms apart; `counts` leaves
+//! the first frame out.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

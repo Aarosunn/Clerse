@@ -122,8 +122,8 @@ pub struct Workbench {
     /// ([`Workbench::now_ms`]).
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
-    /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
-    /// place in it (`Live::line_in`).
+    /// The line whose draft is in the input now: a window's id, or that of the docked branch shown
+    /// in place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
     /// When words came back from a window that was refused, while the user was typing them (ms).
     pub(crate) words_back_ms: Option<f64>,
@@ -142,7 +142,8 @@ pub struct Workbench {
     pub(crate) drag: Option<Point<Pixels>>,
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
-    /// Set by the release that ended a moved drag: the click gpui makes of that press and release is none.
+    /// Set by the release that ended a moved drag: the click gpui makes of that press and release
+    /// is none.
     pub(crate) suppress_head_click: bool,
     /// The Hub was up since the canvas was last pressed.
     from_hub: bool,
@@ -371,7 +372,8 @@ impl Workbench {
         })
         .detach();
         let input_focus = input.read(cx).focus.clone();
-        // gpui: focus and blur come while a frame is drawn, when a notify reaches no observer (`invalidate_view`).
+        // gpui: focus and blur come while a frame is drawn, when a notify reaches no observer
+        // (`invalidate_view`).
         cx.on_focus(&input_focus, window, |_, w, cx| {
             cx.defer_in(w, |t, w, cx| {
                 t.adopt_focus(w, cx);
@@ -395,8 +397,8 @@ impl Workbench {
             t.sync_pictures(cx)
         })
         .detach();
-        // gpui: a notify during a draw reaches no observer and asks for no frame (`window.rs`, `invalidate_view`),
-        // so the scene is derived before the frame, not in `render`.
+        // gpui: a notify during a draw reaches no observer and asks for no frame (`window.rs`,
+        // `invalidate_view`), so the scene is derived before the frame, not in `render`.
         cx.observe_self(|t, cx| {
             t.kept.changed = true;
             t.refresh(cx)
@@ -634,7 +636,8 @@ impl Render for Workbench {
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         self.settle_keys(window, cx);
-        // gpui replays a cached window without painting its field again: the bounds of the composer's stay.
+        // gpui replays a cached window without painting its field again: the bounds of the
+        // composer's stay.
         if self.input_win.is_none() || !self.on_canvas() {
             self.input
                 .update(cx, |i, _| i.bounds = gpui::Bounds::default());

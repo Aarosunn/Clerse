@@ -41,7 +41,8 @@ impl Keeper {
         (Keeper(jobs), batches)
     }
 
-    /// `taken`: how many of the batches found are part of `all`. Their old files go once it is written.
+    /// `taken`: how many of the batches found are part of `all`. Their old files go once it is
+    /// written.
     pub fn keep(&self, all: Vec<Unsent>, taken: usize) {
         self.0.send(Job::Keep(all, taken)).ok();
     }
