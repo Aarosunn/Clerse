@@ -244,6 +244,10 @@ pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
         .collect()
 }
 
+/// A request waits at a message that no window shows.
+const NO_CARD: &str =
+    "a request waits at a message that is not shown: answer it in the Hub, Waiting";
+
 /// An AskUserQuestion with at least one question; anything else (including a
 /// malformed one) gets the plain allow/deny modal.
 pub fn is_question(req: &PermissionRequest) -> bool {
@@ -362,6 +366,8 @@ pub struct Model {
     pub permissions: Vec<PermissionRequest>,
     /// The request whose card was clicked into: it has the keys of its chat until it is gone.
     picked_card: Option<String>,
+    /// The requests no window drew a card for when the canvas was last made ([`Model::cards_drawn`]).
+    no_card: HashSet<String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
@@ -666,6 +672,7 @@ impl Model {
             path_input: Input::default(),
             permissions: vec![],
             picked_card: None,
+            no_card: HashSet::new(),
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
@@ -1025,13 +1032,32 @@ impl Model {
 
     /// The requests whose cards are drawn, the oldest first: in the current project, on a loaded
     /// node, in a chat on the canvas. Those for other projects, closed chats or nodes not loaded only
-    /// count in the inbox badge and are answered in the Hub (review-p4 high 1).
+    /// count in the inbox badge and are answered in the Hub (review-p4 high 1). So do those at a
+    /// message no window shows: an agent may work on behind one that was sent again or cleared away.
     fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
         self.permissions.iter().filter(|p| {
             Some(p.project_id) == self.project
                 && self.index_of(p.node_id).is_some()
                 && !self.is_off_canvas(p.node_id)
+                && !self.no_card.contains(&p.request_id)
         })
+    }
+
+    /// The canvas was made anew, with cards for the requests `drawn`: who has the keys follows. True
+    /// when that is not as it was, so the canvas has to be made once more.
+    pub fn cards_drawn(&mut self, drawn: &HashSet<&str>) -> bool {
+        let was = std::mem::take(&mut self.no_card);
+        let without = self.drawn_requests().map(|p| p.request_id.as_str());
+        let without = without.filter(|id| !drawn.contains(id)).map(String::from);
+        self.no_card = without.collect();
+        if self.no_card == was {
+            return false;
+        }
+        if self.no_card.iter().any(|id| !was.contains(id)) {
+            self.status = NO_CARD.into();
+        }
+        self.sync_modal();
+        true
     }
 
     /// The request that waits longest of those with a card, in whichever chat.
