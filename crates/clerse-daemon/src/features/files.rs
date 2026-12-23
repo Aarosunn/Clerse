@@ -255,7 +255,11 @@ fn walk_files_bounded(
     Ok(best(matches, limit, walk_truncated))
 }
 
-fn best(mut matches: Vec<((u8, usize), String)>, limit: usize, walk_truncated: bool) -> ProjectFiles {
+fn best(
+    mut matches: Vec<((u8, usize), String)>,
+    limit: usize,
+    walk_truncated: bool,
+) -> ProjectFiles {
     matches.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
     let truncated = walk_truncated || matches.len() > limit;
     matches.truncate(limit);

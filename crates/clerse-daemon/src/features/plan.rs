@@ -146,7 +146,9 @@ pub(crate) fn on_btw_result(
     let (epoch, mut path) = match line_of(app, node) {
         Ok(line) => line,
         Err(e) => {
-            eprintln!("clerse-daemon: a side question's tick has no plan, its line could not be read: {e}");
+            eprintln!(
+                "clerse-daemon: a side question's tick has no plan, its line could not be read: {e}"
+            );
             return;
         }
     };
@@ -177,7 +179,10 @@ pub(crate) fn on_btw_result(
 
 fn line_of(app: &App, node: NodeId) -> DbResult<(u32, Vec<Step>)> {
     let tip = app.store.line_tip(node)?.unwrap_or(node);
-    let epoch = app.store.get_node(node)?.map_or(0, |n| n.content.session_epoch);
+    let epoch = app
+        .store
+        .get_node(node)?
+        .map_or(0, |n| n.content.session_epoch);
     Ok((epoch, app.store.context(tip)?))
 }
 

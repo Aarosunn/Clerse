@@ -36,9 +36,7 @@ pub(crate) struct Verdict {
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Say {
-    Allow {
-        input: Option<Value>,
-    },
+    Allow { input: Option<Value> },
     Deny(No),
 }
 

@@ -323,13 +323,17 @@ pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
 
 pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
     if let Err(e) = title_from_first_message(app, window_head) {
-        eprintln!("clerse-daemon: chat {window_head} got no title from its first message: {}", e.message);
+        eprintln!(
+            "clerse-daemon: chat {window_head} got no title from its first message: {}",
+            e.message
+        );
     }
 }
 
 fn title_from_first_message(app: &App, window_head: NodeId) -> Result<(), RpcError> {
     let head = app.store.get_node(window_head).map_err(internal)?;
-    let Some(head) = head.filter(|h| h.is_chat() && h.content.title_by != Some(Author::Owner)) else {
+    let Some(head) = head.filter(|h| h.is_chat() && h.content.title_by != Some(Author::Owner))
+    else {
         return Ok(());
     };
     let epoch = app.store.window_epoch(head.id).map_err(internal)?;
@@ -338,7 +342,8 @@ fn title_from_first_message(app: &App, window_head: NodeId) -> Result<(), RpcErr
         let Some(n) = app.store.get_node(id).map_err(internal)? else {
             continue;
         };
-        if n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch {
+        if n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch
+        {
             first_user = Some(n);
             break;
         }

@@ -48,7 +48,9 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
         std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, &log))
     };
     let c2d = pump(client, server_w, Dir::ClientToDaemon, log);
-    let d2c = d2c.join().map_err(|_| io::Error::other("the pump from the daemon panicked"))?;
+    let d2c = d2c
+        .join()
+        .map_err(|_| io::Error::other("the pump from the daemon panicked"))?;
     c2d.and(d2c)
 }
 
@@ -84,7 +86,10 @@ fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) -> io:
             leave_out_values(&mut msg);
             if let Err(e) = log.lock().unwrap().push(dir, msg) {
                 let _ = to.shutdown(Shutdown::Write);
-                return Err(io::Error::new(e.kind(), format!("the tape could not be written: {e}")));
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("the tape could not be written: {e}"),
+                ));
             }
         }
     }
@@ -124,7 +129,8 @@ mod tests {
 
     #[test]
     fn a_tape_that_cannot_be_written_ends_the_recording_with_why() {
-        let path = std::env::temp_dir().join(format!("clerse-tape-ro-{}.ndjson", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("clerse-tape-ro-{}.ndjson", std::process::id()));
         File::create(&path).unwrap();
         let log = Mutex::new(Log {
             file: File::open(&path).unwrap(),
@@ -132,10 +138,15 @@ mod tests {
         });
         let (mut daemon, from) = UnixStream::pair().unwrap();
         let (to, _client) = UnixStream::pair().unwrap();
-        daemon.write_all(b"{\"id\": 1, \"result\": null}\n").unwrap();
+        daemon
+            .write_all(b"{\"id\": 1, \"result\": null}\n")
+            .unwrap();
         drop(daemon);
         let err = pump(from, to, Dir::DaemonToClient, &log).unwrap_err();
         std::fs::remove_file(&path).unwrap();
-        assert!(err.to_string().contains("the tape could not be written"), "{err}");
+        assert!(
+            err.to_string().contains("the tape could not be written"),
+            "{err}"
+        );
     }
 }
