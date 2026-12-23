@@ -97,7 +97,9 @@ impl Waiting {
         }
         for r in &self.rows {
             filled("waiting row text", &r.text)?;
-            filled("waiting row clock", &r.clock)?;
+            for time in r.since.iter().chain(&r.clock) {
+                filled("waiting row time", time)?;
+            }
             if let Some(o) = &r.open {
                 btns("waiting buttons", &o.buttons)?;
                 if let Some(c) = &o.bar

@@ -142,9 +142,10 @@ async fn unanswered_request_is_denied_after_timeout() {
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let req = c.control_request().await;
-    assert!(req.deadline_ms - clerse_now() <= 1100);
+    let (from, to) = req.span().expect("it has a deadline");
+    assert!(to - clerse_now() <= 1100);
     // The request says when it was asked: its whole span is the 1 s timeout (H6's bar).
-    assert_eq!(req.requested_at.map(|at| req.deadline_ms - at), Some(1000));
+    assert_eq!((req.requested_at, to - from), (Some(from), 1000));
     let (allowed, reason) = c.resolved().await;
     assert!(!allowed && reason.contains("timed out"), "{reason}");
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
@@ -375,6 +376,64 @@ async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
         "the CLI got no answer to act on:\n{}",
         env.log()
     );
+}
+
+/// A question waits; a client that comes back sees it so. Turned to "Don't wait" by another client,
+/// everybody hears its deadline, then the CLI that the user is away, and the reply ends well.
+#[tokio::test]
+async fn a_question_waits_until_another_client_says_it_should_not() {
+    let env = Env::new("ask").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let set = |key: &str, value: Value| json!({"scope": "global", "key": key, "value": value});
+    let bad = c.try_call("settings.set", set("questions_wait", json!("no")));
+    assert_eq!(bad.await.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+    for (key, value) in [
+        ("permission_timeout_secs", json!(1)),
+        ("permission_on_timeout", json!("stop")),
+    ] {
+        c.call("settings.set", set(key, value)).await;
+    }
+    c.call("turn.send", json!({"node_id": root, "prompt": "ask me"}))
+        .await;
+    let req = c.control_request().await;
+    assert_eq!(req.deadline_ms, None);
+    let mut other = env.client().await;
+    let subscribe = json!({"project_id": pid});
+    let pending = other.call("events.subscribe", subscribe.clone()).await;
+    assert!(pending[0].get("deadline_ms").is_none(), "{pending}");
+    other
+        .call("settings.set", set("questions_wait", json!(false)))
+        .await;
+    let told = c.wait_event(|e| matches!(e, Event::PermissionDeadline { .. }));
+    let Event::PermissionDeadline {
+        request_id,
+        deadline_ms: Some(at),
+        counts_from: Some(from),
+    } = told.await
+    else {
+        panic!("no deadline")
+    };
+    assert_eq!((&request_id, at - from), (&req.request_id, 1000));
+    let (allowed, reason) = c.resolved().await;
+    assert!(!allowed && reason.contains("timed out"), "{reason}");
+    let end = c.wait_event(|e| matches!(e, Event::Error { .. } | Event::Result { .. }));
+    let end = end.await;
+    assert!(
+        matches!(
+            end,
+            Event::Result {
+                is_error: false,
+                ..
+            }
+        ),
+        "{end:?}"
+    );
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.last().unwrap().status, NodeStatus::Done);
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::TimedOut);
+    let says = r#""message":"The user is away. Decide yourself and say what you assumed.""#;
+    assert!(env.log().contains(says), "log:\n{}", env.log());
 }
 
 #[tokio::test]

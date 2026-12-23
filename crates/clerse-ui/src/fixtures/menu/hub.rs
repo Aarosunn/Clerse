@@ -62,6 +62,7 @@
 //!
 //! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
 //! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
+//! - `hub-waiting-question`: the question waits for the user, so it is last and has no countdown.
 //! - `hub-waiting-files`: the first one Codex's, an edit of three files that covers more.
 //! - `hub-waiting-change`: the same after `e`, the change of each file under its path.
 //! - `hub-waiting-keys`: `?`, the keys sheet over it.
@@ -509,7 +510,8 @@ fn list_data() -> Live {
             files: vec![],
             details: vec![],
             requested_at: None,
-            deadline_ms: LIST_NOW + 30_000 + i * 15_000,
+            deadline_ms: Some(LIST_NOW + 30_000 + i * 15_000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         })
@@ -667,7 +669,8 @@ fn data() -> Live {
             files: vec![],
             details: vec![],
             requested_at: Some(NOW),
-            deadline_ms: NOW + 60_000,
+            deadline_ms: Some(NOW + 60_000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         })
@@ -999,7 +1002,8 @@ fn waiting_data() -> Live {
             files: vec![],
             details: vec![],
             requested_at: Some(NOW - (of - left) * 1000),
-            deadline_ms: NOW + left * 1000,
+            deadline_ms: Some(NOW + left * 1000),
+            counts_from: None,
             tool_use_id: None,
             mode: Default::default(),
         });
@@ -1019,11 +1023,18 @@ fn waiting(name: &str) -> Option<MenuScene> {
             ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
         };
     }
+    if name == "hub-waiting-question" {
+        let asks = l.pending.iter_mut();
+        for ask in asks.filter(|r| r.kind == clerse_protocol::ToolKind::Question) {
+            ask.deadline_ms = None;
+        }
+    }
     let mut st = MenuState::default();
     live::click(&mut st, &l, Click::Waiting);
     let keys: &[&str] = match name {
         "hub-waiting" | "hub-waiting-empty" | "hub-waiting-files" => &[],
         "hub-waiting-open" => &["j", "j", "j"],
+        "hub-waiting-question" => &["j", "j", "j", "j", "j"],
         "hub-waiting-keys" => &["?"],
         "hub-waiting-change" => &["e"],
         _ => return None,

@@ -52,6 +52,10 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             });
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: QUESTIONS_WAIT.into(),
+            });
             calls.push(Call::UsageLimits {});
             calls.push(Call::UsageCost {
                 days: 30,
@@ -1400,6 +1404,10 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == QUESTIONS_WAIT => {
+                self.questions_wait = value.as_bool();
+                vec![]
+            }
             Call::AccountAdd { .. } => {
                 menu_live::account_answered(&mut self.menu, call, None);
                 vec![]
@@ -1435,6 +1443,7 @@ impl Model {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
+                    QUESTIONS_WAIT => self.questions_wait = value.as_bool(),
                     _ => {}
                 }
                 vec![]
@@ -1643,6 +1652,16 @@ impl Model {
                 // Any project: the daemon routes these to every connection.
                 self.push_permission(req);
             }
+            Event::PermissionDeadline {
+                request_id,
+                deadline_ms,
+                counts_from,
+            } => {
+                let mut asked = self.permissions.iter_mut().chain(&mut self.answered);
+                if let Some(req) = asked.find(|r| r.request_id == request_id) {
+                    (req.deadline_ms, req.counts_from) = (deadline_ms, counts_from);
+                }
+            }
             Event::PermissionResolved {
                 request_id,
                 allowed,
@@ -1697,7 +1716,11 @@ impl Model {
                     || outcome == Some(PermissionOutcome::Deferred)
                     || matches!(&reason[..], "" | "denied");
                 if !answered {
-                    self.status = format!("denied: {reason}");
+                    let away = is_question(&req) && outcome == Some(PermissionOutcome::TimedOut);
+                    self.status = match away {
+                        true => "no answer in time: the agent decides".into(),
+                        false => format!("denied: {reason}"),
+                    };
                     self.scope_status(req.node_id);
                 }
             }

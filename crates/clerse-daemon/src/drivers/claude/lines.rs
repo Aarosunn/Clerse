@@ -2,7 +2,7 @@
 //! nothing else; the one that allows a tool takes a [`Verdict`], which only the permission bridge can
 //! make. Whoever adds a way to make a line here answers for that.
 
-use crate::control::permissions::{No, Say, Verdict};
+use crate::control::permissions::{AWAY, No, Say, Verdict};
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
@@ -66,6 +66,7 @@ fn no_message(no: &No) -> &str {
         No::Because(words) => words,
         No::PutOff => "The user put this off: go on without it for now",
         No::TimedOut => "Timed out waiting for approval in Clerse",
+        No::Away => AWAY,
         No::TooMany => "Too many requests of this chat already wait for the user in Clerse",
     }
 }

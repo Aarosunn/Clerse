@@ -18,7 +18,7 @@ use super::session::Session as Thread;
 use super::translate::{Failure, FailureKind, InputQuestion};
 use super::wire::{Access, Answer, Input, TurnStart};
 use crate::App;
-use crate::control::permissions::{Say, Verdict};
+use crate::control::permissions::{No, Say, Verdict};
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent, End, TurnEnd};
 use crate::drivers::{Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users};
 use crate::features::accounts::{self, Cli};
@@ -471,7 +471,13 @@ impl Session for CodexSession {
                 }
                 (answer.unwrap_or(Answer::Deny), None)
             }
-            (Say::Deny(no), Some(open)) => (Answer::Deny, asks::words(no, open.by_agent)),
+            (Say::Deny(no), Some(open)) => {
+                let questions = open.questions.as_deref().filter(|_| no == No::Away);
+                match questions.and_then(asks::away) {
+                    Some(answer) => (answer, None),
+                    None => (Answer::Deny, asks::words(no, open.by_agent)),
+                }
+            }
         };
         self.reply(ask, answer, words);
     }

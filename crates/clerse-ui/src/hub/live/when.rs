@@ -90,6 +90,15 @@ pub fn last_active(at_ms: i64, now_ms: i64, tz: &Tz) -> String {
     }
 }
 
+/// Since when something waits: "since 14:05", of another day "since Dec 22 23:47".
+pub fn since(at_ms: i64, now_ms: i64, tz: &Tz) -> String {
+    let format = match tz.days_before(at_ms, now_ms) {
+        ..=0 => "since %-H:%M",
+        _ => "since %b %-d %-H:%M",
+    };
+    tz.local(at_ms).strftime(format).to_string()
+}
+
 /// A running pill's clock (menu.js `clk`): minutes and two-digit seconds, "0:05", "1:03",
 /// "75:00"; minutes are not carried into hours.
 pub fn clock(secs: u64) -> String {
@@ -113,6 +122,23 @@ mod tests {
     /// Five hours behind UTC, no DST: local midnight is 05:00 UTC.
     fn minus_five() -> Tz {
         Tz(TimeZone::fixed(Offset::constant(-5)))
+    }
+
+    #[test]
+    fn since_names_the_day_only_if_it_is_another() {
+        let z = Tz::default();
+        let now = utc("2025-12-03T14:00:00Z");
+        for (at, want) in [
+            ("2025-12-03T13:59:30Z", "since 13:59"),
+            ("2025-12-03T00:05:00Z", "since 0:05"),
+            ("2025-12-02T23:47:00Z", "since Dec 2 23:47"),
+        ] {
+            assert_eq!(since(utc(at), now, &z), want);
+        }
+        assert_eq!(
+            since(utc("2025-12-03T01:00:00Z"), now, &minus_five()),
+            "since Dec 2 20:00"
+        );
     }
 
     #[test]
