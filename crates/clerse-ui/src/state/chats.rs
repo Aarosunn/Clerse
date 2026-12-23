@@ -385,6 +385,29 @@ impl Model {
         );
     }
 
+    /// The empty View that a menu asked for as `item` is there: `u` takes it back. One with something
+    /// in it can be a View that stood already (`view.create`), so it is no step.
+    pub(super) fn empty_view_made(
+        &mut self,
+        item: &clerse_protocol::ViewItem,
+        view: &clerse_protocol::View,
+    ) {
+        use clerse_protocol::ViewKind::{File, Image, Note};
+        let empty = matches!(item.kind, Note | Image | File)
+            && item.text.as_deref().is_none_or(str::is_empty)
+            && item.data.is_none()
+            && item.tool_use_id.is_none();
+        if !empty {
+            return;
+        }
+        // It was asked for already: only the entry is wanted.
+        let _ = self.act(
+            &format!("new {}", item.title),
+            vec![Call::ViewDelete { view_id: view.id }],
+            vec![Call::ViewRestore { view_id: view.id }],
+        );
+    }
+
     /// Hide or unhide an assistant reply (M24, M25, P7). Undoable with `u`.
     pub fn set_reply_hidden(&mut self, node_id: NodeId, hidden: bool) -> Vec<Call> {
         let label = if hidden { "hide reply" } else { "show reply" };

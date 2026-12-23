@@ -89,6 +89,9 @@ impl Workbench {
             return true;
         }
         self.model_step(key, window, cx);
+        if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.own_words)) {
+            self.start_perm_reply(None, window, cx);
+        }
         // The key only brought the card on screen: the pause starts when it is seen.
         if let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
@@ -351,6 +354,7 @@ impl Workbench {
     /// True while a text input, popover, drawer, switcher, or keys sheet owns keyboard input.
     pub(crate) fn typing_or_modal(&self, window: &Window, cx: &App) -> bool {
         self.add_open
+            || self.views_menu.is_some()
             || self.switcher.is_some()
             || self.controls.open.is_some()
             || (self.live_ref()).is_some_and(|l| l.model.help || l.model.shell_ask.is_some())
@@ -372,6 +376,15 @@ impl Workbench {
             cx.stop_propagation();
             if e.keystroke.key == "escape" {
                 self.close_add(cx);
+            }
+            return;
+        }
+        // So does the open + list of a Views window.
+        if self.views_menu.is_some() {
+            cx.stop_propagation();
+            if e.keystroke.key == "escape" {
+                self.views_menu = None;
+                cx.notify();
             }
             return;
         }

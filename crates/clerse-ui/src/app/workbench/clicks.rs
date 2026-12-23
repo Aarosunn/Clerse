@@ -6,6 +6,7 @@ use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
+use crate::terminal_text::shown;
 
 impl Workbench {
     /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
@@ -794,6 +795,7 @@ impl Workbench {
         let Some(text) = text else {
             return;
         };
+        let text = shown(&text).into_owned();
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         l.model.status = "message copied".into();
         l.dirty = true;
@@ -919,7 +921,8 @@ impl Workbench {
         });
     }
 
-    /// Open the inline deny-reason box inside the front Bash permission card (M36): the one in
+    /// Open the text field inside the front card, a Bash permission's (M36: why it is denied) or a
+    /// question's (the answer in the user's own words): the one in
     /// window `on`, which was clicked. By key: in the agents window with the colour when it has
     /// the card, else in the chat's or branch's.
     pub(crate) fn start_perm_reply(
@@ -931,9 +934,10 @@ impl Workbench {
         let lit = (self.scene.windows.iter())
             .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
             .map(|w| w.id);
-        let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
+        let Some((win, request_id, question, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
-            if req.kind != clerse_protocol::ToolKind::Command {
+            let question = crate::state::is_question(req).then(|| l.model.question_index());
+            if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let has = |win: &WinId| {
@@ -944,6 +948,7 @@ impl Workbench {
             Some((
                 win,
                 req.request_id.clone(),
+                question,
                 crate::derive::agent_name(req.driver),
             ))
         }) else {
@@ -952,7 +957,11 @@ impl Workbench {
         // One that did not reach the daemon is there again.
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let input = cx.new(|cx| {
-            let mut i = TextInput::new(&format!("Tell {who} why"), window, cx);
+            let hint = match question {
+                Some(_) => "Your answer (Enter sends it, Esc goes back)".into(),
+                None => format!("Tell {who} why"),
+            };
+            let mut i = TextInput::new(&hint, window, cx);
             i.set_text(again.unwrap_or_default());
             i.caret = ACCENT_TEXT;
             i
@@ -964,6 +973,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id,
+            question,
             input,
             _sub,
         });
@@ -991,6 +1001,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id: String::new(),
+            question: None,
             input,
             _sub,
         });
@@ -1051,7 +1062,7 @@ impl Workbench {
         }
     }
 
-    /// Send the written denial reason via `permission.respond` and close the box (M36).
+    /// Send what was written in the card's field, the reason or the answer, and close it (M36).
     pub(crate) fn submit_perm_reply(
         &mut self,
         text: String,
@@ -1065,8 +1076,13 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.deny_with_reply(&reply.request_id, &text);
+            let calls = match reply.question {
+                Some(at) => l.model.answer_in_words(&reply.request_id, at, &text),
+                None => l.model.deny_with_reply(&reply.request_id, &text),
+            };
             l.send_all(calls);
+            // The next question of the card, if there is one, is not answered by what is typed on.
+            l.restart_guard();
         });
         window.focus(&self.focus);
         self.sync(cx);

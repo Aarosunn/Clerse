@@ -35,8 +35,8 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
         };
         sent_all(&wb, cx).iter().filter_map(of).collect::<Vec<_>>()
     };
-    // Claude's always: the daemon knows whether they are still right.
-    assert_eq!(asked(cx), [1, 2, AGY.1]);
+    // Of every account: the daemon knows whether its list is still right.
+    assert_eq!(asked(cx), [1, 2, AGY.1, 4]);
     click_on_drawn(cx, "picker-account-2");
     let models = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -54,25 +54,7 @@ fn the_picker_asks_for_its_models_and_shows_them_once_they_come(cx: &mut TestApp
     camera_saved(&wb, cx);
     sent(&wb, cx);
     click_on_drawn(cx, "composer-model");
-    assert_eq!(asked(cx), [1, 2], "its own are known now");
-}
-
-/// Codex's come the same way, without a chat on it.
-#[gpui::test]
-fn the_picker_asks_a_codex_that_has_not_said_its_models(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    let mut accounts = fixtures::accounts();
-    let codex = (accounts.iter_mut())
-        .find(|a| a.driver == Driver::Codex)
-        .unwrap();
-    codex.models.clear();
-    let id = codex.id;
-    let told = Event::AccountsUpdated { accounts };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(told)));
-    sent(&wb, cx);
-    click_on_drawn(cx, "composer-model");
-    let ask = Call::AccountModels { account_id: id };
-    assert!(sent_all(&wb, cx).contains(&ask));
+    assert_eq!(asked(cx), [1, 2, AGY.1, 4], "each time");
 }
 
 /// Picked for the next message, so that is what the pill is about.

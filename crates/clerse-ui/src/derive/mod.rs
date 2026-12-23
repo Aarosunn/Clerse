@@ -27,6 +27,7 @@ use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
+use crate::terminal_text::shown;
 use crate::viewer;
 
 /// One chat on the canvas: its root, its root thread (`None`: the empty workspace's "New chat"),
@@ -247,7 +248,7 @@ impl PinnedFile {
         let mut buf = vec![];
         let r = std::fs::File::open(path).and_then(|f| f.take(200_000).read_to_end(&mut buf));
         let lines = match r {
-            Ok(_) => String::from_utf8_lossy(&buf)
+            Ok(_) => shown(&String::from_utf8_lossy(&buf))
                 .lines()
                 .map(str::to_string)
                 .collect(),

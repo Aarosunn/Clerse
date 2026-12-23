@@ -996,8 +996,9 @@ impl Model {
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
-                    if matches!(call, Call::ViewCreate { .. }) {
+                    if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
+                        self.empty_view_made(item, &v);
                         self.views_made.push(v.id);
                     }
                     self.upsert_view(v);

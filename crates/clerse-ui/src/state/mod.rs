@@ -23,6 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::chat::queue::Message;
 use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
+use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
 /// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
@@ -167,12 +168,19 @@ pub struct Question {
     pub options: Vec<(String, String)>,
     /// It needs no answer: the last of `options` is [`LEAVE_EMPTY`], which gives none.
     pub optional: bool,
+    /// It may be answered in the user's own words.
+    pub typed: bool,
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
-    questions_in(&req.input)
+    let mut qs = questions_in(&req.input);
+    if req.driver == Driver::Claude {
+        // Claude Code offers "Other" with every question, without saying so.
+        qs.iter_mut().for_each(|q| q.typed = true);
+    }
+    qs
 }
 
 /// The questions in a `question` call's input.
@@ -194,6 +202,7 @@ fn questions_in(input: &Value) -> Vec<Question> {
                 header: text(q, "header"),
                 options,
                 optional,
+                typed: q.get("typed").and_then(Value::as_bool) == Some(true),
             }
         })
         .collect()
@@ -312,6 +321,8 @@ pub struct Model {
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
+    /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
+    pub own_words: bool,
     answers: Map<String, Value>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
@@ -579,6 +590,7 @@ impl Model {
             permissions: vec![],
             question_answers: HashMap::new(),
             option_cursor: 0,
+            own_words: false,
             answers: Map::new(),
             picks: None,
             status: "connecting to daemon…".into(),
@@ -886,20 +898,12 @@ impl Model {
         self.account_of(node).is_none_or(|a| a.capabilities.agents)
     }
 
-    /// The model picker opened: the accounts whose CLI says its models only when asked. Antigravity's
-    /// and Codex's once; Claude's change with its version, and the daemon knows whether it has to ask.
-    /// `accounts_updated` brings them.
+    /// The model picker opened: every account's CLI may have other models now. The daemon knows whether
+    /// it has to ask it; `accounts_updated` brings them.
     pub fn ask_models(&self) -> Vec<Call> {
-        let asked = |a: &&Account| match a.driver {
-            Driver::Antigravity | Driver::Codex => a.models.is_empty(),
-            Driver::Claude => true,
-            Driver::Unknown => false,
-        };
+        let known = |a: &&Account| self.connected && a.driver != Driver::Unknown;
         let ask = |a: &Account| Call::AccountModels { account_id: a.id };
-        match self.connected {
-            true => self.accounts.iter().filter(asked).map(ask).collect(),
-            false => vec![],
-        }
+        self.accounts.iter().filter(known).map(ask).collect()
     }
 
     /// Revision of `commands`: unchanged while no chat's command list changed.
@@ -1019,7 +1023,7 @@ pub use clerse_protocol::is_task_tool;
 
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = shown(text).split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &flat[..i]),
         None => flat,

@@ -67,7 +67,10 @@ impl CodexSession {
                 output,
             } => return self.left_ended(&id, outcome, exit_code, &output),
             event if child.is_some() => return self.tell_of(child.unwrap_or_default(), event),
-            Event::TurnStart { turn_id } => return self.started(turn_id),
+            Event::TurnStart { turn_id } => {
+                self.begun = true;
+                return self.started(turn_id);
+            }
             Event::SelfTurn => DriverEvent::SelfTurn,
             Event::TextStart => {
                 self.said.clear();
@@ -116,12 +119,8 @@ impl CodexSession {
                 return self.turn_end(end, tokens.map(usage).unwrap_or_default());
             }
             Event::Plan(steps) => DriverEvent::Plan(steps.into_iter().map(step).collect()),
-            // Codex has no modes and commands to tell, and a compaction shows in the next
-            // `Context`.
-            Event::Context { max: None, .. }
-            | Event::Compacted
-            | Event::Mode(_)
-            | Event::Commands(_) => return,
+            // Codex has no modes and commands to tell.
+            Event::Context { max: None, .. } | Event::Mode(_) | Event::Commands(_) => return,
         };
         self.ready.push_back(event);
     }

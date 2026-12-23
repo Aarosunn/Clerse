@@ -570,6 +570,63 @@ fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
     }
 }
 
+/// So does a click on the free room of a box, selected or not, and on the line in it that says what
+/// the next message costs; one on a control does that control's work and types nothing.
+#[gpui::test]
+fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            branch_3_made(&mut l.model);
+            let mut reply = node(4, Some(3), Role::Assistant);
+            reply.content.text = "ok".into();
+            l.model.nodes[2].content.text = "in the branch".into();
+            l.model.apply(Event::NodeCreated { node: reply });
+            l.model.select(Some(2));
+            l.model.mode = Mode::Normal;
+        });
+        w.focus(&t.focus);
+    });
+    draw(cx);
+    let (main, _) = at(&wb, cx, 2);
+    let (branch, _) = at(&wb, cx, 4);
+    wb.update(cx, |t, _| {
+        (t.glide, t.camera_auto) = (None, false);
+        (t.camera.zoom, t.camera.pan) = (0.5, point(100., 100.));
+    });
+    draw(cx);
+    let typing = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.update(|w, cx| wb.read(cx).input.read(cx).focus.is_focused(w))
+    };
+    // Under the text of the box that is not selected.
+    let text = cx.debug_bounds(sel(format!("box-{branch}"))).unwrap();
+    let under = point(text.center().x, text.bottom() + px(4.));
+    cx.simulate_click(under, Modifiers::none());
+    cx.simulate_input("e one");
+    draw(cx);
+    assert_eq!(boxed(&wb, cx), "e one");
+    let now = wb.read_with(cx, |t, _| (t.composer_win, t.renaming.is_some()));
+    assert_eq!(now, (Some(branch), false));
+    // One of its controls: nothing is typed.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!typing(&wb, cx));
+    click_on(cx, "composer-context");
+    assert!(!typing(&wb, cx), "a control");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    // The selected one, over its text.
+    let text = cx.debug_bounds(sel(format!("box-{main}"))).unwrap();
+    cx.simulate_click(text.center(), Modifiers::none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!typing(&wb, cx));
+    let over = point(text.center().x, text.top() - px(4.));
+    cx.simulate_click(over, Modifiers::none());
+    assert!(typing(&wb, cx));
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(main));
+}
+
 /// What was changed in a message waits in its editor while another workspace is open.
 #[gpui::test]
 fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {

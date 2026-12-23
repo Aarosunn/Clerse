@@ -10,11 +10,12 @@ use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::pool::{Live, Parked};
 use crate::execution::turn::Turn;
+use crate::features::accounts::Cli;
 use crate::features::spawned::Spawned;
-use crate::features::{accounts, agents, folder, mode, spawned};
+use crate::features::{agents, folder, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AccountId, Agent, AgentStatus, Driver, Event, NodeContent, NodeId, PermissionMode, RpcError,
+    Agent, AgentStatus, Driver, Event, NodeContent, NodeId, PermissionMode, RpcError,
 };
 use std::sync::Arc;
 
@@ -175,7 +176,8 @@ pub(crate) struct AgentTask {
     pub call: String,
     pub name: String,
     pub task: String,
-    pub account: AccountId,
+    /// The account it runs on.
+    pub cli: Cli,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
@@ -191,7 +193,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     if let Some(e) = &asked.effort {
         check_effort(e)?;
     }
-    let cli = accounts::cli(app, asked.account)?;
+    let cli = asked.cli;
     check_mode(cli.driver, AGENT_MODE)?;
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
@@ -213,7 +215,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         description: asked.name,
         agent_type: None,
         model: asked.model.clone(),
-        account_id: Some(asked.account),
+        account_id: Some(cli.account),
         effort: asked.effort.clone(),
         status: AgentStatus::Running,
         stuck: own_settings.is_none().then(|| spawned::ASKS_FOLDER.into()),

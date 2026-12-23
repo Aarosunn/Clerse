@@ -168,6 +168,28 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
     );
 }
 
+/// The open + list of a Views window has the keys, as every list: Esc closes it, and no other does a
+/// thing.
+#[gpui::test]
+fn esc_closes_the_list_of_a_views_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    open_drawer(cx);
+    click_on(cx, "add-row-1");
+    // Typing before: the list takes the keys all the same.
+    cx.simulate_keystrokes("enter");
+    click_on(cx, "views-win-add");
+    sent(&wb, cx);
+    let open = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| (t.views_menu.is_some(), t.renaming.is_some()))
+    };
+    cx.simulate_keystrokes("e");
+    assert_eq!(open(cx), (true, false));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), (false, false));
+    assert!(sent(&wb, cx).is_empty());
+}
+
 /// Ask the selected chat for its one progress card, as `tool_click` does for a `TodoWrite` row.
 fn add_progress(t: &mut Workbench, cx: &mut gpui::Context<Workbench>) {
     let l = t.live_mut().expect("live");

@@ -103,10 +103,13 @@ pub(crate) struct RenameField {
     _subs: [gpui::Subscription; 2],
 }
 
-/// Inline deny-reason input open inside a Bash permission card (M36).
+/// The text field open inside a request's card: why a Bash command is denied (M36), or the answer
+/// to a question in the user's own words.
 pub(crate) struct PermReply {
     pub win: WinId,
     pub request_id: String,
+    /// Which question of the request it answers; `None`: it says why not.
+    pub question: Option<usize>,
     pub input: Entity<TextInput>,
     pub _sub: gpui::Subscription,
 }
@@ -807,7 +810,11 @@ impl Render for Workbench {
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
             // An open popover likewise owns the keys (`popover_key`).
             .key_context(
-                if self.controls.open.is_some() || self.add_open || self.switcher.is_some() || help
+                if self.controls.open.is_some()
+                    || self.add_open
+                    || self.views_menu.is_some()
+                    || self.switcher.is_some()
+                    || help
                 {
                     POPOVER
                 } else if menu_shown {

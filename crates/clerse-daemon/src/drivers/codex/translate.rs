@@ -169,7 +169,7 @@ struct OpenTool {
 }
 
 impl OpenTool {
-    /// Keeps the end of it, for the case that the command outlives its turn.
+    /// Keeps the end of it, for the case that the turn ends before the command does.
     fn wrote(&mut self, text: &str) {
         if self.command.is_none() {
             return;
@@ -314,7 +314,11 @@ impl Thread {
                 } else {
                     ToolOutcome::Stopped
                 },
-                output: String::new(),
+                // Its own end comes too late for the reply.
+                output: match running {
+                    true => String::new(),
+                    false => kept_output(tool.output.clone(), tool.command.is_some()),
+                },
                 exit_code: None,
                 files: Vec::new(),
             }));
@@ -471,7 +475,6 @@ impl Thread {
                 AgentActivity::Interrupted => self.agent_end(&child_id, ToolOutcome::Stopped, out),
                 AgentActivity::Other => {}
             },
-            Item::ContextCompaction {} => out.push_back(Event::Compacted),
             item => self.tool_completed(item, out),
         }
     }
@@ -716,10 +719,11 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
             "generate_image",
             json!({ "prompt": revised_prompt }),
         ),
+        // Not a tool of the model, but a step of its turn that takes time: it gets a line like one.
+        Item::ContextCompaction { id } => (id, ToolKind::Other, "Compact history", json!({})),
         Item::AgentMessage { .. }
         | Item::Reasoning { .. }
         | Item::SubAgentActivity { .. }
-        | Item::ContextCompaction {}
         | Item::Unknown => return None,
     };
     let start = ToolStart {
