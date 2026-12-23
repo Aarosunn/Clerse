@@ -6,7 +6,6 @@ open_canvas || fail "the canvas did not open from the Hub"
 full_screen "$chat0" || fail "the chat's arrows did not expand it"
 w0=win-$chat0
 
-# /clear: ADR 0015.
 epoch_is() { nodes_ok "[.[] | select(.id == $chat0)][0].content.window_session_epoch == $1"; }
 spawns() { grep -c '^argv ' "$FAKE_CLAUDE_LOG"; }
 send "$p_third"
@@ -87,7 +86,6 @@ list | jq -e --argjson c "$chat0" --argjson v "$linked" \
 wait_still
 shot plus-note
 
-# The chat's description: ADR 0014.
 desc_of() { list | jq -r --argjson c "$chat0" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
 desc_is() { [ "$(desc_of)" = "$1" ]; }
 described_by_claude() { [[ $(desc_of) == *"|agent" ]]; }

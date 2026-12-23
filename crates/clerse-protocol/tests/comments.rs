@@ -31,7 +31,7 @@ const LIMITS: [(&str, usize); 11] = [
     ("crates/clerse-ui/tests", 22),
     ("crates/clerse-ui/theme", 52),
     ("dev/clerse-tape", 14),
-    ("dev/scripts", 353),
+    ("dev/scripts", 347),
     ("crates", 44),
     ("dev", 0),
 ];
