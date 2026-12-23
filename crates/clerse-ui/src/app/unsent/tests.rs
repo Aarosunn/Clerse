@@ -1,0 +1,131 @@
+use super::*;
+use crate::chat::queue::Message;
+use crate::state::unsent::{Made, What};
+use clerse_protocol::{AttachmentInput, AttachmentKind};
+
+fn draft(text: &str, files: &[&str]) -> Unsent {
+    let file = |data: &&str| AttachmentInput {
+        kind: AttachmentKind::File,
+        name: "notes.txt".into(),
+        media_type: None,
+        data: data.to_string(),
+    };
+    Unsent {
+        project: Some(Made { id: 1, at: 10 }),
+        node: Some(Made { id: 2, at: 20 }),
+        what: What::Draft {
+            message: Message {
+                text: text.into(),
+                files: files.iter().map(file).collect(),
+            },
+            options: Default::default(),
+        },
+    }
+}
+
+fn keep(store: &mut Store, all: &[Unsent], taken: usize) {
+    store.keep(&Texts::of(all.to_vec()), taken).unwrap();
+}
+
+/// The apps' folders in `root`.
+fn folders(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return vec![];
+    };
+    let mut dirs: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
+    dirs.retain(|p| p.is_dir());
+    dirs
+}
+
+#[test]
+fn the_next_app_gets_what_was_written_last_with_its_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let mut app = Store::new(root.clone());
+    keep(&mut app, &[], 0);
+    assert!(!root.exists(), "nothing is written while there is nothing");
+    let texts = [draft("one", &["long text", "other"]), draft("two", &[])];
+    keep(&mut app, &[draft("on", &["gone"])], 0);
+    keep(&mut app, &texts, 0);
+    let own = folders(&root).remove(0);
+    let json = std::fs::read_to_string(own.join(TEXTS)).unwrap();
+    assert!(!json.contains("long text"), "beside it: {json}");
+    let files = std::fs::read_dir(&own).unwrap().count();
+    assert_eq!(files, 4, "the texts, the lock and two attachments");
+    drop(app); // as after a crash: the lock goes with the process
+    assert_eq!(Store::new(root).look(), [texts]);
+}
+
+#[test]
+fn what_a_running_app_has_is_its_own_and_goes_to_one_app_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    let (mut a, mut b, mut c) = (new(), new(), new());
+    keep(&mut a, &[draft("a", &[])], 0);
+    keep(&mut b, &[draft("b", &[])], 0);
+    assert!(c.look().is_empty() && a.look().is_empty());
+    drop(a);
+    assert_eq!(c.look(), [[draft("a", &[])]]);
+    assert!(c.look().is_empty() && b.look().is_empty(), "only once");
+}
+
+#[test]
+fn what_was_found_stays_until_it_is_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Store::new(dir.path().to_path_buf());
+    let old = [draft("old", &["file"])];
+    keep(&mut new(), &old, 0);
+    let mut b = new();
+    assert_eq!(b.look(), [old.clone()]);
+    keep(&mut b, &[draft("typed before it came", &[])], 0);
+    assert_eq!(folders(dir.path()).len(), 2);
+    drop(b); // it ended before it had them
+    let mut c = new();
+    assert_eq!(c.look().len(), 2);
+    keep(&mut c, &old, 2);
+    assert_eq!(folders(dir.path()).len(), 1);
+    drop(c);
+    assert_eq!(new().look(), [old]);
+}
+
+#[test]
+fn an_app_with_nothing_unsent_leaves_no_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Store::new(dir.path().to_path_buf());
+    keep(&mut a, &[draft("a", &[])], 0);
+    a.done();
+    assert_eq!(folders(dir.path()).len(), 1);
+    keep(&mut a, &[], 0);
+    a.done();
+    assert!(folders(dir.path()).is_empty());
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let later = dir.path().join("0-later");
+    std::fs::create_dir(&later).unwrap();
+    std::fs::write(
+        later.join(TEXTS),
+        r#"[{"is":"something of a later version"}]"#,
+    )
+    .unwrap();
+    let mut a = Store::new(dir.path().to_path_buf());
+    assert!(a.look().is_empty());
+    keep(&mut a, &[], 1);
+    assert!(later.join(TEXTS).exists());
+}
+
+#[test]
+fn a_failed_write_is_made_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    std::fs::write(&root, "in the way").unwrap();
+    let mut a = Store::new(root.clone());
+    let texts = Texts::of(vec![draft("a", &["file"])]);
+    assert!(a.keep(&texts, 0).is_err());
+    std::fs::remove_file(&root).unwrap();
+    a.keep(&texts, 0).unwrap();
+    drop(a);
+    assert_eq!(Store::new(root).look(), [[draft("a", &["file"])]]);
+}

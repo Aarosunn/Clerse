@@ -96,7 +96,7 @@ impl Model {
         None
     }
 
-    fn any_node(&self, node: NodeId) -> Option<&Node> {
+    pub(super) fn any_node(&self, node: NodeId) -> Option<&Node> {
         let others = self.menu_nodes.values().flatten();
         self.nodes.iter().chain(others).find(|n| n.id == node)
     }
@@ -195,6 +195,11 @@ impl Model {
         if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
             ask.answering = false;
         }
+    }
+
+    /// The sends that wait for an answer about a folder.
+    pub(super) fn folder_kept(&self) -> impl Iterator<Item = &Call> {
+        self.folder_asks.values().flat_map(|ask| &ask.kept)
     }
 
     /// "Not now", for the sends of this workspace that go from a node in `shows`: they go back to

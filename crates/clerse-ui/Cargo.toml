@@ -40,6 +40,8 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "jpe
 jiff.workspace = true
 # Tells whether a text is still the one that was parsed (`derive/parse_cache.rs`). gpui already builds it. MIT/Apache.
 rustc-hash = "2.1"
+# SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
+async-signal = "0.2.14"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 # `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.

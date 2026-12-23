@@ -11,7 +11,7 @@ pub(crate) struct AboutEdit {
     win: WinId,
     /// The row's text when the field opened: closed with the same, nothing is saved (a branch cut
     /// loose shows a line nobody stored).
-    was: String,
+    pub(super) was: String,
     pub(crate) editor: Entity<NoteEditor>,
     _sub: gpui::Subscription,
 }
@@ -59,7 +59,7 @@ impl Workbench {
         let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
             NoteEvent::Submitted | NoteEvent::Blurred => t.finish_about_edit(AboutEnd::Save, w, cx),
             NoteEvent::Cancelled => t.finish_about_edit(AboutEnd::Cancel, w, cx),
-            NoteEvent::Edited => {}
+            NoteEvent::Edited => t.kept.changed = true,
         });
         window.focus(&editor.read(cx).focus);
         self.about_edit = Some(AboutEdit {

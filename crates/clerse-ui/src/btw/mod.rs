@@ -79,9 +79,18 @@ pub(crate) struct Btw {
     leaving: Option<Panel>,
     serial: usize,
     fixture: Option<Fixture>,
+    /// What was typed in the box of a panel that closed without asking it, per window.
+    pub unsent: HashMap<WinId, String>,
 }
 
 impl Btw {
+    /// The question typed in the open panel and not asked, with its window.
+    pub(crate) fn typed(&self, cx: &App) -> Option<(WinId, String)> {
+        let p = self.panel.as_ref().filter(|p| p.asked.is_none())?;
+        let text = p.input.read(cx).text();
+        (!text.trim().is_empty()).then(|| (p.win, text.to_string()))
+    }
+
     /// Whether a panel is drawn at all (open or still closing).
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
@@ -301,7 +310,7 @@ impl Workbench {
 
     /// Open the panel on `win` in `mode`, a fresh one (a different window's box and answer do
     /// not carry over). It takes the spot of the Views list, and slides a cut-off canvas right.
-    fn open_panel(
+    pub(crate) fn open_panel(
         &mut self,
         win: WinId,
         mode: BtwMode,
@@ -320,6 +329,11 @@ impl Workbench {
         }
         let input = cx
             .new(|cx| NoteEditor::composer("Ask something about this chat", btw_box(), window, cx));
+        self.btw.unsent.extend(self.btw.typed(cx));
+        if let Some(text) = self.btw.unsent.remove(&win) {
+            input.update(cx, |i, _| i.fill(text));
+        }
+        cx.observe(&input, |t, _, _| t.kept.changed = true).detach();
         let sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.ask_btw(e.0.clone(), w, cx)
         });
@@ -393,6 +407,7 @@ impl Workbench {
 
     /// The panel is shut: it stays drawn while its wipe closes, then goes.
     fn drop_btw_panel(&mut self, cx: &mut Context<Self>) {
+        self.btw.unsent.extend(self.btw.typed(cx));
         let Some(p) = self.btw.panel.take() else {
             return;
         };

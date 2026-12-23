@@ -1,0 +1,431 @@
+//! Typed text survives the app: what is typed or queued and not sent is collected here for
+//! `app::unsent`, which has it on disk, and what an earlier app left goes back where it was.
+//!
+//! Once a second at most, and at once when a message leaves the text box. A text comes back when
+//! its workspace is open and read. Nothing is sent by that: a queue goes on waiting only for a
+//! reply that still runs. One whose reply ended while no app was there is in its text box, as after
+//! a failed reply, for the user to look at and send.
+
+use std::path::PathBuf;
+
+use clerse_protocol::{Call, NodeStatus, ProjectId, Role, TurnOptions};
+use clerse_theme::components::EditMode;
+use futures::StreamExt;
+
+use super::*;
+use crate::app::unsent::Keeper;
+use crate::chat::queue::{Held, Message};
+use crate::state::BtwMode;
+use crate::state::unsent::{Made, Unsent, What};
+
+const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
+
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// None in fixtures and tests: nothing is kept.
+    keeper: Option<Keeper>,
+    /// Something may have been typed since the last write.
+    pub(crate) changed: bool,
+    /// How many batches of other apps are part of what is here.
+    taken: usize,
+    /// Not where it was yet: its workspace is not open.
+    waiting: Vec<Unsent>,
+    /// Editors that open again once their message is drawn and no other one is open.
+    edits: Vec<Unsent>,
+    /// The btw panel of this window was open.
+    btw: Option<WinId>,
+    /// The scene changed: one of these two may be possible now.
+    look: bool,
+    /// Where each text is whose chat may go away meanwhile (its workspace, its message).
+    places: HashMap<NodeId, (Made, Made)>,
+}
+
+impl Workbench {
+    /// Keep unsent text in folder `dir`, and bring back what is there.
+    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let (keeper, mut found) = Keeper::start(dir);
+        self.kept.keeper = Some(keeper);
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(all) = found.next().await {
+                if this.update(cx, |t, cx| t.unsent_found(all, cx)).is_err() {
+                    return; // window closed
+                }
+            }
+        });
+        self._tasks.push(task);
+        // The window is closed, or the app is told to end.
+        cx.on_release(|t, cx| t.keep_last(cx)).detach();
+        cx.on_app_quit(|t, cx| {
+            t.keep_last(cx);
+            async {}
+        })
+        .detach();
+    }
+
+    /// Write what changed since the last time. Called once a second.
+    pub(crate) fn keep_unsent(&mut self, cx: &App) {
+        if std::mem::take(&mut self.kept.changed) {
+            self.keep_now(cx);
+        }
+    }
+
+    /// The same without waiting for the next second: a message left the text box or the queue.
+    pub(crate) fn keep_now(&mut self, cx: &App) {
+        if self.kept.keeper.is_none() {
+            return;
+        }
+        let all = self.unsent(cx);
+        if let Some(keeper) = &self.kept.keeper {
+            keeper.keep(all, self.kept.taken);
+        }
+    }
+
+    fn keep_last(&mut self, cx: &App) {
+        // Notes are the daemon's: what waits for a quiet moment goes now.
+        let notes = self.note_saves.take_all();
+        if let Some(l) = self.live_mut() {
+            let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
+            l.send_all(calls);
+        }
+        self.keep_now(cx);
+        if let Some(keeper) = &self.kept.keeper {
+            keeper.done();
+        }
+    }
+
+    /// Everything the user wrote that no message of the daemon holds.
+    pub(crate) fn unsent(&mut self, cx: &App) -> Vec<Unsent> {
+        let was = std::mem::take(&mut self.kept.places);
+        let mut places = HashMap::new();
+        let Some(l) = self.live_ref() else {
+            return vec![];
+        };
+        let m = &l.model;
+        let mut all: Vec<Unsent> = vec![];
+        let mut at = |node: NodeId, what: What, all: &mut Vec<Unsent>| {
+            // A chat deleted meanwhile keeps its text: undo brings it back.
+            let Some(place) = m.made(node).or_else(|| was.get(&node).copied()) else {
+                return;
+            };
+            places.insert(node, place);
+            let (project, node) = (Some(place.0), Some(place.1));
+            all.push(Unsent {
+                project,
+                node,
+                what,
+            });
+        };
+        let new_chat = |project: Option<ProjectId>, message: Message, options, all: &mut Vec<_>| {
+            if !message.is_empty() {
+                let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
+                all.push(Unsent {
+                    project: project.map(Made::from),
+                    node: None,
+                    what: What::Draft { message, options },
+                });
+            }
+        };
+        let draft = |win: WinId, message: Message| What::Draft {
+            message,
+            options: self.picked(win),
+        };
+
+        // The text box. What it holds can be for another place than its chat.
+        let mut typed = Message {
+            text: self.input.read(cx).text().to_string(),
+            files: m.attachments.clone(),
+        };
+        let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
+        let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
+            (Some(node), ..) => Some((node, EDITED)),
+            (_, Some(chat), _) => Some((chat, ABOUT)),
+            (.., Some(line)) => Some((line as NodeId, ASKED)),
+            _ => None,
+        };
+        if let Some((node, what)) = elsewhere
+            && !typed.text.trim().is_empty()
+        {
+            at(node, what(std::mem::take(&mut typed.text)), &mut all);
+        }
+        match line {
+            Some(win) if !typed.is_empty() => at(win as NodeId, draft(win, typed), &mut all),
+            Some(_) => {}
+            None => new_chat(self.workspace, typed, self.picked(EMPTY_WIN), &mut all),
+        }
+        // The other lines and workspaces.
+        for (&win, message) in self
+            .drafts
+            .iter()
+            .filter(|(_, message)| !message.is_empty())
+        {
+            match win == EMPTY_WIN {
+                true => {
+                    let options = self.picked(win);
+                    new_chat(self.workspace, message.clone(), options, &mut all)
+                }
+                false => at(win as NodeId, draft(win, message.clone()), &mut all),
+            }
+        }
+        for (&project, left) in &self.left {
+            let options = left.picks.options(EMPTY_WIN);
+            new_chat(Some(project), left.new_chat.clone(), options, &mut all);
+        }
+        for (project, message, options) in m.first_unsent() {
+            new_chat(Some(project), message, options, &mut all);
+        }
+        // The queues.
+        for (win, held) in self.queue.all() {
+            let known = m.made(held.node).or_else(|| was.get(&held.node).copied());
+            let Some(reply) = known else { continue };
+            let what = What::Held {
+                reply: reply.1,
+                messages: held.paragraphs.clone(),
+                after_stop: held.after_stop,
+                options: self.picked(win),
+            };
+            at(win as NodeId, what, &mut all);
+        }
+        // The editors.
+        let away = self.left.values().filter_map(|left| left.edit.as_ref());
+        for edit in away.chain(&self.msg_edit) {
+            if let Some(text) = edit.typed(cx) {
+                let reply = edit.mode() == EditMode::ReplyEdit;
+                at(edit.node(), What::Edit { reply, text }, &mut all);
+            }
+        }
+        for (node, text) in m.shown_edits_unsaved() {
+            let text = text.clone();
+            at(*node, What::Edit { reply: true, text }, &mut all);
+        }
+        if let Some(edit) = &self.about_edit
+            && let Some(crate::derive::TitleKey::Chat(root)) = l.title_key.get(&edit.win())
+        {
+            let text = edit.editor.read(cx).text();
+            if text.trim() != edit.was.trim() {
+                at(*root, ABOUT(text.to_string()), &mut all);
+            }
+        }
+        // Side questions.
+        if let Some((win, text)) = self.btw.typed(cx) {
+            at(win as NodeId, What::Question { text, open: true }, &mut all);
+        }
+        for (&win, text) in &self.btw.unsent {
+            at(win as NodeId, ASKED(text.clone()), &mut all);
+        }
+        // What went out without an answer, and what still waits to go out.
+        let wire = l.conn.iter().flat_map(|conn| conn.unanswered());
+        for (node, what) in m.sent_unanswered(wire) {
+            at(node, what, &mut all);
+        }
+        for call in m.never_sent() {
+            match call {
+                Call::TurnSend {
+                    node_id,
+                    prompt: text,
+                    options,
+                    attachments: files,
+                } => {
+                    let message = Message { text, files };
+                    at(node_id, What::Draft { message, options }, &mut all)
+                }
+                Call::TurnResend {
+                    node_id,
+                    prompt: Some(text),
+                } => at(node_id, EDITED(text), &mut all),
+                _ => {}
+            }
+        }
+        // What has not been put back yet.
+        all.extend(self.kept.waiting.iter().chain(&self.kept.edits).cloned());
+        // The maps have no order: the same texts are the same file.
+        all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
+        self.kept.places = places;
+        all
+    }
+
+    /// What is picked for line `win`, in the open workspace or in one that was left.
+    fn picked(&self, win: WinId) -> TurnOptions {
+        let open = self.live_ref().and_then(|l| l.model.made(win as NodeId));
+        let left = open.and_then(|(project, _)| {
+            let left = self.left.get(&project.id)?;
+            (self.workspace != Some(project.id)).then(|| left.picks.options(win))
+        });
+        left.unwrap_or_else(|| self.controls.options(win))
+    }
+
+    /// Another app left this.
+    pub(crate) fn unsent_found(&mut self, all: Vec<Unsent>, cx: &mut Context<Self>) {
+        self.kept.taken += 1;
+        // An app that ended while it took over another's texts left them twice.
+        let here = self.unsent(cx);
+        let new = all.into_iter().filter(|u| !here.contains(u));
+        self.kept.waiting.extend(new);
+        self.kept.changed = true;
+        self.redraw_queue(cx);
+    }
+
+    /// Put back what was written in the workspace that is open now, once it is read.
+    pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
+        self.kept.look = true;
+        if self.kept.waiting.is_empty() {
+            return;
+        }
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        let open = m.current_project().map(Made::from);
+        let read = open.is_some_and(|p| {
+            m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
+        });
+        // Typed before any workspace was open: that is for the first.
+        let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter())
+            .partition(|u| read && (u.project.is_none() || u.project == open));
+        self.kept.waiting = away;
+        let here: Vec<Unsent> = here;
+        for u in here {
+            self.place(u, cx);
+        }
+    }
+
+    fn place(&mut self, u: Unsent, cx: &mut Context<Self>) {
+        let Unsent { node, what, .. } = u.clone();
+        let Some(l) = self.live_mut() else { return };
+        let m = &mut l.model;
+        let Some(node) = node else {
+            let (What::Draft { message, options }, Some(project)) = (what, m.project) else {
+                return;
+            };
+            self.controls.pick_again(EMPTY_WIN, options);
+            // `new_chat_back` has it in the box, also when there is a chat by now.
+            let left = self.left.entry(project).or_default();
+            return left.new_chat.push_front(message);
+        };
+        if !m.has(node) {
+            return; // the user deleted the chat, and the undo of that ended with the app
+        }
+        let line = m.own_line(node.id).map_or(node.id, |l| l.head) as WinId;
+        match what {
+            What::Draft { message, options } => {
+                self.controls.pick_again(line, options);
+                self.return_to_box(line, message, cx);
+            }
+            What::Held {
+                reply,
+                messages,
+                after_stop,
+                options,
+            } => {
+                self.controls.pick_again(line, options);
+                self.place_held(line, reply, messages, after_stop, cx);
+            }
+            What::Edit { .. } => self.kept.edits.push(u),
+            What::Question { text, open } => {
+                let unsent = self.btw.unsent.entry(line).or_default();
+                *unsent = Message::in_front(&text, unsent);
+                self.kept.btw = Some(line).filter(|_| open).or(self.kept.btw);
+            }
+            // Leaving the field saves it, and so did the end of the app.
+            What::About { text } => {
+                let calls = m.save_description(node.id, &text);
+                l.send_all(calls);
+            }
+            What::Sent {
+                call,
+                request,
+                stood,
+                newest,
+            } => {
+                m.sent_before(call, request, stood, newest);
+                self.take_returned(cx);
+            }
+        }
+    }
+
+    /// The queue of `line` waited for `reply`.
+    fn place_held(
+        &mut self,
+        line: WinId,
+        reply: Made,
+        paragraphs: Vec<Message>,
+        after_stop: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_mut() else { return };
+        let m = &mut l.model;
+        let Some(project) = m.project else { return };
+        let held = Held {
+            project,
+            node: reply.id,
+            paragraphs,
+            after_stop,
+        };
+        let runs = (m.message(reply.id)).is_some_and(|n| n.status == NodeStatus::Streaming);
+        if m.has(reply) && runs {
+            return self.queue.hold_again(line, held);
+        }
+        let message = held.whole();
+        // It was sent, and the app ended before it wrote that down.
+        let sent = m.nodes.iter().any(|n| {
+            n.parent_id == Some(reply.id)
+                && n.role == Role::User
+                && n.status != NodeStatus::Draft
+                && n.content.text.trim() == message.text.trim()
+        });
+        if !sent {
+            m.status = QUEUE_IS_BACK.into();
+            self.return_to_box(line, message, cx);
+        }
+    }
+
+    /// An editor or the btw panel that was open is again, once there is a place for it. The keys stay
+    /// where the user has them.
+    pub(crate) fn unsent_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.kept.look) || !self.on_canvas() {
+            return;
+        }
+        if self.msg_edit.is_none() {
+            self.edit_again(window, cx);
+        }
+        if let Some(win) = self.kept.btw
+            && self.scene.windows.iter().any(|w| w.id == win)
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal && l.model.left_popup.is_none())
+        {
+            self.kept.btw = None;
+            let keys = window.focused(cx);
+            self.open_panel(win, BtwMode::Ask, window, cx);
+            if let Some(keys) = keys {
+                window.focus(&keys);
+            }
+        }
+    }
+
+    fn edit_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut edits = std::mem::take(&mut self.kept.edits).into_iter();
+        for u in edits.by_ref() {
+            let (Some(node), What::Edit { reply, text }) = (u.node, &u.what) else {
+                continue;
+            };
+            let mode = match reply {
+                true => EditMode::ReplyEdit,
+                false => EditMode::Ask,
+            };
+            let l = self.live_ref().filter(|l| l.model.has(node));
+            let there = l.is_some();
+            let says = l.and_then(|l| l.editable(node.id, mode));
+            if says.is_some_and(|says| says.trim() == text.trim()) {
+                continue; // it was saved
+            }
+            if there && self.editor_back(node.id, mode, text.clone(), window, cx) {
+                break;
+            }
+            self.kept.edits.push(u);
+        }
+        self.kept.edits.extend(edits);
+    }
+}
+
+const EDITED: fn(String) -> What = |text| What::Edit { reply: false, text };
+const ABOUT: fn(String) -> What = |text| What::About { text };
+const ASKED: fn(String) -> What = |text| What::Question { text, open: false };
