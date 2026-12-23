@@ -27,18 +27,17 @@ chmod +x "$live_work/claude.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh
 end() { local rc=$?; live_stop_other; (exit "$rc"); live_end; }
 trap end EXIT
-play() { # text | card: what the next processes of the fake do
+play() {
   case $1 in
     text) echo "export FAKE_CLAUDE_FIXTURE='$root/dev/fixtures/claude/resume.ndjson' FAKE_CLAUDE_DELAY_MS=5" ;;
     card) echo "export FAKE_CLAUDE_DELAY_MS=5" ;;
   esac >"$live_work/play.sh"
 }
 
-# The names of a window are in its own px: B's stand half a screen to the right.
 eval "$(declare -f ui_box | sed '1s/ui_box/ui_box_own/')"
 ui_box() { local b; b=$(ui_box_own "$1") || return; awk -v dx="$win_dx" '{ $1 += dx; print }' <<<"$b"; }
 win_dx=0 pid_a= pid_b=
-on() { # A | B: it has the keyboard
+on() {
   case $1 in
     A) win_dx=0 CLERSE_UI_MAP=$live_work/ui-map.json live_ui_pid=$pid_a ;;
     B) win_dx=1600 CLERSE_UI_MAP=$live_work/ui-map-b.json live_ui_pid=$pid_b ;;
@@ -66,7 +65,6 @@ send() { live_focus_composer && keys "'$1'" -k Return; }
 done_all() { until_ok "${1:-20}" streaming_is0; }
 stored() { q node.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.role == "user" and .content.text == $t)] | length'; }
 stored_is() { [ "$(stored "$1")" = "$2" ]; }
-# sees <A|B> <text> [times | some]: how often the chat's window there shows a text
 sees() { local n; on "$1" && { reads "${see_in:-win-$C}" "$2" 2>/dev/null; [ -n "$ui_read" ]; } && n=$({ grep -oiE -- "$2" <<<"$ui_read" || true; } | wc -l) && if [ "${3:-1}" = some ]; then [ "$n" -gt 0 ]; else [ "$n" = "${3:-1}" ]; fi; }
 both_see() { local w; for w in A B; do until_ok 8 sees $w "$1" "${2:-1}" || { bad "$w does not show \"$1\" ${2:-once}: $(tr '\n' '|' <<<"$ui_read")"; return 1; }; done; }
 title_in() { ui_jq -r --argjson c "$C" '[.windows[] | select(.id == $c)][0].title'; }
@@ -96,7 +94,7 @@ c_drafts() {
 }
 no_card() { gone A perm-card && gone B perm-card; }
 answers() { grep -c '"type":"control_response"' "$FAKE_CLAUDE_LOG"; }
-card() { # <text>: a card in both windows
+card() {
   play card; on A; send "$1" || return
   on A; wait_for perm-card 10 || return
   on B; wait_for perm-card 10 || return

@@ -19,10 +19,10 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 top=${1:?usage: checks.sh <out-dir>}
 source "$root/dev/scripts/lib/live.sh"
 failed=0
-is() { # <what> <got> <want>
+is() {
   if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2, not $3"; failed=1; fi
 }
-session() { # <name> [a line of sh each CLI runs first]
+session() {
   live_init "$top/$1" || exit 1
   python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
   printf '#!/bin/sh\n%s\nexec "%s" "$@"\n' "${2:-}" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
@@ -53,18 +53,17 @@ is "left: named" "$(cut -d' ' -f2- "$live_out/leftover.txt")" "sleep 300"
 sleep 0.2
 is "left: stopped" "$([ -e "/proc/$(cut -d' ' -f1 "$live_out/leftover.txt")" ]; echo $?)" 1
 
-# ended: the pid of a process that is no more.
-true & ended=$!
-wait "$ended"
+true & dead_pid=$!
+wait "$dead_pid"
 session died
 daemon=$(<"$live_work/daemon.pid")
-echo "$ended" >"$live_work/daemon.pid"
+echo "$dead_pid" >"$live_work/daemon.pid"
 : >"$live_work/sampler.stop"
 live_sampler run "$live_out" "$live_work"
 echo "$daemon" >"$live_work/daemon.pid"
 live_stop 2>/dev/null
 is "died: live_stop" $? 1
-is "died: named" "$(grep -c "daemon (pid $ended) died" "$live_out/FAILED")" 1
+is "died: named" "$(grep -c "daemon (pid $dead_pid) died" "$live_out/FAILED")" 1
 
 session sampler
 false & live_sampler_pid=$!
@@ -72,12 +71,12 @@ live_stop 2>/dev/null
 is "sampler: live_stop" $? 1
 
 session map
-live_ui_pid=$BASHPID # a process that lives
+live_ui_pid=$BASHPID
 is "map: none yet" "$(is_gone win-1; echo $?)" 1
 echo '{"marks":[{"name":"win-1","path":"win-1","x":1,"y":1,"w":5,"h":5}]}' >"$CLERSE_UI_MAP"
 is "map: drawn" "$(is_gone win-1; echo $?)" 1
 is "map: not drawn" "$(is_gone win-2; echo $?)" 0
-live_ui_pid=$ended
+live_ui_pid=$dead_pid
 is "map: a dead app" "$(is_gone win-2; echo $?)" 1
 live_ui_pid=
 live_stop

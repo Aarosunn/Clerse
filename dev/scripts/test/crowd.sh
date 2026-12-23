@@ -42,14 +42,13 @@ seed() {
 }
 LIVE_ARGS=$live_work/project live_start seed || exit 1
 until_ok 10 live_canvas_ready || exit 1
-# press <times>: ms from a click on `?` until the sheet is drawn, and from Esc until it is gone.
 press() {
   local t0 i name at
   at=$(at rail-Keys) || return
   for i in $(seq "$1"); do
     for name in open close; do
       t0=${EPOCHREALTIME/./}
-      # shellcheck disable=SC2086 # X Y
+      # shellcheck disable=SC2086
       if [ $name = open ]; then pointer_click $at && wait_for keys-sheet 20; else keys -k Escape && wait_gone keys-sheet 20; fi || return
       echo $(((${EPOCHREALTIME/./} - t0) / 1000))
       sleep 0.2
