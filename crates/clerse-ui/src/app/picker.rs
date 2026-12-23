@@ -62,7 +62,6 @@ impl Now {
 
 pub fn fitted(accounts: &[Account], options: TurnOptions) -> TurnOptions {
     let now = Now::of(accounts, &Own::first(""), Some(&options));
-    // Without its models nobody knows the levels: the chat's own is right.
     if account(accounts, now.account).is_none_or(|a| a.models.is_empty()) {
         return options;
     }
@@ -172,7 +171,6 @@ pub struct Picker {
     pub own: Own,
     shown: usize,
     at: PickAt,
-    /// The level the cursor goes to when it enters the levels.
     sub: usize,
     by_key: bool,
     accounts: Vec<Account>,
@@ -181,7 +179,6 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// `None` while no account is known.
     pub fn open(
         accounts: &[Account],
         own: Own,
@@ -314,7 +311,6 @@ impl Picker {
         self.pick(self.at, old)
     }
 
-    /// `false`: there is nothing to step back from.
     pub fn back(&mut self) -> bool {
         let inside = matches!(self.at, PickAt::Level(_));
         if inside {
@@ -323,7 +319,6 @@ impl Picker {
         inside
     }
 
-    /// No row that shows moves, so that a press gets what was under the pointer as it was aimed.
     pub fn follow(&mut self, new: &[Account], choice: Option<&TurnOptions>) {
         let now = Now::of(new, &self.own, choice);
         let accounts = accounts_in_place(&self.accounts, new, &now);

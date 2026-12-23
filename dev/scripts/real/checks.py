@@ -1343,7 +1343,6 @@ def main() -> int:
         f"\nSummary: PASS={passed} FAIL={failed} NOT_RUN={not_run} "
         f"processes={count_real_processes()}/{MAX_PROCESS_BUDGET} total_stdout_usd=${total_all:.6f}"
     )
-    # Of this run alone: what the file still holds of earlier ones says nothing of it.
     bad = [s[0] for s in selected if saved.get(str(s[0]), {}).get("status") != "PASS"]
     if bad:
         print(f"Of the {len(selected)} scenarios of this run, not passed: {', '.join(map(str, bad))}")

@@ -1,7 +1,8 @@
 pub mod guard;
 
 use std::collections::{HashMap, HashSet};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
@@ -306,6 +307,32 @@ fn row(_pid: i32) -> Option<Row> {
     None
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct StderrTail(Arc<Mutex<Vec<u8>>>);
+
+impl StderrTail {
+    pub(crate) fn keep(
+        &self,
+        mut stderr: impl AsyncRead + Unpin + Send + 'static,
+    ) -> JoinHandle<()> {
+        let tail = self.0.clone();
+        tokio::spawn(async move {
+            let mut part = [0; 4096];
+            while let Ok(n @ 1..) = stderr.read(&mut part).await {
+                let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+                tail.extend_from_slice(&part[..n]);
+                let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+                tail.drain(..excess);
+            }
+        })
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let tail = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&tail).into_owned()
+    }
+}
+
 pub(crate) struct AbortOnDrop<T = ()>(pub(crate) JoinHandle<T>);
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -357,6 +384,25 @@ pub(crate) async fn read_line(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_stderr_tail_can_be_read_while_something_still_holds_stderr_open() {
+        use tokio::io::AsyncWriteExt;
+        let (mut writes, reads) = tokio::io::duplex(64);
+        let tail = super::StderrTail::default();
+        let task = tail.keep(reads);
+        let long = "x".repeat(super::STDERR_TAIL_BYTES);
+        writes.write_all(long.as_bytes()).await.unwrap();
+        writes.write_all(b"boom").await.unwrap();
+        let read = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while !tail.text().ends_with("boom") {
+                tokio::task::yield_now().await;
+            }
+        });
+        read.await.expect("the tail before stderr closes");
+        assert_eq!(tail.text().len(), super::STDERR_TAIL_BYTES);
+        assert!(!task.is_finished());
+    }
+
     use super::*;
     use tokio::io::BufReader;
 

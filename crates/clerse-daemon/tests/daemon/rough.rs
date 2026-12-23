@@ -1,8 +1,3 @@
-//! Rough handling: the daemon's own process killed with SIGKILL at each moment of a chat and started
-//! again, and orders that cross each other. Whatever the moment: no reply is left `streaming`, no
-//! request waits, no agent or shell is said to run, no CLI of before is left, and the next message in
-//! every chat gets its answer.
-
 use crate::agy_chats::{self, agy_bin};
 use crate::codex_chats::{self, codex_bin};
 use crate::harness::*;
@@ -97,7 +92,6 @@ impl Daemon {
 
     async fn dies_and_returns(&mut self, replies: &[i64]) -> Client {
         self.child.kill().await.unwrap();
-        // A CLI that was being started holds the socket too, until it is one.
         let socket = self.env.dir.path().join("run/clerse.sock");
         until("nobody listens", || UnixStream::connect(&socket).is_err()).await;
         no_cli_left(&self.env).await;
@@ -280,8 +274,6 @@ async fn killed_while_it_ends_its_clis() {
     assert!(hits > 0, "the moment was never met");
 }
 
-/// The CLI of the script `cli` goes on when its input has closed, and runs a command in a session of its
-/// own. Both ids of each of its processes go to a file beside it ([`pids`]).
 fn never_ends(cli: &Path) {
     let script = std::fs::read_to_string(cli).unwrap();
     let run = script.strip_prefix("#!/bin/sh\n").unwrap();

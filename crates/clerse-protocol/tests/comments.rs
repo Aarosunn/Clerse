@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Matched in any case, as whole words.
 const EXCUSES: [&str; 14] = [
     "at worst",
     "cannot happen",
@@ -19,7 +18,6 @@ const EXCUSES: [&str; 14] = [
     "rare",
     "workaround",
 ];
-/// Matched as they stand here: "todo" is also a step of a plan.
 const NOTES: [&str; 2] = ["TODO", "FIXME"];
 const MAX_BLOCK: usize = 3;
 const MAX_MODULE_DOC: usize = 8;
@@ -32,9 +30,7 @@ A long comment: say it with names and types, or move it to the ADR or spec it be
 #[derive(Debug)]
 struct Block {
     line: usize,
-    /// `//`, `///`, `//!` or `/*`; for a script what begins its comments.
     marker: &'static str,
-    /// No code stands on its lines.
     alone: bool,
     lines: Vec<String>,
 }
@@ -52,7 +48,6 @@ fn add(blocks: &mut Vec<Block>, new: Block) {
     }
 }
 
-/// How long the raw string is that begins `code`; 0: none does.
 fn raw_string(code: &str) -> usize {
     let Some(rest) = code.trim_start_matches(['b', 'c']).strip_prefix('r') else {
         return 0;
@@ -66,7 +61,6 @@ fn raw_string(code: &str) -> usize {
     code.len() - after.len()
 }
 
-/// How long the string or character is that begins `code`; 0: none does, or it is a lifetime.
 fn quoted(code: &str) -> usize {
     let mut chars = code.char_indices();
     match chars.next() {
@@ -178,7 +172,6 @@ fn allows_dead_code(line: &str) -> bool {
         && ["dead_code", "unused"].iter().any(|l| has_word(line, l))
 }
 
-/// A line for each. `path`: from the top of the repository.
 fn faults(path: &Path, text: &str) -> Vec<String> {
     let kind = path
         .extension()

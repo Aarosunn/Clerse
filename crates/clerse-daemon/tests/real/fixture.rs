@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub const PROJECT: &str = "/tmp/clerse-fixture-proj";
-/// The CLI's key of [`PROJECT`] under `~/.claude/projects/`.
 pub const PROJECT_KEY: &str = "-tmp-clerse-fixture-proj";
 pub const SOCKET: &str = "/run/user/1000/cc-socks/0.sock";
 const HOME_PLACEHOLDER: &str = "/home/user";
@@ -19,22 +18,16 @@ const CREDENTIAL_PREFIXES: &[&str] = &[
     "xoxp-",
     "ya29.",
 ];
-/// Shortest base64url run that counts as token-looking.
 const TOKEN_RUN: usize = 40;
-/// The CLI's own names per version, oldest first (origin: the files' headers). A version that is not
-/// listed is judged by the newest.
 pub const BUILTIN_LISTS: &[(&str, &str)] =
     &[("2.1.339", include_str!("claude-commands-2.1.339.txt"))];
-/// Keys ending in `uuid` that hold the CLI's own message and session ids.
 const KNOWN_UUID_KEYS: &[&str] = &[
     "uuid",
     "parent_uuid",
     "user_message_uuid",
     "report_message_uuids",
 ];
-/// `resetsAt` placeholders per rate-limit window (unix seconds); any other window gets the first.
 const RESETS_AT: &[(&str, i64)] = &[("five_hour", 1_800_000_000), ("seven_day", 1_800_604_800)];
-/// The first of [`RESETS_AT`] as the CLI writes it.
 const RESETS_SAID: &str = "resets 8am (UTC)";
 
 #[derive(Debug, Default)]
@@ -111,7 +104,6 @@ fn builtin_list(version: Option<&str>) -> BuiltinList {
     BuiltinList::parse(v, text)
 }
 
-/// `project`: the folder the capture ran `claude` in.
 pub fn sanitize(text: &str, me: &Personal, project: Option<&Path>) -> String {
     let fixer = PathFixer::new(me, project);
     let names = Names::of(text);
@@ -152,12 +144,10 @@ fn is_hook(v: &Value) -> bool {
     ty == "system" && subtype.starts_with("hook_")
 }
 
-/// Lines whose config-echo keys are the CLI's config, not the model's words.
 fn has_config(v: &Value) -> bool {
     matches!(kind(v).0, "system" | "control_response")
 }
 
-/// `false`: drop the line.
 fn sanitize_line(v: &mut Value, names: &Names, fixer: &PathFixer) -> bool {
     if !line_rules(v, names) {
         return false;
@@ -166,7 +156,6 @@ fn sanitize_line(v: &mut Value, names: &Names, fixer: &PathFixer) -> bool {
     true
 }
 
-/// All rules but those on paths and credentials. `false`: drop the line.
 fn line_rules(v: &mut Value, names: &Names) -> bool {
     if is_hook(v) {
         return false;
@@ -194,7 +183,6 @@ fn line_rules(v: &mut Value, names: &Names) -> bool {
     true
 }
 
-/// Path replacements, longest first.
 struct PathFixer {
     literal: Vec<(String, String)>,
 }
@@ -210,7 +198,6 @@ impl PathFixer {
             literal.push((h.clone(), HOME_PLACEHOLDER.to_owned()));
         }
         if let Some(u) = &me.user {
-            // The rest of a path that came in pieces (`input_json_delta`), cut after `/home`.
             literal.push((format!("/{u}/"), "/user/".to_owned()));
         }
         literal.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
@@ -229,7 +216,6 @@ impl PathFixer {
     }
 }
 
-/// The CLI's `~/.claude/projects/<key>` for a project path.
 fn project_key(path: &str) -> String {
     path.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -277,7 +263,6 @@ fn is_mcp(name: &str) -> bool {
     name.starts_with("mcp__")
 }
 
-/// The name of a list entry: a string, or an object's `name` (an agent row: `agentType`).
 fn entry_name(v: &Value) -> Option<&str> {
     v.as_str()
         .or_else(|| v["name"].as_str())
@@ -373,7 +358,6 @@ fn sanitize_config(obj: &mut Map<String, Value>, names: &Names) {
     }
 }
 
-/// After [`config_rules`]: a category carries the tokens of what those have kept.
 fn context_sizes(answer: &mut Value) {
     let Some(obj) = answer.as_object_mut() else {
         return;
@@ -762,7 +746,6 @@ fn account_key(key: &str) -> bool {
     named || k == "org_id" || k == "orgid" || uuid
 }
 
-/// Random by design: not scanned for tokens or names.
 fn is_blob(key: Option<&str>, parent_type: Option<&str>) -> bool {
     matches!(
         (key, parent_type),

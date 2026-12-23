@@ -18,7 +18,6 @@ pub fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/fixtures/claude")
 }
 
-/// The captures before they are sanitized: in the build folder, never committed.
 pub fn raw_dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixture-raw")
 }
@@ -29,8 +28,6 @@ pub fn project(run: &RealRun) -> PathBuf {
     dir
 }
 
-/// Call it after the process has exited and before `run.record()`, which deletes the run's folder.
-/// `Err`: why the fixture was not written.
 pub fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
     let from = run.dir().join(format!("claude-{n}.ndjson"));
     let raw = std::fs::read_to_string(&from)
@@ -49,7 +46,6 @@ pub fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
     write_fixture(name, &raw, &project)
 }
 
-/// `Err` if personal data is left in it.
 pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, String> {
     let me = Personal::of_this_machine();
     let text = sanitize(raw, &me, Some(project));
@@ -73,7 +69,6 @@ fn held_settings() -> String {
     json!({"hooks": {"ConfigChange": [hook]}}).to_string()
 }
 
-/// The daemon's argv for a chat; `the_recorders_argv_is_the_daemons` compares it with what the daemon runs.
 pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
     [
         "-p",
@@ -108,8 +103,6 @@ pub struct DirectTurn {
     pub result: Option<Value>,
 }
 
-/// A `claude` that the test drives itself, through the run's capped wrapper and with the daemon's scrubbed
-/// environment. It denies every request.
 pub struct Direct {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -121,7 +114,6 @@ impl Direct {
         Direct::start(run, cwd, args, None)
     }
 
-    /// With `folder` as the CLI's settings folder, so with the login that is in it, or with none.
     pub fn spawn_in(run: &RealRun, cwd: &Path, args: &[String], folder: &Path) -> Direct {
         Direct::start(run, cwd, args, Some(folder))
     }
@@ -197,7 +189,6 @@ impl Direct {
         seen
     }
 
-    /// Closes stdin (the CLI exits after its last turn) and waits; kills it after 30 s.
     pub async fn close(mut self) {
         drop(self.stdin.take());
         if tokio::time::timeout(Duration::from_secs(30), self.child.wait())

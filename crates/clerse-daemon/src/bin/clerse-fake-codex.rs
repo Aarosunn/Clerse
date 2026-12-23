@@ -14,7 +14,9 @@ mod damage;
 
 #[path = "fake/recording.rs"]
 mod recording;
-use recording::{Step, steps};
+use recording::{find, steps};
+
+const LOG: &str = "FAKE_CODEX_LOG";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,7 +24,7 @@ fn main() {
         println!("codex-cli 0.179.0-alpha.5.1");
         return;
     }
-    log(&format!("argv {}", args.join(" ")));
+    recording::log(LOG, &format!("argv {}", args.join(" ")));
     let mut names: Vec<_> = std::env::vars_os()
         .map(|(k, _)| k.to_string_lossy().into_owned())
         .filter(|k| {
@@ -32,7 +34,7 @@ fn main() {
         })
         .collect();
     names.sort();
-    log(&format!("env {}", names.join(" ")));
+    recording::log(LOG, &format!("env {}", names.join(" ")));
     if args != ["app-server"] {
         fail(2, "only `app-server` and `--version` are known");
     }
@@ -65,7 +67,7 @@ fn main() {
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        log(&format!("stdin {line}"));
+        recording::log(LOG, &format!("stdin {line}"));
         let message: Value = serde_json::from_str(&line).expect("the client sends JSON");
         let id = &message["id"];
         let Some(method) = message["method"].as_str() else {
@@ -90,7 +92,7 @@ fn main() {
             write(&json!({ "id": id, "error": error }));
             continue;
         }
-        let Some(at) = find(&steps, &message) else {
+        let Some(at) = find(&steps, &message, "threadId") else {
             match method {
                 "thread/unsubscribe" => {
                     write(&json!({ "id": id, "result": { "status": "unsubscribed" } }));
@@ -142,7 +144,7 @@ fn main() {
             }
         }
     }
-    log("exit");
+    recording::log(LOG, "exit");
 }
 
 fn settings(start: &Value, update: &Value) -> Value {
@@ -194,26 +196,8 @@ fn note_terminals(message: &Value, running: &mut BTreeMap<String, Value>) {
     }
 }
 
-fn find(steps: &[Step], message: &Value) -> Option<usize> {
-    let same_method = |s: &Step| s.sent["method"] == message["method"];
-    let thread = &message["params"]["threadId"];
-    let same_thread = |s: &Step| s.sent["params"]["threadId"] == *thread;
-    (steps.iter().position(|s| same_method(s) && same_thread(s)))
-        .or_else(|| steps.iter().position(same_method))
-}
-
 fn answers(sent: &Value, id: &Value) -> bool {
     sent.get("method").is_none() && sent["id"] == *id
-}
-
-fn log(line: &str) {
-    if let Some(path) = std::env::var_os("FAKE_CODEX_LOG") {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path);
-        writeln!(file.expect("open log"), "{line}").expect("write log");
-    }
 }
 
 fn fail(code: i32, why: &str) -> ! {

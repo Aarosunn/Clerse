@@ -17,7 +17,6 @@ pub(crate) const RESULT: &str = "agent_result";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 
-/// The tool of ours that Claude calls `name`.
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
         .strip_prefix(SERVER)?
@@ -28,7 +27,6 @@ pub(crate) fn full_name(tool: &str) -> String {
     format!("mcp__{SERVER}__{tool}")
 }
 
-/// `None`: it is no tool of ours.
 pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, Value)> {
     let mut input = input.clone();
     match tool {
@@ -50,20 +48,18 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
 pub(crate) const MAX_WAIT_SECS: u64 = 100;
 pub(crate) const MAX_NAME: usize = 40;
 
-/// The versions of MCP whose messages are the ones below. The last is for a CLI that asks for another.
-const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-11-25", "2025-06-18"];
+const OFFERED_VERSION: &str = "2025-06-18";
+const ALSO_KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-11-25"];
 
 const NO_SUCH_METHOD: i64 = -32601;
 const BAD_PARAMS: i64 = -32602;
 
 pub(crate) trait Tools {
     fn list(&self) -> Value;
-    /// Err: why not, in one sentence for the model.
     fn call(&self, tool: &str, input: &Value)
     -> impl Future<Output = Result<Value, String>> + Send;
 }
 
-/// `None`: the line takes no answer (a notification), or cannot be read.
 pub(crate) async fn answer(line: &str, tools: &impl Tools) -> Option<String> {
     let message: Value = serde_json::from_str(line).ok()?;
     let method = message["method"].as_str()?;
@@ -89,9 +85,9 @@ pub(crate) async fn answer(line: &str, tools: &impl Tools) -> Option<String> {
 
 fn hello(params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or_default();
-    let version = (VERSIONS.iter())
-        .find(|v| **v == asked)
-        .unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
+    let version = (ALSO_KNOWN_VERSIONS.into_iter())
+        .find(|v| *v == asked)
+        .unwrap_or(OFFERED_VERSION);
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {}},
@@ -125,7 +121,6 @@ pub(crate) fn offered(app: &App) -> Result<bool, RpcError> {
 pub(crate) struct Given {
     server: Server,
     key: Key,
-    /// `None`: for show only.
     pub calls: Option<Arc<Calls>>,
 }
 
@@ -266,8 +261,6 @@ fn can_run_agents(a: &Account) -> bool {
     can.agents && can.modes.contains(&AGENT_MODE)
 }
 
-/// Err: why no agent can run as that. A model wrote it, so it is only taken if the list it read
-/// ([`account_line`]) has it. `model`: `None`, the CLI's own default.
 pub(crate) fn check_choice(
     accounts: &[Account],
     account: AccountId,

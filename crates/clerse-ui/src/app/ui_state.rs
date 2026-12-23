@@ -40,15 +40,9 @@ pub enum Menu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
     Toggle(Menu, WinId),
-    TogglePicker {
-        win: WinId,
-        own: Own,
-        levels: bool,
-    },
+    TogglePicker { win: WinId, own: Own, levels: bool },
     Close,
-    /// Cursor down (+) / up (-) in its list or column.
     Move(i32),
-    /// Model picker: a column right (+1) or left (-1).
     Side(i32),
     Back,
     Choose,
@@ -88,7 +82,6 @@ pub struct Row {
     pub disabled: bool,
 }
 
-/// What the user picked for the next message of a thread, and the newest message there was then.
 pub type Pick = (WinId, TurnOptions, Option<NodeId>);
 
 fn unsent(
@@ -129,9 +122,7 @@ pub struct Controls {
     picker: Option<Picker>,
     accounts: Vec<Account>,
     choice: HashMap<WinId, TurnOptions>,
-    /// The threads whose choice the user made, and no message went out on it yet ([`Pick`]).
     unsent: HashMap<WinId, Option<NodeId>>,
-    /// Per thread its newest message, and what the thread runs on by that ([`Controls::follow`]).
     chat: HashMap<WinId, (NodeId, TurnOptions)>,
     cache_reset: HashSet<WinId>,
     bypass_off: HashSet<WinId>,

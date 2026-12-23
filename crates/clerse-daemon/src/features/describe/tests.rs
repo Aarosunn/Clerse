@@ -12,12 +12,12 @@ fn shorten_cuts_at_a_word() {
 
 #[test]
 fn clean_description_trims_collapses_and_rejects_empty() {
-    assert_eq!(clean_description("", DESCRIBE_MAX), None);
-    assert_eq!(clean_description("   \n\t  \r\n ", DESCRIBE_MAX), None);
+    assert_eq!(clean_description("", MAX_DESCRIPTION), None);
+    assert_eq!(clean_description("   \n\t  \r\n ", MAX_DESCRIPTION), None);
     assert_eq!(
         clean_description(
             "  Debugging\n\tthe   Unix   socket reconnect loop.  ",
-            DESCRIBE_MAX
+            MAX_DESCRIPTION
         )
         .as_deref(),
         Some("Debugging the Unix socket reconnect loop.")
@@ -26,19 +26,19 @@ fn clean_description_trims_collapses_and_rejects_empty() {
 
 #[test]
 fn clean_description_cuts_to_max_at_word_boundary() {
-    let exact = "a".repeat(DESCRIBE_MAX);
+    let exact = "a".repeat(MAX_DESCRIPTION);
     assert_eq!(
-        clean_description(&exact, DESCRIBE_MAX).as_deref(),
+        clean_description(&exact, MAX_DESCRIPTION).as_deref(),
         Some(exact.as_str())
     );
 
     let long = "Investigating why the daemon socket reconnects twice after waking from suspend \
                 when multiple chats are streaming concurrently and a linked View has pending \
                 changes waiting to be flushed to disk right now.";
-    assert!(long.chars().count() > DESCRIBE_MAX);
-    let out = clean_description(long, DESCRIBE_MAX).unwrap();
+    assert!(long.chars().count() > MAX_DESCRIPTION);
+    let out = clean_description(long, MAX_DESCRIPTION).unwrap();
     assert!(out.ends_with('…'), "{out}");
-    assert!(out.chars().count() <= DESCRIBE_MAX, "{out}");
+    assert!(out.chars().count() <= MAX_DESCRIPTION, "{out}");
     let body = out.trim_end_matches('…');
     assert!(long.starts_with(body), "{out}");
     assert!(
@@ -69,7 +69,7 @@ fn clean_description_cuts_to_max_at_word_boundary() {
 fn describe_prompt_asks_for_one_sentence_within_max() {
     assert!(DESCRIBE_PROMPT.contains("one"));
     assert!(DESCRIBE_PROMPT.contains("sentence"));
-    assert!(DESCRIBE_PROMPT.contains(&DESCRIBE_MAX.to_string()));
+    assert!(DESCRIBE_PROMPT.contains(&MAX_DESCRIPTION.to_string()));
 }
 
 #[tokio::test]
@@ -178,4 +178,28 @@ fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
         stored_after.content.description.as_deref(),
         Some("Claude summary")
     );
+}
+
+#[test]
+fn a_chat_is_titled_from_its_first_message_or_says_why_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let proj = store.add_project("/tmp/describe-title", "demo").unwrap();
+    let app = App::for_test(store);
+    let text = "fix the login bug. Then the rest".to_owned();
+    let content = NodeContent {
+        text,
+        ..Default::default()
+    };
+    let root = (app.store)
+        .insert_node(proj.id, None, Role::User, NodeStatus::Done, content)
+        .unwrap();
+
+    title_from_first_message(&app, root.id).unwrap();
+    let titled = app.store.get_node(root.id).unwrap().unwrap();
+    assert_eq!(titled.content.title.as_deref(), Some("Fix the login bug"));
+    assert_eq!(titled.content.title_by, Some(Author::Agent));
+
+    app.store.hide_table("nodes", true);
+    assert!(title_from_first_message(&app, root.id).is_err());
 }

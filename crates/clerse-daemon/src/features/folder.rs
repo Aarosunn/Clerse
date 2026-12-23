@@ -22,8 +22,6 @@ use crate::features::accounts;
 pub(crate) use files::Known;
 use files::{Look, Prints};
 
-/// `None`: nobody is asked about its files.
-/// What is asked about in a folder. Codex asks about nothing.
 fn whats_asked(driver: Driver) -> &'static str {
     match driver {
         Driver::Antigravity => "files that Antigravity reads by itself",
@@ -50,31 +48,24 @@ const LATE: &str =
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Answer {
     claude: FolderChoice,
-    /// The files as the user last saw them; a yes counts for these.
     #[serde(default)]
     seen: Option<Prints>,
     #[serde(default)]
     at: i64,
-    /// Files that the settings name, which this yes was asked about because they had changed.
     #[serde(default)]
     changed: BTreeSet<String>,
-    /// Such files that may change without a question, as a card said, and until when (unix ms).
     #[serde(default)]
     free_until: BTreeMap<String, i64>,
 }
 
-/// What [`FolderSettings::seen`] says of a card. A client only gives it back.
 #[derive(Serialize, Deserialize, Default)]
 struct Card {
     shown: String,
     named: Prints,
-    /// Files of which it says that they may change after a yes ([`Answer::free_until`]).
     told: BTreeSet<String>,
 }
 
 impl Card {
-    /// The files it names that are not as they were, and of which neither it nor the last answer says
-    /// that they may change.
     fn late(&self, now: &Look, answer: Option<&Answer>) -> BTreeSet<String> {
         let now = now.named_prints();
         let may = |n: &String| self.told.contains(n) || answer.is_some_and(|a| a.lets_change(n));
@@ -89,7 +80,6 @@ impl Card {
 enum Stands {
     Use,
     LeaveOut,
-    /// What is different since a yes, by file.
     Ask(BTreeMap<String, &'static str>),
 }
 
@@ -106,7 +96,6 @@ pub fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, R
     card(app, id, driver, None)
 }
 
-/// `before`: the card that has just got a yes which came too late for a file it names.
 fn card(
     app: &App,
     id: ProjectId,
@@ -193,7 +182,6 @@ pub fn answer(
                 if let Stands::Ask(changed) = stands(old.as_ref(), || &now) {
                     new.changed = changed.into_keys().filter(|n| now.names(n)).collect();
                 }
-                // Another file's day goes on as it was said: this card did not speak of it.
                 let running = old.into_iter().flat_map(|a| a.free_until);
                 new.free_until = running
                     .filter(|(n, until)| *until > new.at && now.names(n))
@@ -202,13 +190,11 @@ pub fn answer(
                 new.free_until.extend(told);
                 new.seen = Some(now.prints);
             }
-            // What changed while the card was up nobody has seen: a yes in Settings asks about it.
             (Some((mut now, seen)), FolderChoice::No) => {
                 let late = seen.late(&now, None);
                 now.prints.retain(|name, _| !late.contains(name));
                 new.seen = Some(now.prints);
             }
-            // Turned round in Settings, where no file shows: it counts for what was seen last.
             (None, _) => new.seen = old.and_then(|a| a.seen),
         }
         let value = json!(new);
@@ -278,13 +264,10 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
     ))
 }
 
-/// The same for a run that must not ask (a side question, a description): left out while the user has
-/// not said.
 pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
     Ok(decided(app, project, driver)? == Stands::Use)
 }
 
-/// The same for an agent, which can wait for the answer. `None`: the user has not said.
 pub(crate) fn for_agent(
     app: &App,
     project: &Project,
@@ -297,8 +280,6 @@ pub(crate) fn for_agent(
     })
 }
 
-/// Whether a CLI that starts in `folder` now may still use its settings. The last look: between the
-/// decision and this start a chat may have written there.
 pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     let project = folder.to_str().map(|path| app.store.project_at(path));
     let Some(Ok(Some(project))) = project else {
@@ -307,8 +288,6 @@ pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     for_side_run(app, &project, driver).unwrap_or(false)
 }
 
-/// Whether the settings files in `folder` are still as they are now: to be asked once a CLI has read
-/// them. Only those: a hook of the start can write to a file that it names.
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
     let (app, folder) = (app.clone(), folder.to_owned());
     let now = move || files::now(&app.folder_files, &folder, Driver::Claude).settings_prints();
@@ -383,7 +362,6 @@ fn stands<L: Borrow<Look>>(answer: Option<&Answer>, now: impl FnOnce() -> L) -> 
         };
         return Stands::Ask(BTreeMap::from([(files::FOLDER.into(), how)]));
     }
-    // Not if it holds settings itself now: then the card shows it.
     let is_free = |n: &String| answer.lets_change(n) && (look.names(n) || !now.contains_key(n));
     let how = |name: &String| match (seen.get(name), now.get(name)) {
         (Some(was), Some(is)) => (was != is).then_some("changed"),
@@ -415,8 +393,6 @@ impl Answer {
             .is_some_and(|until| *until > now_ms())
     }
 
-    /// Whether a change of this file now is one of many: it was asked about in the last day, or its day
-    /// without a question has ended in the last one.
     fn asked_lately(&self, name: &String) -> bool {
         let until = self.changed.contains(name).then_some(self.at);
         let since = until.max(self.free_until.get(name).copied());
@@ -462,7 +438,6 @@ fn shown(look: files::Look) -> FolderSettings {
     record
 }
 
-/// Never fails: what cannot be read is a line in `problems`.
 fn show(file: &files::Found, record: &mut FolderSettings) {
     record.files.push(file.name.clone());
     let mut found = Found {
@@ -496,8 +471,6 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
         Ok(Value::Object(all)) => found.settings_file(&all),
         Ok(_) => found.problem("does not hold settings".into()),
-        // The CLI's reader takes files that ours refuses (half a surrogate pair, a number too large,
-        // a byte that is no UTF-8), so nobody can say that this one does nothing.
         Err(e) => {
             found.problem(format!(
                 "is not valid JSON ({e}). Claude may read it all the same, with its hooks and servers"
@@ -566,8 +539,6 @@ impl Found<'_> {
         }
     }
 
-    /// `[{"matcher": "Bash", "hooks": [{"type": "command", "command": "…"}]}]`. An entry of
-    /// another shape is shown as it is.
     fn hooks(&mut self, event: &str, groups: &Value) {
         let Value::Array(groups) = groups else {
             return self.item(FolderItemKind::Hook, event, groups.to_string());
@@ -703,7 +674,6 @@ fn words(command: &Value, args: &[Value]) -> String {
     all.map(word).collect::<Vec<_>>().join(" ")
 }
 
-/// Headers by name only: their values can be secrets.
 fn server_text(server: &Map<String, Value>) -> String {
     let mut lines = vec![];
     if let Some(command) = server.get("command") {
@@ -846,7 +816,6 @@ mod tests {
                 "https://x.dev\nheaders: Auth (values not shown)",
             ),
         ];
-        // The order of a JSON object's keys is not part of what is promised.
         got.sort_by_key(|i| (i.1.to_owned(), i.2.to_owned()));
         want.sort_by_key(|i| (i.1.to_owned(), i.2.to_owned()));
         assert_eq!(got, want);

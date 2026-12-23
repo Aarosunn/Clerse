@@ -1,6 +1,3 @@
-//! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
-//! commands a process reports.
-
 use crate::harness::{
     Client, Env, command_gone, give_command, last_stdin, setting, sid_of, spawns, wire_code,
 };

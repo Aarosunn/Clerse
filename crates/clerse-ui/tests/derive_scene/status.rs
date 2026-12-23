@@ -1,5 +1,3 @@
-//! How a turn runs and ends: tab status, times, the model, the context meter, the text itself.
-
 use super::*;
 
 fn failed(why: &str, more: Option<&str>) -> Item {
@@ -35,7 +33,6 @@ fn streaming_marks_the_last_reply_and_writes_writing() {
     assert_eq!(win(&d, 1).status, TabStatus::Writing);
 }
 
-/// The tab status of `chain()` with its last reply (node 4) streaming `text` and `tools`.
 fn live_status(text: &str, tools: Vec<ToolCall>) -> TabStatus {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;
@@ -61,7 +58,6 @@ fn a_live_tab_says_what_the_turn_is_doing() {
     }
     assert_eq!(live_status("", vec![out("Bash")]), TabStatus::Running);
     assert_eq!(live_status("", vec![out("WebFetch")]), TabStatus::Running);
-    // Only the last tool counts, and only while its result is out.
     assert_eq!(
         live_status("", vec![out("Read"), done("Bash")]),
         TabStatus::Writing
@@ -90,7 +86,6 @@ fn a_running_turn_shows_its_time_so_far_and_a_finished_one_does_not() {
         win(&run(&model(nodes.clone()), &UiState::default()), 1).turn_time,
         None
     );
-    // The reply node was created 72 s ago and still streams.
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].created_at = NOW - 72_300;
     let d = run(&model(nodes), &UiState::default());
@@ -108,7 +103,6 @@ fn a_finished_tab_says_how_the_turn_ended() {
         });
         win(&run(&m, &UiState::default()), 1).status.clone()
     };
-    // `turn.cancel` ends the turn as an error with the typed reason, whatever the text says.
     assert_eq!(
         ended("whatever", Some(clerse_protocol::EndReason::Cancelled)),
         TabStatus::Stopped
@@ -139,7 +133,6 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     let d = run(&m, &ui);
     assert_eq!(win(&d, 1).status, TabStatus::Waiting);
     assert_eq!(win(&d, view1()).status, TabStatus::None);
-    // Answered: back to what the turn is doing.
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
         node_id: None,
@@ -154,8 +147,6 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
 }
 
-/// The model button names the model in use as the page does, never "default": the setting, else the
-/// thread's newest reply, else the newest reply anywhere; "Model" while none is known.
 #[test]
 fn the_model_button_names_the_model_in_use() {
     let label = |m: &Model| {
@@ -174,29 +165,24 @@ fn the_model_button_names_the_model_in_use() {
     let mut m = model(nodes.clone());
     m.selected = Some(5);
     assert_eq!(label(&m), "Model", "nothing says which model runs yet");
-    // This thread's newest reply names it (ids and dates are shown the page's way).
     nodes[1].content.model = Some("claude-opus-4-1-20250805".into());
     nodes[5].content.model = Some("claude-sonnet-5-5".into());
     let mut m = model(nodes.clone());
     m.selected = Some(5);
     assert_eq!(label(&m), "Sonnet 5.5");
-    // A reply of another thread names it while this one has none.
     nodes[5].content.model = None;
     let mut m = model(nodes);
     m.selected = Some(5);
     assert_eq!(label(&m), "Opus 4.1");
-    // What the next turn is sent with beats any reply.
     m.model_name = Some("haiku".into());
     m.accounts = clerse_ui::fixtures::accounts();
     assert_eq!(label(&m), "Haiku 5.5");
-    // The setting is Claude's: on the second Claude account it counts too, and the account is named.
     let on = |m: &mut Model, account| {
         let of_thread = m.nodes.iter_mut().filter(|n| n.id >= 5);
         of_thread.for_each(|n| n.account_id = account);
     };
     on(&mut m, 2);
     assert_eq!(label(&m), "Haiku 5.5 \u{b7} Claude 2");
-    // A Codex chat takes neither it nor another account's replies.
     on(&mut m, 4);
     assert_eq!(label(&m), "Codex");
     m.nodes.last_mut().unwrap().content.model = Some("gpt-5.6-sol".into());
@@ -215,7 +201,6 @@ fn error_node_shows_a_stopped_tag_or_a_failed_row_not_a_bubble() {
     nodes[3].content.end = None;
     let d = run(&model(nodes.clone()), &UiState::default());
     assert_eq!(items(&d, 1).last(), Some(&failed("boom", None)));
-    // The typed reason picks the wording; the CLI's text is the detail.
     nodes[3].content.end = Some(clerse_protocol::EndReason::Overloaded);
     nodes[3].content.error = Some("API Error: 529\nmore".into());
     let d = run(&model(nodes), &UiState::default());
@@ -244,7 +229,6 @@ fn replies_are_parsed_as_markdown_and_your_messages_stand_as_written() {
     let mut nodes = chain();
     nodes[0].content.text = "Do **this**:\n- with `x`".into();
     nodes[1].content.text = "Plan:\n\n- one\n- **two**\n\n```rust\nfn a() {}\n```".into();
-    // The last reply is still arriving: its open `**` is closed, no raw marker is left.
     nodes[3].content.text = "so far **bol".into();
     nodes[3].status = NodeStatus::Streaming;
     let d = run(&model(nodes), &UiState::default());
@@ -338,7 +322,6 @@ fn a_message_carries_what_was_attached_apart_from_its_text() {
         view_id: None,
     }];
     let sent = nodes[0].content.attachments.clone();
-    // A card linked to the chat went along too: the card shows that, not the message.
     nodes[0]
         .content
         .attachments
@@ -375,7 +358,6 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let mut m = model(nodes);
     m.selected = Some(5);
-    // Header-only first: the old meter from the last `result`, and a line saying so.
     let ui = UiState {
         context_tokens: [(5, 11_800)].into(),
         ..Default::default()
@@ -392,7 +374,6 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     assert_eq!(c.used, "11.8k");
     assert!(c.rows.is_empty());
     assert_eq!(c.note.as_deref(), Some("The breakdown is not available."));
-    // With the daemon's snapshot of reply 6: exact total over the model's own window.
     m.context.insert(
         6,
         ContextUsage {

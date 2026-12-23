@@ -18,7 +18,6 @@ fn branch_of(w: &Win) -> String {
     w.branch.clone().unwrap_or_else(|| w.title.clone())
 }
 
-/// Fixtures only. `saved` keeps each window's composer, so nothing leaks from one chat to the next.
 pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Composer>) {
     let is_thread = |w: &Win| !w.folded && matches!(w.body, Body::Thread { .. });
     if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id && is_thread(w)) {
@@ -71,7 +70,6 @@ pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
-/// A stack is one rect under its front window's id. In full screen: that window alone.
 pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
     let rects = plain_rects(scene, hidden);
     let Some(e) = scene.expanded else {
@@ -107,11 +105,8 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinView<'a> {
     pub win: &'a Win,
-    /// Items that a line leaves from without a margin icon.
     pub anchored: Vec<usize>,
-    /// Back to front.
     pub stack_back: Vec<&'a Win>,
-    /// Hidden windows that its margin icons stand for.
     pub closed: Vec<WinId>,
     pub expanded: Option<Rect>,
     pub tile: bool,

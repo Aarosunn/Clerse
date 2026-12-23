@@ -42,7 +42,6 @@ fn back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, waiting: &[Permissio
     back_with(wb, cx, 0, waiting);
 }
 
-/// `made`: when its workspace was.
 fn back_with(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -186,7 +185,6 @@ fn a_reply_that_ended_in_the_gap_lets_the_held_message_go(cx: &mut TestAppContex
     );
 }
 
-/// The daemon's node 2 after the request of its call was answered so.
 fn asked_nodes(outcome: PermissionOutcome, message: Option<&str>) -> Vec<Node> {
     let mut nodes = nodes("");
     nodes[1].content.tools = vec![clerse_protocol::ToolCall {
@@ -203,8 +201,6 @@ fn asked_nodes(outcome: PermissionOutcome, message: Option<&str>) -> Vec<Node> {
     nodes
 }
 
-/// If the request still waits, its card has the reason in its field, not sent. If the daemon had it, it
-/// is nowhere. If the request ended otherwise, it is in the chat's box, a paragraph of its own.
 #[gpui::test]
 fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestAppContext) {
     use PermissionOutcome::{Denied, Pending, TimedOut};
@@ -214,7 +210,6 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
     for away in [false, true] {
-        // (how the request ended while nobody listened, the box then)
         for (end, in_box) in [
             (None, "draft"),
             (Some((Denied, Some("because"))), "draft"),
@@ -267,8 +262,6 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
     }
 }
 
-/// The connection breaks and is back at once, with a new database: a request there has the id of the one
-/// whose field is open. The field does not stay on its card, which takes no key at first.
 #[gpui::test]
 fn a_field_does_not_stay_on_a_request_of_a_new_database(cx: &mut TestAppContext) {
     let mut ask = permission("r1", 1);
@@ -298,8 +291,6 @@ fn a_field_does_not_stay_on_a_request_of_a_new_database(cx: &mut TestAppContext)
     });
 }
 
-/// It is on the disk with its own project and message, so it is not placed in the new database, and
-/// comes back with the old one.
 #[gpui::test]
 fn an_answer_to_a_request_of_another_database_waits_for_that_one(cx: &mut TestAppContext) {
     let mut ask = permission("r1", 1);
@@ -325,14 +316,11 @@ fn an_answer_to_a_request_of_another_database_waits_for_that_one(cx: &mut TestAp
     assert_eq!(left(&wb, cx), before);
 }
 
-/// What the app leaves for the next one, as it is on the disk.
 fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
     let all = wb.update(cx, |t, cx| t.unsent(cx));
     serde_json::from_value(json!(all)).unwrap()
 }
 
-/// The daemon is away and nobody knows whether it has the answer, and the app ends; the next one
-/// starts without a daemon, too.
 #[gpui::test]
 fn a_lost_answer_outlives_the_app(cx: &mut TestAppContext) {
     use PermissionOutcome::{Denied, Pending, TimedOut};
@@ -358,7 +346,6 @@ fn a_lost_answer_outlives_the_app(cx: &mut TestAppContext) {
     incoming(&wb, first, Incoming::Closed("socket closed".into()));
     on_model(&wb, first, Model::on_late);
     let all = left(&wb, first);
-    // (how the request ended while no app was there, the box then)
     for (end, in_box) in [
         (None, "draft"),
         (Some((Denied, Some("because"))), "draft"),

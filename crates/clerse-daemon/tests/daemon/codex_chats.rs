@@ -1,6 +1,3 @@
-//! Codex chats end to end: real socket, real SQLite, `clerse-fake-codex` replaying what the real one
-//! said.
-
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{

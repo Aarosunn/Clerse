@@ -1,11 +1,3 @@
-//! One real run, against the $50 cap (CLAUDE.md "Hard rules").
-//! - The ledger stays locked for the whole run, so no other run passes the same check.
-//! - A row that charges the whole reserve is written first: a run that is killed is counted too.
-//!   [`RealRun::record`], or `Drop`, puts the real spend in its place.
-//! - The spend comes from each process's kept stdout ([`process_cost`]).
-//!
-//! `dev/scripts/lib/realrun.py` follows the same rules.
-
 use serde_json::Value;
 use std::ffi::OsString;
 use std::fmt;
@@ -16,11 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Total real-tier spend ever allowed (owner, 2026-12-07).
 pub const CAP: Usd = Usd::dollars(50);
-/// `--max-budget-usd` of each process.
 pub const PROCESS_CAP: Usd = Usd::dollars(1);
-/// Model for real runs unless `CLERSE_REAL_MODEL` names another.
 pub const DEFAULT_MODEL: &str = "haiku";
 const HEADER: &str = "date,test,model,total_cost_usd";
 
@@ -81,7 +70,6 @@ fn capped_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/scripts/real/claude-capped.sh")
 }
 
-/// An error, never a silent $0, for a ledger that is empty, malformed or without its last newline.
 pub fn spent(ledger: &str) -> Result<Usd, String> {
     if ledger.is_empty() {
         return Err(format!(
@@ -142,7 +130,6 @@ pub fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<Stri
     Ok(format!("{date},{test},{model},{cost}\n"))
 }
 
-/// Refused, not escaped: `awk -F,` and `realrun.py` read the ledger too.
 fn plain_field(name: &str, value: &str) -> Result<(), String> {
     if value.is_empty() || value.contains([',', '"', '\n', '\r']) {
         return Err(format!(
@@ -155,7 +142,6 @@ fn plain_field(name: &str, value: &str) -> Result<(), String> {
 #[derive(Debug, PartialEq)]
 pub struct ProcessCost {
     pub usd: Usd,
-    /// Its last turn ended with a `result` carrying `total_cost_usd`, and no turn started after.
     pub settled: bool,
 }
 
@@ -230,7 +216,6 @@ fn run_spend(dir: &Path, cap: Usd) -> Result<RunSpend, String> {
     Ok(spend)
 }
 
-/// As `date +%FT%T`, which `realrun.py` writes too.
 fn local_now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -291,13 +276,11 @@ fn wrapper_script(capped: &str, claude: &str, cap: Usd, max_processes: u32, dir:
     )
 }
 
-/// Locked with `flock(2)` until dropped; `realrun.py` takes the same lock.
 struct Ledger {
     file: File,
 }
 
 impl Ledger {
-    /// Never creates the file: a missing ledger must not read as $0 spent.
     fn open_locked(path: &Path) -> Result<Ledger, String> {
         let file = OpenOptions::new()
             .read(true)
@@ -342,17 +325,13 @@ pub struct RealRun {
     test: String,
     model: String,
     ledger: Ledger,
-    /// The ledger's length before the provisional row.
     start_len: u64,
     dir: tempfile::TempDir,
     claude_bin: PathBuf,
-    /// The real row was written (or attempted): `Drop` must not do it again.
     recorded: bool,
 }
 
 impl RealRun {
-    /// `None` unless `CLERSE_REAL=1`. `max_processes`: a spawn, a fork and a btw start one each; a turn that
-    /// continues a live process does not.
     pub fn start(test: &str, max_processes: u32) -> Option<RealRun> {
         let model = model_from(std::env::var("CLERSE_REAL_MODEL").ok());
         RealRun::start_with(test, max_processes, &model)
@@ -369,7 +348,6 @@ impl RealRun {
         Some(run.unwrap_or_else(|e| panic!("{e}")))
     }
 
-    /// Past the gate. What can fail without spending is checked before the ledger is touched.
     pub fn open(
         test: &str,
         max_processes: u32,
@@ -432,7 +410,6 @@ impl RealRun {
         &self.model
     }
 
-    /// Deleted when the run is dropped.
     pub fn dir(&self) -> &Path {
         self.dir.path()
     }
@@ -441,7 +418,6 @@ impl RealRun {
         &self.claude_bin
     }
 
-    /// Stop the daemon first, so that no process still spends, and call it before asserting.
     pub fn record(mut self) {
         self.finish().unwrap_or_else(|e| panic!("real tier: {e}"));
     }

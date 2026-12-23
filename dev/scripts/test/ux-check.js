@@ -2,13 +2,15 @@
 /* Regression check of docs/artifact/versions/ux/index.html (the UX preview): the bugs fixed so far stay fixed, at three window
    sizes, with a clean console.
    Run:  (cd docs/artifact && python3 -m http.server 8766 &)   then   node dev/scripts/test/ux-check.js
-   Env:  UX_URL (default http://localhost:8766/versions/ux/index.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below),
+   Env:  UX_URL (default http://localhost:8766/versions/ux/index.html), PLAYWRIGHT_CORE (playwright-core's folder, needed when
+         node cannot find the package), CHROME (a browser; default: the one of that playwright-core),
          UX_SIZES=1920x1080 (that size only), UX_VERBOSE=1 (also what passed), UX_JSON=<path> (the results),
          UX_TRACE=1 (what moves the camera while the page loads).
    Exit code 0 = all pass, 1 = a check failed. */
-const HOME = process.env.HOME;
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || HOME + "/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core");
-const EXE = process.env.CHROME || HOME + "/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell";
+const { chromium } = (() => {
+  try { return require(process.env.PLAYWRIGHT_CORE || "playwright-core"); }
+  catch (e) { console.error(`ux-check: no playwright-core (${e.message.split("\n")[0]}); set PLAYWRIGHT_CORE to its folder`); process.exit(2); }
+})();
 const URL = process.env.UX_URL || "http://localhost:8766/versions/ux/index.html";
 const SIZES = (process.env.UX_SIZES || "1600x1000,1366x768,1920x1080").split(",").map(s => s.split("x").map(Number));
 
@@ -317,7 +319,7 @@ const renameUndo = async page => {
 };
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: EXE });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
   let fails = 0; const matrix = [];
   for (const [w, h] of SIZES) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(), errors = [];
@@ -328,9 +330,8 @@ const renameUndo = async page => {
       const ev2 = window.__camEv = [], where = () => new Error().stack.split("\n").slice(2, 5).map(s => s.trim().replace(/^at /, "").replace(/http:\/\/localhost:\d+\//, "").replace(/ \(.*:(\d+):\d+\)/, ":$1")).join(" < "), caf = window.cancelAnimationFrame.bind(window);
       window.cancelAnimationFrame = id => { if (id) { ev2.push(`cancel t=${Math.round(performance.now())} ${where()}`); if (ev2.length > 60) ev2.shift(); } return caf(id); };
       window.addEventListener("pointerdown", e => { ev2.push(`pointerdown t=${Math.round(performance.now())} ${e.target.className}`); }, true);
-      const raf0 = raf; void raf0;
       window.requestAnimationFrame = cb => { const w = where(); if (/^camFit|< camFit/.test(w) && !/^step/.test(w)) { ev2.push(`camFit t=${Math.round(performance.now())} ${w}`); if (ev2.length > 60) ev2.shift(); } return raf(wrap(cb, "frame")); };
-      if (0) window.requestAnimationFrame = cb => raf(wrap(cb, "frame")); window.setTimeout = (cb, ms, ...a) => st(typeof cb === "function" ? wrap(cb, "timer " + ms) : cb, ms, ...a);
+      window.setTimeout = (cb, ms, ...a) => st(typeof cb === "function" ? wrap(cb, "timer " + ms) : cb, ms, ...a);
       ["keydown", "pointerdown", "pointermove", "pointerup", "click", "wheel", "dblclick"].forEach(k => { let x0 = null; window.addEventListener(k, () => { x0 = tx(); }, true); window.addEventListener(k, e => { const x1 = tx(); if (x0 !== null && x1 !== null && Math.abs(x1 - x0) > 200) log.push(`event ${k} ${e.key || ""} ${Math.round(e.clientX || 0)},${Math.round(e.clientY || 0)} on ${e.target.className} ${Math.round(x0)}->${Math.round(x1)} t=${Math.round(performance.now())}`); }); });
     });
     page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });

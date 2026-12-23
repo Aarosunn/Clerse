@@ -403,7 +403,6 @@ fn options(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protoco
     wb.read_with(cx, |t, _| t.controls.options(1))
 }
 
-/// The level a message with `text` goes out with.
 fn goes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) -> Option<String> {
     cx.simulate_keystrokes("enter");
     cx.simulate_input(text);
@@ -416,8 +415,6 @@ fn goes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) -> Optio
     on.expect("it goes out").effort
 }
 
-/// A message goes out without a level in a chat whose first one had one: its box says none, and the
-/// next message has none.
 #[gpui::test]
 fn a_level_that_was_left_out_does_not_come_back(cx: &mut TestAppContext) {
     let mut nodes = super::unsent::chat(clerse_protocol::NodeStatus::Done);
@@ -1492,7 +1489,6 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     cx: &mut TestAppContext,
 ) {
     let (wb, cx) = open_live(cx);
-    // Focus listeners (the input's blur) only run in an active window.
     cx.update(|w, _| w.activate_window());
     sent(&wb, cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());

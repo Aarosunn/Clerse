@@ -3,6 +3,7 @@
 
 use super::fail;
 use serde_json::Value;
+use std::io::Write;
 
 pub struct Step {
     pub sent: Value,
@@ -24,4 +25,21 @@ pub fn steps(recording: &str) -> Vec<Step> {
         }
     }
     steps
+}
+
+pub fn find(steps: &[Step], message: &Value, scope: &str) -> Option<usize> {
+    let same_method = |s: &Step| s.sent["method"] == message["method"];
+    let same_scope = |s: &Step| s.sent["params"][scope] == message["params"][scope];
+    (steps.iter().position(|s| same_method(s) && same_scope(s)))
+        .or_else(|| steps.iter().position(same_method))
+}
+
+pub fn log(variable: &str, line: &str) {
+    if let Some(path) = std::env::var_os(variable) {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        writeln!(file.expect("open log"), "{line}").expect("write log");
+    }
 }

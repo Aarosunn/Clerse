@@ -1,13 +1,10 @@
 use crate::canvas::scene::Rect;
 
-/// (pan, zoom), window px.
 pub fn camera_in(c: &clerse_protocol::Camera) -> ((f32, f32), f32) {
     let z = c.zoom as f32;
     ((-c.x as f32 * z, -c.y as f32 * z), z)
 }
 
-/// `c`: the canvas in window px. A zoom out of range is brought into it about the canvas's centre;
-/// garbage (0, NaN) opens at `FIT_MIN_ZOOM`.
 pub fn camera_restored(cam: &clerse_protocol::Camera, c: Rect) -> ((f32, f32), f32) {
     use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
     let (pan, z) = camera_in(cam);
@@ -31,7 +28,6 @@ pub fn camera_out(pan: (f32, f32), zoom: f32) -> clerse_protocol::Camera {
     }
 }
 
-/// Square px of world rect `r` that show in `c`.
 pub fn seen(r: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) -> f32 {
     let along = |at: f32, len: f32, from: f32, room: f32| {
         ((at + len * zoom).min(from + room) - at.max(from)).max(0.)
@@ -39,7 +35,6 @@ pub fn seen(r: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) -> f32 {
     along(pan.0 + r.x * zoom, r.w, c.x, c.w) * along(pan.1 + r.y * zoom, r.h, c.y, c.h)
 }
 
-/// By more than float noise.
 pub fn camera_moved(saved: Option<&clerse_protocol::Camera>, pan: (f32, f32), zoom: f32) -> bool {
     saved.is_none_or(|c| {
         let ((x, y), z) = camera_in(c);

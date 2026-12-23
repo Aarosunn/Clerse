@@ -391,7 +391,37 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "half a thou");
 }
 
-/// The text cannot be saved: the window says so and stays, once. Closed again, it closes.
+#[gpui::test]
+fn a_camera_that_rests_is_saved_when_the_window_closes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| {
+        t.keep_unsent_in(dir.path().join("unsent"), w, cx)
+    });
+    camera_saved(&wb, cx);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera.zoom = 0.3;
+        t.camera.pan = point(60., 120.);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        sent(&wb, cx).is_empty(),
+        "the save waits for the camera to rest"
+    );
+    assert!(cx.simulate_close());
+    let saved = sent(&wb, cx).into_iter().find_map(|c| match c {
+        Call::CanvasSet { layout, .. } => layout.camera,
+        _ => None,
+    });
+    let camera = saved.expect("the camera was saved");
+    assert_eq!(
+        camera,
+        crate::canvas::placement::camera_out((60., 120.), 0.3)
+    );
+}
+
 #[gpui::test]
 fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -422,7 +452,6 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
     assert!(root.is_dir(), "it was saved after all");
 }
 
-/// What could not be brought back is said when the app is there.
 #[gpui::test]
 fn what_cannot_be_read_back_is_said_in_the_app(cx: &mut TestAppContext) {
     use crate::app::unsent::Said;
@@ -876,8 +905,6 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
 
-/// A file picker was opened in the "New chat" of a workspace and answers when that box is not in use:
-/// the file is there when it is again, or in the box of the chat it has become.
 #[gpui::test]
 fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -897,7 +924,6 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
             files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
         })
     };
-    // The box in use is the "New chat" of another workspace, or one of its chats.
     for other in [3, 2] {
         let (wb, cx) = app(cx, vec![]);
         cx.simulate_keystrokes("enter");
@@ -924,7 +950,6 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
         assert_eq!(files(&wb, cx), ["a.txt"]);
         assert_eq!(box_text(&wb, cx), "with a file");
     }
-    // The new chat became one, and another has the box.
     let (wb, cx) = app(cx, vec![]);
     cx.simulate_keystrokes("enter");
     let to = wb.update(cx, |t, _| t.files_asked());
@@ -948,8 +973,6 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
     assert_eq!(files(&wb, cx), ["a.txt"]);
 }
 
-/// The first message of a workspace went out from its "New chat", and the chat is refused while
-/// another workspace is open.
 #[gpui::test]
 fn a_refused_first_message_says_which_workspace_has_it(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, vec![]);

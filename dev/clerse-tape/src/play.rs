@@ -13,13 +13,11 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Opens no gate, on the tape or live.
 const VERSION: &str = "daemon.version";
 
 #[derive(Clone)]
 struct Event {
     gate: usize,
-    /// Since the previous event or the triggering request, whichever was later.
     delay: Duration,
     msg: Value,
 }
@@ -28,7 +26,6 @@ struct Event {
 struct Plan {
     responses: HashMap<String, VecDeque<Value>>,
     events: Vec<Event>,
-    /// For a `project.list` that the tape has no answer to: tapes made by `drive` begin with `project.add`.
     projects: Vec<Value>,
     started_at: i64,
 }
@@ -70,7 +67,6 @@ fn plan(tape: &Tape) -> Plan {
     plan
 }
 
-/// Each connection restarts the tape from the top.
 pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     if !(speed > 0.0 && speed.is_finite()) {
         return Err(io::Error::new(
@@ -85,14 +81,21 @@ pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     for stream in listener.incoming() {
         let (plan, stream) = (plan.clone(), stream?);
         std::thread::spawn(move || {
-            let _ = connection(plan, stream, speed);
+            if let Err(e) = connection(plan, stream, speed) {
+                eprintln!("clerse-tape: a client's connection ended with: {e}");
+            }
         });
     }
     Ok(())
 }
 
-/// (requests seen, client gone)
-type Progress = Arc<(Mutex<(usize, bool)>, Condvar)>;
+#[derive(Default)]
+struct Client {
+    requests_seen: usize,
+    gone: bool,
+}
+
+type Progress = Arc<(Mutex<Client>, Condvar)>;
 
 fn connection(mut plan: Plan, stream: UnixStream, speed: f32) -> io::Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -105,7 +108,7 @@ fn connection(mut plan: Plan, stream: UnixStream, speed: f32) -> io::Result<()> 
         });
     }
     let result = answer_requests(plan, stream, &writer, &progress);
-    progress.0.lock().unwrap().1 = true;
+    progress.0.lock().unwrap().gone = true;
     progress.1.notify_all();
     result
 }
@@ -124,12 +127,11 @@ fn answer_requests(
             continue;
         };
         let reply = reply_for(&mut plan, method, req["id"].clone());
-        // Response first, then open the gate: events triggered by this request follow it.
         write_line(writer, &reply)?;
         if method == VERSION {
             continue;
         }
-        progress.0.lock().unwrap().0 += 1;
+        progress.0.lock().unwrap().requests_seen += 1;
         progress.1.notify_all();
     }
     Ok(())
@@ -174,11 +176,11 @@ fn release_events(
     let (state, cv) = &**progress;
     for ev in events {
         let guard = cv
-            .wait_while(state.lock().unwrap(), |(seen, gone)| {
-                *seen < ev.gate && !*gone
+            .wait_while(state.lock().unwrap(), |client| {
+                client.requests_seen < ev.gate && !client.gone
             })
             .unwrap();
-        if guard.1 {
+        if guard.gone {
             return Ok(());
         }
         drop(guard);

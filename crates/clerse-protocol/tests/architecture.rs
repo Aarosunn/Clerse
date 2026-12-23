@@ -16,11 +16,9 @@ fn top() -> PathBuf {
 #[derive(Debug, PartialEq)]
 struct Dependency {
     name: String,
-    /// Built for tests only.
     dev: bool,
 }
 
-/// Also those of one platform only. One under another name is there twice.
 fn dependencies(manifest: &str) -> Vec<Dependency> {
     let mut found = vec![];
     let mut dev = None;
@@ -75,7 +73,6 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
     ] {
         let all = manifest(dir);
         assert!(!all.is_empty(), "{dir}: no dependencies found");
-        // Two tests of the UI start a real daemon as their server.
         let is_server = |d: &Dependency| dir == "crates/clerse-ui" && d.dev;
         let not_allowed = all
             .iter()
@@ -102,7 +99,6 @@ fn architecture_only_integration_tests_of_the_ui_start_a_daemon() {
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
 }
 
-/// Another name for one of these would hide it from the crates that say `workspace = true`.
 #[test]
 fn architecture_the_workspace_renames_no_crate() {
     let text = std::fs::read_to_string(top().join("Cargo.toml")).unwrap();

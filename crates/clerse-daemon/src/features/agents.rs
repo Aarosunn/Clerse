@@ -24,21 +24,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub(crate) const MAX_RECENT_TOOLS: usize = 3;
 const MAX_LINE_CHARS: usize = 120;
 
-/// The agents a turn started, and those in the background that earlier turns of its session did.
-/// It goes with the session: while that is parked, the pool has it.
 pub(crate) struct TurnAgents {
     project_id: ProjectId,
     node_id: NodeId,
-    /// By the tool call that started it.
     by_call: HashMap<String, Entry>,
-    /// The CLI's id for an agent -> its tool call.
     by_native: HashMap<String, String>,
-    /// The agents that are over with their turn, by their calls: later lines about them change nothing.
     over: HashMap<String, AgentId>,
     counted: Counted,
 }
 
-/// Counted in [`App::agents_running`] until dropped.
 #[derive(Default)]
 pub(crate) struct Counted {
     all: Arc<AtomicU32>,
@@ -71,17 +65,14 @@ struct Entry {
     seen_tools: HashSet<String>,
     pending_task_tools: HashMap<String, ToolCall>,
     model_resolved: bool,
-    /// It works on after its call was answered and after its turn.
     background: bool,
     prompt: Option<String>,
     error: Option<String>,
-    /// The reply the store has it under.
     filed_under: NodeId,
     chat: Option<Chat>,
 }
 
 impl Entry {
-    /// True: something was new.
     fn fill_in(&mut self, description: Option<&str>, agent_type: Option<&str>) -> bool {
         let said = |s: Option<&str>| Some(s?.trim().to_owned()).filter(|s| !s.is_empty());
         let mut new = false;
@@ -163,7 +154,6 @@ impl Chat {
                 changed = true;
             }
         } else if !over
-            // The end of a task is told before what its call says of it.
             || (agent.status == AgentStatus::Failed
                 && error.is_some()
                 && reply.content.error.as_deref() != error)
@@ -375,8 +365,6 @@ fn short_line(s: &str) -> String {
     }
 }
 
-/// What the record of an agent says of its end: why it failed, when that is known, else the last it
-/// said. One line; `None` while it runs.
 pub(crate) fn in_short(
     status: AgentStatus,
     said: Option<&str>,
@@ -393,13 +381,10 @@ pub(crate) fn in_short(
     }
 }
 
-/// The last an agent said: its words after its last tool call, or those before that call when none
-/// came after it.
 pub(crate) fn last_said(reply: &NodeContent) -> Option<&str> {
     last_said_since(reply, 0)
 }
 
-/// Of the words from `from` on.
 pub(crate) fn last_said_since(reply: &NodeContent, from: usize) -> Option<&str> {
     let mut rest = reply.text.as_str();
     let cuts = (reply.tools.iter().rev()).filter_map(|t| t.text_offset);
@@ -465,11 +450,11 @@ impl TurnAgents {
             tool_use_id.to_owned(),
             Entry {
                 agent: Agent {
-                    id: 0, // the store gives it, and the chat
+                    id: 0,
                     project_id: self.project_id,
                     chat_id: 0,
                     parent_node_id: self.node_id,
-                    parent_agent_id: None, // the store's too
+                    parent_agent_id: None,
                     tool_call_id: tool_use_id.to_owned(),
                     child_node_id: None,
                     description: String::new(),
@@ -483,7 +468,7 @@ impl TurnAgents {
                     tool_call_count: 0,
                     recent_tools: Vec::new(),
                     steps: Vec::new(),
-                    answer: None, // `Entry::write` reads it from its chat
+                    answer: None,
                     started_at: now_ms,
                     ended_at: None,
                 },
@@ -557,7 +542,6 @@ impl TurnAgents {
         Some(e.agent.clone())
     }
 
-    /// `asked`: the request that came before the call `line` is about.
     pub(crate) fn on_event(
         &mut self,
         app: &App,
@@ -662,7 +646,6 @@ impl TurnAgents {
         self.publish(app, changed);
     }
 
-    /// `Some`: the agent it changed, for [`Self::publish`].
     fn on_line(&mut self, line: &AgentLine, project_root: &Path, now_ms: i64) -> Option<Agent> {
         match line {
             AgentLine::Started(l) => self.on_task_started(l, now_ms),
@@ -720,8 +703,6 @@ impl TurnAgents {
         let key = self.resolve_key(line.tool_use_id.as_deref(), line.task_id.as_deref())?;
         let mut changed = self.link_native(&key, line.task_id.as_deref());
         let e = self.by_call.get_mut(&key)?;
-        // `task_progress.description` is a transient action label ("Reading a.txt"): only use
-        // it if the agent has no task description yet.
         changed |= e.fill_in(line.description.as_deref(), line.subagent_type.as_deref());
         if let Some(n) = line.tool_uses
             && n > e.agent.tool_call_count
@@ -881,7 +862,6 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    /// The agent, and whether it works on after the turn.
     pub(crate) fn asking(
         &self,
         tool_use_id: Option<&str>,
@@ -893,7 +873,6 @@ impl TurnAgents {
         (e.agent.id != 0).then(|| (e.agent.id, self.works_on(e)))
     }
 
-    /// The agent that the CLI calls `native_id`, also one that is over with its turn.
     pub(crate) fn named(&self, native_id: &str) -> Option<AgentId> {
         let call = self.by_native.get(native_id)?;
         let id =
@@ -910,7 +889,6 @@ impl TurnAgents {
         chats.flat_map(|chat| &chat.reply.content.tools)
     }
 
-    /// False: no agent made it.
     pub(crate) fn ask_tool(&mut self, app: &App, tool_use_id: &str) -> bool {
         let made = (self.by_call.values_mut()).find(|e| e.seen_tools.contains(tool_use_id));
         if let Some(chat) = made.and_then(|e| e.chat.as_mut()) {
@@ -920,7 +898,6 @@ impl TurnAgents {
         self.made(tool_use_id)
     }
 
-    /// False: no agent made it.
     pub(crate) fn answer_tool(&mut self, app: &App, u: &PermUpdate) -> bool {
         (self.by_call.values_mut())
             .filter(|e| e.seen_tools.contains(&u.tool_use_id))
@@ -952,8 +929,6 @@ impl TurnAgents {
         self.node_id = node_id;
     }
 
-    /// Its session goes on: an agent it left running is over with it, but for those in the background and
-    /// what they started.
     pub(crate) fn turn_over(&mut self, app: &App, status: AgentStatus) {
         let stay = (self.by_call.iter())
             .filter(|(_, e)| self.works_on(e))
@@ -970,7 +945,6 @@ impl TurnAgents {
         (self.by_call.values()).any(|e| e.agent.status == AgentStatus::Running)
     }
 
-    /// An agent works on after the turn's end.
     pub(crate) fn any_works(&self) -> bool {
         self.by_call.values().any(|e| self.works_on(e))
     }
@@ -1001,8 +975,6 @@ impl TurnAgents {
     }
 }
 
-/// Ends the agents of `node_id`'s turn that still run, and says so: its task died, and what it knew
-/// of them.
 pub(crate) fn settle(app: &App, node_id: NodeId, status: AgentStatus) {
     match app.store.end_agents(Some(node_id), status, now_ms()) {
         Ok(ended) => {

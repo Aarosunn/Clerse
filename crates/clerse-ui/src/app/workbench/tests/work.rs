@@ -10,8 +10,6 @@ fn sized(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// With motion on, what the marks paint depends on the clock: those counts are left out.
-/// `most_views` is no sum: the most views that one frame rendered.
 fn count(
     scenario: &str,
     cx: &mut VisualTestContext,
@@ -268,7 +266,6 @@ fn long_reply() -> String {
         .collect()
 }
 
-/// Twenty windows are zoomed under the fingers, from 90% to 30% and back, a percent a frame.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn zoom_tiles(cx: &mut TestAppContext) {
@@ -281,7 +278,6 @@ fn zoom_tiles(cx: &mut TestAppContext) {
     count("zoom-tiles", cx, |i, cx| {
         zooms.push(wb.read_with(cx, |t, _| t.camera.zoom));
         let (wb, zoom) = (wb.clone(), 0.3 + (i as f32 + 1. - 60.).abs() / 100.);
-        // Along with what else waits for the next frame, so that a step is one frame.
         cx.update(|window, _| {
             window.on_next_frame(move |_, cx| {
                 wb.update(cx, |t, cx| t.set_zoom(zoom, at.map(f32::from), cx));

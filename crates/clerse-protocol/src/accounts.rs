@@ -24,7 +24,6 @@ pub enum Driver {
 }
 
 impl Driver {
-    /// For fields that are left out when it is Claude.
     pub(crate) fn is_claude(&self) -> bool {
         *self == Driver::Claude
     }

@@ -45,7 +45,6 @@ fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
     draw(cx);
 }
 
-/// Pressed on an answer while a key answers the question: the next one, in its place, has no answer.
 #[gpui::test]
 fn a_press_on_an_answer_never_ends_on_the_next_question(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 2);
@@ -59,8 +58,6 @@ fn a_press_on_an_answer_never_ends_on_the_next_question(cx: &mut TestAppContext)
     assert_eq!((given(&wb, cx), responses(&sent(&wb, cx))), (1, vec![]));
 }
 
-/// The connection is back before its loss is told: a question that is still here takes its time from
-/// the daemon's list, and keeps the answer given so far.
 #[gpui::test]
 fn a_kept_question_takes_its_time_from_the_daemons_list(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 2);
@@ -183,7 +180,6 @@ fn ticks_wait_for_nothing(cx: &mut TestAppContext) {
     assert_eq!(ticked.into_iter().collect::<Vec<_>>(), [0, 1]);
 }
 
-/// The countdown on the card of the open question.
 fn seconds_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<u32> {
     wb.read_with(cx, |t, _| {
         let items = t.scene.windows.iter().flat_map(|w| match &w.body {
@@ -198,8 +194,6 @@ fn seconds_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<u3
     })
 }
 
-/// A question waits, and Settings are one click from "Don't wait": then its card counts down, as the
-/// daemon says, and it stops when any window turns it back. The card stays the same question.
 #[gpui::test]
 fn the_setting_reaches_a_question_that_waits(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -245,7 +239,6 @@ fn the_setting_reaches_a_question_that_waits(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(seconds_left(&wb, cx), None);
 
-    // The connection is made again: the list says how it stands now.
     let asked = Call::EventsSubscribe { project_id: 1 };
     wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;

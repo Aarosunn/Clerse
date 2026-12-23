@@ -454,8 +454,6 @@ fn a_started_run_has_its_reserve_on_the_ledger_until_it_is_recorded() {
         "{text}"
     );
     assert_eq!(spent(&text), Ok(micros(3_500_000)));
-    // SIGKILL runs no destructor: the provisional row is what the ledger keeps. (This leaks
-    // the run's lock on a scratch ledger nobody else opens.)
     std::mem::forget(run);
     assert_eq!(read(&path), text);
 }

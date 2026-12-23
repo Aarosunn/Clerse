@@ -4,7 +4,6 @@ if [ -n "$real" ]; then
   skipped "background shells: a file of the fake says when each of them ends (the real CLI: tests/real)"
   exit 0
 fi
-# bash_turn <fixture> <task...>: a turn that leaves the tasks running; `run <task>` writes to $live_work/tasks/<task>.output.
 bash_turn() {
   local to=$1 t
   shift
@@ -29,7 +28,7 @@ bash_turn "$live_work/branch.ndjson" b3
 export FAKE_CLAUDE_SHELLS=$live_work/tasks FAKE_CLAUDE_FIXTURE=$live_work/first.ndjson
 export FAKE_CLAUDE_LATER_FIXTURE=$fixtures/resume.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=$live_work/branch.ndjson
 shells() { q shell.list "{\"node_id\":$chat0}"; }
-shell_is() { # shell_is <id> <status>
+shell_is() {
   shells | jq -e --argjson id "$1" --arg s "$2" 'any(.[]; .id == $id and .status == $s)' >/dev/null
 }
 new_chat() { seed_project && chat0=$(q branch.create '{"project_id":1}' | jq -e .id); }

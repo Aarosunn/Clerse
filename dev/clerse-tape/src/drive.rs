@@ -100,7 +100,25 @@ fn run_turn(c: &mut Client, scenario: &str, node: &Value, prompt: &str) -> io::R
     }
 }
 
+pub const SCENARIOS: [&str; 8] = [
+    "allow",
+    "ask",
+    "deny",
+    "fork",
+    "archive",
+    "collections",
+    "allow-rule",
+    "cost",
+];
+
 pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<()> {
+    if !SCENARIOS.contains(&scenario) {
+        let known = SCENARIOS.join(", ");
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("no scenario {scenario:?}: one of {known}"),
+        ));
+    }
     let stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     let mut c = Client {
@@ -129,7 +147,8 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         "cost" => {
             c.call("usage.cost", json!({"days": 30, "tz_offset_min": 0}))?;
         }
-        _ => {}
+        "allow" | "ask" | "deny" => {}
+        _ => unreachable!("checked against SCENARIOS"),
     }
     c.call("node.list", json!({"project_id": pid}))?;
     Ok(())
@@ -179,4 +198,16 @@ fn allow_rules(c: &mut Client) -> io::Result<()> {
     c.call("allow_rule.restore", json!({"rule_id": rule}))?;
     c.call("allow_rule.list", json!({}))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_scenario_is_refused_before_anything_is_sent() {
+        let err = drive(Path::new("/nonexistent.sock"), "stream", Path::new("/tmp")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{err}");
+        assert!(err.to_string().contains("allow-rule"), "{err}");
+    }
 }

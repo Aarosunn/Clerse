@@ -14,8 +14,6 @@ const CONTEXT_SAMPLE: &str = concat!(
 
 pub const LIMIT: Duration = Duration::from_secs(8);
 
-/// A daemon whose CLI says about its limits and its context what is in the files `usage.json` and
-/// `context.json`, once they are there.
 pub async fn env() -> Env {
     env_with("").await
 }
@@ -34,7 +32,6 @@ pub async fn env_with(more: &str) -> Env {
     Env::build(dir, &fixture, &extra).await
 }
 
-/// Puts `text` in the CLI's file `name` in one step: a fake that reads half an answer dies of it.
 fn says(env: &Env, name: &str, text: &str) {
     let new = env.dir.path().join(format!("{name}.new"));
     std::fs::write(&new, text).unwrap();

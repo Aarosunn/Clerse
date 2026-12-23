@@ -33,9 +33,7 @@ pub(crate) struct Small {
     pub draw: Mini,
     pub size: (f32, f32),
     pub from: Rect,
-    /// From its corner to the point it is held by.
     pub grab: Pt,
-    /// It is the window itself, whose place is not drawn just now: back there, it is that again.
     pub lifted: bool,
 }
 
@@ -66,40 +64,29 @@ pub(crate) enum Pull {
 pub(crate) struct Carrying {
     held: Held,
     chat: NodeId,
-    /// The pointer: where it was pressed, and now (window px).
     press: Point<Pixels>,
     to: Point<Pixels>,
     double: bool,
     small: Option<Small>,
     pulled: Option<Pulled>,
-    /// Past [`CARRY_SLOP`].
     on: Option<Carry>,
-    /// The canvas point last looked up; `None`: look again (the sections changed).
     looked: Option<Pt>,
     tiled: bool,
     solved: HashMap<NodeId, Solved>,
-    /// The last place asked for, in which chat's section, and what it gives.
     last: Option<((NodeId, Target), Landed)>,
     tab: Option<WinKey>,
     peek: Peek<WinKey>,
-    /// What the stacks showed whose tabs it opened, the first one last.
     showed: Vec<WinKey>,
-    /// Where the thing stood when it was let go.
     left: Rect,
-    /// The scale it was drawn at last: its windows' scroll offsets are screen px. While it is a
-    /// miniature its windows are not in the hand, and this is not theirs.
     drawn: f32,
     _keys: Option<gpui::Subscription>,
 }
 
-/// The section with the held thing at a place, and the box it takes there; `None`: no change.
 type Landed = Option<(SectionLayout, Rect)>;
 
 enum Asked {
     Here(Target, Rect),
-    /// Nothing to land on, and no other section is asked: it goes home.
     Home,
-    /// The next section, then the open canvas.
     Next,
 }
 
@@ -128,19 +115,10 @@ enum Goes {
 #[derive(Clone, Debug, PartialEq)]
 enum Comes {
     Branch(NodeId),
-    /// A branch made at `message` (its first attempt), newer than node `after`.
-    NewBranch {
-        message: NodeId,
-        after: NodeId,
-    },
-    /// The note View of a reply, newer than View `after`.
-    Note {
-        reply: NodeId,
-        after: ViewId,
-    },
+    NewBranch { message: NodeId, after: NodeId },
+    Note { reply: NodeId, after: ViewId },
 }
 
-/// `None`: it is not drawn.
 fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>)> {
     let window = |id: WinId| {
         let w = scene.windows.iter().find(|w| w.id == id)?;
@@ -396,7 +374,6 @@ impl Workbench {
         win.carried = true;
         let held = match &pulled.what {
             Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
-            // No node is 0.
             Pull::Branch { .. } | Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
             Pull::Reply { .. } => Held::Card(landing::NEW_CARD),
         };
@@ -511,7 +488,6 @@ impl Workbench {
         }
     }
 
-    /// `true`: there was something.
     pub(crate) fn carry_home(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.in_hand() {
             self.carrying.take_if(|c| c.on.is_none());
@@ -530,7 +506,6 @@ impl Workbench {
         true
     }
 
-    /// `true`: something was held.
     pub(crate) fn carry_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         if !self.in_hand() {
             return false;
@@ -611,7 +586,6 @@ impl Workbench {
         }
     }
 
-    /// `true`: another frame is wanted.
     fn peek_frame(&mut self, now: f64) -> bool {
         let Source::Live(l) = &mut self.source else {
             return false;
@@ -935,7 +909,6 @@ impl Carrying {
     }
 }
 
-/// `shown`: where its section's glide has it, `None` for a window new to the section.
 fn in_tile(shown: Option<Rect>, end: Rect, whole: Rect, now: Rect) -> Rect {
     if let Some(r) = shown.filter(|r| *r != end) {
         return Rect {
@@ -969,7 +942,6 @@ fn name_of(scene: &Scene, s: &SectionLayout, t: SectionTile) -> String {
     }
 }
 
-/// `false`: nothing changed.
 fn put_down(
     l: &mut Live,
     scene: &Scene,
@@ -1081,7 +1053,6 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     made.then_some(comes)
 }
 
-/// `false`: nothing changed.
 fn tile_card(
     l: &mut Live,
     view: ViewId,
@@ -1135,7 +1106,6 @@ fn tile_card(
     moved
 }
 
-/// `false`: nothing changed.
 fn cross_card(
     l: &mut Live,
     view: ViewId,
@@ -1185,7 +1155,6 @@ fn cross_card(
     moved
 }
 
-/// `false`: nothing changed.
 fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
         return false;

@@ -99,7 +99,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `true`: the card is not in the section of `from`.
     pub(crate) fn show_abroad(&mut self, v: ViewId, from: WinId, cx: &mut Context<Self>) -> bool {
         let Some(l) = self.live_mut() else {
             return false;

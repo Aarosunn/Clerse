@@ -18,8 +18,6 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 pub const RELAY_ARG: &str = "agent-tools";
-/// What the CLI gives [`relay`]. `CLERSE_*` never reaches a CLI's own environment
-/// (`drivers::process::scrub_inherited_env`), so these are only in its settings for this server.
 pub(crate) const SOCKET_ENV: &str = "CLERSE_AGENT_SOCKET";
 pub(crate) const KEY_ENV: &str = "CLERSE_AGENT_KEY";
 
@@ -34,7 +32,6 @@ pub(crate) struct Server {
     pub socket: String,
 }
 
-/// The caller holds the lock of `main`. Err: why there are no agent tools.
 pub(crate) fn open(program: &Path, main: &Path) -> io::Result<(Server, UnixListener)> {
     let text = |p: &Path| {
         let text = p.to_str().map(str::to_owned);
@@ -59,7 +56,6 @@ pub(crate) fn open(program: &Path, main: &Path) -> io::Result<(Server, UnixListe
     Ok((server, listen(&socket)?))
 }
 
-/// `clerse.sock` -> `clerse-agents.sock`: two daemons in one folder have two.
 fn beside(main: &Path) -> PathBuf {
     let mut name = main.file_stem().unwrap_or_default().to_owned();
     name.push("-agents.sock");
@@ -72,11 +68,9 @@ pub(crate) struct Keys(Mutex<HashMap<String, Entry>>);
 struct Entry {
     caller: Arc<Caller>,
     in_use: bool,
-    /// Closes when the [`Key`] is dropped.
     alive: watch::Receiver<()>,
 }
 
-/// The key of one CLI session. Dropped with it, and then good for nothing.
 pub(crate) struct Key {
     secret: String,
     keys: Arc<Keys>,
@@ -102,7 +96,6 @@ impl Keys {
         })
     }
 
-    /// `None`: no such key, or somebody is connected with it.
     fn connect(self: &Arc<Self>, secret: &str) -> Option<Peer> {
         let mut map = self.map();
         let entry = map.get_mut(secret).filter(|e| !e.in_use)?;
@@ -200,7 +193,6 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-/// `clerse-daemon agent-tools`: says the key, then passes lines both ways until either side closes.
 pub fn relay() -> ExitCode {
     match pass() {
         Ok(()) => ExitCode::SUCCESS,
@@ -263,7 +255,6 @@ mod tests {
         (dir, app)
     }
 
-    /// Built, not written: the order of the fields depends on what else is built with this crate.
     fn pong() -> String {
         format!(
             "{}\n",

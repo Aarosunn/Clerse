@@ -308,7 +308,7 @@ async fn a_budget_of_nothing_keeps_none() {
     parked(&app, 2, 20);
     assert!(tips(&app).is_empty());
     until(|| !before.open()).await;
-    until(|| !app.live.kept.load(Ordering::Relaxed)).await;
+    until(|| !app.live.rest().kept).await;
 }
 
 #[tokio::test(start_paused = true)]
