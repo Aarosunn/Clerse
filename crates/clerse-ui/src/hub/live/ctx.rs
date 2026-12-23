@@ -107,8 +107,11 @@ pub(super) fn workspaces(live: &Live) -> Vec<Ws<'_>> {
     v
 }
 
-pub(super) fn hit(label: &str, filter: &str) -> bool {
-    filter.is_empty() || label.to_lowercase().contains(&filter.to_lowercase())
+/// Whether the filter's `words` (lower case) are in the canvas's name or in the title of one of
+/// its chats, as those show on its tabs.
+fn hit(w: &Ws, words: &str) -> bool {
+    let holds = |label: &str| label.to_lowercase().contains(words);
+    words.is_empty() || holds(&w.p.name) || (w.threads.iter()).any(|t| t.is_chat && holds(&t.title))
 }
 
 /// The derived view of `Live` under a `MenuState`: filtered lists and resolved cursors.
@@ -129,11 +132,10 @@ impl<'a> Ctx<'a> {
     pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
         let all = workspaces(live);
         let view = location(live, s);
-        let ws_filter = s.filter.as_deref().unwrap_or("");
-        // The location's canvases whose name holds the filter, any case, newest
-        // first.
+        let words = s.filter.as_deref().unwrap_or("").to_lowercase();
+        // The location's canvases that match the filter, any case, newest first.
         let shown: Vec<usize> = (0..all.len())
-            .filter(|&i| view.passes(all[i].p) && hit(&all[i].p.name, ws_filter))
+            .filter(|&i| view.passes(all[i].p) && hit(&all[i], &words))
             .collect();
         let sel = shown
             .iter()
