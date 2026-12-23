@@ -97,7 +97,7 @@ impl Connection {
         Ok(connection)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub async fn close(self) {
         self.process.close().await;
     }

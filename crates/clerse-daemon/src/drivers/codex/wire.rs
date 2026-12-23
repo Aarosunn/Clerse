@@ -996,10 +996,6 @@ pub enum Open {
     New {
         ephemeral: bool,
     },
-    #[allow(dead_code)]
-    Resume {
-        thread_id: String,
-    },
     /// Ends after `last_turn_id` (`None`: the whole thread).
     Fork {
         thread_id: String,
@@ -1027,7 +1023,7 @@ impl Open {
             "cwd": path_text(&options.cwd),
             "sandbox": match self {
                 Self::New { .. } => Access::Aside.sandbox(),
-                Self::Resume { .. } | Self::Fork { .. } => options.access.sandbox(),
+                Self::Fork { .. } => options.access.sandbox(),
             },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
@@ -1040,10 +1036,6 @@ impl Open {
             Self::New { ephemeral } => {
                 params["ephemeral"] = json!(ephemeral);
                 "thread/start"
-            }
-            Self::Resume { thread_id } => {
-                params["threadId"] = json!(thread_id);
-                "thread/resume"
             }
             Self::Fork {
                 thread_id,
@@ -1101,18 +1093,8 @@ impl Opened {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
-    Text {
-        text: String,
-    },
-    LocalImage {
-        path: PathBuf,
-    },
-    /// The text must also name it, as `$name`.
-    #[allow(dead_code)]
-    Skill {
-        name: String,
-        path: PathBuf,
-    },
+    Text { text: String },
+    LocalImage { path: PathBuf },
 }
 
 /// `None` keeps the thread's setting; a value also holds for later turns.
