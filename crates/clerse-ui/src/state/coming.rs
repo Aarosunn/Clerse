@@ -4,6 +4,7 @@
 //! go back to the box the user came from, unsent.
 
 use super::*;
+use clerse_protocol::ViewId;
 
 /// Marks a stand-in among the lines, which are node ids.
 const COMING_TAG: u64 = 1 << 56;
@@ -25,6 +26,8 @@ pub struct Coming {
     pub starts_with: String,
     /// Enter was pressed on these: they go out when it is there.
     pub sent: Vec<Message>,
+    /// The note that was made for it, which is not on the canvas yet.
+    note: Option<ViewId>,
 }
 
 #[derive(Debug, Default)]
@@ -62,23 +65,39 @@ impl AllComing {
 
     /// The oldest one that `call` makes waits no more.
     fn take(&mut self, call: &Call) -> Option<Coming> {
-        let i = self.waits.iter().position(|c| c.call == *call)?;
+        let i = (self.waits.iter()).position(|c| c.note.is_none() && c.call == *call)?;
         Some(self.waits.remove(i))
     }
 
-    /// The oldest new note, whose card came in.
-    pub fn take_note(&mut self) -> Option<Coming> {
-        let i = self.waits.iter().position(Coming::is_note)?;
-        Some(self.waits.remove(i))
-    }
-
-    /// The same, unless the user is typing it.
-    pub fn take_left_note(&mut self) -> Option<Coming> {
-        let oldest = self.waits.iter().find(|c| c.is_note())?;
-        if self.typing == Some(oldest.line) {
-            return None;
+    /// `call` made note `view`: the words typed for it are that one's.
+    pub(super) fn note_is_there(&mut self, call: &Call, view: ViewId) {
+        let mut waits = self.waits.iter_mut();
+        if let Some(c) = waits.find(|c| c.note.is_none() && c.call == *call) {
+            c.note = Some(view);
         }
-        self.take_note()
+    }
+
+    /// The new note that the user is typing.
+    pub fn typed_note(&self) -> Option<ViewId> {
+        let typing = self.typing?;
+        self.waits.iter().find(|c| c.line == typing)?.note
+    }
+
+    /// What waited for new note `view`.
+    pub fn take_note(&mut self, view: ViewId) -> Option<Coming> {
+        let i = self.waits.iter().position(|c| c.note == Some(view))?;
+        Some(self.waits.remove(i))
+    }
+
+    /// What waited for the new notes among `views` that the user is not typing.
+    pub fn take_left_notes(&mut self, views: &[clerse_protocol::View]) -> Vec<(ViewId, Coming)> {
+        let typed = self.typed_note();
+        let made: Vec<ViewId> = (self.waits.iter().filter_map(|c| c.note))
+            .filter(|id| Some(*id) != typed && views.iter().any(|v| v.id == *id))
+            .collect();
+        (made.into_iter())
+            .filter_map(|id| Some((id, self.take_note(id)?)))
+            .collect()
     }
 
     /// The keys are on their way to a new note, where Enter is a line break.
@@ -120,6 +139,7 @@ impl Model {
             project: self.project,
             starts_with: text,
             sent: vec![],
+            note: None,
         });
         self.coming.typing = Some(line);
         self.status.clear();

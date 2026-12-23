@@ -15,7 +15,7 @@ use futures::StreamExt;
 
 use super::rename::save_typed;
 use super::*;
-use crate::app::unsent::Keeper;
+use crate::app::unsent::{Keeper, Said};
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message};
 use crate::state::BtwMode;
@@ -32,6 +32,12 @@ const LAST_CALLS: Duration = Duration::from_secs(2);
 pub(crate) struct Kept {
     /// None in fixtures and tests: nothing is kept.
     keeper: Option<Keeper>,
+    /// What could not be brought back, until the workspace is there and the status line stands.
+    unread: Vec<String>,
+    /// What the status line says while the last write failed.
+    not_saved: Option<String>,
+    /// The window stayed open once to say that.
+    told_at_end: bool,
     /// Something may have been typed since the last write.
     pub(crate) changed: bool,
     /// How many batches of other apps are part of what is here.
@@ -68,24 +74,103 @@ struct Late {
 
 impl Workbench {
     /// Keep unsent text in folder `dir`, and bring back what is there.
-    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        let (keeper, mut found) = Keeper::start(dir);
+    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let (keeper, mut said) = Keeper::start(dir);
         self.kept.keeper = Some(keeper);
         let task = cx.spawn(async move |this, cx| {
-            while let Some(all) = found.next().await {
-                if this.update(cx, |t, cx| t.unsent_found(all, cx)).is_err() {
+            while let Some(said) = said.next().await {
+                if this.update(cx, |t, cx| t.keeper_said(said, cx)).is_err() {
                     return; // window closed
                 }
             }
         });
         self._tasks.push(task);
+        // The window is to close. If the text cannot be saved it stays, once, and says so.
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            me.update(cx, |t, cx| t.may_close(cx)).unwrap_or(true)
+        });
         // The window is closed, or the app is told to end.
-        cx.on_release(|t, cx| t.keep_last(cx)).detach();
+        cx.on_release(|t, cx| t.end(cx)).detach();
         cx.on_app_quit(|t, cx| {
-            t.keep_last(cx);
+            t.end(cx);
             async {}
         })
         .detach();
+    }
+
+    pub(crate) fn keeper_said(&mut self, said: Said, cx: &mut Context<Self>) {
+        match said {
+            Said::Found(all) => return self.unsent_found(all, cx),
+            Said::NotRead(why) => {
+                self.kept.unread.push(why);
+                self.redraw_queue(cx);
+            }
+            Said::NotSaved(why) => self.say_not_saved(&why),
+            Said::Saved => {
+                self.kept.told_at_end = false;
+                let was = self.kept.not_saved.take();
+                if let Some(l) = self.live_mut()
+                    && was.as_ref() == Some(&l.model.status)
+                {
+                    l.model.status = "what you typed is saved again".into();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// It stands in the status line for as long as it is so: another message there is replaced at the
+    /// next try.
+    fn say_not_saved(&mut self, why: &str) {
+        let next = match self.kept.told_at_end {
+            true => "close Clerse again to lose it",
+            false => "it is tried again",
+        };
+        let text = format!("what you typed is not saved, {next}: {why}");
+        let new = self.kept.not_saved.replace(text.clone()).is_none();
+        if let Some(l) = self.live_mut() {
+            match new {
+                true => l.model.notice(text),
+                false => l.model.set_error(text),
+            }
+        }
+    }
+
+    /// What could not be brought back is said once the workspace is there.
+    fn say_unread(&mut self) {
+        let ready = (self.live_ref()).is_some_and(|l| l.model.connected && l.model.loaded);
+        if !ready || self.kept.unread.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.kept.unread).join("; ");
+        eprintln!("clerse: {text}");
+        if let Some(l) = self.live_mut() {
+            l.model.notice(text);
+        }
+    }
+
+    /// Whether the window closes now. The user is told what they would lose, and closes it again if that
+    /// is what they want.
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.keep_now(cx);
+        let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);
+        let Err(why) = saved else {
+            return true;
+        };
+        if std::mem::replace(&mut self.kept.told_at_end, true) {
+            return true;
+        }
+        self.kept.not_saved = None;
+        self.say_not_saved(&why);
+        cx.notify();
+        false
+    }
+
+    fn end(&mut self, cx: &App) {
+        if let Err(why) = self.keep_last(cx) {
+            eprintln!("clerse: the unsent text is not saved: {why}");
+        }
     }
 
     /// Write what changed since the last time. Called once a second.
@@ -106,7 +191,7 @@ impl Workbench {
         }
     }
 
-    fn keep_last(&mut self, cx: &App) {
+    fn keep_last(&mut self, cx: &App) -> Result<(), String> {
         // Notes are the daemon's: what waits for a quiet moment goes now.
         let notes = self.note_saves.take_all();
         if let Some(l) = self.live_mut() {
@@ -117,9 +202,7 @@ impl Workbench {
             }
         }
         self.keep_now(cx);
-        if let Some(keeper) = &self.kept.keeper {
-            keeper.done();
-        }
+        self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
     }
 
     /// Everything the user wrote that no message of the daemon holds.
@@ -395,6 +478,7 @@ impl Workbench {
     /// Put back what was written in the workspace that is open now, once it is read.
     pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
         self.kept.look = true;
+        self.say_unread();
         self.late_messages(cx);
         if self.kept.waiting.is_empty() {
             return;

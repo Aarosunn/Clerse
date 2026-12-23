@@ -620,28 +620,28 @@ impl Model {
             Some(Call::NodeList { project_id })
         };
         let open = self.project;
+        match Listed::after(call) {
+            Some((Listed::Node(id), _)) => return nodes_of(&id),
+            Some((Listed::Collection(_), _)) => return Some(Call::CollectionList {}),
+            Some((thing, _)) => return open.map(|p| thing.list(p)),
+            None => {}
+        }
         match call {
-            Call::NodeDelete { node_id }
-            | Call::NodeRestore { node_id }
-            | Call::TurnRestore { node_id }
+            Call::TurnRestore { node_id }
             | Call::ReplyUpdate { node_id, .. }
             | Call::TurnCancel {
                 node_id: Some(node_id),
             } => nodes_of(node_id),
-            Call::ViewCreate { .. }
-            | Call::ViewUpdate { .. }
-            | Call::ViewDelete { .. }
-            | Call::ViewRestore { .. } => open.map(|project_id| Call::ViewList { project_id }),
-            Call::AsideCancel { .. }
-            | Call::AsideDelete { .. }
-            | Call::AsideRestore { .. }
-            | Call::AsideBranch { .. } => open.map(|project_id| Call::AsideList { project_id }),
+            Call::ViewCreate { .. } | Call::ViewUpdate { .. } => {
+                open.map(|project_id| Call::ViewList { project_id })
+            }
+            Call::AsideCancel { .. } | Call::AsideBranch { .. } => {
+                open.map(|project_id| Call::AsideList { project_id })
+            }
             Call::PermissionRespond { .. } => {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
-            Call::CollectionMove { .. }
-            | Call::CollectionDelete { .. }
-            | Call::CollectionRestore { .. } => Some(Call::CollectionList {}),
+            Call::CollectionMove { .. } => Some(Call::CollectionList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
             }
@@ -659,15 +659,26 @@ impl Model {
         }
     }
 
+    /// The daemon's list, as it was last read, has it.
+    pub(super) fn holds(&self, thing: Listed) -> bool {
+        match thing {
+            Listed::Node(id) => self.any_node(id).is_some(),
+            Listed::View(id) => self.views.iter().any(|v| v.id == id),
+            Listed::Aside(id) => self.asides.iter().any(|a| a.id == id),
+            Listed::Collection(id) => self.collections.iter().any(|c| c.id == id),
+        }
+    }
+
     /// `call` was done, as the answer to [`Self::told_by`] has it, which has just come.
     fn was_done(&self, call: &Call) -> bool {
+        if let Some((thing, after)) = Listed::after(call) {
+            return self.holds(thing) == after;
+        }
         let view = |id: &clerse_protocol::ViewId| self.views.iter().find(|v| v.id == *id);
         let aside = |id: &AsideId| self.asides.iter().find(|a| a.id == *id);
         let at = |id: &CollectionId| self.collections.iter().position(|c| c.id == *id);
         let rule = |id| self.allow_rules.iter().any(|r| r.id == id);
         match call {
-            Call::NodeDelete { node_id } => self.any_node(*node_id).is_none(),
-            Call::NodeRestore { node_id } => self.any_node(*node_id).is_some(),
             Call::TurnRestore { node_id } => {
                 (self.any_node(*node_id)).is_none_or(|n| !n.content.replaced)
             }
@@ -704,13 +715,9 @@ impl Model {
                     && place.is_none_or(|p| Some(p) == v.place)
                     && !(*tile && v.place.is_some())
             }),
-            Call::ViewDelete { view_id } => view(view_id).is_none(),
-            Call::ViewRestore { view_id } => view(view_id).is_some(),
             Call::AsideCancel { aside_id } => {
                 aside(aside_id).is_none_or(|a| a.status != NodeStatus::Streaming)
             }
-            Call::AsideDelete { aside_id } => aside(aside_id).is_none(),
-            Call::AsideRestore { aside_id } => aside(aside_id).is_some(),
             Call::AsideBranch { aside_id } => {
                 aside(aside_id).is_none_or(|a| a.branch_node_id.is_some())
             }
@@ -720,8 +727,6 @@ impl Model {
             Call::CollectionMove { collection_id, to } => {
                 at(collection_id).is_none_or(|i| i == *to as usize)
             }
-            Call::CollectionDelete { collection_id } => at(collection_id).is_none(),
-            Call::CollectionRestore { collection_id, .. } => at(collection_id).is_some(),
             Call::AllowRuleDelete { rule_id } => !rule(*rule_id),
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {

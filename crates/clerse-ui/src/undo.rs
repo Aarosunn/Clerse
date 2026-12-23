@@ -18,8 +18,8 @@
 //! token, so it can never take an entry's place.
 
 use clerse_protocol::{
-    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, ViewId, ViewItem, WindowKind,
-    WindowPlacement,
+    AsideId, Call, CanvasLayout, CollectionId, NodeId, ProjectId, SectionLayout, ViewId, ViewItem,
+    WindowKind, WindowPlacement,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -431,19 +431,43 @@ pub struct Undo {
     refused: Option<String>,
 }
 
-/// A list of the daemon tells whether `c` happened: it leaves out what is deleted.
-fn is_listed(c: &Call) -> bool {
-    matches!(
-        c,
-        Call::NodeDelete { .. }
-            | Call::NodeRestore { .. }
-            | Call::ViewDelete { .. }
-            | Call::ViewRestore { .. }
-            | Call::AsideDelete { .. }
-            | Call::AsideRestore { .. }
-            | Call::CollectionDelete { .. }
-            | Call::CollectionRestore { .. }
-    )
+/// A thing that a list of the daemon's holds for as long as it is not deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    Node(NodeId),
+    View(ViewId),
+    Aside(AsideId),
+    Collection(CollectionId),
+}
+
+impl Listed {
+    /// What `c` deletes or brings back, and whether it is there once `c` is done. A list then tells
+    /// whether that happened: for a step of undo and for a click whose answer got lost.
+    pub fn after(c: &Call) -> Option<(Listed, bool)> {
+        Some(match c {
+            Call::NodeDelete { node_id } => (Listed::Node(*node_id), false),
+            Call::NodeRestore { node_id } => (Listed::Node(*node_id), true),
+            Call::ViewDelete { view_id } => (Listed::View(*view_id), false),
+            Call::ViewRestore { view_id } => (Listed::View(*view_id), true),
+            Call::AsideDelete { aside_id } => (Listed::Aside(*aside_id), false),
+            Call::AsideRestore { aside_id } => (Listed::Aside(*aside_id), true),
+            Call::CollectionDelete { collection_id } => (Listed::Collection(*collection_id), false),
+            Call::CollectionRestore { collection_id, .. } => {
+                (Listed::Collection(*collection_id), true)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The list that holds it, if it is of workspace `project_id`.
+    pub fn list(self, project_id: ProjectId) -> Call {
+        match self {
+            Listed::Node(_) => Call::NodeList { project_id },
+            Listed::View(_) => Call::ViewList { project_id },
+            Listed::Aside(_) => Call::AsideList { project_id },
+            Listed::Collection(_) => Call::CollectionList {},
+        }
+    }
 }
 
 impl Undo {
@@ -711,7 +735,7 @@ impl Undo {
         });
         self.drop_entry(k.entry);
         self.lost
-            .extend(entry.filter(|(_, e)| e.redo.iter().any(is_listed)));
+            .extend(entry.filter(|(_, e)| e.redo.iter().any(|c| Listed::after(c).is_some())));
     }
 
     /// A step of `s` waits for the daemon's lists. Until then no other is taken: it would be an
@@ -721,12 +745,12 @@ impl Undo {
     }
 
     /// The daemon listed what there is: entries of steps no answer came for go back to the side
-    /// they belong to. `happened`: whether such a call is done as far as the lists tell (`None`:
-    /// not listed yet). One that is done in part counts as done, so `u` brings back all of it.
-    pub fn settle_lost(&mut self, happened: impl Fn(Surface, &Call) -> Option<bool>) {
+    /// they belong to. `there`: whether a thing is there as far as the lists tell (`None`: not listed
+    /// yet). One that is done in part counts as done, so `u` brings back all of it.
+    pub fn settle_lost(&mut self, there: impl Fn(Surface, Listed) -> Option<bool>) {
         for (s, e) in std::mem::take(&mut self.lost) {
-            let told: Option<Vec<bool>> = (e.redo.iter().filter(|c| is_listed(c)))
-                .map(|c| happened(s, c))
+            let told: Option<Vec<bool>> = (e.redo.iter().filter_map(Listed::after))
+                .map(|(thing, after)| Some(there(s, thing)? == after))
                 .collect();
             let Some(told) = told else {
                 self.lost.push((s, e));

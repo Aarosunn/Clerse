@@ -42,19 +42,30 @@ pub fn dir() -> PathBuf {
 
 enum Job {
     Keep(Vec<Unsent>, usize),
-    Done(SyncSender<()>),
+    Done(SyncSender<Result<(), String>>),
+}
+
+/// What the thread has to say.
+#[derive(Debug, PartialEq)]
+pub enum Said {
+    /// What an app that is gone left.
+    Found(Vec<Unsent>),
+    /// What is typed here is not on disk, for this reason. It is tried again until [`Said::Saved`].
+    NotSaved(String),
+    Saved,
+    /// Something that an app left cannot be brought back.
+    NotRead(String),
 }
 
 pub struct Keeper(Sender<Job>);
 
 impl Keeper {
-    /// Start the thread for folder `root`. The receiver brings what other apps left, one batch per
-    /// app.
-    pub fn start(root: PathBuf) -> (Keeper, UnboundedReceiver<Vec<Unsent>>) {
+    /// Start the thread for folder `root`. What other apps left comes one batch per app.
+    pub fn start(root: PathBuf) -> (Keeper, UnboundedReceiver<Said>) {
         let (jobs, todo) = mpsc::channel();
-        let (found, batches) = unbounded();
-        std::thread::spawn(move || run(Store::new(root), &todo, &found));
-        (Keeper(jobs), batches)
+        let (say, said) = unbounded();
+        std::thread::spawn(move || run(Store::new(root), &todo, &say));
+        (Keeper(jobs), said)
     }
 
     /// This is all there is now. `taken`: how many of the batches found are part of it; their old
@@ -63,24 +74,31 @@ impl Keeper {
         self.0.send(Job::Keep(all, taken)).ok(); // the thread ends with the app
     }
 
-    /// The app ends: returns when everything is written.
-    pub fn done(&self) {
+    /// The app ends: returns when everything is written, or why it is not.
+    pub fn done(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::sync_channel(1);
-        if self.0.send(Job::Done(tx)).is_ok() && rx.recv_timeout(LAST_WRITE).is_err() {
-            eprintln!("clerse: the unsent text may not be saved: the disk does not answer");
-        }
+        self.0.send(Job::Done(tx)).map_err(|e| e.to_string())?;
+        rx.recv_timeout(LAST_WRITE)
+            .unwrap_or_else(|_| Err("the disk does not answer".into()))
     }
 }
 
-fn run(mut store: Store, todo: &Receiver<Job>, found: &UnboundedSender<Vec<Unsent>>) {
+fn run(mut store: Store, todo: &Receiver<Job>, say: &UnboundedSender<Said>) {
+    // No window hears it: what was found stays where it is.
+    let say = |said| drop(say.unbounded_send(said));
     let look_until = Instant::now() + LOOK;
-    let mut failed = None;
+    let mut failed: Option<(Texts, usize)> = None;
     loop {
         let looking = Instant::now() < look_until;
         if looking {
-            for batch in store.look() {
-                found.unbounded_send(batch).ok(); // no window: they stay where they are
-            }
+            store
+                .look()
+                .into_iter()
+                .for_each(|batch| say(Said::Found(batch)));
+            store
+                .unread
+                .drain(..)
+                .for_each(|why| say(Said::NotRead(why)));
         }
         let job = match (looking, &failed) {
             (true, _) => todo.recv_timeout(LOOK_AGAIN),
@@ -88,26 +106,26 @@ fn run(mut store: Store, todo: &Receiver<Job>, found: &UnboundedSender<Vec<Unsen
             _ => todo.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         let was_failing = failed.is_some();
-        let (texts, taken) = match job {
-            Ok(Job::Keep(all, taken)) => (Texts::of(all), taken),
-            Ok(Job::Done(answer)) => {
-                store.done();
-                answer.send(()).ok(); // it waited long enough
-                continue;
-            }
-            Err(RecvTimeoutError::Timeout) => match failed.take() {
-                Some(again) => again,
-                None => continue,
-            },
+        let (texts, answer) = match job {
+            Ok(Job::Keep(all, taken)) => (Some((Texts::of(all), taken)), None),
+            Ok(Job::Done(answer)) => (failed.take(), Some(answer)),
+            Err(RecvTimeoutError::Timeout) => (failed.take(), None),
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        failed = None;
-        if let Err(e) = store.keep(&texts, taken) {
-            if !was_failing {
-                let root = store.root.display();
-                eprintln!("clerse: could not save the unsent text in {root}: {e}");
+        let mut written = Ok(());
+        if let Some((texts, taken)) = texts {
+            written =
+                (store.keep(&texts, taken)).map_err(|e| format!("{e} ({})", store.root.display()));
+            failed = written.is_err().then_some((texts, taken));
+            match &written {
+                Err(why) => say(Said::NotSaved(why.clone())),
+                Ok(()) if was_failing => say(Said::Saved),
+                Ok(()) => {}
             }
-            failed = Some((texts, taken));
+        }
+        if let Some(answer) = answer {
+            store.done();
+            answer.send(written).ok(); // it waited long enough
         }
     }
 }
@@ -144,6 +162,8 @@ struct Store {
     found: Vec<Option<(PathBuf, File)>>,
     /// Left alone: a file this version cannot read.
     unreadable: HashSet<PathBuf>,
+    /// What to tell the user about those, and about what is gone.
+    unread: Vec<String>,
 }
 
 /// The folder of this app.
@@ -163,6 +183,7 @@ impl Store {
             own: None,
             found: vec![],
             unreadable: HashSet::new(),
+            unread: vec![],
         }
     }
 
@@ -175,11 +196,11 @@ impl Store {
 
     /// Takes over what apps that are gone left, oldest first.
     fn look(&mut self) -> Vec<Vec<Unsent>> {
-        if !self.root.is_dir() {
+        if !self.root.is_dir() || self.unreadable.contains(&self.root) {
             return vec![];
         }
         self.try_look().unwrap_or_else(|e| {
-            eprintln!("clerse: could not read {}: {e}", self.root.display());
+            self.leave(self.root.clone(), &e);
             vec![]
         })
     }
@@ -198,25 +219,32 @@ impl Store {
                 if lock.try_lock().is_err() {
                     return Ok(None); // its app runs (or it is this one)
                 }
-                let all = read(&dir)?;
+                let (all, gone) = read(&dir)?;
                 if all.is_empty() {
                     std::fs::remove_dir_all(&dir)?;
                 }
-                Ok(Some((all, lock)))
+                Ok(Some((all, gone, lock)))
             });
             match left {
-                Ok(Some((all, lock))) if !all.is_empty() => {
+                Ok(Some((all, gone, lock))) if !all.is_empty() => {
+                    self.unread.extend(gone);
                     self.found.push(Some((dir, lock)));
                     batches.push(all);
                 }
                 Ok(_) => {}
-                Err(e) => {
-                    eprintln!("clerse: could not read {}: {e}", dir.display());
-                    self.unreadable.insert(dir);
-                }
+                Err(e) => self.leave(dir, &e),
             }
         }
         Ok(batches)
+    }
+
+    /// `dir` stays as it is.
+    fn leave(&mut self, dir: PathBuf, why: &io::Error) {
+        self.unread.push(format!(
+            "unsent text of an earlier Clerse is still in {}, which cannot be read: {why}",
+            dir.display()
+        ));
+        self.unreadable.insert(dir);
     }
 
     /// Writes `texts` if they are not what is there, and then lets go of the first `taken` batches
@@ -315,26 +343,32 @@ fn remove(dir: &Path) -> io::Result<()> {
     gone(std::fs::remove_dir_all(dir))
 }
 
-/// What the app of folder `dir` left. An attachment whose file is gone is left out, its text stays.
-fn read(dir: &Path) -> io::Result<Vec<Unsent>> {
+/// What the app of folder `dir` left, and what of it is lost: an attachment whose file is gone is left
+/// out, its text stays.
+fn read(dir: &Path) -> io::Result<(Vec<Unsent>, Vec<String>)> {
+    let mut gone = vec![];
     let texts = match std::fs::read_to_string(dir.join(TEXTS)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], gone)),
         texts => texts?,
     };
     let mut all: Vec<Unsent> = serde_json::from_str(&texts)?;
     for files in all.iter_mut().flat_map(Unsent::files_mut) {
-        files.retain_mut(|f| match std::fs::read_to_string(dir.join(&f.data)) {
-            Ok(data) => {
-                f.data = data;
-                true
+        for mut f in std::mem::take(files) {
+            match std::fs::read_to_string(dir.join(&f.data)) {
+                Ok(data) => {
+                    f.data = data;
+                    files.push(f);
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => gone.push(format!(
+                    "{} is no longer attached to your unsent message: its copy is gone, attach it again",
+                    f.name
+                )),
+                // The folder would go with the file in it.
+                Err(e) => return Err(e),
             }
-            Err(e) => {
-                eprintln!("clerse: attachment {} is lost: {e}", f.name);
-                false
-            }
-        });
+        }
     }
-    Ok(all)
+    Ok((all, gone))
 }
 
 /// The same data has the same name, so it is written once.
