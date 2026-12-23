@@ -215,3 +215,23 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     };
     assert_eq!(sent(&wb, cx), [yes]);
 }
+
+/// What an Antigravity chat says is longer than its place: the pointer shows the words beside the
+/// box whole, and a tip of two sentences goes on below instead of out of a small window.
+#[gpui::test]
+fn long_words_can_be_read(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_on_it(cx);
+    cx.simulate_keystrokes("shift-b");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let whole = "text-tip: Antigravity does not answer side questions here";
+    assert!(hover_shows(cx, "composer-status", whole));
+    let auto = "text-tip: auto: edits, and commands Antigravity takes for safe, run without asking \u{b7} \
+                no bypass: its CLI has that only for all chats at once";
+    assert!(hover_shows(cx, "win-mode-frame-1", auto));
+    let tip = cx.debug_bounds(auto).unwrap();
+    assert!(
+        tip.size.width < px(crate::canvas::fit::MIN_W / 2. + 10.),
+        "{tip:?}"
+    );
+}

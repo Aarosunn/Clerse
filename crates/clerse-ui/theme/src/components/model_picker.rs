@@ -28,6 +28,8 @@ const MODELS_W: f32 = 186.;
 const SIDE_W: f32 = 150.;
 /// The longest account name that shows whole (a name may have 40 letters).
 const NAME_W: f32 = 180.;
+/// A name with more letters may be cut, here or in the box's pill: the pointer on it shows it whole.
+pub(super) const LONG_NAME: usize = 18;
 /// The check and the chevron.
 const MARK: f32 = 15.;
 /// `.mrow { gap }`: between a row's name and its mark.
@@ -180,7 +182,7 @@ impl RenderOnce for ModelPicker {
             )
             .with_priority(2),
         );
-        (div().relative().flex_none())
+        (div().relative().min_w_0().flex())
             .child(self.anchor)
             .children(backdrop)
             .child(marker)
@@ -216,6 +218,9 @@ fn accounts(view: &PickerView, on: &Option<HitHandler>) -> Div {
             );
         // The pointer lights an account but does not move the cursor: that would show its models.
         row(PickAt::Account(i), view, on)
+            .when(a.name.chars().count() > LONG_NAME, |d| {
+                d.tooltip(text_tip(a.name.clone()))
+            })
             .hover(|s| s.bg(color(CONTROL_FILL)))
             .child(name)
             .children((view.rows.account == Some(i)).then(check))

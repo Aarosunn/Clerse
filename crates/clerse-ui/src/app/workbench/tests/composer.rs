@@ -2000,3 +2000,49 @@ fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut Test
         }
     }
 }
+
+/// A long account name in the narrowest chat: the name is cut, the send button stays in its box,
+/// and the pointer on the name, here and in the picker, shows it whole.
+#[gpui::test]
+fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    // Made as narrow as a chat can be, which the canvas keeps.
+    let narrow = crate::canvas::layout::CHAT_MIN_W;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![
+                crate::canvas::section::Home::new((narrow, 300.), false).layout(1, (0., 0.)),
+            ],
+            ..Default::default()
+        });
+        l.dirty = true;
+    });
+    // Up to twelve letters the name keeps its width: they fit.
+    pick_model(&wb, cx, 0, PickAt::Model(1));
+    pick_model(&wb, cx, 0, PickAt::Level(2));
+    cx.run_until_parked();
+    let (the_box, send) = ("composer-box", "composer-send");
+    let right = |cx: &mut VisualTestContext, s| cx.debug_bounds(s).unwrap().right();
+    assert!(cx.debug_bounds("composer-effort").is_some());
+    assert!(right(cx, send) < right(cx, the_box), "Opus 5.5 High");
+    let mut accounts = crate::fixtures::accounts();
+    accounts[1].name = "Work account of the Berlin team".into();
+    let named = ServerMsg::event(Event::AccountsUpdated { accounts });
+    incoming(&wb, cx, Incoming::msg(named));
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext, s: &'static str| cx.debug_bounds(s).expect(s);
+    let name = at(cx, "composer-model-name");
+    let (the_box, send) = (at(cx, "composer-box"), at(cx, "composer-send"));
+    let w = wb.read_with(cx, |t, _| t.scene.windows[0].rect.w);
+    assert_eq!(w, narrow);
+    assert!(send.right() < the_box.right(), "{send:?} in {the_box:?}");
+    assert!(name.right() < send.left(), "{name:?} before {send:?}");
+    let whole = "text-tip: Fable 5.2 \u{b7} Work account of the Berlin team";
+    assert!(super::tips::hover_shows(cx, "composer-model", whole));
+    wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+    let whole = "text-tip: Work account of the Berlin team";
+    assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
+}

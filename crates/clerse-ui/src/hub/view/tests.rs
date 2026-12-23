@@ -1711,3 +1711,35 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     let h = f32::from(cx.debug_bounds("wait-open").expect("open row").size.height);
     assert!((h - waiting::open_h(&o, w, true)).abs() < 1., "{h}");
 }
+
+/// The smallest window: a limit's share stands in its card, and the form that has the keys is in
+/// view, down to the sign-in command under a refusal of two lines.
+#[gpui::test]
+fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut TestAppContext) {
+    let (w, h) = (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H);
+    let mut scene = menu_fixtures::load("hub-settings-add-account").unwrap();
+    let Some(Overlay::Settings(s)) = &mut scene.overlay else {
+        panic!("the settings");
+    };
+    let Page::Usage(page) = &mut s.page else {
+        panic!("their usage page");
+    };
+    let long = "Claude and GPT models \u{b7} Current session";
+    page.accounts[0].rows[0].label = long.into();
+    let form = page.add.form.as_mut().unwrap();
+    form.refused = Some("account Claude 2 already uses /home/me/projects/of-the-team ".repeat(2));
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(w), px(h)));
+    cx.run_until_parked();
+    // The page scrolls in the frame after the one that finds the form out of sight.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let at = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).expect(s);
+    let row = at(cx, "settings-usage-row-1-0");
+    let share = at(cx, "settings-usage-share-1-0");
+    assert!(share.right() < row.right(), "{share:?} in {row:?}");
+    let (body, form) = (at(cx, "settings-body"), at(cx, "settings-account-form"));
+    let command = at(cx, "settings-account-signin");
+    assert!(command.bottom() < form.bottom(), "{command:?} in {form:?}");
+    assert!(form.bottom() <= body.bottom(), "{form:?} in {body:?}");
+}

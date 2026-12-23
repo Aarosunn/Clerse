@@ -16,13 +16,13 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
             name if what.is_empty() => plain_line(&format!("{name} \u{b7} {}", i.file)).into(),
             name => plain_line(&format!("{what} {name} \u{b7} {}", i.file)).into(),
         },
-        text: Some(plain_text(&i.text).into()),
+        texts: vec![plain_text(&i.text).into()],
     };
     // First: why it asks again.
     let mut parts: Vec<FolderPart> = (f.changed.iter())
         .map(|what| FolderPart {
             label: plain_line(&format!("Why it asks again: {what}")).into(),
-            text: None,
+            texts: vec![],
         })
         .collect();
     let whys = parts.len();
@@ -31,41 +31,41 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     parts.extend(of(Skill).map(|i| part("", i)));
     for file in &f.files {
         let here = |kind| of(kind).filter(|i| i.file == *file);
-        let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text)).collect();
+        let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text).into()).collect();
         if !rules.is_empty() {
             parts.push(FolderPart {
                 label: plain_line(&format!("Allowed without asking \u{b7} {file}")).into(),
-                text: Some(rules.join("\n").into()),
+                texts: rules,
             });
         }
-        // A line each: a line break in a value is visible and starts none.
+        // Each stands apart: a line break in a value is visible and starts no line, and a value
+        // that goes on below does not look like one more variable.
         let vars: Vec<_> = here(Env)
-            .map(|i| plain_line(&format!("{}={}", i.name, i.text)))
+            .map(|i| plain_line(&format!("{}={}", i.name, i.text)).into())
             .collect();
         if !vars.is_empty() {
             parts.push(FolderPart {
                 label: plain_line(&format!("Sets variables \u{b7} {file}")).into(),
-                text: Some(vars.join("\n").into()),
+                texts: vars,
             });
         }
     }
     parts.extend(of(Other).map(|i| part("Setting", i)));
     parts.extend(f.problems.iter().map(|p| FolderPart {
         label: plain_line(&format!("Not read: {p}")).into(),
-        text: None,
+        texts: vec![],
     }));
     parts.extend(of(Whole).map(|i| part("The whole file", i)));
     if !f.named.is_empty() {
-        let names: Vec<_> = f.named.iter().map(|n| plain_line(n)).collect();
         parts.push(FolderPart {
             label: "Names these files. What they hold is not shown here".into(),
-            text: Some(names.join("\n").into()),
+            texts: f.named.iter().map(|n| plain_line(n).into()).collect(),
         });
     }
     if parts.len() == whys {
         parts.push(FolderPart {
             label: plain_line(&format!("Nothing is set in {}", f.files.join(", "))).into(),
-            text: None,
+            texts: vec![],
         });
     }
     let question = match f.driver {
@@ -126,6 +126,10 @@ fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: b
 mod tests {
     use super::*;
 
+    fn texts(p: &FolderPart) -> Vec<&str> {
+        p.texts.iter().map(|t| t.as_ref()).collect()
+    }
+
     fn item(kind: FolderItemKind, name: &str, text: &str) -> FolderItem {
         FolderItem {
             kind,
@@ -166,26 +170,26 @@ mod tests {
             &[".mcp.json is larger than 256 KB"],
         );
         let got: Vec<_> = (c.parts.iter())
-            .map(|p| (p.label.as_ref(), p.text.as_ref().map(|t| t.as_ref())))
+            .map(|p| (p.label.as_ref(), texts(p)))
             .collect();
         assert_eq!(
             got,
             [
-                ("Hook Stop · .claude/settings.json", Some(long.as_str())),
-                ("Hook Start · .claude/settings.json", Some("a\nb\u{fffd}c")),
+                ("Hook Stop · .claude/settings.json", vec![long.as_str()]),
+                ("Hook Start · .claude/settings.json", vec!["a\nb\u{fffd}c"]),
                 (
                     "Allowed without asking · .claude/settings.json",
-                    Some("Bash(git:*)\nEdit")
+                    vec!["Bash(git:*)", "Edit"]
                 ),
                 (
                     "Sets variables · .claude/settings.json",
-                    Some("NODE_OPTIONS=--require ./x.js\nB=1\u{fffd}C=2\nD=")
+                    vec!["NODE_OPTIONS=--require ./x.js", "B=1\u{fffd}C=2", "D="]
                 ),
                 (
                     "Setting apiKeyHelper · .claude/settings.json",
-                    Some("\"./k\"")
+                    vec!["\"./k\""]
                 ),
-                ("Not read: .mcp.json is larger than 256 KB", None),
+                ("Not read: .mcp.json is larger than 256 KB", vec![]),
             ]
         );
         assert_eq!(
@@ -203,7 +207,7 @@ mod tests {
             c.parts[0].label.as_ref(),
             "Command t \u{b7} .claude/settings.json"
         );
-        assert_eq!(c.parts[0].text.as_ref().unwrap().as_ref(), text);
+        assert_eq!(texts(&c.parts[0]), [text]);
         assert_eq!(
             c.question.as_ref(),
             "Use them? 1 skill, command, agent or workflow file with rights. \
@@ -219,10 +223,7 @@ mod tests {
             c.parts[1].label.as_ref(),
             "The whole file \u{b7} .claude/settings.json"
         );
-        assert_eq!(
-            c.parts[1].text.as_ref().unwrap().as_ref(),
-            "{\"hooks\": 1e999"
-        );
+        assert_eq!(texts(&c.parts[1]), ["{\"hooks\": 1e999"]);
         assert!(c.question.contains("can run commands too"));
     }
 
@@ -251,7 +252,7 @@ mod tests {
                 "Names these files. What they hold is not shown here",
             ]
         );
-        assert_eq!(c.parts[2].text.as_ref().unwrap().as_ref(), "ci/x.sh");
+        assert_eq!(texts(&c.parts[2]), ["ci/x.sh"]);
     }
 
     /// A name cannot write a line of its own on the card, or turn one around.
