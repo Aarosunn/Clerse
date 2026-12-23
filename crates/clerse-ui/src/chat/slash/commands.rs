@@ -1,6 +1,5 @@
 use super::*;
 
-/// What `chat.commands` answers for a Claude chat before any process ran in it, until it answers.
 pub static BEFORE_ANY_PROCESS: std::sync::LazyLock<Vec<SlashCommand>> =
     std::sync::LazyLock::new(|| {
         (clerse_protocol::CLAUDE_TERMINAL_ONLY.into_iter())

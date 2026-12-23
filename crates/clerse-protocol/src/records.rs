@@ -428,8 +428,6 @@ pub struct AttachmentInput {
     pub data: String,
 }
 
-/// The limits of `turn.send` attachments (`PROTOCOL.md` "Attachments"); a client checks them
-/// before it reads a file, the daemon refuses a message over them.
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -750,8 +748,7 @@ pub struct Agent {
     /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_node_id: Option<NodeId>,
-    /// The reply under `child_node_id`: the node its own events (`assistant_delta`, `tool_use`,
-    /// `result`, ...) name, so a client knows whose they are without the node.
+    /// The reply under `child_node_id`, which its events name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_node_id: Option<NodeId>,
     /// Its task in a few words; empty until known.
