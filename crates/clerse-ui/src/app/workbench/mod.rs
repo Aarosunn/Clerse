@@ -180,6 +180,7 @@ pub struct Workbench {
     _tasks: Vec<Task<()>>,
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) typed_when_cleared: Option<String>,
+    card_grace_timer: bool,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
     pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
@@ -484,6 +485,7 @@ impl Workbench {
             _tasks: vec![],
             note_saves: Default::default(),
             typed_when_cleared: None,
+            card_grace_timer: false,
             note_timer: None,
             thumbs: vec![],
             pictures,
@@ -601,6 +603,36 @@ impl Focusable for Workbench {
     }
 }
 
+impl Workbench {
+    fn map_card_keys(&mut self, cx: &mut Context<Self>) {
+        if !gpui::marks_on() {
+            return;
+        }
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let front = l.model.front_request().is_some();
+        let grace = l.guard.blocks(l.now_ms());
+        super::ui_map::card_takes_keys(front && !grace);
+        if grace && !self.card_grace_timer {
+            self.card_grace_timer = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(
+                        crate::state::MODAL_GRACE_MS,
+                    ))
+                    .await;
+                this.update(cx, |t, cx| {
+                    t.card_grace_timer = false;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+}
+
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
@@ -630,6 +662,7 @@ impl Render for Workbench {
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         self.settle_keys(window, cx);
+        self.map_card_keys(cx);
         // gpui replays a cached window without painting its field again: the bounds of the
         // composer's stay.
         if self.input_win.is_none() || !self.on_canvas() {
