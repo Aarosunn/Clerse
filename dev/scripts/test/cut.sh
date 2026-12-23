@@ -122,7 +122,7 @@ c_btw() {
   keys -k Escape -s 300 -k Escape
 }
 answers() { grep -c '"type":"control_response"' "$FAKE_CLAUDE_LOG"; }
-ask() { play ask; live_send "ask $case $when"; wait_for perm-card 10 && live_card_takes_keys && sleep 0.7; }
+ask() { play ask; live_send "ask $case $when"; wait_for perm-card 10 && live_card_takes_keys && sleep "$live_grace"; }
 answered_once() { [ "$(($(answers) - had))" = 1 ]; }
 c_yes() {
   local had; had=$(answers)
@@ -130,7 +130,7 @@ c_yes() {
   cut permission.respond; keys y; settled || return
   if [ "$when" = before ]; then
     ui_box perm-card >/dev/null || bad "the card is gone" || return
-    live_card_takes_keys; sleep 0.7; keys y
+    live_card_takes_keys; sleep "$live_grace"; keys y
   fi
   wait_gone perm-card || bad "the card stays"
   done_all || bad "the turn did not end"
@@ -142,7 +142,7 @@ c_no() {
   keys r; sleep 0.5; cut permission.respond; keys "'$t'" -k Return; settled || return
   if [ "$when" = before ]; then
     ui_box perm-card >/dev/null || bad "the card is gone" || return
-    live_card_takes_keys; sleep 0.7; keys r; sleep 0.5
+    live_card_takes_keys; sleep "$live_grace"; keys r; sleep 0.5
     box perm-card "$t" || bad "the reason is not there again: $ui_read" || return
     live_shot "$when-again.png"
     keys -k Return

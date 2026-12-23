@@ -101,7 +101,7 @@ card() { # <text>: a card in both windows
   on A; wait_for perm-card 10 || return
   on B; wait_for perm-card 10 || return
 }
-ready() { on "$1"; live_card_takes_keys && sleep 0.7; }
+ready() { on "$1"; live_card_takes_keys && sleep "$live_grace"; }
 c_card() {
   local n; n=$(answers)
   card "ask me first" || bad "no card in both" || return

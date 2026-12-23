@@ -18,6 +18,9 @@ source "$live_root/dev/scripts/lib/drive.sh"
 
 live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
+live_grace=$(sed -n 's/^pub const MODAL_GRACE_MS: u64 = \([0-9]*\);/\1/p' "$live_root/crates/clerse-ui/src/state/mod.rs")
+[ -n "$live_grace" ] || { echo "live: no MODAL_GRACE_MS in crates/clerse-ui/src/state/mod.rs" >&2; return 1; }
+live_grace=$(printf '%d.%03d' $(((live_grace + 100) / 1000)) $(((live_grace + 100) % 1000)))
 
 # live_real_guard <test> <max-processes> <out-dir> <command...>: with --real, once, before live_init: runs
 # <command> (the calling script, `bash "$0" ...`) under dev/scripts/lib/realrun.py with the run dir <out-dir>/claude;
@@ -340,9 +343,8 @@ live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .
 
 # live_answer_card <key> [window]: answer the permission card that waits, by its key.
 live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
-# state::MODAL_GRACE_MS: the app drops keys for so long after a card appears, and again after each dropped key.
 live_card_takes_keys() {
-  wait_for "${1:+$1/}perm-card" && sleep 0.7 || return
+  wait_for "${1:+$1/}perm-card" && sleep "$live_grace" || return
   ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
 }
 

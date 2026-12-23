@@ -77,7 +77,7 @@ echo "running after the keys: $(streaming_count)"
 [ "$(sort -n "$live_work/keys" | tail -1)" -le 2000 ] || bad "a key took longer than 2 s"
 for i in $(seq 8); do
   pending_is 0 && break
-  live_card_takes_keys 2>/dev/null; sleep 0.7; keys y; sleep 1
+  live_card_takes_keys 2>/dev/null; sleep "$live_grace"; keys y; sleep 1
 done
 pending_is 0 || bad "cards still wait"
 until_ok 90 streaming_is0 || bad "$(streaming_count) turns did not end"
