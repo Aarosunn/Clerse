@@ -2127,3 +2127,25 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     let whole = "text-tip: Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
 }
+
+/// The picker opens over the model's name, and nothing in the row makes room for it.
+#[gpui::test]
+fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let place = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ["composer-model", "composer-context", "composer-send"]
+            .map(|s| cx.debug_bounds(s).expect(s))
+    };
+    // A short name keeps its width; a longer one may shrink.
+    for (account, model) in [(0, 1), (1, 0)] {
+        pick_model(&wb, cx, account, PickAt::Model(model));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.update(|w, _| w.refresh());
+        let closed = place(cx);
+        wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+        assert_eq!(place(cx), closed, "account {account}");
+    }
+}
