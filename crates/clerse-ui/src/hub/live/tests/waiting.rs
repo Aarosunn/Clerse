@@ -130,7 +130,7 @@ fn j_and_k_move_the_open_row_and_stop_at_the_ends() {
             .collect::<Vec<_>>(),
         [
             ("y", "allow once"),
-            ("a", "always allow Bash here"),
+            ("a", "always allow Bash in this project"),
             ("n", "deny"),
             ("N", "deny, say why"),
             ("↵", "open thread"),
@@ -166,7 +166,7 @@ fn y_holds_an_allow_once_and_the_next_request_slides_in() {
 }
 
 #[test]
-fn a_holds_allow_always_and_names_the_tool_and_canvas() {
+fn a_holds_allow_always_and_names_the_tool_and_project() {
     let l = asks();
     let mut st = opened(&l);
     // The rule is per tool, so the button and the toast name the exact tool (never "edits").
@@ -179,7 +179,7 @@ fn a_holds_allow_always_and_names_the_tool_and_canvas() {
         .cloned();
     assert_eq!(
         a.map(|b| b.label),
-        Some("always allow Edit here".to_string())
+        Some("always allow Edit in this project".to_string())
     );
     key(&mut st, &l, "a");
     assert_eq!(

@@ -61,6 +61,19 @@ fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
         })
 }
 
+/// Padding of a card and its border, a side.
+const PERM_PAD_X: f32 = 13.;
+const PERM_BORDER: f32 = 1.;
+/// What an answer's button has beside its label: padding, keycap and gap.
+const PERM_KEY_BESIDE: f32 = 3. + 20. + 6. + 8.;
+
+/// Whether an answer named `label` stands on one line of a card in a text column `column` wide. By
+/// the count of its letters, half an em each: they differ in width.
+pub fn perm_key_fits(label: &str, column: f32) -> bool {
+    let row = column - PERM_INDENT - 2. * (PERM_PAD_X + PERM_BORDER);
+    PERM_KEY_BESIDE + label.chars().count() as f32 * TYPE_PERM_KEY * 0.5 <= row
+}
+
 /// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
 /// padded 3 8 3 3, the label 12.5 px; under the pointer a dark fill and cream text. `off`: its key
 /// does nothing now, only the click.
@@ -219,7 +232,7 @@ fn perm_box() -> Div {
     div()
         .debug_selector(|| "perm-card".into())
         .w_full()
-        .px(u(13.))
+        .px(u(PERM_PAD_X))
         .py(u(11.))
         .flex()
         .flex_col()

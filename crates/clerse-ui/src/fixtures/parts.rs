@@ -185,7 +185,7 @@ pub(crate) fn perm_card() -> Item {
         "cargo clippy -p clerse-daemon -- -D warnings",
         &[
             ("y", "allow once"),
-            ("a", "always allow Bash"),
+            ("a", "always allow Bash in this project"),
             ("n", "deny"),
             ("d", "defer"),
         ],
@@ -197,6 +197,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
     let option = |(i, (key, label)): (usize, &(&str, &str))| PermOption {
         key: (*key).into(),
         label: (*label).into(),
+        short: None,
         primary: i == 0,
         picked: None,
     };

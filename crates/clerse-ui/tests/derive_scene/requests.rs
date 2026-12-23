@@ -31,12 +31,14 @@ fn pending_request_is_a_card_in_its_thread() {
         opts,
         [
             ("y", "allow once"),
-            ("a", "always allow Bash"),
+            ("a", "always allow Bash in this project"),
             ("n", "deny"),
             ("d", "defer"),
             ("r", "deny and tell Claude why"),
         ]
     );
+    let short = card.options.iter().find_map(|o| o.short.as_deref());
+    assert_eq!(short, Some("always allow Bash"), "for a narrow card");
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
     // The card offers no more than the request takes.
     for (allow, keys) in [
@@ -305,7 +307,12 @@ fn a_claude_card_says_what_its_edit_does() {
     let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,
-        ["allow once", "always allow edits", "reject", "defer"]
+        [
+            "allow once",
+            "always allow Edit in this project",
+            "reject",
+            "defer"
+        ]
     );
 }
 
