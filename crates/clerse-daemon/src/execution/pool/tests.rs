@@ -420,6 +420,7 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
         details: vec![],
         description: None,
         reason: None,
+        ask_rule: None,
         allow: Allow::Always,
     };
     script.says.send(DriverEvent::Ask(ask)).unwrap();

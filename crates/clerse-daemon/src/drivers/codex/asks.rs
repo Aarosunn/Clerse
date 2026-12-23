@@ -305,6 +305,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         details,
         description: None,
         reason: None,
+        ask_rule: None,
         allow,
     }
 }
