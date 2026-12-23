@@ -1,5 +1,6 @@
 //! Request cards that are not there, or only in part: what the keys do then.
 
+use super::requests::decision_of;
 use super::*;
 use std::time::Duration;
 
@@ -105,4 +106,64 @@ fn a_request_without_a_card_is_in_nobodys_way(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("n");
     let calls = sent(&wb, cx);
     assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
+}
+
+/// Q10: half of a card is not what it asks. All of it has to stand on the screen before a key answers.
+#[gpui::test]
+fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut r = permission("r", 1);
+    r.details = (0..8).map(|i| format!("line {i}")).collect();
+    tell(&wb, cx, Event::ControlRequest(r));
+    pause(&wb, cx);
+    let button = decision_of(&wb, cx, "r", "y");
+    // The bottom row of the card is on the canvas, and most of it, but its head is above the edge. Then
+    // the same at the left.
+    for by in [(0., -1.), (-1., 0.)] {
+        let at = cx.debug_bounds(button).unwrap();
+        wb.update(cx, |t, cx| {
+            t.camera_auto = false;
+            t.glide = None;
+            t.camera.pan.x += by.0 * (f32::from(at.left()) - 76.);
+            t.camera.pan.y += by.1 * (f32::from(at.top()) - 90.);
+            cx.notify();
+        });
+        cx.executor().advance_clock(PAUSE);
+        draw(cx);
+        cx.simulate_keystrokes("y");
+        assert_eq!(responses(&sent(&wb, cx)), [], "{by:?}");
+        let said = state(&wb, cx).2;
+        assert!(said.contains("out of sight"), "{by:?}: {said}");
+        pause(&wb, cx);
+    }
+    cx.simulate_keystrokes("y");
+    let calls = sent(&wb, cx);
+    assert_eq!(responses(&calls), [("r".to_string(), Decision::Allow)]);
+}
+
+/// However near one is: a card larger than the screen can be answered too.
+#[gpui::test]
+fn a_card_larger_than_the_screen_still_takes_keys(cx: &mut TestAppContext) {
+    for (zoom, rows) in [(2., 1), (1., 80), (2., 80)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(900.), px(600.)));
+        let mut r = permission("r", 1);
+        r.details = (0..rows).map(|i| format!("line {i}")).collect();
+        tell(&wb, cx, Event::ControlRequest(r));
+        wb.update(cx, |t, cx| {
+            t.camera_auto = false;
+            t.glide = None;
+            t.camera.zoom = zoom;
+            cx.notify();
+        });
+        pause(&wb, cx);
+        let mut presses = 0;
+        while responses(&sent(&wb, cx)).is_empty() {
+            presses += 1;
+            assert!(presses < 5, "zoom {zoom}, {rows} rows: no key ever answers");
+            cx.simulate_keystrokes("n");
+            pause(&wb, cx);
+        }
+    }
 }

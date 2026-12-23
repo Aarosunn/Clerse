@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::chat::queue::Message;
+use crate::chat::window::shows_enough;
 
 /// Said when a key came before anyone can have read the card it would have answered.
 const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
@@ -164,10 +165,7 @@ impl Workbench {
             let Some(view) = self.windows.get(win) else {
                 return false;
             };
-            // One off the screen is not drawn: where its card was says nothing about now.
-            let on_canvas = self.drawn_camera().visible(canvas);
-            let drawn = crate::canvas::paint::intersects(view.read(cx).rect(), on_canvas);
-            if !drawn {
+            if !self.on_screen(view.read(cx).rect(), canvas) {
                 return false;
             }
             let Some(seen) = view.read(cx).card_shows(*item) else {
@@ -176,10 +174,11 @@ impl Workbench {
             let seen = seen + window.cached_view_offset(view.entity_id());
             let (x, y) = (f32::from(seen.origin.x), f32::from(seen.origin.y));
             let (w, h) = crate::canvas::paint::size_f(seen.size);
-            let within = |a: f32, len: f32, lo: f32, room: f32| {
-                ((a + len).min(lo + room) - a.max(lo)) * 2. >= len
+            let within = |a: f32, len: f32, lo: f32, room: f32, spare: f32| {
+                shows_enough((a + len).min(lo + room) - a.max(lo), len, room, spare)
             };
-            within(x, w, canvas.x, canvas.w) && within(y, h, canvas.y, canvas.h)
+            let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
+            within(x, w, canvas.x, canvas.w, beside) && within(y, h, canvas.y, canvas.h, above)
         };
         let seen = at.iter().any(shows);
         let status = if !seen {
@@ -194,7 +193,7 @@ impl Workbench {
             }
             if let Some((win, item)) = there {
                 self.scroll_to(win, item, cx);
-                self.reveal_window(win, canvas);
+                self.reveal_card(win, item, canvas, window, cx);
             }
             "nothing answered: the card was out of sight, here it is"
         } else if moves {
@@ -218,15 +217,47 @@ impl Workbench {
         false
     }
 
-    /// The camera goes as far as window `win` takes to be on the screen whole.
-    fn reveal_window(&mut self, win: WinId, canvas: crate::canvas::scene::Rect) {
-        let Some(r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
+    /// Whether a window at `r` is drawn. Of one that is not, where its card was says nothing about now.
+    fn on_screen(&self, r: crate::canvas::scene::Rect, canvas: crate::canvas::scene::Rect) -> bool {
+        crate::canvas::paint::intersects(r, self.drawn_camera().visible(canvas))
+    }
+
+    /// The camera goes as far as window `win` takes to be on the screen whole; one too large for that, as
+    /// far as its card at `item` takes.
+    fn reveal_card(
+        &mut self,
+        win: WinId,
+        item: usize,
+        canvas: crate::canvas::scene::Rect,
+        window: &Window,
+        cx: &App,
+    ) {
+        let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
             return;
         };
         if self.scene.is_expanded() {
             return;
         }
         let cam = self.target_camera();
+        let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
+        let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
+        // Where the card is by now: a press that scrolled its window finds it there the next time.
+        let card = self.windows.get(&win).and_then(|view| {
+            if !self.on_screen(view.read(cx).rect(), canvas) {
+                return None;
+            }
+            let at = view.read(cx).card_shows(item)?;
+            Some(at + window.cached_view_offset(view.entity_id()))
+        });
+        if let Some(at) = card.filter(|_| !fits) {
+            let drawn = self.drawn_camera();
+            r = crate::canvas::scene::Rect {
+                x: (f32::from(at.left()) - drawn.pan.x) / drawn.zoom,
+                y: (f32::from(at.top()) - drawn.pan.y) / drawn.zoom,
+                w: f32::from(at.size.width) / drawn.zoom,
+                h: f32::from(at.size.height) / drawn.zoom,
+            };
+        }
         let pan = (cam.pan.x, cam.pan.y);
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {
