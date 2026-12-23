@@ -351,7 +351,7 @@ impl Connection {
     }
 
     /// Answers an ask that came to the session `session`. After an error other than
-    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
+    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe. A no never waits.
     ///
     /// It cannot tell whether the user saw all that the tool call does: call `Session::answer`.
     pub(super) async fn answer(
@@ -363,12 +363,19 @@ impl Connection {
         let link = &self.shared.link;
         // The place in the queue first: from here on nothing can fail between taking the ask and
         // sending its answer.
-        let place = link.place(link.limits.request).await?;
+        let place = match answer {
+            Answer::Deny => None,
+            _ => Some(link.place(link.limits.request).await?),
+        };
         {
             let mut state = self.shared.state();
             if let Some(open) = state.asks.get(&ask).filter(|open| open.session == session) {
                 let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
-                place.send(json!({ "id": open.id, "result": result }));
+                let line = json!({ "id": open.id, "result": result });
+                match place {
+                    Some(place) => place.send(line),
+                    None => link.deny(line),
+                }
                 state.asks.remove(&ask);
                 // The agent does not confirm, so the chat hears it from us, and before all that
                 // follows from the answer.
@@ -666,7 +673,7 @@ pub(super) mod tests {
     use super::super::session::Session;
     use super::super::translate::{Event, TurnEnd};
     use super::*;
-    use crate::drivers::rpc::link;
+    use crate::drivers::rpc::link::{self, Lines};
     use std::collections::VecDeque;
     use std::time::Duration;
     use tokio::io::AsyncWriteExt;
@@ -675,7 +682,7 @@ pub(super) mod tests {
     /// A connection whose agent is played by the test.
     struct Played {
         connection: Arc<Connection>,
-        lines: mpsc::Receiver<String>,
+        lines: Lines,
         /// Lines that were queued together with one that was read.
         rest: VecDeque<String>,
         refused: mpsc::UnboundedReceiver<String>,
@@ -848,7 +855,7 @@ pub(super) mod tests {
         }
 
         fn is_quiet(&mut self) {
-            assert!(self.rest.is_empty() && self.lines.try_recv().is_err());
+            assert!(self.rest.is_empty() && self.lines.is_empty());
         }
     }
 
@@ -906,6 +913,30 @@ pub(super) mod tests {
         agy.is_quiet();
         a.answer(&connection, new, Answer::Deny).await.unwrap();
         assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "no");
+    }
+
+    /// The agent does not read, and nothing more can wait for it: a yes cannot go out, a no does.
+    #[tokio::test]
+    async fn a_no_finds_its_way_past_a_full_queue() {
+        let mut agy = play(Limits {
+            request: Duration::from_millis(50),
+            ..Limits::default()
+        });
+        let connection = agy.connection.clone();
+        let mut session = agy.opens("s").await;
+        agy.prompted("s").await;
+        agy.asks(1, "s").await;
+        let ask = ask_of(&mut session).await;
+        for _ in 0..8 {
+            connection.shared.link.send(json!({})).await.unwrap();
+        }
+        let yes = session.answer(&connection, ask, Answer::Allow).await;
+        assert!(matches!(yes, Err(Error::TimedOut { .. })), "{yes:?}");
+        let no = session.answer(&connection, ask, Answer::Deny).await;
+        assert_eq!(no, Ok(()));
+        let line: Value = serde_json::from_str(&agy.refused.try_recv().unwrap()).unwrap();
+        assert_eq!((&line["id"], &line["jsonrpc"]), (&json!(1), &json!("2.0")));
+        assert_eq!(line["result"]["outcome"]["optionId"], "no");
     }
 
     #[tokio::test]

@@ -2149,6 +2149,9 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     let whole = "text-tip: Fable 5.2 \u{b7} Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "composer-model", whole));
     wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+    cx.run_until_parked();
+    assert_eq!(at(cx, "composer-model-name"), name, "under the open picker");
+    assert_eq!(at(cx, "composer-send"), send);
     let whole = "text-tip: Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
 }

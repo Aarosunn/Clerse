@@ -48,7 +48,7 @@ mod open;
 mod receive;
 mod state;
 mod stop;
-use state::{OpenAsk, RunningCommand, State, edit};
+use state::{RunningCommand, State};
 
 /// For the log and for errors.
 const NAME: &str = "codex";
@@ -238,44 +238,49 @@ impl Connection {
     }
 
     /// Answers an ask that came to the opened thread `thread`. After an error other than
-    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
+    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open.
     ///
-    /// The place in the queue can take long: after a Stop meanwhile only a no goes out.
+    /// A no never waits. A yes waits for its place in the queue, and there for Codex to read what is
+    /// before it. Only when it is written is it looked at whether it still counts: not after a Stop,
+    /// and not if the ask is another one by then ([`State::ask_again`]). `Ok`: it was.
     ///
     /// It cannot tell whether a card could show all that `Allow` allows: call `Session::answer`.
-    /// That it is still the same, `ask` says by itself ([`State::ask_again`]).
     pub(in crate::drivers::codex) async fn answer(
         &self,
         thread: &str,
         ask: AskNumber,
         answer: &Answer,
     ) -> Result<(), Error> {
-        // The place in the queue first: from here on nothing can fail between taking the ask and
-        // sending its answer.
-        let link = &self.shared.link;
-        let place = link.place(link.limits.request).await?;
-        {
-            let mut state = self.shared.state();
-            let State { asks, turns, .. } = &mut *state;
-            let open = (asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
-            let stopped = |of: &str| turns.get(of).is_some_and(|turn| turn.stopped);
-            let late = |o: &OpenAsk| stopped(&o.from) || stopped(&o.root);
-            let open = open.filter(|o| *answer == Answer::Deny || !late(o));
-            if let Some(open) = open {
-                let over = |item| edit(turns, &open.from, item).is_none();
-                if *answer == Answer::Allow && open.edit().is_some_and(over) {
-                    return Err(Error::WrongAnswer);
-                }
-                let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
-                open.answered = true;
-                place.send(json!({ "id": open.id, "result": result }));
-                if *answer != Answer::Deny {
-                    link.command_changes(); // it may be one that is allowed
-                }
-                return Ok(());
-            }
+        let shared = &self.shared;
+        let link = &shared.link;
+        let closed = |e| match e {
+            Error::AskGone => link.exit().map_or(e, Error::Closed),
+            e => e,
+        };
+        if *answer == Answer::Deny {
+            let no = shared.state().take_answer(thread, ask, answer);
+            return no.map(|no| link.deny(no)).map_err(closed);
         }
-        Err(link.exit().map_or(Error::AskGone, Error::Closed))
+        let place = link.place(link.limits.request).await?;
+        let now = shared.state().answer(thread, ask, answer).map(drop);
+        now.map_err(closed)?;
+        let (tell, told) = oneshot::channel();
+        let (shared, thread, answer) = (shared.clone(), thread.to_owned(), answer.clone());
+        place.send_late(move || {
+            let yes = shared.state().take_answer(&thread, ask, &answer);
+            if yes.is_ok() {
+                shared.link.command_changes(); // it may be one that is allowed
+            }
+            let (yes, said) = match yes {
+                Ok(yes) => (Some(yes), Ok(())),
+                Err(e) => (None, Err(e)),
+            };
+            let _ = tell.send(said);
+            yes
+        });
+        // Dropped with the queue: the process has ended.
+        let said = told.await.unwrap_or(Err(Error::AskGone));
+        said.map_err(closed)
     }
 
     /// The models the account can use, without the hidden ones.

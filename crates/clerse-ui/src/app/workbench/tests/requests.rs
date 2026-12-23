@@ -572,3 +572,63 @@ fn a_click_on_an_answer_sends_it(cx: &mut TestAppContext) {
     click_on(cx, sel);
     assert_eq!(turns(sent(&wb, cx)), ["Postgres"]);
 }
+
+/// "Other…" of a question turns into a text field: Enter there answers, Esc gives the rows back,
+/// and what is typed answers nothing by itself.
+#[gpui::test]
+fn a_question_is_answered_in_own_words(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("q1", 1);
+    ask.tool_name = "AskUserQuestion".into();
+    ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+    ask.input = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]},
+        {"question": "And then?", "options": [{"label": "C"}]},
+    ]});
+    let ask = ServerMsg::event(Event::ControlRequest(ask));
+    incoming(&wb, cx, Incoming::msg(ask));
+    let later = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+        cx.executor().advance_clock(grace);
+    };
+    let open = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let at = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index());
+        (wb.read_with(cx, |t, _| t.perm_reply.is_some()), at)
+    };
+    later(cx);
+    let other = decision_of(&wb, cx, "q1", "3");
+    click_on(cx, other);
+    assert_eq!(open(cx), (true, 0));
+    assert!(cx.debug_bounds("question-field").is_some());
+    cx.simulate_input("1 n");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(open(cx), (false, 0), "Esc: the rows again");
+    later(cx);
+    cx.simulate_keystrokes("3");
+    assert_eq!(open(cx), (true, 0), "its key");
+    cx.simulate_input("1 of each");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(open(cx), (false, 1), "the next question");
+    // Typed on: too soon to be an answer to that.
+    cx.simulate_keystrokes("1");
+    assert!(responses(&sent(&wb, cx)).is_empty());
+    // A click on an option while the field is open answers with it, and the field goes.
+    later(cx);
+    cx.simulate_keystrokes("2");
+    assert_eq!(open(cx), (true, 1));
+    let option = decision_of(&wb, cx, "q1", "1");
+    click_on(cx, option);
+    let calls = sent(&wb, cx);
+    let answers = calls.iter().find_map(|c| match c {
+        Call::PermissionRespond { updated_input, .. } => {
+            Some(updated_input.clone()?["answers"].clone())
+        }
+        _ => None,
+    });
+    let said = json!({"Which?": "1 of each", "And then?": "C"});
+    assert_eq!(answers, Some(said), "{calls:?}");
+    assert!(!open(cx).0);
+}

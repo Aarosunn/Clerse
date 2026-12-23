@@ -105,6 +105,32 @@ pub fn question_option(
         )
 }
 
+/// The row "Other…" of a question card while its answer is typed: its key, then the field, which looks
+/// as the one for a reason does.
+pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
+    div()
+        .debug_selector(|| "question-field".into())
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(9.))
+        .pl(u(5.))
+        .child(perm_kbd(key.into(), true))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(u(10.))
+                .py(u(5.))
+                .rounded(u(7.))
+                .bg(color_a(WAIT_REPLY_A))
+                .font_family(ui_font())
+                .text_size(u(TYPE_PERM))
+                .text_color(color(TEXT))
+                .child(input),
+        )
+}
+
 /// The countdown at a card's head (UX page `.tperm-t`): red from 10 s on.
 fn perm_time(time_left: &str, soon: bool) -> Div {
     mono(TYPE_META, if soon { WAIT_COUNTDOWN } else { PERM_MUTED })

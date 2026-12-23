@@ -545,9 +545,11 @@ impl Model {
             return vec![];
         };
         let count = q.options.len();
+        // "Other…" is the row after the options.
+        let rows = count + usize::from(q.typed);
         let pick = match key {
             "j" | "down" => {
-                self.option_cursor = (self.option_cursor + 1).min(count.saturating_sub(1));
+                self.option_cursor = (self.option_cursor + 1).min(rows.saturating_sub(1));
                 None
             }
             "k" | "up" => {
@@ -558,28 +560,58 @@ impl Model {
             k => k
                 .parse::<usize>()
                 .ok()
-                .filter(|n| (1..=count).contains(n))
+                .filter(|n| (1..=rows).contains(n))
                 .map(|n| n - 1),
         };
-        let Some(i) = pick.filter(|&i| i < count) else {
+        let Some(i) = pick.filter(|&i| i < rows) else {
             return vec![];
         };
+        if i == count {
+            self.own_words = true;
+            return vec![];
+        }
         // ponytail: multiSelect questions take one option; add toggling if claude
         // starts asking multi-select ones in practice.
         let said = match q.optional && i + 1 == count {
             true => Value::Null,
             false => Value::String(q.options[i].0.clone()),
         };
+        let chosen = q.options[i].0.clone();
+        self.answer(req, q, said, chosen)
+    }
+
+    /// Question `at` of the front request `id` is answered with `text`, the user's own words. Nothing if
+    /// another card or question stands there by now: the words were not meant for that.
+    pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
+        let words = text.trim();
+        let req = self.front().filter(|r| r.request_id == id).cloned();
+        let Some(req) = req.filter(|_| !words.is_empty() && at == self.answers.len()) else {
+            return vec![];
+        };
+        match questions(&req).get(at) {
+            Some(q) if q.typed => self.answer(&req, q, Value::String(words.into()), words.into()),
+            _ => vec![],
+        }
+    }
+
+    /// `q` of `req`, the next one without an answer, has `said`, which reads as `chosen`. The last
+    /// one's goes out with all of them.
+    fn answer(
+        &mut self,
+        req: &PermissionRequest,
+        q: &Question,
+        said: Value,
+        chosen: String,
+    ) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
         self.option_cursor = 0;
-        if self.answers.len() < qs.len() {
+        if self.answers.len() < questions(req).len() {
             return vec![]; // next question
         }
         let mut input = req.input.clone();
         if let Some(obj) = input.as_object_mut() {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
-        let chosen = q.options[i].0.clone();
         if let Some(tid) = &req.tool_use_id {
             let summary: String = self
                 .answers
@@ -618,7 +650,13 @@ impl Model {
         if self.front_request() == Some(id)
             && let Some(last) = last
         {
-            self.answers.remove(&last.question);
+            let said = self.answers.remove(&last.question);
+            // What the user wrote is there again when "Other…" is picked again.
+            if let Some(Value::String(words)) = said
+                && last.options.iter().all(|o| o.0 != words)
+            {
+                self.lost_reasons.insert(id.into(), words);
+            }
         }
     }
 

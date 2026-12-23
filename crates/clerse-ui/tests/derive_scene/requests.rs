@@ -101,7 +101,12 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
         .collect();
     assert_eq!(
         opts,
-        [("1", "A", false), ("2", "B", true), ("n", "decline", false)]
+        [
+            ("1", "A", false),
+            ("2", "B", true),
+            ("3", "Other\u{2026}", false),
+            ("n", "decline", false)
+        ]
     );
 }
 
