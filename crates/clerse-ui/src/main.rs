@@ -1,6 +1,8 @@
 use clerse_ui::args::{self, Asked};
+use clerse_ui::app::Workbench;
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Application, Bounds, Context, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, px, size,
 };
 
 #[cfg(feature = "replay")]
@@ -18,6 +20,42 @@ fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     });
     Ok(())
 }
+
+type Open = fn(&mut Workbench, &mut Window, &mut Context<Workbench>);
+
+const OPENS: &[(&str, Open)] = &[
+    ("splash", |wb, _, cx| {
+        let at = std::env::var("CLERSE_SPLASH_AT").ok().and_then(|v| v.parse().ok());
+        wb.show_splash_at(at, cx);
+    }),
+    ("canvas-add-menu", |wb, _, _| wb.show_add_menu()),
+    ("canvas-views", |wb, _, _| {
+        wb.show_views_list(clerse_ui::fixtures::views_rows())
+    }),
+    ("canvas-btw", |wb, _, _| {
+        wb.show_btw_history(clerse_ui::fixtures::btw_rows())
+    }),
+    ("canvas-keys", |wb, _, _| wb.show_keys_sheet()),
+    ("canvas-note", |wb, _, _| wb.focus_first_note()),
+    ("canvas-expanded", |wb, _, _| wb.show_expanded()),
+    ("canvas-look-full", |wb, _, cx| {
+        wb.show_expanded();
+        wb.show_look_states(cx);
+    }),
+    ("canvas-slash", |wb, window, cx| wb.show_slash(window, cx)),
+    ("canvas-plus", |wb, window, cx| wb.show_plus(window, cx)),
+    ("picker-accounts", |wb, window, cx| wb.show_picker(window, cx)),
+    ("canvas-draft", |wb, window, cx| wb.show_draft(window, cx)),
+    ("canvas-chips", |wb, _, cx| wb.show_chips(cx)),
+    ("sent-files", |wb, _, cx| wb.show_sent_files(cx)),
+    ("canvas-l3b", |wb, window, cx| wb.show_l3b_states(window, cx)),
+    ("canvas-description", |wb, window, cx| {
+        wb.show_about_edit(window, cx)
+    }),
+    ("canvas-mention", |wb, window, cx| {
+        wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx)
+    }),
+];
 
 fn wrong(why: &str) -> ! {
     eprintln!("clerse: {why}");
@@ -47,23 +85,10 @@ fn main() {
     let mut gallery_page = None;
     let mut menu = None;
     let shows = |name: &str| args.fixture.as_deref() == Some(name);
-    let splash = shows("splash");
-    let add_menu = shows("canvas-add-menu");
-    let keys_sheet = shows("canvas-keys");
-    let views_list = shows("canvas-views");
-    let btw_history = shows("canvas-btw");
-    let look = shows("canvas-look-full");
-    let expanded = look || shows("canvas-expanded");
-    let slash = shows("canvas-slash");
-    let mention = shows("canvas-mention");
-    let draft = shows("canvas-draft");
-    let chips = shows("canvas-chips");
-    let picker = shows("picker-accounts");
-    let sent_files = shows("sent-files");
-    let plus = shows("canvas-plus");
-    let l3b = shows("canvas-l3b");
-    let describing = shows("canvas-description");
-    let note = shows("canvas-note");
+    let opens = OPENS
+        .iter()
+        .find(|(name, _)| shows(name))
+        .map(|&(_, open)| open);
     let sides = (args.fixture.clone())
         .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"));
     let carried = (args.fixture.as_deref()).and_then(clerse_ui::fixtures::carried);
@@ -135,7 +160,7 @@ fn main() {
                     clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         cx.new(|cx| {
-                            use clerse_ui::{app::Workbench, fixtures};
+                            use clerse_ui::fixtures;
                             if sides
                                 .as_deref()
                                 .is_some_and(|n| n.starts_with("canvas-shell-"))
@@ -164,63 +189,12 @@ fn main() {
                     clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         cx.new(|cx| {
-                            let mut wb = clerse_ui::app::Workbench::new(scene, window, cx);
-                            if splash {
-                                let at = std::env::var("CLERSE_SPLASH_AT")
-                                    .ok()
-                                    .and_then(|v| v.parse().ok());
-                                wb.show_splash_at(at, cx);
+                            let mut wb = Workbench::new(scene, window, cx);
+                            if let Some(open) = opens {
+                                open(&mut wb, window, cx);
                             }
                             if let Some((held, at, mark)) = carried {
                                 wb.show_carried(held, at, mark, cx);
-                            }
-                            if add_menu {
-                                wb.show_add_menu();
-                            }
-                            if views_list {
-                                wb.show_views_list(clerse_ui::fixtures::views_rows());
-                            }
-                            if btw_history {
-                                wb.show_btw_history(clerse_ui::fixtures::btw_rows());
-                            }
-                            if keys_sheet {
-                                wb.show_keys_sheet();
-                            }
-                            if note {
-                                wb.focus_first_note();
-                            }
-                            if expanded {
-                                wb.show_expanded();
-                            }
-                            if slash {
-                                wb.show_slash(window, cx);
-                            }
-                            if plus {
-                                wb.show_plus(window, cx);
-                            }
-                            if picker {
-                                wb.show_picker(window, cx);
-                            }
-                            if draft {
-                                wb.show_draft(window, cx);
-                            }
-                            if chips {
-                                wb.show_chips(cx);
-                            }
-                            if sent_files {
-                                wb.show_sent_files(cx);
-                            }
-                            if l3b {
-                                wb.show_l3b_states(window, cx);
-                            }
-                            if look {
-                                wb.show_look_states(cx);
-                            }
-                            if describing {
-                                wb.show_about_edit(window, cx);
-                            }
-                            if mention {
-                                wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx);
                             }
                             wb
                         })
