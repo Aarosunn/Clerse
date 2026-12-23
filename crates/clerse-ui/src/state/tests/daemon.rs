@@ -1173,8 +1173,11 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     };
     let mut stored = node(5, Some(2), Role::User);
     stored.content.text = "go".into();
-    assert_eq!(lost(Some(stored)), []);
+    stored.content.send_id = Some(9);
+    assert_eq!(lost(Some(stored.clone())), []);
     assert_eq!(lost(None), [(2, "go".into())]);
+    stored.content.send_id = Some(8);
+    assert_eq!(lost(Some(stored)), [(2, "go".into())], "same words, another send");
 }
 
 #[test]
@@ -1278,6 +1281,7 @@ fn an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it(
             let mut new = node(5, Some(2), Role::User);
             new.content.text = "go on".into();
             new.content.resend_of = Some(3);
+            new.content.send_id = Some(9);
             nodes.push(new);
             nodes.push(node(6, Some(5), Role::Assistant));
         }
@@ -1324,7 +1328,9 @@ fn an_edit_of_an_edit_whose_answer_was_lost_is_found() {
     m.on_closed("socket closed");
     m.on_connected();
     nodes[3].content.replaced = true;
-    nodes.push(edit(7, "two"));
+    let mut two = edit(7, "two");
+    two.content.send_id = Some(9);
+    nodes.push(two);
     m.on_response(&list, Ok(json!(nodes)));
     assert!(m.prompt.text.is_empty() && m.returned.is_empty());
     assert_eq!(m.undo(), [Call::TurnRestore { node_id: 5 }]);

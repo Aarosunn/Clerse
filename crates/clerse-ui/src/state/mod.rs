@@ -981,25 +981,8 @@ struct TurnOut {
 }
 
 impl TurnOut {
-    /// Whether `n` is the message that `call`, which went from node `from`, made.
-    fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
-        if let Some(id) = n.content.send_id {
-            return id == self.request;
-        }
-        let says = |prompt: &str| n.content.text.trim() == prompt.trim();
-        let new = n.id > self.newest;
-        n.role == Role::User
-            && n.status != NodeStatus::Draft
-            && match call {
-                Call::TurnSend { prompt, .. } => {
-                    (new && n.parent_id == Some(from.id) || n.id == from.id) && says(prompt)
-                }
-                Call::TurnResend { prompt, .. } => {
-                    new && n.content.resend_of == Some(from.content.resend_of.unwrap_or(from.id))
-                        && prompt.as_deref().is_none_or(says)
-                }
-                _ => false,
-            }
+    fn made(&self, n: &Node) -> bool {
+        n.content.send_id == Some(self.request)
     }
 }
 

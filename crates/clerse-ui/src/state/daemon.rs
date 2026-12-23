@@ -265,12 +265,12 @@ impl Model {
                 true => &self.nodes[..],
                 false => self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice),
             };
-            let from = nodes.iter().find(|n| n.id == out.from);
-            let Some(from) = from.filter(|_| !matches!(call, Call::AsideAsk { .. })) else {
+            let from = nodes.iter().any(|n| n.id == out.from);
+            if !from || matches!(call, Call::AsideAsk { .. }) {
                 self.lost_sends.push((out, call));
                 continue;
-            };
-            let Some(message) = nodes.iter().find(|n| out.made(from, &call, n)).cloned() else {
+            }
+            let Some(message) = nodes.iter().find(|n| out.made(n)).cloned() else {
                 if let Call::TurnResend { prompt: None, .. } = call {
                     self.not_done("ask again", true);
                 }
