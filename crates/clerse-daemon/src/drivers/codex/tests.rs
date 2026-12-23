@@ -1,5 +1,5 @@
 use super::asks::present;
-use super::connection::{AskNumber, Message, Routed};
+use super::connection::{Message, Routed, State};
 use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
 };
@@ -10,7 +10,7 @@ use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
 fn fixtures() -> PathBuf {
@@ -37,28 +37,11 @@ fn parse(message: &Value) -> Incoming {
     parse_line(message.to_string().as_bytes())
 }
 
-#[derive(Default)]
-struct Router(HashMap<RequestId, AskNumber>);
-
-impl Router {
-    fn number(&mut self, id: RequestId) -> AskNumber {
-        *self.0.entry(id).or_insert_with(AskNumber::next)
-    }
-
-    fn route(&mut self, incoming: Incoming) -> Option<Routed> {
-        let (thread_id, message) = match incoming {
-            Incoming::Event {
-                thread_id,
-                event: ThreadEvent::RequestResolved(id),
-            } => (thread_id, Message::AskGone(self.number(id))),
-            Incoming::Event { thread_id, event } => (thread_id, Message::Event(event)),
-            Incoming::Request { id, request } => {
-                let thread_id = request.thread_id()?.to_owned();
-                (thread_id, Message::Ask(self.number(id), request))
-            }
-            _ => return None,
-        };
-        Some(Routed { thread_id, message })
+fn read(incoming: &Incoming) -> bool {
+    match incoming {
+        Incoming::Event { .. } => true,
+        Incoming::Request { request, .. } => request.thread_id().is_some(),
+        _ => false,
     }
 }
 
@@ -66,14 +49,14 @@ fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
     let id = |short: &str| format!("00000000-0000-0000-0000-000000000{short}");
     let (root, child) = (id(thread), id(child));
     let mut translator = Translator::new(&root);
-    let mut router = Router::default();
+    let mut router = State::default();
     let mut out = VecDeque::new();
     for message in received(name) {
-        if let Some(routed) = router.route(parse(&message))
-            && (routed.thread_id == root || routed.thread_id == child)
-        {
-            translator.sent(true);
-            translator.push(routed, &mut out);
+        for routed in router.route(parse(&message)) {
+            if routed.thread_id == root || routed.thread_id == child {
+                translator.sent(true);
+                translator.push(routed, &mut out);
+            }
         }
     }
     out.into()
@@ -376,7 +359,7 @@ fn an_unknown_model_fails_the_turn_with_a_typed_error() {
 }
 
 fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
-    let mut router = Router::default();
+    let mut router = State::default();
     let mut out = VecDeque::new();
     for (method, params) in messages {
         let mut message = json!({ "method": method, "params": params });
@@ -384,8 +367,12 @@ fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
         if method.contains("request") {
             message["id"] = json!(7);
         }
-        translator.sent(true);
-        translator.push(router.route(parse(&message)).expect(method), &mut out);
+        let incoming = parse(&message);
+        assert!(read(&incoming), "{method}");
+        for routed in router.route(incoming) {
+            translator.sent(true);
+            translator.push(routed, &mut out);
+        }
     }
     out.into()
 }
@@ -827,15 +814,18 @@ fn an_unsent_turn_is_a_self_turn() {
             translator.sent(true);
         }
         let mut out = VecDeque::new();
-        for event in [
-            ThreadEvent::TurnStarted { turn_id: id.into() },
-            ThreadEvent::TurnCompleted(Turn {
-                id: id.into(),
-                status: Status::Completed,
-                ..Turn::default()
-            }),
+        let end = Turn {
+            id: id.into(),
+            status: Status::Completed,
+            ..Turn::default()
+        };
+        for message in [
+            Message::Event(ThreadEvent::TurnStarted { turn_id: id.into() }),
+            Message::TurnOver {
+                end: Some(end),
+                running: Vec::new(),
+            },
         ] {
-            let message = Message::Event(event);
             let thread_id = thread.to_owned();
             translator.push(Routed { thread_id, message }, &mut out);
         }
@@ -1321,7 +1311,7 @@ proptest! {
         let end = lines.pop().unwrap();
         let root = end["params"]["threadId"].as_str().unwrap();
         let mut translator = Translator::new(root);
-        let (mut router, mut out) = (Router::default(), VecDeque::new());
+        let (mut router, mut out) = (State::default(), VecDeque::new());
         translator.sent(true);
         let lines = harmed(lines.iter().map(Value::to_string).collect(), &harms);
         let id = |m: &Value| m["params"]["turn"]["id"].as_str().map(str::to_owned);
@@ -1330,7 +1320,7 @@ proptest! {
         });
         prop_assume!(!other);
         for line in lines.into_iter().chain([end.to_string()]) {
-            if let Some(routed) = router.route(parse_line(line.as_bytes())) {
+            for routed in router.route(parse_line(line.as_bytes())) {
                 translator.push(routed, &mut out);
             }
         }
@@ -1386,7 +1376,7 @@ fn broken_messages_are_never_fatal() {
         (seed % below.max(1) as u64) as usize
     };
     let mut translator = Translator::new("t");
-    let mut router = Router::default();
+    let mut router = State::default();
     let mut out = VecDeque::new();
     let mut understood = 0;
     for name in [
@@ -1401,7 +1391,9 @@ fn broken_messages_are_never_fatal() {
         for message in received(name) {
             let message = sorted(message);
             let line = message.to_string();
-            let ours = router.route(parse(&message)).is_some();
+            let incoming = parse(&message);
+            let ours = read(&incoming);
+            router.route(incoming);
             for _ in 0..20 {
                 let mut bytes = line.clone().into_bytes();
                 let mut must = false;
@@ -1418,14 +1410,14 @@ fn broken_messages_are_never_fatal() {
                         bytes = changed.to_string().into_bytes();
                     }
                 }
-                let routed = router.route(parse_line(&bytes));
+                let incoming = parse_line(&bytes);
                 assert!(
-                    !must || routed.is_some(),
+                    !must || read(&incoming),
                     "lost: {}",
                     String::from_utf8_lossy(&bytes)
                 );
-                if let Some(routed) = routed {
-                    understood += 1;
+                understood += usize::from(read(&incoming));
+                for routed in router.route(incoming) {
                     translator.push(routed, &mut out);
                 }
                 out.clear();
