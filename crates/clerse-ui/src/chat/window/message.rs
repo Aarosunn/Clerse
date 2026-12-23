@@ -372,7 +372,8 @@ impl ThreadWindow {
                             let input = input.clone().into_any_element();
                             return ui::question_field(o.key.clone(), input).into_any_element();
                         }
-                        let primary = option_role(o) == OptionRole::Primary;
+                        // The open field is what the keys are for.
+                        let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o)
                             .map(|key| (key, self.emit_click(WinEvent::Decide(id, i, key))));
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
