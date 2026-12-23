@@ -24,7 +24,7 @@ export CLERSE_AGY_BIN=none
 failed=0
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
-put_in() { # <folder of a build>: its files over the installed ones
+put_in() {
   local b
   for b in clerse clerse-daemon clerse-fake-claude; do cp "$1/$b" "$live_bin/$b.new" && mv -f "$live_bin/$b.new" "$live_bin/$b"; done
 }

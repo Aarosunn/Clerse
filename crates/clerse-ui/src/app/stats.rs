@@ -33,7 +33,6 @@ impl Counts {
         }
     }
 
-    /// `batches` and `path_batches` are 0 outside of tests.
     pub fn named(&self) -> [(&'static str, u64); 10] {
         let d = &self.draw;
         [
@@ -66,7 +65,6 @@ pub struct FrameStats {
     events: u32,
     events_since_frame: u32,
     deltas: u32,
-    /// (when, process CPU ns) at the first and the latest delta.
     first_delta: Option<(Instant, u64)>,
     last_delta: Option<(Instant, u64)>,
     result_at: Option<Instant>,
@@ -187,7 +185,7 @@ impl FrameStats {
             .collect();
         let cpu_per_frame = match (self.frames.first(), self.frames.last()) {
             (Some(a), Some(b)) if self.frames.len() > 1 => {
-                b.cpu.saturating_sub(a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
+                (b.cpu - a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
             }
             _ => 0.,
         };
@@ -248,17 +246,16 @@ fn spread(mut v: Vec<f64>) -> serde_json::Value {
     json!({ "median": at(0.5), "p95": at(0.95), "max": v[v.len() - 1] })
 }
 
-/// The first field of `/proc/<pid>/schedstat` is the time on the CPU in ns (Linux,
-/// `Documentation/scheduler/sched-stats.rst`). 0 elsewhere.
 fn cpu_ns() -> u64 {
-    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
-        return 0;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
     };
-    tasks
-        .flatten()
-        .filter_map(|t| std::fs::read_to_string(t.path().join("schedstat")).ok())
-        .filter_map(|s| s.split_whitespace().next()?.parse::<u64>().ok())
-        .sum()
+    // SAFETY: the call writes one `timespec`, into `t`, which lives across it.
+    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) } != 0 {
+        return 0;
+    }
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
 
 #[cfg(test)]
@@ -277,6 +274,28 @@ mod tests {
             x = x.wrapping_add(i * i);
         }
         assert!(x > 0 && cpu_ns() > a, "the CPU clock moves");
+    }
+
+    #[test]
+    fn the_cpu_clock_keeps_the_time_of_threads_that_ended() {
+        let tasks = || std::fs::read_dir("/proc/self/task").unwrap().count();
+        let alone = tasks();
+        let a = cpu_ns();
+        let busy = std::thread::spawn(|| {
+            let start = cpu_ns();
+            let mut x = 0u64;
+            for i in 0..20_000_000u64 {
+                x = std::hint::black_box(x.wrapping_add(i * i));
+            }
+            cpu_ns() - start
+        });
+        let used = busy.join().unwrap();
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while tasks() > alone && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(used > 1_000_000, "the thread ran: {used} ns");
+        assert!(cpu_ns() - a >= used, "{} ns kept of {used}", cpu_ns() - a);
     }
 
     #[test]

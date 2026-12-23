@@ -17,14 +17,11 @@ pub fn next_top(bottom: f32) -> f32 {
 
 pub const CHAT_MAX_W: f32 = 860.;
 pub const CHAT_MAX_H: f32 = 900.;
-/// Below about 390 px the composer's tool row does not fit.
 pub const CHAT_MIN_W: f32 = 390.;
 pub const CHAT_MIN_H: f32 = 250.;
-/// Round a new chat, at the home zoom.
 const CHAT_MARGIN_W: f32 = 140.;
 const CHAT_MARGIN_H: f32 = 200.;
 
-/// `view_w`, `view_h`: the canvas in screen px, seen at `zoom_home`.
 pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32) {
     let (w, h) = (view_w / zoom_home, view_h / zoom_home);
     (

@@ -1,6 +1,3 @@
-//! Each change and its events happen under [`App::workspace_changes`]: events go out in the order
-//! the changes were stored.
-
 use crate::App;
 use crate::data::store::Refusal;
 use crate::errors::{bad_request, internal, not_found};
@@ -94,7 +91,6 @@ fn check_name(name: &str) -> Result<&str, RpcError> {
     Ok(name)
 }
 
-/// The caller holds [`App::workspace_changes`].
 fn announce(app: &App, moved: &[Project]) {
     for p in moved {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });

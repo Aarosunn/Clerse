@@ -158,7 +158,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The shell or agent that call `t` of `node` started, if a list has it.
     pub(crate) fn side_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
         let l = self.live_ref()?;
         let call = l.model.message(node)?.content.tools.get(t)?;

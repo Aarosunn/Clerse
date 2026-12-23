@@ -1,5 +1,3 @@
-//! Chats, branches and the sections they tile in; which one is selected and what it is called.
-
 use super::*;
 
 #[test]
@@ -18,7 +16,6 @@ fn single_chain_is_one_window() {
     );
     assert_eq!(d.node_of_item[&(1, 2)], 3);
     let labels: Vec<_> = d.scene.sections.iter().map(|s| s.label.as_str()).collect();
-    // One section per chat row, labelled with the chat's title.
     assert_eq!(labels, ["prompt 1"]);
     assert!(d.scene.links.is_empty());
 }
@@ -29,14 +26,11 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     nodes[0].content.title = Some("Fix the parser".into());
     nodes[0].content.description = Some("Why the tape replay drops lines".into());
     nodes[0].content.described_by = Some(clerse_protocol::Author::Agent);
-    // A branch off reply 2 keeps its derived name: titles belong to the chat's root only.
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let m = model(nodes);
     let d = run(&m, &UiState::default());
     assert_eq!(win(&d, 1).title, "Fix the parser");
     assert_eq!(d.title_key[&1], clerse_ui::derive::TitleKey::Chat(1));
-    // The description is the row above the messages, not one of them: the items are the
-    // messages and map to their nodes from index 0.
     assert_eq!(
         win(&d, 1).about,
         Some(About {
@@ -64,7 +58,6 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
         d.title_key[&5],
         clerse_ui::derive::TitleKey::Branch(5)
     ));
-    // Without stored text the title comes from the first message; the row invites one.
     let d = run(&model(chain()), &UiState::default());
     assert_eq!(win(&d, 1).title, "prompt 1");
     assert_eq!(items(&d, 1).len(), 4);
@@ -80,7 +73,6 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
 
 #[test]
 fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
-    // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2.
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let m = model(nodes);
@@ -98,7 +90,6 @@ fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
 
 #[test]
 fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
-    // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2 with a long-worded prompt.
     let mut nodes = chain();
     nodes.extend([
         node(
@@ -115,15 +106,12 @@ fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
     let branch = win(&d, 5).branch.clone().unwrap();
     assert!(branch.chars().count() <= 24, "{branch}");
     assert!(branch.starts_with("internationalisation-"), "{branch}");
-    // A branch is a chat: a new chat's size (unmeasured canvas: the caps), like its chat's,
-    // selected or not (the full composer fits inside; longer threads scroll).
     let size = |d: &Derived, id| (win(d, id).rect.w, win(d, id).rect.h);
     assert_eq!(size(&d, 5), (860., 900.));
     assert_eq!(size(&d, 1), (860., 900.));
     m.select(Some(6));
     let d = run(&m, &UiState::default());
     assert_eq!(size(&d, 5), (860., 900.));
-    // Measured, it keeps the size it was made with, like a chat.
     let mut ui = UiState {
         new_chat_size: Some((700., 600.)),
         ..Default::default()
@@ -135,7 +123,6 @@ fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
 
 #[test]
 fn fork_at_a_leaf_then_continue_on_the_parent() {
-    // `b` on leaf 4 made draft 5; then Continue on 4 added user 6.
     let mut nodes = chain();
     let mut draft = node(5, Some(4), Role::User, "");
     draft.status = NodeStatus::Draft;
@@ -146,7 +133,6 @@ fn fork_at_a_leaf_then_continue_on_the_parent() {
     let d = run(&m, &ui);
     assert_eq!(threads(&d), [1, 5]);
     assert!(items(&d, 5).is_empty());
-    // A new, empty branch is named "branch" (its slug), not "New chat" like a new chat.
     assert_eq!(win(&d, 5).title, "Branch");
     assert_eq!(win(&d, 5).branch.as_deref(), Some("branch"));
 
@@ -168,7 +154,6 @@ fn second_root_is_another_thread() {
     nodes.extend([u(7, None), a(8, 7)]);
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(threads(&d), [1, 7]);
-    // Rows = chats: the second chat has a row (section) of its own, below the first.
     assert_eq!(
         win(&d, 7).section,
         Some(clerse_ui::canvas::layout::chat_section(1))
@@ -186,7 +171,6 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
     let mut m = model(nodes);
     m.select(Some(3));
     let d = run(&m, &UiState::default());
-    // Chat 1 is closed: only chat 7 is drawn, in the first row; nothing maps to chat 1.
     assert_eq!(threads(&d), [7]);
     assert_eq!(win(&d, 7).section, Some(clerse_ui::canvas::layout::MAIN));
     assert!(!d.win_of_node.contains_key(&3));
@@ -196,8 +180,6 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
     );
 }
 
-/// C23, C24: a branch is a tile of its chat's section, beside the chat (a gap apart), as tall as
-/// the chat and as wide.
 #[test]
 fn a_branch_tiles_beside_its_chat_in_its_section() {
     let mut nodes = chain();
@@ -211,11 +193,8 @@ fn a_branch_tiles_beside_its_chat_in_its_section() {
     assert_eq!(win(&d, 5).section, win(&d, 1).section);
 }
 
-/// C23, C33: a branch of a branch and a sibling are tiles of the same chat's section, side by side
-/// at the chat's top, none over another; a stored section moves every tile with it.
 #[test]
 fn every_branch_of_a_chat_tiles_in_its_section_and_a_stored_section_moves_them_all() {
-    // 5 forks reply 2, 7 forks reply 6 (a branch of 5), 8 forks reply 4 (5's sibling).
     let mut nodes = chain();
     nodes.extend([
         b(5, Some(2)),
@@ -241,7 +220,6 @@ fn every_branch_of_a_chat_tiles_in_its_section_and_a_stored_section_moves_them_a
     for p in xs.windows(2) {
         assert!(p[1] - p[0] >= r(&before, 5).w, "side by side: {xs:?}");
     }
-    // The section stored elsewhere: every tile moves by the same delta.
     let home = section::Home::new((chat.w, chat.h), false);
     m.layout = Some(clerse_protocol::CanvasLayout {
         sections: vec![home.layout(1, (40., 50.))],
@@ -263,8 +241,6 @@ fn every_branch_of_a_chat_tiles_in_its_section_and_a_stored_section_moves_them_a
     }
 }
 
-/// R-A6, C28: a section stored with another chat width (its edge or gutter dragged) draws the
-/// chat at that width and its branch tile right after it, a gap apart, at the chat's height.
 #[test]
 fn branch_tiles_follow_a_stored_chat_width() {
     let mut nodes = chain();
@@ -343,7 +319,6 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
         "unselected tiles keep full composers: {composer:?}"
     );
     let crumb: Vec<_> = d.scene.crumb.iter().map(|c| c.text.as_str()).collect();
-    // workspace / chat (the root window's title) / branch.
     assert_eq!(crumb, ["clerse", "prompt 1", "prompt-5"]);
 }
 
@@ -366,7 +341,6 @@ fn the_empty_projects_new_chat_follows_the_canvas() {
         let r = win(&run(&m, ui), clerse_ui::derive::EMPTY_WIN).rect;
         (r.w, r.h)
     };
-    // Unmeasured: the caps. Measured: the canvas's size, every time (no chat is made yet).
     assert_eq!(size(&UiState::default()), (860., 900.));
     let mut ui = UiState {
         new_chat_size: Some((700., 600.)),
@@ -387,7 +361,6 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_section_wins() {
     };
     let d = run(&model(nodes.clone()), &ui);
     ui.keep_homes(&d);
-    // The canvas shrinks, then a second chat is made: only the new chat gets the new size.
     ui.new_chat_size = Some((500., 400.));
     nodes.extend([u(10, None), a(11, 10)]);
     let mut m = model(nodes);
@@ -397,7 +370,6 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_section_wins() {
     assert_eq!(size(&d, 10), (500., 400.));
     ui.keep_homes(&d);
     assert_eq!(ui.homes[&10].chat_w, 500.);
-    // A section the user arranged (`canvas.set`) wins over the kept size.
     let stored = clerse_protocol::SectionLayout {
         w: 610. + 2. * section::PAD,
         h: 480. + section::HEAD + section::PAD,
@@ -416,9 +388,6 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_section_wins() {
     );
 }
 
-/// C9 / C30: a chat, its branch and its View are tiles of one section; a section held by its
-/// title (`UiState::section_hold`) is drawn where the hold puts it, every tile by the same delta,
-/// and the next chat's section stays.
 #[test]
 fn a_held_section_moves_its_tiles_by_one_delta() {
     use clerse_ui::canvas::layout::{MAIN, chat_section};
@@ -466,8 +435,6 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
         .map(|w| w.id)
         .collect();
     assert_eq!(tiles, [1, 5, view1()], "the chat, its branch, its View");
-    // The tiles stand inside the section, the chat first, then the branch, then the Views
-    // window, whose cards sit 8 px inside its frame.
     let f = frame(&before, MAIN);
     let (c, b, v) = (
         win(&before, 1).rect,
@@ -511,8 +478,6 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
     );
 }
 
-/// UX page `.cwin.min`: the head and a 32 px strip, in its place; its branch and everything the
-/// chat holds stay.
 #[test]
 fn a_folded_chat_is_shorter_and_nothing_else_changes() {
     let mut nodes = chain();
@@ -553,7 +518,6 @@ fn window_ids_are_stable_across_a_delta() {
 
 #[test]
 fn two_hundred_nodes_twenty_forks_derive_fast() {
-    // A 180-node main chain with 20 one-prompt forks off its replies.
     let mut nodes = vec![u(1, None)];
     for id in 2..=180 {
         nodes.push(if id % 2 == 0 {
@@ -567,7 +531,6 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     }
     let m = model(nodes);
     let ui = UiState::default();
-    // The fastest of five: one run also counts the times another process had the processor.
     let took = (0..5).map(|_| {
         let start = std::time::Instant::now();
         std::hint::black_box(derive(&m, &ui, NOW));
@@ -578,8 +541,6 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
-    // Every fork is a tile of the chat's section: no line is drawn (the tiles say what belongs
-    // together), and the tiles run left to right in the order their lines leave the chat.
     assert!(!d.scene.links.iter().any(|l| d.scene.line_drawn(l)));
     let targets: Vec<f32> = d
         .scene
@@ -603,7 +564,6 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon(
     nodes.extend([u(5, Some(2)), a(6, 5), u(7, None), a(8, 7)]);
     let mut m = model(nodes);
     let ui = UiState::default();
-    // The daemon's own title is not the user's: the tab keeps its word.
     m_title(&mut m, 5, "Per tool", false);
     assert_eq!(win(&run(&m, &ui), 5).title, "Branch");
     m_title(&mut m, 5, "Per tool", true);
@@ -615,8 +575,6 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon(
         Some("per-tool"),
         "the composer tab follows"
     );
-    // Rewritten for the titles backend: the root chats (1 and 7) are renamable too, but their
-    // key names the chat's root node, because the title is the daemon's (`chat.update`).
     let mut keys: Vec<_> = d.title_key.keys().copied().collect();
     keys.sort();
     assert_eq!(keys, [1, 5, 7]);

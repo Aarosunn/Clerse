@@ -99,7 +99,6 @@ pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut A
 #[derive(PartialEq)]
 pub struct CrumbShows {
     pub texts: [String; 3],
-    /// What stands in the chat's title while `/clear` plays, if not its name, and how strongly.
     pub title: (Option<gpui::SharedString>, f32),
     pub canvas: Rect,
     pub len: f32,
@@ -138,7 +137,6 @@ pub fn crumb(
         .into_any_element()
 }
 
-/// Map points are relative to the top left corner of `body`, which is in window px.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MapProjection {
     body: Rect,
@@ -267,7 +265,6 @@ pub fn map_head(
     .into_any_element()
 }
 
-/// `frozen`: the projection a drag on the map began with.
 pub fn minimap(
     scene: &Scene,
     rects: &[(WinId, Rect)],

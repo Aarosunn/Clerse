@@ -31,7 +31,6 @@ fn clean_name(raw: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Descriptions known from `prev` stay: `init` has only names, `commands_changed` brings the rest.
 pub(crate) fn from_init(
     slash_commands: &[String],
     skills: &[String],
@@ -166,7 +165,6 @@ pub(crate) fn record(app: &App, project_id: ProjectId, whose: Whose, line: &Comm
     save_if_changed(app, project_id, whose, &prev, next);
 }
 
-/// `account`: `None` is `node_id`'s own.
 pub(crate) fn list(
     app: &App,
     node_id: NodeId,

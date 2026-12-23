@@ -63,27 +63,30 @@ impl Idle {
 
 type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
 
+#[derive(Default)]
+struct Rest {
+    idle: Vec<Idle>,
+    kept: bool,
+    settling: HashMap<NodeId, bool>,
+}
+
 pub(crate) struct Pool {
-    idle: Mutex<Vec<Idle>>,
-    kept: AtomicBool,
+    rest: Mutex<Rest>,
     look: Notify,
     idle_for: tokio::sync::watch::Sender<Duration>,
     memory: Memory,
     next_id: AtomicU64,
-    settling: Mutex<HashMap<NodeId, bool>>,
     changed: Notify,
 }
 
 impl Default for Pool {
     fn default() -> Self {
         Self {
-            idle: Default::default(),
-            kept: Default::default(),
+            rest: Default::default(),
             look: Default::default(),
             idle_for: tokio::sync::watch::Sender::new(Duration::from_secs(DEFAULT_IDLE_SECS)),
             memory: Arc::new(process::memory),
             next_id: Default::default(),
-            settling: Default::default(),
             changed: Default::default(),
         }
     }
@@ -92,28 +95,19 @@ impl Default for Pool {
 pub(crate) struct Settling(Arc<App>, NodeId);
 impl Drop for Settling {
     fn drop(&mut self) {
-        self.0
-            .live
-            .settling
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.1);
+        self.0.live.rest().settling.remove(&self.1);
         self.0.live.changed.notify_waiters();
     }
 }
 
 impl Pool {
     pub(crate) fn settling(app: &Arc<App>, tip: NodeId) -> Settling {
-        app.live
-            .settling
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(tip, false);
+        app.live.rest().settling.insert(tip, false);
         Settling(app.clone(), tip)
     }
 
-    fn idle(&self) -> MutexGuard<'_, Vec<Idle>> {
-        self.idle.lock().unwrap_or_else(|e| e.into_inner())
+    fn rest(&self) -> MutexGuard<'_, Rest> {
+        self.rest.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) async fn take_wait(
@@ -129,11 +123,7 @@ impl Pool {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let settling = pool
-                .settling
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains_key(&tip);
+            let settling = pool.rest().settling.contains_key(&tip);
             if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
@@ -156,7 +146,7 @@ impl Pool {
             }
         }
         let entry = {
-            let mut idle = app.live.idle();
+            let idle = &mut app.live.rest().idle;
             let i = idle.iter().position(|p| {
                 let may = (own || p.rests()) && !p.stopping.load(Ordering::Relaxed);
                 p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
@@ -181,18 +171,15 @@ impl Pool {
                 false
             }
         };
-        {
-            let tips = app.live.settling.lock();
-            for (tip, stopped) in tips.unwrap_or_else(|e| e.into_inner()).iter_mut() {
-                *stopped |= here(*tip);
-            }
+        for (tip, stopped) in app.live.rest().settling.iter_mut() {
+            *stopped |= here(*tip);
         }
         app.live.stop_in(here);
         unread.into_inner().map_or(Ok(()), Err)
     }
 
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
-        for p in self.idle().iter() {
+        for p in self.rest().idle.iter() {
             if p.agents.load(Ordering::Relaxed) && here(p.tip) {
                 p.stopping.store(true, Ordering::Relaxed);
                 p.stop.notify_one();
@@ -201,14 +188,14 @@ impl Pool {
     }
 
     pub(crate) fn ask(&self, cli: &Cli, tip: Option<NodeId>, question: Question) -> bool {
-        let idle = self.idle();
-        let one =
-            (idle.iter().rev()).find(|p| p.setup.cli == *cli && tip.is_none_or(|tip| tip == p.tip));
+        let rest = self.rest();
+        let one = (rest.idle.iter().rev())
+            .find(|p| p.setup.cli == *cli && tip.is_none_or(|tip| tip == p.tip));
         one.is_some_and(|p| p.questions.send(question).is_ok())
     }
 
     pub(crate) fn is_settling(&self, tip: NodeId) -> bool {
-        (self.settling.lock().unwrap_or_else(|e| e.into_inner())).contains_key(&tip)
+        self.rest().settling.contains_key(&tip)
     }
 
     pub(crate) async fn settled(&self) {
@@ -216,7 +203,7 @@ impl Pool {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let none = (self.settling.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
+            let none = self.rest().settling.is_empty();
             if none {
                 return;
             }
@@ -229,14 +216,14 @@ impl Pool {
             (self.idle_for).send_if_modified(|now| std::mem::replace(now, set) != set);
         }
         if budget(app) == 0 {
-            let evicted = over_budget(&mut self.idle(), 0, &HashMap::new());
+            let evicted = over_budget(&mut self.rest().idle, 0, &HashMap::new());
             drop(evicted);
         }
         self.look.notify_one();
     }
 
     fn used_until_now(&self, id: u64) {
-        let mut idle = self.idle();
+        let idle = &mut self.rest().idle;
         if let Some(i) = idle.iter().position(|p| p.id == id) {
             let entry = idle.remove(i);
             idle.push(entry);
@@ -244,15 +231,14 @@ impl Pool {
     }
 
     pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
-        self.idle()
-            .iter()
+        (self.rest().idle.iter())
             .map(|p| (p.id, p.tip, p.setup.purpose.clone()))
             .collect()
     }
 
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
-            let mut idle = self.idle();
+            let idle = &mut self.rest().idle;
             let at = idle.iter().position(|p| p.id == id);
             match at {
                 Some(i) if !idle[i].rests() => {
@@ -267,26 +253,26 @@ impl Pool {
     }
 
     pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
-        let ended: Vec<Idle> = (self.idle())
+        let ended: Vec<Idle> = (self.rest().idle)
             .extract_if(.., |p| gone(p.tip) && p.rests())
             .collect();
         drop(ended);
     }
 
     fn remove(&self, id: u64) -> bool {
-        let mut idle = self.idle();
+        let idle = &mut self.rest().idle;
         let was = idle.len();
         idle.retain(|p| p.id != id);
         idle.len() < was
     }
 
     fn is_retired(&self, id: u64) -> bool {
-        self.idle().iter().any(|p| p.id == id && p.retired)
+        self.rest().idle.iter().any(|p| p.id == id && p.retired)
     }
 
     #[cfg(test)]
     fn any_busy(&self) -> bool {
-        self.idle().iter().any(|p| p.busy.is())
+        self.rest().idle.iter().any(|p| p.busy.is())
     }
 }
 
@@ -334,7 +320,7 @@ async fn keep(app: Arc<App>) {
     let mut unread = HashSet::new();
     loop {
         let budget = budget(&app);
-        let pids: Vec<_> = (idle_processes(&app.live.idle()).iter())
+        let pids: Vec<_> = (idle_processes(&app.live.rest().idle).iter())
             .filter_map(|p| p.pid)
             .collect();
         let mut used = HashMap::new();
@@ -348,12 +334,12 @@ async fn keep(app: Arc<App>) {
                 }
             }
         }
-        let evicted = over_budget(&mut app.live.idle(), budget, &used);
+        let evicted = over_budget(&mut app.live.rest().idle, budget, &used);
         drop(evicted);
         {
-            let idle = app.live.idle();
-            if idle.is_empty() {
-                app.live.kept.store(false, Ordering::Relaxed);
+            let mut rest = app.live.rest();
+            if rest.idle.is_empty() {
+                rest.kept = false;
                 return;
             }
         }
@@ -411,17 +397,14 @@ pub(super) fn park_until(
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
     let stop = Arc::new(Notify::new());
     {
-        let mut idle = app.live.idle();
-        let settling = app.live.settling.lock();
-        let settling = settling.unwrap_or_else(|e| e.into_inner());
-        let stopped = stopped || settling.get(&whose.tip) == Some(&true);
-        drop(settling);
+        let mut rest = app.live.rest();
+        let stopped = stopped || rest.settling.get(&whose.tip) == Some(&true);
         if stopped {
             stop.notify_one();
         }
         let stopping = stopped && agents.load(Ordering::Relaxed);
         let stopping = Arc::new(AtomicBool::new(stopping));
-        idle.push(Idle {
+        rest.idle.push(Idle {
             id,
             tip: whose.tip,
             setup: whose.setup.clone(),
@@ -444,7 +427,7 @@ pub(super) fn park_until(
             (agents, stopping),
             store_at,
         ));
-        if !app.live.kept.swap(true, Ordering::Relaxed) {
+        if !std::mem::replace(&mut rest.kept, true) {
             app.spawn(keep(app.clone()));
         }
     }

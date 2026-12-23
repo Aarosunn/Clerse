@@ -1,5 +1,3 @@
-//! The models of a Claude account, as its CLI says them (ADR 0025).
-
 use crate::fresh::{LIMIT, env, env_with, percent, says_usage, times_asked, updated};
 use crate::harness::{Client, Env, spawns};
 use clerse_protocol::{Account, Event};

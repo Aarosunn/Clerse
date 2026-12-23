@@ -57,8 +57,6 @@ impl Keeper {
         (keeper, said)
     }
 
-    /// `taken`: how many of the batches found are part of `all`. Their old files go once it is
-    /// written.
     pub fn keep(&self, all: Vec<Unsent>, taken: usize) {
         if self.jobs.send(Job::Keep(all, taken)).is_err() {
             self.say.unbounded_send(Said::NotSaved(ENDED.into())).ok();
@@ -120,9 +118,7 @@ fn run(mut store: Store, todo: &Receiver<Job>, say: &UnboundedSender<Said>) {
 }
 
 struct Texts {
-    /// Each attachment has the name of its file in place of its data.
     json: String,
-    /// Those files: name and data.
     files: Vec<(String, String)>,
 }
 
@@ -145,7 +141,6 @@ impl Texts {
 struct Store {
     root: PathBuf,
     own: Option<Own>,
-    /// What other apps left, in the order it was handed out, with the locks on it. `None`: gone.
     found: Vec<Option<(PathBuf, File)>>,
     unreadable: HashSet<PathBuf>,
     unread: Vec<String>,
@@ -314,7 +309,6 @@ fn remove(dir: &Path) -> io::Result<()> {
     gone(std::fs::remove_dir_all(dir))
 }
 
-/// The texts, and what to tell the user about attachments that are gone.
 fn read(dir: &Path) -> io::Result<(Vec<Unsent>, Vec<String>)> {
     let mut gone = vec![];
     let texts = match std::fs::read_to_string(dir.join(TEXTS)) {
@@ -333,7 +327,6 @@ fn read(dir: &Path) -> io::Result<(Vec<Unsent>, Vec<String>)> {
                     "{} is no longer attached to your unsent message: its copy is gone, attach it again",
                     f.name
                 )),
-                // Read in part, the folder would go with this file in it.
                 Err(e) => return Err(e),
             }
         }

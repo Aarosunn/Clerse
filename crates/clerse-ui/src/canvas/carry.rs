@@ -34,7 +34,6 @@ struct Landing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
     Stands,
-    /// A miniature goes into what it is of (its message, its tab), as wide as that.
     Back,
     Gone,
 }
@@ -45,7 +44,6 @@ pub struct Peek<T> {
 }
 
 impl<T: Copy + PartialEq> Peek<T> {
-    /// `true`: the tab opens.
     pub fn over(&mut self, tab: T, now: f64) -> bool {
         let away = motion::TAB_PEEK_AWAY_MS as f64;
         let since = match self.over {
@@ -68,21 +66,17 @@ impl<T: Copy + PartialEq> Peek<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carry {
     at: Pt,
-    /// From the corner to the point it is held by, at full size.
     grab: Pt,
     wide: f32,
     mini: bool,
     t0: f64,
     home: Rect,
-    /// Where the box is or glides to, its rect there, and where it glides from since when.
     goal: (Place, Rect),
     from: Rect,
     gt: f64,
-    /// The place under the pointer, since when.
     want: (Place, Rect),
     since: f64,
     landing: Option<Landing>,
-    /// Motion is off: everything is at its end at once.
     still: bool,
 }
 

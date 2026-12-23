@@ -18,10 +18,8 @@ use sha2::{Digest, Sha256};
 const MAX_STEPS: u32 = 500_000;
 /// As many as the kernel follows.
 const MAX_LINKS: usize = 40;
-/// No file system here has longer names.
 const MAX_NAME: usize = 255;
 
-/// When it is over, all that is asked for is "nothing": whoever looks must ask [`Steps::are_over`] and say so.
 pub(super) struct Steps {
     left: Cell<u32>,
     stop: Arc<AtomicBool>,
@@ -56,23 +54,18 @@ impl Steps {
 #[derive(Debug)]
 pub(super) enum Way {
     Nothing,
-    /// Its real path, never a link.
     To(PathBuf, Metadata),
     Unsure(Unsure),
 }
 
-/// Something is there, but not what: another process may find a file where this one finds none.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Unsure {
-    /// The link, or the folder that cannot be looked into.
     pub at: PathBuf,
     pub why: String,
-    /// Another one when the link, or one that it leads to, is another.
     pub print: String,
 }
 
 impl Unsure {
-    /// A pipe, a device or a socket.
     pub fn no_file(at: PathBuf) -> Self {
         let why = super::NO_FILE.to_owned();
         Self {
@@ -94,12 +87,10 @@ impl Unsure {
 
 #[derive(Default)]
 struct Chain {
-    /// Where each stands, and what it says.
     links: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Chain {
-    /// `at`: the name in the folder that led here.
     fn unsure(&self, at: PathBuf, reason: &str) -> Way {
         let mut hash = Sha256::new();
         for part in self.links.iter().flat_map(|(link, to)| [link, to]) {
@@ -127,11 +118,9 @@ impl Chain {
 
 struct Step {
     name: OsString,
-    /// From the text of a link, not from the path that was asked for.
     of_link: bool,
 }
 
-/// `base`: a real path. Opens nothing.
 pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
     let names = |path: &Path, of_link| -> Vec<Step> {
         let names = path.components().rev().filter_map(|c| match c {
@@ -149,7 +138,6 @@ pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
     } else {
         base.to_owned()
     };
-    // As somebody in the folder would write it.
     let mut asked = here.clone();
     let mut left = names(path, false);
     let (mut chain, mut links) = (Chain::default(), 0);
@@ -238,7 +226,6 @@ pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
         Ok(meta) => meta,
         Err(e) => return Way::Unsure(Unsure::unread(&asked, &e)),
     };
-    // The kernel has the last word: it may know links that say something else than where they lead.
     if links > 0 && !is_same(&base.join(path), &here) {
         return chain.unsure(asked, "it does not lead where it says");
     }

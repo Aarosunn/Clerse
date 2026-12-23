@@ -80,8 +80,9 @@ impl Workbench {
             return;
         };
         let typed = edit.editor.read(cx).text().to_string();
+        let changed = typed.trim() != edit.was.trim();
         if end == AboutEnd::Save
-            && typed.trim() != edit.was.trim()
+            && changed
             && let Some(l) = self.live_mut()
             && !l.model.connected
         {
@@ -98,7 +99,7 @@ impl Workbench {
             });
         if let (Some(root), Some(l)) = (root, self.live_mut()) {
             let calls = match end {
-                AboutEnd::Save if typed.trim() == edit.was => vec![],
+                AboutEnd::Save if !changed => vec![],
                 AboutEnd::Save => l.model.save_description(root, &typed),
                 AboutEnd::Hand => l.model.describe(root),
                 AboutEnd::Cancel => vec![],

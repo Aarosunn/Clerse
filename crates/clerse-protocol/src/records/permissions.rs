@@ -13,7 +13,6 @@ pub enum PermissionMode {
     Bypass,
 }
 
-/// One this build does not know is `auto`.
 pub(crate) fn mode_or_auto<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<PermissionMode, D::Error> {
@@ -27,7 +26,6 @@ pub(super) fn some_mode<'de, D: serde::Deserializer<'de>>(
     Ok(v.map(|v| serde_json::from_value(v).unwrap_or_default()))
 }
 
-/// Leaves out those this build does not know.
 pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<PermissionMode>, D::Error> {

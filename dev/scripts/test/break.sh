@@ -88,7 +88,7 @@ live_add_project || exit 1
 detail=
 round=1
 fail() { detail=$*; return 1; }
-daemon_with() { # <bin> <fixture|-> <delay-ms>
+daemon_with() {
   live_stop_daemon term
   export CLERSE_CLAUDE_BIN=$1
   if [ "$2" = - ]; then unset FAKE_CLAUDE_FIXTURE; else export FAKE_CLAUDE_FIXTURE=$2; fi
@@ -98,7 +98,7 @@ daemon_with() { # <bin> <fixture|-> <delay-ms>
   ui_idle 30 || echo "break: the app was still busy 30 s after the daemon restarted" >&2
 }
 profile_now=
-profile() { # cards | stream | slow | text | default   (default: the real claude with --real, else the cards fixture)
+profile() {
   [ "$1" = "$profile_now" ] && return 0
   profile_now=$1
   case $1 in
@@ -112,7 +112,6 @@ profile() { # cards | stream | slow | text | default   (default: the real claude
 stream_prompt() { if [ -n "$real" ]; then echo "Count from 1 to 150, one number per line, nothing else."; else echo "stream please $RANDOM"; fi; }
 msg() { if [ -n "$real" ]; then echo "Say only: ok$1r$round"; else echo "msg$1r$round"; fi; }
 
-# ui_idle [seconds (30)]: until the app's CPU stays under 40 % for two seconds running.
 ui_idle() {
   local end t0 t1 hz quiet=0
   hz=$(getconf CLK_TCK)
@@ -126,7 +125,6 @@ ui_idle() {
   done
   return 1
 }
-# find_tab: TX TY = the middle of the chat's section title, by which the whole section is dragged, once it stands still.
 find_tab() {
   wait_rest "$(tab)" && look_for_tab && return 0
   fail "the chat's section title is not on screen, or it does not come to rest"
@@ -134,11 +132,8 @@ find_tab() {
 }
 tab() { echo "chat-section-$(root_id)/section-title"; }
 look_for_tab() { TX= TY=; read -r TX TY < <(at "$(tab)" 2>/dev/null); [ -n "$TX" ]; }
-# drag_slow X1 Y1 X2 Y2: hover, rest 0.3 s, press, glide, release.
 drag_slow() { pointer_hover "$1" "$2"; sleep 0.3; pointer_down; pointer_glide "$3" "$4"; pointer_up; }
-# tab_corner: where the section title begins, also where the edge of the canvas cuts it off (its middle moves then).
 tab_corner() { ui_jq -r --arg path "$(tab)" '.marks[] | select(.path == $path) | .bounds[:2] | map(round) | @tsv'; }
-# whole_title: scroll the canvas until all of the section title shows.
 whole_title() {
   local i
   for i in $(seq 10); do
@@ -147,19 +142,16 @@ whole_title() {
   done
   return 1
 }
-# tab_at X Y: the chat's section title begins at X,Y (to 2 px).
 tab_at() {
   local x y
   read -r x y < <(tab_corner) && [ $((x - $1)) -ge -2 ] && [ $((x - $1)) -le 2 ] && [ $((y - $2)) -ge -2 ] && [ $((y - $2)) -le 2 ]
 }
-# drag_seen X1 Y1 X2 Y2: a drag of the tab, then wait until the window is drawn where it was let go.
 drag_seen() {
   local x y
   read -r x y < <(tab_corner) || return
   drag_slow "$@"
   until_ok 8 tab_at $((x + $3 - $1)) $((y + $4 - $2))
 }
-# send_msg <text>: into the emptied composer, then Enter. A text that could not be typed counts as sent: lost_messages fails the case.
 send_msg() {
   echo "$1" >>"$live_work/sent.txt"
   live_focus_composer || { fail "the composer did not take the keys for \"$1\""; return 1; }
@@ -185,21 +177,18 @@ pending_gt0() { [ "$(pending_n)" != 0 ]; }
 pending_n() { q events.subscribe '{"project_id":1}' | jq length; }
 claude_n() { live_sampler count "$live_work"; }
 claude_is() { [ "$(claude_n)" = "$1" ]; }
-# quiesce <seconds>: answer waiting cards with y until no turn streams.
 quiesce() {
   local i
   for i in $(seq $(($1 * 2))); do
     [ "$(streaming_count)" = 0 ] && return 0
-    [ "$(pending_n)" != 0 ] && sleep 0.7 && leave_composer 1 2>/dev/null && keys y
+    [ "$(pending_n)" != 0 ] && sleep "$live_grace" && leave_composer 1 2>/dev/null && keys y
     sleep 0.5
   done
   return 1
 }
 streaming_started() { [ "$(streaming_count)" -ge 1 ]; }
 has_text() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
-focus_composer() { live_focus_composer; }
 undo_all() { keys -k Escape -s 300 -k u -k u -k u -k u; sleep 1; }
-# resize_output <W>x<H>: and the app has drawn itself in that size.
 resize_output() {
   swaymsg -q output HEADLESS-1 resolution "$1" && wait_ui ".size == [${1%x*}, ${1#*x}]" 20 || { fail "the app was not drawn at $1"; return 1; }
 }
@@ -236,7 +225,7 @@ c_send_while_running() {
   send_msg "$a"
   until_ok 15 has_text "$a" || { fail "first message not stored"; return 1; }
   until_ok 15 streaming_started || { fail "no turn started"; return 1; }
-  focus_composer
+  live_focus_composer
   send_msg "$b"
   sleep 1
   quiesce 60 || { fail "turns did not end: $(nodes | cut -c1-300)"; return 1; }
@@ -255,10 +244,9 @@ c_stop_midstream() {
     until_ok 20 streaming_started || { fail "no stream started (for $by)"; return 1; }
     sleep 1.5
     claude_is 1 || { fail "$(claude_n) processes counted while a reply streams, not 1"; return 1; }
-    if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else focus_composer; keys -M ctrl c -m ctrl; fi
+    if [ $by = square ]; then press_stop || { fail "no stop square on screen while a reply streams"; return 1; }; else live_focus_composer; keys -M ctrl c -m ctrl; fi
     until_ok 10 streaming_is0 || { fail "$by did not stop the turn"; return 1; }
     last_stopped || { fail "$by: the turn ran to its end, it was not stopped"; return 1; }
-    # The one process of the chat may wait for the next message; told to keep none, it goes.
     [ "$(claude_n)" -le 1 ] || { fail "$(claude_n) processes of one chat run after $by"; return 1; }
     q settings.set '{"scope":"global","key":"live_memory_mb","value":0}' >/dev/null
     until_ok 5 claude_is 0 || left="$(live_sampler left "$live_work")"
@@ -356,16 +344,13 @@ c_resize_during_stream() {
   quiesce 90 || { fail "the stream did not end after the resizes"; return 1; }
   detail="output resized three times while a reply streamed; the turn ended"
 }
-# press_batch NAME N: N presses of the zoom bar's button NAME.
 press_batch() { local i; for i in $(seq "$2"); do click_on "$1"; done; }
-# settle_ui: wait for the app to go quiet (up to 3 min); the time it took is in caught_up.
 caught_up=0
 settle_ui() {
   local t=$SECONDS
   ui_idle 180 || { fail "the app was still busy 180 s after the reply ended"; return 1; }
   caught_up=$((SECONDS - t))
 }
-# saved_zoom: the camera the app saved.
 saved_zoom() { sleep 3; cvs | jq '.camera.zoom'; }
 c_zoom_limits_stream() {
   profile stream
@@ -395,7 +380,7 @@ c_clear_during_turn() {
   t=$(msg 3)
   send_msg "$t"
   until_ok 15 streaming_started || { fail "no turn started"; return 1; }
-  focus_composer
+  live_focus_composer
   keys -s 200 /clear -s 500 -k Return
   sleep 2
   quiesce 60 || { fail "turn stuck after /clear: $(nodes | cut -c1-300)"; return 1; }
@@ -417,8 +402,6 @@ c_permission_timeout() {
   [ $rc = 0 ] && detail="a card left alone for 16 s timed out (10 s setting); the turn ended"
   return $rc
 }
-# attach_send <node> <bytes> <prompt>: turn.send with one `file` attachment of that many bytes over the socket; prints the
-# answer's error object, or `ok <assistant node>`.
 attach_send() {
   local data
   data=$(head -c "$2" /dev/zero | tr '\0' 'a')
@@ -459,7 +442,7 @@ c_long_thread() {
     until_ok 20 node_done "$last" || { fail "turn $i did not end: node $last is $(node_status "$last")"; return 1; }
   done
   c=$(q node.list '{"project_id":1}' | jq length)
-  focus_composer
+  live_focus_composer
   keys -k Escape -s 300
   keys -d 5 "$(printf 'k%.0s' $(seq 400))" -s 300 "$(printf 'j%.0s' $(seq 400))"
   sleep 2
@@ -525,7 +508,7 @@ c_socket_removed() {
 branch_heads() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.content.branch_head and (.content.docked | not)) | .id] | sort'; }
 drawn_branches() { ui_jq -c '[.windows[] | select(.kind == "Branch") | .id] | sort'; }
 agree() { [ "$(drawn_branches)" = "$(branch_heads)" ]; }
-leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null' "${1:-}"; }; } # [seconds]
+leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null' "${1:-}"; }; }
 select_window() { click_on "win-$1/composer-box" && wait_ui "any(.windows[]; .id == $1 and .selected)"; }
 streaming_is() { [ "$(streaming_count)" = "$1" ]; }
 none_drawn() { local names; names=$(ui_names "$1") && [ -z "$names" ]; }
@@ -535,7 +518,6 @@ follows() {
   q chat.update "{\"node_id\":$(root_id),\"title\":\"$t\",\"by\":\"owner\"}" >/dev/null
   wait_ui "any(.sections[]; .title == \"$t\")" 2
 }
-# branch_off: b on a finished reply of the first chat; new_branch is its id.
 branch_off() {
   local had
   select_window "$(root_id)" && leave_composer && wait_still || { fail "the chat could not be selected"; return 1; }
@@ -556,7 +538,6 @@ drop_branch() {
   q node.delete "{\"node_id\":$new_branch}" >/dev/null
   until_ok 10 agree || { fail "the deleted branch is still drawn"; return 1; }
 }
-# killed: SIGKILL to the daemon now, a new one, and all that must hold whatever ran.
 killed() {
   live_stop_daemon kill
   sleep 1
@@ -581,7 +562,7 @@ goes_on() {
 epoch() { q node.list '{"project_id":1}' | jq "[.[] | select(.id == $(root_id))][0].content.window_session_epoch // 0"; }
 epoch_is() { [ "$(epoch)" = "$1" ]; }
 
-c_clear_midstream() { # [kill]
+c_clear_midstream() {
   profile slow
   local before
   before=$(epoch)
@@ -604,7 +585,7 @@ c_clear_midstream() { # [kill]
   goes_on || return 1
   detail="/clear typed while a reply streamed${1:+, then the daemon killed}: session $before -> $(epoch), the next message was answered"
 }
-c_two_branches() { # [kill]
+c_two_branches() {
   profile text
   send_msg "$(msg two)" && until_ok 20 has_text "$(msg two)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
   branch_off || return 1
@@ -625,7 +606,7 @@ c_two_branches() { # [kill]
   drop_branch || return 1
   detail="a chat and its branch streamed together${1:+, the daemon was killed}: each ended, the chat went on"
 }
-c_fold_asking() { # [kill]
+c_fold_asking() {
   profile cards
   local w
   w=win-$(root_id)
@@ -649,7 +630,6 @@ c_fold_asking() { # [kill]
   goes_on || return 1
   detail="folded while it asked${1:+, the daemon killed}, unfolded: the card could be answered, the chat went on"
 }
-# shell_stream: a turn that leaves the command b1 running and then streams.
 shell_stream() {
   printf 'said by b1\n' >"$live_work/tasks/b1.output"
   jq -nc --arg out "$live_work/tasks/b1.output" '
@@ -664,7 +644,7 @@ shell_stream() {
   grep -v '"init"' "$live_work/stream.ndjson"
 }
 shells_run() { [ "$(q shell.running '{}' | jq length)" = "$1" ]; }
-c_branch_gone_busy() { # [kill]
+c_branch_gone_busy() {
   profile text
   send_msg "$(msg gone)" && until_ok 20 has_text "$(msg gone)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
   branch_off || return 1
@@ -695,7 +675,7 @@ c_branch_gone_busy() { # [kill]
   goes_on || return 1
   detail="a branch with a stream and a running shell deleted${1:+, the daemon killed}: the turn ended, the shell was left and is over now"
 }
-c_undo_redo_burst() { # [kill]
+c_undo_redo_burst() {
   profile text
   send_msg "$(msg burst)" && until_ok 20 has_text "$(msg burst)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
   branch_off || return 1
@@ -733,7 +713,7 @@ warmup() {
   profile default || { echo "break: the daemon did not start again" >&2; return 1; }
   sleep 2
 }
-record() { # case status detail shot
+record() {
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
   printf '%s,%s,%s,"%s",%s\n' "$1" "$round" "$2" "$d" "${4:-}" >>"$live_out/break.csv"

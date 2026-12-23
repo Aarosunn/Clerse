@@ -29,7 +29,6 @@ pub(crate) struct Kept {
     not_saved: Option<String>,
     told_at_end: bool,
     pub(crate) changed: bool,
-    /// How many batches of other apps are part of what is here.
     taken: usize,
     waiting: Vec<Unsent>,
     edits: Vec<Unsent>,
@@ -39,7 +38,6 @@ pub(crate) struct Kept {
     cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
-    /// Where each text is whose chat may go away meanwhile (its workspace, its message).
     places: HashMap<NodeId, (Made, Made)>,
 }
 
@@ -123,8 +121,8 @@ impl Workbench {
         }
     }
 
-    /// `false` once, if the text cannot be saved: the user is told, and loses it by closing again.
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_camera_at_end(cx);
         self.keep_now(cx);
         let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);
         let Err(why) = saved else {
@@ -219,16 +217,16 @@ impl Workbench {
             files: m.attachments.clone(),
         };
         let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
+        let text = &mut typed.text;
         let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
-            (Some(node), ..) => Some((node, EDITED)),
-            (_, Some(chat), _) => Some((chat, ABOUT_IN_BOX)),
-            (.., Some(line)) => Some((line as NodeId, ASKED)),
+            _ if text.trim().is_empty() => None,
+            (Some(node), ..) => Some((node, edited(std::mem::take(text)))),
+            (_, Some(chat), _) => Some((chat, about_in_box(std::mem::take(text)))),
+            (.., Some(line)) => Some((line as NodeId, asked(std::mem::take(text)))),
             _ => None,
         };
-        if let Some((node, what)) = elsewhere
-            && !typed.text.trim().is_empty()
-        {
-            at(node, what(std::mem::take(&mut typed.text)), &mut all);
+        if let Some((node, what)) = elsewhere {
+            at(node, what, &mut all);
         }
         let open = self.workspace;
         let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
@@ -311,11 +309,23 @@ impl Workbench {
         {
             let text = edit.editor.read(cx).text();
             if text.trim() != edit.was.trim() {
-                at(*root, ABOUT(text.to_string()), &mut all);
+                at(
+                    *root,
+                    What::About {
+                        text: text.to_string(),
+                    },
+                    &mut all,
+                );
             }
         }
         for (root, text) in m.abouts_unsaved() {
-            at(root, ABOUT(text.to_string()), &mut all);
+            at(
+                root,
+                What::About {
+                    text: text.to_string(),
+                },
+                &mut all,
+            );
         }
         let on_card = |project: Option<ProjectId>, what: What, all: &mut Vec<Unsent>| {
             let project = project.and_then(|id| m.projects.iter().find(|p| p.id == id));
@@ -366,7 +376,7 @@ impl Workbench {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
         }
         for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, ASKED(text.clone()), &mut all);
+            at(win as NodeId, asked(text.clone()), &mut all);
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
@@ -394,7 +404,7 @@ impl Workbench {
                     node_id,
                     prompt: Some(text),
                     ..
-                } => at(node_id, EDITED(text), &mut all),
+                } => at(node_id, edited(text), &mut all),
                 _ => {}
             }
         }
@@ -830,7 +840,14 @@ impl Workbench {
     }
 }
 
-const EDITED: fn(String) -> What = |text| What::Edit { reply: false, text };
-const ABOUT: fn(String) -> What = |text| What::About { text };
-const ABOUT_IN_BOX: fn(String) -> What = |text| What::AboutInBox { text };
-const ASKED: fn(String) -> What = |text| What::Question { text, open: false };
+fn edited(text: String) -> What {
+    What::Edit { reply: false, text }
+}
+
+fn about_in_box(text: String) -> What {
+    What::AboutInBox { text }
+}
+
+fn asked(text: String) -> What {
+    What::Question { text, open: false }
+}

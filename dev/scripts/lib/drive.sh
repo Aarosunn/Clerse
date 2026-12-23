@@ -13,14 +13,12 @@ drive_dir=
 
 drive_init() { drive_dir=${1:?drive_init <scratch-dir>}; }
 
-# drive_wait <file> <tries>: wait for a marker file, 0.1 s per try.
 drive_wait() {
   local i
   for i in $(seq "$2"); do [ -e "$1" ] && return 0; sleep 0.1; done
   return 1
 }
 
-# capture <out.png>: the whole output as it is now (the cursor is not drawn).
 capture() {
   local out
   out=$(realpath -m "${1:?capture <out.png>}")
@@ -30,8 +28,6 @@ capture() {
   mv "$drive_dir/shot.png" "$out"
 }
 
-# keys <wtype args>: type into the focused window (words, -k NAME, -M / -m MOD, -s MS, -d MS; quotes inside an argument
-# keep its spaces, as a shell would); returns once sway has handled the last key: the app may not have drawn it yet.
 keys() {
   local words w prev='' pause_ms=0 all="$*"
   read -ra words <<<"$all"
@@ -42,26 +38,21 @@ keys() {
   pointer_start && pointer_wait=$((10 + pause_ms / 1000 + ${#all} / 10)) pointer_send keys "$all"
 }
 
-# The pointer and the keyboard are virtual-input.py (beside this file; its header says why), for as long as the script runs.
-# Coordinates are logical window px, whole and not negative, the same at any output scale (SHOT_SCALE); the clerse window
-# fills the output from (0, 0). Buttons: left (default), middle, right.
 pointer_x=0
 pointer_y=0
 pointer_live=
 pointer_wait=5
 
-# pointer_start: start the devices on this sway; a second call does nothing.
 pointer_start() {
   [ -z "$pointer_live" ] || return 0
   local display="$drive_dir/wayland-display" size from reply
   swaymsg -q exec "printf %s \"\$WAYLAND_DISPLAY\" >$display.tmp && mv $display.tmp $display" || return
   drive_wait "$display" 50 || { echo "drive: sway did not say its WAYLAND_DISPLAY" >&2; return 1; }
   size=$(swaymsg -t get_tree | jq -r '.rect | "\(.width) \(.height)"') || return
-  # shellcheck disable=SC2086 # $size is the two arguments WIDTH HEIGHT
+  # shellcheck disable=SC2086
   coproc POINTER {
     WAYLAND_DISPLAY=$(<"$display") exec python3 "$drive_lib/virtual-input.py" $size 2>"$drive_dir/pointer.log"
   }
-  # bash unsets POINTER as soon as the coprocess has exited, hence `:-` wherever it is read.
   from=${POINTER[0]:-}
   { [ -n "$from" ] && read -r -t 5 -u "$from" reply && [ "$reply" = ready ]; } ||
     { echo "drive: the virtual pointer did not start" >&2; cat "$drive_dir/pointer.log" >&2; return 1; }
@@ -69,7 +60,6 @@ pointer_start() {
   sleep 0.5
 }
 
-# pointer_send <command>: one line to the virtual pointer; returns once sway has handled it.
 pointer_send() {
   local to=${POINTER[1]:-} from=${POINTER[0]:-} reply sent=1
   if [ -n "$pointer_live" ] && [ -n "$to" ]; then
@@ -89,34 +79,26 @@ pointer_send() {
   [ "$reply" = ok ] || { echo "drive: virtual pointer: $reply" >&2; return 1; }
 }
 
-# pointer_xy <verb> X Y: fail unless X and Y are non-negative integers (checked before any
-# arithmetic, which would read a word as a variable or run code in an index).
 pointer_xy() {
   [[ ${2-} =~ ^[0-9]+$ && ${3-} =~ ^[0-9]+$ ]] ||
     { echo "drive: $1 needs X Y in px (non-negative integers), got '${2-}' '${3-}'" >&2; return 1; }
 }
 
-# pointer_move X Y: put the pointer at X Y (one motion event; none if it is already there).
 pointer_move() {
   pointer_xy move "$@" || return
   pointer_send move "$1" "$2" || return
   pointer_x=$1 pointer_y=$2
 }
 
-# pointer_hover X Y: arrive at X Y from 1 px away, so the client gets a motion there even when
-# the pointer already was at X Y (wlroots sends no motion to the same spot, and gpui recomputes
-# hover only on a motion; it does nothing when the pointer merely enters the window).
 pointer_hover() {
   pointer_xy hover "$@" || return
   pointer_move $(($1 > 1 ? $1 - 1 : $1 + 1)) "$2" || return
   pointer_move "$1" "$2"
 }
 
-# pointer_down [B] / pointer_up [B]: press / release a button where the pointer is.
 pointer_down() { pointer_send down "${1:-left}"; }
 pointer_up() { pointer_send up "${1:-left}"; }
 
-# pointer_glide X Y [N]: from where the pointer is to X Y in N (default 12) even steps ~16 ms apart.
 pointer_glide() {
   pointer_xy glide "$@" || return
   local x0=$pointer_x y0=$pointer_y n=${3:-12} i
@@ -127,15 +109,12 @@ pointer_glide() {
   done
 }
 
-# pointer_click X Y [B]: hover X Y, then press and release.
 pointer_click() {
   pointer_hover "${1-}" "${2-}" || return
   pointer_down "${3:-left}" || return
   pointer_up "${3:-left}"
 }
 
-# pointer_dblclick X Y: two left clicks 80 ms apart, on one spot (gpui counts a press within
-# 400 ms and 5 px of the last one as the next click of a double click).
 pointer_dblclick() {
   pointer_click "${1-}" "${2-}" || return
   sleep 0.08
@@ -143,7 +122,6 @@ pointer_dblclick() {
   pointer_up
 }
 
-# pointer_wheel DY [N]: N (default 1) turns of the wheel where the pointer is, ~16 ms apart: DY is 15 per notch.
 pointer_wheel() {
   [[ ${1-} =~ ^-?[0-9]+$ && ${2:-1} =~ ^[0-9]+$ ]] ||
     { echo "drive: wheel needs DY (integer) [N], got '${1-}' '${2-}'" >&2; return 1; }
@@ -154,7 +132,6 @@ pointer_wheel() {
   done
 }
 
-# pointer_drag X1 Y1 X2 Y2 [B]: press at X1 Y1, glide to X2 Y2, release there.
 pointer_drag() {
   pointer_xy "drag (to)" "${3-}" "${4-}" || return
   pointer_hover "${1-}" "${2-}" || return
@@ -163,15 +140,6 @@ pointer_drag() {
   pointer_up "${5:-left}"
 }
 
-# pointer_run "<steps>": run the steps, separated by `;` or new lines, each a verb and its
-# arguments:
-#   move X Y | hover X Y | down [B] | up [B] | glide X Y | click X Y [B] | dblclick X Y
-#   drag X1 Y1 X2 Y2 [B] | wheel DY [N] | sleep S | keys <wtype args> | shot PATH
-# `shot PATH` captures right then (PATH is relative to the current directory), so one run can
-# shoot mid-drag with the button still down, then release:
-#   "hover 700 400; down; glide 900 500; shot mid.png; up"
-# A semicolon is a step separator, so `keys` types one with `-k semicolon`. The first failing
-# step stops the run (non-zero).
 pointer_run() {
   local script=${1-} steps step words
   IFS=';' read -ra steps <<<"${script//$'\n'/;}"

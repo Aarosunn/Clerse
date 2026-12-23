@@ -24,7 +24,6 @@ const BY_RESUME: &str = "context_by_resume";
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
 pub const SETTING_KEY: &str = "context_usage";
-/// In the stored value: see [`resumed_as`]. Not there: the chat's own process has said it.
 const RESUMED: &str = "resumed";
 const FAILED_KEY: &str = "context_failed";
 const TRY_AGAIN_MS: i64 = 60 * 60_000;
@@ -57,7 +56,6 @@ pub fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
     json!({"captured_at": captured_at, "raw": raw})
 }
 
-/// `None`: no usable totals.
 pub fn normalise(stored: &Value, node_id: NodeId) -> Option<ContextUsage> {
     let raw = &stored["raw"];
     let total_tokens = raw["totalTokens"].as_u64()?;
@@ -122,7 +120,6 @@ pub(crate) fn answer_wait(completed: bool) -> Duration {
     Duration::from_secs(if completed { 3 } else { 1 })
 }
 
-/// `resumed`: what a process started for the question had resumed ([`resumed_as`]).
 pub(crate) fn keep(
     app: &App,
     project_id: ProjectId,
@@ -207,8 +204,6 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     let (setup, origin) = resumed(app, node)
         .inspect_err(|e| eprintln!("clerse-daemon: node {}: {}", node.id, e.message))
         .ok()??;
-    // Without a process nothing changes what fills the window: one answer holds, first of all that
-    // of the chat's own process, which has all that the chat has.
     let resumed = resumed_as(&setup, &origin);
     let scope = setting_scope(node.id);
     let known = |key| {
@@ -232,8 +227,6 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     Some((now, Some(resumed)))
 }
 
-/// What the answer of a process started for the question holds for: this account and model, and the
-/// session up to this message. A new reply, a compaction or a changed message has another.
 fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
     let (session, at) = match origin {
         Origin::New => (None, None),
@@ -242,7 +235,6 @@ fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
     json!({"account": setup.cli.account, "model": setup.model, "session": session, "at": at})
 }
 
-/// `None`: `node` has no session of its own to resume.
 fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
     let chain = app.store.context(node.id).map_err(internal)?;
     let fork = btw::resolve_fork(app, &chain)?;

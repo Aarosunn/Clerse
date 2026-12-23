@@ -53,7 +53,7 @@ async fn a_deadline_passed_while_the_computer_slept_ends_the_wait() {
     use std::sync::atomic::{AtomicI64, Ordering};
     const HOUR: i64 = 3_600_000;
     let reads = AtomicI64::new(0);
-    let clock = || reads.fetch_add(1, Ordering::Relaxed) * HOUR; // asleep after the first read
+    let clock = || reads.fetch_add(1, Ordering::Relaxed) * HOUR;
     let wait = wait_for_deadline(HOUR, clock, || true);
     assert!(tokio::time::timeout(CLOCK_CHECK * 5, wait).await.unwrap());
     assert!(!wait_for_deadline(HOUR, || 0, || false).await, "answered");
@@ -435,7 +435,7 @@ async fn only_a_question_of_a_chat_waits() {
     let (tx, _turn) = unbounded_channel();
     let has_deadline = |ask: Ask| {
         on_request(&app, pid, asst, tx.clone(), ask);
-        let asked = app.perms.pending().pop().unwrap(); // those without one are last
+        let asked = app.perms.pending().pop().unwrap();
         app.perms.lock().pending.clear();
         asked.deadline_ms.is_some()
     };

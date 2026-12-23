@@ -1,5 +1,3 @@
-//! Requests for permission and questions.
-
 use super::*;
 
 #[test]
@@ -40,7 +38,6 @@ fn pending_request_is_a_card_in_its_thread() {
     let short = card.options.iter().find_map(|o| o.short.as_deref());
     assert_eq!(short, Some("always allow Bash"), "for a narrow card");
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
-    // The card offers no more than the request takes.
     for (allow, keys) in [
         (clerse_protocol::Allow::Once, "yndr"),
         (clerse_protocol::Allow::No, "ndr"),
@@ -61,7 +58,6 @@ fn pending_request_is_a_card_in_its_thread() {
 #[test]
 fn request_of_another_project_only_counts_in_the_inbox() {
     let mut m = model(chain());
-    // Node 4 exists here, but the request is project 2's.
     m.apply(Event::ControlRequest(request(
         "r2",
         2,
@@ -112,7 +108,6 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
     );
 }
 
-/// All of it shows, with why; there is nothing to pick.
 #[test]
 fn a_question_that_takes_no_answer_can_only_be_declined() {
     let questions = json!({"questions": [
@@ -164,7 +159,6 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         Some("User denied in Clerse"),
         true,
     )];
-    // The text says nothing: only the daemon's typed outcome makes it "denied" / "timed out".
     let d = run(&model(nodes.clone()), &UiState::default());
     assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
         if r.stat.as_deref() != Some("denied") && r.state == ToolState::Failed));
@@ -190,7 +184,6 @@ fn a_request_waits_the_tool_it_names_by_id_not_by_looks() {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].content.tools = vec![
-        // Same name and input as the request's, but not the tool it is for.
         ToolCall {
             id: "other".into(),
             ..tool("Bash", json!({"command": "ls"}), None, false)
@@ -241,7 +234,6 @@ fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard 
     card.clone()
 }
 
-/// What the user is shown is what is approved: every file is named, with all of its change.
 #[test]
 fn every_file_of_an_edit_ask_is_named() {
     use clerse_protocol::FileChange::{Added, Deleted, Edited};
@@ -271,7 +263,6 @@ fn every_file_of_an_edit_ask_is_named() {
             ("d\u{fffd}sr.rs\u{fffd}", None, 3, 3),
         ]
     );
-    // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
     assert_eq!(
         always.label,
@@ -279,7 +270,6 @@ fn every_file_of_an_edit_ask_is_named() {
     );
 }
 
-/// Claude's input says what its card shows, and what it says beside the change is a line of its own.
 #[test]
 fn a_claude_card_says_what_its_edit_does() {
     let covers = |tool: &str| {
@@ -323,7 +313,6 @@ fn a_claude_card_says_what_its_edit_does() {
     );
 }
 
-/// The button is short; what it opens is on the card, all of it: no part of the command narrows the rule.
 #[test]
 fn a_claude_card_says_how_far_an_always_reaches() {
     let reach = "in all its chats and by their agents, until removed in the Hub";
@@ -358,7 +347,6 @@ fn a_claude_card_says_how_far_an_always_reaches() {
     }
 }
 
-/// An "always" would not keep it from asking again: the card has none, and says whose rule asks.
 #[test]
 fn a_card_that_a_rule_raised_says_whose_and_offers_no_always() {
     use clerse_protocol::RuleSource::{Local, Managed, Other, Project, User};
@@ -413,7 +401,6 @@ fn an_answered_question_shows_the_choice() {
         result: Some(String::new()),
         ..Default::default()
     };
-    // The newest reply asks: the card is the last item, its call draws no line.
     let mut nodes = chain();
     nodes[3].content.tools = vec![ask.clone()];
     let d = run(&codex_model(nodes), &UiState::default());
@@ -423,7 +410,6 @@ fn an_answered_question_shows_the_choice() {
         options: vec!["SQLite".into(), "Post\u{fffd}gres".into()],
     };
     assert_eq!(items(&d, 1).last(), Some(&card));
-    // A message after it: what it picked, or what was asked when it says something else.
     for (said, verb, target) in [
         ("SQLite", "You chose:", "SQLite"),
         ("neither", "Asked:", "Which DB?"),
@@ -451,13 +437,11 @@ fn codex_chats_do_not_name_claude() {
     assert_eq!(agent(&m), "Codex");
     m.edit_reply_display(4, None, "mine".into());
     assert!(!m.status.contains("Claude"), "{}", m.status);
-    // One this build does not know goes by its account's name.
     m.accounts[1].driver = clerse_protocol::Driver::Unknown;
     assert_eq!(agent(&m), "Work");
     assert_eq!(agent(&model(chain())), "Claude");
 }
 
-/// Nobody answered: the row says what was asked, whole, and has no tick, whatever the CLI made of it.
 #[test]
 fn a_question_that_timed_out_can_still_be_read() {
     let mut nodes = chain();

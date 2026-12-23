@@ -31,7 +31,6 @@ if [ -n "${E2E_REAL:-}" ]; then
 fi
 mkdir -p "$out"
 
-# The compile cap of docs/plans/autonomous-runs.md, outside any cap this script runs under.
 [ -n "${E2E_NO_BUILD:-}" ] || systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
   cargo build --manifest-path "$root/Cargo.toml" -q -j "${E2E_JOBS:-8}" -p clerse-ui -p clerse-daemon
 

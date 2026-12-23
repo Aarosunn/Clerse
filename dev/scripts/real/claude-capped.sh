@@ -17,9 +17,6 @@ case $claude in
 esac
 for ((n = 1; n <= max; n++)); do
   if (set -C; : >"$dir/claude-$n.ndjson") 2>/dev/null; then
-    # exec: the daemon's child is `claude` itself (its exit status, its stdin). tee is in the same
-    # process group, so the daemon's group kill stops it too; the daemon reads stdout to EOF, which
-    # comes when tee has passed everything on.
     exec "$claude" --max-budget-usd "$cap" "$@" > >(exec tee -a "$dir/claude-$n.ndjson")
   fi
 done

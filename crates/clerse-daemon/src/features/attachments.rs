@@ -2,7 +2,6 @@ use crate::errors::bad_request;
 use clerse_protocol::{AttachmentInput, AttachmentKind, RpcError};
 use std::collections::HashSet;
 
-/// Attachment limits (`PROTOCOL.md` "Attachments"). Sizes are decoded bytes.
 const MAX_ATTACHMENTS: usize = 20;
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -10,8 +9,6 @@ const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// A text attachment as every CLI gets it. Its tag is one that nothing in it closes, so that no text of
-/// a file stands outside as the user's own words.
 pub(crate) fn text_block(a: &AttachmentInput) -> String {
     let kind = serde_json::to_value(a.kind).unwrap_or_default();
     let kind = kind.as_str().unwrap_or("file");
@@ -23,7 +20,6 @@ pub(crate) fn text_block(a: &AttachmentInput) -> String {
     )
 }
 
-/// `attachment`, or the first of `attachment-2`, `attachment-3`, … that no text of `within` closes.
 fn free_tag(within: &[&str]) -> String {
     let within: Vec<String> = within.iter().map(|t| t.to_ascii_lowercase()).collect();
     let in_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
@@ -43,7 +39,6 @@ fn free_tag(within: &[&str]) -> String {
     tag
 }
 
-/// Decoded size of standard padded base64, or `None` if it is not that.
 pub(crate) fn base64_len(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if !b.len().is_multiple_of(4) {
@@ -60,7 +55,6 @@ pub(crate) fn base64_len(s: &str) -> Option<u64> {
     Some((b.len() / 4 * 3 - pad) as u64)
 }
 
-/// The decoded size of `data`.
 pub(crate) fn check_image_data(
     label: &str,
     media_type: Option<&str>,
@@ -83,7 +77,6 @@ pub(crate) fn check_image_data(
     Ok(size)
 }
 
-/// The decoded size of each attachment, in order.
 pub(crate) fn check_attachments<'a>(
     atts: impl IntoIterator<Item = &'a AttachmentInput>,
 ) -> Result<Vec<u64>, RpcError> {

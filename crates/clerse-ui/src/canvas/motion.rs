@@ -12,12 +12,9 @@ use crate::canvas::views_window::{ViewsWin, symbol_rect};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
-    /// Canvas px: nothing below it shows.
     pub clip: Option<f32>,
     pub opacity: f32,
-    /// Its content's; its rect is already scaled.
     pub scale: f32,
-    /// Laid out this large and cut to its rect, so its text is not laid out anew on the way.
     pub full: Option<(f32, f32)>,
 }
 
@@ -35,20 +32,16 @@ impl Default for Look {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Flying {
     pub win: Rc<ViewsWin>,
-    /// Tab included.
     pub rect: Rect,
     pub opacity: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
-    /// In drawing order.
     pub rects: Vec<(WinId, Rect)>,
     pub look: HashMap<WinId, Look>,
     pub frames: HashMap<SectionId, Rect>,
-    /// The tile now, tab included, and the opacity.
     pub views: HashMap<Key, (Rect, f32)>,
-    /// 0..1, of the gliding ones.
     pub eased: HashMap<SectionId, f32>,
     pub flying: Vec<Flying>,
     pub moving: bool,
@@ -58,7 +51,6 @@ pub struct Shown {
 struct Glide {
     t0: f64,
     ms: f64,
-    /// Where each was drawn when it began.
     frame: Rect,
     from: HashMap<WinId, Rect>,
     tiles: HashMap<Key, Rect>,
@@ -66,7 +58,6 @@ struct Glide {
 }
 
 impl Glide {
-    /// Linear, 0..1.
     fn k(&self, now: f64) -> f32 {
         ((now - self.t0) / self.ms).clamp(0., 1.) as f32
     }
@@ -76,7 +67,6 @@ impl Glide {
 struct Fly {
     t0: f64,
     ms: f64,
-    /// Into the symbol.
     away: bool,
     win: Rc<ViewsWin>,
     cards: Vec<(WinId, Rect)>,
@@ -84,7 +74,6 @@ struct Fly {
 }
 
 impl Fly {
-    /// In its place, tab included.
     fn home(&self) -> Rect {
         let tab = self.win.tab();
         Rect {
@@ -93,7 +82,6 @@ impl Fly {
         }
     }
 
-    /// 0 in its place, 1 in its symbol.
     fn k(&self, now: f64) -> f32 {
         let k = motion::ease_land(((now - self.t0) / self.ms).clamp(0., 1.) as f32);
         if self.away { k } else { 1. - k }
@@ -103,7 +91,6 @@ impl Fly {
         now - self.t0 >= self.ms
     }
 
-    /// `k`: how far of the way; the top-left corner goes to the symbol's.
     fn at(&self, r: Rect, k: f32) -> Rect {
         let home = self.home();
         let s = 1. - (1. - self.symbol.w / home.w.max(1.)) * k;
@@ -120,7 +107,6 @@ impl Fly {
 struct Lift {
     win: WinId,
     t0: f64,
-    /// `false`: easing back down.
     held: bool,
 }
 
@@ -130,11 +116,8 @@ pub struct Motion {
     flies: Vec<Fly>,
     views: Vec<Rc<ViewsWin>>,
     symbols: Vec<(Key, Rect)>,
-    /// As drawn last frame: each section's chat and frame,
     frames: HashMap<SectionId, (NodeId, Rect)>,
-    /// each window, unscaled,
     wins: HashMap<WinId, (Rect, Option<SectionId>)>,
-    /// each Views window's tile, by its place.
     tiles: HashMap<Key, Rect>,
     lift: Option<Lift>,
     roots: HashMap<SectionId, NodeId>,
@@ -147,7 +130,6 @@ fn key(w: &ViewsWin) -> Key {
     (w.chat, w.id)
 }
 
-/// The same whichever tab of its stack shows.
 pub fn place(w: &ViewsWin) -> Key {
     (w.chat, w.place())
 }
@@ -156,7 +138,6 @@ pub struct Arrival<'a> {
     pub roots: HashMap<SectionId, NodeId>,
     pub stored: Option<&'a [SectionLayout]>,
     pub tiles_changed: bool,
-    /// By the pointer: what it moves follows it, no glide.
     pub held: bool,
 }
 
@@ -170,7 +151,6 @@ pub(super) fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
     }
 }
 
-/// `k`: 0..1 of the way into a symbol.
 fn flown(r: Rect, k: f32) -> Look {
     Look {
         opacity: 1. - k,
@@ -193,7 +173,6 @@ pub fn scaled(r: Rect, s: f32) -> Rect {
 }
 
 impl Motion {
-    /// `ms`: from a design duration to the one used, 0 with motion off.
     pub fn arrived(&mut self, scene: &Scene, a: Arrival, now: f64, ms: impl Fn(u64) -> f64) {
         let stored = a.stored.map(<[SectionLayout]>::to_vec);
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
@@ -270,7 +249,6 @@ impl Motion {
         }
     }
 
-    /// `go`: the scene changed by itself.
     fn fly(&mut self, scene: &Scene, go: bool, now: f64, ms: &impl Fn(u64) -> f64) {
         let sections = || (scene.sections.iter()).filter_map(|s| Some((s.rect, s.tiled.as_ref()?)));
         let views: Vec<Rc<ViewsWin>> = sections()
@@ -357,7 +335,6 @@ impl Motion {
         }
     }
 
-    /// The `bool`: it still changes.
     fn lift_scale(&self, now: f64, ms: &impl Fn(u64) -> f64) -> Option<(WinId, f32, bool)> {
         let l = self.lift?;
         let span = ms(if l.held {

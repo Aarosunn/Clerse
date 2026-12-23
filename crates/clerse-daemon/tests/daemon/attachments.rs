@@ -1,5 +1,3 @@
-//! Attachments: images and files sent with a turn.
-
 use crate::harness::{Env, PNG_B64, last_stdin, setting};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::{Value, json};

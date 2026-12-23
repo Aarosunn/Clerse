@@ -63,7 +63,6 @@ q() {
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
 }
 
-# reply_done <reply's node id>: it has ended well within 30 s; a smaller scene than the scenario's would look faster.
 reply_done() {
   local i status=
   for i in $(seq 150); do

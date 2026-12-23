@@ -151,12 +151,9 @@ fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
     }
 }
 
-/// Let go partly below the screen, the chat stays there: also when the whole drag came between two
-/// frames.
 #[gpui::test]
 fn the_camera_does_not_follow_a_chat_that_was_let_go(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    // Whole on the screen, clear of the bars.
     wb.update(cx, |t, _| t.camera.pan = point(200., 200.));
     let title = bounds(cx, "section-title").center();
     let chat = rect_of(&wb, cx, 1);

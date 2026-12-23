@@ -4,7 +4,7 @@
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
 use crate::drivers::json::is_whole;
-use crate::drivers::process::{KillTree, MAX_LINE_BYTES, Read, STDERR_TAIL_BYTES, read_line};
+use crate::drivers::process::{KillTree, MAX_LINE_BYTES, Read, StderrTail, read_line};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -12,8 +12,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, Command};
+use tokio::io::{AsyncRead, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -501,6 +501,7 @@ pub fn start<P: Peer>(
         return Err(Error::Spawn("no pipes".into()));
     };
     let (link, written) = Link::new(agent, versioned, limits, OUTGOING_QUEUE);
+    let tail = StderrTail::default();
     let peer = Arc::new(peer(link));
     let (stop, stopped) = oneshot::channel();
     let supervisor = tokio::spawn(supervise(
@@ -509,7 +510,8 @@ pub fn start<P: Peer>(
             child,
             writer: tokio::spawn(write_lines(stdin, written)),
             reader: tokio::spawn(read_lines(stdout, MAX_LINE_BYTES, peer.clone())),
-            stderr: tokio::spawn(read_tail(stderr)),
+            stderr: tail.keep(stderr),
+            tail,
         },
         peer.clone(),
         stopped,
@@ -527,7 +529,8 @@ struct Process {
     child: Child,
     writer: JoinHandle<()>,
     reader: JoinHandle<()>,
-    stderr: JoinHandle<String>,
+    stderr: JoinHandle<()>,
+    tail: StderrTail,
 }
 
 async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::Receiver<()>) {
@@ -537,6 +540,7 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         writer,
         mut reader,
         stderr,
+        tail,
     } = process;
     let link = peer.link();
     let limit = link.limits.stop;
@@ -579,13 +583,10 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         reader.abort();
     }
     let abort = stderr.abort_handle();
-    let stderr_tail = match timeout(limit, stderr).await {
-        Ok(tail) => tail.unwrap_or_default(),
-        Err(_) => {
-            abort.abort();
-            String::new()
-        }
-    };
+    if timeout(limit, stderr).await.is_err() {
+        abort.abort();
+    }
+    let stderr_tail = tail.text();
     let exit = Exit {
         status,
         stderr_tail,
@@ -628,17 +629,6 @@ pub(in crate::drivers) async fn read_lines<P: Peer>(
             line = Vec::new();
         }
     }
-}
-
-async fn read_tail(mut stderr: ChildStderr) -> String {
-    let mut tail = Vec::new();
-    let mut part = [0; 4096];
-    while let Ok(n @ 1..) = stderr.read(&mut part).await {
-        tail.extend_from_slice(&part[..n]);
-        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
-        tail.drain(..excess);
-    }
-    String::from_utf8_lossy(&tail).into_owned()
 }
 
 #[cfg(test)]

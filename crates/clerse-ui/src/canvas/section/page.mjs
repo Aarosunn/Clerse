@@ -6,7 +6,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const page = readFileSync("docs/artifact/versions/ux/index.html", "utf8").split("\n");
-// One top-level `const` of the section code: its line and the more indented ones after it.
 const take = name => {
   const from = page.findIndex(l => l.startsWith(`  const ${name} = `));
   if (from < 0) throw new Error(`the page has no ${name}`);
@@ -30,7 +29,7 @@ function run(seed, box, views, count) {
   const S = C.sect = { x: 0, y: 0, head: f.THEAD, w: cw + 2 * f.TPAD, h: Math.max(box.h, views ? 300 : 0) + f.THEAD + f.TPAD, fx: 1, col: { ...f.TL("chat"), o: cw }, tree: null, mem: new Map() };
   S.def = { cw, pw: box.w + 620 - cw, h: S.h };
   let L;
-  const draw = () => {                                  // tileNow, without the DOM
+  const draw = () => {
     S.had = !!S.tree; const keys = [...branch, ...win].filter(k => open.has(k)); let refit = false;
     for (const t of ["col", "tree"]) f.tLeaves(S[t]).forEach(l => { if (l.k !== "chat" && !keys.includes(l.k) && f.tLeave(S, l.k, S.mem)) refit = true; });
     keys.forEach(k => { if (f.tJoin(S, k, S.mem)) refit = true; });

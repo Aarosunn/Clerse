@@ -49,9 +49,7 @@ impl Live {
         let n = (self.model.message(node))
             .filter(|n| n.role == clerse_protocol::Role::Assistant)
             .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)?;
-        let edited = (n.content.display_text.as_ref())
-            .filter(|e| !e.is_empty() && !self.ui.reply_show_orig.contains(&n.id));
-        Some(edited.unwrap_or(&n.content.text).clone())
+        Some(super::versions::reply_text(n, &self.ui.reply_show_orig))
     }
 }
 
@@ -189,7 +187,6 @@ impl Workbench {
         })
     }
 
-    /// `false`: another one is open, or the message is not drawn.
     pub(super) fn editor_back(
         &mut self,
         node: NodeId,

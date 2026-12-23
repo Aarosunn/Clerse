@@ -14,7 +14,6 @@ target=$(realpath -m "${CARGO_TARGET_DIR:-$root/.target}")
 copy=$target/gpui-tests/crates/vendor/gpui
 mkdir -p "$copy" "$target/gpui-tests/crates/vendor/taffy"
 ln -sfn "$root/crates/clerse-ui" "$target/gpui-tests/crates/clerse-ui"
-# By content, and with the time of the copy: with the file's own, cargo would miss a change older than its last build.
 rsync -rlpc --delete --exclude=/Cargo.toml --exclude=/Cargo.lock --exclude=/Cargo.lock.app "$root/crates/vendor/gpui/" "$copy/"
 rsync -rlpc --delete "$root/crates/vendor/taffy/" "$target/gpui-tests/crates/vendor/taffy/"
 manifest=$(cat "$root/crates/vendor/gpui/Cargo.toml" && printf '\n[workspace]\n\n[patch.crates-io]\ntaffy = { path = "../taffy" }\n')

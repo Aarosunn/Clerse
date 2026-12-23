@@ -1,6 +1,3 @@
-//! Settings > Permissions, "Folders' own Claude settings": a click on a folder's answer reaches a real
-//! daemon, and the next process in that folder starts without its settings, or with them again.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -17,7 +14,6 @@ use crate::state::Model;
 /// The flags that leave a folder's settings out (ADR 0032).
 const LEFT_OUT: &str = "--setting-sources user";
 
-/// The command lines of the turns so far, once there are `n`.
 fn turns(log: &Path, n: usize) -> Vec<String> {
     let end = Instant::now() + Duration::from_secs(10);
     loop {
@@ -37,7 +33,6 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     let (folder, log) = (dir.path().join("proj"), dir.path().join("log"));
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join(".mcp.json"), "{}").unwrap();
-    // It writes down how it was started, and ends: the turn fails, which is enough here.
     let claude = dir.path().join("claude");
     let script = format!(
         "#!/bin/sh\necho \"$*\" | tr '\\n' ' ' >> '{0}'\necho >> '{0}'\n",
@@ -68,7 +63,6 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
             attachments: vec![],
         });
     };
-    // The user's yes on the card.
     let shown = c.call(Call::FolderGet {
         project_id,
         driver: Driver::Claude,

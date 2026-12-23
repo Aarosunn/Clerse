@@ -1,11 +1,9 @@
 use super::lines::Line;
 use crate::drivers::json::is_whole;
-use crate::drivers::process::{
-    AbortOnDrop, KillTree, MAX_LINE_BYTES, Read, STDERR_TAIL_BYTES, read_line,
-};
-use std::sync::{Arc, Mutex};
+use crate::drivers::process::{AbortOnDrop, KillTree, MAX_LINE_BYTES, Read, StderrTail, read_line};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
@@ -26,7 +24,7 @@ pub(crate) struct Live {
     sent: u64,
     pub taken: watch::Receiver<u64>,
     pub lines: mpsc::Receiver<Printed>,
-    tail: Arc<Mutex<Vec<u8>>>,
+    tail: StderrTail,
     stderr_task: AbortOnDrop,
     writer: AbortOnDrop,
     _pump: AbortOnDrop,
@@ -38,22 +36,9 @@ impl Live {
         let tree = KillTree::new(&child);
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-
-        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let tail_w = tail.clone();
-        let stderr_task = AbortOnDrop(tokio::spawn(async move {
-            let mut buf = [0u8; 1024];
-            while let Ok(n) = stderr.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
-                t.drain(..excess);
-            }
-        }));
+        let stderr = child.stderr.take().expect("piped");
+        let tail = StderrTail::default();
+        let stderr_task = AbortOnDrop(tail.keep(stderr));
         let (tx, mut rx) = mpsc::unbounded_channel::<Line>();
         let (took, taken) = watch::channel(0);
         let writer = AbortOnDrop(tokio::spawn(async move {
@@ -133,8 +118,7 @@ impl Live {
 
     pub(crate) async fn stderr_tail(&mut self) -> String {
         let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.stderr_task.0).await;
-        let t = self.tail.lock().unwrap_or_else(|e| e.into_inner());
-        String::from_utf8_lossy(&t).trim().to_owned()
+        self.tail.text().trim().to_owned()
     }
 }
 

@@ -1,6 +1,3 @@
-//! Shared by the test files: `Env` (a daemon on a temp dir with a fake `claude`), `Client` (a
-//! socket connection), fixture line builders, and helpers more than one file uses.
-
 use clerse_daemon::{Config, Handle, guard_with, start};
 use clerse_protocol::{
     ErrorCode, Event, Node, NodeStatus, Outcome, Request, Response, ServerMsg, ToolPermission,
@@ -22,12 +19,10 @@ pub struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
     pub codex_bin: Option<PathBuf>,
-    /// Found once it is there.
     pub agy_bin: Option<PathBuf>,
 }
 
 impl Env {
-    /// The fake's variables go in the script: the tests of one process run in parallel.
     pub async fn new(fixture: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
@@ -37,7 +32,6 @@ impl Env {
         Env::build(dir, &path, "").await
     }
 
-    /// Same, with `FAKE_CLAUDE_CONTEXT` set: the answer to `get_context_usage` (a path, or `silent`).
     pub async fn with_context(fixture: &str, context: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
@@ -47,7 +41,6 @@ impl Env {
         Env::build(dir, &path, &format!("FAKE_CLAUDE_CONTEXT='{context}'")).await
     }
 
-    /// Fresh processes replay `fixture`; one started with `--resume` replays `resumed`.
     pub async fn with_resumed(fixture: &str, resumed: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
@@ -60,8 +53,6 @@ impl Env {
         Env::build(dir, &path(fixture), &extra).await
     }
 
-    /// `fixture` for turns, `aside` for side questions (spawns with `--permission-prompts`);
-    /// `extra` is more env for the fake (for example `FAKE_CLAUDE_DELAY_MS='400'`).
     pub async fn with_aside(fixture: &str, aside: &str, extra: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
@@ -148,8 +139,6 @@ impl Env {
         }
     }
 
-    /// The CLI's next processes use more than 4 MB, held by something they start; alone they use
-    /// little. The file returned is there once one holds it.
     pub fn cli_holds_memory(&self) -> PathBuf {
         let cli = self.dir.path().join("claude.sh");
         let ready = self.dir.path().join("ready");
@@ -183,7 +172,6 @@ pub struct Client {
     pub lines: Lines<BufReader<OwnedReadHalf>>,
     pub wr: OwnedWriteHalf,
     pub next_id: u64,
-    /// Events read while waiting for a response, kept for `wait_event`.
     pub events: VecDeque<Event>,
 }
 
@@ -224,7 +212,6 @@ impl Client {
         }
     }
 
-    /// Sends all `calls` at once: what they gave, in this order.
     pub async fn burst(&mut self, calls: &[(&str, Value)]) -> Vec<Value> {
         let first = self.next_id;
         self.next_id += calls.len() as u64;
@@ -253,7 +240,6 @@ impl Client {
             .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
     }
 
-    /// Returns the first event matching `pred`, discarding earlier ones.
     pub async fn wait_event(&mut self, pred: impl Fn(&Event) -> bool) -> Event {
         while let Some(e) = self.events.pop_front() {
             if pred(&e) {
@@ -269,7 +255,6 @@ impl Client {
         }
     }
 
-    /// Add the project, subscribe, and return (project_id, root draft node id).
     pub async fn setup(&mut self, proj: &Path) -> (i64, i64) {
         let p = self.call("project.add", json!({"path": proj})).await;
         let pid = p["id"].as_i64().unwrap();
@@ -279,7 +264,6 @@ impl Client {
         (pid, root["id"].as_i64().unwrap())
     }
 
-    /// turn.send, then wait for its Result. Returns the assistant node id.
     pub async fn turn(&mut self, node_id: i64, prompt: &str) -> i64 {
         let started = self
             .call("turn.send", json!({"node_id": node_id, "prompt": prompt}))
@@ -303,7 +287,6 @@ impl Client {
         (started["user_node"]["id"].as_i64().unwrap(), aid)
     }
 
-    /// `turn.resend` with these params, until its reply is there: (message, reply).
     pub async fn resent(&mut self, params: Value) -> (i64, i64) {
         let started = self.call("turn.resend", params).await;
         let [user, reply] =
@@ -341,7 +324,6 @@ impl Client {
 }
 
 impl Env {
-    /// `CLAUDE_CODE_TASK_LIST_ID` of the n-th `claude` process this env started (0-based).
     pub fn task_list(&self, n: usize) -> String {
         self.log()
             .lines()
@@ -351,7 +333,6 @@ impl Env {
             .to_owned()
     }
 
-    /// The argv line of the n-th `claude` process this env started (0-based).
     pub fn argv(&self, n: usize) -> String {
         self.log()
             .lines()
@@ -440,7 +421,6 @@ pub fn last_stdin(env: &Env) -> String {
         .to_owned()
 }
 
-/// Two turns: root U0 -> A1 -> U2 -> A2. Returns (pid, a1, u2).
 pub async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "first").await;
@@ -480,7 +460,6 @@ impl Client {
     }
 }
 
-/// 8 bytes of a PNG header: valid base64, not a real picture (the fake CLI does not decode it).
 pub const PNG_B64: &str = "iVBORw0KGgo=";
 
 impl Client {
@@ -498,8 +477,6 @@ impl Client {
     }
 }
 
-/// From now on every CLI that the script `cli` starts has a command running as `claude` runs its own: in
-/// a session of its own, so not in the CLI's process group.
 pub fn give_command(cli: &Path) {
     let script = std::fs::read_to_string(cli).unwrap();
     let run =
