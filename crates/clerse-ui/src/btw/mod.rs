@@ -214,13 +214,18 @@ fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
 
 /// The first line of an answer, for the row that is shut: its words without the markdown signs.
 fn answer_line(r: &HistoryRow) -> String {
-    // A row holds 80 characters: far less than this, whatever signs and links are between them.
-    let cut = r.answer.char_indices().nth(2000);
-    let start = &r.answer[..cut.map_or(r.answer.len(), |(i, _)| i)];
-    let line = (answer_blocks(start, r.failed, true).iter())
+    answer_start(&r.answer, r.failed, 80)
+}
+
+/// The words of the first line of an answer, at most `max` characters. `plain`: it has no markdown.
+pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
+    // Far more than `max`, whatever signs and links are between the words.
+    let cut = answer.char_indices().nth(max * 25);
+    let start = &answer[..cut.map_or(answer.len(), |(i, _)| i)];
+    let line = (answer_blocks(start, plain, true).iter())
         .map(ui::block_text)
         .find(|t| !t.trim().is_empty());
-    first_line(line.as_deref().unwrap_or(start), 80)
+    first_line(line.as_deref().unwrap_or(start), max)
 }
 
 /// The note "Pin to View" makes: the question as its title, question and answer as text.
