@@ -569,7 +569,8 @@ pub fn start<P: Peer>(
 }
 
 struct Process {
-    tree: KillTree, // before the child, see there
+    /// Before the child, which alone is killed when it is dropped: then nobody knows its children.
+    tree: KillTree,
     child: Child,
     writer: JoinHandle<()>,
     reader: JoinHandle<()>,

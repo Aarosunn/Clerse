@@ -151,7 +151,7 @@ impl Model {
         }
     }
 
-    /// Also for a node just made: ids are used again after a purge.
+    /// Also for a node just made: a new database counts from 1 again.
     pub(super) fn mode_not_due(&mut self, head: NodeId) {
         self.picked_mode.due.remove(&head);
     }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub use super::lost::Of;
 pub use super::lost_answers::LostAnswer;
 
-/// By id and when it was made: ids are used again after a purge.
+/// By id and when it was made: a new database counts from 1 again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
     pub id: i64,

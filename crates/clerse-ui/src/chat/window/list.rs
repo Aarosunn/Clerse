@@ -239,9 +239,8 @@ fn long_reply(it: &Item) -> Option<&Blocks> {
 }
 
 /// gpui settles the scroll offset when it lays the list out, and asks for no further draw. Placed
-/// after the list, this sees where it landed: `margin` or more from the plan, blanks may be in
-/// view, so the window draws once more; not when it landed the same the last time, or it would for
-/// ever.
+/// after the list, this draws the window once more if it landed `margin` or more from the plan, where
+/// blanks may show; not twice for the same landing, or it would for ever.
 fn redraw_after_jump(
     scroll: ScrollHandle,
     planned: Pixels,

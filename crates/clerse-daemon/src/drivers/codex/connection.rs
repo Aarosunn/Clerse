@@ -211,9 +211,8 @@ impl Connection {
     }
 
     /// After an error other than [`Error::AskGone`] and [`Error::Closed`] the ask is still open. A
-    /// yes is looked at again when it is written: not after a Stop, and not if the ask is another
-    /// one by then ([`State::ask_again`]). It cannot tell whether a card could show all that
-    /// `Allow` allows: call `Session::answer`.
+    /// yes does not go out after a Stop, nor for an ask that has changed by then
+    /// ([`State::ask_again`]). Only `Session::answer` knows whether a card showed all it allows.
     pub(in crate::drivers::codex) async fn answer(
         &self,
         thread: &str,

@@ -3,7 +3,7 @@
 -- next one as 0002, never edit a released file.
 --
 -- Ids are SQLite integers, times are unix ms UTC, enums are the protocol's snake_case names.
--- "Soft" rows carry `deleted_at` and stay until `purge_deleted`.
+-- "Soft" rows carry `deleted_at` and stay.
 
 -- Marks the file as ours, so another program's database (or a v0.1.0 one) is refused, not used.
 PRAGMA application_id = 0x436C7273; -- "Clrs"
@@ -67,7 +67,7 @@ CREATE TABLE nodes (
     updated_at        INTEGER NOT NULL,
     deleted_at        INTEGER NULL,        -- a deleted node hides its whole subtree
     -- The highest node id when it was deleted: orders the deletion against node creation
-    -- without the wall clock (window rule 4, `data/store/clear.rs`).
+    -- without the wall clock (`forked_off` in `data/store/clear/window.rs`).
     deleted_seq       INTEGER NULL
 );
 CREATE INDEX nodes_by_project ON nodes(project_id);
@@ -194,7 +194,7 @@ CREATE TABLE agents (
 );
 CREATE INDEX agents_by_chat ON agents(chat_id);
 
--- Commands left running in the background by a reply (ADR 0026). Row P6 fills it.
+-- Commands left running in the background by a reply (ADR 0026).
 CREATE TABLE shells (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id     INTEGER NOT NULL REFERENCES projects(id),

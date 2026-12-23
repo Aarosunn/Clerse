@@ -73,7 +73,6 @@ pub struct WindowPath {
     pub stands: bool,
 }
 
-///
 /// One statement for the whole way: a turn walks its chat several times.
 pub(in crate::data::store) const WINDOW_UP: &str = concat!(
     "WITH RECURSIVE up(parent_id, first, replaced, user) AS (

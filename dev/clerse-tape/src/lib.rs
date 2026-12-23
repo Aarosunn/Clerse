@@ -1,16 +1,9 @@
 //! Record and replay the daemon's NDJSON socket, so UI work needs no live `claude`.
 //!
-//! # Tape format
-//! NDJSON, one object per line:
-//!
-//! ```text
-//! {"t": 120, "dir": "c2d", "msg": {"id":1,"method":"project.list","params":{}}}
-//! {"t": 124, "dir": "d2c", "msg": {"id":1,"result":[]}}
-//! ```
-//!
-//! `t` is milliseconds since the first message on the tape, `dir` is `c2d` (client to daemon)
-//! or `d2c` (daemon to client), `msg` is the original JSON message, unchanged but for
-//! what the files of a folder hold (`folder.get`): that can be a secret.
+//! A tape is NDJSON, one message per line, `t` in ms since the first; `dir` is `c2d` (client to daemon)
+//! or `d2c`:
+//! `{"t": 120, "dir": "c2d", "msg": {"id":1,"method":"project.list","params":{}}}`
+//! `msg` is unchanged but for what the files of a folder hold (`folder.get`): that can be a secret.
 
 mod drive;
 mod play;
