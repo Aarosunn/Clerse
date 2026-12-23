@@ -324,8 +324,11 @@ impl Workbench {
                 self.sync(cx);
             }
             Source::Live(l) => {
-                // The model's selection moves to the window's last message; derive follows.
-                if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
+                // The model's selection moves to the window's last message; derive follows. A window
+                // that shows none (a new branch, a cleared chat) has its line all the same.
+                let node = last.and_then(|c| l.node_of_item.get(&c).copied());
+                let end = || l.model.line_of(id as NodeId).map(|line| line.tip);
+                if let Some(n) = node.or_else(end) {
                     l.model.select(Some(n));
                     l.dirty = true;
                     self.clicked = true;
@@ -333,6 +336,17 @@ impl Workbench {
                 }
             }
         }
+    }
+
+    /// Window `id` is the selected one, or will be once the scene has followed the selection.
+    fn is_selected(&self, id: WinId) -> bool {
+        let shown = self.scene.selected == Some(id);
+        self.live_ref().map_or(shown, |l| {
+            match l.model.live_selected().and_then(|n| l.win_of_node.get(&n)) {
+                Some(win) => *win == id,
+                None => shown,
+            }
+        })
     }
 
     /// Scroll window `w` so item `i` is visible.
@@ -569,9 +583,13 @@ impl Workbench {
             }
             WinEvent::Type(id) => {
                 self.win_event(WinEvent::Select(id), window, cx);
-                let input = self.input.read(cx).focus.clone();
-                window.focus(&input);
-                self.adopt_focus(window, cx);
+                // There is one box, the selected window's: were that another one, the words would
+                // go to its chat.
+                if self.is_selected(id) {
+                    let input = self.input.read(cx).focus.clone();
+                    window.focus(&input);
+                    self.adopt_focus(window, cx);
+                }
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),

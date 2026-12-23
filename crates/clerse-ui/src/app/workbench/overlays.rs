@@ -98,6 +98,7 @@ impl Workbench {
                 rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                tiles: &shown.views,
                 flying: &shown.flying,
                 screen: c,
                 stream: lit,

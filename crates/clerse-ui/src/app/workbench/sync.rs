@@ -662,6 +662,11 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
+            // A box that is left keeps showing its words, as each window's own field does on the page.
+            let draft = (self.drafts.get(&line).filter(|_| !full))
+                .map(|d| d.text.as_str())
+                .filter(|t| !t.is_empty());
+            let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
             let queue = self.queue.paragraphs(line);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
@@ -773,6 +778,10 @@ impl Workbench {
                 }
                 if t.turn_times != turn_times {
                     t.turn_times = turn_times;
+                    changed = true;
+                }
+                if t.draft != draft {
+                    t.draft = draft;
                     changed = true;
                 }
                 if t.queue != queue {
