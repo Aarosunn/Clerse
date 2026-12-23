@@ -11,6 +11,7 @@
 #   sampler    a sampler that ended early is a fault of the session
 #   map        an element that is not drawn is gone; without a map, or with a dead app, nothing is
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
+#   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -103,5 +104,31 @@ seen = [growth(), growth(memory=1), growth(files=1), growth(failed=3), growth(me
 if seen != [0, 0, 1, 1, 1]:
     sys.exit(f"FAIL growth: faults named {seen}, not [0, 0, 1, 1, 1]")
 print("PASS growth")
+PY
+
+python3 - "$root/dev/scripts/lib" <<'PY' || failed=1
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import daemon_client
+
+with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as target:
+    (Path(repo) / ".target/debug").mkdir(parents=True)
+    (Path(repo) / ".target/debug/clerse-daemon").touch()
+    daemon_client.REPO_ROOT = Path(repo)
+    os.environ["CARGO_TARGET_DIR"] = target
+    try:
+        stale = daemon_client.find_binaries()
+    except FileNotFoundError:
+        stale = None
+    (Path(target) / "debug").mkdir()
+    (Path(target) / "debug/clerse-daemon").touch()
+    built = daemon_client.find_binaries()[0]
+if stale or built != Path(target) / "debug/clerse-daemon":
+    sys.exit(f"FAIL binaries: took {stale or built}, not the build of CARGO_TARGET_DIR")
+print("PASS binaries")
 PY
 exit "$failed"
