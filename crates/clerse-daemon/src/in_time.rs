@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-/// Does `work`, which waits for files or for the store. The daemon has two threads for all its tasks:
-/// another one takes over what this one would have done meanwhile. Not in a runtime of one thread (a
-/// test's), where nobody could.
+/// The daemon has two threads for all its tasks: another one takes over what this one would have done
+/// meanwhile. In a runtime of one thread (a test's) nobody could.
 pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
     let is_of_many = |h: Handle| h.runtime_flavor() == RuntimeFlavor::MultiThread;
     match Handle::try_current().is_ok_and(is_of_many) {
@@ -36,16 +35,15 @@ pub(crate) struct Late(Arc<AtWork>);
 
 #[derive(Default)]
 struct AtWork {
-    /// The folders that somebody works for. True: it takes too long, and nobody waits for it any more.
+    /// Those somebody works for. True: it takes too long, and nobody waits for it any more.
     folders: Mutex<HashMap<PathBuf, bool>>,
     news: Condvar,
 }
 
 impl Late {
-    /// Does `work` for `folder` on a thread of its own and waits for `limit` at most, and before that as
-    /// long for other work there. `None`: that was not enough, or is known not to be since the last time.
-    /// `work` gets a flag that says when to stop. The thread is none of tokio's for blocking work: those
-    /// are waited for when the daemon ends.
+    /// One work at a time for each folder. `None`: `limit` was not enough, or is known not to be since the
+    /// last time. `work` gets a flag that says when to stop. Not on tokio's threads for blocking work:
+    /// those are waited for when the daemon ends.
     pub fn run<T: Send + 'static>(
         &self,
         folder: &Path,
@@ -80,7 +78,7 @@ impl Late {
         let thread = std::thread::Builder::new().name("folder".into());
         thread
             .spawn(move || {
-                // Goes after `tx`, also when the work panics: while that is there, this is too.
+                // Goes after `tx`, also when the work panics.
                 let _one = one;
                 let tx = tx;
                 let _ = tx.send(work(its));

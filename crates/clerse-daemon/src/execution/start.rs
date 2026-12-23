@@ -85,8 +85,6 @@ pub fn start_turn(
     begin_turn(app, asked)
 }
 
-/// Start a turn as a brand-new window `branch` under `parent_id` (used by `aside.branch`'s
-/// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,

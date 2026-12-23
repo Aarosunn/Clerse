@@ -32,7 +32,6 @@ case "$cmd" in
   run)
     x=$(( $1 * s )); y=$(( $2 * s )); dir=$3
     if [ "$dir" = h ]; then crop="x1+0+$y"; at=$x; else crop="1x+$x+0"; at=$y; fi
-    # One call: dump the row or column, then count equal neighbours around the point.
     magick "$png" -alpha off -crop "$crop" +repage -depth 8 txt:- | awk -v at="$at" -v s="$s" '
       NR > 1 { c[n++] = $3 }
       END {

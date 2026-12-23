@@ -21,10 +21,10 @@ shot card
 
 click_on "folder-later-$chat0"
 wait_gone "folder-yes-$chat0" || fail "Not now: the card stays"
-shot not-now                                       # the message is in the text box again
+shot not-now
 keys -k Return
 wait_for "folder-yes-$chat0" || fail "the message sent again does not ask again"
-sleep 0.7  # for 0.6 s after the card appears a click does not count (state::MODAL_GRACE_MS)
+sleep 0.7
 click_on "folder-yes-$chat0"
 until_ok $patience answered first || fail "Yes: the message did not go out once"
 wait_gone "folder-yes-$chat0" || fail "Yes: the card stays"

@@ -12,12 +12,10 @@ from pathlib import Path
 
 
 def gen_stream(out_path: Path) -> None:
-    """Write a deterministic ~4000-token Claude stream-json fixture for clerse-fake-claude."""
     sid = "perf-stream-4000"
     msg_id = "msg_perf_stream_4000"
     chunks: list[str] = []
 
-    # 800 chunks * ~5 tokens/chunk = ~4000 tokens of realistic markdown + Rust code blocks.
     for i in range(800):
         mod = i % 20
         if mod == 0:
@@ -162,12 +160,10 @@ def gen_stream(out_path: Path) -> None:
             fh.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
 
-# Work per frame, counted by the app (`app::stats::Counts`): unlike time, the same under any load.
 COUNTS = ("views", "layouts", "shapes", "glyphs", "primitives", "allocs")
 
 
 def _counts_per_frame(counts: dict | None) -> dict | None:
-    """Mean of each count per drawn frame."""
     if not counts or not counts["draws"]["total"]:
         return None
     draws = counts["draws"]["total"]
@@ -195,7 +191,6 @@ def _fmt_frame(entry: dict | None) -> str:
 
 
 def aggregate(out_path: Path, specs: list[str]) -> None:
-    """Aggregate per-run JSON files into median-per-scenario JSON and print summary table."""
     scenarios: dict[str, dict] = {}
     order: list[str] = []
 
@@ -303,7 +298,6 @@ def pack_run(
     daemon_hwm: str,
     elapsed_s: float,
 ) -> None:
-    """Combine one run's RSS/HWM readings and CLERSE_FRAME_STATS JSON into one run JSON."""
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     render = stats.get("render_ms") or {}
     gap = stats.get("gap_ms")

@@ -99,8 +99,8 @@ impl Store {
         Ok(())
     }
 
-    /// Where the CLI writes the output of shell `id`, and the end of it that was kept. No place for one
-    /// that has ended: what it wrote could not be read ([`ShellEnd::tail`]).
+    /// The CLI's output file, and the end of the output that was kept. No file: the shell has
+    /// ended, and its output could not be read ([`ShellEnd::tail`]).
     pub fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
         self.db().query_row(
             "SELECT CAST(output_file AS BLOB), tail FROM shells WHERE id = ?1",

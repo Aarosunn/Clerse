@@ -82,8 +82,9 @@ pub struct Live {
     pub data_dir: String,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<clerse_protocol::FolderAnswered>,
-    /// `global/questions_wait`; None = the daemon default, yes.
+    /// `None`: the daemon's default, yes.
     pub questions_wait: Option<bool>,
+    /// "continue" or "stop"; `None`: the daemon's default.
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,

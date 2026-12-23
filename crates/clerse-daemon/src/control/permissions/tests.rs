@@ -15,8 +15,6 @@ fn only_stop_stops_the_turn_on_a_timeout() {
     assert_eq!(on_timeout(None), OnTimeout::Continue);
     assert_eq!(on_timeout(Some(json!("continue"))), OnTimeout::Continue);
     assert_eq!(on_timeout(Some(json!("stop"))), OnTimeout::Stop);
-    // Anything else (a value written around `settings.set`) keeps going: never a guess
-    // that stops work.
     assert_eq!(on_timeout(Some(json!("STOP"))), OnTimeout::Continue);
     assert_eq!(on_timeout(Some(json!(true))), OnTimeout::Continue);
 }
@@ -50,7 +48,6 @@ fn test_app() -> (tempfile::TempDir, Arc<App>, ProjectId, NodeId, NodeId) {
     (dir, App::for_test(store), proj.id, root.id, asst.id)
 }
 
-/// The computer slept through the deadline: the wall clock is past it, tokio's is not.
 #[tokio::test]
 async fn a_deadline_passed_while_the_computer_slept_ends_the_wait() {
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -62,7 +59,6 @@ async fn a_deadline_passed_while_the_computer_slept_ends_the_wait() {
     assert!(!wait_for_deadline(HOUR, || 0, || false).await, "answered");
 }
 
-/// The computer slept through the deadline, and a click comes before the timer has looked.
 #[tokio::test]
 async fn an_answer_after_the_deadline_is_too_late() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -84,7 +80,6 @@ async fn an_answer_after_the_deadline_is_too_late() {
     assert_eq!(app.store.allow_rules().unwrap(), []);
 }
 
-/// What the turn gets next: the outcome for its node, and the line Claude would read.
 fn next(turn: &mut UnboundedReceiver<Decided>) -> (Option<PermUpdate>, Option<String>) {
     let decided = turn.try_recv().expect("the turn is told");
     let line = |v| crate::drivers::claude::answer_line("r", json!({}), v);
@@ -113,8 +108,6 @@ fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
     }
 }
 
-/// Who has the session stops its turn, or says the no (`execution::turn`, `execution::pool`). Not
-/// the bridge: the turn that runs in the window can be one of another process.
 #[tokio::test]
 async fn deny_and_stop_goes_to_who_has_the_session_with_the_no_to_say() {
     let (_dir, app, pid, root, asst) = test_app();
@@ -136,7 +129,7 @@ async fn deny_and_stop_goes_to_who_has_the_session_with_the_no_to_say() {
         on_timeout_expired(&app, &id, deadline - 1);
         assert!(turn_rx.try_recv().is_err(), "not yet");
         on_timeout_expired(&app, &id, deadline);
-        on_timeout_expired(&app, &id, deadline); // answered by now
+        on_timeout_expired(&app, &id, deadline);
         let decided = turn_rx.try_recv().expect("the turn is told");
         assert!(turn_rx.try_recv().is_err(), "once");
         assert_eq!(decided.stop, stops);
@@ -172,7 +165,6 @@ async fn a_flood_of_requests_is_refused_past_a_limit() {
     }
     assert_eq!(refused, 10_000 - MAX_OPEN);
 
-    // Another chat is not held up, and a place that is free again is used.
     let first = app.perms.pending()[0].request_id.clone();
     let (other, _turn) = unbounded_channel();
     on_request(&app, pid, asst, other, ask(10_000));
@@ -182,7 +174,6 @@ async fn a_flood_of_requests_is_refused_past_a_limit() {
     assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
 }
 
-/// How long the user has then cannot be read: the setting stays as it was, and so does the question.
 #[tokio::test]
 async fn a_setting_that_cannot_reach_the_open_questions_is_not_stored() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -206,7 +197,6 @@ async fn a_setting_that_cannot_reach_the_open_questions_is_not_stored() {
     assert!(deadline().is_some());
 }
 
-/// How long the user has cannot be read: nobody is asked, and the request is denied.
 #[tokio::test]
 async fn a_request_whose_time_cannot_be_read_is_denied() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -230,8 +220,6 @@ async fn a_request_whose_time_cannot_be_read_is_denied() {
     assert_eq!(app.perms.pending().len(), 1);
 }
 
-/// In either mode a `control_request` the CLI sends goes through the permission bridge, never
-/// answered by the daemon for the user.
 #[tokio::test]
 async fn auto_and_bypass_control_requests_go_through_the_bridge() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -291,15 +279,12 @@ async fn an_ask_the_cli_takes_back_leaves_no_card_and_gets_no_answer() {
             if *outcome == Some(PermissionOutcome::Cancelled))
     });
     assert!(told, "every client drops the card");
-    // A late click, and saying it again, do nothing.
     let late = respond(&app, &public, Decision::Allow, None, None);
     assert_eq!(late.unwrap_err().code, ErrorCode::NotFound);
     withdraw(&app, id);
     assert!(turn_rx.try_recv().is_err());
 }
 
-/// The daemon holds the line itself: a client that offers more than the request takes is
-/// refused, and the request keeps waiting.
 #[tokio::test]
 async fn an_answer_is_never_more_than_the_request_takes() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -338,7 +323,6 @@ async fn an_answer_is_never_more_than_the_request_takes() {
     }
 }
 
-/// The whole way from a decision to what Claude reads: a yes is for this one call.
 #[test]
 fn a_verdict_is_one_line_for_one_request() {
     let read = |say| -> Value {
@@ -386,8 +370,6 @@ fn a_verdict_is_one_line_for_one_request() {
     }
 }
 
-/// A background agent asks: the end of the turn closes the reply's own requests only, and an
-/// answer that crosses with it is not lost.
 #[tokio::test]
 async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -417,7 +399,6 @@ async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
     assert!(of("tu_agent's second").is_some());
     let decided = asks.decided().await.unwrap();
     assert!(decided.verdict.is_some(), "still to be said to the CLI");
-    // The session is over before anybody takes this one: it was never said.
     let second = of("tu_agent's second").unwrap();
     respond(&app, &second, Decision::Allow, None, None).unwrap();
     drop(asks);
@@ -437,7 +418,6 @@ fn question(request_id: &str) -> Ask {
     }
 }
 
-/// One that hides an approval, or asks for a secret.
 fn only_to_decline(request_id: &str) -> Ask {
     Ask {
         allow: Allow::No,
@@ -449,8 +429,6 @@ fn set_wait(app: &Arc<App>, waits: bool) {
     set_questions_wait(app, &json!(waits)).unwrap();
 }
 
-/// A question waits unless the user said otherwise. Not one of an agent the daemon runs: nobody may
-/// look there, and a reply waits for that agent. A request for a permission never waits.
 #[tokio::test]
 async fn only_a_question_of_a_chat_waits() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -475,7 +453,6 @@ async fn only_a_question_of_a_chat_waits() {
     assert!(!has_deadline(question("q")));
 }
 
-/// The setting reaches the questions that are open, and every client hears the new deadline.
 #[tokio::test]
 async fn an_open_question_follows_the_setting_at_once() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -517,13 +494,11 @@ async fn an_open_question_follows_the_setting_at_once() {
     set_wait(&app, true);
     assert_eq!(told(), Some((id.clone(), None, None)));
     assert_eq!((asked().deadline_ms, asked().counts_from), (None, None));
-    // The timer of the deadline it had.
     on_timeout_expired(&app, &id, to);
     assert!(turn.try_recv().is_err());
     assert_eq!(app.perms.pending()[0], command, "a permission is as it was");
 }
 
-/// Never a bare no, never an answer in the user's place, and never "deny and stop".
 #[tokio::test]
 async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -542,8 +517,6 @@ async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
     assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::Away));
 }
 
-/// It asks for a permission, so it ends as one: a plain no that leaves nothing to the CLI, and the
-/// setting for a timeout holds.
 #[tokio::test]
 async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
     let (_dir, app, pid, _root, asst) = test_app();
@@ -562,7 +535,6 @@ async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
     }
 }
 
-/// The user believed it was set, and was asked again.
 #[tokio::test]
 async fn an_always_that_cannot_be_stored_allows_once_and_says_so() {
     let (dir, app, pid, _root, asst) = test_app();
@@ -590,7 +562,6 @@ async fn an_always_that_cannot_be_stored_allows_once_and_says_so() {
     assert_eq!(reason, "allowed");
 }
 
-/// "Deny and stop" was read as "deny and go on".
 #[tokio::test]
 async fn a_turn_stops_when_it_cannot_be_read_whether_it_should() {
     let (_dir, app, pid, _root, asst) = test_app();

@@ -214,7 +214,7 @@ pub(crate) fn set_mode(
     })
 }
 
-/// The processes that idle in window `head`, by their id in the pool. Err: that of one cannot be told.
+/// By their id in the pool. Err: the purpose of one cannot be told.
 pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, RpcError> {
     let mut there = vec![];
     // The pool's lock is free again before the store is asked.
@@ -226,6 +226,7 @@ pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, Rp
     Ok(there)
 }
 
+/// The caller holds [`App::mode_changes`].
 fn put(
     app: &Arc<App>,
     project: ProjectId,
@@ -246,7 +247,6 @@ fn put(
         .set_setting(&scope(head), SETTING_KEY, &val)
         .map_err(internal)?;
 
-    // Snapshot first: the pool's mutex and the store's are never nested.
     for (id, purpose) in idle {
         if purpose != (Purpose::Chat { mode }) {
             app.live.expire(id);

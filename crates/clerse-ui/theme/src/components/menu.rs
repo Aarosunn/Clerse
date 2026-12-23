@@ -76,10 +76,7 @@ pub fn settings_card() -> Div {
         .flex_col()
 }
 
-/// Setting row (68 px): title and description at the left, the control at the right. A description too
-/// long for one line wraps beside the control, which keeps its size. Rows go in a
-/// [`settings_card`]; `last` drops the divider. `focused` (the keys are on it) is a faint fill,
-/// rounded, with the divider hidden (menu.css `.pm .srow.focus`).
+/// Goes in a [`settings_card`]. `last` drops the divider. `focused`: the keys are on it.
 pub fn setting_row(
     title: &str,
     description: &str,

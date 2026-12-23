@@ -1,7 +1,6 @@
-//! Answers with the user's words in them that the daemon has not said it has, because the
-//! connection broke or it refused them. While the request may still wait, the words stay with it:
-//! its card has them when the daemon lists it again. If the request is gone, the message that asked
-//! tells how it ended: words that arrived are done with, and the others go to the chat's text box.
+//! Answers in the user's words that did not arrive as far as anybody knows. They stay with their
+//! request while it can still wait. Once it is gone, the message that asked tells whether the
+//! daemon had them.
 
 use clerse_protocol::{Call, Decision, NodeStatus, PermissionOutcome, PermissionRequest};
 
@@ -10,25 +9,21 @@ use super::Model;
 pub(super) struct LostAnswer {
     request: PermissionRequest,
     decision: Decision,
-    /// The reason of a no, as it was sent.
     reason: Option<String>,
-    /// All the user wrote in it.
+    /// All the user wrote in it, also in answers to questions.
     words: String,
-    /// It went out whole: the daemon can have it.
+    /// It went out whole, so the daemon can have it.
     written: bool,
 }
 
-/// What became of a lost answer whose request waits no more.
 enum Fate {
-    /// The daemon had it, or nothing tells.
     Done,
     NotThere,
-    /// The request ended, and its message does not say how yet.
+    /// The daemon tells that a request ended before its message says how.
     Open,
 }
 
 impl Model {
-    /// `call` answers a request that is here, and did not arrive as far as anybody knows.
     pub(super) fn keep_lost_answer(&mut self, call: &Call) {
         let Call::PermissionRespond {
             request_id: id,
@@ -53,7 +48,6 @@ impl Model {
         }
     }
 
-    /// `call` was written before the connection broke.
     pub(super) fn lost_answer_written(&mut self, call: &Call) {
         if let Call::PermissionRespond { request_id, .. } = call
             && let Some(lost) = self.lost_answers.get_mut(request_id)
@@ -62,13 +56,10 @@ impl Model {
         }
     }
 
-    /// Whether the daemon can have the lost answer to request `id`.
     pub(super) fn may_have_arrived(&self, id: &str) -> bool {
         self.lost_answers.get(id).is_some_and(|lost| lost.written)
     }
 
-    /// Lost answers whose requests are gone, once the daemon has listed on this connection what waits
-    /// and the messages that asked.
     pub(super) fn settle_lost_answers(&mut self) {
         let subscribed = |c: &Call| matches!(c, Call::EventsSubscribe { .. });
         if self.lost_answers.is_empty() || !self.listed.iter().any(subscribed) {

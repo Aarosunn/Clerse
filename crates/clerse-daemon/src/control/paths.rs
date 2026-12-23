@@ -16,9 +16,8 @@ const LIMIT: Duration = Duration::from_secs(1);
 
 const UNSEEN: &str = "Clerse could not see where this path leads";
 
-/// Puts what the paths of an edit do not say before the other details of `ask`. `folder`: where the
-/// chat works. Its turn waits for this, so that what the CLI says stays in order. `looking`: one look at
-/// a time in each folder.
+/// Puts what the paths of an edit do not say before the other details of `ask`. Its turn waits for
+/// this, so that what the CLI says stays in order.
 pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     let paths = edited(ask);
     let Some((first, _)) = paths.first() else {
@@ -233,7 +232,6 @@ mod tests {
         }
     }
 
-    /// Each request left one more thread behind.
     #[test]
     fn a_folder_that_hangs_keeps_one_thread_and_is_not_waited_for_again() {
         let (looking, folder) = (Late::default(), tempfile::tempdir().unwrap());

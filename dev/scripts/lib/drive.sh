@@ -32,7 +32,6 @@ capture() {
 
 # keys <wtype args>: type into the focused window (words, -k NAME, -M / -m MOD, -s MS, -d MS; quotes inside an argument
 # keep its spaces, as a shell would); returns once sway has handled the last key: the app may not have drawn it yet.
-# The wait is 10 s plus the `-s` pauses plus 0.1 s per character.
 keys() {
   local words w prev='' pause_ms=0 all="$*"
   read -ra words <<<"$all"
@@ -43,32 +42,20 @@ keys() {
   pointer_start && pointer_wait=$((10 + pause_ms / 1000 + ${#all} / 10)) pointer_send keys "$all"
 }
 
-# ---- pointer
-# A headless sway has no input devices, so its seat has no pointer and clients never bind one.
-# pointer_start runs virtual-input.py (beside this file) as a coprocess: it adds a virtual pointer
-# and a virtual keyboard to seat0, for as long as the script runs, and turns each `move X Y` /
-# `down B` / `up B` / `keys ...` line into their events, answering `ok` once sway has handled them (the events are then on their way to the client, which
-# may not have drawn the result yet: wait or `sleep` before a shot). Not `swaymsg seat seat0 cursor
-# set|press|release`: `cursor set` warps without a motion event, so while a button is held the
-# window gets no motion and a drag never moves (seen in gpui's WAYLAND_DEBUG log).
-# Coordinates are logical window px: sway's layout px, the same at any output scale (SHOT_SCALE);
-# the clerse window fills the output from (0, 0). Non-negative integers; anything else fails.
-# Buttons: left (default), middle, right.
+# The pointer and the keyboard are virtual-input.py (beside this file; its header says why), for as long as the script runs.
+# Coordinates are logical window px, whole and not negative, the same at any output scale (SHOT_SCALE); the clerse window
+# fills the output from (0, 0). Buttons: left (default), middle, right.
 pointer_x=0
 pointer_y=0
-pointer_live= # 1 while the coprocess answers; cleared for good once it does not
-pointer_wait=5 # seconds a command may take
+pointer_live=
+pointer_wait=5
 
-# pointer_start: start the devices on this sway (once: a second call does nothing), then give a
-# client that already runs time to bind them. It does so when it reads seat0's new capabilities, which
-# nothing outside the client can see, so this waits 0.5 s; a press sent before the bind is lost.
+# pointer_start: start the devices on this sway; a second call does nothing.
 pointer_start() {
   [ -z "$pointer_live" ] || return 0
   local display="$drive_dir/wayland-display" size from reply
-  # The device must join this sway, so ask it for its WAYLAND_DISPLAY.
   swaymsg -q exec "printf %s \"\$WAYLAND_DISPLAY\" >$display.tmp && mv $display.tmp $display" || return
   drive_wait "$display" 50 || { echo "drive: sway did not say its WAYLAND_DISPLAY" >&2; return 1; }
-  # The layout's size in logical px (the root rect): the space absolute motion is mapped onto.
   size=$(swaymsg -t get_tree | jq -r '.rect | "\(.width) \(.height)"') || return
   # shellcheck disable=SC2086 # $size is the two arguments WIDTH HEIGHT
   coproc POINTER {
@@ -86,7 +73,6 @@ pointer_start() {
 pointer_send() {
   local to=${POINTER[1]:-} from=${POINTER[0]:-} reply sent=1
   if [ -n "$pointer_live" ] && [ -n "$to" ]; then
-    # A coprocess that died since the last command: the write fails instead of killing the script.
     trap '' PIPE
     echo "$*" 2>/dev/null >&"$to" || sent=
     trap - PIPE
@@ -94,7 +80,6 @@ pointer_send() {
     sent=
   fi
   if [ -z "$sent" ] || ! read -r -t "$pointer_wait" -u "$from" reply; then
-    # Stop it for good: an answer arriving late must never be taken for the next command's.
     echo "drive: the virtual pointer did not answer ($*)" >&2
     cat "$drive_dir/pointer.log" >&2
     pointer_live=
@@ -131,8 +116,7 @@ pointer_hover() {
 pointer_down() { pointer_send down "${1:-left}"; }
 pointer_up() { pointer_send up "${1:-left}"; }
 
-# pointer_glide X Y [N]: from where the pointer is to X Y in N (default 12) even steps ~16 ms apart,
-# so a held button drags through the points between (drag thresholds, drop targets under the way).
+# pointer_glide X Y [N]: from where the pointer is to X Y in N (default 12) even steps ~16 ms apart.
 pointer_glide() {
   pointer_xy glide "$@" || return
   local x0=$pointer_x y0=$pointer_y n=${3:-12} i

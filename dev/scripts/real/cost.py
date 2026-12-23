@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
 """
-Cost check: end-to-end verification of the Cost, Context and Usage numbers, from the real Claude CLI's
-stdout through SQLite and the protocol to the Settings UI.
+Cost check: the Cost, Context and Usage numbers, from the real Claude CLI's stdout through SQLite and the protocol
+to the Settings UI.
 
-Spends real quota (a handful of Haiku turns, one on Sonnet), so the real turns run under lib/realrun.py:
-CLERSE_REAL=1 required; ledger lock, $50 check, provisional reserve row replaced by the real spend at exit;
-the daemon's `claude` is the capped wrapper ($0.50 per process, at most 6 processes). Drives `clerse-daemon`
-over its Unix socket, then (unless --no-ui) the app in a headless sway with the fake claude (no quota) and
-reads the Usage and Cost pages back by OCR (magick, tesseract). Outputs under <.runs>/real/cost/:
-work/ (daemon data, expected.json), shots/ (the UI screenshots), runs/<time>/ (the run's wrapper and each
-process's stdout).
+Spends real quota (four Haiku turns, one on Sonnet), so the real turns run under lib/realrun.py: $0.50 per process, at
+most 6 processes. Then the app in a headless sway with the fake claude; the Usage and Cost pages are read back by OCR
+(magick, tesseract). Outputs under <.runs>/real/cost/: work/ (daemon data, expected.json), shots/, runs/<time>/.
 
-Usage:
-  CLERSE_REAL=1 python3 dev/scripts/real/cost.py            # real turns + assertions + headless UI check
-  CLERSE_REAL=1 python3 dev/scripts/real/cost.py --no-ui    # real turns + protocol assertions only
-  python3 dev/scripts/real/cost.py --ui-only                # reuse work/ from an earlier run for the UI check (no quota)
+  CLERSE_REAL=1 python3 dev/scripts/real/cost.py            # real turns, assertions, UI check
+  CLERSE_REAL=1 python3 dev/scripts/real/cost.py --no-ui    # without the UI check
+  python3 dev/scripts/real/cost.py --ui-only                # the UI check on work/ of an earlier run (no quota)
+Exit status: 0 every check passed, 1 one did not.
 """
 
 from __future__ import annotations
@@ -39,16 +35,14 @@ SHOTS_DIR = OUT_BASE / "shots"
 TMP_DIR = OUT_BASE / "work"
 
 PROCESS_CAP_USD = 0.50
-MAX_NEW_PROCESSES = 6  # also the guard's process limit: the run's `claude` cannot start a seventh
+MAX_NEW_PROCESSES = 6
 
-# Set in main() from the guard (the real run's capture dir, wrapper and model).
 REAL_OUT_DIR = Path()
 REAL_CLAUDE_BIN = Path()
 REAL_MODEL = "haiku"
 
 
 def snapshot_ndjson_lines() -> dict[str, int]:
-    """Map each claude-*.ndjson filename to its current line count."""
     out: dict[str, int] = {}
     if not REAL_OUT_DIR.exists():
         return out
@@ -62,7 +56,6 @@ def snapshot_ndjson_lines() -> dict[str, int]:
 
 
 def read_new_ndjson_lines(before: dict[str, int]) -> list[tuple[str, dict[str, Any]]]:
-    """Return all newly appended JSON objects across claude-*.ndjson since `before`."""
     out: list[tuple[str, dict[str, Any]]] = []
     if not REAL_OUT_DIR.exists():
         return out
@@ -102,7 +95,6 @@ def cli_turn_cost(result_msg: dict[str, Any]) -> float:
 
 
 def cli_turn_usage(result_msg: dict[str, Any]) -> dict[str, int] | None:
-    """Extract the four TurnUsage token fields from a CLI result.usage object."""
     u = result_msg.get("usage")
     if not isinstance(u, dict):
         return None
@@ -187,7 +179,6 @@ def format_tokens(v: int) -> str:
 
 
 def wait_context_settled(client: DaemonClient, node_id: int, timeout: float = 5.0) -> dict[str, Any] | None:
-    """Wait briefly for context.usage to be populated after result (daemon waits up to 3s)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ctx = client.call("context.usage", {"node_id": node_id})
@@ -224,7 +215,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         proj_name = proj["name"]
         c.call("events.subscribe", {"project_id": pid})
 
-        # Two chats (two sections)
         chat1_root = c.call("branch.create", {"project_id": pid})["id"]
         c.call("chat.update", {"node_id": chat1_root, "title": "Section Alpha", "by": "owner"})
         chat2_root = c.call("branch.create", {"project_id": pid})["id"]
@@ -232,7 +222,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
 
         turn_records: list[dict[str, Any]] = []
 
-        # --- Turn 1 (Chat 1): plain turn (haiku) ---
         snap1 = snapshot_ndjson_lines()
         s1 = c.call(
             "turn.send",
@@ -247,7 +236,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         )
         assert n1["status"] == "done", f"T1 failed: {n1}"
 
-        # --- Turn 2 (Chat 1): resumed turn in same chat (haiku, live process reuse) ---
         snap2 = snapshot_ndjson_lines()
         s2 = c.call(
             "turn.send",
@@ -262,7 +250,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         )
         assert n2["status"] == "done", f"T2 failed: {n2}"
 
-        # --- Turn 3 (Chat 1): model switch to sonnet (spawns --resume --fork-session) ---
         snap3 = snapshot_ndjson_lines()
         s3 = c.call(
             "turn.send",
@@ -277,7 +264,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         )
         assert n3["status"] == "done", f"T3 failed: {n3}"
 
-        # --- Turn 4 (Chat 2): tool call, approved via socket if the CLI asks (haiku) ---
         snap4 = snapshot_ndjson_lines()
         s4 = c.call(
             "turn.send",
@@ -306,7 +292,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         assert n4["status"] == "done", f"T4 failed: {n4}"
         assert n4["content"].get("tools"), "T4 ran no tool"
 
-        # --- Turn 5 (Chat 2): stopped mid-stream ---
         snap5 = snapshot_ndjson_lines()
         s5 = c.call(
             "turn.send",
@@ -339,7 +324,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             {"label": "T5 stopped mid-stream", "chat_root": chat2_root, "node": n5, "ctx": None, "cli_lines": lines5}
         )
 
-        # Check process count cap
         after_all = snapshot_ndjson_lines()
         new_files = sorted(
             REAL_OUT_DIR / name for name in after_all.keys() if name not in before_all
@@ -352,7 +336,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             ", ".join(p.name for p in new_files),
         )
 
-        # --- (a) Per-turn stored cost & tokens vs CLI stdout ---
         turn_sums_usd = 0.0
         by_chat_expected: dict[int, dict[str, Any]] = {
             chat1_root: {"usd": 0.0, "tokens": 0, "name": "Section Alpha"},
@@ -420,7 +403,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             me["usd"] += expected_cost
             me["tokens"] += t_total
 
-        # --- (b) Protocol usage.cost vs sums of (a) ---
         tz_offset_min = int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60)
         cost_rep = c.call("usage.cost", {"days": 30, "tz_offset_min": tz_offset_min})
 
@@ -438,7 +420,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             abs(today_bar["usd"] - turn_sums_usd) < 1e-6,
             f"day={today_bar['day']}",
         )
-        # Tokens rollup
         toks = cost_rep.get("tokens") or {}
         record(
             "(b) usage.cost tokens",
@@ -448,7 +429,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             and toks.get("input_cached") == tot_cached
             and toks.get("output") == tot_output,
         )
-        # Per canvas
         by_canvas = cost_rep.get("by_canvas", [])
         tot_all_tokens = tot_uncached + tot_cached + tot_output
         ok_canvas = (
@@ -462,7 +442,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             f"{len(by_canvas)} canvas " + (f"${by_canvas[0]['usd']:.6f} {by_canvas[0]['tokens']}tok" if by_canvas else "none"),
             ok_canvas,
         )
-        # Per section (by_chat)
         got_chats = {row["root_node"]: row for row in cost_rep.get("by_chat", [])}
         for root_id, exp in by_chat_expected.items():
             got = got_chats.get(root_id)
@@ -477,7 +456,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 f"${got['usd']:.6f} {got['tokens']}tok" if got else "missing",
                 ok_chat,
             )
-        # Per model
         got_models = {row["model"]: row for row in cost_rep.get("by_model", [])}
         ok_models_len = len(got_models) == len(by_model_expected)
         for mname, exp in by_model_expected.items():
@@ -495,8 +473,7 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 ok_m,
             )
 
-        # --- (c) Context meter numbers for the last completed turn (T4) vs CLI ---
-        last_completed = turn_records[3]  # T4
+        last_completed = turn_records[3]
         ctx_resps = [
             m.get("response", {}).get("response")
             for _, m in last_completed["cli_lines"]
@@ -527,7 +504,6 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 "the CLI's context answer or the daemon's is missing: nothing to compare",
             )
 
-        # --- (d) Usage report (global/usage.claude) vs CLI rate_limit_event ---
         all_new_lines = read_new_ndjson_lines(before_all)
         expected_windows: dict[str, dict[str, Any]] = {}
         for _, m in all_new_lines:
@@ -559,12 +535,10 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
             )
             record("(d) usage.claude", exp_summary, got_summary, ok_u, "; ".join(diffs))
 
-        # The ledger row is written by the guard (lib/realrun.py) when this run ends; this is the sum it will charge.
         ledger_usd = run_spend(REAL_OUT_DIR, micros(PROCESS_CAP_USD)).usd / 1_000_000.0
         print(f"Real spend charged to the ledger at exit: ${ledger_usd:.6f} across {len(new_files)} processes", flush=True)
 
         def ui_rows(key: str, name: str) -> list[dict[str, str]]:
-            """The Cost page's rows for `cost_rep[key]`, as it prints them."""
             return [
                 {
                     "name": r[name],
@@ -616,8 +590,7 @@ def ocr_crop(png_path: Path, crop: str | None = None) -> str:
 
 
 def run_ui_checks(daemon_bin: Path, summary: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
-    """Start headless sway + daemon + app (fake claude) on TMP_DIR/data via dev/scripts/lib/live.sh,
-    capture Usage and Cost (Canvas / Section / Model + today's bar tooltip), and OCR-verify."""
+    """The app (lib/live.sh, fake claude) on TMP_DIR/data: shots of Usage and Cost, read back by OCR."""
     target_dir = daemon_bin.parent.parent
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
     live_out = TMP_DIR / "live-out"
@@ -702,7 +675,6 @@ capture "{SHOTS_DIR}/model.png"
         ui_checks.append({"check": name, "expected": expected, "actual": actual, "pass": ok})
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: expected={expected} | ocr={actual[:180]}", flush=True)
 
-    # 1. Usage page (isolate right-hand percentage column so horizontal bars don't confuse OCR)
     usage_png = SHOTS_DIR / "usage.png"
     if ui_exp["usage_pcts"]:
         usage_pct_txt = ocr_crop(usage_png, "60x100+1255+210")
@@ -712,7 +684,6 @@ capture "{SHOTS_DIR}/model.png"
         usage_txt = ocr_crop(usage_png, "880x700+478+120")
         rec("UI Usage (empty)", "No report yet", usage_txt, "No report yet" in usage_txt)
 
-    # 2. Cost page total & Canvas table
     canvas_png = SHOTS_DIR / "canvas.png"
     cost_top_txt = ocr_crop(canvas_png, "880x260+478+110")
     rec("UI Cost 30d total", ui_exp["total"], cost_top_txt, has_word(ui_exp["total"], cost_top_txt))
@@ -723,13 +694,11 @@ capture "{SHOTS_DIR}/model.png"
         ok = all(has_word(x, canvas_tbl_txt) for x in need)
         rec(f"UI Cost Canvas ({row['name']})", " ".join(need), canvas_tbl_txt, ok)
 
-    # 3. Today's bar tooltip
     tip_png = SHOTS_DIR / "tooltip.png"
     tip_txt = ocr_crop(tip_png, "270x130+1010+475")
     need_tip = [ui_exp["today_cents"], ui_exp["avg_cents"]]
     rec("UI Cost today tooltip", " ".join(need_tip), tip_txt, all(has_word(x, tip_txt) for x in need_tip))
 
-    # 4. Section table (scrolled into view)
     sec_png = SHOTS_DIR / "section.png"
     sec_tbl_txt = ocr_crop(sec_png, "800x160+520+725")
     for row in ui_exp["by_chat"]:
@@ -737,7 +706,6 @@ capture "{SHOTS_DIR}/model.png"
         ok = all(has_word(x, sec_tbl_txt) for x in need)
         rec(f"UI Cost Section ({row['name']})", " ".join(need), sec_tbl_txt, ok)
 
-    # 5. Model table (scrolled into view)
     mod_png = SHOTS_DIR / "model.png"
     mod_tbl_txt = ocr_crop(mod_png, "800x160+520+725")
     for row in ui_exp["by_model"]:
@@ -756,7 +724,6 @@ def main() -> int:
     args = ap.parse_args()
 
     if not args.ui_only:
-        # Re-runs this script under lib/realrun.py unless it already is (this call then does not return).
         guard = ensure_guarded(
             "real/cost.py", PROCESS_CAP_USD, MAX_NEW_PROCESSES,
             OUT_BASE / "runs" / time.strftime("%Y%m%d-%H%M%S"),

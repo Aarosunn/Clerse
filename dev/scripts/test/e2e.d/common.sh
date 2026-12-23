@@ -9,7 +9,7 @@ source "$root/dev/scripts/lib/live.sh"
 
 real=${E2E_REAL:-}
 p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
-slash_model=mo # the real CLI may list skills that start with `mo` above /model (list order), so type it whole
+slash_model=mo
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
   p_second="Use the Write tool to create second.txt containing the word two, then say done."
@@ -19,14 +19,10 @@ if [ -n "$real" ]; then
   slash_model=model
 fi
 fixtures=$root/dev/fixtures/claude
-# How long a check waits for what the app draws. A debug build shapes and draws text it has not shown before slowly: with
-# every part and the compiles of a busy machine beside it, single frames took 6 s, and it takes no key or event meanwhile.
 patience=20
 export DRIVE_WAIT=$patience DRIVE_STILL=$patience
-# The part chat watches turns stream at the usual pace; in the others a turn only has to end.
 [ "$e2e_part" = chat ] || export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-10}
 
-# ---- shots, failure, the end
 e2e_n=0
 shot() { # shot <name>: <out>/NN-<name>.png; the log says when
   e2e_n=$((e2e_n + 1))
@@ -52,7 +48,6 @@ e2e_end() {
   exit "$rc"
 }
 
-# ---- checks (functions, so until_ok asks again at each try)
 wait_ok() { # wait_ok <seconds> <check...>: until_ok; a real model answers in seconds, not milliseconds
   local t=$1
   shift
@@ -88,7 +83,6 @@ retitle() {
     fail "could not retitle node $1"
 }
 
-# ---- seeds: what a part starts from, made over the socket before the app starts (live_start <seed...>)
 # seed_turn <node> <prompt>: one turn, its cards allowed, waited out; prints its message's id.
 seed_turn() {
   local node id
@@ -110,17 +104,15 @@ seed_chat() {
   chat0=$(root_id) reply0=$(last_reply)
   retitle "$chat0" hello
 }
-# seed_branch: seed_chat, and branch0 under its reply with one finished turn. `branch.create` marks it as a branch
-# (`branch_head`), as when `b` makes one: a lone answer to a reply would else be the chat going on.
+# seed_branch: seed_chat, and branch0 under its reply with one finished turn.
 seed_branch() {
   seed_chat "$p_hello" || return
   branch0=$(seed_turn "$(q branch.create "{\"project_id\":1,\"parent_id\":$reply0}" | jq .id)" "$p_second") || return
   retitle "$branch0" second
 }
-# open_canvas: the app starts on the Hub; the project's row is the only one and lit, so one click opens its canvas.
+# open_canvas: from the Hub, by its first row.
 open_canvas() { click_on ws-row-0 && wait_ui '.view == "Canvas" and (.windows | length > 0)' && wait_still; }
 
-# ---- the canvas
 park() { live_park; }
 # undo_until <check...>: one `u` (Esc first: it is a letter while a field has the keys), then the check holds.
 undo_until() { keys -k Escape -s 300 u && until_ok $patience "$@"; }

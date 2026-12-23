@@ -1,18 +1,9 @@
 //! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
 //!
-//! What was decided goes to the turn that asked, as a [`Decided`]: the turn writes the outcome on its
-//! node and hands the [`Verdict`] to its session. Only this module can make a verdict, so nothing
-//! else in the daemon can say yes to a CLI.
+//! Only this module can make a [`Verdict`], so nothing else in the daemon can say yes to a CLI.
 //!
-//! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
-//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking,
-//! unless it takes no "always" ([`Allow`]): a question, or one that an `ask` rule of the CLI's settings
-//! raises.
-//! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
-//! the turn that asked also stops, through the same path as `turn.cancel`.
-//!
-//! A question of the CLI has no deadline while `global/questions_wait` is on (ADR 0037). With one, the
-//! CLI hears that the user is away, and the turn goes on.
+//! "Allow always" answers are rules in the store (ADR 0012). A question has no deadline while
+//! `global/questions_wait` is on (ADR 0037).
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -280,7 +271,6 @@ impl Permissions {
         in_time::lock(&self.deadline_changes)
     }
 
-    /// Takes the request `id` out if it is open and `which`.
     fn take(&self, id: &str, which: impl Fn(&Pending) -> bool) -> Option<Pending> {
         let mut inner = self.lock();
         inner.pending.get(id).filter(|p| which(p))?;
@@ -551,7 +541,6 @@ pub(crate) fn on_request(
     }
 }
 
-/// Answers the request `public_id` at `deadline_ms`, if that is its deadline until then.
 fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     let timer_app = app.clone();
     app.spawn(async move {
@@ -662,14 +651,12 @@ async fn wait_for_deadline(
     false
 }
 
-/// Denies the request `public_id` if its deadline is at or before `now`, and it is still open.
 pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let is_late = |p: &Pending| p.req.deadline_ms.is_some_and(|at| at <= now);
     let Some(p) = app.perms.take(public_id, is_late) else {
         return;
     };
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    // The user may have set that the turn stops.
     let set = setting.map_or_else(
         |e| {
             eprintln!("clerse-daemon: the turn of {public_id} stops: {ON_TIMEOUT_KEY}: {e}");
@@ -714,8 +701,7 @@ pub fn respond(
     resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
-/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`]. Err: the answer went out, but not
-/// all that was wanted with it is done.
+/// `stop`: see [`Decided::stop`]. Err: the answer went out, but no rule could be stored.
 fn resolve(
     app: &Arc<App>,
     p: Pending,
@@ -806,8 +792,6 @@ fn resolve(
     remembered
 }
 
-/// Store "allow always" for what `req` asked and tell every client, unless a rule already
-/// covers it.
 fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
     let tool = &req.tool_name;

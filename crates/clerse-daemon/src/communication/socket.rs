@@ -26,13 +26,10 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-/// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
-/// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
-/// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
-/// [`listen`].
+/// Returns the lock file: the caller keeps it for the daemon's lifetime. Nothing answers on the
+/// path until [`listen`].
 pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
-        // The socket is the whole API; only this user may reach it (the socket itself is 0600).
         crate::create_private_dir(dir, 0o700)?;
     }
     let in_use = || {
@@ -47,7 +44,6 @@ pub async fn claim(path: &Path) -> io::Result<File> {
     let Some(lock) = lock::take(path, || Some(path.to_owned())).await? else {
         return Err(in_use());
     };
-    // We are the only daemon starting now. Anything at `path` is stale or someone else's.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::new(
@@ -61,13 +57,11 @@ pub async fn claim(path: &Path) -> io::Result<File> {
         if UnixStream::connect(path).await.is_ok() {
             return Err(in_use());
         }
-        // Nobody answers: a stale file from a daemon that crashed.
         std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
     Ok(lock)
 }
 
-/// Bind the claimed path: from here on clients connect.
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path).map_err(|e| {
         io::Error::new(
@@ -79,7 +73,6 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Serves each connection to `listener` with `serve`, for as long as the daemon runs.
 pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     app: Arc<App>,
     listener: UnixListener,
@@ -93,7 +86,6 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
                 app.spawn(serve(app.clone(), stream));
             }
             Err(e) => {
-                // Once, not ten times a second for as long as it lasts (too many open files, say).
                 if said != Some(e.kind()) {
                     eprintln!("clerse-daemon: accept failed, trying on: {e}");
                     said = Some(e.kind());
@@ -104,16 +96,8 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
-/// One task per connection; one loop writes both responses and events. What the client asks is done in
-/// tasks of its own ([`Calls`]), so that its Stop is read while something slow goes on. Meanwhile its
-/// events wait: a client sees each response followed by the events it caused, before anything about
-/// its next request, and never an answer that is older than an event before it. `biased` takes the
-/// events that are there before the next request begins. RPCs that wait for something else
-/// (`chat.describe`, `project.files`) deliver their responses through `late_tx` ([`Late`]), and events
-/// and other RPCs on the same connection go on meanwhile.
-///
-/// A client that missed events is let go of: it connects again and reads everything anew, where one
-/// that is told nothing would show a chat without its permission card.
+/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
+/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
 pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -137,7 +121,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                     say_missed(n);
                     break;
                 }
-                Next::Closed => { rx = None; continue } // don't spin on it
+                Next::Closed => { rx = None; continue }
             },
             Some(late) = late_rx.recv(), if idle => {
                 calls.begin(Job::Late(late));
@@ -147,7 +131,6 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                 calls.begin_next();
                 continue;
             }
-            // All that came before the end is done and answered.
             () = std::future::ready(()), if idle && end.is_some() => {
                 if let Some(Line::TooLong) = end {
                     refuse_long(&mut rd, &mut wr, rx.as_ref()).await;
@@ -158,7 +141,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                 match line {
                     Line::Got(line) if line.trim().is_empty() => {}
                     Line::Got(line) => calls.take(&line),
-                    Line::TooLong | Line::Eof => end = Some(line), // Eof: a read error too
+                    Line::TooLong | Line::Eof => end = Some(line),
                 }
                 continue;
             }
@@ -175,8 +158,6 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-/// The rest of a line that is too long cannot be trusted: says so, and that is the end of the
-/// connection.
 async fn refuse_long(
     rd: &mut BufReader<OwnedReadHalf>,
     wr: &mut OwnedWriteHalf,
@@ -199,7 +180,7 @@ async fn refuse_long(
     .await;
 }
 
-/// False: the client is gone, or reads so slowly that it missed events meanwhile.
+/// False: the client is gone, or missed events meanwhile.
 async fn write(wr: &mut OwnedWriteHalf, rx: Option<&Events>, out: &str) -> bool {
     tokio::select! {
         biased;
@@ -215,7 +196,6 @@ fn say_missed(n: u64) {
     eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
 }
 
-/// Longest request line: 20 MB of images as base64 plus slack.
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
@@ -253,61 +233,47 @@ pub(super) async fn read_line(
     }
 }
 
-/// What a connection receives of. It listens from the moment it connects, for the events about no one
-/// workspace ([`NO_PROJECT`]: the lists a Hub with no workspace open still needs, e.g.
-/// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
 type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
 
-/// What the requests of one connection have made of it.
 #[derive(Default)]
 struct Sub {
     project: Option<ProjectId>,
     /// Of `App::canvases_stored`, what it has read or stored itself.
     canvases_seen: HashMap<ProjectId, u64>,
-    /// `daemon.stop` was accepted: the daemon goes once the answer is written.
     stop: bool,
-    /// What its requests have started that a `turn.cancel` further back in the line may be for.
+    /// What a `turn.cancel` that waits behind them may be for.
     started: Vec<Started>,
 }
 
 enum Started {
     Reply(NodeId),
-    /// The turn that tells how this shell ended (`shell.tell`).
     Telling(ShellId),
 }
 
-/// What a `turn.cancel` could do at once.
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
-/// One thing to do for a connection.
 enum Job {
     Call(Request),
-    /// The `turn.cancel` `id` in its place: ends what the calls before it have started since.
+    /// `turn.cancel` in its place, after what it could do at once (PROTOCOL.md, Transport).
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
         stopped: Stopped,
     },
-    /// An answer to an earlier request, which is made now.
     Late(Late),
-    /// To a line that is no request.
     Refuse(Response),
 }
 
-/// What does not wait for the others.
 enum Ahead {
     Call(Box<Request>),
-    /// A `turn.cancel` that is answered later, by its [`Job::StopStarted`].
     Stop(Option<NodeId>, Stopped),
 }
 
 struct Waiting {
     job: Job,
-    /// Of its line, in bytes.
     size: usize,
 }
 
-/// Whether what comes after `job` can go ahead of it.
 fn is_harmless(job: &Job) -> bool {
     match job {
         Job::Call(request) => changes_no_answer(&request.call),
@@ -316,12 +282,10 @@ fn is_harmless(job: &Job) -> bool {
     }
 }
 
-/// `call` changes nothing about turns, rights, rules, accounts, folders or settings: a
-/// `permission.respond` means the same before and after it, and it starts no turn that a Stop could be
-/// for. Only what is known to be so. Each call is named, so that a new one is decided here.
+/// A `permission.respond` means the same before and after `call`, and `call` starts no turn. Only what is
+/// known to be so: an approval that overtakes a refusal runs what was refused.
 fn changes_no_answer(call: &Call) -> bool {
     match call {
-        // They read.
         Call::ProjectList {}
         | Call::CollectionList {}
         | Call::NodeList { .. }
@@ -348,7 +312,6 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ProjectFiles { .. } => true,
-        // They change where something stands, what it is called, or how it is shown.
         Call::ProjectAdd { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
@@ -397,26 +360,20 @@ fn changes_no_answer(call: &Call) -> bool {
     }
 }
 
-/// What is being done, until it gives a `T`.
 type Doing<T> = Option<oneshot::Receiver<T>>;
 
-/// The requests of one connection. They are done one at a time, in the order they came: what one
-/// does, the next one finds. Those that stop or answer something ([`Ahead`]) do not wait for the
-/// others, and no other begins before they are done.
+/// One at a time, in the order they came, but for [`Ahead`] (PROTOCOL.md, Transport).
 struct Calls {
     app: Arc<App>,
     late: mpsc::UnboundedSender<Late>,
     line: VecDeque<Waiting>,
-    /// `None` while the request that is being done has it.
     sub: Option<Sub>,
     doing: Doing<(Sub, Option<String>)>,
-    /// What is being done [`is_harmless`], or nothing is.
     is_harmless: bool,
     ahead: VecDeque<Ahead>,
     doing_ahead: Doing<Option<String>>,
 }
 
-/// So many requests of one connection may wait. A client that sends more is not read on until then.
 const MAX_WAITING: usize = 1024;
 
 impl Calls {
@@ -450,7 +407,6 @@ impl Calls {
         self.sub.as_ref().is_some_and(|sub| sub.stop)
     }
 
-    /// The client has sent `line`.
     fn take(&mut self, line: &str) {
         let size = line.len();
         let job = match serde_json::from_str::<Request>(line) {
@@ -463,8 +419,6 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    /// Begins `request` now if it stops or answers what the client was already told of. What is left of
-    /// it to do in its place in the line.
     fn go_ahead(&mut self, request: Request) -> Option<Job> {
         match &request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
@@ -490,7 +444,6 @@ impl Calls {
         }
     }
 
-    /// All that is before it is harmless.
     fn can_go_ahead(&self) -> bool {
         self.is_harmless && self.line.iter().all(|w| is_harmless(&w.job))
     }
@@ -504,23 +457,20 @@ impl Calls {
         };
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing_ahead = Some(begin(&self.app, move || match next {
-            // None of them asks or changes what the connection has.
             Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
             Ahead::Stop(node_id, stopped) => {
-                let _ = stopped.set(stop(&app, node_id)); // nobody else sets it
+                let _ = stopped.set(stop(&app, node_id));
                 None
             }
         }));
     }
 
-    /// The next one of the line. Called when nothing is being done.
     fn begin_next(&mut self) {
         if let Some(next) = self.line.pop_front() {
             self.begin(next.job);
         }
     }
 
-    /// Called when nothing is being done.
     fn begin(&mut self, job: Job) {
         self.is_harmless = is_harmless(&job);
         let mut sub = self.sub.take().expect("nothing is being done");
@@ -549,8 +499,7 @@ impl Calls {
         }));
     }
 
-    /// The answer of what is done next, if it has one now. Pends while nothing is being done. Cancel
-    /// safe. Err: it panicked, and what it left half done nobody knows.
+    /// Cancel safe.
     async fn done(&mut self) -> Result<Option<String>, oneshot::error::RecvError> {
         async fn result<T>(doing: &mut Doing<T>) -> Result<T, oneshot::error::RecvError> {
             match doing {
@@ -575,23 +524,17 @@ impl Calls {
     }
 }
 
-/// Does `work` in a task of the daemon's, whose end waits for it, and keeps none of its threads from
-/// the other tasks.
 fn begin<T: Send + 'static>(
     app: &App,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
     app.spawn(async move {
-        // Err: the connection is gone.
         let _ = done.send(in_place(work));
     });
     result
 }
 
-/// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
-/// events go to every subscribed client: a user viewing project B must be able to approve a tool
-/// for a turn running in A.
 fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
     pid == NO_PROJECT
         || want.is_some_and(|want| {
@@ -607,13 +550,10 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 
 enum Next {
     Event(Arc<Event>),
-    /// So many events are gone that this connection has not read.
     Missed(u64),
-    /// The daemon is going away.
     Closed,
 }
 
-/// Next event of `project` or of none; pends forever once the channel closed.
 async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next {
     let Some(rx) = rx else {
         return std::future::pending().await;
@@ -648,12 +588,6 @@ async fn missed(rx: Option<&Events>) -> u64 {
 /// that came after what the request did are written before it, so it says what is so by then.
 type Late = Box<dyn FnOnce() -> String + Send>;
 
-/// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
-/// `internal` error if the handler panics) so every request `id` is answered.
-///
-/// The handler runs directly in the daemon's task set (one task, no inner spawn), so
-/// `Handle::shutdown` waits until it is cancelled: a synchronous store write it was doing
-/// finishes first and nothing outlives the shutdown's final flush.
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
@@ -661,7 +595,7 @@ where
     spawn_late(app, id, resp_tx, fut, |_, v| Ok(v));
 }
 
-/// [`spawn_async_response`] whose answer is `now` of what `fut` gave.
+/// `now` makes the answer from what `fut` gave, when it is written.
 fn spawn_late<T: Send + 'static>(
     app: &Arc<App>,
     id: u64,
@@ -680,10 +614,8 @@ fn spawn_late<T: Send + 'static>(
     });
 }
 
-/// [`spawn_async_response`] for a request that only waits when a turn has to stop first, or for one
-/// before it that does ([`App::undo_order`]). Else it is done here and now, so the connection's next
-/// request finds it done, as with any other. `now`: the answer, from the nodes as they are when it is
-/// written.
+/// Only a request that has to wait ([`App::undo_order`], a turn to stop) is answered later: else the
+/// connection's next request finds it done. `now`: from the nodes as they are when it is written.
 fn answer_or_spawn(
     app: &Arc<App>,
     id: u64,
@@ -707,7 +639,6 @@ fn answer_or_spawn(
     }
 }
 
-/// `nodes` as the store has them now, without those deleted since.
 fn as_they_are(app: &App, nodes: Vec<Node>) -> Result<Vec<Node>, RpcError> {
     let mut now = vec![];
     for n in nodes {
@@ -725,8 +656,6 @@ fn outcome(r: Result<Value, RpcError>) -> Outcome {
     }
 }
 
-/// Answers one async request exactly once: with the handler's result, or, when the handler
-/// unwinds or is cancelled without one, with an `internal` error.
 struct Answer {
     id: u64,
     tx: Option<mpsc::UnboundedSender<Late>>,
@@ -736,7 +665,6 @@ impl Answer {
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
         let Some(tx) = self.tx.take() else { return };
         let id = self.id;
-        // Err only means the connection is gone.
         let _ = tx.send(Box::new(move || {
             encode(&Response {
                 id,
@@ -757,8 +685,6 @@ impl Drop for Answer {
     }
 }
 
-/// The answer to a line that is no request. It echoes the id back if the line got that far, so the
-/// client can match the error.
 fn no_request(line: &str, e: &serde_json::Error) -> Response {
     let id = serde_json::from_str::<Value>(line)
         .ok()
@@ -770,7 +696,7 @@ fn no_request(line: &str, e: &serde_json::Error) -> Response {
     }
 }
 
-/// Does what the client asks; `None`: the answer comes later, through `late`.
+/// `None`: the answer comes later, through `late`.
 fn answer(
     app: &Arc<App>,
     request: Request,
@@ -805,7 +731,6 @@ fn answer(
             });
             None
         }
-        // It waits until the shell is over.
         Call::ShellStop { shell_id } => {
             spawn_async_response(app, id, late, async move {
                 shells::stop(&app_c, shell_id).await.and_then(to_value)
@@ -814,7 +739,6 @@ fn answer(
         }
         Call::TurnRestore { node_id } => {
             let restore = async move { Ok(vec![start::restore_attempt(&app_c, node_id).await?]) };
-            // (`null`: it was deleted since.)
             answer_or_spawn(app, id, late, restore, |n| to_value(n.first()))
         }
         Call::NodeDelete { node_id } => {
@@ -836,8 +760,6 @@ fn answer(
     resp.map(|r| encode(&r))
 }
 
-/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
-/// every section sound ([`check_section`]), and each View in one of them.
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 || l.sections.len() > 4096 {
@@ -871,19 +793,12 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Tiles one section tree or its memory of left tiles may hold; as many windows, own widths and
-/// tabs.
 const MAX_TILES: usize = 256;
-/// Views one Views window may own.
 const MAX_CARDS: usize = 4096;
 /// Ids of Views windows: the client packs one with its chat's id into a window id, 16 bits wide.
 const WINDOW_IDS: std::ops::RangeInclusive<i64> = 1..=0xFFFF;
-/// Longest name of a Views window (the rename field's limit).
 const MAX_VIEWS_NAME: usize = 80;
 
-/// One section of a `canvas.set`: a finite box with a size, the chat on top of the left column and
-/// nowhere else, shares inside their split, every tile, window and tab at most once. Ids of
-/// branches, Views and windows that do not exist are fine: the client drops them.
 fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
     let width = |n: f64| n.is_finite() && n > 0.0;
     if ![s.x, s.y].iter().all(|n| n.is_finite()) || ![s.w, s.h, s.chat_w].into_iter().all(width) {
@@ -983,8 +898,6 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
-/// The whole answer to `node.list`, one line. It is by far the longest the daemon gives, so it is
-/// written message by message: as a list and then as a `Value` it took ten times its own size.
 fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError> {
     let store = &app.store;
     if store.get_project(project).map_err(internal)?.is_none() {
@@ -1004,7 +917,6 @@ fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError>
     String::from_utf8(line).map_err(internal)
 }
 
-/// `canvas.get`: the connection has seen the canvas as it is now.
 fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayout, RpcError> {
     let stored = app.canvases_stored();
     let layout = read_layout(app, project)?;
@@ -1013,8 +925,6 @@ fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayo
     Ok(layout)
 }
 
-/// `canvas.set`: a layout is stored whole, so one made from an older one than is there would take
-/// back what another window did.
 fn canvas_set(
     app: &App,
     project: ProjectId,
@@ -1031,7 +941,7 @@ fn canvas_set(
             ));
         }
         Some(_) => {}
-        None => drop(read_layout(app, project)?), // so one that does not read is not lost
+        None => drop(read_layout(app, project)?),
     }
     let layout = to_value(layout)?;
     (app.store
@@ -1042,19 +952,13 @@ fn canvas_set(
     Ok(())
 }
 
-/// The setting a workspace's canvas is stored in.
-// ponytail: one row per project (`project:<id>/canvas_layout`), no table of its own: always read
-// and written whole.
 const CANVAS: &str = "canvas_layout";
 
-/// The stored canvas; an empty one when there is none, or when it does not read (`settings.set`
-/// can write the row, and an older version may have allowed more): that one is kept beside.
 fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
     let scope = format!("project:{project}");
     let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
     let layout = v
         .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
-        // One stored before that was refused may list a View in two sections.
         .map(|mut l| {
             l.one_place(&[]);
             l
@@ -1073,12 +977,9 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
     Ok(CanvasLayout::default())
 }
 
-/// `turn.cancel`: ends the turn of the window that `node_id` is in, else the agents that work on
-/// there; without one, every turn. A shell that waits there to be told is not: a reply would begin
-/// behind the Stop.
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
-    // Before the look for a turn: one that tells a shell either is there by then or never comes.
+    // First: a turn that tells a shell is there by then, or never comes.
     shells::untell(app, node_id, None)?;
     if stopped {
         return Ok(());
@@ -1087,7 +988,6 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
         app.cancel_turns(None);
         return Ok(());
     };
-    // No turn's window changes between the look and the Stop.
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
     if !app.cancel_turns(Some(head)) {
@@ -1096,8 +996,7 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Ends those of `started` that are in the window of `node_id`, or all. No other turn: one that runs
-/// there by now can be a later one, of another client.
+/// Not whatever runs there by now: that can be a later turn, of another client.
 fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
     if started.is_empty() {
         return Ok(());
@@ -1317,8 +1216,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::EventsSubscribe { project_id } => {
             project_exists(project_id)?;
-            // The connection has listened since it connected, so a request raised before the
-            // snapshot below is not lost.
             sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
@@ -1397,8 +1294,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if folder::is_protected_setting(&key) {
                 return Err(bad_request("use folder.answer"));
             }
-            // `global/model` goes straight to `--model`: same check as a turn's own model.
-            // `null` or "" clears it (the settings sheet's "claude's default").
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
@@ -1407,7 +1302,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }
-            // How many windows may run a turn at once (ADR 0008), or null for 2.
             if scope == "global" && key == "max_concurrent_turns" {
                 match value.as_u64() {
                     Some(1..=MAX_TURNS) => {}
@@ -1419,7 +1313,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                     }
                 }
             }
-            // What a timed-out request does besides being denied: "continue" or "stop" the turn.
             if scope == "global"
                 && key == permissions::ON_TIMEOUT_KEY
                 && !value.is_null()
@@ -1445,8 +1338,6 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             {
                 return Err(bad_request(format!("{key} must be {what} or null")));
             }
-            // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
-            // chats start, at once (ADR 0031).
             let range = match (scope.as_str(), key.as_str()) {
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),

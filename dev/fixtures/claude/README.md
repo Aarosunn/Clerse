@@ -116,7 +116,7 @@ written to its stdin besides the first message.
 | `own_turn_first` | 0.005454 | sent: a message as a background `sleep` ended. The CLI's own turn comes first, with its `origin`, then ours without one |
 | `not_logged_in` | 0 | a message sent with an empty config folder: nobody is signed in there. No request goes out; a `<synthetic>` message with `error: authentication_failed`, then a result with `is_error: true`, `subtype: "success"`, no `api_error_status`, and the text "Not logged in · Please run /login" |
 
-The two below were recorded at 16:15 by probes of the review (daemon-like argv; the second one's log
+The two below come from other probes (daemon-like argv; the second one's log
 had both directions, with `<redacted>` for the signatures of thoughts: only the lines received are here).
 
 | fixture | cost | shows |
@@ -138,7 +138,7 @@ the probe went on with mode and model changes.
 | `interrupt_tool` | 0.003880 (0.003115 the stopped turn) | interrupted in a foreground `sleep 47`: the tool fails, the process of the tool is gone, the next turn works |
 | `subagent_forwarded` | 0.006773 | thinking, then a Haiku subagent with `--forward-subagent-text` and nothing interrupted: its task and its answer are whole `user` and `assistant` lines with its `parent_tool_use_id`, no deltas. The turn's own `usage` has 0 five-minute cache tokens, `modelUsage` has 21,489, those of the subagent's message: its cost is in the turn's |
 
-### CLI 2.1.339 (batch B4, 2026-12-08, Haiku unless named)
+### CLI 2.1.339 (2026-12-08, Haiku unless named)
 
 | fixture | route and flags | cost | shows |
 |---|---|---|---|
@@ -153,10 +153,6 @@ the probe went on with mode and model changes.
 | `tasks_chat` | daemon chat turn | 0.006917 | TaskCreate and TaskUpdate, never asked |
 | `tasks_btw` | daemon btw on that turn (`aside.ask`: `--permission-prompts none`, forks the chat's session, same task list) | 0.003601 | TaskUpdate in a btw, never asked |
 
-Ledger rows `real_capture_*`: one per run (11 runs) plus one correction row. B4's rows add up to
-$0.679430, of which $0.004390 is counted twice (see `session_clear` below), so B4 really spent
-$0.675040.
-
 ### Older captures (sanitized by earlier recorders)
 
 | fixture | CLI | shows |
@@ -169,12 +165,6 @@ $0.675040.
 | `bg_idle`, `plan` | 2.1.332 | a parked process woken by a background shell; plan mode writes its plan file unasked |
 | `plan_tasks`, `btw_tasks`, `btw_fork_notasks` | 2.1.333 | Task tools in a chat; btw with and without `CLAUDE_CODE_TASK_LIST_ID` |
 | `context_usage.json` | not kept | the `get_context_usage` control_response |
-
-Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `attach`,
-`bg_idle`, `fork_at`, `multiturn`, `plan` still hold `credential_expires_at` and a pid-based
-`messaging_socket_path`; those of `aside_A`, `aside_deny`, `attach`, `btw_fork_notasks`,
-`btw_tasks`, `plan`, `plan_tasks` hold real rate-limit values, and those of `btw_fork_notasks`,
-`btw_tasks`, `plan_tasks` hook lines. History is not rewritten.
 
 ### CLI 2.1.355 (2026-12-22, Haiku)
 
@@ -233,9 +223,8 @@ result of the call that started it only says that the report was delivered.
   remembers (PINEAPPLE). Its `total_cost_usd` (0.00520582) includes the source session's
   (0.00438981; output tokens 76 = 66 + 10), as `per_turn_cost` assumes.
 - A btw forked from a live chat does not: `tasks_btw`'s total (0.00360085) is below
-  `tasks_chat`'s (0.00691687), so it is the btw's own turn only. **Open question** (not fixed
-  here): which cost base does the daemon use for a btw fork of a live chat? If it subtracts the
-  chat's total, as for a resumed fork, the btw's cost comes out as 0.
+  `tasks_chat`'s (0.00691687), so it is the btw's own turn only. `per_turn_cost` takes a total below
+  its base as unknown.
 - The literal `/clear` sent as a user message in `-p` stream-json mode: after the previous
   `result` comes a `conversation_reset` line (`trigger: "clear"`, `new_conversation_id`,
   `user_message_uuid`, `timestamp`), a `system:background_tasks_changed` (`tasks: []`), a
@@ -244,13 +233,8 @@ result of the call that started it only says that the report was delivered.
   message gets another init (same new id) and has no memory (NONE). `new_conversation_id` is
   not the new `session_id`.
 - The new session's totals start again from 0, so a process's spend is the sum of each
-  session's last total. The ledger's `process_cost` (and `dev/scripts/lib/realrun.py`) now add the
+  session's last total. The ledger's `process_cost` (and `dev/scripts/lib/realrun.py`) add the
   total before each `conversation_reset`, so a process that clears is never undercounted.
-- Ledger note: this capture's own row (0.013517) was not short. Its second process,
-  `session_resumed`, forked the first session after it exited and re-reported that session's
-  $0.004390 in its own total. The correction row appended afterwards (the row whose test field
-  says "correction: the spend before its /clear") therefore counts that $0.004390 a second
-  time: the ledger is conservative by $0.004390. The ledger is append-only, so the row stays.
 - If the daemon ever sends a literal `/clear`, `per_turn_cost`'s base must reset at the new
   session id.
 - Files: the transcript dir held `<S1>.jsonl` and `memory` before `/clear`; after it, `<S1>.jsonl`

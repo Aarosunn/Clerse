@@ -19,7 +19,6 @@ lib=$root/dev/scripts/lib
 out=${1:?usage: cut.sh <out-dir> [case...]}
 shift
 [ $# -gt 0 ] || set -- send edit btw yes no
-# A session each: an app that is let go of again and again waits ever longer before it comes back.
 if [ $# -gt 1 ]; then
   rc=0
   for case; do bash "$0" "$out" "$case" || rc=1; done
@@ -35,7 +34,6 @@ export CLERSE_CLAUDE_BIN=$live_work/claude.sh
 cut_pid=
 end() { local rc=$?; [ -z "$cut_pid" ] || kill "$cut_pid"; (exit "$rc"); live_end; }
 trap end EXIT
-# A card for a command (only that one takes a reason), then the end of the turn.
 cat >"$live_work/ask.ndjson" <<'JSON'
 {"type":"system","subtype":"init","session_id":"s","model":"m"}
 {"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}
@@ -69,7 +67,7 @@ is_cut() { [ ! -e "$live_work/cut" ]; }
 done_all() { until_ok "${1:-20}" streaming_is0; }
 user_n() { [ "$(q node.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.role == "user" and .status != "draft" and .content.text == $t)] | length')" = "$2" ]; }
 aside_n() { [ "$(q aside.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.question == $t)] | length')" = "$2" ]; }
-box() { reads "$1" "${2:0:10}" 2>/dev/null; } # not its end, where the caret stands
+box() { reads "$1" "${2:0:10}" 2>/dev/null; }
 # settled: it is cut, and the app has read everything again.
 settled() {
   until_ok 10 is_cut || bad "the call never came" || return
@@ -115,7 +113,7 @@ c_btw() {
   if [ "$when" = before ]; then
     aside_n "$t" 0 || bad "the daemon has it"
     box btw-panel "$t" || bad "not back in the panel: $ui_read" || return
-    click_on btw-panel; sleep 0.3 # its box: the canvas has the keys since it was asked
+    click_on btw-panel; sleep 0.3
     keys -k Return
   fi
   until_ok 10 aside_n "$t" 1 || bad "it is not there once"

@@ -726,9 +726,7 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
-    /// The text so far goes into the aside (saved every few seconds,
-    /// ADR 0021; reads have it at once); the CLI's final answer replaces it when the run
-    /// ends.
+    /// Saved every few seconds (ADR 0021).
     fn on_text(&mut self, text: String) {
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();
@@ -925,7 +923,6 @@ mod tests {
         assert!(events.try_recv().is_err(), "nothing has happened");
     }
 
-    /// Its turn had started, and was paid for; the next press started another one.
     #[tokio::test]
     async fn a_question_that_cannot_be_linked_to_its_branch_is_not_asked_again() {
         let dir = tempfile::tempdir().unwrap();

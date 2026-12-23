@@ -124,8 +124,7 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
-    /// What was done on a row of this window's thread, as it was drawn. The thread can be another by the
-    /// time the workbench hears of it, so the row goes by its id.
+    /// The thread can be another by the time the workbench hears of it, so the row goes by its id.
     Row(WinId, RowId, RowHit),
     /// Fold / unfold.
     Park(WinId),
@@ -138,7 +137,7 @@ pub enum WinEvent {
     /// Full screen, or back from it.
     Expand(WinId),
     Composer(ComposerHit),
-    /// An option of this request's card, and the decision key (y / a / n / d).
+    /// The request, and the decision key: y, a, n or d.
     Decide(WinId, String, &'static str),
     /// Show all of the change on this request's card.
     AskMore(WinId, String),
@@ -149,7 +148,7 @@ pub enum WinEvent {
         Option<clerse_protocol::FolderChoice>,
     ),
     EditEnd(WinId, clerse_theme::components::EditEnd),
-    /// The branch point chip in a branch's tab: go to the message it forks (M51).
+    /// Go to the message it forks.
     BranchPoint(WinId),
     /// Mouse down on a Viewer's tab at this screen point, with the press's click count.
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
@@ -649,8 +648,8 @@ impl ThreadWindow {
         Self::probe_into(&self.cards_at, self.row(i))
     }
 
-    /// The part of the request card in row `row` that shows (px, where the window was drawn), when that
-    /// is all of it; of one with no room for that ([`shows_enough`]) half of what can.
+    /// The part of the request card in row `row` that shows (px, where the window was drawn), when
+    /// that is enough of it ([`shows_enough`]).
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
         let body = self.scroll.bounds();
