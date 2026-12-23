@@ -118,8 +118,8 @@ impl CodexSession {
                 left.stop = Ending::Asked;
                 self.look_at = Instant::now() + LOOK_AFTER_STOP;
             }
-            // There is nothing to look at: Codex's word must do.
-            Ok(()) => self.over_with(&id, ShellStatus::Stopped, None),
+            // This Codex has no list to look at: nobody saw it end.
+            Ok(()) => self.over_with(&id, ShellStatus::Unknown, None),
             Err(Error::Closed(_)) => {} // it ends with its process, which the thread says next
             Err(e) => {
                 let why = match e.not_served() {
