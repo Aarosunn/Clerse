@@ -19,15 +19,16 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
             params![project_id, node_id, linked_id, enum_str(&state), to_json(&item), now],
         )?;
+        let id = db.last_insert_rowid();
         Ok(View {
-            id: db.last_insert_rowid(),
+            id,
             project_id,
             node_id,
             linked_id,
             state,
+            call: unlisted_call(&db, &item)?,
             item,
             place: None,
-            call: None,
             created_at: now,
             updated_at: now,
         })
@@ -43,7 +44,7 @@ impl Store {
             )
             .optional()?;
         if let Some(v) = &mut view {
-            v.call = hidden_call(&db, &v.item)?;
+            v.call = unlisted_call(&db, &v.item)?;
         }
         Ok(view)
     }
@@ -56,7 +57,7 @@ impl Store {
         stmt.query_map([project_id], view_from_row)?
             .map(|v| {
                 let mut v = v?;
-                v.call = hidden_call(&db, &v.item)?;
+                v.call = unlisted_call(&db, &v.item)?;
                 Ok(v)
             })
             .collect()
@@ -66,7 +67,7 @@ impl Store {
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
-        v.call = hidden_call(&db, &v.item)?;
+        v.call = unlisted_call(&db, &v.item)?;
         db.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
@@ -100,11 +101,16 @@ impl Store {
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
-fn hidden_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
+/// What `item` shows, when its reply is one `node.list` leaves out.
+fn unlisted_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
     let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
         return Ok(None);
     };
-    if !is_hidden_db(db, node)? {
+    let agents = db
+        .prepare_cached("SELECT agent_id IS NOT NULL FROM nodes WHERE id = ?1")?
+        .query_row([node], |r| r.get(0))
+        .optional()?;
+    if agents != Some(true) && !is_hidden_db(db, node)? {
         return Ok(None);
     }
     let node = db

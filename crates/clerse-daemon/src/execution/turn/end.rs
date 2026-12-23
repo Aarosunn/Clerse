@@ -201,6 +201,7 @@ impl Turn {
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
         });
+        crate::features::views::agent_over(&app, &self.node);
     }
 
     fn stamp_finished(&mut self) {

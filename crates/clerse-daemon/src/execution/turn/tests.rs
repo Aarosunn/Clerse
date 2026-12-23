@@ -1124,6 +1124,32 @@ async fn a_shell_that_ends_in_its_own_turn_was_waited_for_and_can_be_told_there(
     assert_eq!(app.shells.count(), 0);
 }
 
+/// A client has no messages of an agent whose window is shut.
+#[tokio::test]
+async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
+    use clerse_protocol::{ViewItem, ViewState};
+    use serde_json::json;
+    for agent in [None, Some(7)] {
+        let (_dir, app, mut turn) = new_turn();
+        turn.node.content.agent_id = agent;
+        let item: ViewItem = serde_json::from_value(json!({
+            "kind": "output", "title": "ls", "node_id": turn.node.id, "tool_use_id": "t1",
+        }))
+        .unwrap();
+        let project = turn.project_id;
+        (app.store
+            .insert_view(project, None, None, ViewState::Open, item))
+        .unwrap();
+        let mut events = app.events.subscribe();
+        turn.handle(ended(End::Completed));
+        let mut told = 0;
+        while let Ok((_, e)) = events.try_recv() {
+            told += usize::from(matches!(&*e, Event::ViewUpdated { .. }));
+        }
+        assert_eq!(told, usize::from(agent.is_some()));
+    }
+}
+
 #[tokio::test]
 async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     let (_dir, app, mut turn) = new_turn();
