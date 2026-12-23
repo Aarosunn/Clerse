@@ -82,7 +82,7 @@ pub(crate) enum No {
     /// Not asked: [`MAX_OPEN`] others wait.
     TooMany,
     /// Not asked: how long the request may wait cannot be read.
-    NoDeadline,
+    Unasked,
 }
 
 /// What a CLI reads when the user did not answer its question in time (ADR 0037).
@@ -542,7 +542,7 @@ pub(crate) fn on_request(
     let asked = now_ms();
     let deadline_ms = match deadline(app, can_wait, asked) {
         Ok(at) => at,
-        Err(why) => return refuse(app, project_id, node_id, &turn, ask, No::NoDeadline, why),
+        Err(why) => return refuse(app, project_id, node_id, &turn, ask, No::Unasked, why),
     };
     let req = PermissionRequest {
         request_id: public_id.clone(),

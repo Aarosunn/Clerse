@@ -496,7 +496,6 @@ fn park_until(app: &Arc<App>, whose: Parked, live: Live, store_at: Option<Instan
             live,
             (asked, to_ask, stop),
             agents,
-            app.live.idle_for.subscribe(),
             store_at,
         ));
         if !app.live.kept.swap(true, Ordering::Relaxed) {
@@ -534,9 +533,9 @@ async fn watch(
         Arc<Notify>,
     ),
     has_agents: Arc<AtomicBool>,
-    mut limit: tokio::sync::watch::Receiver<Duration>,
     store_at: Option<Instant>,
 ) {
+    let mut limit = app.live.idle_for.subscribe();
     let mut idle_since = Instant::now();
     let timer = tokio::time::sleep(*limit.borrow());
     tokio::pin!(timer);

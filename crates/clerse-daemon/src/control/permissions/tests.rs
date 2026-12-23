@@ -197,10 +197,10 @@ async fn a_request_whose_time_cannot_be_read_is_denied() {
     app.store
         .set_setting("global", key, &json!("soon"))
         .unwrap();
-    assert_eq!(refused(), Say::Deny(No::NoDeadline));
+    assert_eq!(refused(), Say::Deny(No::Unasked));
     app.store.set_setting("global", key, &json!(null)).unwrap();
     app.store.hide_table("settings", true);
-    assert_eq!(refused(), Say::Deny(No::NoDeadline));
+    assert_eq!(refused(), Say::Deny(No::Unasked));
     app.store.hide_table("settings", false);
     on_request(&app, pid, asst, tx.clone(), ask());
     assert_eq!(app.perms.pending().len(), 1);

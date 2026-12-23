@@ -444,8 +444,8 @@ mod tests {
                 ended_at: Some(5),
                 ..agent.clone()
             };
-            assert_eq!(ended, [over.clone()]);
-            assert_eq!(s.agents(reply.id).unwrap(), [over.clone()]);
+            assert_eq!(ended, std::slice::from_ref(&over));
+            assert_eq!(s.agents(reply.id).unwrap(), ended);
             if full_at_the_end {
                 room();
             }

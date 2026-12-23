@@ -68,7 +68,7 @@ fn no_message(no: &No) -> &str {
         No::TimedOut => "Timed out waiting for approval in Clerse",
         No::Away => AWAY,
         No::TooMany => "Too many requests of this chat already wait for the user in Clerse",
-        No::NoDeadline => "Clerse could not ask the user: its settings cannot be read",
+        No::Unasked => "Clerse could not ask the user: its settings cannot be read",
     }
 }
 
