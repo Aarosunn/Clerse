@@ -92,6 +92,11 @@ by `dev/scripts/tools/perf-gate.sh`):
   trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
   line made its own shaping plan each time the line changed: a paragraph being written cost more
   with each word it had.
+- `Cargo.toml` (`unicode-script`, which cosmic-text has too), `src/platform/linux/missing_glyphs.rs`
+  (new), `src/platform/linux/text_system.rs`: which font has a character that the font asked for
+  lacks, or that none has it, is found once and remembered (bounded). cosmic-text shaped each word
+  with such a character in every installed font: 200 lines with an escape code stood still for 20 s.
+  The glyphs are the same.
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own

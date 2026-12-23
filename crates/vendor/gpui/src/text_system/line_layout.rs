@@ -886,7 +886,8 @@ mod tests {
     #[test]
     fn system_fonts_are_taken_when_a_character_needs_them() {
         let system = CosmicTextSystem::new();
-        let geist = &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..];
+        let geist =
+            &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..];
         system.add_fonts(vec![geist.into()]).unwrap();
         let sans = system.font_id(&crate::font("Geist")).unwrap();
         let line = |text: &str| {
@@ -902,6 +903,50 @@ mod tests {
         assert!(system.has_system_fonts());
         assert_eq!(line("Connecting to the daemon"), before);
         assert_eq!(system.font_id(&crate::font("Geist")).unwrap(), sans);
+    }
+
+    /// A character that no font has, or one font in a thousand, is looked for once, and not again
+    /// for each word that has it. It is drawn as ever: as the box of the font it is in.
+    #[test]
+    fn a_character_no_font_has_is_looked_for_once() {
+        let system = CosmicTextSystem::new();
+        let geist =
+            &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..];
+        system.add_fonts(vec![geist.into()]).unwrap();
+        let sans = system.font_id(&crate::font("Geist")).unwrap();
+        let line = |text: &str| {
+            let run = FontRun {
+                len: text.len(),
+                font_id: sans,
+            };
+            system.layout_line(text, px(13.), &[run])
+        };
+        // The escape and the bell are in one block of characters, U+0378 and U+10FFFD in others.
+        let strange = ["\u{1b}", "\u{7}", "\u{378}", "\u{10fffd}"];
+        line("\u{378}"); // The fonts of the system are read.
+        for n in 0..50 {
+            for c in strange {
+                line(&format!("w{n}{c}[32mline{n}{c} \u{e9}{c}"));
+            }
+        }
+        assert_eq!(system.font_searches(), 3);
+
+        for c in strange {
+            let text = format!("a{c}\u{e9} {c}b{c}");
+            let got = line(&text);
+            let glyphs: Vec<_> = got.runs.iter().flat_map(|run| &run.glyphs).collect();
+            let at: Vec<_> = glyphs.iter().map(|glyph| glyph.index).collect();
+            let chars: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
+            assert_eq!(at, chars, "{c:?}");
+            for (glyph, c_there) in glyphs.iter().zip(text.chars()) {
+                assert_eq!(glyph.id.0 == 0, c.starts_with(c_there), "{c:?}");
+            }
+            assert_eq!((got.runs.len(), got.runs[0].font_id), (1, sans));
+            assert_eq!(got.len, text.len());
+        }
+        // The preset fonts have these: nothing to look for.
+        line("\u{4e2d}\u{6587}\u{3002} \u{2705} e\u{301} \u{26a0}\u{fe0f}");
+        assert_eq!(system.font_searches(), 3);
     }
 
     /// A line put together from words shaped before is the line a new text system shapes, also
