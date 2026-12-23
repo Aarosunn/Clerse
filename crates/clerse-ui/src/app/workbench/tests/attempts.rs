@@ -415,6 +415,70 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
     ));
 }
 
+/// What was changed in a message waits in its editor while another workspace is open.
+#[gpui::test]
+fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" again");
+    let mut nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    open_workspace(&wb, cx, 2, &[]);
+    assert!(!editing(&wb, cx));
+    open_workspace(&wb, cx, 1, &nodes);
+    let changed = "Make the timeout configurable again";
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(changed));
+    // Its message is gone by then: nothing to edit.
+    open_workspace(&wb, cx, 2, &[]);
+    nodes.clear();
+    open_workspace(&wb, cx, 1, &nodes);
+    assert!(!editing(&wb, cx));
+}
+
+/// The text a reply shows, changed while the connection broke: back in its editor, unless the
+/// daemon has it.
+#[gpui::test]
+fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for (arrived, text) in [(false, "shorter"), (true, "shortest")] {
+        let (w, i) = at(&wb, cx, 2);
+        wb.update_in(cx, |t, window, cx| {
+            t.edit_reply(w, i, window, cx);
+            let e = t.msg_edit.as_ref().unwrap().editor.clone();
+            e.update(cx, |e, _| e.fill(text.into()));
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, window, cx);
+        });
+        let calls = sent(&wb, cx);
+        assert!(matches!(calls[..], [Call::ReplyUpdate { .. }]), "{calls:?}");
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_lost(9, &calls[0]);
+                l.model.on_closed("socket closed");
+                l.model.on_connected();
+            })
+        });
+        draw(cx);
+        assert!(!editing(&wb, cx), "not known yet");
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let mut nodes = l.model.nodes.clone();
+                nodes[1].content.display_text = arrived.then(|| text.into());
+                let list = Call::NodeList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!(nodes)));
+            })
+        });
+        draw(cx);
+        let there = edit_text(&wb, cx);
+        assert_eq!(there.as_deref(), (!arrived).then_some(text));
+        wb.update_in(cx, |t, w, cx| {
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        });
+        draw(cx);
+        assert!(!editing(&wb, cx), "once");
+        assert!(sent(&wb, cx).is_empty());
+    }
+}
+
 /// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
 /// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
 /// emptied text sends nothing.

@@ -451,6 +451,10 @@ pub struct Model {
     /// Turns and side questions whose answer died with the connection: the next `node.list` or
     /// `aside.list` tells whether the daemon has them.
     lost_sends: Vec<(TurnOut, Call)>,
+    /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
+    /// ([`Model::shown_edit_back`]).
+    shown_edits_out: Vec<(NodeId, String)>,
+    pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -639,6 +643,8 @@ impl Model {
             turns_out: Vec::new(),
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
+            shown_edits_out: vec![],
+            shown_edits_back: vec![],
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),

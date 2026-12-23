@@ -208,11 +208,14 @@ impl Workbench {
         }
         self.workspace = now;
         let there = now.and_then(|p| self.left.get_mut(&p));
-        let there = there.map(|l| std::mem::take(&mut l.picks));
-        let picks = self.controls.change_picks(there.unwrap_or_default());
+        let there = there.map(|l| (std::mem::take(&mut l.picks), l.edit.take()));
+        let (picks, edit) = there.unwrap_or_default();
+        let picks = self.controls.change_picks(picks);
+        let edit = std::mem::replace(&mut self.msg_edit, edit);
         // With no workspace before, what is typed is for the first.
         let Some(was) = was else { return };
-        self.left.entry(was).or_default().picks = picks;
+        let left = self.left.entry(was).or_default();
+        (left.picks, left.edit) = (picks, edit);
         // Every workspace's "New chat" is the same window: `drafts` can't tell whose it was.
         if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
             let text = self.input.update(cx, |i, cx| {

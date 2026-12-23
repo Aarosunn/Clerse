@@ -418,6 +418,9 @@ impl Model {
     ) -> Vec<Call> {
         let who = self.agent_of(node_id);
         self.status = format!("reply edited for display only: {who} still has the original");
+        if self.connected {
+            self.shown_edits_out.push((node_id, new_text.clone()));
+        }
         self.act(
             "edit reply",
             vec![Call::ReplyUpdate {
@@ -431,6 +434,35 @@ impl Model {
                 display_text: Some(new_text),
             }],
         )
+    }
+
+    /// The save of a reply's shown text is answered or failed: whether it was the user's edit, not
+    /// an undo step.
+    pub(super) fn shown_edit_over(&mut self, node: NodeId, text: &str) -> bool {
+        let out = &mut self.shown_edits_out;
+        let i = out.iter().position(|(n, t)| *n == node && t == text);
+        i.map(|i| out.remove(i)).is_some()
+    }
+
+    /// A reply of the open workspace and the text the user gave it, which the daemon does not have.
+    /// `None` until the nodes were read on this connection: a save whose answer was lost may have
+    /// arrived.
+    pub fn shown_edit_back(&mut self) -> Option<(NodeId, String)> {
+        let project_id = self.project?;
+        if self.shown_edits_back.is_empty()
+            || !self.connected
+            || !self.listed.contains(&Call::NodeList { project_id })
+        {
+            return None;
+        }
+        let mut back = std::mem::take(&mut self.shown_edits_back);
+        back.retain(|(n, text)| {
+            let shown = self.message(*n).map(|n| &n.content.display_text);
+            shown.is_none_or(|t| t.as_ref() != Some(text))
+        });
+        self.shown_edits_back = back;
+        let there = |(n, _): &&(NodeId, String)| self.message(*n).is_some();
+        self.shown_edits_back.iter().find(there).cloned()
     }
 
     /// Put a closed chat back on the canvas (from the Hub; not an undo entry).

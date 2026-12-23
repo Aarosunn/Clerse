@@ -324,6 +324,15 @@ impl Model {
                 self.resend = Some(*node_id);
                 self.enter_mode(Mode::Insert);
             }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                if self.shown_edit_over(*node_id, text) {
+                    self.shown_edits_back.push((*node_id, text.clone()));
+                }
+            }
             Call::BranchCreate { .. } => {
                 self.first_message_back();
                 self.first_mode_moves();
@@ -843,6 +852,14 @@ impl Model {
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.unread(call),
                 }
+                vec![]
+            }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                self.shown_edit_over(*node_id, text);
                 vec![]
             }
             // The description arrives as `node_updated`; the answer only ends the wait.
