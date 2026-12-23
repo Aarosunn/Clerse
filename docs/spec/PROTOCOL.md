@@ -163,7 +163,7 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `event` | Fields | Fires when |
 |---|---|---|
 | `node_created` | `node` | a node is created (e.g. the assistant node at turn start) or came back via `node.restore` |
-| `node_updated` | `node` | status or content changed (draft filled, turn finished or failed, metadata edited) |
+| `node_updated` | `node` | status or content changed (draft filled, the model of a running reply known, turn finished or failed, metadata edited) |
 | `node_deleted` | `node_id` | `node.delete` hid this node and its subtree; drop them |
 | `assistant_delta` | `node_id, text, offset?` | assistant text streams in (append to `content.text`). `offset`: the length of `content.text` before this piece, in bytes; a `node.list` read while the reply runs may have the piece already, so a client leaves out what it has. Without it (older daemons, recorded tapes): append |
 | `thinking_delta` | `node_id, index, text, offset?, started_at?` | the model thinks (append to `content.thinking[index].text`; an `index` one past the end starts a new Thinking, after the text and tools the reply has so far, at `started_at`). `offset`: as in `assistant_delta`, of that Thinking's text. Never with an empty `text`; only with `capabilities.thinking` |

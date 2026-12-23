@@ -83,6 +83,7 @@ pub(crate) struct RenameField {
 pub(crate) struct PermReply {
     pub win: WinId,
     pub request_id: String,
+    pub requested_at: Option<i64>,
     pub node: clerse_protocol::NodeId,
     pub question: Option<usize>,
     pub input: Entity<TextInput>,

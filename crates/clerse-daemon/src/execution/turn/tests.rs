@@ -894,6 +894,30 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert!(told);
 }
 
+#[tokio::test]
+async fn the_model_of_a_reply_is_told_while_it_runs() {
+    let (_dir, app, mut turn) = new_turn();
+    let mut events = app.events.subscribe();
+    let (session, script) = script::session(1);
+    let (running, id) = (app.clone(), turn.node.id);
+    stopped(&mut turn, session, script, async |cli| {
+        for _ in 0..2 {
+            cli.says.send(DriverEvent::Model("m".into())).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let stored = running.store.get_node(id).unwrap().unwrap();
+        assert_eq!(stored.status, NodeStatus::Streaming);
+        assert_eq!(stored.content.model.as_deref(), Some("m"));
+        cli.says.send(ended(End::Interrupted)).unwrap();
+    })
+    .await;
+    let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
+        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+            && node.content.model.as_deref() == Some("m") && node.content.text == "half")
+    });
+    assert_eq!(told.count(), 1);
+}
+
 fn ended(end: End) -> DriverEvent {
     let DriverEvent::TurnEnd(t) = completed(false) else {
         unreachable!()

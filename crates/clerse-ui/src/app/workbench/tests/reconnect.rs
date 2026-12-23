@@ -39,7 +39,18 @@ fn nodes(text: &str) -> Vec<Node> {
 }
 
 fn back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, waiting: &[PermissionRequest]) {
+    back_with(wb, cx, 0, waiting);
+}
+
+/// `made`: when its workspace was.
+fn back_with(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    made: i64,
+    waiting: &[PermissionRequest],
+) {
     let p = Project {
+        created_at: made,
         id: 1,
         path: "/w".into(),
         name: "w".into(),
@@ -254,6 +265,64 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
             });
         }
     }
+}
+
+/// The connection breaks and is back at once, with a new database: a request there has the id of the one
+/// whose field is open. The field does not stay on its card, which takes no key at first.
+#[gpui::test]
+fn a_field_does_not_stay_on_a_request_of_a_new_database(cx: &mut TestAppContext) {
+    let mut ask = permission("r1", 1);
+    ask.requested_at = Some(1);
+    let mut new = ask.clone();
+    new.requested_at = Some(9);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    let event = Event::ControlRequest(ask);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    cx.executor().advance_clock(grace);
+    cx.simulate_keystrokes("r");
+    cx.simulate_input("because");
+    incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    back(&wb, cx, std::slice::from_ref(&new));
+    draw(cx);
+    assert!(wb.read_with(cx, |t, _| t.perm_reply.is_none()));
+    assert_eq!(on_model(&wb, cx, |m| m.permissions.clone()), [new]);
+    sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert!(
+            l.guard.blocks(l.now_ms()),
+            "a y may have been for the other one"
+        );
+    });
+}
+
+/// It is on the disk with its own project and message, so it is not placed in the new database, and
+/// comes back with the old one.
+#[gpui::test]
+fn an_answer_to_a_request_of_another_database_waits_for_that_one(cx: &mut TestAppContext) {
+    let mut ask = permission("r1", 1);
+    (ask.requested_at, ask.tool_use_id) = (Some(1), Some("t1".into()));
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let old = nodes("");
+    listed(&wb, cx, &old);
+    let event = Event::ControlRequest(ask);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    let calls = on_model(&wb, cx, |m| m.deny_with_reply("r1", "because"));
+    on_model(&wb, cx, |m| m.on_lost(9, &calls[0]));
+    incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    on_model(&wb, cx, Model::on_late);
+    let before = left(&wb, cx);
+    assert_eq!(before.len(), 1);
+    back_with(&wb, cx, 7, &[]);
+    let mut new = old.clone();
+    new.iter_mut().for_each(|n| n.created_at = 7);
+    listed(&wb, cx, &new);
+    super::unsent::select(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "");
+    assert_eq!(left(&wb, cx), before);
 }
 
 /// What the app leaves for the next one, as it is on the disk.
