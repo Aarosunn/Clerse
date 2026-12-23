@@ -268,8 +268,12 @@ pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, Rpc
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
-    if !app.store.restore_node(node_id).map_err(internal)? {
-        return Ok(vec![]);
+    {
+        let _order = app.clear_changes();
+        if !app.store.restore_node(node_id).map_err(internal)? {
+            return Ok(vec![]);
+        }
+        app.windows_changed();
     }
     let attempts = app.store.attempts(node_id).map_err(internal)?;
     let under: HashSet<NodeId> = (nodes_under(app, &attempts)?.iter())

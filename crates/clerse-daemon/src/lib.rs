@@ -185,6 +185,8 @@ struct ActiveTurn {
     /// Head of the window it runs in (`None` briefly in `begin_turn` while a brand-new window is
     /// inserting its user node, before `NodeCreated` is emitted: it counts against the cap).
     window_head: Option<NodeId>,
+    /// The reply it writes, once that is stored.
+    reply: Option<NodeId>,
     /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
     /// An agent's turn: the reply that started it.
@@ -208,12 +210,21 @@ pub(crate) struct TurnSlot {
 }
 
 impl TurnSlot {
-    /// The new window this turn starts has its first node, `head`: from here on it can be named.
-    pub(crate) fn in_window(&self, head: NodeId) {
+    /// The turn's nodes are stored: it runs in the window its `reply` is in. That is also asked for one
+    /// that goes on in a window: a `node.restore` since the claim can have parted it from that. Under
+    /// [`App::clear_changes`], like the storing.
+    pub(crate) fn writes(&self, reply: NodeId) {
+        let head = self.app.window_of(reply);
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
-            t.window_head = Some(head);
+            t.reply = Some(reply);
+            t.window_head = head.or(t.window_head);
         }
+    }
+
+    /// The head of the window the turn runs in.
+    pub(crate) fn window(&self) -> Option<NodeId> {
+        self.app.turns().iter().find(|t| self.is(t))?.window_head
     }
 
     /// The turn writes `reply`, and that one can start agents.
@@ -424,6 +435,7 @@ impl App {
         let cancel = Arc::new(Notify::new());
         turns.push(ActiveTurn {
             window_head,
+            reply: None,
             cancel: cancel.clone(),
             parent,
             starts: None,
@@ -559,6 +571,28 @@ impl App {
                 ErrorCode::Busy,
                 "the running turn did not stop in time: try again",
             )
+        })
+    }
+
+    /// A deleted branch is back, and the message sent in its place meanwhile can be a window of its own
+    /// now: each running turn goes with its reply, so that a Stop finds it, and the window it was in is
+    /// free. Under [`App::clear_changes`], with the change.
+    pub(crate) fn windows_changed(&self) {
+        let replies: Vec<_> = self.turns().iter().filter_map(|t| t.reply).collect();
+        for reply in replies {
+            let head = self.window_of(reply);
+            let mut turns = self.turns();
+            if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {
+                t.window_head = head.or(t.window_head);
+            }
+        }
+    }
+
+    /// The head of the window `reply` is in; `None`, and said so, if it cannot be read.
+    fn window_of(&self, reply: NodeId) -> Option<NodeId> {
+        self.store.window_head(reply).unwrap_or_else(|e| {
+            eprintln!("clerse-daemon: could not read the window of node {reply}: {e}");
+            None
         })
     }
 
