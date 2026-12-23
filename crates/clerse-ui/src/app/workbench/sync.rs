@@ -484,11 +484,12 @@ impl Workbench {
         };
         if let (Some(r), Source::Live(l)) = (&self.perm_reply, &self.source)
             && !r.request_id.is_empty()
-            && !l
-                .model
-                .permissions
-                .iter()
-                .any(|p| p.request_id == r.request_id)
+            && (!(l.model.permissions.iter()).any(|p| p.request_id == r.request_id)
+                // Another question stands there by now: an option of the last one was clicked.
+                || r.question.is_some_and(|at| {
+                    l.model.front_request() != Some(&r.request_id)
+                        || l.model.question_index() != at
+                }))
         {
             self.perm_reply = None;
         }

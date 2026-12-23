@@ -89,6 +89,9 @@ impl Workbench {
             return true;
         }
         self.model_step(key, window, cx);
+        if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.own_words)) {
+            self.start_perm_reply(None, window, cx);
+        }
         // The key only brought the card on screen: the pause starts when it is seen.
         if let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
