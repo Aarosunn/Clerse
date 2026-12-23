@@ -54,8 +54,9 @@ impl gpui::Render for Row {
     }
 }
 
-/// Verify B v1: a long path is cut at its start, so its file name shows; a short one sits
-/// left as before.
+/// Verify B v1: a long path is cut at its start, so its file name shows (which letters:
+/// `path_text`'s test); a short one sits left as before. F40: it is not drawn past its room, where
+/// the first letter was cut in two.
 #[gpui::test]
 fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     let bounds = |target: &'static str, cx: &mut gpui::TestAppContext| {
@@ -71,16 +72,48 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
         "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt",
         cx,
     );
-    assert!(text.origin.x < clip.origin.x, "the start is cut");
+    let whole = bounds_of_a_path_with_room(cx);
+    assert!(text.size.width < whole, "it is cut");
+    assert_eq!(text.origin.x, clip.origin.x);
     assert!(
         (f32::from(text.right()) - f32::from(clip.right())).abs() < 1.,
-        "the end shows: {text:?} in {clip:?}"
+        "all the room is its: {text:?} in {clip:?}"
     );
     let (text, clip) = bounds("a.txt", cx);
     assert_eq!(
         text.origin.x, clip.origin.x,
         "a short one sits left: {text:?} {clip:?}"
     );
+}
+
+/// How wide the path of [`a_long_tool_target_keeps_its_end`] is.
+fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
+    let path = "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt";
+    let (_, cx) = cx.add_window_view(|_, _| Row(path, 1200.));
+    cx.run_until_parked();
+    cx.debug_bounds("tool-target").unwrap().size.width
+}
+
+/// F40: what is no path is cut at its end, whatever tool it is of, and the note after a long path
+/// keeps some words, with an ellipsis.
+#[gpui::test]
+fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
+    let mut row = |lead: &'static str, target: &'static str, note: &'static str| {
+        let (_, cx) = cx.add_window_view(|_, _| Line([lead, target, "", note], 460.));
+        cx.run_until_parked();
+        let mut of = |name| cx.debug_bounds(name).unwrap();
+        (of("tool-target"), of("tool-target-box"), of("tool-note"))
+    };
+    let command = "cargo nextest run -p clerse-ui --no-fail-fast composer";
+    for lead in ["$", "Bash", "Search", "WebFetch"] {
+        let (text, room, _) = row(lead, command, "3.2s");
+        assert_eq!(text.origin.x, room.origin.x, "{lead}");
+        assert!(text.right() <= room.right(), "{lead}");
+    }
+    let path = "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt";
+    let long = "did not apply · String to replace not found in file.";
+    let (_, _, note) = row("Edit", path, long);
+    assert!(note.size.width >= px(16. * 12. * 0.6 - 1.), "{note:?}");
 }
 
 /// UX page `.ta`: a command that does not fit is cut at its end (with an ellipsis), so it still

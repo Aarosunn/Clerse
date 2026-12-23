@@ -633,7 +633,10 @@ fn a_note_is_named_by_its_first_line() {
 #[test]
 fn editing_a_note_rewrites_its_text_and_name() {
     let mut m = model();
-    let note = item_of_kind(ViewKind::Note, Some(""), None);
+    let note = ViewItem {
+        title: "note".into(), // as every new one
+        ..item_of_kind(ViewKind::Note, Some(""), None)
+    };
     let file = item_of_kind(ViewKind::File, Some("f"), None);
     m.apply(Event::ViewUpdated {
         view: view_of(5, note),
@@ -654,6 +657,32 @@ fn editing_a_note_rewrites_its_text_and_name() {
     // A card that is gone, or not a note, is left alone.
     assert_eq!(note_text_call(&m, 6, "x"), None);
     assert_eq!(note_text_call(&m, 9, "x"), None);
+}
+
+/// The name goes with the first line only while it was made from it (page `noteName`).
+#[test]
+fn a_name_the_user_gave_a_note_stays_when_one_writes_in_it() {
+    let long = "a first line that is longer than any name made from it may be";
+    let after = |title: &str, was: &str, text: &str| {
+        let item = ViewItem {
+            title: title.into(),
+            ..item_of_kind(ViewKind::Note, Some(was), None)
+        };
+        note_name_after(&item, text)
+    };
+    assert_eq!(after("Release", "", "buy milk"), "Release");
+    assert_eq!(after("Release", "buy milk", "buy bread"), "Release");
+    assert_eq!(after("Release", "buy milk", ""), "Release");
+    // Every name that is made from a text: of a new note, of a reply, of a pinned btw.
+    for made in [
+        note_name(long),
+        note_title(long),
+        crate::btw::pinned_name(long),
+    ] {
+        assert_eq!(after(&made, long, "buy bread"), "buy bread", "{made}");
+    }
+    assert_eq!(after("note", "", "buy bread"), "buy bread");
+    assert_eq!(after("buy milk", "buy milk", ""), "note");
 }
 
 #[test]

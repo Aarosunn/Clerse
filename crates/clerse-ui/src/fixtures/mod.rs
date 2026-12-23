@@ -354,6 +354,7 @@ pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
         id,
         question: question.into(),
         answer: answer.into(),
+        failed: false,
         age: age.into(),
         has_branch,
         done: true,

@@ -36,6 +36,7 @@ use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
 use crate::chat::note_editor::{NoteEditor, btw_box};
+use crate::markdown::{Block, Inline};
 use crate::popups::after_close;
 use crate::state::BtwMode;
 
@@ -61,6 +62,8 @@ pub struct HistoryRow {
     pub question: String,
     /// The whole answer, or what stands in for it while there is none.
     pub answer: String,
+    /// `answer` is what went wrong: not markdown.
+    pub failed: bool,
     pub age: String,
     pub has_branch: bool,
     pub done: bool,
@@ -147,6 +150,7 @@ pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
                 _ if a.content.text.is_empty() => "answering…".into(),
                 _ => a.content.text.clone(),
             },
+            failed: a.status == NodeStatus::Error,
             age: crate::derive::relative_time(a.created_at, now),
             has_branch: a.branch_node_id.is_some(),
             done: a.status == NodeStatus::Done,
@@ -193,11 +197,37 @@ fn first_line(s: &str, max: usize) -> String {
     }
 }
 
+/// The name of a note pinned from a btw that asked `question`.
+pub(crate) fn pinned_name(question: &str) -> String {
+    first_line(question, 40)
+}
+
+/// An answer as it is drawn: markdown, or (`plain`) the words as they are.
+fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
+    let text = crate::terminal_text::shown(text);
+    if plain {
+        vec![Block::Paragraph(vec![Inline::plain(text)])]
+    } else {
+        crate::markdown::parse(&text, streaming)
+    }
+}
+
+/// The first line of an answer, for the row that is shut: its words without the markdown signs.
+fn answer_line(r: &HistoryRow) -> String {
+    // A row holds 80 characters: far less than this, whatever signs and links are between them.
+    let cut = r.answer.char_indices().nth(2000);
+    let start = &r.answer[..cut.map_or(r.answer.len(), |(i, _)| i)];
+    let line = (answer_blocks(start, r.failed, true).iter())
+        .map(ui::block_text)
+        .find(|t| !t.trim().is_empty());
+    first_line(line.as_deref().unwrap_or(start), 80)
+}
+
 /// The note "Pin to View" makes: the question as its title, question and answer as text.
 pub(crate) fn pin_item(a: &Aside) -> ViewItem {
     ViewItem {
         kind: ViewKind::Note,
-        title: first_line(&a.question, 40),
+        title: pinned_name(&a.question),
         node_id: None,
         tool_use_id: None,
         path: None,
@@ -748,11 +778,14 @@ impl Workbench {
                         .child(a.content.error.clone().unwrap_or("failed".into()))
                         .into_any_element(),
                     Some(a) if a.content.text.is_empty() => ui::btw_loader().into_any_element(),
-                    Some(a) => ui::text(14., BTW_ANSWER)
-                        .whitespace_normal()
-                        .line_height(gpui::relative(1.6))
-                        .child(a.content.text.clone())
-                        .into_any_element(),
+                    Some(a) => {
+                        let streaming = a.status == NodeStatus::Streaming;
+                        ui::markdown(&answer_blocks(&a.content.text, false, streaming), 14.)
+                            .color(BTW_ANSWER)
+                            .line(1.6)
+                            .id("btw-answer")
+                            .into_any_element()
+                    }
                 };
                 body = body.child(ui::scroll_list(
                     "btw-body-thumb",
@@ -800,8 +833,13 @@ fn history_el(
         .map(|r| ui::BtwRow {
             id: r.id,
             question: r.question.clone().into(),
-            answer: first_line(&r.answer, 80).into(),
-            full: r.answer.clone().into(),
+            answer: answer_line(r).into(),
+            // Only the open row shows it.
+            full: if open == Some(r.id) {
+                answer_blocks(&r.answer, r.failed, !r.done)
+            } else {
+                vec![]
+            },
             age: r.age.clone().into(),
             open: open == Some(r.id),
             has_branch: r.has_branch,
@@ -984,6 +1022,54 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].age, "1 min ago");
+    }
+
+    /// F38: "`Mutex`" stood there with its back quotes.
+    #[test]
+    fn an_answer_is_drawn_as_markdown_and_its_shut_row_has_no_signs() {
+        let row = |text: &str, failed: bool| {
+            let mut a = aside(1, 2);
+            if failed {
+                a.status = NodeStatus::Error;
+                a.content.error = Some(text.into());
+            } else {
+                a.content.text = text.into();
+            }
+            history_rows(&[&a], 0).remove(0)
+        };
+        for (text, line) in [
+            (
+                "The `Mutex` is **shared**.\nMore.",
+                "The Mutex is shared. More.",
+            ),
+            ("## Why\n\nBecause.", "Why"),
+            ("- `one`\n- two", "one"),
+            ("```rust\nlet a = 1;\n```", "let a = 1;"),
+            ("See [the docs](https://x.y).", "See the docs."),
+            ("| a | b |\n|---|---|\n| 1 | 2 |", "a b"),
+            ("---\n\nAfter the rule", "After the rule"),
+            ("2 * 3 * 4", "2 * 3 * 4"),
+        ] {
+            assert_eq!(answer_line(&row(text, false)), line, "{text}");
+        }
+        // What a CLI said about an error is no markdown.
+        assert_eq!(
+            answer_line(&row("no `x` __here__", true)),
+            "no `x` __here__"
+        );
+        let long = format!("**{}**", "ab ".repeat(2000));
+        let line = answer_line(&row(&long, false));
+        assert!(!line.contains('*') && line.chars().count() <= 80, "{line}");
+        let code = Inline::plain("Mutex").code();
+        assert_eq!(
+            answer_blocks("`Mutex`", false, false),
+            [Block::Paragraph(vec![code])]
+        );
+        let raw = Inline::plain("`Mutex`");
+        assert_eq!(
+            answer_blocks("`Mutex`", true, false),
+            [Block::Paragraph(vec![raw])]
+        );
     }
 
     #[test]

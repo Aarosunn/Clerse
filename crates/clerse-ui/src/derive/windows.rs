@@ -709,6 +709,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
+        model.current_project().map_or("", |p| &p.path),
         said,
         ctx.ui,
         plan,
