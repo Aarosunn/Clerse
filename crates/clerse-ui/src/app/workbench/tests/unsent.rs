@@ -707,3 +707,70 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(typed.as_deref(), Some("half a st"));
     assert_eq!(left(&wb, cx).len(), 1);
 }
+
+/// Workspace 2 is opened, which has chat 9, or workspace 1 again, which has no message.
+fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+    let mut there = said(9, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    let nodes = if project_id == 2 { vec![there] } else { vec![] };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let m = &mut l.model;
+            if m.projects.len() == 1 {
+                let mut other = m.projects[0].clone();
+                (other.id, other.path) = (2, "/other".into());
+                m.projects.push(other);
+            }
+            m.open_project(project_id);
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model
+                .on_response(&Call::NodeList { project_id }, Ok(json!(nodes)));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    draw(cx);
+}
+
+/// A new chat was asked for in a workspace without one, and another workspace was opened before it
+/// was there. What was typed for it stays in the first, over the end of the app and after a refusal.
+#[gpui::test]
+fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    click_on(cx, "rail-New");
+    click_on(cx, "add-row-0");
+    let calls = sent(&wb, cx);
+    let [made @ Call::BranchCreate { project_id: 1, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    cx.simulate_input("for the first");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and more");
+    opens(&wb, cx, 2);
+    select(&wb, cx, 9);
+    let kept = left(&wb, cx);
+    let of = |u: &Unsent| (u.project.map(|p| p.id), u.node.map(|n| n.id));
+    assert_eq!(
+        kept.iter().map(of).collect::<Vec<_>>(),
+        [(Some(1), None); 2]
+    );
+
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
+            let next = l.model.on_response(made, Err(no));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "");
+    let kept = left(&wb, cx);
+    assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [(Some(1), None)]);
+    opens(&wb, cx, 1);
+    assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
+}

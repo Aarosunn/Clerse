@@ -182,26 +182,34 @@ impl Workbench {
         }
         // And those of the other lines. What was typed for a window that is on its way is in the box
         // the user came from: after a restart nobody waits for that window.
-        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), typed)];
+        let open = self.workspace;
+        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
         boxes.extend(
             self.drafts
                 .iter()
-                .map(|(&win, message)| (win, message.clone())),
+                .map(|(&win, message)| (win, open, message.clone())),
         );
-        for (win, message) in &mut boxes {
+        for (win, project, message) in &mut boxes {
             if let Some(c) = m.coming.at(*win) {
-                *win = self.home_of(c);
+                (*win, *project) = (self.home_of(c), c.project);
                 if message.text == c.starts_with {
                     message.text.clear();
                 }
             }
         }
         for c in m.coming.all() {
-            boxes.push((self.home_of(c), Message::whole(c.sent.clone())));
+            let sent = Message::whole(c.sent.clone());
+            boxes.push((self.home_of(c), c.project, sent));
         }
-        for (win, message) in boxes.into_iter().filter(|(_, message)| !message.is_empty()) {
+        for (win, project, message) in boxes.into_iter().filter(|(.., m)| !m.is_empty()) {
             match win == EMPTY_WIN {
-                true => new_chat(self.workspace, message, self.picked(win), &mut all),
+                true => {
+                    let left = project.filter(|_| project != open);
+                    let left = left.and_then(|p| self.left.get(&p));
+                    let options = left.map(|left| left.picks.options(win));
+                    let options = options.unwrap_or_else(|| self.picked(win));
+                    new_chat(project, message, options, &mut all)
+                }
                 false => at(win as NodeId, draft(win, message), &mut all),
             }
         }
