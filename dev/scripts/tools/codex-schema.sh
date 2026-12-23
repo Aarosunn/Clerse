@@ -31,4 +31,15 @@ for file in "$pinned"/*.json; do
     if [[ $update == --update ]]; then cp "$new" "$file"; fi
   fi
 done
+# What is pinned is a choice of the whole: the names of all the rest are in others.txt, so that a new message is named.
+others() { find "$tmp/out" -name '*.json' -printf '%f\n' | sort -u | grep -vxFf <(cd "$pinned" && ls ./*.json | sed 's|^\./||'); }
+if [[ $update == --update ]]; then
+  others >"$pinned/others.txt"
+elif [[ ! -f $pinned/others.txt ]]; then
+  echo "no $pinned/others.txt: new messages cannot be told; --update writes it"
+  differs=1
+elif ! news=$(diff "$pinned/others.txt" <(others)); then
+  sed -n 's/^> /new: /p; s/^< /gone: /p' <<<"$news"
+  differs=1
+fi
 exit $differs

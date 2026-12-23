@@ -229,6 +229,29 @@ impl Client {
         }
     }
 
+    /// Sends all `calls` at once: what they gave, in this order.
+    pub async fn burst(&mut self, calls: &[(&str, Value)]) -> Vec<Value> {
+        let first = self.next_id;
+        self.next_id += calls.len() as u64;
+        let line = |(id, (method, params)): (u64, &(&str, Value))| {
+            format!(
+                "{}\n",
+                json!({"id": id, "method": method, "params": params})
+            )
+        };
+        let lines: String = (first..).zip(calls).map(line).collect();
+        let mut answers = vec![self.raw(&lines).await];
+        while answers.len() < calls.len() {
+            answers.push(self.raw("").await);
+        }
+        answers.sort_by_key(|r| r.id);
+        let given = |r: Response| match r.outcome {
+            Outcome::Result(v) => v,
+            Outcome::Error(e) => panic!("call {} failed: {e:?}", r.id),
+        };
+        answers.into_iter().map(given).collect()
+    }
+
     pub async fn call(&mut self, method: &str, params: Value) -> Value {
         self.try_call(method, params)
             .await

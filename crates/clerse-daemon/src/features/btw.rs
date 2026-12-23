@@ -40,7 +40,7 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
     }
 }
 
-const FRAMING: &str = "[Side question from the user while the main chat continues. \
+pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
 /// `aside.ask`: validate, record the aside, start the process in the background.

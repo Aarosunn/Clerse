@@ -472,6 +472,32 @@ fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
     }
 }
 
+/// Those that wait to be told in the window of `node_id` (`None`: in any) wait no more; `only`: if it is
+/// that one. The user can ask for it again.
+pub(crate) fn untell(
+    app: &App,
+    node_id: Option<NodeId>,
+    only: Option<ShellId>,
+) -> Result<(), RpcError> {
+    let waiting = || app.store.shells_to_tell().map_err(internal);
+    if waiting()?.is_empty() {
+        return Ok(());
+    }
+    // None of them starts its turn meanwhile.
+    let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
+    let window = |id| mode::window_head(&app.store, id);
+    let head = node_id.map(window).transpose()?;
+    for id in waiting()? {
+        if only.is_none_or(|o| o == id)
+            && (head.is_none() || head == Some(window(get(app, id)?.parent_node_id)?))
+            && let Some(shell) = app.store.untell_shell(id).map_err(internal)?
+        {
+            app.emit(shell.project_id, Event::ShellUpdated { shell });
+        }
+    }
+    Ok(())
+}
+
 fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     let shell = get(app, id)?;
     let head = mode::window_head(&app.store, shell.parent_node_id)?;
@@ -487,6 +513,15 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
             effort: n.content.effort.clone(),
         });
     start_shell_turn(app, tip.id, report_of(app, &shell)?, options, id)
+}
+
+/// The reply to the message that tells how shell `id` ended; `None`: there is none yet.
+pub(crate) fn reply_telling(app: &App, id: ShellId) -> Result<Option<NodeId>, RpcError> {
+    let shell = get(app, id)?;
+    let head = mode::window_head(&app.store, shell.parent_node_id)?;
+    let line = app.store.window_line(head).map_err(internal)?;
+    let mut told = line.iter().skip_while(|n| n.content.shell_id != Some(id));
+    Ok(told.nth(1).map(|n| n.id))
 }
 
 fn report_of(app: &App, shell: &Shell) -> Result<String, RpcError> {

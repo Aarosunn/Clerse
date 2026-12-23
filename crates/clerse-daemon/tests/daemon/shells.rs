@@ -4,7 +4,7 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
     tool_result_line,
 };
-use clerse_protocol::{Event, Node, NodeStatus, Shell, ShellStatus};
+use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -338,6 +338,70 @@ async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
     assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+/// The Stop had succeeded, and then a reply began by itself.
+#[tokio::test]
+async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_concurrent_turns", json!(1)).await;
+    let a1 = c.turn(root, "start one").await;
+    let id = shells(&mut c, a1).await[0].id;
+    end(&env, "b1", 3);
+    becomes(&mut c, id, ShellStatus::Failed).await;
+    // Another chat has the only place.
+    let other = c.new_chat(pid).await;
+    let other = c.turn(other, "start").await;
+    let runs = c.start(other, "write").await.unwrap();
+    let runs = runs["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let nodes = c.nodes(pid).await.len();
+
+    let tell = ("shell.tell", json!({"shell_id": id}));
+    let elsewhere = json!({"node_id": other});
+    assert_eq!(c.call(tell.0, tell.1.clone()).await["told"], true);
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    assert!(!shells(&mut c, a1).await[0].told);
+    let stop = ("turn.cancel", json!({"node_id": a1}));
+    c.burst(&[("usage.cost", json!({})), tell.clone(), stop])
+        .await;
+    assert!(!shells(&mut c, a1).await[0].told, "behind it in the line");
+
+    let deny = json!({"request_id": ask.request_id, "decision": "deny"});
+    c.call("permission.respond", deny).await;
+    c.finished(runs).await;
+    // Longer than a shell that waits would take to be told.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(c.nodes(pid).await.len(), nodes);
+
+    // A Stop elsewhere leaves it alone, and it can be asked for again.
+    c.burst(&[tell, ("turn.cancel", elsewhere)]).await;
+    let ask = c.control_request().await;
+    assert_eq!(c.nodes(pid).await.len(), nodes + 2);
+    let deny = json!({"request_id": ask.request_id, "decision": "deny"});
+    c.call("permission.respond", deny).await;
+    c.finished(ask.node_id).await;
+}
+
+/// Sent behind a message that is not on its way yet, a Stop is for that message.
+#[tokio::test]
+async fn a_stop_right_behind_a_message_ends_its_reply() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let calls = [
+        ("usage.cost", json!({})),
+        ("turn.send", json!({"node_id": a1, "prompt": "write"})),
+        ("turn.cancel", json!({"node_id": a1})),
+    ];
+    let given = c.burst(&calls).await;
+    let a2 = given[1]["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(a2).await;
+    let reply = node(&mut c, pid, a2).await;
+    assert_eq!(reply.content.end, Some(EndReason::Cancelled));
 }
 
 /// A turn that fails ends its process: that must not be the one the chat's shell runs in.

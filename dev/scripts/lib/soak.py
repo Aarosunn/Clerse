@@ -24,6 +24,10 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
 PACE = 0.4  # seconds between two rounds, at least: a debug build of the app has to keep up
 GONE = 120  # an app that is as many seconds behind counts as one that hangs
 FLAT = ("files", "threads", "children", "queued")
+# kB per 100 rounds: over the most that 34 phases of 140 to 716 rounds grew by on 22 and 23 Dec 2026 (3578, 4969, 699, 34).
+# A shorter phase says nothing of it: the allocator's steps are larger than what the rounds keep.
+MOST = {"daemon_kb": 4000, "app_kb": 6000, "db_kb": 900, "wal_kb": 200}
+JUDGED = 140
 
 
 class Client:
@@ -34,6 +38,7 @@ class Client:
         self.rest = b""
         self.events = []
         self.n = 0
+        self.failed = 0  # turns that ended in an error
 
     def line(self):
         while b"\n" not in self.rest:
@@ -69,6 +74,7 @@ class Client:
             if kind == "control_request":
                 self.call("permission.respond", request_id=data["request_id"], decision="deny")
             elif kind in ("result", "error") and data.get("node_id") == reply:
+                self.failed += kind == "error" or bool(data.get("is_error"))
                 return reply
 
 
@@ -284,22 +290,23 @@ class Soak:
 
     def run_until(self, phases, until):
         """All phases, again and again. Each time has the same new chats, so what one time leaves behind shows."""
-        times = [{}]
+        times, bad = [], []
         while time.time() + len(phases) * (self.secs + 5) < until or len(self.rows) == 0:
             start = len(self.rows)
             self.run(phases)
             times.append({c: self.rows[-1][c] for c in self.columns()} | {"rounds": sum(self.rounds)})
-            self.growth(phases, self.rows[start:])
-        return times[1:]
+            bad += [f"time {len(times)}: {b}" for b in self.growth(phases, self.rows[start:], f"growth-{len(times)}.md")]
+        return times, bad
 
     def columns(self):
         return [c for c in self.rows[0] if c not in ("phase", "s", "rounds")]
 
     def run(self, phases):
-        self.behind = {}
+        self.behind, self.failed = {}, {}
         self.rounds = []
         for phase in phases:
             end, n, due = time.time() + self.secs, 0, 0
+            self.c.failed = 0
             while time.time() < end:
                 began = time.time()
                 getattr(self, phase)(n)
@@ -310,6 +317,7 @@ class Soak:
                     self.sample(phase, n)
                     due = time.time() + 3
             self.rounds.append(n)
+            self.failed[phase] = self.c.failed
             if self.ignored:  # or what the daemon keeps for it counts as the next phases'
                 self.ignored.sock.close()
                 self.ignored = None
@@ -317,13 +325,15 @@ class Soak:
             self.behind[phase] = max(self.catches_up(), *late[-n:])
             print(f"soak: {phase}: {n} rounds, the app was up to {self.behind[phase]:.1f} s behind", flush=True)
 
-    def growth(self, phases, samples):
-        """growth.md, of one time through the phases. Returns what is not flat."""
+    def growth(self, phases, samples, name="growth.md"):
+        """The file `name`, of one time through the phases. Returns what is not as it has to be."""
         columns = self.columns()
         out = ["# Growth per 100 rounds, over the second half of each phase", "",
                "| phase | rounds | " + " | ".join(columns) + " |", "|---" * (len(columns) + 2) + "|"]
         bad = []
         for phase in phases:
+            if self.failed[phase]:
+                bad.append(f"{phase}: {self.failed[phase]} turns ended in an error")
             rows = [r for r in samples if r["phase"] == phase]
             half = rows[len(rows) // 2:]
             if len(half) < 4:
@@ -333,6 +343,8 @@ class Soak:
             for c in columns:
                 slope = 100 * line_slope([(r["rounds"], r[c]) for r in half])
                 cells.append(f"{slope:.1f} (at {half[-1][c]})")
+                if rows[-1]["rounds"] >= JUDGED and slope > MOST.get(c, slope):
+                    bad.append(f"{phase}: {c} grew by {slope:.0f} per 100 rounds, the most is {MOST[c]}")
                 # Flat: the second half never needs more than the first did, one aside for what comes and goes.
                 first = max(r[c] for r in rows[:len(rows) // 2])
                 least = min(r[c] for r in half[len(half) // 2:])
@@ -345,8 +357,12 @@ class Soak:
                 bad.append(f"{phase}: the app was {self.behind[phase]:.0f} s behind")
         out += ["", "The app was at most so far behind the events: "
                 + ", ".join(f"{p} {s:.1f} s" for p, s in self.behind.items())]
-        out += ["", "Not flat: " + ("; ".join(bad) if bad else "nothing.")]
-        (self.out / "growth.md").write_text("\n".join(out) + "\n")
+        short = [p for p in phases if any(r["phase"] == p for r in samples)
+                 and max(r["rounds"] for r in samples if r["phase"] == p) < JUDGED]
+        if short:
+            out += ["", f"Memory and database not judged, under {JUDGED} rounds: " + ", ".join(short)]
+        out += ["", "Not as it has to be: " + ("; ".join(bad) if bad else "nothing.")]
+        (self.out / name).write_text("\n".join(out) + "\n")
         print("\n".join(out))
         return bad
 
@@ -368,9 +384,11 @@ elif __name__ == "__main__":
     phases = [p for p in phases if not p.startswith("--")] or ALL
     soak = Soak(work, out, int(daemon), int(app), float(secs))
     if until:
-        times = soak.run_until(phases, time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + until[0], "%Y-%m-%d %H:%M")))
+        times, bad = soak.run_until(phases, time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + until[0], "%Y-%m-%d %H:%M")))
         with open(Path(out) / "times.csv", "w") as f:
             f.write(",".join(times[0]) + "\n" + "".join(",".join(map(str, t.values())) + "\n" for t in times))
-        sys.exit(0)
+        if bad:
+            print("soak: " + "\nsoak: ".join(bad))
+        sys.exit(1 if bad else 0)
     soak.run(phases)
     sys.exit(1 if soak.growth(phases, soak.rows) else 0)

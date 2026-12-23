@@ -33,7 +33,8 @@ printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/cle
 chmod +x "$live_work/claude.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh
 cut_pid=
-trap '[ -z "$cut_pid" ] || kill "$cut_pid"; live_stop' EXIT
+end() { local rc=$?; [ -z "$cut_pid" ] || kill "$cut_pid"; (exit "$rc"); live_end; }
+trap end EXIT
 # A card for a command (only that one takes a reason), then the end of the turn.
 cat >"$live_work/ask.ndjson" <<'JSON'
 {"type":"system","subtype":"init","session_id":"s","model":"m"}
@@ -76,7 +77,7 @@ settled() {
   sleep 1; live_shot "$when-back.png"
 }
 back() { tac "$live_work/cut.log" | sed "/ \(after\|before\)$/q" | grep -q "^canvas.get"; }
-empty() { ! box composer-box "$1"; }
+empty() { ! box composer-box "$1" && [ -n "$ui_read" ]; } # read, and something else is in it: its placeholder
 
 c_send() {
   local t="$when plum"
@@ -152,6 +153,7 @@ c_no() {
   done_all || bad "the turn did not end"
   answered_once || bad "the CLI got $(($(answers) - had)) answers"
   grep '"type":"control_response"' "$FAKE_CLAUDE_LOG" | tail -1 | grep -q "$t" || bad "the CLI did not get the reason"
+  empty "$t" || bad "the reason arrived, and stands in the message box too"
 }
 
 start || { echo "cut: no session"; exit 1; }

@@ -248,7 +248,7 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         }
         Ok(format!(
             "[The main chat has continued since your last reply. Lines starting with \"[tool]\" \
-say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
+say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{prompt}"
         ))
     }
 
@@ -524,7 +524,7 @@ fn guarded(text: &str) -> Cow<'_, str> {
 }
 
 fn reads_like_ours(line: &str) -> bool {
-    const OURS: [&str; 10] = [
+    const OURS: [&str; 13] = [
         "User:",
         "Assistant:",
         "Assistant (",
@@ -534,6 +534,9 @@ fn reads_like_ours(line: &str) -> bool {
         "[Plan so far",
         "[Earlier conversation",
         "[The main chat has continued",
+        "[Side question from the user",
+        "[This chat's task list is shared",
+        "[Written by Clerse",
         END,
     ];
     let left_out = || {

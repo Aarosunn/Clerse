@@ -915,3 +915,51 @@ fn a_view_that_cannot_be_read_is_an_error_and_not_left_out() {
         f.app.store.soft_delete_view(view.id).unwrap();
     }
 }
+
+/// The delete of a branch told of its Views as they were when it began: one that another client had
+/// deleted meanwhile came back on the screen.
+#[test]
+fn the_last_word_on_a_deleted_view_is_its_delete() {
+    let f = Fixture::new();
+    let reply = f.node(None, Role::Assistant, NodeContent::default());
+    // So many that the list is read for a while.
+    let ids: Vec<ViewId> = (0..2000)
+        .map(|_| {
+            let item = ViewItem {
+                kind: ViewKind::Output,
+                node_id: Some(reply.id),
+                tool_use_id: Some("t".into()),
+                ..serde_json::from_value(json!({"kind": "note", "title": "card"})).unwrap()
+            };
+            let made = (f.app.store).insert_view(f.pid, None, None, ViewState::Open, item);
+            made.unwrap().id
+        })
+        .collect();
+    let deleted = &ids[ids.len() - 20..];
+    let mut events = f.app.events.subscribe();
+    std::thread::scope(|s| {
+        s.spawn(|| announce_calls(&f.app, f.pid, &HashSet::from([reply.id])));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        for id in deleted {
+            delete(&f.app, *id).unwrap();
+        }
+    });
+    // Only the oldest events are lost, so each View's last one is there if any is.
+    let mut last = HashMap::new();
+    loop {
+        match events.try_recv().map(|(_, event)| event) {
+            Ok(event) => match &*event {
+                Event::ViewDeleted { view_id } => drop(last.insert(*view_id, false)),
+                Event::ViewUpdated { view } => drop(last.insert(view.id, true)),
+                _ => {}
+            },
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => break,
+        }
+    }
+    let back: Vec<_> = deleted
+        .iter()
+        .filter(|id| last.get(id) == Some(&true))
+        .collect();
+    assert!(back.is_empty(), "{back:?}");
+}

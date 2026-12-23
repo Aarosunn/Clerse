@@ -56,12 +56,25 @@ drive_init "$work"
 
 read_proc_mem() {
   local pid=$1 field=$2
-  awk -v f="$field:" '$1 == f { print $2; found=1; exit } END { if (!found) print 0 }' "/proc/$pid/status"
+  awk -v f="$field:" '$1 == f { print $2; found=1; exit } END { exit !found }' "/proc/$pid/status" ||
+    { echo "perf-run: no $field of process $pid ($scenario)" >&2; return 1; }
 }
 
 q() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+}
+
+# reply_done <reply's node id>: it has ended well within 30 s; a smaller scene than the scenario's would look faster.
+reply_done() {
+  local i status=
+  for i in $(seq 150); do
+    status=$(q node.list '{"project_id":1}' | jq -r --argjson n "$1" '.[] | select(.id == $n) | .status') || status="not to be read"
+    [ "$status" != done ] || return 0
+    sleep 0.2
+  done
+  echo "perf-run: reply $1 is ${status:-not there}, not done ($scenario)" >&2
+  return 1
 }
 
 wait_projects_1() {
@@ -183,11 +196,7 @@ case "$scenario" in
     q project.add "{\"path\":\"$work/project\"}" >/dev/null
     for i in 1 2 3; do
       node=$(q branch.create '{"project_id":1}' | jq .id)
-      q turn.send "{\"node_id\":$node,\"prompt\":\"Chat $i of the drag benchmark\"}" >/dev/null
-      for _ in $(seq 60); do
-        [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length')" = 0 ] && break
-        sleep 0.2
-      done
+      reply_done "$(q turn.send "{\"node_id\":$node,\"prompt\":\"Chat $i of the drag benchmark\"}" | jq .assistant_node.id)"
     done
     q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
     launch_ui --home
@@ -215,10 +224,7 @@ case "$scenario" in
     node=$(q branch.create '{"project_id":1}' | jq .id)
     for i in 1 2; do
       node=$(q turn.send "{\"node_id\":$node,\"prompt\":\"Reply $i of the zoom benchmark\"}" | jq .assistant_node.id)
-      for _ in $(seq 60); do
-        [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length')" = 0 ] && break
-        sleep 0.2
-      done
+      reply_done "$node"
     done
     launch_ui --home
     sleep 0.5

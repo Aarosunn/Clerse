@@ -128,7 +128,7 @@ PY
   [ "$(sqlite3 "$db.old" .dump | sha256sum)" = "$sum" ] || bad "the old file is not whole"
   again || return
   sleep 2; live_shot "second.png"
-  ! ui_box canvas-no-daemon >/dev/null || bad "said twice"
+  is_gone canvas-no-daemon || bad "said twice"
   until_ok 8 live_canvas_ready || bad "no canvas"
 }
 
@@ -138,7 +138,7 @@ if [ $# -gt 1 ]; then
 fi
 case=$1
 live_init "$top/$case" || exit 1
-trap 'live_stop; stop_daemon_at "$CLERSE_SOCKET"' EXIT
+trap live_end EXIT
 built=$live_bin live_bin=$live_work/bin
 mkdir "$live_bin" && put_in "$built"
 export CLERSE_CLAUDE_BIN=$live_bin/clerse-fake-claude

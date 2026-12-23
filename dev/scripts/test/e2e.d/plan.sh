@@ -10,9 +10,8 @@ wait_ok 15 asked "$p_plan" >/dev/null || fail "plan: the prompt was not sent"
 wait_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
 wait_ok 15 last_reply_done || fail "plan turn did not finish"
 wait_for "$w0/plan-pill" || fail "plan: the window shows no plan"
+wait_for "$w0/plan-float" || { click_on "$w0/plan-pill" && wait_rest "$w0/plan-float"; } || fail "plan: its card is not drawn"
 wait_still
-# That its card shows on screen is gated by the gpui tests in crates/clerse-ui/src/app/workbench/tests: stream.rs (the
-# window follows the reply) and items.rs (the card under a long reply is drawn); this shot is for a human look.
 shot plan                                          # the plan turn's reply with its plan card
 
 asides_done() { q aside.list '{"project_id":1}' | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }

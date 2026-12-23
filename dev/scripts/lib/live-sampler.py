@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 """Sampler and process counter for dev/scripts/lib/live.sh (functional passes of the real window).
 
-  live-sampler.py run <out-dir> <work-dir> <sock> [interval-s]
+  live-sampler.py run <out-dir> <work-dir> [interval-s]
       every <interval-s> (default 10) appends a row to <out-dir>/samples.csv:
         time (unix s), ui_rss_kb, daemon_rss_kb, ui_cpu_pct, claude_procs, state
+      (claude_procs: as `count` below)
       reads the pids from <work-dir>/ui.pid and <work-dir>/daemon.pid (the files live.sh keeps current;
       a pid file that is missing or empty means "not started yet" or "stopped on purpose": no check).
       Every sample also captures the screen to <work-dir>/last.png (the one before it stays as
       last-good.png). A pid that was alive and is gone (or a zombie) is a crash: the sampler copies the
       two shots and the logs to <out-dir>/crash/, writes <out-dir>/FAILED with what died and when, keeps
       sampling (so soak.md still has numbers) and does not report the same death twice.
-      Stops when <work-dir>/sampler.stop exists.
-  live-sampler.py claude-count <sock>
-      prints how many claude processes (the real binary, its wrappers, the fake) carry CLERSE_SOCKET=<sock>
-      in their environment: the ones the daemon of that session started, whoever their parent is now.
-  live-sampler.py claude-pids <sock>
-      the same, one pid per line with its command line (for the leftover report).
+      Stops when <work-dir>/sampler.stop exists, after a last look at both.
+  live-sampler.py count <work-dir>
+      prints how many processes the session's daemon has started that run now: its CLIs and what those
+      started. Not the daemon's guard.
+  live-sampler.py left <work-dir>
+      the same and the guard, one pid per line with its command line (for the leftover report).
+  live-sampler.py note <work-dir>
+      keeps in <work-dir>/tree what stands under the daemon now, for `left` once the daemon is gone.
+
+What belongs to a session: live.sh starts the daemon and the app with LIVE_SESSION=<work-dir>, and whatever they start
+inherits it. (Not CLERSE_SOCKET: the daemon takes every CLERSE_ variable from its CLIs.) The daemon's guard gets an empty
+environment, so it is found below the daemon, by `note`.
 """
 import os
 import shutil
@@ -24,8 +31,6 @@ import sys
 import time
 
 from proc_cpu import CLK, cpu_ticks
-
-CLAUDE_COMMS = {"claude", "clerse-fake-claude", "c2-claude", "node"}
 
 
 def read_pid(path):
@@ -52,32 +57,69 @@ def proc_status(pid):
     return state, rss
 
 
-def claude_processes(sock):
-    """[(pid, cmdline)] of claude-like processes whose environment names this session's socket."""
-    want = f"CLERSE_SOCKET={sock}".encode()
-    me = {os.getpid(), os.getppid()}
+def parent_and_start(pid):
+    """(parent, start time in ticks) or None when the process is gone or dead."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            fields = f.read().rsplit(") ", 1)[1].split()
+    except OSError:
+        return None
+    return None if fields[0] in "ZX" else (int(fields[1]), int(fields[19]))
+
+
+def below(root):
+    """{pid: start} of what stands under a process, at any depth."""
+    procs = {int(n): p for n in os.listdir("/proc") if n.isdigit() and (p := parent_and_start(n))}
+    found, last = {}, {root}
+    while last:
+        last = {pid for pid, (parent, _) in procs.items() if parent in last and pid not in found}
+        found |= {pid: procs[pid][1] for pid in last}
+    return found
+
+
+def noted(work):
+    """{pid: start} of what `note` kept."""
+    try:
+        with open(f"{work}/tree") as f:
+            return {int(pid): int(start) for pid, start in map(str.split, f)}
+    except OSError:
+        return {}
+
+
+def note(work):
+    root = read_pid(f"{work}/daemon.pid")
+    with open(f"{work}/tree", "a") as f:
+        f.writelines(f"{pid} {start}\n" for pid, start in (below(root) if root else {}).items())
+
+
+def session_processes(work):
+    """[(pid, cmdline, is it the guard)] of what the session's daemon started and is alive."""
+    mark = f"LIVE_SESSION={work}".encode()
+    root = read_pid(f"{work}/daemon.pid")
+    tree = noted(work) | (below(root) if root else {})
     found = []
-    for name in os.listdir("/proc"):
-        if not name.isdigit() or int(name) in me:
-            continue
+    for name in filter(str.isdigit, os.listdir("/proc")):
         pid = int(name)
+        at = parent_and_start(pid)
         try:
-            with open(f"/proc/{pid}/comm") as f:
-                comm = f.read().strip()
-            if comm not in CLAUDE_COMMS:
-                continue
             with open(f"/proc/{pid}/environ", "rb") as f:
-                env = f.read().split(b"\0")
-            if want not in env:
+                marked = mark in f.read().split(b"\0")
+            if not at or not (marked or tree.get(pid) == at[1]):
                 continue
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
-            if comm == "node" and "claude" not in cmd:
-                continue
-            found.append((pid, cmd))
+                cmd = f.read().split(b"\0")
+            exe = os.path.basename(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
         except OSError:
             continue
+        guard = exe == "clerse-daemon" and cmd[1:2] == [b"guard"]
+        if exe == "clerse" or exe == "clerse-daemon" and not guard:
+            continue
+        found.append((pid, b" ".join(cmd).decode(errors="replace").strip(), guard))
     return found
+
+
+def count(work):
+    return sum(not guard for _, _, guard in session_processes(work))
 
 
 def capture(work):
@@ -107,16 +149,17 @@ def capture(work):
     os.replace(tmp, last)
 
 
-def run(out, work, sock, interval):
+def run(out, work, interval):
     os.makedirs(out, exist_ok=True)
     csv = f"{out}/samples.csv"
     if not os.path.exists(csv):
         with open(csv, "w") as f:
             f.write("time,ui_rss_kb,daemon_rss_kb,ui_cpu_pct,claude_procs,state\n")
-    seen_alive = {"ui": False, "daemon": False}
     reported = set()
     prev = {}  # pid -> (ticks, wall)
-    while not os.path.exists(f"{work}/sampler.stop"):
+    last = False
+    while not last:
+        last = os.path.exists(f"{work}/sampler.stop")
         now = time.time()
         row = {}
         state = "ok"
@@ -124,7 +167,6 @@ def run(out, work, sock, interval):
             pid = read_pid(f"{work}/{who}.pid")
             st = proc_status(pid) if pid else None
             if pid and st and st[0] != "Z":
-                seen_alive[who] = True
                 row[who] = st[1]
                 if who == "ui":
                     t = cpu_ticks(pid)
@@ -134,13 +176,15 @@ def run(out, work, sock, interval):
                         prev[pid] = (t, now)
             else:
                 row[who] = ""
-                if pid and seen_alive[who] and (who, pid) not in reported:
+                # The file still names it: nobody stopped it meanwhile.
+                if pid and (who, pid) not in reported and read_pid(f"{work}/{who}.pid") == pid:
                     reported.add((who, pid))
                     state = f"crashed:{who}"
                     crash(out, work, who, pid, now)
-        sock_procs = len(claude_processes(sock)) if sock else 0
         with open(csv, "a") as f:
-            f.write(f"{int(now)},{row.get('ui', '')},{row.get('daemon', '')},{row.get('cpu', '')},{sock_procs},{state}\n")
+            f.write(f"{int(now)},{row.get('ui', '')},{row.get('daemon', '')},{row.get('cpu', '')},{count(work)},{state}\n")
+        if last:
+            return
         try:
             capture(work)
         except Exception:
@@ -164,13 +208,15 @@ def crash(out, work, who, pid, now):
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "run" and len(sys.argv) >= 5:
-        run(sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5]) if len(sys.argv) > 5 else 10.0)
-    elif cmd == "claude-count" and len(sys.argv) == 3:
-        print(len(claude_processes(sys.argv[2])))
-    elif cmd == "claude-pids" and len(sys.argv) == 3:
-        for pid, c in claude_processes(sys.argv[2]):
+    if cmd == "run" and len(sys.argv) >= 4:
+        run(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 10.0)
+    elif cmd == "count" and len(sys.argv) == 3:
+        print(count(sys.argv[2]))
+    elif cmd == "left" and len(sys.argv) == 3:
+        for pid, c, _ in session_processes(sys.argv[2]):
             print(pid, c)
+    elif cmd == "note" and len(sys.argv) == 3:
+        note(sys.argv[2])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

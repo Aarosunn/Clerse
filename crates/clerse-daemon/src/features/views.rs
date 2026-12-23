@@ -131,6 +131,7 @@ pub fn create(
         check_node(app, project_id, *n)?;
     }
     check_item(app, project_id, &item)?;
+    let _order = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         // The progress card's text is the user's own steps: asking for it again changes nothing.
         let newer = item.kind != ViewKind::Progress && v.item != item;
@@ -171,6 +172,7 @@ pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
     if patch.tile && patch.place.is_some() {
         return Err(bad_request("give place or tile, not both"));
     }
+    let _order = app.view_changes();
     let mut v = app
         .store
         .get_view(id)
@@ -198,7 +200,6 @@ pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
     if patch.tile {
         v.place = None;
     }
-    // ponytail: read-change-write without a lock; two clients editing one View at once: last wins.
     app.store.save_view(&mut v).map_err(internal)?;
     app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
@@ -206,6 +207,7 @@ pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
 
 /// `view.delete`: soft.
 pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
+    let _order = app.view_changes();
     let v = app
         .store
         .get_view(id)
@@ -218,6 +220,7 @@ pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
 
 /// `view.restore`: undo `view.delete` (no event when it was not deleted).
 pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
+    let _order = app.view_changes();
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
         .store
@@ -234,13 +237,18 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
 /// clients what the cards made from their tool calls hold now ([`View::call`]). What was asked is
 /// done by then, so Views that cannot be read are no reason to refuse it.
 pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
-    let views = app.store.list_views(project_id).unwrap_or_else(|e| {
+    let failed = |e: rusqlite::Error| {
         eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
-        vec![]
-    });
-    for view in views {
+    };
+    let views = app.store.list_views(project_id).map_err(failed);
+    for view in views.unwrap_or_default() {
         let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
-        if made_there && view.item.tool_use_id.is_some() {
+        if !made_there || view.item.tool_use_id.is_none() {
+            continue;
+        }
+        // It may have been changed or deleted since the list was read.
+        let _order = app.view_changes();
+        if let Ok(Some(view)) = app.store.get_view(view.id).map_err(failed) {
             app.emit(project_id, Event::ViewUpdated { view });
         }
     }
