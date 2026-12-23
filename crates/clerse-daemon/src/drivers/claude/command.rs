@@ -1,5 +1,3 @@
-//! Building the `claude -p` command: argv, the `--tools` allowlist, the account's folder.
-
 use crate::App;
 use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
@@ -12,18 +10,16 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// The CLI's bare name: what `Config::claude_bin` holds when nothing names a path.
+/// What `Config::claude_bin` holds when nothing names a path.
 const CLAUDE: &str = "claude";
-/// Where the CLI's installers put it, under the home folder and outside it.
 const HOME_FOLDERS: [&str; 4] = [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin"];
 const SYSTEM_FOLDERS: [&str; 2] = ["/usr/local/bin", "/opt/homebrew/bin"];
 const NOT_INSTALLED: &str = "Claude Code was not found on PATH or in the usual folders \
 (~/.local/bin, /usr/local/bin). Install it with `curl -fsSL https://claude.ai/install.sh | bash`, \
 run `claude` once to log in, then send again.";
 
-/// The `claude` of an account that names none: the `global/claude_bin` setting, else the daemon's own
-/// (`CLERSE_CLAUDE_BIN`), else the installed one. Looked up for each process, so installing it
-/// needs no restart of the daemon.
+/// The `claude` of an account that names none. Looked up for each process, so installing it needs
+/// no restart of the daemon.
 pub(crate) fn claude_bin(app: &App) -> PathBuf {
     if let Some(bin) = setting_str(app, "claude_bin") {
         return bin.into();
@@ -34,7 +30,6 @@ pub(crate) fn claude_bin(app: &App) -> PathBuf {
     installed(CLAUDE, &[])
 }
 
-/// The installed CLI called `name`: on `PATH`, else in the usual folders, else in `more`.
 pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
     let folders = (home.iter())
@@ -44,9 +39,8 @@ pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
-/// Which build of the CLI `bin` starts: the file it leads to, whose path has the version in it when
-/// the CLI installed itself, and when that was written. Nothing is started to find out. `None`: there
-/// is no such file.
+/// The file `bin` leads to, whose path has the version in it when the CLI installed itself, and
+/// when that was written.
 pub(crate) fn build_of(bin: &Path) -> Option<String> {
     let bin = match bin.components().count() {
         1 => installed(bin.to_str()?, &[]),
@@ -58,8 +52,8 @@ pub(crate) fn build_of(bin: &Path) -> Option<String> {
     Some(format!("{} {}", file.display(), written.as_millis()))
 }
 
-/// The first file called `name` on `path`, else in `folders` (a launch from the app menu often has a
-/// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
+/// A launch from the app menu often has a `PATH` without `~/.local/bin`. The bare name if there is
+/// none, which [`spawn_error`] explains.
 fn find_cli(
     name: &str,
     path: Option<&OsStr>,
@@ -75,7 +69,6 @@ fn find_cli(
         .unwrap_or_else(|| name.into())
 }
 
-/// Why `bin` did not start, for the chat.
 pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     if bin == Path::new(CLAUDE) && e.kind() == std::io::ErrorKind::NotFound {
         return NOT_INSTALLED.into();
@@ -83,46 +76,37 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     format!("failed to start {}: {e}", bin.display())
 }
 
-/// The label `claude` reports to Anthropic as its entrypoint. Without it
-/// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
-/// 2.5x faster than the interactive CLI for the same work. Our own honest name: never `cli`.
+/// The entrypoint `claude` reports to Anthropic. As `sdk-cli`, its own word for `-p`, it used the
+/// 5-hour limit about 2.5 times faster than the interactive CLI (measured 2026-12-11). Never `cli`:
+/// SPEC, "Client identity spoofing".
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
 const ENTRYPOINT: &str = "clerse";
-/// The owner's override of [`ENTRYPOINT`], read from the daemon's environment. An inherited
-/// `CLAUDE_CODE_ENTRYPOINT` is replaced on purpose: a daemon started from a terminal inside
-/// Claude Code would otherwise pass on `cli` or `sdk-cli`. (`CLERSE_*` never reaches the child.)
+/// The owner's override of [`ENTRYPOINT`]. An inherited `CLAUDE_CODE_ENTRYPOINT` does not count:
+/// inside Claude Code it is `cli` or `sdk-cli`.
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
-/// `--thinking-display`: without it the CLI prints thinking blocks with no words in them
-/// (recorded 2026-12-21, CLI 2.1.354).
+/// Without it the CLI prints thinking blocks with no words in them (recorded with 2.1.354).
 const THINKING_DISPLAY: &str = "summarized";
 
-/// The CLI's settings folder, which is its login (`accounts::Cli::config_dir`).
+/// The CLI's settings folder, which is its login.
 pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
-/// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
-/// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
-/// chat's plan survives respawns and a btw's TaskUpdate reaches it. Not scrubbed.
-/// The daemon never reads `~/.claude/tasks`: the plan is built from the stream.
+/// The CLI keeps a task list per session id, and every spawn forks a new session: we name the list
+/// instead (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
 pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
-/// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
     over.filter(|v| !v.is_empty())
         .unwrap_or_else(|| ENTRYPOINT.into())
 }
 
-/// `--tools` allowlist for every chat AND btw process (ADR 0010; recorded `plan_tasks.ndjson`):
-/// any built-in tool not named here does not exist for Claude. The btw passes the same list so
-/// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
-/// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
-/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`); in a btw
-/// (`--permission-prompts none`) it is refused.
+/// For chats and side questions alike (ADR 0010): another list is another prompt prefix, which
+/// loses the cache. A built-in tool not named here does not exist for Claude. The Task tools are
+/// loaded through `ToolSearch`.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
-/// Tools in a `system:init` that are neither in [`TOOLS`] nor our own (user MCP tools, tools a newer
-/// CLI adds).
+/// The user's MCP tools, and what a newer CLI adds.
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
     let listed: Vec<&str> = TOOLS.split(',').collect();
     init.iter()
@@ -131,7 +115,6 @@ pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
         .collect()
 }
 
-/// Logged once per process (from its `system:init`); never fatal, nothing is removed.
 pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     let extra = unlisted_tools(init);
     if !extra.is_empty() {
@@ -142,10 +125,8 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-/// An account's CLI: its binary and its settings folder. Without a folder of its own the variable
-/// is removed, so the login never depends on the shell that started the daemon. (Not set to
-/// `~/.claude`: with the variable set the CLI may look for `.claude.json` in that folder instead of
-/// the home folder.)
+/// Without a folder of its own the variable is removed, so the login never depends on the shell
+/// that started the daemon.
 fn start(cli: &Cli) -> Command {
     let mut cmd = Command::new(&cli.bin);
     match &cli.config_dir {
@@ -155,8 +136,7 @@ fn start(cli: &Cli) -> Command {
     cmd
 }
 
-/// What `--permission-mode` takes for a window's mode (ADR 0023). In both, a request the CLI
-/// sends goes through our bridge: `auto` asks for risky actions, `bypassPermissions` hardly ever.
+/// In both, a request the CLI sends goes through our bridge (ADR 0023).
 fn mode_flag(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Auto => "auto",
@@ -191,9 +171,7 @@ pub(crate) fn command(
         "--tools",
         TOOLS,
     ]);
-    // Always passed, so the user's own Claude settings (`defaultMode`) can never silently override
-    // the window's mode. Never passed: `--dangerously-skip-permissions`,
-    // `--allow-dangerously-skip-permissions`, `acceptEdits` or `dontAsk`.
+    // Always passed: the user's own `defaultMode` would override the window's mode.
     cmd.args(["--permission-mode", mode_flag(mode)]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
@@ -208,9 +186,8 @@ pub(crate) fn command(
 /// `--add-dir` alone does not read the folder's `CLAUDE.md`; with this it does, `@import`s too.
 const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
-/// Leaves out the settings the folder brings along (ADR 0032): its hooks, MCP servers, allow rules,
-/// skills and commands (probed 2026-12-22, CLI 2.1.355). Its `CLAUDE.md` stays. For every process of
-/// the chat alike, side questions too: another prompt prefix loses the cache.
+/// Leaves out the settings the folder brings along (ADR 0032). For every process of the chat alike:
+/// another prompt prefix loses the cache.
 pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
     // `--add-dir` takes all that follows it up to the next flag, so one stands behind it.
     cmd.arg("--add-dir").arg(cwd);
@@ -218,12 +195,9 @@ pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
     cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
 }
 
-/// Holds all settings and skills as they are when the CLI starts (ADR 0032): else it reads the
-/// folder's again whenever they change, and runs a hook that a chat has just written, in a reply that
-/// runs. The CLI asks this hook of ours before it does so; exit code 2 is the no. For every source,
-/// the user's own file too: one change let through brings in the ones held before. Managed settings
-/// alone take no no. Not with [`question_command`],
-/// where no hook runs and which has the one `--settings` that the CLI takes.
+/// Holds all settings and skills as they are when the CLI starts (ADR 0032): it asks this hook
+/// before it reads changed ones, and exit code 2 is the no. For every source: one change let
+/// through brings in the ones held before.
 pub(crate) fn keep_own_settings(cmd: &mut Command) {
     let no = json!({"type": "command", "command": "exit 2"});
     let hook = json!({"matcher": "*", "hooks": [no]});
@@ -231,9 +205,8 @@ pub(crate) fn keep_own_settings(cmd: &mut Command) {
     cmd.args(["--settings", &settings.to_string()]);
 }
 
-/// Gives the CLI the agent tools (ADR 0031): our own MCP server, beside those of the user (never
-/// `--strict-mcp-config`). Nothing is allowed by it: its calls ask as those of any other server do.
-/// `alwaysLoad`: the model has the tools without a search for them.
+/// Our own MCP server, beside those of the user (ADR 0031). `alwaysLoad`: the model has the tools
+/// without a search for them.
 pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     let mut server = given.server();
     server["alwaysLoad"] = true.into();
@@ -241,10 +214,9 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     cmd.args(["--mcp-config", &config.to_string()]);
 }
 
-/// A spawned process always forks: two branches resuming one session would share a transcript
-/// (ADR 0001 #2, still true for spawns; ADR 0009). `resume_at` cuts the history at the node's last
-/// assistant message: a session continued by a live process holds later turns too (recorded:
-/// `fork_at.ndjson`).
+/// Always a fork: two branches would write into one transcript (ADR 0001). `resume_at` cuts the
+/// history at the node's last message: a session continued by a live process holds later turns too
+/// (recorded: `fork_at.ndjson`).
 fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>) {
     if let Some(sid) = resume {
         cmd.args(["--resume", sid]);
@@ -255,12 +227,8 @@ fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>)
     }
 }
 
-/// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
-/// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
-/// still gets, so a btw is never given an approval (tools that need none still run; ADR 0007). Its
-/// transcript is kept (ADR 0007 amendment) so `aside.branch` can resume it. The tool list is
-/// deliberately the chat's own: the same `--tools` (ADR 0010); any other tool flag changes the
-/// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
+/// A side question's process (ADR 0007): the CLI denies what would prompt. Its transcript is kept,
+/// so that `aside.branch` can resume it.
 pub(crate) fn aside_command(
     cli: &Cli,
     cwd: &Path,
@@ -281,10 +249,7 @@ pub(crate) fn aside_command(
     })
 }
 
-/// One-shot description aside process (`chat.describe`, ADR 0014): shares the aside command path
-/// (`--permission-mode manual --permission-prompts none`, no permission bridge), passes NO tools
-/// (`--tools ""`), does not persist a throwaway transcript (`--no-session-persistence`), and uses
-/// the chat's model over a forked resume of its session.
+/// `chat.describe` (ADR 0014).
 pub(crate) fn describe_command(
     cli: &Cli,
     cwd: &Path,
@@ -304,10 +269,8 @@ pub(crate) fn describe_command(
     })
 }
 
-/// Only answers questions about itself (ADR 0033): as a side question, which nothing is allowed, and
-/// no transcript. A chat's tools, model and effort, because they fill its context window too. No hook
-/// starts, the user's own neither: a look at a number is no session. (Those of managed settings do,
-/// says the CLI.)
+/// Only answers questions about itself (ADR 0033). A chat's tools, model and effort, because they
+/// fill its context window too.
 pub(crate) fn question_command(
     cli: &Cli,
     cwd: &Path,
@@ -378,14 +341,13 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
         ENTRYPOINT_ENV,
         entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
     );
-    // Own process group, so a turn's whole process tree can be killed at once (`KillTree`).
+    // For [`KillTree`](crate::drivers::process::KillTree).
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // If the turn task is dropped (daemon shutdown), the child must not outlive it.
         .kill_on_drop(true);
     cmd
 }

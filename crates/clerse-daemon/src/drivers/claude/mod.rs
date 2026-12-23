@@ -1,10 +1,4 @@
-//! Driving `claude -p`: building the command (`command`), its process (`process`), parsing its
-//! stream-json stdout (`parser`) and telling it as neutral events (`translate`), writing its stdin
-//! (`lines`) when it may be written (`talk`); all of it together is one conversation (`session`). What a turn does with it:
-//! `execution/turn.rs`.
-//!
-//! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
-//! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
+//! Driving `claude -p`. What it prints: `dev/fixtures/claude/README.md`.
 
 use crate::data::store::ModelList;
 use clerse_protocol::{Capabilities, Model, PermissionMode};
@@ -28,7 +22,6 @@ pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
 /// What `claude --effort` takes, lowest first.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// What Clerse gets out of the `claude` CLI today.
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
@@ -39,14 +32,14 @@ pub(crate) fn capabilities() -> Capabilities {
         cost: true,
         context_categories: true,
         asides: true,
-        live_output: false, // a tool's output comes with its result
+        live_output: false,
         agents: true,
         shells: true,
     }
 }
 
-/// The CLI's own aliases, for as long as it has not said its models (`features/models.rs`). Without a
-/// version: which one an alias means differs between CLIs. A full model name works in `turn.send` too.
+/// The CLI's own aliases, for as long as it has not said its models. Without a version: which one
+/// an alias means differs between CLIs.
 pub(crate) fn aliases() -> ModelList {
     let model = |id: &str, name: &str| Model {
         id: id.into(),
@@ -64,8 +57,7 @@ pub(crate) fn aliases() -> ModelList {
     }
 }
 
-/// `list` with the models of [`aliases`] first, in that order: a picker shows both lists, one after the
-/// other, and only the names may change. Then the others, as the CLI has them.
+/// `list` with the models of [`aliases`] first, in that order: a picker shows one after the other.
 pub(crate) fn in_order(mut list: ModelList) -> ModelList {
     let known = aliases().offered;
     let place = |m: &Model| known.iter().position(|k| k.id == m.id);

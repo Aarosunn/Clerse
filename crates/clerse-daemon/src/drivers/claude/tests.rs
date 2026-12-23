@@ -1,5 +1,3 @@
-//! Tests that read recorded `dev/fixtures/claude/*.ndjson` and span the parser and the turn logic.
-
 use super::command::unlisted_tools;
 use super::parser::{AskLine, CliEvent, classify, parse_line};
 use super::translate::{Out, Translator};
@@ -20,7 +18,6 @@ fn fixture(name: &str) -> Vec<CliEvent> {
     fixture_text(name).lines().flat_map(parse_line).collect()
 }
 
-/// The fixture's lines as JSON, for fields the parser does not keep.
 fn raw(name: &str) -> Vec<Value> {
     fixture_text(name)
         .lines()
@@ -28,7 +25,6 @@ fn raw(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The `system:init` lines' `field`, in order.
 fn inits<'a>(lines: &'a [Value], field: &str) -> Vec<&'a Value> {
     lines
         .iter()
@@ -90,7 +86,7 @@ fn allow_fixture_streams_a_bash_call_and_its_output() {
 
 #[test]
 fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
-    // plan_tasks.ndjson was recorded with `--tools TOOLS` (WebFetch is listed but not exposed).
+    // Recorded with `--tools TOOLS`.
     let evs = fixture("plan_tasks");
     let Some(CliEvent::Init { tools, .. }) = evs.first() else {
         panic!("init first")
@@ -99,7 +95,7 @@ fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
     assert!(unlisted_tools(tools).is_empty(), "{tools:?}");
     let mut more = tools.clone();
     more.push("mcp__x__y".into());
-    more.push("mcp__clerse__spawn_agent".into()); // ours (ADR 0031)
+    more.push("mcp__clerse__spawn_agent".into());
     assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
 }
 
@@ -145,7 +141,6 @@ fn costs(evs: &[CliEvent]) -> Vec<f64> {
 
 #[test]
 fn per_turn_cost_subtracts_the_source_sessions_total() {
-    // multiturn.ndjson: two turns in ONE live session, so the totals are cumulative.
     let totals = costs(&fixture("multiturn"));
     assert_eq!(totals.len(), 2);
     let first = per_turn_cost(None, Some(totals[0]), Some(0.0)).unwrap();
@@ -157,8 +152,7 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
         "turns add up to the session total"
     );
 
-    // resume.ndjson: a resumed session reports the source's total plus its own turn. The base
-    // here is invented (the fixture does not record its source): the fix is just the subtraction.
+    // The base is invented: the recording does not have its source's.
     let resumed = costs(&fixture("resume"))[0];
     let base = 0.005;
     let turn = per_turn_cost(None, Some(resumed), Some(base)).unwrap();
@@ -178,7 +172,6 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     );
 }
 
-/// Each recorded `result`'s own cost for its turn.
 fn turn_costs(events: &[CliEvent]) -> Vec<Option<f64>> {
     events
         .iter()
@@ -195,21 +188,19 @@ fn turn_costs(events: &[CliEvent]) -> Vec<Option<f64>> {
 
 #[test]
 fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
-    // A base of `f64::MAX` would clamp the subtraction to 0: the reported figure is what counts.
     let micros_of = |name| -> Vec<i64> {
         turn_costs(&fixture(name))
             .into_iter()
             .map(|c| micros(c.unwrap()))
             .collect()
     };
-    // Resumed sessions whose totals (7041, 5206) include their source's.
+    // Their totals, 7041 and 5206, include their source's.
     assert_eq!(micros_of("resume"), [1051]);
     assert_eq!(micros_of("session_resumed"), [816]);
-    // Two turns of one live process: the second total is 6308.
     assert_eq!(micros_of("multiturn"), [5261, 1047]);
-    // A btw forked from a live chat: its total starts again, below the chat's.
+    // A btw forked from a live chat: its total starts again.
     assert_eq!(micros_of("tasks_btw"), [3601]);
-    // The subagent's own spend is part of the turn's: the figure is the whole total.
+    // The subagent's own spend is part of the turn's.
     assert_eq!(micros_of("subagent"), [11148]);
     assert_eq!(micros_of("subagent_forwarded"), [6773]);
     assert_eq!(micros_of("agent_nested"), [9774]);
@@ -217,7 +208,6 @@ fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
     assert_eq!(micros_of("agent_background"), [2849, 2097, 0]);
 }
 
-/// Recorded with `--forward-subagent-text`: its task and its words come as its own.
 #[test]
 fn a_forwarded_subagent_says_what_it_was_told_and_what_it_answers() {
     let said: Vec<Said> = (told_all("subagent_forwarded").into_iter())
@@ -248,7 +238,6 @@ fn classify_covers_every_result_shape() {
         (true, Some(529), Overloaded),
         (true, Some(429), RateLimited),
         (true, Some(401), Auth),
-        // Refused with a login that is there.
         (true, Some(403), ApiError),
         (true, Some(500), ApiError),
         (true, None, CliError),
@@ -257,7 +246,6 @@ fn classify_covers_every_result_shape() {
     }
 }
 
-/// Recorded with an empty config folder.
 #[test]
 fn a_login_that_is_not_there_is_an_auth_end() {
     let said = "Not logged in \u{b7} Please run /login";
@@ -275,7 +263,6 @@ fn a_login_that_is_not_there_is_an_auth_end() {
 
 #[test]
 fn api_error_fixture_maps_to_the_api_error_end() {
-    // Real bad-model recording: `subtype:"success"` but `is_error:true`, `api_error_status` 404.
     let evs = fixture("api_error");
     let Some(CliEvent::Result {
         is_error: true,
@@ -291,7 +278,6 @@ fn api_error_fixture_maps_to_the_api_error_end() {
     };
     assert!(text.contains("no-such-model"));
     assert_eq!(classify(true, Some(404), text), EndReason::ApiError);
-    // The synthetic assistant line carries the same text: it is not reply text.
     assert!(
         !evs.iter()
             .any(|e| matches!(e, CliEvent::AssistantText(_) | CliEvent::TextDelta(_)))
@@ -300,7 +286,6 @@ fn api_error_fixture_maps_to_the_api_error_end() {
 
 #[test]
 fn a_btw_result_counts_the_denials_the_cli_recorded() {
-    // `aside_deny`: the CLI denied the btw's Write and Bash; `allow` was never denied anything.
     assert!(matches!(
         fixture("aside_deny").last(),
         Some(CliEvent::Result { denials: 2, .. })
@@ -313,7 +298,6 @@ fn a_btw_result_counts_the_denials_the_cli_recorded() {
 
 #[test]
 fn gone_fixture_takes_its_reason_from_errors() {
-    // Real `--resume` of a missing session: `error_during_execution`, no `result` text.
     match fixture("gone").last() {
         Some(CliEvent::Result {
             is_error: true,
@@ -331,8 +315,6 @@ fn resume_fixture_is_plain_text() {
     assert_eq!(deltas(&evs), "note.txt");
     assert_eq!(result_text(&evs), "note.txt");
 }
-
-// ---------- CLI 2.1.339 captures (B4; dev/fixtures/claude/README.md) ----------
 
 #[test]
 fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
@@ -356,7 +338,6 @@ fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
     assert_eq!(asks(&evs), 0, "Glob and Read in the project are not asked");
     assert_eq!(result_text(&evs), "a.txt: `alpha`, b.txt: `bravo`");
 
-    // What the parser drops: the subagent's lines carry the spawn's id.
     let lines = raw("subagent");
     let sub: Vec<&Value> = lines
         .iter()
@@ -381,7 +362,6 @@ fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
     );
     assert!(sub.iter().all(|v| v["type"] == "user"
         || v["type"] == "assistant" && v["message"]["model"] == "claude-haiku-5-5"));
-    // Its lifecycle comes as top-level `system` lines keyed by the same tool_use_id.
     let task = |subtype: &str| {
         lines
             .iter()
@@ -392,8 +372,6 @@ fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
     assert_eq!(task("task_started")["task_type"], "local_agent");
     assert_eq!(task("task_notification")["status"], "completed");
     assert_eq!(task("task_updated")["patch"]["status"], "completed");
-    // The spawn's tool_use_result names the model; no subagent effort is reported: past the
-    // init's `per_turn_effort_active`, no line has an effort key.
     let done = lines
         .iter()
         .find(|v| v["tool_use_result"]["agentType"] == "general-purpose")
@@ -428,12 +406,10 @@ fn permission_mode_fixtures_echo_the_mode_in_init() {
     ] {
         assert_eq!(inits(&raw(name), "permissionMode"), [mode], "{name}");
     }
-    // Auto: the Write and the Bash ran with no control_request.
     let evs = fixture("mode_auto");
     assert_eq!(tool_uses(&evs), ["Write", "Bash"]);
     assert_eq!(asks(&evs), 0);
     assert_eq!(result_text(&evs), "DONE");
-    // Plan with `--model haiku`: the init says Haiku, the reply comes from Sonnet.
     let plan = raw("mode_plan");
     assert_eq!(inits(&plan, "model"), ["claude-haiku-5-5"]);
     let models: Vec<&Value> = plan
@@ -458,13 +434,11 @@ fn model_alias_fixtures_echo_the_resolved_model() {
             matches!(&evs[0], CliEvent::Init { model: Some(m), .. } if m == model),
             "{name}"
         );
-        // `/model` is answered locally: a result with no model call.
         assert!(result_text(&evs).starts_with(&format!("Current model: `{label}`")));
         assert_eq!(costs(&evs), [0.0], "{name}");
         let result = raw(&name).pop().unwrap();
         assert_eq!(result["local_command"], "model", "{name}");
     }
-    // `/model` never reached the API; one real turn on `--model fable` did, and was answered.
     let turn = fixture("model_fable_turn");
     assert_eq!(result_text(&turn), "OK");
     let models: Vec<Value> = raw("model_fable_turn")
@@ -475,7 +449,6 @@ fn model_alias_fixtures_echo_the_resolved_model() {
     assert_eq!(models, ["claude-fable-5-2"]);
 }
 
-/// A recorded `total_cost_usd` in micro-dollars, as the ledger counts it.
 fn micros(usd: f64) -> i64 {
     (usd * 1e6).round() as i64
 }
@@ -494,7 +467,6 @@ fn clear_starts_a_new_session_in_the_same_process() {
         .position(|v| v["type"] == "conversation_reset")
         .unwrap();
     assert_eq!(lines[reset]["trigger"], "clear");
-    // The `/clear` itself ends with an empty, free, local result in the new session.
     let evs = fixture("session_clear");
     let results: Vec<_> = evs
         .iter()
@@ -511,7 +483,6 @@ fn clear_starts_a_new_session_in_the_same_process() {
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].1, Some(ids[0]));
     assert_eq!(results[1], ("", Some(ids[1]), Some(0.0)));
-    // The new session's totals start again: 0.00441356 is its own turn, not 0.00438981 + it.
     assert_eq!((results[2].0, results[2].1), ("NONE", Some(ids[1])));
     assert_eq!(micros(results[0].2.unwrap()), 4390);
     assert_eq!(micros(results[2].2.unwrap()), 4414);
@@ -519,7 +490,6 @@ fn clear_starts_a_new_session_in_the_same_process() {
 
 #[test]
 fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
-    // session_resumed: `--resume <first session of session_clear> --fork-session`.
     let resumed = fixture("session_resumed");
     let clear_first = inits(&raw("session_clear"), "session_id")[0].clone();
     assert_ne!(
@@ -528,8 +498,7 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
     );
     assert_eq!(result_text(&resumed), "PINEAPPLE");
     assert_eq!(result_text(&fixture("session_fresh")), "NONE");
-    // A fork resumed after its source process exited: its total includes the source session's
-    // (0.00438981 there, 0.00520582 here; output tokens 66 there, 76 here).
+    // The source had exited: the fork's total includes the source's.
     let source = costs(&fixture("session_clear"))[0];
     let total = costs(&resumed)[0];
     assert_eq!((micros(source), micros(total)), (4390, 5206));
@@ -537,8 +506,7 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
         micros(per_turn_cost(None, Some(total), Some(source)).unwrap()),
         816
     );
-    // A btw forked from a live chat (its process parked, ADR 0009) does not: tasks_btw's total
-    // 0.00360085 is below tasks_chat's 0.00691687, so it is the btw's own turn only.
+    // The source was alive: it does not.
     let chat = costs(&fixture("tasks_chat"))[0];
     let btw = costs(&fixture("tasks_btw"))[0];
     assert_eq!((micros(chat), micros(btw)), (6917, 3601));
@@ -552,7 +520,6 @@ fn task_tools_are_never_asked_under_the_daemons_flags() {
     let btw = fixture("tasks_btw");
     assert_eq!(tool_uses(&btw), ["ToolSearch", "TaskUpdate"]);
     assert_eq!(asks(&btw), 0);
-    // The btw forked the chat's session, so task #1 was there to update.
     assert!(btw.iter().any(|e| matches!(e,
         CliEvent::ToolResult { content, is_error: false, .. } if content == "Updated task #1 status")));
 }
@@ -630,7 +597,6 @@ fn recorded_init_and_commands_changed_keep_slash_commands_and_skills() {
 #[test]
 fn subagent_fixture_parses_lifecycle_and_subagent_tool_calls() {
     let evs = fixture("subagent");
-    // Top-level tool uses still contain ONLY the spawn `Agent` call.
     assert_eq!(tool_uses(&evs), ["Agent"]);
     let started = evs
         .iter()
@@ -690,9 +656,6 @@ fn subagent_fixture_parses_lifecycle_and_subagent_tool_calls() {
     )));
 }
 
-// ---------- what the daemon is told about each recording (`translate.rs`) ----------
-
-/// A chat's process: it is asked for its context after each turn.
 fn chat() -> Translator {
     Translator::new(true)
 }
@@ -705,11 +668,9 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
     out
 }
 
-/// The recording `name` as events. A message was sent before its first line and before each later
-/// init, except where the CLI woke up by itself: in `bg_idle`, after the first result of
-/// `agent_background`, `agent_nested_ask` and `moved_to_background`, and in the turns of `own_turn_…` whose result has an origin.
+/// A message was sent before the first line and before each later init, except where the CLI woke
+/// up by itself.
 fn told_all(name: &str) -> Vec<DriverEvent> {
-    // The one recorded context answer is from its process's second turn; here it is the first.
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
     let (mut t, mut out) = (chat(), Out::default());
     let mut sent = false;
@@ -726,13 +687,11 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
             }
         );
         t.push(ev, &mut out);
-        // The yes that was sent.
         if name == "agent_nested_ask"
             && let Some(DriverEvent::Ask(ask)) = out.events.back()
         {
             t.close_ask(ask.id, true);
         }
-        // The line after a result starts the next turn, unless it answers our own question.
         sent = !over
             || match name {
                 "tasks_chat"
@@ -741,15 +700,13 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
                 | "interrupt_agents"
                 | "moved_to_background" => true,
                 "own_turn_interrupted" => !own,
-                "own_turn_first" => own, // the message was sent before it
+                "own_turn_first" => own,
                 _ => false,
             };
     }
     out.events.into()
 }
 
-/// How the calls of a recording ended that a Stop ended, and what is kept of the CLI's words: it
-/// tells the model that the user rejected them.
 #[test]
 fn a_call_that_a_stop_ended_says_so_and_not_that_it_was_rejected() {
     use clerse_protocol::ToolStop::{BeforeRun, DuringRun};
@@ -778,7 +735,6 @@ fn a_call_that_a_stop_ended_says_so_and_not_that_it_was_rejected() {
     }
 }
 
-/// The events in short, repeated ones once. Left out: what is said beside the conversation.
 fn in_short(evs: &[DriverEvent]) -> String {
     let mut words: Vec<&str> = evs
         .iter()
@@ -807,7 +763,6 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::OwnTurn { .. } => "own turn",
                 DriverEvent::Woken(_) => "woken",
                 DriverEvent::Background(_) => "background",
-                // Claude has none of these.
                 DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
@@ -824,8 +779,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-/// Every recording, with what it has to say. The right side was read off the recordings, not
-/// printed by the code under test.
+/// The right side was read off the recordings, not printed by the code under test.
 const TOLD: [(&str, &str); 43] = [
     (
         "agent_background",
@@ -981,7 +935,6 @@ fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
         (TOLD.iter()).filter(|(_, told)| told.contains("completed") && !told.ends_with("stopped"))
     {
         let evs = told_all(name);
-        // As the runner joins them: a paragraph between two pieces.
         let (mut text, mut resume_at, mut model) = (String::new(), None, None);
         for ev in &evs {
             match ev {
@@ -993,18 +946,17 @@ fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
                 _ => {}
             }
         }
-        // The recorded whole blocks of the last turn: nothing twice, nothing missing.
         let mut lines = raw(name);
         if *name == "moved_to_background" {
             let over = lines.iter().position(|v| v["type"] == "result").unwrap();
-            lines.truncate(over); // then the CLI wakes up by itself, for a shell
+            lines.truncate(over);
         }
         let last_init = |lines: &[Value]| {
             let init = lines.iter().rposition(|v| v["subtype"] == "init");
             init.unwrap()
         };
         if *name == "agent_background" {
-            lines.truncate(last_init(&lines)); // the empty turn after the agent's report
+            lines.truncate(last_init(&lines));
         }
         let last_init = last_init(&lines);
         let replies: Vec<&Value> = lines[last_init..]
@@ -1044,7 +996,6 @@ fn a_turn_says_its_model_only_when_it_changes() {
             .collect()
     };
     assert_eq!(models("allow"), ["claude-haiku-5-5"]);
-    // The init names what was asked for, the reply what answered.
     assert_eq!(
         models("mode_plan"),
         ["claude-haiku-5-5", "claude-sonnet-5-5"]
@@ -1129,14 +1080,12 @@ fn thinking_is_told_once_and_each_stretch_ends() {
     let mut t = chat();
     t.begin();
     let evs = vec![
-        // Two thoughts as deltas; the first one's whole block never comes.
         CliEvent::ThinkingStart,
         CliEvent::ThinkingDelta("a".into()),
         CliEvent::ThinkingDelta("b".into()),
         CliEvent::ThinkingStart,
         CliEvent::ThinkingDelta("c".into()),
         CliEvent::AssistantThinking("c".into()),
-        // One that did not come as deltas.
         CliEvent::AssistantThinking("d".into()),
     ];
     let think = |s: &str| DriverEvent::Thinking(s.into());
@@ -1195,7 +1144,6 @@ fn an_ask_says_what_may_be_answered() {
     assert_eq!(allow(ToolKind::Question, false), Allow::Once);
 }
 
-/// The `request_id` of the one line in `out`, which must be a `request`.
 fn asked(out: &Out, request: &str) -> String {
     let [line] = &out.lines[..] else {
         panic!("one line, got {:?}", out.lines)
@@ -1214,7 +1162,6 @@ fn the_context_answer_counts_for_its_own_turn_only() {
     let mut t = chat();
     t.begin();
     let first = asked(&told(&mut t, fixture("resume")), "get_context_usage");
-    // The next message is sent before the answer to the first question comes.
     t.begin();
     assert_eq!(told(&mut t, vec![answer(&first)]).events, [], "too late");
     let second = asked(&told(&mut t, fixture("resume")), "get_context_usage");
@@ -1232,8 +1179,6 @@ fn the_context_answer_counts_for_its_own_turn_only() {
     );
 }
 
-/// A question may be asked at any time; one about the context is over with the next message, one about
-/// the account is not.
 #[test]
 fn questions_are_answered_to_who_asked_and_never_told_as_events() {
     use crate::drivers::Question;
@@ -1276,7 +1221,6 @@ fn questions_are_answered_to_who_asked_and_never_told_as_events() {
         assert_eq!(context.try_recv().is_ok(), !begins);
         assert_eq!(usage.try_recv().unwrap()[0].used, 0.5);
     }
-    // What we cannot read is no answer: whoever waits hears that at once.
     let mut t = chat();
     let (to, mut usage) = oneshot::channel();
     let (_, about_usage) = id(t.ask(Question::Usage(to)));
@@ -1304,16 +1248,13 @@ fn a_context_answer_without_sizes_ends_the_wait_with_nothing() {
 
 #[test]
 fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
-    // Recorded: a turn, then what a finished background shell makes the CLI do.
     let mut t = chat();
     t.begin();
     told(&mut t, fixture("resume"));
     let out = told(&mut t, fixture("bg_idle"));
     assert!(out.interrupt, "it is ended as soon as it begins");
-    // The end of the task comes first, and is none of it.
     assert_eq!(in_short(&Vec::from(out.events)), "agent own turn", "once");
 
-    // An ask nobody waits for gets no card and no answer; the CLI must not be told anything.
     for name in ["deny", "ask"] {
         let ask: Vec<_> = fixture(name)
             .into_iter()
@@ -1325,7 +1266,6 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
         assert!(out.lines.is_empty());
     }
 
-    // Windows, commands and the bookkeeping of tasks may come at any time.
     let evs = Vec::from(
         told(
             &mut t,
@@ -1391,7 +1331,7 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
         first.id, second.id,
         "the CLI's own id is the same in both turns"
     );
-    told(&mut t, fixture("resume")); // its turn ends
+    told(&mut t, fixture("resume"));
     assert!(t.close_ask(second.id, true).is_none(), "too late");
 }
 
@@ -1406,7 +1346,6 @@ fn a_stopped_turn_has_its_own_cost_and_the_session_remembers_it() {
         assert_eq!(ends[1].end, End::Completed, "{name}");
         assert_eq!(ends[0].session_id, ends[1].session_id, "{name}");
     }
-    // It was counting when it was stopped, and was then asked for the last number it wrote.
     let evs = told_all("interrupt_text");
     let cut = evs
         .iter()
@@ -1446,7 +1385,6 @@ fn a_turn_is_interrupted_only_while_it_works() {
     }
 }
 
-/// The end of a long output says how the command went; a file's lines are kept from the first on.
 #[test]
 fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
     let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));

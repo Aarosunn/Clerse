@@ -5,7 +5,6 @@ fn tree(line: &str) -> Vec<CliEvent> {
     parse_tree(serde_json::from_str(line).unwrap())
 }
 
-/// Without its `result` a turn never ends, and without an answer the CLI waits for ever.
 #[test]
 fn a_damaged_line_still_ends_the_turn_or_gets_its_answer() {
     let failed = |events: &[CliEvent]| matches!(events, [CliEvent::Result { is_error: true, text, .. }] if text == UNREADABLE_END);
@@ -19,7 +18,6 @@ fn a_damaged_line_still_ends_the_turn_or_gets_its_answer() {
         request_id: "r".into(),
     };
     assert_eq!(parse_line(&ask[..80]), [unread]);
-    // The first half of a line, and the next line behind it.
     let glued = format!("{}{result}", &ask[..20]);
     assert_eq!(parse_line(&glued), parse_line(result));
     // JavaScript cut the text inside an emoji.
@@ -178,7 +176,7 @@ fn control_response_parses_success_and_error() {
     );
 }
 
-/// The lines of a `/compact` and of one the CLI made by itself (recorded, CLI 2.1.356).
+/// Seen with 2.1.356.
 #[test]
 fn a_compaction_says_that_it_runs_and_what_came_of_it() {
     let status = |rest: &str| {
@@ -212,7 +210,6 @@ fn a_compaction_says_that_it_runs_and_what_came_of_it() {
             after: Some(17_679),
         })
     );
-    // Without its sizes it happened all the same.
     assert_eq!(
         parse_line(r#"{"type":"system","subtype":"compact_boundary"}"#),
         told(unsized_done)
@@ -263,8 +260,7 @@ fn junk_and_unknown_lines_are_ignored() {
     );
 }
 
-/// The shape of an Edit's `tool_use_result` (CLI 2.1.339; the recorded fixtures hold only the
-/// empty patch of a new file).
+/// The recordings hold only the empty patch of a new file.
 #[test]
 fn an_edits_structured_patch_rides_its_tool_result() {
     let file = |patch: Value| {
@@ -301,8 +297,6 @@ fn an_edits_structured_patch_rides_its_tool_result() {
     assert!(line(huge).is_empty());
 }
 
-/// The recorded shapes of `--thinking-display summarized` (CLI 2.1.354): the words come as
-/// deltas, then whole; without the flag both are empty and say nothing.
 #[test]
 fn thinking_is_read_from_deltas_and_whole_blocks_and_never_empty() {
     let delta = |t: &str, parent: Value| {
@@ -347,8 +341,6 @@ fn tool_result_blocks_are_flattened_and_truncated() {
     assert_eq!(tool_result_text(&v), "a\n[image]");
     let long = tool_result_text(&json!("é".repeat(5000)));
     assert!(long.len() <= MAX_OUTPUT_BYTES && long.ends_with("[truncated by clerse]"));
-    // The cut text, marker included, stays within the limit (a linked View item
-    // over 256 KiB must not fail every send's attachment check).
     let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
     for s in ["a".repeat(max + 1), "é".repeat(max)] {
         let cut = truncate(s, max);
@@ -403,7 +395,6 @@ fn a_subagents_words_and_results_stay_its_own() {
         [say(Said::Prompt("what is 12*13?".into()))]
     );
 
-    // Subagent tool_result produces a scoped SubagentToolResult, never a top-level ToolResult.
     let res_line = sub(
         "user",
         r#""message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}"#,
@@ -420,7 +411,6 @@ fn a_subagents_words_and_results_stay_its_own() {
         })]
     );
 
-    // The same assistant text line with a null parent is the main agent's and is kept.
     let main = text_line.replace(r#""toolu_1""#, "null");
     assert_eq!(
         parse_line(&main),
@@ -524,7 +514,6 @@ fn subagent_lifecycle_and_tool_use_lines_parse_defensively() {
         ]
     );
 
-    // Missing ids or unknown subtypes are ignored, never fatal.
     assert_eq!(
         parse_line(r#"{"type":"system","subtype":"task_started"}"#),
         vec![]
@@ -558,7 +547,6 @@ fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
     };
     assert_eq!(agent(l(r#","agent_id":"a9c""#)).as_deref(), Some("a9c"));
     assert_eq!(agent(l("")), None);
-    // What a newer CLI says beside that is kept by its name.
     let unknown = |l: String| match parse_line(&l).pop() {
         Some(CliEvent::CanUseTool(a)) => a.unknown,
         other => panic!("{other:?}"),
@@ -604,7 +592,6 @@ fn rate_limit_event_reads_unified_windows_and_ignores_unknown_or_bad_entries() {
             },
         ])]
     );
-    // Fallback when unifiedWindows is absent, and never fatal on empty/missing info.
     let top = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","resetsAt":1800000000,"status":"allowed","utilization":0.4}}"#;
     assert_eq!(
         parse_line(top),
@@ -637,7 +624,6 @@ fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
             terminal_slash_commands: vec!["doctor".into()],
         }]
     );
-    // Missing or wrong-typed command arrays default to empty, never fatal.
     let minimal = r#"{"type":"system","subtype":"init","session_id":"s2","slash_commands":"bad"}"#;
     assert_eq!(
         parse_line(minimal),
@@ -698,7 +684,6 @@ fn assistant_and_result_extract_actual_reply_model_and_ignore_synthetic() {
         ]
     );
 
-    // Local commands (`/model`) emit `<synthetic>` — must NOT override the real init model.
     let synth = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Current model"}]}}"#;
     assert_eq!(
         parse_line(synth),
