@@ -75,6 +75,7 @@ impl Model {
                 self.status = "edit cancelled: you moved to another thread".into();
             }
             self.selected = Some(id);
+            self.opened_on = Default::default();
             self.followed = None;
             self.named = None;
             self.front_moved();

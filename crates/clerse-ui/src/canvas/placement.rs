@@ -42,6 +42,14 @@ pub fn camera_out(pan: (f32, f32), zoom: f32) -> clerse_protocol::Camera {
     }
 }
 
+/// How much of world rect `r` the canvas `c` shows at camera (pan, zoom), in square pixels.
+pub fn seen(r: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) -> f32 {
+    let along = |at: f32, len: f32, from: f32, room: f32| {
+        ((at + len * zoom).min(from + room) - at.max(from)).max(0.)
+    };
+    along(pan.0 + r.x * zoom, r.w, c.x, c.w) * along(pan.1 + r.y * zoom, r.h, c.y, c.h)
+}
+
 /// The stored camera differs from (pan, zoom) by more than float noise.
 pub fn camera_moved(saved: Option<&clerse_protocol::Camera>, pan: (f32, f32), zoom: f32) -> bool {
     saved.is_none_or(|c| {

@@ -22,6 +22,10 @@ impl Workbench {
             self.follow(c);
             self.fit_section(c, cx);
             self.restore_camera(c);
+            // It may have selected another chat: drawn in the next frame.
+            if self.live_ref().is_some_and(|l| l.dirty) {
+                window.request_animation_frame();
+            }
         }
         self.step_glide(window, cx);
         if self.glide.is_some() {

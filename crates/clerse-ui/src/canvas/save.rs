@@ -4,11 +4,13 @@
 
 use std::time::Duration;
 
+use clerse_protocol::NodeId;
 use gpui::Context;
 
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::scene::Rect;
+use crate::canvas::scene::{Rect, WinKind};
 use crate::canvas::{camera, placement};
+use crate::state::OpenedOn;
 
 /// How long the camera has to rest before it is saved.
 const CAMERA_SAVE_MS: u64 = 1000;
@@ -18,17 +20,19 @@ impl Workbench {
     /// canvas area), raised to a readable zoom (`placement::camera_restored`), unless the selected
     /// chat's section would not fit the window at that zoom: then, and when nothing was saved,
     /// to the section fitted (`camera::opened_camera`, the page's `camFit`). Opened at a chat (a
-    /// request of the Hub's, one its search found), the camera moves on until that shows.
+    /// request of the Hub's, one its search found), the camera moves on until that shows. The chat
+    /// that was selected with the saved camera has it as it was left, or as near as that shows the
+    /// chat; where that chat is not known, one that the camera shows is selected.
     pub(crate) fn restore_camera(&mut self, c: Rect) {
-        let section = self.selected_section();
+        let mut section = self.selected_section();
         let sel = self.scene.selected;
+        let chats = || (self.scene.windows.iter()).filter(|w| w.kind == WinKind::Thread);
         let chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
         let chat = chat.map(|w| w.rect);
         let minimap = self.scene.minimap;
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let chat = chat.filter(|_| l.model.opened_at_chat);
         let saved = l.model.layout.as_ref().map(|s| {
             s.camera
                 .as_ref()
@@ -37,8 +41,33 @@ impl Workbench {
         let Some(saved) = l.follow.restore(saved) else {
             return;
         };
+        let mut reveal = l.model.opened_at_chat;
+        if let (Some(cam), Some(r)) = (saved, chat)
+            && !reveal
+        {
+            let seen = |r: Rect| placement::seen(r, cam, c);
+            match l.model.opened_on {
+                OpenedOn::Last => {
+                    section = None;
+                    reveal = seen(r) == 0.;
+                }
+                // Less than half of the newest shows, and more of another chat.
+                OpenedOn::Newest if seen(r) < r.w * r.h * cam.1 * cam.1 / 2. => {
+                    let best = chats().max_by(|a, b| seen(a.rect).total_cmp(&seen(b.rect)));
+                    if let Some(w) = best.filter(|w| seen(w.rect) > seen(r))
+                        && l.model.select_window(w.id as NodeId)
+                    {
+                        section = None;
+                        l.dirty = true;
+                        // The camera does not go to it: it shows.
+                        self.keep_camera = true;
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some((mut pan, zoom)) = camera::opened_camera(saved, section, c) {
-            if let Some(r) = chat {
+            if let Some(r) = chat.filter(|_| reveal) {
                 let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
                 pan = (pan.0 + dx, pan.1 + dy);
             }
@@ -52,8 +81,14 @@ impl Workbench {
         }
     }
 
-    /// Each canvas frame: when the camera rests somewhere the layout does not have, save it
-    /// `CAMERA_SAVE_MS` later unless it moved again meanwhile.
+    /// The window that is selected, as the layout has it: a chat's or branch's first message.
+    fn selected_window(&self) -> Option<NodeId> {
+        let l = self.live_ref()?;
+        l.win_of_node.get(&l.model.selected?).map(|&w| w as NodeId)
+    }
+
+    /// Each canvas frame: when the camera rests somewhere the layout does not have, or another chat
+    /// is selected, save it `CAMERA_SAVE_MS` later unless it moved again meanwhile.
     pub(crate) fn save_camera_later(&mut self, cx: &mut Context<Self>) {
         // Only a camera on this workspace's canvas, after its saved one had its chance, and not
         // full screen's (putting it back returns to the camera worth keeping).
@@ -77,7 +112,10 @@ impl Workbench {
         let Some(saved) = self.live_ref().and_then(|l| l.model.saved_layout()) else {
             return;
         };
-        if !placement::camera_moved(saved.camera.as_ref(), pan, zoom) {
+        let selected = self.selected_window();
+        if !placement::camera_moved(saved.camera.as_ref(), pan, zoom)
+            && (selected.is_none() || selected == saved.selected)
+        {
             self.cam_pending = None;
             return;
         }
@@ -104,6 +142,7 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let selected = self.selected_window();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -111,6 +150,7 @@ impl Workbench {
             return;
         };
         layout.camera = Some(placement::camera_out((at.0, at.1), at.2));
+        layout.selected = selected.or(layout.selected);
         let calls = l.model.set_layout(layout, None);
         l.send_all(calls);
     }

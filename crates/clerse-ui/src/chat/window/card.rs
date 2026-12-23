@@ -161,12 +161,12 @@ impl ThreadWindow {
                     .iter()
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
                     .collect();
-                // Side by side from 480 px wide, stacked below that.
+                let stacked = diff_stacked(self.win.rect.w, rows);
                 let rows = EditRows {
                     rows: rows.clone(),
                     lang: crate::canvas::scene::CodeLang::of_path(path),
                 };
-                v.push(if diff_stacked(self.win.rect.w) {
+                v.push(if stacked {
                     ui::diff_stacked("rows", rows)
                         .pad_top(6.)
                         .into_any_element()
@@ -404,9 +404,12 @@ impl ThreadWindow {
 }
 
 /// A diff card narrower than 480 px stacks its rows (old line, then new line); from 480 px it
-/// shows old and new side by side (V22).
-fn diff_stacked(width: f32) -> bool {
-    width < VIEW_DIFF_STACK_W
+/// shows old and new side by side (V22). A file that is new or gone has no other side: one column
+/// at any width.
+fn diff_stacked(width: f32, rows: &[crate::canvas::scene::DiffLine]) -> bool {
+    let no = |kind| rows.iter().all(|r| r.kind != kind);
+    let one_side = no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added));
+    width < VIEW_DIFF_STACK_W || one_side
 }
 
 #[cfg(test)]
@@ -415,9 +418,10 @@ mod tests {
 
     #[test]
     fn a_diff_card_is_side_by_side_from_480_px() {
-        assert!(diff_stacked(479.));
-        assert!(!diff_stacked(480.));
-        assert!(!diff_stacked(clerse_theme::tokens::DIFF_WIN_W));
+        let change = crate::derive::unified("a", "b");
+        assert!(diff_stacked(479., &change));
+        assert!(!diff_stacked(480., &change));
+        assert!(!diff_stacked(clerse_theme::tokens::DIFF_WIN_W, &change));
     }
 
     #[test]

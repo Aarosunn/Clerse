@@ -1370,7 +1370,6 @@ row_V32() { # Empty Views list shows "No Views yet in this chat."
 
 rowgate_C() {
   case $1 in
-    C38) echo "virtual-input.py wheel axis events do not scroll gpui chat bodies in headless sway" ;;
     V4) echo "Views + menu opens with Note/Image/File, but clicking its Note row did not register reliably in headless sway" ;;
     V30) echo "context popup /context did not render a View (linked) row against fake-claude in headless sway" ;;
     *) return 1 ;;

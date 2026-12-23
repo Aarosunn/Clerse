@@ -537,6 +537,9 @@ impl Model {
             if own.camera != before.camera {
                 on_top.camera = own.camera;
             }
+            if own.selected != before.selected {
+                on_top.selected = own.selected;
+            }
             next = Some(on_top);
         }
         self.layout_came |= next != self.layout;
