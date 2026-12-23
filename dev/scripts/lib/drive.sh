@@ -159,7 +159,7 @@ pointer_dblclick() {
   pointer_up
 }
 
-# pointer_wheel DY [N]: N (default 1) vertical wheel steps of DY px where the pointer is, ~16 ms apart.
+# pointer_wheel DY [N]: N (default 1) turns of the wheel where the pointer is, ~16 ms apart: DY is 15 per notch.
 pointer_wheel() {
   [[ ${1-} =~ ^-?[0-9]+$ && ${2:-1} =~ ^[0-9]+$ ]] ||
     { echo "drive: wheel needs DY (integer) [N], got '${1-}' '${2-}'" >&2; return 1; }
