@@ -180,7 +180,7 @@ fi
 
 ui_wait=5
 [ -z "$real" ] || ui_wait=45
-pc() { pointer_hover "$1" "$2"; sleep 0.5; pointer_down; sleep 0.08; pointer_up; sleep "${3:-0.7}"; }
+pc() { pointer_hover "$1" "$2"; screen_still 1; pointer_down; pointer_up; screen_still "${3:-1}"; }
 chat() { root_id "${1:-1}"; }
 cvs() { q canvas.get '{"project_id":1}'; }
 snap() { capture "$live_work/$1.png"; echo "$live_work/$1.png"; }

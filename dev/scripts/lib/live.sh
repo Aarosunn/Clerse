@@ -264,6 +264,23 @@ ui_responsive() {
   return 1
 }
 
+# screen_still [seconds] [WxH+X+Y]: three captures in a row draw the same (the whole screen, or the crop)
+screen_still() {
+  local secs=${1:-5} now last='' same=0 crop=()
+  [[ $secs != *.* ]] || secs=$((${secs%.*} + 1))
+  local end=$((SECONDS + secs))
+  [ -z "${2:-}" ] || crop=(-crop "$2" +repage)
+  while [ "$SECONDS" -le "$end" ]; do
+    capture "$live_work/still-screen.png" || return 1
+    now=$(magick "$live_work/still-screen.png" "${crop[@]}" -depth 8 rgb:- | sha256sum)
+    if [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
+    [ "$same" -lt 2 ] || return 0
+    last=$now
+  done
+  echo "live: the screen did not stand still in ${1:-5} s" >&2
+  return 1
+}
+
 live_bare_canvas() {
   ui_jq -r '.size as [$w, $h] | [.marks[] | select(.w > 0 and .h > 0 and .w < $w * 0.9)] as $m
     | first((150, range(90; $w - 140; 40)) as $x | (500, range(100; $h - 80; 100)) as $y
