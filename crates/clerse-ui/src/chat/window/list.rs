@@ -417,8 +417,9 @@ impl ThreadWindow {
             },
         };
         let mut from = self.scroll.offset();
-        let moved =
-            list.heights.shift(frame, from.y.into()) + std::mem::take(&mut list.blocks_moved);
+        let moved = list.heights.shift(frame, from.y.into())
+            + list.heights.take_pushed()
+            + std::mem::take(&mut list.blocks_moved);
         let pixel = f64::from(self.scale_factor);
         let by = ((moved - list.lead) * pixel).round();
         list.lead += by / pixel - moved;
@@ -520,7 +521,7 @@ impl ThreadWindow {
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())
         });
-        let more = plan.in_parts.is_some().then(|| {
+        let more = (plan.in_parts.is_some() || plan.pushes).then(|| {
             canvas(|_, window, cx| redraw(window, cx), |_, _, _, _| {})
                 .absolute()
                 .size_0()
