@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, BackgroundTag, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, px,
+    Point, Radians, ScaledPixels, Size, point, px,
 };
 pub(crate) use layers::ScenePlace;
 use layers::{Run, Runs, SceneLayer};
+use orders::Orders;
 use std::{
     fmt::Debug,
     iter::Peekable,
@@ -19,6 +20,7 @@ use std::{
 };
 
 mod layers;
+mod orders;
 
 #[allow(non_camel_case_types, unused)]
 pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
@@ -39,7 +41,7 @@ pub(crate) struct Primitives {
 
 #[derive(Default)]
 pub(crate) struct Scene {
-    primitive_bounds: BoundsTree<ScaledPixels>,
+    primitive_bounds: Orders,
     layer_stack: Vec<DrawOrder>,
     /// What is painted now goes into a place that was kept for it.
     in_reserved: bool,
@@ -231,6 +233,23 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let primitive = primitive.into();
+        let order_of = match primitive {
+            Primitive::Quad(_) => Orders::insert_quad,
+            _ => Orders::insert,
+        };
+        self.insert(primitive, order_of);
+    }
+
+    /// Draws a quad with the quads under it, if nothing else is between ([`Orders::join_quads`]).
+    pub fn join_quads(&mut self, quad: Quad) {
+        self.insert(Primitive::Quad(quad), Orders::join_quads);
+    }
+
+    fn insert(
+        &mut self,
+        primitive: Primitive,
+        order_of: fn(&mut Orders, Bounds<ScaledPixels>) -> DrawOrder,
+    ) {
         let clipped_bounds = primitive
             .bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -248,7 +267,7 @@ impl Scene {
             .layer_stack
             .last()
             .copied()
-            .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
+            .unwrap_or_else(|| order_of(&mut self.primitive_bounds, clipped_bounds));
         let painted = &mut self.painted;
         match primitive {
             Primitive::Shadow(shadow) => painted.shadows.push(Shadow { order, ..shadow }),

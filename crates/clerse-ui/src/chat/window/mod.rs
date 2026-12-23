@@ -234,8 +234,7 @@ pub struct ThreadWindow {
     pub queue_stays: bool,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
-    pill: bar::PillBar,
-    pill_h: bar::PillBar,
+    bars: bar::Bars,
     pub(crate) plan_open: bool,
     anchors: Anchors,
     pub follow_tail: bool,
@@ -348,9 +347,10 @@ impl ThreadWindow {
             on(ev.clone(), w, cx);
         }
     }
-    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
-        let max = self.scroll.max_offset().height;
-        self.follow_tail = near_end(y, max, self.follow_slack());
+    pub(crate) fn user_scrolled(&mut self, up: bool) {
+        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().height);
+        let slack = if up { px(0.) } else { self.follow_slack() };
+        self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
     }
     pub(crate) fn first_card(&self) -> Option<usize> {
@@ -454,8 +454,7 @@ impl ThreadWindow {
             queue_stays: false,
             on_event,
             scroll: ScrollHandle::new(),
-            pill: Default::default(),
-            pill_h: Default::default(),
+            bars: Default::default(),
             plan_open: false,
             anchors,
             follow_tail,

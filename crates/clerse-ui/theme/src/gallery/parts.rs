@@ -10,25 +10,25 @@ fn mock_window(r: R) -> Div {
 }
 
 fn section_demo(r: R) -> Div {
-    let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
-    let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
-        at((b.origin.x, b.origin.y, b.size.width, b.size.height))
-            .border(u(1.))
-            .border_color(color(ACCENT_OUTLINE))
+    let zones = (HandleSpec::SECTION.rects((r.2, r.3), 1.).into_iter()).map(|(_, b)| {
+        at((
+            r.0 + b.origin.x,
+            r.1 + b.origin.y,
+            b.size.width,
+            b.size.height,
+        ))
+        .border(u(1.))
+        .border_color(color(ACCENT_OUTLINE))
     });
     div()
         .absolute()
         .size_full()
-        .child(
-            at(r).child(
-                section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
-                    .title_field(
-                        name_field("Fix the parser", "Fix the parser"),
-                        r.2 - SECTION_NAME_KEEP,
-                    )
-                    .on_down(|_, _, _, _| {}),
+        .child(at(r).child(
+            section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3)).title_field(
+                name_field("Fix the parser", "Fix the parser"),
+                r.2 - SECTION_NAME_KEEP,
             ),
-        )
+        ))
         .child(
             at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
                 window_frame(false, "Chat")
@@ -643,12 +643,18 @@ pub(super) fn parts_page() -> impl IntoElement {
                 window_frame(true, "Prefilled chat")
                     .id("gallery-sb-win")
                     .expanded(true)
-                    .floating_scroll_v(floating_scrollbar(
-                        "gallery-sb-v",
-                        ScrollAxis::Vertical,
-                        ScrollbarGeom::compute(140., 140., 560., 140.).unwrap(),
-                    ))
-                    .child(div().size_full()),
+                    .child(div().size_full())
+                    .child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            |b, _, window, _| paint_thumb(b, ScrollAxis::Vertical, 0., 1., window),
+                        )
+                        .absolute()
+                        .top(u(35.))
+                        .right_0()
+                        .w(u(SCROLL_TRACK_W))
+                        .h(u(30.)),
+                    ),
             ),
         )
         .child(at((1100., 640., 440., 16.)).child(caption("mode pill; bypass = the approvals-off cue")))

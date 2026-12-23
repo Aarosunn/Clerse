@@ -1,8 +1,6 @@
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, CursorStyle, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, canvas, div, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, canvas, div, px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width};
@@ -29,17 +27,6 @@ impl SectionState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SectionHit {
-    Title,
-    Edge(HitZone),
-    Gutter(usize),
-}
-
-type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App)>;
-
-pub type GutterSpec = ((f32, f32, f32, f32), bool);
-
 #[derive(IntoElement)]
 pub struct SectionFrame {
     shows: Shows,
@@ -47,21 +34,13 @@ pub struct SectionFrame {
     field: Option<(NameField, f32)>,
 }
 
+#[derive(PartialEq)]
 struct Shows {
     title: SharedString,
     state: SectionState,
     size: (f32, f32),
-    gutters: Vec<GutterSpec>,
     dim: bool,
     plain: bool,
-    on_down: Option<SectionHandler>,
-}
-
-impl PartialEq for Shows {
-    fn eq(&self, other: &Self) -> bool {
-        let all = |s: &Self| (s.state, s.size, s.dim, s.plain, s.on_down.is_some());
-        all(self) == all(other) && self.title == other.title && self.gutters == other.gutters
-    }
 }
 
 pub fn section_frame(
@@ -74,10 +53,8 @@ pub fn section_frame(
             title: title.into(),
             state,
             size,
-            gutters: vec![],
             dim: false,
             plain: false,
-            on_down: None,
         },
         id: None,
         field: None,
@@ -87,11 +64,6 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
-        self
-    }
-
-    pub fn gutters(mut self, g: Vec<GutterSpec>) -> Self {
-        self.shows.gutters = g;
         self
     }
 
@@ -109,23 +81,15 @@ impl SectionFrame {
         self.field = Some((field, room));
         self
     }
-
-    pub fn on_down(
-        mut self,
-        f: impl Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.shows.on_down = Some(Rc::new(f));
-        self
-    }
 }
 
-const TITLE_X: f32 = 20.;
-const DOT: f32 = 8.;
-const DOT_GAP: f32 = 7.;
+pub(super) const TITLE_X: f32 = 20.;
+pub(super) const DOT: f32 = 8.;
+pub(super) const DOT_GAP: f32 = 7.;
 const TAIL: f32 = 56.;
 pub const SECTION_NAME_KEEP: f32 = 160.;
 
-fn fit_title(
+pub(super) fn fit_title(
     title: &SharedString,
     w: f32,
     dim: bool,
@@ -158,57 +122,12 @@ fn fit_title(
     (cut, w)
 }
 
-fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoElement {
-    const GROUP: &str = "clerse-gutter";
-    let on = on.clone();
-    let bar = div()
-        .rounded(u(3.))
-        .group_hover(GROUP, |s| s.bg(color(GUTTER_BAR)));
-    div()
-        .absolute()
-        .left(u(r.0))
-        .top(u(r.1))
-        .w(u(r.2))
-        .h(u(r.3))
-        .flex()
-        .items_center()
-        .justify_center()
-        .group(GROUP)
-        .debug_selector(move || format!("gutter-{i}"))
-        .cursor(if beside {
-            CursorStyle::ResizeColumn
-        } else {
-            CursorStyle::ResizeRow
-        })
-        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-            cx.stop_propagation();
-            on(SectionHit::Gutter(i), e, w, cx);
-        })
-        .child(if beside {
-            bar.w(u(3.)).h(u(44.))
-        } else {
-            bar.w(u(44.)).h(u(3.))
-        })
-}
-
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (mut shows, field) = (self.shows, self.field);
+        let (shows, field) = (self.shows, self.field);
         let Some(id) = self.id else {
             return shows.draw(field, window, cx);
         };
-        if let Some(on) = shows.on_down.take() {
-            let through = |cell: Rc<std::cell::RefCell<SectionHandler>>| -> SectionHandler {
-                Rc::new(move |hit, e, w, cx| {
-                    let on = cell.borrow().clone();
-                    on(hit, e, w, cx);
-                })
-            };
-            let on = window.with_global_id(id.clone(), |_, window| {
-                newest_handler("section-down".into(), on, through, window)
-            });
-            shows.on_down = Some(on);
-        }
         let within = px(shows.size.0);
         let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
         let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
@@ -302,7 +221,7 @@ impl Shows {
                 .bg(fill)
                 .into_any_element()
         };
-        let mut head = if self.dim {
+        let head = if self.dim {
             text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)
         } else {
             text_w(TYPE_SECTION, SECTION_TITLE, WEIGHT_SEMIBOLD)
@@ -317,28 +236,10 @@ impl Shows {
         .debug_selector(|| "section-title".into())
         .child(dot)
         .child(title);
-        let mut out = div().relative().w(u(w)).h(u(h)).child(shape);
-        if let Some(on) = &self.on_down {
-            let press = on.clone();
-            head = head.cursor(HitZone::Head.cursor()).on_mouse_down(
-                MouseButton::Left,
-                move |e, w, cx| {
-                    cx.stop_propagation();
-                    press(SectionHit::Title, e, w, cx);
-                },
-            );
-            let edge = on.clone();
-            let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
-                edge(SectionHit::Edge(z), e, w, cx);
-            });
-            out = out
-                .children(
-                    (edges.into_iter())
-                        .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
-                )
-                .children((self.gutters.iter().enumerate()).map(|(i, g)| gutter(i, *g, on)));
-        }
-        out.child(head).into_any_element()
+        (div().relative().w(u(w)).h(u(h)))
+            .child(shape)
+            .child(head)
+            .into_any_element()
     }
 }
 

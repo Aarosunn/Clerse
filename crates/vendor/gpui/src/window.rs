@@ -2369,6 +2369,29 @@ impl Window {
         true
     }
 
+    /// Name what `f` paints as [`crate::InteractiveElement::debug_selector`] names an element. The
+    /// name is not even made when nobody reads it.
+    pub fn with_mark<R>(
+        &mut self,
+        name: impl FnOnce() -> String,
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !cfg!(any(test, feature = "test-support")) && !crate::marks_on() {
+            return f(self);
+        }
+        let name = name();
+        let marked = self.push_mark(Some(&name), bounds, Some(opacity));
+        #[cfg(any(test, feature = "test-support"))]
+        if !bounds.is_empty() {
+            self.next_frame.debug_bounds.insert(name, bounds);
+        }
+        let result = f(self);
+        self.pop_mark(marked);
+        result
+    }
+
     pub(crate) fn pop_mark(&mut self, pushed: bool) {
         self.mark_depth -= usize::from(pushed);
     }
@@ -2849,6 +2872,18 @@ impl Window {
     /// where the circular arcs meet. This will not display well when combined with dashed borders.
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
+        let quad = self.scaled_quad(quad);
+        self.next_frame.scene.insert_primitive(quad);
+    }
+
+    /// As [`Self::paint_quad`], but in one draw call with the quads under it, where nothing else is
+    /// between.
+    pub fn join_quads(&mut self, quad: PaintQuad) {
+        let quad = self.scaled_quad(quad);
+        self.next_frame.scene.join_quads(quad);
+    }
+
+    fn scaled_quad(&self, quad: PaintQuad) -> Quad {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
@@ -2859,7 +2894,7 @@ impl Window {
             snaps: self.between_pixels() && !self.in_layer,
             ..Point::default().into()
         };
-        self.next_frame.scene.insert_primitive(Quad {
+        Quad {
             order: 0,
             bounds: place.snapped(quad.bounds.scale(scale_factor)),
             content_mask: ContentMask {
@@ -2870,7 +2905,7 @@ impl Window {
             corner_radii: quad.corner_radii.scale(scale_factor),
             border_widths: quad.border_widths.scale(scale_factor),
             border_style: quad.border_style,
-        });
+        }
     }
 
     /// Paint the given `Path` into the scene for the next frame at the current z-index.

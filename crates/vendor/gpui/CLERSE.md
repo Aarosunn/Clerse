@@ -29,7 +29,8 @@ Input and text:
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
   listener no name is made. A layer keeps its marks and
-  passes them on from where it stands.
+  passes them on from where it stands. `Window::with_mark` names what a `canvas` paints itself; without a
+  size the name only stands in the path of those inside it.
 
 Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
 
@@ -89,9 +90,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
   random places cost about five times what they did; nothing we paint is like that.
 - `src/text_system/line_layout.rs`: which lines belong to a kept part is looked up in a set, not in a list.
-- `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
+- `src/scene/orders.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
+- `src/scene/orders.rs` (new), `Window::join_quads`: a quad that asks for it takes the draw order of the quads under it, if
+  it overlaps nothing else; the quads of one order are drawn as they were painted. With `paint_quad` it is one
+  later: a window's scrollbar, over the (empty) strip of its outline, cut the two paths of the mark into two batches.
 - `src/text_system/font_features.rs`: the default is one shared empty list. 0.2.2 allocates a new one for every
   `Window::text_style`, so for each text and each layer in every frame.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
@@ -179,6 +183,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   we do: with it this can go. taffy's own rounding is off.
 - `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
+  A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
+  between two frames were taken from the next ones back.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
   `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
   a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it
@@ -194,6 +200,7 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
   `pressables` (all that shows a pointing hand, for tests that press every control) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
+  `simulate_events` (several before the next frame), `cursor_style`,
   `glyphs` (where each letter is drawn; with real fonts by `TestAppContext::use_text_system`).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`

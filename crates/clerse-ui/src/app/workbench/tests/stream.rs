@@ -415,7 +415,7 @@ fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, _| {
             w.scroll.set_offset(point(px(0.), read_at));
-            w.user_scrolled(read_at);
+            w.user_scrolled(true);
         });
     });
     super::sections::settle(&wb, cx);

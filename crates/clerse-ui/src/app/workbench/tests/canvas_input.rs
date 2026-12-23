@@ -953,103 +953,81 @@ fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.map_drag), None);
 }
 
+struct Scrollable {
+    scroll: gpui::ScrollHandle,
+    pill: clerse_theme::components::ScrollPill,
+}
+
+impl gpui::Render for Scrollable {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use clerse_theme::components::{ScrollAxis, pill_bar, window_frame};
+        let list = div()
+            .id("list")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().h(px(1200.)));
+        let bar = pill_bar("sb-v", ScrollAxis::Vertical, &self.scroll, &self.pill);
+        let frame = window_frame(true, "Scrollable").id("sb-win");
+        div()
+            .debug_selector(|| "sb-box".into())
+            .absolute()
+            .left(px(100.))
+            .top(px(100.))
+            .w(px(400.))
+            .h(px(300.))
+            .child(frame.child(list).scroll_bars([Some(bar), None]))
+    }
+}
+
 #[gpui::test]
-fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppContext) {
-    use clerse_theme::components::{
-        ScrollAxis, ScrollbarGeom, ScrollbarState, floating_scrollbar, window_frame,
-    };
-    use clerse_theme::motion::SCROLL_FADE_MS;
-    use gpui::{Context, Render, Window};
-
-    struct SbHarness {
-        offset: f32,
-        now_ms: f64,
-        state: ScrollbarState,
-        track_clicks: usize,
-        thumb_downs: usize,
-    }
-    impl Render for SbHarness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let geom_v = ScrollbarGeom::compute(300., 300., 1200., self.offset).unwrap();
-            let op = self.state.opacity(self.now_ms);
-            let me1 = cx.entity().downgrade();
-            let me2 = cx.entity().downgrade();
-            div().size_full().relative().child(
-                div()
-                    .id("sb-box")
-                    .debug_selector(|| "sb-box".to_string())
-                    .absolute()
-                    .left(px(100.))
-                    .top(px(100.))
-                    .w(px(400.))
-                    .h(px(300.))
-                    .child(
-                        window_frame(true, "Scrollable")
-                            .id("sb-win")
-                            .floating_scroll_v(
-                                floating_scrollbar("sb-v", ScrollAxis::Vertical, geom_v)
-                                    .opacity(op)
-                                    .active(self.state.dragging || self.state.hovered)
-                                    .on_thumb_down(move |_, _, cx| {
-                                        me1.update(cx, |t, _| t.thumb_downs += 1).ok();
-                                    })
-                                    .on_track_down(move |_, _, cx| {
-                                        me2.update(cx, |t, _| {
-                                            t.track_clicks += 1;
-                                            if let Some(next) = geom_v.page_offset(t.offset, 250.) {
-                                                t.offset = next;
-                                            }
-                                        })
-                                        .ok();
-                                    }),
-                            )
-                            .child(div().size_full()),
-                    ),
-            )
-        }
-    }
-
-    let (view, cx) = cx.add_window_view(|_, _| SbHarness {
-        offset: 0.,
-        now_ms: 0.,
-        state: ScrollbarState::default(),
-        track_clicks: 0,
-        thumb_downs: 0,
+fn a_scrollbar_sits_inside_the_window_edge_and_interacts(cx: &mut TestAppContext) {
+    use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
+    use std::time::Duration;
+    let (view, cx) = cx.add_window_view(|_, _| Scrollable {
+        scroll: Default::default(),
+        pill: Default::default(),
     });
     cx.simulate_resize(gpui::size(px(800.), px(600.)));
-    cx.run_until_parked();
-    let box_b = cx.debug_bounds("sb-box").expect("box");
-    let v_b = cx.debug_bounds("sb-v").expect("vertical floating bar");
+    draw(cx);
+    draw(cx);
+    let frame = cx.debug_bounds("sb-box").expect("box");
+    let track = cx.debug_bounds("sb-v").expect("the bar");
     assert!(
-        v_b.origin.x >= box_b.origin.x + box_b.size.width + px(1.5),
-        "vertical bar outside right edge: {v_b:?} vs {box_b:?}"
+        track.left() > frame.center().x && track.right() <= frame.right(),
+        "inside the right edge: {track:?} in {frame:?}"
     );
-    view.update(cx, |t, cx| {
-        t.state.wake(100.);
-        t.now_ms = 100.;
-        assert_eq!(t.state.opacity(t.now_ms), 1.);
-        t.now_ms = 100. + SCROLL_FADE_MS as f64 + 400.;
-        assert_eq!(t.state.opacity(t.now_ms), 0.);
-        t.state.wake(2000.);
-        t.now_ms = 2000.;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    let thumb_b = cx.debug_bounds("sb-v-thumb").expect("thumb");
-    cx.simulate_mouse_down(thumb_b.center(), MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(thumb_b.center(), MouseButton::Left, Modifiers::default());
-    let track_below = point(v_b.center().x, v_b.origin.y + v_b.size.height - px(10.));
-    cx.simulate_mouse_down(track_below, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(track_below, MouseButton::Left, Modifiers::default());
-    view.read_with(cx, |t, _| {
-        assert_eq!(t.thumb_downs, 1);
-        assert_eq!(t.track_clicks, 1);
-        assert!(
-            (t.offset - 270.).abs() < 1e-3,
-            "paged by 90% of 300: {}",
-            t.offset
-        );
-    });
+    let shows = super::scroll::bar_shows;
+    let offset = |cx: &mut VisualTestContext| view.read_with(cx, |t, _| -t.scroll.offset().y);
+    let none = Modifiers::default();
+    assert!(!shows(cx), "at rest");
+    cx.simulate_event(super::scroll::notch(frame.center(), point(0., -1.)));
+    assert!(shows(cx) && offset(cx) > px(0.), "while it scrolls");
+    let gone = Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur();
+    cx.executor().advance_clock(gone);
+    cx.next_frame();
+    cx.next_frame();
+    assert!(!shows(cx), "and it goes");
+
+    let thumb = cx.debug_bounds("sb-v-thumb").expect("thumb").center();
+    let from = offset(cx);
+    cx.simulate_mouse_move(thumb, None, none);
+    cx.simulate_mouse_down(thumb, MouseButton::Left, none);
+    assert!(view.read_with(cx, |t, _| t.pill.held()));
+    let to = thumb + point(px(200.), px(20.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    assert!(offset(cx) > from + px(20.), "faster than the thumb");
+    assert!(!view.read_with(cx, |t, _| t.pill.held()));
+
+    let from = offset(cx);
+    click(cx, point(track.center().x, track.bottom() - px(4.)));
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.next_frame();
+    cx.next_frame();
+    let visible = view.read_with(cx, |t, _| t.scroll.bounds().size.height);
+    let page = offset(cx) - from;
+    assert!((page - visible * 0.9).abs() < px(1.), "a page: {page:?}");
 }
 
 #[gpui::test]

@@ -1,9 +1,11 @@
-use clerse_theme::components::HitZone;
+use clerse_theme::components::{GRIP, HandleSpec, HitZone};
+use clerse_theme::tokens::WINDOW_BORDER;
 use gpui::{Context, Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::drag::Hold;
 use crate::canvas::scene::{Rect, Win, WinId};
+use crate::canvas::section::{GAP, PAD};
 use crate::chat::live::Live;
 
 pub const VIEW_MIN: (f32, f32) = (300., 220.);
@@ -36,6 +38,35 @@ pub fn resized(
 
 pub fn resizable(w: &Win) -> bool {
     crate::viewer::view_of_win(w.id).is_some() && w.section.is_none() && !w.folded
+}
+
+/// How far what resizes a window reaches into it, in px of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+    pub right: f32,
+    pub bottom: f32,
+}
+
+pub fn edge_reach(w: &Win, zoom: f32) -> Reach {
+    let view = HandleSpec::VIEW;
+    let (right, bottom) = if resizable(w) {
+        (view.inside_px, view.corner_reach(zoom))
+    } else if w.section.is_some() {
+        let gap = match crate::viewer::view_of_win(w.id) {
+            Some(_) => crate::viewer::panel::GAP,
+            None => GAP as f32,
+        };
+        let over = GRIP - gap * zoom;
+        let edge = HandleSpec::SECTION.inside_px - PAD as f32 * zoom;
+        (edge.max(over / 2.), edge.max(over))
+    } else {
+        (0., 0.)
+    };
+    let border = WINDOW_BORDER * zoom;
+    Reach {
+        right: right.max(border),
+        bottom: bottom.max(border),
+    }
 }
 
 fn save_rect(l: &mut Live, id: WinId, rect: Rect) {

@@ -198,11 +198,11 @@ impl ThreadWindow {
             })
             // gpui's scroll `div` does not stop propagation (`paint_scroll_listener`), and has
             // scrolled by now.
-            .on_scroll_wheel(cx.listener(|t, _, _, cx| {
+            .on_scroll_wheel(cx.listener(|t, e, w, cx| {
                 if t.carried {
                     return;
                 }
-                t.user_scrolled(t.scroll.offset().y);
+                t.wheeled(e, w);
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
@@ -428,8 +428,8 @@ impl ThreadWindow {
             let on = self.on_event.clone();
             ui::resize_handles(
                 &ui::HandleSpec::VIEW,
-                rect.w,
-                rect.h,
+                (rect.w, rect.h),
+                zoom,
                 move |zone, e, w, cx| {
                     on(WinEvent::Select(id), w, cx);
                     if e.click_count == 2 {
@@ -442,9 +442,8 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let size = (rect.w / win_scale, rect.h / win_scale);
         if !self.win.folded {
-            frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
+            frame = frame.scroll_bars(self.scroll_bars(zoom, cx));
         }
         outer
             .child(scaled(frame.child(body).into_any_element()))

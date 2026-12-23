@@ -925,6 +925,24 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Events that all come before the next frame.
+    pub fn simulate_events<E: InputEvent>(&mut self, events: impl IntoIterator<Item = E>) {
+        self.update(|window, cx| {
+            for event in events {
+                window.dispatch_event(event.to_platform_input(), cx);
+            }
+        });
+        self.background_executor.run_until_parked();
+    }
+
+    /// The cursor the last frame shows where the pointer is.
+    pub fn cursor_style(&mut self) -> crate::CursorStyle {
+        self.update(|window, _| {
+            let style = window.rendered_frame.cursor_style(window);
+            style.unwrap_or_default()
+        })
+    }
+
     /// Simulates the user blurring the window.
     pub fn deactivate_window(&mut self) {
         if Some(self.window) == self.test_platform.active_window() {

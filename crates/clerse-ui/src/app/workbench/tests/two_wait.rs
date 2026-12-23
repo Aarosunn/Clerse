@@ -338,7 +338,8 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, cx| {
             w.follow_tail = true;
-            w.user_scrolled(px(-1e6));
+            w.scroll.set_offset(point(px(0.), px(-1e6)));
+            w.user_scrolled(false);
             cx.notify();
         });
     });
