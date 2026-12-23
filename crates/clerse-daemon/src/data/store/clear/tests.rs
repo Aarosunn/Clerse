@@ -1,3 +1,4 @@
+use super::super::now_ms;
 use super::*;
 use clerse_protocol::NodeContent;
 use clerse_protocol::PlanTask;
@@ -110,13 +111,10 @@ fn a_message_sent_in_the_deletions_millisecond_continues_the_window() {
 }
 
 #[test]
-fn a_fork_stays_in_ask_after_its_older_sibling_is_deleted() {
+fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("clerse.db")).unwrap();
-    let proj = store
-        .add_project("/tmp/deleted-sibling", "demo")
-        .unwrap()
-        .id;
+    let proj = store.add_project("/tmp/purged-sibling", "demo").unwrap().id;
     let r = user_or_reply(&store, proj, None, Role::User);
     let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
     let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
@@ -129,6 +127,8 @@ fn a_fork_stays_in_ask_after_its_older_sibling_is_deleted() {
     assert!(store.soft_delete_node(u2).unwrap());
     let late = user_or_reply(&store, proj, Some(a1), Role::User);
 
+    assert!(store.purge_deleted(i64::MAX).unwrap() > 0);
+    assert!(store.get_node(u2).unwrap().is_none(), "u2 was purged");
     for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
         assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
         let mode = crate::features::mode::get_for_head(&store, head).unwrap();
@@ -136,6 +136,46 @@ fn a_fork_stays_in_ask_after_its_older_sibling_is_deleted() {
     }
     let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
     assert_eq!(line, [r, a1]);
+}
+
+#[test]
+fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+    store.db().execute_batch(
+        r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
+         INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at, deleted_seq) VALUES
+             (1, 1, NULL, 'user', 'done', '{}', 1, 1, NULL, NULL),
+             (2, 1, 1, 'assistant', 'done', '{}', 2, 2, NULL, NULL),
+             (3, 1, 2, 'user', 'done', '{}', 3, 3, 9, 4),               -- deleted after 4 was made
+             (4, 1, 2, 'user', 'done', '{}', 4, 4, NULL, NULL),         -- forked beside 3
+             (5, 1, 2, 'user', 'done', '{}', 5, 5, NULL, NULL),         -- forked beside 4
+             (7, 1, 2, 'user', 'done', '{}', 7, 7, NULL, NULL),         -- the user set Bypass
+             (8, 1, 1, 'assistant', 'done', '{}', 8, 8, NULL, NULL),    -- not a user node
+             (9, 1, 8, 'user', 'done', '{}', 9, 9, 10, 9),
+             (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL),      -- sent after 9's deletion
+             (12, 1, 4, 'assistant', 'done', '{}', 12, 12, NULL, NULL),
+             (13, 1, 12, 'user', 'draft', '{}', 13, 13, NULL, NULL),    -- ranks after 14
+             (14, 1, 12, 'user', 'done', '{}', 14, 14, NULL, NULL);
+         INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, resend_of, replaced)
+             VALUES (6, 1, 2, 'user', 'done', '{}', 6, 6, 5, 1);                      -- a retry of 5
+         INSERT INTO settings (scope, key, value_json) VALUES
+             ('window:1', 'permission_mode', '"bypass"'),
+             ('window:7', 'permission_mode', '"bypass"');"#,
+    )
+    .unwrap();
+    store.purge_deleted(100).unwrap();
+    let mode =
+        |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
+    for id in [4, 5, 13] {
+        assert_eq!(mode(id), Some(json!("auto")), "node {id}");
+    }
+    assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
+    assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
+    for id in [6, 8, 11, 14] {
+        assert_eq!(mode(id), None, "node {id} did not fork off");
+    }
+    assert_eq!(store.window_head(11).unwrap(), Some(1));
 }
 
 #[test]
@@ -758,6 +798,9 @@ fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
     assert_eq!(ids(store.context(branch).unwrap()), [root, reply, branch]);
     store.soft_delete_node(root).unwrap();
     assert_eq!(sessions(&store), set(&["s0"]));
+    store.purge_deleted(i64::MAX).unwrap();
+    assert_eq!(ids(store.context(branch).unwrap()), [branch]);
+    assert_eq!(sessions(&store), set(&[]));
 }
 
 #[test]
@@ -946,6 +989,7 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
             .unwrap()
             .contains("11111111-1111-1111-1111-111111111111")
     );
+    s.purge_deleted(now_ms() + 10_000).unwrap();
 
     assert!(s.remove_replaced_session(replaced[0].id).unwrap());
     assert!(s.list_replaced_sessions().unwrap().is_empty());

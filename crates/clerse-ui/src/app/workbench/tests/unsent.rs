@@ -342,7 +342,7 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_text_goes_to_no_other_chat_or_workspace(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    let mut chat_gone = at(1, draft("of a chat of another database"));
+    let mut chat_gone = at(1, draft("of a purged chat"));
     chat_gone.node = Some(Made { id: 1, at: 5 });
     let mut elsewhere = at(1, draft("of another daemon"));
     elsewhere.project = Some(Made { id: 1, at: 5 });

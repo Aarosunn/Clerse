@@ -22,6 +22,8 @@ mod nodes;
 mod path;
 mod plans;
 mod projects;
+#[cfg(test)]
+mod purge;
 mod reports;
 mod schema;
 mod settings;
