@@ -83,9 +83,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
   random places cost about five times what they did; nothing we paint is like that.
 - `src/text_system/line_layout.rs`: which lines belong to a kept part is looked up in a set, not in a list.
-- `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
+- `src/scene/orders.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
+- `src/scene/orders.rs` (new), `Window::join_quads`: a quad that asks for it takes the draw order of the quads under it, if
+  it overlaps nothing else; the quads of one order are drawn as they were painted. With `paint_quad` it is one
+  later: a window's scrollbar, over the (empty) strip of its outline, cut the two paths of the mark into two batches.
 - `src/text_system/font_features.rs`: the default is one shared empty list. 0.2.2 allocates a new one for every
   `Window::text_style`, so for each text and each layer in every frame.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that

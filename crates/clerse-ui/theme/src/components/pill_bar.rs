@@ -218,7 +218,7 @@ pub fn paint_thumb(
         a: mix(rest.a, over.a) * opacity,
         ..rest
     };
-    window.paint_quad(fill(bar, color).corner_radii(px(2. * k)));
+    window.join_quads(fill(bar, color).corner_radii(px(2. * k)));
 }
 
 impl Scrolls {
