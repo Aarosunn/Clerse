@@ -55,7 +55,7 @@ impl gpui::Render for Row {
 }
 
 /// Verify B v1: a long path is cut at its start, so its file name shows (which letters:
-/// `path_text`'s test); a short one sits left as before. F40: it is not drawn past its room, where
+/// `path_text`'s test); a short one sits left as before. It is not drawn past its room, where
 /// the first letter was cut in two.
 #[gpui::test]
 fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
@@ -94,7 +94,7 @@ fn bounds_of_a_path_with_room(cx: &mut gpui::TestAppContext) -> gpui::Pixels {
     cx.debug_bounds("tool-target").unwrap().size.width
 }
 
-/// F40: what is no path is cut at its end, whatever tool it is of, and the note after a long path
+/// What is no path is cut at its end, whatever tool it is of, and the note after a long path
 /// keeps some words, with an ellipsis.
 #[gpui::test]
 fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {

@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!(rows[0].age, "1 min ago");
     }
 
-    /// F38: "`Mutex`" stood there with its back quotes.
+    /// The shut row shows the words, not the markdown signs.
     #[test]
     fn an_answer_is_drawn_as_markdown_and_its_shut_row_has_no_signs() {
         let row = |text: &str, failed: bool| {

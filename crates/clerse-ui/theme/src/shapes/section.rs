@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(o.curves[5], Curve::Line(point(145., 86.)));
     }
 
-    /// F39: with a long name the time hung over the curve. The label ends [`WINDOW_TAB_TAIL`] before
+    /// The label ends [`WINDOW_TAB_TAIL`] before
     /// the tab does; there the tab still has the height of its letters, however wide it is.
     #[test]
     fn a_long_names_tab_keeps_its_label_inside_the_curve() {
